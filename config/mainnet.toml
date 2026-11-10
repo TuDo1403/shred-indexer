@@ -1,0 +1,19 @@
+chain_id = 4153
+
+# Roles were read from the chain at block 26708573: every address marked "getter" is what the perps manager's
+# registry getter (or, for the perps manager itself, the router's) returned at that block.
+[emitters]
+perps_manager      = "0x53f10facfc8965750494e6965f5d6da39b41d852"  # getter: router.getPerpsManager
+orders_manager     = "0xe03c1d5081eb2d0e6bfd62a949c5b12efa44f2cd"  # getter: getOrdersManager
+oracle             = "0x8fc4d0cf74cdf595254cb763d4c05d38df0e9503"  # getter: getRisexOracle
+funding            = "0x069edf2c2a3c93b54640ae142b9f5375fe4a207a"  # getter: getFundingRate
+fee_manager        = "0x11541dc387b9c307043ea732127df92b80bab52b"  # getter: getFeeManager
+collateral_manager = "0x2c03c7d7e2974c6599b6b108879109281ef3f818"  # getter: getCollateralManager
+authorization      = "0x0d919daa3f12ae715744eb648c00066c5dbd66f0"  # getter: getRisexAuthorization
+account_registry   = "0x1238991cac4e65902c08213e79909a9c813eebc3"  # getter: getAccountRegistry
+# Answers getPerpsManager, getOrdersManager and getRISExOracle with the addresses above; emits OrderWithClientId.
+router             = "0xaadde0cea454f2bcb26f46ed54c5709b7bb34a7e"
+# `stork` in risex-contracts config/mainnet.toml [external_addresses]. Third party; emits ValueUpdate.
+stork              = "0xacc0a0cf13571d30b4b8637996f5d6d774d4fd62"
+# Inferred, not confirmed by a getter: the only contract emitting IRISExFallbackOracle.SetPrice.
+fallback_oracle    = "0x9b1685839cb36724eb6295f76de8cc9207ae354c"

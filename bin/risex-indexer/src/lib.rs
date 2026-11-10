@@ -1,0 +1,4 @@
+//! RISEx perps local-state indexer: the library half of the `risex-indexer` binary.
+
+pub mod config;
+pub mod scan;

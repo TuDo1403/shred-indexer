@@ -82,6 +82,16 @@ pub fn block_from_rpc(number: u64, receipts: &Value, header: &Value) -> Result<B
 
 impl BlockSource for RpcSource {
     async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+        self.block_and_receipts(number)
+            .await
+            .map(|(block, _)| block)
+    }
+}
+
+impl RpcSource {
+    /// Like [`BlockSource::block`], and also returns the raw `eth_getBlockReceipts` result the block was
+    /// built from, so a caller can record it with [`crate::write_envelope`].
+    pub async fn block_and_receipts(&mut self, number: u64) -> Result<(Block, Value), SourceError> {
         let tag = format!("0x{number:x}");
         let (receipts, header) = tokio::join!(
             self.provider
@@ -91,10 +101,8 @@ impl BlockSource for RpcSource {
         );
         let transport =
             |e: alloy::transports::TransportError| SourceError::Transport(e.to_string());
-        block_from_rpc(
-            number,
-            &receipts.map_err(transport)?,
-            &header.map_err(transport)?,
-        )
+        let receipts = receipts.map_err(transport)?;
+        let block = block_from_rpc(number, &receipts, &header.map_err(transport)?)?;
+        Ok((block, receipts))
     }
 }

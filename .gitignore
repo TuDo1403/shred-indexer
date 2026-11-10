@@ -2,3 +2,6 @@ target/
 recordings/
 .superpowers/
 .remember/
+audit/layout/out/
+audit/layout/cache/
+audit/layout/foundry.toml

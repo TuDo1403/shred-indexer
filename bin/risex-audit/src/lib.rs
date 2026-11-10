@@ -2,5 +2,6 @@
 //!
 //! Verification tooling only: it calls the node's trace API and must never be linked into the indexer.
 
+pub mod layout;
 pub mod resolve;
 pub mod trace;

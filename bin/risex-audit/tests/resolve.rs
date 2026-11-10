@@ -1,5 +1,5 @@
 //! Walking a written slot back to its storage root.
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
 
 mod common;
 

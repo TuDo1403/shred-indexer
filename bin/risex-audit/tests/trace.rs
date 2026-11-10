@@ -1,5 +1,5 @@
 //! Rebuilding hash preimages from an opcode trace.
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
 
 mod common;
 

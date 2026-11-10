@@ -1,0 +1,3756 @@
+{
+  "storage": [
+    {
+      "astId": 33729,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_oracles_Feed",
+      "offset": 0,
+      "slot": "0",
+      "type": "t_struct(OracleFeedStorage)30939_storage"
+    },
+    {
+      "astId": 33732,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_oracles_Perps",
+      "offset": 0,
+      "slot": "196610",
+      "type": "t_struct(OraclePerpsStorage)30966_storage"
+    },
+    {
+      "astId": 33735,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_oracles_Spot",
+      "offset": 0,
+      "slot": "327683",
+      "type": "t_struct(OracleSpotStorage)30990_storage"
+    },
+    {
+      "astId": 33738,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_orderbook_MarketBook",
+      "offset": 0,
+      "slot": "393219",
+      "type": "t_struct(MarketBookStorage)31032_storage"
+    },
+    {
+      "astId": 33741,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_payout_Payout",
+      "offset": 0,
+      "slot": "393222",
+      "type": "t_struct(PayoutStorage)31095_storage"
+    },
+    {
+      "astId": 33744,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_peripheries_CollateralTransfer",
+      "offset": 0,
+      "slot": "393229",
+      "type": "t_struct(CollateralTransferStorage)31118_storage"
+    },
+    {
+      "astId": 33747,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_peripheries_TradingFeeClaimer",
+      "offset": 0,
+      "slot": "393231",
+      "type": "t_struct(TradingFeeClaimerStorage)31143_storage"
+    },
+    {
+      "astId": 33750,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_collateral_Guard",
+      "offset": 0,
+      "slot": "393233",
+      "type": "t_struct(CollateralGuardStorage)31180_storage"
+    },
+    {
+      "astId": 33753,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_collateral_LimitKeeper",
+      "offset": 0,
+      "slot": "393238",
+      "type": "t_struct(CollateralLimitKeeperStorage)31211_storage"
+    },
+    {
+      "astId": 33756,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_perps_market_CompactFundingRate",
+      "offset": 0,
+      "slot": "393240",
+      "type": "t_struct(CompactFundingRateStorage)31261_storage"
+    },
+    {
+      "astId": 33759,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_perps_market_PerpsMarket",
+      "offset": 0,
+      "slot": "393241",
+      "type": "t_struct(PerpsMarketStorage)31291_storage"
+    },
+    {
+      "astId": 33762,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_perps_market_TradingAccount",
+      "offset": 0,
+      "slot": "393243",
+      "type": "t_struct(TradingAccountStorage)31339_storage"
+    },
+    {
+      "astId": 33765,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_perps_portfolio_Portfolio",
+      "offset": 0,
+      "slot": "393247",
+      "type": "t_struct(PortfolioStorage)31366_storage"
+    },
+    {
+      "astId": 33768,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_Authorization",
+      "offset": 0,
+      "slot": "393248",
+      "type": "t_struct(AuthorizationRegistryStorage)31393_storage"
+    },
+    {
+      "astId": 33771,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_CollateralManager",
+      "offset": 0,
+      "slot": "393249",
+      "type": "t_struct(CollateralManagerRegistryStorage)31483_storage"
+    },
+    {
+      "astId": 33774,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_FeeManager",
+      "offset": 0,
+      "slot": "393255",
+      "type": "t_struct(FeeManagerRegistryStorage)31678_storage"
+    },
+    {
+      "astId": 33777,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_FundingRate",
+      "offset": 0,
+      "slot": "393256",
+      "type": "t_struct(FundingRateRegistryStorage)31753_storage"
+    },
+    {
+      "astId": 33780,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_OrdersManager",
+      "offset": 0,
+      "slot": "393259",
+      "type": "t_struct(OrdersManagerRegistryStorage)31891_storage"
+    },
+    {
+      "astId": 33783,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_PayoutManager",
+      "offset": 0,
+      "slot": "393261",
+      "type": "t_struct(PayoutManagerRegistryStorage)31951_storage"
+    },
+    {
+      "astId": 33786,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_PerpsManager",
+      "offset": 0,
+      "slot": "393262",
+      "type": "t_struct(PerpsManagerRegistryStorage)32014_storage"
+    },
+    {
+      "astId": 33789,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_SpotManager",
+      "offset": 0,
+      "slot": "393269",
+      "type": "t_struct(SpotManagerRegistryStorage)32309_storage"
+    },
+    {
+      "astId": 33792,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_registry_TokenManager",
+      "offset": 0,
+      "slot": "393274",
+      "type": "t_struct(TokenManagerRegistryStorage)32513_storage"
+    },
+    {
+      "astId": 33795,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_shared_account_AccountRegistry",
+      "offset": 0,
+      "slot": "393277",
+      "type": "t_struct(AccountRegistryStorage)32614_storage"
+    },
+    {
+      "astId": 33798,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_shared_fee_BuilderCode",
+      "offset": 0,
+      "slot": "393280",
+      "type": "t_struct(BuilderCodeStorage)32672_storage"
+    },
+    {
+      "astId": 33801,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_shared_fee_Fee",
+      "offset": 0,
+      "slot": "393286",
+      "type": "t_struct(FeeStorage)32736_storage"
+    },
+    {
+      "astId": 33804,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_shared_hook_Hook",
+      "offset": 0,
+      "slot": "393291",
+      "type": "t_struct(HookStorage)32768_storage"
+    },
+    {
+      "astId": 33807,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_shared_permit_PermitWithdraw",
+      "offset": 0,
+      "slot": "393293",
+      "type": "t_struct(PermitWithdrawStorage)32792_storage"
+    },
+    {
+      "astId": 33810,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_AccessManagerAllowlist",
+      "offset": 0,
+      "slot": "393294",
+      "type": "t_struct(Layout)32837_storage"
+    },
+    {
+      "astId": 33813,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_CampaignParticipantManager",
+      "offset": 0,
+      "slot": "393298",
+      "type": "t_struct(CampaignParticipantManagerStorage)32884_storage"
+    },
+    {
+      "astId": 33816,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_PartialPauseManaged",
+      "offset": 0,
+      "slot": "393303",
+      "type": "t_struct(Layout)32909_storage"
+    },
+    {
+      "astId": 33819,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_shared_token_Token",
+      "offset": 0,
+      "slot": "393304",
+      "type": "t_struct(TokenStorage)32943_storage"
+    },
+    {
+      "astId": 33822,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_spot_Account",
+      "offset": 0,
+      "slot": "393306",
+      "type": "t_struct(SpotAccountStorage)32978_storage"
+    },
+    {
+      "astId": 33825,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_spot_Market",
+      "offset": 0,
+      "slot": "393308",
+      "type": "t_struct(SpotMarketStorage)33013_storage"
+    }
+  ],
+  "types": {
+    "t_address": {
+      "encoding": "inplace",
+      "label": "address",
+      "numberOfBytes": "20"
+    },
+    "t_array(t_struct(FeedEma)13212_storage)65536_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.FeedEma[65536]",
+      "numberOfBytes": "2097152",
+      "base": "t_struct(FeedEma)13212_storage"
+    },
+    "t_array(t_struct(FeedState)13200_storage)65536_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.FeedState[65536]",
+      "numberOfBytes": "4194304",
+      "base": "t_struct(FeedState)13200_storage"
+    },
+    "t_array(t_struct(PerpsMarketState)13249_storage)65536_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.PerpsMarketState[65536]",
+      "numberOfBytes": "4194304",
+      "base": "t_struct(PerpsMarketState)13249_storage"
+    },
+    "t_array(t_struct(SpotBinding)13253_storage)65536_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.SpotBinding[65536]",
+      "numberOfBytes": "2097152",
+      "base": "t_struct(SpotBinding)13253_storage"
+    },
+    "t_array(t_uint256)128_storage": {
+      "encoding": "inplace",
+      "label": "uint256[128]",
+      "numberOfBytes": "4096",
+      "base": "t_uint256"
+    },
+    "t_array(t_uint256)22_storage": {
+      "encoding": "inplace",
+      "label": "uint256[22]",
+      "numberOfBytes": "704",
+      "base": "t_uint256"
+    },
+    "t_array(t_uint256)293_storage": {
+      "encoding": "inplace",
+      "label": "uint256[293]",
+      "numberOfBytes": "9376",
+      "base": "t_uint256"
+    },
+    "t_array(t_uint256)2_storage": {
+      "encoding": "inplace",
+      "label": "uint256[2]",
+      "numberOfBytes": "64",
+      "base": "t_uint256"
+    },
+    "t_array(t_uint256)8_storage": {
+      "encoding": "inplace",
+      "label": "uint256[8]",
+      "numberOfBytes": "256",
+      "base": "t_uint256"
+    },
+    "t_array(t_uint64)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "uint64[]",
+      "numberOfBytes": "32",
+      "base": "t_uint64"
+    },
+    "t_array(t_userDefinedValueType(RestingOrderId)33299)dyn_storage": {
+      "encoding": "dynamic_array",
+      "label": "RestingOrderId[]",
+      "numberOfBytes": "32",
+      "base": "t_userDefinedValueType(RestingOrderId)33299"
+    },
+    "t_bool": {
+      "encoding": "inplace",
+      "label": "bool",
+      "numberOfBytes": "1"
+    },
+    "t_bytes32": {
+      "encoding": "inplace",
+      "label": "bytes32",
+      "numberOfBytes": "32"
+    },
+    "t_bytes4": {
+      "encoding": "inplace",
+      "label": "bytes4",
+      "numberOfBytes": "4"
+    },
+    "t_contract(IAccountRegistry)9247": {
+      "encoding": "inplace",
+      "label": "contract IAccountRegistry",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IBlocklist)15140": {
+      "encoding": "inplace",
+      "label": "contract IBlocklist",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ICollateralManager)9659": {
+      "encoding": "inplace",
+      "label": "contract ICollateralManager",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IFeeManager)13109": {
+      "encoding": "inplace",
+      "label": "contract IFeeManager",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IFundingRate)11482": {
+      "encoding": "inplace",
+      "label": "contract IFundingRate",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IOrdersManager)14799": {
+      "encoding": "inplace",
+      "label": "contract IOrdersManager",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IPerpsManager)9912": {
+      "encoding": "inplace",
+      "label": "contract IPerpsManager",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IRISExAuthorization)15508": {
+      "encoding": "inplace",
+      "label": "contract IRISExAuthorization",
+      "numberOfBytes": "20"
+    },
+    "t_contract(IRISExOracle)13662": {
+      "encoding": "inplace",
+      "label": "contract IRISExOracle",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ISpotManager)11696": {
+      "encoding": "inplace",
+      "label": "contract ISpotManager",
+      "numberOfBytes": "20"
+    },
+    "t_contract(ITokenManager)12180": {
+      "encoding": "inplace",
+      "label": "contract ITokenManager",
+      "numberOfBytes": "20"
+    },
+    "t_enum(MarginMode)9922": {
+      "encoding": "inplace",
+      "label": "enum IPerpsAccount.MarginMode",
+      "numberOfBytes": "1"
+    },
+    "t_enum(OrderSide)13866": {
+      "encoding": "inplace",
+      "label": "enum IOrdersManager.OrderSide",
+      "numberOfBytes": "1"
+    },
+    "t_enum(PayoutSource)14932": {
+      "encoding": "inplace",
+      "label": "enum IPayoutManager.PayoutSource",
+      "numberOfBytes": "1"
+    },
+    "t_int128": {
+      "encoding": "inplace",
+      "label": "int128",
+      "numberOfBytes": "16"
+    },
+    "t_int16": {
+      "encoding": "inplace",
+      "label": "int16",
+      "numberOfBytes": "2"
+    },
+    "t_int224": {
+      "encoding": "inplace",
+      "label": "int224",
+      "numberOfBytes": "28"
+    },
+    "t_int256": {
+      "encoding": "inplace",
+      "label": "int256",
+      "numberOfBytes": "32"
+    },
+    "t_int96": {
+      "encoding": "inplace",
+      "label": "int96",
+      "numberOfBytes": "12"
+    },
+    "t_mapping(t_address,t_address)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => address)",
+      "numberOfBytes": "32",
+      "value": "t_address"
+    },
+    "t_mapping(t_address,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_address,t_mapping(t_address,t_mapping(t_bytes4,t_bool)))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(address => mapping(bytes4 => bool)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_mapping(t_bytes4,t_bool))"
+    },
+    "t_mapping(t_address,t_mapping(t_bytes4,t_bool))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(bytes4 => bool))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_bytes4,t_bool)"
+    },
+    "t_mapping(t_address,t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33032,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(uint16 => mapping(Currency => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33032,t_uint256))"
+    },
+    "t_mapping(t_address,t_struct(Bucket)17316_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct LibRateLimiter.Bucket)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Bucket)17316_storage"
+    },
+    "t_mapping(t_address,t_struct(FeeTier)12349_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct IFeeManager.FeeTier)",
+      "numberOfBytes": "32",
+      "value": "t_struct(FeeTier)12349_storage"
+    },
+    "t_mapping(t_address,t_struct(PayoutOperatorWindow)31060_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct PayoutOperatorWindow)",
+      "numberOfBytes": "32",
+      "value": "t_struct(PayoutOperatorWindow)31060_storage"
+    },
+    "t_mapping(t_address,t_struct(ProtocolRegistration)13843_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct IOrdersManager.ProtocolRegistration)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ProtocolRegistration)13843_storage"
+    },
+    "t_mapping(t_address,t_struct(ProtocolVaultConfig)12337_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct IFeeManager.ProtocolVaultConfig)",
+      "numberOfBytes": "32",
+      "value": "t_struct(ProtocolVaultConfig)12337_storage"
+    },
+    "t_mapping(t_address,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_address,t_uint32)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint32)",
+      "numberOfBytes": "32",
+      "value": "t_uint32"
+    },
+    "t_mapping(t_address,t_uint64)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint64)",
+      "numberOfBytes": "32",
+      "value": "t_uint64"
+    },
+    "t_mapping(t_address,t_uint96)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => uint96)",
+      "numberOfBytes": "32",
+      "value": "t_uint96"
+    },
+    "t_mapping(t_bytes32,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_bytes32,t_uint16)": {
+      "encoding": "mapping",
+      "key": "t_bytes32",
+      "label": "mapping(bytes32 => uint16)",
+      "numberOfBytes": "32",
+      "value": "t_uint16"
+    },
+    "t_mapping(t_bytes4,t_bool)": {
+      "encoding": "mapping",
+      "key": "t_bytes4",
+      "label": "mapping(bytes4 => bool)",
+      "numberOfBytes": "32",
+      "value": "t_bool"
+    },
+    "t_mapping(t_enum(OrderSide)13866,t_mapping(t_uint256,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_enum(OrderSide)13866",
+      "label": "mapping(enum IOrdersManager.OrderSide => mapping(uint256 => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint256,t_uint256)"
+    },
+    "t_mapping(t_enum(PayoutSource)14932,t_mapping(t_address,t_struct(PayoutOperatorWindow)31060_storage))": {
+      "encoding": "mapping",
+      "key": "t_enum(PayoutSource)14932",
+      "label": "mapping(enum IPayoutManager.PayoutSource => mapping(address => struct PayoutOperatorWindow))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_struct(PayoutOperatorWindow)31060_storage)"
+    },
+    "t_mapping(t_enum(PayoutSource)14932,t_mapping(t_address,t_uint64))": {
+      "encoding": "mapping",
+      "key": "t_enum(PayoutSource)14932",
+      "label": "mapping(enum IPayoutManager.PayoutSource => mapping(address => uint64))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint64)"
+    },
+    "t_mapping(t_enum(PayoutSource)14932,t_struct(SourceConfig)14958_storage)": {
+      "encoding": "mapping",
+      "key": "t_enum(PayoutSource)14932",
+      "label": "mapping(enum IPayoutManager.PayoutSource => struct IPayoutManager.SourceConfig)",
+      "numberOfBytes": "32",
+      "value": "t_struct(SourceConfig)14958_storage"
+    },
+    "t_mapping(t_uint16,t_mapping(t_uint32,t_mapping(t_address,t_uint256)))": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => mapping(uint32 => mapping(address => uint256)))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint32,t_mapping(t_address,t_uint256))"
+    },
+    "t_mapping(t_uint16,t_mapping(t_uint32,t_struct(TradingAccount)10095_storage))": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => mapping(uint32 => struct IPerpsAccount.TradingAccount))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint32,t_struct(TradingAccount)10095_storage)"
+    },
+    "t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33032,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => mapping(Currency => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_userDefinedValueType(Currency)33032,t_uint256)"
+    },
+    "t_mapping(t_uint16,t_struct(BuilderInfo)12331_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => struct IFeeManager.BuilderInfo)",
+      "numberOfBytes": "32",
+      "value": "t_struct(BuilderInfo)12331_storage"
+    },
+    "t_mapping(t_uint16,t_struct(CompactFundingRateState)31254_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => struct CompactFundingRateState)",
+      "numberOfBytes": "32",
+      "value": "t_struct(CompactFundingRateState)31254_storage"
+    },
+    "t_mapping(t_uint16,t_struct(FeeTier)12349_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => struct IFeeManager.FeeTier)",
+      "numberOfBytes": "32",
+      "value": "t_struct(FeeTier)12349_storage"
+    },
+    "t_mapping(t_uint16,t_struct(MarketBook)31017_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => struct MarketBook)",
+      "numberOfBytes": "32",
+      "value": "t_struct(MarketBook)31017_storage"
+    },
+    "t_mapping(t_uint16,t_struct(PerpsMarket)10624_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => struct IPerpsMarketConfig.PerpsMarket)",
+      "numberOfBytes": "32",
+      "value": "t_struct(PerpsMarket)10624_storage"
+    },
+    "t_mapping(t_uint16,t_struct(SpotMarketConfig)11722_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint16",
+      "label": "mapping(uint16 => struct ISpotMarketConfig.SpotMarketConfig)",
+      "numberOfBytes": "32",
+      "value": "t_struct(SpotMarketConfig)11722_storage"
+    },
+    "t_mapping(t_uint256,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint256",
+      "label": "mapping(uint256 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint32,t_array(t_userDefinedValueType(RestingOrderId)33299)dyn_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => RestingOrderId[])",
+      "numberOfBytes": "32",
+      "value": "t_array(t_userDefinedValueType(RestingOrderId)33299)dyn_storage"
+    },
+    "t_mapping(t_uint32,t_int256)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => int256)",
+      "numberOfBytes": "32",
+      "value": "t_int256"
+    },
+    "t_mapping(t_uint32,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_uint32,t_struct(FeeTier)12349_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => struct IFeeManager.FeeTier)",
+      "numberOfBytes": "32",
+      "value": "t_struct(FeeTier)12349_storage"
+    },
+    "t_mapping(t_uint32,t_struct(FillSegment)27807_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => struct LibPriceLevelQueue.FillSegment)",
+      "numberOfBytes": "32",
+      "value": "t_struct(FillSegment)27807_storage"
+    },
+    "t_mapping(t_uint32,t_struct(OpenOrders)21283_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => struct OpenOrders)",
+      "numberOfBytes": "32",
+      "value": "t_struct(OpenOrders)21283_storage"
+    },
+    "t_mapping(t_uint32,t_struct(Portfolio)10053_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => struct IPerpsAccount.Portfolio)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Portfolio)10053_storage"
+    },
+    "t_mapping(t_uint32,t_struct(TradingAccount)10095_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => struct IPerpsAccount.TradingAccount)",
+      "numberOfBytes": "32",
+      "value": "t_struct(TradingAccount)10095_storage"
+    },
+    "t_mapping(t_uint32,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint32",
+      "label": "mapping(uint32 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint40,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint40",
+      "label": "mapping(uint40 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint64,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_uint64",
+      "label": "mapping(uint64 => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_uint8,t_uint64)": {
+      "encoding": "mapping",
+      "key": "t_uint8",
+      "label": "mapping(uint8 => uint64)",
+      "numberOfBytes": "32",
+      "value": "t_uint64"
+    },
+    "t_mapping(t_userDefinedValueType(Currency)33032,t_mapping(t_uint32,t_int256))": {
+      "encoding": "mapping",
+      "key": "t_userDefinedValueType(Currency)33032",
+      "label": "mapping(Currency => mapping(uint32 => int256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_uint32,t_int256)"
+    },
+    "t_mapping(t_userDefinedValueType(Currency)33032,t_struct(FeeBalance)32697_storage)": {
+      "encoding": "mapping",
+      "key": "t_userDefinedValueType(Currency)33032",
+      "label": "mapping(Currency => struct FeeBalance)",
+      "numberOfBytes": "32",
+      "value": "t_struct(FeeBalance)32697_storage"
+    },
+    "t_mapping(t_userDefinedValueType(Currency)33032,t_uint256)": {
+      "encoding": "mapping",
+      "key": "t_userDefinedValueType(Currency)33032",
+      "label": "mapping(Currency => uint256)",
+      "numberOfBytes": "32",
+      "value": "t_uint256"
+    },
+    "t_mapping(t_userDefinedValueType(RestingOrderId)33299,t_struct(OrderMetadata)23947_storage)": {
+      "encoding": "mapping",
+      "key": "t_userDefinedValueType(RestingOrderId)33299",
+      "label": "mapping(RestingOrderId => struct LibOrderById.OrderMetadata)",
+      "numberOfBytes": "32",
+      "value": "t_struct(OrderMetadata)23947_storage"
+    },
+    "t_mapping(t_userDefinedValueType(Tick)30158,t_struct(TickLevel)27836_storage)": {
+      "encoding": "mapping",
+      "key": "t_userDefinedValueType(Tick)30158",
+      "label": "mapping(Tick => struct LibPriceLevelQueue.TickLevel)",
+      "numberOfBytes": "32",
+      "value": "t_struct(TickLevel)27836_storage"
+    },
+    "t_string_storage": {
+      "encoding": "bytes",
+      "label": "string",
+      "numberOfBytes": "32"
+    },
+    "t_struct(AccountOrderRiskStorage)31325_storage": {
+      "encoding": "inplace",
+      "label": "struct AccountOrderRiskStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 31316,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "rootByUserId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint32,t_uint256)"
+        },
+        {
+          "astId": 31319,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "dirtyMarketBuckets",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 31324,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "dirtyMarketsByBucket",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_uint256,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(AccountRegistryStorage)32614_storage": {
+      "encoding": "inplace",
+      "label": "struct AccountRegistryStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 32603,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_currentUserId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 32608,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_userIdByAccount",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_address,t_uint32)"
+        },
+        {
+          "astId": 32613,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_packedAddresses",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_uint256,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(AddressSet)1116_storage": {
+      "encoding": "inplace",
+      "label": "struct EnumerableSetLib.AddressSet",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 1115,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "_spacer",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(AuthorizationRegistryStorage)31393_storage": {
+      "encoding": "inplace",
+      "label": "struct AuthorizationRegistryStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31392,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IAccountRegistry)9247"
+        }
+      ]
+    },
+    "t_struct(Bitmap)4604_storage": {
+      "encoding": "inplace",
+      "label": "struct LibBitmap.Bitmap",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 4603,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "map",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint256,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(Bucket)17316_storage": {
+      "encoding": "inplace",
+      "label": "struct LibRateLimiter.Bucket",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 17307,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "capacity",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 17309,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "refillPerBlock",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 17311,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "available",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 17313,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastBlock",
+          "offset": 16,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 17315,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "enabled",
+          "offset": 24,
+          "slot": "1",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(BuilderCodeStorage)32672_storage": {
+      "encoding": "inplace",
+      "label": "struct BuilderCodeStorage",
+      "numberOfBytes": "192",
+      "members": [
+        {
+          "astId": 32640,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "nextBuilderId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 32642,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxBuilderFeeBpsCap",
+          "offset": 2,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 32647,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "builderInfoById",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint16,t_struct(BuilderInfo)12331_storage)"
+        },
+        {
+          "astId": 32650,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "builderFeeApprovals",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_struct(BuilderFeeApprovalStorage)15707_storage"
+        },
+        {
+          "astId": 32660,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "builderFeesByProtocol",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_mapping(t_address,t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33032,t_uint256)))"
+        },
+        {
+          "astId": 32666,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "vaultConfigByProtocol",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_mapping(t_address,t_struct(ProtocolVaultConfig)12337_storage)"
+        },
+        {
+          "astId": 32671,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "protocolByFeeVault",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_mapping(t_address,t_address)"
+        }
+      ]
+    },
+    "t_struct(BuilderFeeApprovalStorage)15707_storage": {
+      "encoding": "inplace",
+      "label": "struct BuilderFeeApprovalStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 15706,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "wordByKey",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint64,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(BuilderInfo)12331_storage": {
+      "encoding": "inplace",
+      "label": "struct IFeeManager.BuilderInfo",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 12328,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeRecipient",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 12330,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "isActive",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(CampaignParticipantManagerStorage)32884_storage": {
+      "encoding": "inplace",
+      "label": "struct CampaignParticipantManagerStorage",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 32864,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "collateralManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(ICollateralManager)9659"
+        },
+        {
+          "astId": 32868,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "participants",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(AddressSet)1116_storage"
+        },
+        {
+          "astId": 32871,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "campaignEnabled",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_bool"
+        },
+        {
+          "astId": 32874,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "seededCapitalRecipient",
+          "offset": 1,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 32878,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "bridgeBlocklist",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_contract(IBlocklist)15140"
+        },
+        {
+          "astId": 32883,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fundedAmount",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_mapping(t_address,t_uint96)"
+        }
+      ]
+    },
+    "t_struct(CollateralGuardStorage)31180_storage": {
+      "encoding": "inplace",
+      "label": "struct CollateralGuardStorage",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 31171,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tokenBuckets",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_address,t_struct(Bucket)17316_storage)"
+        },
+        {
+          "astId": 31175,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "globalBucket",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(Bucket)17316_storage"
+        },
+        {
+          "astId": 31179,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "cumulativeWindow",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_struct(Window)16209_storage"
+        }
+      ]
+    },
+    "t_struct(CollateralLimitKeeperStorage)31211_storage": {
+      "encoding": "inplace",
+      "label": "struct CollateralLimitKeeperStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 31206,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "collateralManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(ICollateralManager)9659"
+        },
+        {
+          "astId": 31210,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "policy",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(Policy)9262_storage"
+        }
+      ]
+    },
+    "t_struct(CollateralManagerRegistryStorage)31483_storage": {
+      "encoding": "inplace",
+      "label": "struct CollateralManagerRegistryStorage",
+      "numberOfBytes": "192",
+      "members": [
+        {
+          "astId": 31463,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ordersManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IOrdersManager)14799"
+        },
+        {
+          "astId": 31467,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fundingRate",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_contract(IFundingRate)11482"
+        },
+        {
+          "astId": 31471,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "risexOracle",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_contract(IRISExOracle)13662"
+        },
+        {
+          "astId": 31475,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "perpsManager",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_contract(IPerpsManager)9912"
+        },
+        {
+          "astId": 31479,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_contract(IAccountRegistry)9247"
+        },
+        {
+          "astId": 31482,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeManager",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_address"
+        }
+      ]
+    },
+    "t_struct(CollateralTransferStorage)31118_storage": {
+      "encoding": "inplace",
+      "label": "struct CollateralTransferStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 31114,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_transferFee",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 31117,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_feeRecipient",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        }
+      ]
+    },
+    "t_struct(CompactFundingRateState)31254_storage": {
+      "encoding": "inplace",
+      "label": "struct CompactFundingRateState",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 31231,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accumulated",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_int128"
+        },
+        {
+          "astId": 31233,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "currentFundingRate",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_int96"
+        },
+        {
+          "astId": 31235,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastUpdatedAt",
+          "offset": 28,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 31237,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "floor",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_int96"
+        },
+        {
+          "astId": 31239,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "cap",
+          "offset": 12,
+          "slot": "1",
+          "type": "t_int96"
+        },
+        {
+          "astId": 31241,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastSnapshotAt",
+          "offset": 24,
+          "slot": "1",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 31243,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "cutoverAt",
+          "offset": 28,
+          "slot": "1",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 31245,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "interestRate",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_int96"
+        },
+        {
+          "astId": 31247,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "dampener",
+          "offset": 12,
+          "slot": "2",
+          "type": "t_int96"
+        },
+        {
+          "astId": 31249,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "activeWeightedPremiumSum",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_int128"
+        },
+        {
+          "astId": 31251,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastPremium",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_int224"
+        },
+        {
+          "astId": 31253,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "totalSnapshots",
+          "offset": 28,
+          "slot": "4",
+          "type": "t_uint32"
+        }
+      ]
+    },
+    "t_struct(CompactFundingRateStorage)31261_storage": {
+      "encoding": "inplace",
+      "label": "struct CompactFundingRateStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31260,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "marketState",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint16,t_struct(CompactFundingRateState)31254_storage)"
+        }
+      ]
+    },
+    "t_struct(Config)13855_storage": {
+      "encoding": "inplace",
+      "label": "struct IOrdersManager.Config",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 13852,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "stepSize",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 13854,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "stepPrice",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(CustomFee)12342_storage": {
+      "encoding": "inplace",
+      "label": "struct IFeeManager.CustomFee",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 12339,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeBps",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_int16"
+        },
+        {
+          "astId": 12341,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "isSet",
+          "offset": 2,
+          "slot": "0",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(EpochBitmap)24992_storage": {
+      "encoding": "inplace",
+      "label": "struct LibEpochBitmap.EpochBitmap",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 24978,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "level3",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint256,t_uint256)"
+        },
+        {
+          "astId": 24983,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "level2",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint256,t_uint256)"
+        },
+        {
+          "astId": 24988,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "level1",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_uint256,t_uint256)"
+        },
+        {
+          "astId": 24991,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "level0",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(EpochExpiryQueue)25724_storage": {
+      "encoding": "inplace",
+      "label": "struct LibEpochExpiryQueue.EpochExpiryQueue",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 25706,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "interval",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(Interval)26196_storage"
+        },
+        {
+          "astId": 25709,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "bucketSize",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 25712,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastCleanedEpoch",
+          "offset": 2,
+          "slot": "1",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 25719,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "expiringOrders",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_uint32,t_array(t_userDefinedValueType(RestingOrderId)33299)dyn_storage)"
+        },
+        {
+          "astId": 25723,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "activeEpochs",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_struct(EpochBitmap)24992_storage"
+        }
+      ]
+    },
+    "t_struct(FeeBalance)32697_storage": {
+      "encoding": "inplace",
+      "label": "struct FeeBalance",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 32694,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "totalCollected",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 32696,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "pendingDeferred",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint128"
+        }
+      ]
+    },
+    "t_struct(FeeManagerRegistryStorage)31678_storage": {
+      "encoding": "inplace",
+      "label": "struct FeeManagerRegistryStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31677,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IAccountRegistry)9247"
+        }
+      ]
+    },
+    "t_struct(FeeStorage)32736_storage": {
+      "encoding": "inplace",
+      "label": "struct FeeStorage",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 32701,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeVault",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 32704,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "defaultMakerFeeBps",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_int16"
+        },
+        {
+          "astId": 32707,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "defaultTakerFeeBps",
+          "offset": 22,
+          "slot": "0",
+          "type": "t_int16"
+        },
+        {
+          "astId": 32710,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "liquidationFeeReceiverId",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 32716,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "marketFeeTiers",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint16,t_struct(FeeTier)12349_storage)"
+        },
+        {
+          "astId": 32722,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeTiers",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_uint32,t_struct(FeeTier)12349_storage)"
+        },
+        {
+          "astId": 32728,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "relayerFeeTiers",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_mapping(t_address,t_struct(FeeTier)12349_storage)"
+        },
+        {
+          "astId": 32735,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeBalances",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_mapping(t_userDefinedValueType(Currency)33032,t_struct(FeeBalance)32697_storage)"
+        }
+      ]
+    },
+    "t_struct(FeeTier)12349_storage": {
+      "encoding": "inplace",
+      "label": "struct IFeeManager.FeeTier",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 12345,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maker",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(CustomFee)12342_storage"
+        },
+        {
+          "astId": 12348,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "taker",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(CustomFee)12342_storage"
+        }
+      ]
+    },
+    "t_struct(FeedEma)13212_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.FeedEma",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 13203,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ema",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint88"
+        },
+        {
+          "astId": 13205,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastBlock",
+          "offset": 11,
+          "slot": "0",
+          "type": "t_uint40"
+        },
+        {
+          "astId": 13207,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "updateCount",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13209,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "alphaBps",
+          "offset": 18,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13211,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "minBlocks",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint16"
+        }
+      ]
+    },
+    "t_struct(FeedState)13200_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.FeedState",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 13180,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "priceId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bytes32"
+        },
+        {
+          "astId": 13182,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fallbackPrice",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint88"
+        },
+        {
+          "astId": 13184,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fallbackTimestampNs",
+          "offset": 11,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 13186,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sourceDeviationBps",
+          "offset": 19,
+          "slot": "1",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13188,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "registered",
+          "offset": 21,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 13190,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "halted",
+          "offset": 22,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 13193,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "emaDeviationBps",
+          "offset": 23,
+          "slot": "1",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13196,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxAgeSeconds",
+          "offset": 25,
+          "slot": "1",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13199,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fallbackOnly",
+          "offset": 27,
+          "slot": "1",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(FillSegment)27807_storage": {
+      "encoding": "inplace",
+      "label": "struct LibPriceLevelQueue.FillSegment",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 27800,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sizeSteps",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27802,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "matchSeq",
+          "offset": 4,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27804,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fundingSnapshotX128",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_int128"
+        },
+        {
+          "astId": 27806,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "takerFeeBps",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_int16"
+        }
+      ]
+    },
+    "t_struct(FundingRateRegistryStorage)31753_storage": {
+      "encoding": "inplace",
+      "label": "struct FundingRateRegistryStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 31744,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ordersManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IOrdersManager)14799"
+        },
+        {
+          "astId": 31748,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "risexOracle",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_contract(IRISExOracle)13662"
+        },
+        {
+          "astId": 31752,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "perpsManager",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_contract(IPerpsManager)9912"
+        }
+      ]
+    },
+    "t_struct(Heap)26278_storage": {
+      "encoding": "inplace",
+      "label": "struct LibDirtyTickIndexedHeap.Heap",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 26272,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "keys",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_uint64)dyn_storage"
+        },
+        {
+          "astId": 26277,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "posPlusOnePacked",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint40,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(HookStorage)32768_storage": {
+      "encoding": "inplace",
+      "label": "struct HookStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 32764,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "registrationByProtocol",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_address,t_struct(ProtocolRegistration)13843_storage)"
+        },
+        {
+          "astId": 32767,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastProtocolId",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint32"
+        }
+      ]
+    },
+    "t_struct(Interval)26196_storage": {
+      "encoding": "inplace",
+      "label": "struct LibInterval.Interval",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 26192,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "duration",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 26195,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "genesisTimestamp",
+          "offset": 4,
+          "slot": "0",
+          "type": "t_uint32"
+        }
+      ]
+    },
+    "t_struct(Layout)32837_storage": {
+      "encoding": "inplace",
+      "label": "struct AllowlistStorage.Layout",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 32814,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "whitelistEnabled",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_bool"
+        },
+        {
+          "astId": 32817,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "blacklistEnabled",
+          "offset": 1,
+          "slot": "0",
+          "type": "t_bool"
+        },
+        {
+          "astId": 32822,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "whitelistedAccounts",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_address,t_bool)"
+        },
+        {
+          "astId": 32827,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "blacklistedAccounts",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_address,t_bool)"
+        },
+        {
+          "astId": 32836,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "selectorBlacklist",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_mapping(t_address,t_mapping(t_address,t_mapping(t_bytes4,t_bool)))"
+        }
+      ]
+    },
+    "t_struct(Layout)32909_storage": {
+      "encoding": "inplace",
+      "label": "struct PartialPauseManagedStorage.Layout",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 32908,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_pausedFn",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_bytes4,t_bool)"
+        }
+      ]
+    },
+    "t_struct(MarketBook)31017_storage": {
+      "encoding": "inplace",
+      "label": "struct MarketBook",
+      "numberOfBytes": "512",
+      "members": [
+        {
+          "astId": 31013,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "queue",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(PriceLevelQueue)27886_storage"
+        },
+        {
+          "astId": 31016,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "orderById",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_struct(OrderById)23966_storage"
+        }
+      ]
+    },
+    "t_struct(MarketBookStorage)31032_storage": {
+      "encoding": "inplace",
+      "label": "struct MarketBookStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 31023,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "bookByMarketId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint16,t_struct(MarketBook)31017_storage)"
+        },
+        {
+          "astId": 31026,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "currentHeaderVersion",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 31031,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "headerVersionStartBlock",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_uint8,t_uint64)"
+        }
+      ]
+    },
+    "t_struct(MinTree)21971_storage": {
+      "encoding": "inplace",
+      "label": "struct LibPackedMinTree.MinTree",
+      "numberOfBytes": "4384",
+      "members": [
+        {
+          "astId": 21962,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "min16",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_uint256)128_storage"
+        },
+        {
+          "astId": 21967,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "min256",
+          "offset": 0,
+          "slot": "128",
+          "type": "t_array(t_uint256)8_storage"
+        },
+        {
+          "astId": 21970,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "min4096",
+          "offset": 0,
+          "slot": "136",
+          "type": "t_uint256"
+        }
+      ]
+    },
+    "t_struct(OpenOrders)21283_storage": {
+      "encoding": "inplace",
+      "label": "struct OpenOrders",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 21280,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "buyBitmap",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 21282,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sellBitmap",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint128"
+        }
+      ]
+    },
+    "t_struct(OracleFeedStorage)30939_storage": {
+      "encoding": "inplace",
+      "label": "struct OracleFeedStorage",
+      "numberOfBytes": "6291520",
+      "members": [
+        {
+          "astId": 30924,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "nextFeedSlot",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 30928,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feedSlots",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_bytes32,t_uint16)"
+        },
+        {
+          "astId": 30933,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeds",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_array(t_struct(FeedState)13200_storage)65536_storage"
+        },
+        {
+          "astId": 30938,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "emas",
+          "offset": 0,
+          "slot": "131074",
+          "type": "t_array(t_struct(FeedEma)13212_storage)65536_storage"
+        }
+      ]
+    },
+    "t_struct(OraclePerpsStorage)30966_storage": {
+      "encoding": "inplace",
+      "label": "struct OraclePerpsStorage",
+      "numberOfBytes": "4194336",
+      "members": [
+        {
+          "astId": 30962,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "markets",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_struct(PerpsMarketState)13249_storage)65536_storage"
+        },
+        {
+          "astId": 30965,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxMarketId",
+          "offset": 0,
+          "slot": "131072",
+          "type": "t_uint16"
+        }
+      ]
+    },
+    "t_struct(OracleSpotStorage)30990_storage": {
+      "encoding": "inplace",
+      "label": "struct OracleSpotStorage",
+      "numberOfBytes": "2097152",
+      "members": [
+        {
+          "astId": 30989,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "markets",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_struct(SpotBinding)13253_storage)65536_storage"
+        }
+      ]
+    },
+    "t_struct(OrderById)23966_storage": {
+      "encoding": "inplace",
+      "label": "struct LibOrderById.OrderById",
+      "numberOfBytes": "288",
+      "members": [
+        {
+          "astId": 23952,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "expiryQueue",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(EpochExpiryQueue)25724_storage"
+        },
+        {
+          "astId": 23959,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "metadataByOrderId",
+          "offset": 0,
+          "slot": "7",
+          "type": "t_mapping(t_userDefinedValueType(RestingOrderId)33299,t_struct(OrderMetadata)23947_storage)"
+        },
+        {
+          "astId": 23965,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "openOrdersByUserId",
+          "offset": 0,
+          "slot": "8",
+          "type": "t_mapping(t_uint32,t_struct(OpenOrders)21283_storage)"
+        }
+      ]
+    },
+    "t_struct(OrderMetadata)23947_storage": {
+      "encoding": "inplace",
+      "label": "struct LibOrderById.OrderMetadata",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 23925,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sizeSteps",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 23927,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "filledSteps",
+          "offset": 4,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 23929,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeBps",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_int16"
+        },
+        {
+          "astId": 23931,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "builderFeeBps",
+          "offset": 10,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 23934,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tick",
+          "offset": 12,
+          "slot": "0",
+          "type": "t_userDefinedValueType(Tick)30158"
+        },
+        {
+          "astId": 23936,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "epochId",
+          "offset": 15,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 23938,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "builderId",
+          "offset": 19,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 23940,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "seqId",
+          "offset": 21,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 23942,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "queueIndexInEpoch",
+          "offset": 23,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 23944,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "claimedStepsPlusOne",
+          "offset": 25,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 23946,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "flags",
+          "offset": 29,
+          "slot": "0",
+          "type": "t_uint8"
+        }
+      ]
+    },
+    "t_struct(OrderRisk)10079_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsAccount.OrderRisk",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 10070,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "notional",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint160"
+        },
+        {
+          "astId": 10072,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "buyOpenSteps",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint40"
+        },
+        {
+          "astId": 10074,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sellOpenSteps",
+          "offset": 25,
+          "slot": "0",
+          "type": "t_uint40"
+        },
+        {
+          "astId": 10076,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "reserved",
+          "offset": 30,
+          "slot": "0",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 10078,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "flags",
+          "offset": 31,
+          "slot": "0",
+          "type": "t_uint8"
+        }
+      ]
+    },
+    "t_struct(OrdersManagerRegistryStorage)31891_storage": {
+      "encoding": "inplace",
+      "label": "struct OrdersManagerRegistryStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 31883,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "epochInterval",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(Interval)26196_storage"
+        },
+        {
+          "astId": 31886,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "epochBucketSize",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 31890,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 2,
+          "slot": "1",
+          "type": "t_contract(IAccountRegistry)9247"
+        }
+      ]
+    },
+    "t_struct(PayoutManagerRegistryStorage)31951_storage": {
+      "encoding": "inplace",
+      "label": "struct PayoutManagerRegistryStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31950,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "collateralManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(ICollateralManager)9659"
+        }
+      ]
+    },
+    "t_struct(PayoutOperatorWindow)31060_storage": {
+      "encoding": "inplace",
+      "label": "struct PayoutOperatorWindow",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31057,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "spentWad",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 31059,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "windowStart",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(PayoutStorage)31095_storage": {
+      "encoding": "inplace",
+      "label": "struct PayoutStorage",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 31065,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "consumedPayoutIds",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_bytes32,t_bool)"
+        },
+        {
+          "astId": 31071,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sourceConfig",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_enum(PayoutSource)14932,t_struct(SourceConfig)14958_storage)"
+        },
+        {
+          "astId": 31079,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "operatorWindows",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_enum(PayoutSource)14932,t_mapping(t_address,t_struct(PayoutOperatorWindow)31060_storage))"
+        },
+        {
+          "astId": 31086,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastCreditAt",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_mapping(t_enum(PayoutSource)14932,t_mapping(t_address,t_uint64))"
+        },
+        {
+          "astId": 31089,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "globalRateLimit",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_struct(Bucket)17316_storage"
+        },
+        {
+          "astId": 31094,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tokenRateLimits",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_mapping(t_address,t_struct(Bucket)17316_storage)"
+        }
+      ]
+    },
+    "t_struct(PermitWithdrawStorage)32792_storage": {
+      "encoding": "inplace",
+      "label": "struct PermitWithdrawStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 32791,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "nonces",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_address,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(PerpsEmaState)13241_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.PerpsEmaState",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 13232,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "premiumEma",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_int96"
+        },
+        {
+          "astId": 13234,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastPremiumUpdate",
+          "offset": 12,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 13236,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "timeConstantSeconds",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 13238,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "minUpdateInterval",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 13240,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxPremiumBps",
+          "offset": 28,
+          "slot": "0",
+          "type": "t_uint16"
+        }
+      ]
+    },
+    "t_struct(PerpsManagerRegistryStorage)32014_storage": {
+      "encoding": "inplace",
+      "label": "struct PerpsManagerRegistryStorage",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 31989,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fundingRate",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IFundingRate)11482"
+        },
+        {
+          "astId": 31993,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeManager",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_contract(IFeeManager)13109"
+        },
+        {
+          "astId": 31997,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "risexAuthorization",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_contract(IRISExAuthorization)15508"
+        },
+        {
+          "astId": 32001,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "collateralManager",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_contract(ICollateralManager)9659"
+        },
+        {
+          "astId": 32005,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ordersManager",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_contract(IOrdersManager)14799"
+        },
+        {
+          "astId": 32009,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "risexOracle",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_contract(IRISExOracle)13662"
+        },
+        {
+          "astId": 32013,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_contract(IAccountRegistry)9247"
+        }
+      ]
+    },
+    "t_struct(PerpsMarket)10624_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsMarketConfig.PerpsMarket",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 10605,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "config",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(PerpsMarketConfig)10602_storage"
+        },
+        {
+          "astId": 10608,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "openInterest",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 10611,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "pendingMakerUpper",
+          "offset": 16,
+          "slot": "3",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 10614,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "impactNotionalBaseUsdc",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 10617,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "deprecatedImpactBidPrice",
+          "offset": 8,
+          "slot": "4",
+          "type": "t_uint88"
+        },
+        {
+          "astId": 10620,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "deprecatedImpactAskPrice",
+          "offset": 19,
+          "slot": "4",
+          "type": "t_uint88"
+        },
+        {
+          "astId": 10623,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "delistSettlementStarted",
+          "offset": 30,
+          "slot": "4",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(PerpsMarketConfig)10602_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsMarketConfig.PerpsMarketConfig",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 10580,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "name",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 10582,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "quote",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 10584,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "unlocked",
+          "offset": 20,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 10586,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxLeverage",
+          "offset": 21,
+          "slot": "1",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 10588,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maintenanceMarginFactor",
+          "offset": 22,
+          "slot": "1",
+          "type": "t_uint80"
+        },
+        {
+          "astId": 10590,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "minOrderStep",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 10592,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxOrderStep",
+          "offset": 4,
+          "slot": "2",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 10594,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "oiLimitSteps",
+          "offset": 8,
+          "slot": "2",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 10596,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "stepSize",
+          "offset": 12,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 10598,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "stepPrice",
+          "offset": 20,
+          "slot": "2",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 10601,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "matchPriceBandBps",
+          "offset": 28,
+          "slot": "2",
+          "type": "t_uint24"
+        }
+      ]
+    },
+    "t_struct(PerpsMarketState)13249_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.PerpsMarketState",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 13245,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "price",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(PerpsPriceState)13229_storage"
+        },
+        {
+          "astId": 13248,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ema",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(PerpsEmaState)13241_storage"
+        }
+      ]
+    },
+    "t_struct(PerpsMarketStorage)31291_storage": {
+      "encoding": "inplace",
+      "label": "struct PerpsMarketStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 31284,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "marketCount",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 31290,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "marketById",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint16,t_struct(PerpsMarket)10624_storage)"
+        }
+      ]
+    },
+    "t_struct(PerpsPriceState)13229_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.PerpsPriceState",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 13215,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "impactBidPrice",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint88"
+        },
+        {
+          "astId": 13217,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "impactAskPrice",
+          "offset": 11,
+          "slot": "0",
+          "type": "t_uint88"
+        },
+        {
+          "astId": 13219,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "externalIndexFeedSlot",
+          "offset": 22,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13221,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "externalMarkFeedSlot",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13223,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "externalIndexReadLimit",
+          "offset": 26,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13225,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "externalMarkReadLimit",
+          "offset": 28,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 13228,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "delisted",
+          "offset": 30,
+          "slot": "0",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(Policy)9262_storage": {
+      "encoding": "inplace",
+      "label": "struct ICollateralLimitKeeper.Policy",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 9255,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tokenCapBps",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 9257,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "globalCapBps",
+          "offset": 2,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 9259,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tokenWindowBlocks",
+          "offset": 4,
+          "slot": "0",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 9261,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "globalWindowBlocks",
+          "offset": 8,
+          "slot": "0",
+          "type": "t_uint32"
+        }
+      ]
+    },
+    "t_struct(Portfolio)10053_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsAccount.Portfolio",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 10049,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "crossMarkets",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(Bitmap)4604_storage"
+        },
+        {
+          "astId": 10052,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "isolatedMarkets",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(Bitmap)4604_storage"
+        }
+      ]
+    },
+    "t_struct(PortfolioStorage)31366_storage": {
+      "encoding": "inplace",
+      "label": "struct PortfolioStorage",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 31365,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "portfolioByUserId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint32,t_struct(Portfolio)10053_storage)"
+        }
+      ]
+    },
+    "t_struct(Position)10067_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsAccount.Position",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 10055,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "size",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_int128"
+        },
+        {
+          "astId": 10057,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "quoteAmount",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_int128"
+        },
+        {
+          "astId": 10059,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lastFundingPayment",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_int128"
+        },
+        {
+          "astId": 10061,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "leverage",
+          "offset": 16,
+          "slot": "1",
+          "type": "t_uint8"
+        },
+        {
+          "astId": 10064,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "marginMode",
+          "offset": 17,
+          "slot": "1",
+          "type": "t_enum(MarginMode)9922"
+        },
+        {
+          "astId": 10066,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "isolatedUsdcBalance",
+          "offset": 18,
+          "slot": "1",
+          "type": "t_uint112"
+        }
+      ]
+    },
+    "t_struct(PriceLevelQueue)27886_storage": {
+      "encoding": "inplace",
+      "label": "struct LibPriceLevelQueue.PriceLevelQueue",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 27841,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "config",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(Config)13855_storage"
+        },
+        {
+          "astId": 27844,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "nextMatchSeq",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27847,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "dirtyLevelCount",
+          "offset": 4,
+          "slot": "1",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27850,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "deferredEnabled",
+          "offset": 8,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 27853,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "impactBidEndRank",
+          "offset": 9,
+          "slot": "1",
+          "type": "t_uint24"
+        },
+        {
+          "astId": 27855,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "impactAskEndRank",
+          "offset": 12,
+          "slot": "1",
+          "type": "t_uint24"
+        },
+        {
+          "astId": 27858,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "impactNotionalUsdc",
+          "offset": 15,
+          "slot": "1",
+          "type": "t_uint72"
+        },
+        {
+          "astId": 27865,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tickLevel",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_userDefinedValueType(Tick)30158,t_struct(TickLevel)27836_storage)"
+        },
+        {
+          "astId": 27873,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sideLevel",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_mapping(t_enum(OrderSide)13866,t_mapping(t_uint256,t_uint256))"
+        },
+        {
+          "astId": 27881,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sideLiquidityAggregate",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_mapping(t_enum(OrderSide)13866,t_mapping(t_uint256,t_uint256))"
+        },
+        {
+          "astId": 27885,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "dirtyHeadHeap",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_struct(Heap)26278_storage"
+        }
+      ]
+    },
+    "t_struct(ProtocolRegistration)13843_storage": {
+      "encoding": "inplace",
+      "label": "struct IOrdersManager.ProtocolRegistration",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 13840,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "hookBitmap",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint224"
+        },
+        {
+          "astId": 13842,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "protocolId",
+          "offset": 28,
+          "slot": "0",
+          "type": "t_uint32"
+        }
+      ]
+    },
+    "t_struct(ProtocolVaultConfig)12337_storage": {
+      "encoding": "inplace",
+      "label": "struct IFeeManager.ProtocolVaultConfig",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 12334,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeVault",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 12336,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "outstandingFeesWad",
+          "offset": 20,
+          "slot": "0",
+          "type": "t_uint96"
+        }
+      ]
+    },
+    "t_struct(RestingGaps)10085_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsAccount.RestingGaps",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 10082,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "bid",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 10084,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ask",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint128"
+        }
+      ]
+    },
+    "t_struct(SourceConfig)14958_storage": {
+      "encoding": "inplace",
+      "label": "struct IPayoutManager.SourceConfig",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 14949,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "minAmountWad",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 14951,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "operatorWindowLimitWad",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 14953,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "windowSeconds",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 14955,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "creditCooldownSeconds",
+          "offset": 8,
+          "slot": "1",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 14957,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "isEnabled",
+          "offset": 16,
+          "slot": "1",
+          "type": "t_bool"
+        }
+      ]
+    },
+    "t_struct(SpotAccountStorage)32978_storage": {
+      "encoding": "inplace",
+      "label": "struct SpotAccountStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 32970,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "lockedBalance",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint16,t_mapping(t_uint32,t_mapping(t_address,t_uint256)))"
+        },
+        {
+          "astId": 32977,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "totalLockedBalance",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint32,t_mapping(t_address,t_uint256))"
+        }
+      ]
+    },
+    "t_struct(SpotBinding)13253_storage": {
+      "encoding": "inplace",
+      "label": "struct IRISExOracle.SpotBinding",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "astId": 13252,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "externalIndexFeedSlot",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint16"
+        }
+      ]
+    },
+    "t_struct(SpotManagerRegistryStorage)32309_storage": {
+      "encoding": "inplace",
+      "label": "struct SpotManagerRegistryStorage",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 32292,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "ordersManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(IOrdersManager)14799"
+        },
+        {
+          "astId": 32296,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tokenManager",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_contract(ITokenManager)12180"
+        },
+        {
+          "astId": 32300,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeManager",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_contract(IFeeManager)13109"
+        },
+        {
+          "astId": 32304,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_contract(IAccountRegistry)9247"
+        },
+        {
+          "astId": 32308,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "risexOracle",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_contract(IRISExOracle)13662"
+        }
+      ]
+    },
+    "t_struct(SpotMarketConfig)11722_storage": {
+      "encoding": "inplace",
+      "label": "struct ISpotMarketConfig.SpotMarketConfig",
+      "numberOfBytes": "160",
+      "members": [
+        {
+          "astId": 11704,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "name",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_string_storage"
+        },
+        {
+          "astId": 11706,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "unlocked",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_bool"
+        },
+        {
+          "astId": 11708,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "baseToken",
+          "offset": 1,
+          "slot": "1",
+          "type": "t_address"
+        },
+        {
+          "astId": 11710,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "quoteToken",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        },
+        {
+          "astId": 11712,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "minOrderSize",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 11714,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "maxOrderSize",
+          "offset": 16,
+          "slot": "3",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 11716,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "stepSize",
+          "offset": 0,
+          "slot": "4",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 11718,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "stepPrice",
+          "offset": 8,
+          "slot": "4",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 11721,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "matchPriceBandBps",
+          "offset": 16,
+          "slot": "4",
+          "type": "t_uint24"
+        }
+      ]
+    },
+    "t_struct(SpotMarketStorage)33013_storage": {
+      "encoding": "inplace",
+      "label": "struct SpotMarketStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 33001,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "totalMarkets",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 33007,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "spotMarketConfig",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_uint16,t_struct(SpotMarketConfig)11722_storage)"
+        },
+        {
+          "astId": 33012,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "marketIdByPairHash",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_bytes32,t_uint16)"
+        }
+      ]
+    },
+    "t_struct(TickIndex)23384_storage": {
+      "encoding": "inplace",
+      "label": "struct LibTickIndex.TickIndex",
+      "numberOfBytes": "14528",
+      "members": [
+        {
+          "astId": 23379,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sums",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(Tree)22021_storage"
+        },
+        {
+          "astId": 23383,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "mins",
+          "offset": 0,
+          "slot": "317",
+          "type": "t_struct(MinTree)21971_storage"
+        }
+      ]
+    },
+    "t_struct(TickLevel)27836_storage": {
+      "encoding": "inplace",
+      "label": "struct LibPriceLevelQueue.TickLevel",
+      "numberOfBytes": "14624",
+      "members": [
+        {
+          "astId": 27813,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "orderIds",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_userDefinedValueType(RestingOrderId)33299)dyn_storage"
+        },
+        {
+          "astId": 27817,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tickIndex",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(TickIndex)23384_storage"
+        },
+        {
+          "astId": 27820,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "liveOrders",
+          "offset": 0,
+          "slot": "455",
+          "type": "t_uint16"
+        },
+        {
+          "astId": 27822,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "totalClaimableSteps",
+          "offset": 2,
+          "slot": "455",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 27824,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "totalSettledSteps",
+          "offset": 10,
+          "slot": "455",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 27826,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "segmentHead",
+          "offset": 18,
+          "slot": "455",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27828,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "segmentTail",
+          "offset": 22,
+          "slot": "455",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27830,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "segmentOffset",
+          "offset": 26,
+          "slot": "455",
+          "type": "t_uint32"
+        },
+        {
+          "astId": 27835,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "fillSegmentByIndex",
+          "offset": 0,
+          "slot": "456",
+          "type": "t_mapping(t_uint32,t_struct(FillSegment)27807_storage)"
+        }
+      ]
+    },
+    "t_struct(TokenManagerRegistryStorage)32513_storage": {
+      "encoding": "inplace",
+      "label": "struct TokenManagerRegistryStorage",
+      "numberOfBytes": "96",
+      "members": [
+        {
+          "astId": 32505,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "spotManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_contract(ISpotManager)11696"
+        },
+        {
+          "astId": 32509,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountRegistry",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_contract(IAccountRegistry)9247"
+        },
+        {
+          "astId": 32512,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "feeManager",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_address"
+        }
+      ]
+    },
+    "t_struct(TokenStorage)32943_storage": {
+      "encoding": "inplace",
+      "label": "struct TokenStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 32934,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "supportedTokens",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(AddressSet)1116_storage"
+        },
+        {
+          "astId": 32942,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "balance",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_mapping(t_userDefinedValueType(Currency)33032,t_mapping(t_uint32,t_int256))"
+        }
+      ]
+    },
+    "t_struct(TradingAccount)10095_storage": {
+      "encoding": "inplace",
+      "label": "struct IPerpsAccount.TradingAccount",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 10088,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "position",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_struct(Position)10067_storage"
+        },
+        {
+          "astId": 10091,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "orderRisk",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_struct(OrderRisk)10079_storage"
+        },
+        {
+          "astId": 10094,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "restingGaps",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_struct(RestingGaps)10085_storage"
+        }
+      ]
+    },
+    "t_struct(TradingAccountStorage)31339_storage": {
+      "encoding": "inplace",
+      "label": "struct TradingAccountStorage",
+      "numberOfBytes": "128",
+      "members": [
+        {
+          "astId": 31334,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "tradingAccountByMarketId",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_mapping(t_uint16,t_mapping(t_uint32,t_struct(TradingAccount)10095_storage))"
+        },
+        {
+          "astId": 31338,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "accountOrderRisk",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_struct(AccountOrderRiskStorage)31325_storage"
+        }
+      ]
+    },
+    "t_struct(TradingFeeClaimerStorage)31143_storage": {
+      "encoding": "inplace",
+      "label": "struct TradingFeeClaimerStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 31139,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_feeManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 31142,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_recipient",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        }
+      ]
+    },
+    "t_struct(Tree)22021_storage": {
+      "encoding": "inplace",
+      "label": "struct LibPackedSumTree.Tree",
+      "numberOfBytes": "10144",
+      "members": [
+        {
+          "astId": 22010,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sum4096",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_array(t_uint256)2_storage"
+        },
+        {
+          "astId": 22015,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sum256",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_array(t_uint256)22_storage"
+        },
+        {
+          "astId": 22020,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "sum16",
+          "offset": 0,
+          "slot": "24",
+          "type": "t_array(t_uint256)293_storage"
+        }
+      ]
+    },
+    "t_struct(Window)16209_storage": {
+      "encoding": "inplace",
+      "label": "struct LibCumulativeWindow.Window",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 16200,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "total",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 16202,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "windowStart",
+          "offset": 16,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 16204,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "windowBlocks",
+          "offset": 24,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 16206,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "limit",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint128"
+        },
+        {
+          "astId": 16208,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "previousTotal",
+          "offset": 16,
+          "slot": "1",
+          "type": "t_uint128"
+        }
+      ]
+    },
+    "t_uint112": {
+      "encoding": "inplace",
+      "label": "uint112",
+      "numberOfBytes": "14"
+    },
+    "t_uint128": {
+      "encoding": "inplace",
+      "label": "uint128",
+      "numberOfBytes": "16"
+    },
+    "t_uint16": {
+      "encoding": "inplace",
+      "label": "uint16",
+      "numberOfBytes": "2"
+    },
+    "t_uint160": {
+      "encoding": "inplace",
+      "label": "uint160",
+      "numberOfBytes": "20"
+    },
+    "t_uint224": {
+      "encoding": "inplace",
+      "label": "uint224",
+      "numberOfBytes": "28"
+    },
+    "t_uint24": {
+      "encoding": "inplace",
+      "label": "uint24",
+      "numberOfBytes": "3"
+    },
+    "t_uint256": {
+      "encoding": "inplace",
+      "label": "uint256",
+      "numberOfBytes": "32"
+    },
+    "t_uint32": {
+      "encoding": "inplace",
+      "label": "uint32",
+      "numberOfBytes": "4"
+    },
+    "t_uint40": {
+      "encoding": "inplace",
+      "label": "uint40",
+      "numberOfBytes": "5"
+    },
+    "t_uint64": {
+      "encoding": "inplace",
+      "label": "uint64",
+      "numberOfBytes": "8"
+    },
+    "t_uint72": {
+      "encoding": "inplace",
+      "label": "uint72",
+      "numberOfBytes": "9"
+    },
+    "t_uint8": {
+      "encoding": "inplace",
+      "label": "uint8",
+      "numberOfBytes": "1"
+    },
+    "t_uint80": {
+      "encoding": "inplace",
+      "label": "uint80",
+      "numberOfBytes": "10"
+    },
+    "t_uint88": {
+      "encoding": "inplace",
+      "label": "uint88",
+      "numberOfBytes": "11"
+    },
+    "t_uint96": {
+      "encoding": "inplace",
+      "label": "uint96",
+      "numberOfBytes": "12"
+    },
+    "t_userDefinedValueType(Currency)33032": {
+      "encoding": "inplace",
+      "label": "Currency",
+      "numberOfBytes": "20"
+    },
+    "t_userDefinedValueType(RestingOrderId)33299": {
+      "encoding": "inplace",
+      "label": "RestingOrderId",
+      "numberOfBytes": "5"
+    },
+    "t_userDefinedValueType(Tick)30158": {
+      "encoding": "inplace",
+      "label": "Tick",
+      "numberOfBytes": "3"
+    }
+  }
+}

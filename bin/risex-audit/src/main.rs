@@ -1,2 +1,8 @@
 //! Event-completeness audit tooling.
-fn main() {}
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    eprintln!("risex-audit has no commands yet");
+    ExitCode::FAILURE
+}

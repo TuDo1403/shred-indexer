@@ -6,13 +6,18 @@ mainnet since block 26,616,862.
 
 ## Result
 
-- No field was found that is written with no related event in the same transaction.
-- No field is classed as a strict gap. Every observed write is either carried by an event or happens only in
-  transactions whose events carry its inputs.
+- Among the sampled transactions, every write to a field the reducer needs happened in a transaction that also
+  emitted an event of the kind that causes it (a fill, a settlement, a deposit, and so on). No strict gap was
+  observed.
+- That is weaker than "no gap exists", for three reasons. The sample only contains transactions that emitted at
+  least one tracked event, so a write in a transaction with no event at all could not appear in it. The evidence
+  is that event names co-occur in the transaction, not that the event's account and market were matched to the
+  slot's. And some values depend on state beyond the event's arguments: resting gaps and the isolated settlement
+  credit both depend on the mark price at that transaction.
 - "Derivable" is a claim about inputs, not a proof. For the fields marked **unproven** the reducer has to mirror
   contract arithmetic exactly, and that is only established by the differential tests of plans 3 and 4. Three of
   them are worth a contract event regardless (section 3).
-- This is a sample. Section 4 lists what it did not exercise.
+- Section 4 lists what the sample did not exercise.
 
 ## 1. How the evidence was produced
 
@@ -26,9 +31,10 @@ mainnet since block 26,616,862.
 
 | Measure | Value |
 |---|---|
+| Transactions sampled / with a write to a tracked contract | 241 / 238 |
 | Storage slots written (tracked contracts) | 4,271 |
-| Resolved to a storage root | 4,268 (99.9%) |
-| Named to a struct member | 3,855; the rest are `authorization` and `stork`, which use plain storage |
+| Resolved to a storage root | 4,268 (99.9%); the other 3 are the reduce-only index (section 4) |
+| Named to a struct member | 3,855; of the rest, 413 are `authorization` (174) and `stork` (239), which use plain storage |
 | Traces refused by the node | 0 |
 | Preimages discarded on verification | 0 |
 | Distinct (contract, field, member) | 106 |
@@ -46,7 +52,7 @@ reducer recomputes), **Not needed** (a cache, index or bookkeeping the reducer's
 | `TradingAccount.tradingAccountByMarketId[·][·].position` | `size`, `quoteAmount`, `lastFundingPayment` | Derivable, unproven | Written only with `OnTakeLevel` (taker), `OnSettleMakerChunk` (maker), `MatchOtcOrder` (takeover). Order ids embed the user. Mirror `LibPerpsPosition.applyFill` (`src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:101`) |
 | same | `leverage` | Emitted | `UpdateLeverage(account, marketId, old, new)`; all 4 writes carry it |
 | same | `marginMode` | Emitted | `UpdateMarginMode(account, marketId, old, new)` |
-| same | `isolatedUsdcBalance` | Emitted in part; otherwise Derivable, unproven | `UpdateIsolatedPositionMarginBalance(old, new)` covers explicit changes (3 txs). 7 other txs change it with no such event: maker settlement credit (`LibPerpsTradeSettlement.sol:254`) and takeover. See 3.2 |
+| same | `isolatedUsdcBalance` | Emitted in part; otherwise Derivable, unproven | `UpdateIsolatedPositionMarginBalance(old, new)` covers explicit changes (3 txs). 10 other txs change it with no such event: 5 maker settlements (credit at `LibPerpsTradeSettlement.sol:254`), 3 takeovers, and 2 taker fills (inside the `applyFill` transition, `LibPerpsPosition.sol:285`, `:292`, `:297`). See 3.2 |
 | `…[·][·].orderRisk` | `notional`, `buyOpenSteps`, `sellOpenSteps`, `flags` | Derivable, unproven | Written with `PlaceOrder`, `CancelOrder`, `OnSettleMakerChunk`, takeover. Mirror `LibPerpsOrderRisk.addOrder`/`reduceOrder` (`LibPerpsOrderRisk.sol:113`, `:132`); releases are `mulWad` floors |
 | `…[·][·].restingGaps` | `bid`, `ask` | Derivable, unproven | Written when an order rests (`LibPerpsOrders.sol:115`, `:201`). The gap is limit price against mark price at that instant, so it needs the exact mark at that transaction. See 3.3 |
 | `PerpsMarket.marketById[·]` | `openInterest` | Derivable | Sum of position sizes (`LibPerpsMarket.sol:176`) |
@@ -67,9 +73,9 @@ reducer recomputes), **Not needed** (a cache, index or bookkeeping the reducer's
 | Field | Members | Class | Evidence |
 |---|---|---|---|
 | `Fee{·}.feeTiers[·].maker` / `.taker` | `feeBps`, `isSet` | Emitted | `UpdateFeeTier(protocol, account, old, new)` |
-| `Fee{·}.feeBalances[·]` | `totalCollected` | Emitted | `CollectedFees` / `DeductedFees(protocol, token, amount)` in every writing transaction |
+| `Fee{·}.feeBalances[·]` | `totalCollected` | Derivable | `CollectedFees` / `DeductedFees(protocol, token, amount)` in every writing transaction; the events carry the change, not the new total |
 | same | `pendingDeferred` | Not needed | Protocol-side deferred maker-fee accounting; no account or book state depends on it |
-| `BuilderCode.builderFeesByProtocol[·][·][·]`, `vaultConfigByProtocol[·].outstandingFeesWad` | value | Emitted | `CollectedBuilderFees`, `ClaimedBuilderFees` |
+| `BuilderCode.builderFeesByProtocol[·][·][·]`, `vaultConfigByProtocol[·].outstandingFeesWad` | value | Derivable | `CollectedBuilderFees`, `ClaimedBuilderFees` carry the changes |
 
 The fee a trade charges the user is in the fill events themselves (`OnTakeLevel.takerFee`,
 `OnSettleMakerChunk.makerFee`), with the rates snapshotted in `PlaceOrder.fee`.
@@ -105,7 +111,7 @@ The risk bot's replica already reproduces the mark price from these events at ze
 
 | Field | Members | Class | Evidence |
 |---|---|---|---|
-| `BOOK.orderById.metadataByOrderId[·]` | `sizeSteps`, `tick`, `feeBps`, `builderFeeBps`, `builderId` | Emitted | `PlaceOrder(orderId, orderParams, fee)` |
+| `BOOK.orderById.metadataByOrderId[·]` | `sizeSteps`, `tick`, `feeBps`, `builderFeeBps`, `builderId` | Emitted at placement; Derivable at removal | `PlaceOrder(orderId, orderParams, fee)` sets them. 42 writing transactions have no `PlaceOrder`: 26 cancels and 16 settlements that clear the record (`CancelOrder`, `OnSettleMakerChunk.makerFullyClaimed`) |
 | same | `claimedStepsPlusOne` | Derivable | `OnSettleMakerChunk.claimSize` per maker order |
 | same | `flags`, `seqId`, `epochId`, `queueIndexInEpoch` | Derivable | Queue position and expiry bucket: follow from placement order, `ttlUnits` and block timestamp |
 | `BOOK.orderById.openOrdersByUserId[·]` | `buyBitmap`, `sellBitmap` | Derivable | The order id carries user, side and slot |
@@ -117,8 +123,10 @@ The risk bot's replica already reproduces the mark price from these events at ze
 
 ### authorization
 
-Not needed. Its writes (`plain+51[·]`, `plain+50[·][·]`) accompany every order and `AllowanceConsumed`: nonce and
-allowance bookkeeping, outside account and book state.
+Not needed, on the reading that it holds nonces, allowances and signer registrations. Its writes
+(`plain+51[·]`, `plain+50[·][·]`) accompany orders, `AllowanceConsumed`, `RevokeSigner`, `Approval`,
+`UpdateLeverage` and `BuilderMaxFeeApproved`. Its storage is not namespaced, so its fields were not named, and
+whether the reducer needs signer state is a design question for plan 3.
 
 ## 3. Recommended contract events
 
@@ -148,13 +156,14 @@ event CollateralBalanceUpdated(uint32 indexed userId, address indexed token, int
 
 ### 3.2 Isolated margin credited during settlement and takeover
 
-- `position.isolatedUsdcBalance` changes at `LibPerpsTradeSettlement.sol:254` (the execution-loss credit a maker
-  chunk gives an Isolated position) and during takeover, without `UpdateIsolatedPositionMarginBalance`.
-- Seen in 4 maker-settlement transactions and 3 takeovers. Examples:
+- `position.isolatedUsdcBalance` changes without `UpdateIsolatedPositionMarginBalance` in three paths: the
+  execution-loss credit a maker chunk gives an Isolated position (`LibPerpsTradeSettlement.sol:254`), takeover,
+  and a taker fill on an Isolated position (`LibPerpsPosition.sol:285`, `:292`, `:297`, inside `applyFill`).
+- Seen in 5 maker settlements, 3 takeovers and 2 taker fills. Examples:
   `0x3177ca13860ddfcf44bab146930268f3eed4b196549bcbd90795a56a32221c15` (settlement),
   `0x6ab8bde4a15f20bfd817b47f16fdd77fdc33d605f5fa98e80a06ebe8bb96f692` (takeover).
 - Suggested: emit the existing `UpdateIsolatedPositionMarginBalance(account, marketId, oldBalance, newBalance)` at
-  those sites.
+  all three. The settlement credit depends on the mark price, so it is the one that most needs the event.
 
 ### 3.3 Resting gaps set at placement
 
@@ -166,11 +175,19 @@ event CollateralBalanceUpdated(uint32 indexed userId, address indexed token, int
 
 ## 4. Not covered by this audit
 
-- **Three slots did not resolve**, all in `orders_manager`, all in transactions with `OrderWithBuilder`:
-  `0xd5373d318ce6d6e5534a8a8055ebfcbea15d5e3e9fb3d0af99dd63849391ca26`,
+- **Transactions with no tracked event.** The sampler skips them, so a write that no event accompanies at all is
+  outside this audit by construction. Sampling tracked-contract writes in such transactions is the next check.
+- **Storage the hash-path method cannot reach.** Three slots in `orders_manager` did not resolve
+  (`0xd5373d318ce6d6e5534a8a8055ebfcbea15d5e3e9fb3d0af99dd63849391ca26`,
   `0xac4ff89d9f2e39449b642f41af72dfa83c73bf723f3f6dc34621be33403dcb52`,
-  `0x7a1244e547a3e4ef95d83433b7c99c76aa1a878a4b4777d6d165debf42a94817`. Their hash inputs were not recoverable
-  from `MSTORE` steps.
+  `0x7a1244e547a3e4ef95d83433b7c99c76aa1a878a4b4777d6d165debf42a94817`). They are the reduce-only index:
+  `IOrdersManager.ReduceOnlyIndex { uint128 bitmap; bool ready; }`, stored at a fixed prefix OR-ed with a key
+  (`_PREFIX | key`, `src/libraries/order-book/LibReduceOnlyIndex.sol:17`, `:77`), with no hashing. It is written
+  when a reduce-only order is placed. It is unclassified here; it looks derivable from `PlaceOrder.reduceOnly` and
+  the order's slot, but that was not examined. `LibFeeEnvelopeStorage.sol:10` is a second storage area of the same
+  kind, not written in the sample.
+- **Thin samples.** Dividend: one transaction. OTC match and takeover: four transactions in one block
+  (26,711,669). Liquidation: one episode (blocks 26,719,638 to 26,719,648). Fee tiers: two transactions.
 - **Events with no transaction since the v0.1.30 upgrade:** `ADL`, `CollateralTransferred`, `OrderBatchItemFailed`,
   `RestingGapsBackfilled`, `SetMarketLock`, `SetOpenInterestLimit`, `UpdateMarketConfig`, `UpdateMarketFeeTier`,
   `OpenMarket`, `BuilderRegistered`, `BuilderActivated`, `WithdrawTradingFees`, `UpdateRelayerFeeTier`,

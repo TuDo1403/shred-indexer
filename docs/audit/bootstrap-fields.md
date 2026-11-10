@@ -13,8 +13,12 @@ Every field can be read as raw storage. `risex-audit` resolved 99.9% of written 
 `audit/roots.toml`.
 
 Views exist for some fields and are named where known. Which remaining fields have a view was not checked; raw
-reads cover all of them, so the import does not depend on that answer. One path for everything is also simpler
-than mixing views and slots.
+reads cover every field in the table below, so the import does not depend on that answer. One path for everything
+is also simpler than mixing views and slots.
+
+Two storage areas are not hash paths and are not in the table: the reduce-only index (`_PREFIX | key`,
+`LibReduceOnlyIndex.sol:17`) and the fee envelope (`LibFeeEnvelopeStorage.sol:10`). The audit left the reduce-only
+index unclassified; if the reducer needs it, its slots are computed from the prefix and key directly.
 
 `{P}` is the protocol selector: the order book and fee namespaces live at `keccak256(perpsManager ‖ root)`.
 
@@ -53,6 +57,10 @@ than mixing views and slots.
 | Match sequence | `BOOK.queue.nextMatchSeq` | raw |
 | Expiry buckets | `BOOK.orderById.expiryQueue.*` | raw; needed only if the reducer mirrors expiry (audit open item) |
 | Address to user id | `AccountRegistry.s_userIdByAccount[address]`, `s_packedAddresses[·]` | raw |
+
+Not imported although derivable: protocol fee totals (`Fee{P}.feeBalances[·].totalCollected`) and builder fee
+balances. They are protocol accounting, not account or book state; import them only if the indexer is to report
+fee totals.
 
 Not imported (classed Not needed): order-risk aggregation tree, tick index sums, side aggregates, the settlement
 heap, withdrawal rate-limit buckets, permit nonces, deferred-fee accounting, authorization storage.

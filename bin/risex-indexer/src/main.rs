@@ -24,6 +24,35 @@ enum Command {
     /// Decode every log in a block range and report coverage. Exits 1 if a tracked contract emitted a log
     /// that does not decode.
     Scan(ScanArgs),
+    /// Follow the live shred stream, printing totals and optionally recording one audit row per shred.
+    /// Exits 1 if a tracked contract emitted a log that does not decode.
+    Tail(TailArgs),
+}
+
+#[derive(Debug, Args)]
+struct TailArgs {
+    /// Config file listing the tracked contracts.
+    #[arg(long)]
+    config: PathBuf,
+    /// WebSocket endpoint serving the `shreds` subscription.
+    #[arg(long)]
+    ws: Url,
+    /// Append one JSON line per shred that touched a tracked contract to this file.
+    #[arg(long)]
+    audit: Option<PathBuf>,
+    /// Stop after this many seconds. Without it, runs until Ctrl-C.
+    #[arg(long)]
+    seconds: Option<u64>,
+}
+
+async fn tail(args: TailArgs) -> eyre::Result<ExitCode> {
+    let emitters = Emitters::load(&args.config)?;
+    let totals = risex_indexer::tail::run(&emitters, args.ws, args.audit, args.seconds).await?;
+    Ok(if totals.undecodable == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 #[derive(Debug, Args)]
@@ -152,5 +181,6 @@ async fn main() -> eyre::Result<ExitCode> {
         .init();
     match Cli::parse().command {
         Command::Scan(args) => scan(args).await,
+        Command::Tail(args) => tail(args).await,
     }
 }

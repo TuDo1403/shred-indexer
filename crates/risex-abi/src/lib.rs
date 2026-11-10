@@ -93,7 +93,12 @@ pub fn event_name(topic0: &B256) -> Option<&'static str> {
 
 /// Decodes one log into a typed event.
 pub fn decode(log: &Log) -> Result<Event, DecodeError> {
-    let topics = log.topics();
+    decode_raw(log.topics(), &log.data.data)
+}
+
+/// Decodes an event from its topics and data, for callers that hold a log in another representation (a
+/// shred's wire log, for example) and would otherwise copy it into a [`Log`] first.
+pub fn decode_raw(topics: &[B256], data: &[u8]) -> Result<Event, DecodeError> {
     let Some(&topic0) = topics.first() else {
         return Err(DecodeError::NoTopics);
     };
@@ -102,7 +107,7 @@ pub fn decode(log: &Log) -> Result<Event, DecodeError> {
         reason: e.to_string(),
     };
     if topic0 == ValueUpdate::SIGNATURE_HASH {
-        return ValueUpdate::decode_raw_log(topics, &log.data.data)
+        return ValueUpdate::decode_raw_log(topics, data)
             .map(Event::Stork)
             .map_err(malformed);
     }
@@ -111,7 +116,7 @@ pub fn decode(log: &Log) -> Result<Event, DecodeError> {
     if !NAMES.contains_key(&topic0) {
         return Err(DecodeError::UnknownTopic(topic0));
     }
-    RisexEventsEvents::decode_raw_log(topics, &log.data.data)
+    RisexEventsEvents::decode_raw_log(topics, data)
         .map(Event::Risex)
         .map_err(malformed)
 }

@@ -12,6 +12,7 @@ workspace = true
 alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http", "reqwest-rustls-tls"] }
 clap = { version = "4", features = ["derive"] }
 eyre = "0.6"
+futures-util = "0.3"
 risex-abi.workspace = true
 risex-indexer = { path = "../risex-indexer" }
 risex-source.workspace = true

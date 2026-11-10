@@ -3558,6 +3558,7 @@ dependencies = [
  "alloy",
  "clap",
  "eyre",
+ "futures-util",
  "risex-abi",
  "risex-indexer",
  "risex-source",

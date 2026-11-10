@@ -6,7 +6,9 @@
 # variable per namespace struct, importing the structs from the contracts repository by path. Nothing is
 # written inside the contracts repository.
 #
-# usage: scripts/sync-layout.sh <path-to-risex-contracts>
+# usage: scripts/sync-layout.sh <path-to-risex-contracts> [source label]
+#
+# The tree does not have to be a git checkout: pass a label (a tag, say) when it is an extracted archive.
 set -euo pipefail
 
 contracts="$(cd "${1:?usage: sync-layout.sh <path-to-risex-contracts>}" && pwd)"
@@ -68,5 +70,5 @@ done > "$dir/namespaces.txt"
 } > "$dir/harness/Harness.sol"
 
 forge inspect --root "$dir" Harness storageLayout --json > "$dir/layout.json"
-git -C "$contracts" rev-parse HEAD > "$dir/SOURCE"
+echo "${2:-$(git -C "$contracts" rev-parse HEAD)}" > "$dir/SOURCE"
 echo "wrote layout for $(wc -l < "$dir/namespaces.txt" | tr -d ' ') namespaces, $(jq '.types | length' "$dir/layout.json") types"

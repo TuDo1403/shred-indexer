@@ -15,6 +15,7 @@ use alloy::{
     providers::{Provider, RootProvider},
 };
 use eyre::{WrapErr, bail};
+use futures_util::{StreamExt, stream};
 use risex_abi::{decode, event_name};
 use risex_indexer::config::Emitters;
 use risex_source::{BlockSource, FileSource, SourceError, TxLogs};
@@ -240,6 +241,45 @@ async fn sample_recorded(args: &CollectArgs, emitters: &Emitters) -> eyre::Resul
     Ok(samples)
 }
 
+/// Traces requested from the node at once. Each response can run to hundreds of megabytes before it is reduced
+/// to preimages, so this also bounds memory.
+const CONCURRENT_TRACES: usize = 6;
+
+/// Fetches one transaction's storage diff and the preimages from its trace. The preimages are `None` when the
+/// node refuses the trace as too large.
+async fn fetch(
+    provider: &RootProvider,
+    tx: B256,
+) -> eyre::Result<(PrestateDiff, Option<(Preimages, u32)>)> {
+    let diff: PrestateDiff = provider
+        .raw_request(
+            "debug_traceTransaction".into(),
+            (
+                tx,
+                json!({ "tracer": "prestateTracer", "tracerConfig": { "diffMode": true } }),
+            ),
+        )
+        .await
+        .wrap_err_with(|| format!("storage diff of {tx}"))?;
+
+    // Memory is left out: with it the node's response exceeds its size cap. `trace.rs` explains how the hash
+    // inputs are recovered without it.
+    let trace: Result<Trace, _> = provider
+        .raw_request(
+            "debug_traceTransaction".into(),
+            (
+                tx,
+                json!({ "enableMemory": false, "disableStorage": true, "enableReturnData": false }),
+            ),
+        )
+        .await;
+    match trace {
+        Ok(trace) => Ok((diff, Some(Preimages::from_steps(&trace.struct_logs)))),
+        Err(e) if e.to_string().contains("Response is too big") => Ok((diff, None)),
+        Err(e) => Err(e).wrap_err_with(|| format!("trace of {tx}")),
+    }
+}
+
 /// Runs the `collect` command.
 pub async fn run(args: CollectArgs) -> eyre::Result<()> {
     let emitters = Emitters::load(&args.config)?;
@@ -292,40 +332,25 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
     let mut preimages = Preimages::default();
     let mut diffs = Vec::with_capacity(samples.len());
     let (mut trace_too_big, mut discarded) = (0u32, 0u32);
-    for (i, sample) in samples.iter().enumerate() {
-        let diff: PrestateDiff = provider
-            .raw_request(
-                "debug_traceTransaction".into(),
-                (
-                    sample.tx,
-                    json!({ "tracer": "prestateTracer", "tracerConfig": { "diffMode": true } }),
-                ),
-            )
-            .await
-            .wrap_err_with(|| format!("storage diff of {}", sample.tx))?;
+    // A trace takes the node tens of seconds, nearly all of it waiting, so several are requested at once.
+    // `buffered` keeps the results in sample order, which the zip with `samples` below relies on.
+    let mut fetched = stream::iter(&samples)
+        .map(|sample| fetch(&provider, sample.tx))
+        .buffered(CONCURRENT_TRACES);
+    while let Some(result) = fetched.next().await {
+        let (diff, trace) = result?;
         diffs.push(diff);
-
-        // Memory is left out: with it the node's response exceeds its size cap. `trace.rs` explains how the
-        // hash inputs are recovered without it.
-        let trace: Result<Trace, _> = provider
-            .raw_request(
-                "debug_traceTransaction".into(),
-                (sample.tx, json!({ "enableMemory": false, "disableStorage": true, "enableReturnData": false })),
-            )
-            .await;
         match trace {
-            Ok(trace) => {
-                let (found, bad) = Preimages::from_steps(&trace.struct_logs);
+            Some((found, bad)) => {
                 preimages.merge(found);
                 discarded += bad;
             }
-            Err(e) if e.to_string().contains("Response is too big") => trace_too_big += 1,
-            Err(e) => return Err(e).wrap_err_with(|| format!("trace of {}", sample.tx)),
+            None => trace_too_big += 1,
         }
-        if (i + 1).is_multiple_of(10) {
+        if diffs.len().is_multiple_of(10) {
             eprintln!(
                 "traced {}/{} ({} preimages)",
-                i + 1,
+                diffs.len(),
                 samples.len(),
                 preimages.len()
             );

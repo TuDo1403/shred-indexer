@@ -1,8 +1,24 @@
 //! Event-completeness audit tooling.
 
-use std::process::ExitCode;
+use clap::{Parser, Subcommand};
+use risex_audit::collect::{self, CollectArgs};
 
-fn main() -> ExitCode {
-    eprintln!("risex-audit has no commands yet");
-    ExitCode::FAILURE
+#[derive(Debug, Parser)]
+#[command(version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Sample transactions and write one row per storage slot each one wrote.
+    Collect(CollectArgs),
+}
+
+#[tokio::main]
+async fn main() -> eyre::Result<()> {
+    match Cli::parse().command {
+        Command::Collect(args) => collect::run(args).await,
+    }
 }

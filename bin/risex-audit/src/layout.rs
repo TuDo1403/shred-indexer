@@ -45,6 +45,8 @@ struct RawType {
     base: Option<String>,
     /// Value type of a mapping.
     value: Option<String>,
+    /// Key type of a mapping.
+    key: Option<String>,
 }
 
 impl RawType {
@@ -242,13 +244,56 @@ enum Position {
 
 /// Names the slot at `path`. `None` when the namespace has no layout or the path does not fit its types.
 pub fn name(path: &Path, layout: &Layout) -> Option<Named> {
-    let mut label = path.namespace.clone();
+    let ty = layout.namespaces.get(&path.namespace)?;
+    if let Some(named) = walk(layout, ty, path.namespace.clone(), path.offset, &path.hops) {
+        return Some(named);
+    }
+    // Some namespaces (the order book, fees) are instantiated once per protocol: the library places the struct
+    // at `keccak(protocol ‖ root)` instead of at the root. Their paths start with a key hop at the root that
+    // the struct's own layout does not describe. The plain reading above fails for those, either because the
+    // root slot holds no mapping or because an address does not fit that mapping's key type, so the leading
+    // key is read as the instance selector and the walk restarts inside the struct.
+    //
+    // The selector is a contract address. Requiring a key wider than 8 bytes keeps a small integer key (a
+    // market or user id on a path that simply does not fit) from being mistaken for one.
+    let (first, rest) = path.hops.split_first()?;
+    let is_selector =
+        matches!(&first.kind, HopKind::Key(key) if key.0[..24].iter().any(|b| *b != 0));
+    if path.offset != 0 || !is_selector {
+        return None;
+    }
+    walk(
+        layout,
+        ty,
+        format!("{}{{·}}", path.namespace),
+        first.offset,
+        rest,
+    )
+}
+
+/// Whether `key` fits a mapping key of type `key_ty`. Keys are hashed left-padded to 32 bytes, so a value wider
+/// than the key type cannot have been a lookup in that mapping.
+fn key_fits(layout: &Layout, key_ty: Option<&str>, key: &alloy::primitives::B256) -> bool {
+    match key_ty.and_then(|id| layout.bytes(id)) {
+        Some(bytes) if bytes < 32 => key.0[..32 - bytes as usize].iter().all(|b| *b == 0),
+        _ => true,
+    }
+}
+
+/// Walks `hops` from `remaining` slots into the struct `ty`, extending `label`.
+fn walk(
+    layout: &Layout,
+    ty: &str,
+    mut label: String,
+    remaining: u64,
+    hops: &[crate::resolve::Hop],
+) -> Option<Named> {
     let mut position = Position::In {
-        ty: layout.namespaces.get(&path.namespace)?.clone(),
-        remaining: path.offset,
+        ty: ty.to_owned(),
+        remaining,
     };
 
-    for hop in &path.hops {
+    for hop in hops {
         // A hop leaves from a mapping or a dynamic array.
         let hashed = match position {
             Position::In { ty, remaining } => match land(layout, &ty, remaining, &mut label, "")? {
@@ -264,7 +309,9 @@ pub fn name(path: &Path, layout: &Layout) -> Option<Named> {
         };
         let raw = layout.ty(&hashed)?;
         let inner = match (&hop.kind, raw.encoding.as_str()) {
-            (HopKind::Key(_), "mapping") => raw.value.clone()?,
+            (HopKind::Key(key), "mapping") if key_fits(layout, raw.key.as_deref(), key) => {
+                raw.value.clone()?
+            }
             (HopKind::Index, "dynamic_array") => raw.base.clone()?,
             _ => return None,
         };

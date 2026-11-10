@@ -38,7 +38,9 @@ const TOY: &str = r#"{
     "t_uint112": { "encoding": "inplace", "label": "uint112", "numberOfBytes": "14" },
     "t_uint256": { "encoding": "inplace", "label": "uint256", "numberOfBytes": "32" },
     "t_uint64":  { "encoding": "inplace", "label": "uint64",  "numberOfBytes": "8" },
-    "t_uint8":   { "encoding": "inplace", "label": "uint8",   "numberOfBytes": "1" }
+    "t_uint8":   { "encoding": "inplace", "label": "uint8",   "numberOfBytes": "1" },
+    "t_uint16":  { "encoding": "inplace", "label": "uint16",  "numberOfBytes": "2" },
+    "t_uint32":  { "encoding": "inplace", "label": "uint32",  "numberOfBytes": "4" }
   }
 }"#;
 
@@ -191,4 +193,60 @@ fn generated_layout_names_the_fixture_order_risk_slot() {
             "flags"
         ]
     );
+}
+
+fn wide_key(offset: u64) -> Hop {
+    // A 20-byte address: too wide for the toy's uint16 and uint32 mapping keys.
+    Hop {
+        kind: HopKind::Key(B256::left_padding_from(&[0x53; 20])),
+        offset,
+    }
+}
+
+/// A key wider than the mapping's key type cannot be a lookup in that mapping.
+#[test]
+fn key_wider_than_the_mapping_key_type_is_rejected() {
+    assert!(name(&path(1, vec![wide_key(0), key(0)]), &toy()).is_none());
+}
+
+/// Some namespaces are instantiated once per protocol at `keccak(protocol ‖ root)`: the path then starts with
+/// an address key at the root that the struct's own layout knows nothing about.
+#[test]
+fn namespace_scoped_by_a_leading_key() {
+    assert_eq!(
+        members(&path(0, vec![wide_key(1), key(0), key(1)])),
+        (
+            "x.y{·}.m[·][·]".into(),
+            vec![("lev".into(), 0, 1), ("bal".into(), 1, 14)]
+        )
+    );
+    assert_eq!(
+        members(&path(0, vec![wide_key(0)])),
+        (
+            "x.y{·}".into(),
+            vec![("a".into(), 0, 16), ("b".into(), 16, 16)]
+        )
+    );
+}
+
+#[test]
+fn generated_layout_names_a_scoped_order_book_slot() {
+    let layout = Layout::load(FsPath::new(LAYOUT_JSON)).unwrap();
+    let roots = Roots::load(FsPath::new(ROOTS_TOML)).unwrap();
+    let pre = fixture_preimages();
+    let want = "risex.storage.orderbook.MarketBook+0[0x53f10facfc8965750494e6965f5d6da39b41d852][0x2]+2[0x32e6a]+1";
+    let p = fixture_slots()
+        .iter()
+        .filter_map(|(_, s)| resolve(*s, &pre, &roots))
+        .find(|p| p.to_string() == want)
+        .unwrap();
+    let named = name(&p, &layout).unwrap();
+    assert!(
+        named
+            .label
+            .starts_with("risex.storage.orderbook.MarketBook{·}.bookByMarketId[·]."),
+        "{}",
+        named.label
+    );
+    assert!(!named.members.is_empty());
 }

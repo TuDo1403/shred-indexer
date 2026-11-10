@@ -175,8 +175,14 @@ event CollateralBalanceUpdated(uint32 indexed userId, address indexed token, int
 
 ## 4. Not covered by this audit
 
-- **Transactions with no tracked event.** The sampler skips them, so a write that no event accompanies at all is
-  outside this audit by construction. Sampling tracked-contract writes in such transactions is the next check.
+- **Transactions with no tracked event** are skipped by the sampler, so they were checked separately against the
+  ten-minute shred recording of plan 1 (`recordings/audit.jsonl`, 262,611 shreds that wrote tracked storage). 141
+  of them emitted no tracked event. 136 wrote only `authorization`. The other 5 also wrote `perps_manager`; the
+  4 with a known transaction index were attributed (`0x9b855b35…2c6d`, `0xd7d3641a…e746`, `0xf848c233…2c31`,
+  `0x4d477a38…39e7`) and wrote only `TradingAccount.accountOrderRisk` dirty flags (`dirtyMarketsByBucket`,
+  `dirtyMarketBuckets`), which are classed Not needed. They are successful router calls with empty logs. So no
+  field the reducer needs was written silently in that window. The limits: ten minutes of mainnet, and the 136
+  authorization-only shreds were identified by contract, with two attributed to fields.
 - **Storage the hash-path method cannot reach.** Three slots in `orders_manager` did not resolve
   (`0xd5373d318ce6d6e5534a8a8055ebfcbea15d5e3e9fb3d0af99dd63849391ca26`,
   `0xac4ff89d9f2e39449b642f41af72dfa83c73bf723f3f6dc34621be33403dcb52`,

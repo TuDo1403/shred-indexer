@@ -25,7 +25,8 @@ enum Command {
     /// that does not decode.
     Scan(ScanArgs),
     /// Follow the live shred stream, printing totals and optionally recording one audit row per shred.
-    /// Exits 1 if a tracked contract emitted a log that does not decode.
+    /// Exits 1 if no shred arrived, a frame did not parse, the node reported an error, or a tracked contract
+    /// emitted a log that does not decode.
     Tail(TailArgs),
 }
 
@@ -48,7 +49,7 @@ struct TailArgs {
 async fn tail(args: TailArgs) -> eyre::Result<ExitCode> {
     let emitters = Emitters::load(&args.config)?;
     let totals = risex_indexer::tail::run(&emitters, args.ws, args.audit, args.seconds).await?;
-    Ok(if totals.undecodable == 0 {
+    Ok(if totals.healthy() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

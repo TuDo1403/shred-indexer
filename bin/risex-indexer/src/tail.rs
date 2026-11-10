@@ -9,12 +9,15 @@ use std::{
     fs::OpenOptions,
     io::{BufWriter, Write},
     path::PathBuf,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use eyre::WrapErr;
 use risex_abi::{decode_raw, event_name};
-use risex_source::shred::{GapReason, Shred, StreamConfig, StreamItem, run_stream};
+use risex_source::shred::{
+    GapReason, Shred, StreamConfig, StreamItem, StreamStats, run_stream_with_stats,
+};
 use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 use url::Url;
@@ -152,16 +155,37 @@ pub struct Totals {
     pub shreds_with_silent: u64,
     /// Stream discontinuities by reason: shred index, skipped block, reconnect.
     pub gaps: [u64; 3],
+    /// Frames the stream could not parse as a shred.
+    pub malformed: u64,
+    /// JSON-RPC errors the node sent, a rejected subscription for example.
+    pub rpc_errors: u64,
 }
 
 impl Totals {
+    /// Whether the run can be trusted as evidence: shreds arrived, every frame parsed, the node reported no
+    /// error, and every log from a tracked contract decoded.
+    ///
+    /// The stream client reconnects forever and never fails by itself, so a wrong endpoint or a rejected
+    /// subscription would otherwise end as a quiet run of zeros.
+    pub const fn healthy(&self) -> bool {
+        self.shreds > 0 && self.malformed == 0 && self.rpc_errors == 0 && self.undecodable == 0
+    }
+
+    /// Copies the stream client's own counters in.
+    fn absorb(&mut self, stats: &StreamStats) {
+        self.malformed = stats.malformed.load(Ordering::Relaxed);
+        self.rpc_errors = stats.rpc_errors.load(Ordering::Relaxed);
+    }
+
     fn status(&self) -> String {
         format!(
-            "shreds {} txs {} events {} undecodable {} with_state {} with_silent {} gaps[idx {} block {} reconnect {}]",
+            "shreds {} txs {} events {} undecodable {} malformed {} rpc_errors {} with_state {} with_silent {} gaps[idx {} block {} reconnect {}]",
             self.shreds,
             self.txs,
             self.events,
             self.undecodable,
+            self.malformed,
+            self.rpc_errors,
             self.shreds_with_state,
             self.shreds_with_silent,
             self.gaps[0],
@@ -192,7 +216,13 @@ pub async fn run(
 
     let (items_tx, mut items) = mpsc::channel(1024);
     let (stop_tx, stop_rx) = watch::channel(false);
-    let stream = tokio::spawn(run_stream(StreamConfig::new(ws), items_tx, stop_rx));
+    let stats = Arc::new(StreamStats::default());
+    let stream = tokio::spawn(run_stream_with_stats(
+        StreamConfig::new(ws),
+        items_tx,
+        stop_rx,
+        Arc::clone(&stats),
+    ));
 
     let mut totals = Totals::default();
     let mut counter = TxCounter::default();
@@ -233,7 +263,10 @@ pub async fn run(
                 // The stream task ended on its own; nothing more will arrive.
                 None => break,
             },
-            _ = status.tick() => eprintln!("{}", totals.status()),
+            _ = status.tick() => {
+                totals.absorb(&stats);
+                eprintln!("{}", totals.status());
+            }
             _ = &mut deadline => break,
             _ = tokio::signal::ctrl_c() => break,
         }
@@ -245,6 +278,7 @@ pub async fn run(
     if let Some(mut out) = audit {
         out.flush()?;
     }
+    totals.absorb(&stats);
     println!("{}", totals.status());
     Ok(totals)
 }

@@ -121,3 +121,59 @@ fn audit_row_serializes_as_one_json_object() {
     assert_eq!(v["first_tx_index"], 3);
     assert_eq!(v["silent"], json!(["beta"]));
 }
+
+mod health {
+    use risex_indexer::tail::Totals;
+
+    fn ran() -> Totals {
+        Totals {
+            shreds: 10,
+            ..Totals::default()
+        }
+    }
+
+    #[test]
+    fn a_run_that_received_shreds_cleanly_is_healthy() {
+        assert!(ran().healthy());
+    }
+
+    /// A wrong endpoint or a rejected subscription delivers nothing; that must not look like success.
+    #[test]
+    fn a_run_that_received_nothing_is_unhealthy() {
+        assert!(!Totals::default().healthy());
+    }
+
+    #[test]
+    fn subscription_errors_are_unhealthy() {
+        assert!(
+            !Totals {
+                rpc_errors: 1,
+                ..ran()
+            }
+            .healthy()
+        );
+    }
+
+    /// Frames that do not parse as shreds mean the wire format drifted and data was dropped.
+    #[test]
+    fn malformed_frames_are_unhealthy() {
+        assert!(
+            !Totals {
+                malformed: 1,
+                ..ran()
+            }
+            .healthy()
+        );
+    }
+
+    #[test]
+    fn undecodable_logs_are_unhealthy() {
+        assert!(
+            !Totals {
+                undecodable: 1,
+                ..ran()
+            }
+            .healthy()
+        );
+    }
+}

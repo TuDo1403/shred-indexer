@@ -262,10 +262,15 @@ For each confirmed gap, the report contains:
 
 When a fix ships, the reducer switches from the workaround to the event at the upgrade's activation block.
 
-Receipts carry no storage diffs, so a gapped field cannot be recovered from receipts alone. After downtime, or when
-shreds were missed and cannot be refetched, catch-up from receipts is exact for every non-gapped field; gapped
-fields are re-read at a sealed block with the same import path as section 11a **(call)**. With no gaps this never
-happens.
+Receipts carry no storage diffs, but the archive node's `debug_traceTransaction` with the prestate tracer in diff
+mode returns them per transaction (verified in plan 2). After downtime, or when shreds were missed, catch-up from
+receipts is exact for every field events cover, and any field patched from storage is read from that trace. It is
+not an `eth_call`.
+
+Audit result (plan 2, `docs/audit/2026-11-event-completeness.md`, contracts v0.1.30): no strict gap was found in
+241 sampled transactions. Three contract events are recommended to replace exact re-derivations with readable
+values: collateral balance changes during settlement, isolated-margin credits during settlement and takeover, and
+resting gaps at placement. The audit also lists what it did not exercise.
 
 ## 11a. Bootstrap from a pinned block
 
@@ -276,7 +281,8 @@ happens.
   checked-in artifacts.
 - The import must cover queue internals the reducer mirrors: per-level FIFO order with tombstones, fill segments,
   claimed steps, and the settlement scheduler. Where the contract's views do not expose a field, the import reads
-  raw storage slots using the forge storage layout. Which fields need raw reads is the first planning task.
+  raw storage slots using the forge storage layout. `docs/audit/bootstrap-fields.md` lists every field, its storage
+  path and how its keys are enumerated; raw reads cover all of them.
 - The import is validated by running shadow mode (section 12) from the pinned block forward before any consumer
   uses the state.
 
@@ -320,7 +326,11 @@ snapshot age, segment bytes written.
 
 - Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. Views that expose
   margin must take the timestamp as an input.
-- Which bootstrap fields need raw storage reads (section 11a).
+- How matching treats an order past its TTL before any `CancelOrder` is emitted (audit open item, for plan 4).
+- Events with no mainnet transaction since the v0.1.30 upgrade are unaudited: ADL, collateral transfer, market
+  config and market fee-tier changes, market lock, failed batch items, and others listed in the audit.
+- Mainnet runs contracts v0.1.30 (active from block 26,616,862). Layouts and roots are built from that tag; the
+  event ABI was built from a local forge output and should be rebuilt from the deployed tag.
 - Re-measure volume and compression on a peak-trading window.
 - The 128-slot order bitmap is per user per market book (the order registry lives inside each market book).
 - Whether a missed shred can be refetched. The risk bot's stream client only reports the gap today.

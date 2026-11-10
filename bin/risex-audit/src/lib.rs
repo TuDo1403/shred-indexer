@@ -4,5 +4,6 @@
 
 pub mod collect;
 pub mod layout;
+pub mod report;
 pub mod resolve;
 pub mod trace;

@@ -1,0 +1,17 @@
+project_name: risex-indexer
+languages:
+- rust
+ignore_all_files_in_gitignore: true
+ignored_paths:
+- target/
+excluded_tools: []
+included_optional_tools: []
+fixed_tools: []
+base_modes:
+default_modes:
+symbol_info_budget:
+language_backend:
+read_only_memory_patterns: []
+read_only: false
+initial_prompt: ''
+encoding: utf-8

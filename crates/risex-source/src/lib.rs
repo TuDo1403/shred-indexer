@@ -1,0 +1,63 @@
+//! Sources of RISEx logs.
+//!
+//! Every source yields the same shape: a [`Block`] holding the logs of each transaction in chain order.
+//! Consumers never see where a block came from.
+
+use std::future::Future;
+
+use alloy::primitives::{B256, Log};
+
+mod file;
+mod record;
+
+pub use file::FileSource;
+pub use record::{parse_envelope, write_envelope};
+
+/// The logs one transaction emitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TxLogs {
+    /// Position of the transaction in its block.
+    pub tx_index: u32,
+    /// Hash of the transaction.
+    pub tx_hash: B256,
+    /// Logs in emission order. Empty for a transaction that emitted none.
+    pub logs: Vec<Log>,
+}
+
+/// One block's transactions and their logs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// Block number.
+    pub number: u64,
+    /// Block hash.
+    pub hash: B256,
+    /// Block timestamp in seconds. The contracts' expiry and staleness rules read it.
+    pub timestamp: u64,
+    /// Every transaction of the block, ordered by `tx_index`.
+    pub txs: Vec<TxLogs>,
+}
+
+/// Why a source could not produce a block.
+#[derive(Debug, thiserror::Error)]
+pub enum SourceError {
+    /// The source does not have this block yet. Retrying later can succeed.
+    #[error("block {0} is not available yet")]
+    NotYetAvailable(u64),
+    /// The source returned data for this block that does not parse or does not describe this block.
+    #[error("block {block} is malformed: {reason}")]
+    Malformed {
+        /// The block that was requested.
+        block: u64,
+        /// What was wrong, including the offending field where known.
+        reason: String,
+    },
+    /// The source could not be reached or failed while answering.
+    #[error("transport: {0}")]
+    Transport(String),
+}
+
+/// Anything that can produce a block by number.
+pub trait BlockSource {
+    /// Returns block `number` with all of its transactions' logs.
+    fn block(&mut self, number: u64) -> impl Future<Output = Result<Block, SourceError>> + Send;
+}

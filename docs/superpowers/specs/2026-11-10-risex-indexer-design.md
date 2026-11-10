@@ -1,0 +1,330 @@
+# RISEx perps local-state indexer: design
+
+Date: 2026-11-10. Status: draft for approval. Nothing is built yet.
+
+Items marked **(call)** were decided by the author of this document, not by the project owner, and are open to
+override. Every latency and memory number is a target or estimate unless it says "measured".
+
+## 1. Intent
+
+Build a Rust service that reconstructs RISEx perps state (order books, accounts, positions, margin inputs) locally
+from on-chain events, so that consumers such as the liquidator and risk bot read state in-process, with no `eth_call`
+on any runtime path.
+
+Why: `eth_call` is slow and rate-limited, the existing Ponder subgraph is an analytics store and not a low-latency
+state machine, and RISE's event volume makes a naive "store every log in Postgres" design too large.
+
+## 2. Goals, non-goals, anti-goals
+
+Goals
+
+- After a one-time state import at a pinned block (section 11a), state is built only from events, plus the
+  documented gap workaround in section 11.
+- State is exact per transaction index, and matches the contract's **projected** views (stored position plus
+  matched-but-unsettled maker fills), not only settled state.
+- No event log is kept. Persistent storage is snapshots only. A reducer change re-bootstraps from chain state
+  (section 11a) instead of replaying a stored log.
+- Read speed is a primary goal: consumers read native Rust structs, not results of a local EVM call.
+- A snapshot can be copied to another machine, including another CPU architecture, and continued from there.
+- Sized for 1,000+ markets and 100,000+ users on one machine.
+
+Non-goals
+
+- Spot exchange state. Events from the shared `OrdersManager` are filtered to the perps protocol address.
+- Analytics, history queries, and dashboards. The Ponder subgraph keeps that job.
+- A network query API in the first version (see section 5, read path).
+- Changing the deployed contracts. The indexer works with events as deployed.
+
+Anti-goals
+
+- Serving state that has silently diverged from the chain. On any detected divergence the service marks its state
+  unverified and alerts; it does not keep answering as if nothing happened.
+- A database on the hot path.
+
+## 3. Decisions made by the project owner
+
+- Language and libraries: Rust, alloy, with foundry/anvil for backtesting.
+- Projected state is required (not settled-only).
+- Deployed contracts are fixed. Gaps are reported with a suggested contract fix (section 10).
+- No `eth_call` at runtime.
+- Replay starts from a state read at a pinned recent block, with a reducer for the current contract version only.
+  Historical contract versions are out of scope.
+- The first consumer is the Rust risk bot (`risex-risk-bot`, branch `tudo/riskbot-rust`, crate `riskbot`).
+- Margin must match the contract's mark price exactly. The owner's position is that the current contracts emit
+  enough events to rebuild the mark; the audit confirms it.
+
+## 3a. Prior art to reuse
+
+The Rust risk bot already contains a shred-driven mark-price replica (`riskbot/src/replica/`, about 4,400 lines,
+written against the v0.1.29 `RISExOracle`, risex-contracts `82b1a5421`):
+
+- `model.rs`: a pure, bit-exact port of `LibMarkPrice` (premium EMA, median, sampling gate). No I/O.
+- `core.rs`: applies shreds, checks each `PerpsPremiumEmaUpdated` against its own computation, and flags any oracle
+  storage write in the shred's `stateChanges` that no event announced.
+- `stream.rs`: a reconnecting shred WebSocket client that reports sequence gaps.
+- `layout.rs`: the oracle's storage layout and address discovery.
+
+It establishes that shreds carry storage diffs, that the Stork event is `ValueUpdate`, and that the mark's inputs
+are all announced by events. It still reads chain truth once per block through Multicall3 to reconcile; this design
+replaces that with the storage-diff check and moves `eth_call` to setup and verification only. The oracle module of
+`risex-state` and the shred source should be extracted from this code, not rewritten.
+
+## 4. Measured facts
+
+Sample: 240 consecutive RISE mainnet blocks (chain id 4153, blocks 26,708,334 to 26,708,573, 1 s block time), fetched
+with `eth_getBlockReceipts` from the archive RPC. This was a quiet window with very few fills (332 `OnTakeLevel`
+events), so ratios must be re-measured on a busy window before frame sizes are fixed.
+
+- 58,185 txs and 168,280 logs: about 242 tx/s and 700 logs/s.
+- Raw log bytes (address + topics + data): 36.5 MB, or 152 KB per block, 13.1 GB per day.
+- Logs per tx: mean 2.9, p50 2, p90 3, p99 54, max 108. The tail is oracle push txs (1.6% of txs).
+- Byte share: `PlaceOrder` 35.5%, a Stork oracle event (topic0 `0xe24720f4…`, emitter `0xacC0a0cF…`, the `stork`
+  address in `risex-contracts/config/mainnet.toml`; not a RISEx contract, so its ABI is not in the forge output) 15.8%,
+  `PerpsImpactPricesUpdated` 14.1%, `OrderWithClientId` 11.8%, `OracleData` 10.5%, `CancelOrder` 8.2%.
+- Two sampled blocks used 127M and 549M gas of the 2.25B limit.
+
+Compression on 80 held-out blocks (12.19 MB raw):
+
+| Encoding | Size | Ratio |
+|---|---|---|
+| zstd-3, one block per frame | 1.07 MB | 11× |
+| Sign-aware word-trim + event id, zstd-3 + 64 KB dictionary, one block per frame | 593 KB | 20.6× |
+| Same trim, zstd-19, 80 blocks per frame | 400 KB | 30.5× |
+
+Rejected after measurement: Solady `cdCompress` stacked on the trim (3–4% worse after zstd), columnar layout
+(worse than rows), xz (5% smaller, much slower decode).
+
+Contract facts
+
+- Ids are compact: `marketId` u16, `userId` u32, tick u24, order size in u32 steps.
+- Order ids embed the owner and side: `RestingOrderId` is side (1 bit) + `userId` (32) + slot (7, so 128 slots);
+  `WideOrderId` (56 bits) adds a resting/ephemeral bit and a 20-bit nonce for ephemeral orders.
+- `OnTakeLevel` (taker fill at one tick) names no makers. Makers are settled later by `OnSettleMakerChunk`, which
+  names the maker order. Between the two, the contract's views already count the maker as filled.
+- Stored position is 64 bytes: `int128 size`, `int128 quoteAmount`, `int128 lastFundingPayment`, leverage, margin
+  mode, `uint112 isolatedUsdcBalance`.
+- RISE shreds are per-tx mini-blocks delivered over WebSocket in about 3–5 ms. Each carries receipts, a starting
+  log index, and the storage slots the tx changed. Shreds are pre-confirmation data until the block seals.
+
+## 5. Architecture
+
+```
+ shred WS ──┐
+ receipts ──┼─► Orderer ─► Decoder ─► Reducer (one pinned thread) ─► delta ring ─► views / consumers
+ file     ──┘                             │
+                                          └─► Snapshotter (sealed blocks only)
+```
+
+- **One writer.** A single thread applies events in chain order. The chain is sequential, per-tx exactness is
+  required, and cross-margin accounts span markets, so sharding by market would not be clean. Current load uses a
+  small fraction of one core at the per-event targets in section 9.
+- **No I/O on the reducer thread.** Stages are joined by fixed-size single-producer, single-consumer rings.
+  Snapshotting runs on another thread.
+- **No disk write on the hot path.** The chain is the source of truth; anything after the last snapshot is
+  refetched from receipts.
+- **Scaling.** Writes scale vertically. Reads scale by running more replicas, each booted from a snapshot.
+  Backfill parallelises decode and compression across blocks; apply stays sequential.
+- **Read path.** First version: the Rust risk bot links the library and reads the delta ring in-process. Today it
+  reads positions, open-order totals, account health, and mark price through Multicall3; those reads are what
+  `risex-views` must replace first. A network API is a later, separate component **(call)**. If it is built, it keeps its own copy of state fed by deltas, so readers
+  never block the writer.
+
+## 6. Components
+
+| Crate | Job | Rule |
+|---|---|---|
+| `risex-abi` | alloy `sol!` bindings generated from forge ABIs; registry mapping `(emitter, topic0)` to a u16 event id | Versioned; the registry is stored in snapshots |
+| `risex-source` | `LogSource` trait; shred WebSocket, `eth_getBlockReceipts`, and file-replay implementations | The only crate with network I/O |
+| `risex-order` | Merges shreds and sealed blocks into one stream of `Tx`, `Seal`, `Rollback`; detects and refetches gaps in shred indexes | Owns all pending-versus-sealed logic |
+| `risex-state` | The reducer: `apply(&mut State, &Event, Pos { block, tx_idx, log_idx, timestamp })` | Pure. No I/O, async, clocks, floats, or iteration-order-dependent results |
+| `risex-store` | Snapshots and their manifest | Never on the hot path |
+| `risex-views` | Derived indexes built from deltas: margin, liquidation candidates, L2 depth | Never reads or writes core state directly |
+| `bin/risex-indexer` | Wiring, config, metrics | |
+| `bin/risex-bootstrap` | One-time state import at a pinned sealed block (section 11a) | Setup only; never runs beside the reducer |
+| `bin/risex-verify` | Differential and shadow checks (section 12) | With `risex-bootstrap`, the only places `eth_call` is allowed |
+
+Modules inside `risex-state` map one-to-one to Solidity libraries (book, settlement, position, funding, oracle, fee,
+collateral, risk), each with a doc comment linking the source file it mirrors.
+
+Conventions follow `risex-backbone`: Rust 2024, alloy 1.8.x, tokio at the edges only, opentelemetry metrics, the same
+workspace lints.
+
+## 7. State model
+
+Dense indexes replace hash maps wherever the contract's ids allow it.
+
+- **Markets:** `Vec<Market>` by `marketId`. Holds config, funding accumulator, oracle inputs (index, mark inputs,
+  impact prices, premium EMA), and the book.
+- **Accounts:** `Vec<Account>` by `userId`. The address-to-`userId` map is used only when decoding events that carry
+  an address.
+- **Positions:** 64-byte records mirroring the contract struct. Each account keeps a small sorted list of
+  `(marketId, position)`.
+- **Orders:** one slab of roughly 40-byte records with u32 handles and a free list. Lookup is by
+  `(marketId, userId, slot)` derived from the order id, with no hash.
+- **Book level:** per side, a sorted map from tick to level with best bid and ask cached. A level holds the FIFO of
+  order handles (including tombstones, as the contract keeps them), cumulative claimable steps, and its pending
+  fill segments (`sizeSteps`, `matchSeq`, funding snapshot, taker fee).
+- **Numbers:** `i128`/`u64`/`u32` where the contract uses them; 256-bit only for intermediate multiply-divide. All
+  rounding matches the Solidity source.
+
+Two layers per account, because projected state is required:
+
+- **Stored:** changes only when a settlement event arrives (`OnSettleMakerChunk`, taker settlement, risk actions).
+- **Pending:** chunks the reducer computes itself when `OnTakeLevel` arrives, by intersecting the fill with the
+  level's FIFO, exactly as the contract's projection libraries do.
+- **Projected = stored + replayed pending chunks**, using the same ordered transition as the contract.
+
+Every `OnSettleMakerChunk` is a checkpoint: the reducer has already predicted that chunk (maker, size, tick). A
+mismatch is a divergence (section 11).
+
+The queue mirror must reproduce: FIFO order and tombstones, cancels that retain unclaimed fills, reduce-only
+shrinks (`ReduceOnlyOrderAdjusted`), expiry by TTL against block timestamp, chunk boundaries (rounding is per
+chunk), and per-segment funding and fee snapshots.
+
+## 8. Ordering, versioning, rollback
+
+- Every delta carries `(block, tx_idx)`. State is defined after each tx, not only after each block.
+- Shreds are applied as they arrive. Each unsealed tx records inverse operations in an undo journal.
+- **Seal check (call):** when a block seals, the orderer compares the receipts root computed from the applied shreds
+  with the sealed header's `receiptsRoot`. On a match the journal for that block is dropped. On a mismatch the block
+  is undone and re-applied from `eth_getBlockReceipts`. The builder must confirm the OP receipt encoding makes this
+  comparison exact; the fallback is to compare against fetched receipts directly.
+- Snapshots are taken only at sealed blocks, so they never contain state that can roll back.
+- **Contract upgrades (call):** the reducer has versions keyed by activation block. If a proxy `Upgraded` event
+  points at an implementation the binary does not know, the service marks state unverified and alerts.
+
+## 9. Performance and memory targets
+
+Targets, to be enforced by a replay benchmark over real logs in CI:
+
+- Per event: decode 50–100 ns, apply 100–300 ns, journal plus delta publish about 40 ns.
+- Per tx: about 1 µs for a typical 3-log tx; about 30 µs for a 100-log oracle push.
+- End to end is dominated by shred delivery (3–5 ms). Sub-millisecond is the in-process figure.
+- No allocation per event on the reducer thread; slabs and rings are preallocated.
+
+Memory estimate for 1,000 markets and 100,000 users:
+
+| Item | Assumption | Size |
+|---|---|---|
+| Accounts | 100k × ~256 B | 26 MB |
+| Positions | 10 active markets per user | 64 MB |
+| Orders | 2M live × 40 B | 80 MB |
+| Book levels | 2,000 active levels per market | ~130 MB |
+| Undo journal | Unsealed txs only | a few MB |
+| Total | | ~300 MB |
+
+The assumptions (markets per user, live orders, levels per market) are guesses to be replaced with mainnet counts.
+
+## 10. Storage and snapshots
+
+No event log is stored (owner decision). Disk holds the last few snapshots and nothing else, so storage does not
+grow with chain activity; it tracks state size (section 9). The compression measurements in section 4 are kept as a
+record in case an audit or backtest archive is wanted later; nothing in this design depends on them.
+
+Consequences of having no log:
+
+- Restart and new machines: load the latest snapshot, then catch up from `eth_getBlockReceipts`, one call per block
+  since the snapshot. Snapshot age therefore sets catch-up time.
+- Reducer bug fix or version change: re-bootstrap from chain state (section 11a). There is no local replay.
+- Test fixtures: `risex-source`'s file replay reads receipt recordings captured on demand, not a permanent log.
+
+Snapshots
+
+- Taken at sealed blocks every K blocks; K is left to the builder.
+- **Format (call):** a plain serialized format (bincode) compressed with zstd, not a zero-copy layout, so a snapshot
+  loads on a different CPU architecture.
+- Header: schema version, reducer version, block number and hash, last applied tx and log index, checksum, state
+  hash. The body includes the event-id registry.
+- A binary with a different reducer version refuses the snapshot and re-bootstraps.
+- Moving machines: copy the snapshot, start the binary; it catches up from the chain.
+
+## 11. Event-completeness audit and gap policy
+
+The audit is the first deliverable. For every storage field the reducer needs, it records one of:
+
+- **Emitted:** an event carries the new value.
+- **Derivable:** events carry the inputs and the reducer redoes the contract's math.
+- **Gap:** neither.
+
+Method: run the reducer beside the shred stream and flag any changed storage slot the reducer did not predict,
+using forge's storage layout to map slots to fields.
+
+Candidates to check first (not confirmed gaps): collateral balance changes from realized PnL and fees; the transfer
+price in `Takeover` (the event has no sizes or prices); orders skipped by matching after TTL expiry but before any
+`CancelOrder`.
+
+For each confirmed gap, the report contains:
+
+1. The missing field, the function that changes it, and an example tx.
+2. The interim workaround: on the live path the reducer reads the value from the shred's storage diff for that tx.
+   This is not an `eth_call`.
+3. The suggested contract fix (an event to add or extend), for the owner to schedule.
+
+When a fix ships, the reducer switches from the workaround to the event at the upgrade's activation block.
+
+Receipts carry no storage diffs, so a gapped field cannot be recovered from receipts alone. After downtime, or when
+shreds were missed and cannot be refetched, catch-up from receipts is exact for every non-gapped field; gapped
+fields are re-read at a sealed block with the same import path as section 11a **(call)**. With no gaps this never
+happens.
+
+## 11a. Bootstrap from a pinned block
+
+- `risex-bootstrap` reads the full perps state at one sealed block, pinned by block hash, and writes it as a
+  snapshot in the normal format. The reducer then starts from that snapshot like any other restart.
+- The reducer implements only the contract version live at that block. The builder must confirm which
+  risex-contracts commit matches the deployed implementations at the pinned block, from chain state and not from
+  checked-in artifacts.
+- The import must cover queue internals the reducer mirrors: per-level FIFO order with tombstones, fill segments,
+  claimed steps, and the settlement scheduler. Where the contract's views do not expose a field, the import reads
+  raw storage slots using the forge storage layout. Which fields need raw reads is the first planning task.
+- The import is validated by running shadow mode (section 12) from the pinned block forward before any consumer
+  uses the state.
+
+## 12. Verification
+
+- **Differential fuzz:** generated action sequences run against the real bytecode (in-process revm or anvil). After
+  every tx the reducer's projected position and margin are compared with the contract's projection views. Focus:
+  cancels with unclaimed fills, reduce-only shrinks, expiry, makers spanning several fills, liquidation, ADL,
+  takeover.
+- **Chunk checkpoints:** every `OnSettleMakerChunk` must match the reducer's prediction.
+- **Shadow mode on mainnet:** reducer output is compared with shred storage diffs continuously, and with pinned
+  archive reads periodically.
+- **Cross-machine state hash:** two replicas at the same sealed block must produce the same hash.
+- **Invariants in debug builds:** for example, open interest equals the sum of positions per market.
+- **On divergence:** mark state unverified, alert, keep ingesting, stop serving as verified.
+- **Why not a local EVM for reads:** mirroring contract storage from shred diffs and running the contract's view
+  bytecode in revm would be exact by construction, but each read is an interpreted call, orders of magnitude slower
+  than a struct read. Storage diffs are used here for verification and gap patching only.
+
+Metrics: lag in blocks and milliseconds, events per second, apply-time histogram, journal depth, divergence count,
+snapshot age, segment bytes written.
+
+## 13. Build order
+
+1. `risex-abi` and `risex-source` (receipts and file): ingest and decode.
+2. Event-completeness audit, with the gap report.
+3. Settled-state reducer and the differential harness. The oracle module is extracted from the risk bot's replica.
+4. Queue mirror and projection, gated by chunk checkpoints and differential tests.
+5. Shred source (extracted from the risk bot's stream client), orderer, undo journal, seal check.
+6. Snapshots, `risex-bootstrap`, and cross-machine restore.
+7. `risex-views` for the Rust risk bot, replacing its Multicall3 reads.
+
+## 14. Left to the builder
+
+- Snapshot interval, how many snapshots to keep, ring sizes.
+- State-hash function and whether it is incremental.
+- The tick-to-level map structure, chosen by benchmark.
+- revm versus anvil for the differential harness (revm for volume, anvil for end-to-end is the suggested split).
+
+## 15. Open items and risks
+
+- Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. Views that expose
+  margin must take the timestamp as an input.
+- Which bootstrap fields need raw storage reads (section 11a).
+- Re-measure volume and compression on a peak-trading window.
+- The 128-slot order bitmap is per user per market book (the order registry lives inside each market book).
+- Whether a missed shred can be refetched. The risk bot's stream client only reports the gap today.
+- Confirm how often shreds are replaced at seal time on mainnet.
+- Largest risk: porting the deferred-settlement queue and projection math exactly. Mitigated by chunk checkpoints,
+  differential fuzzing, and shred storage diffs.
+- Second risk: gaps that make historical replay impossible without traces (section 11).

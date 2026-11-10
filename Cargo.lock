@@ -3552,6 +3552,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-audit"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "clap",
+ "eyre",
+ "risex-abi",
+ "risex-indexer",
+ "risex-source",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "risex-indexer"
 version = "0.1.0"
 dependencies = [

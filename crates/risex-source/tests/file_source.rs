@@ -61,3 +61,18 @@ fn envelope_round_trips() {
     let b = parse_envelope(26_708_390, &again).unwrap();
     assert_eq!(a, b);
 }
+
+#[test]
+fn skipped_transaction_index_is_malformed() {
+    let raw = std::fs::read(format!("{FIXTURES}/26708390.json")).unwrap();
+    let mut v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    v["receipts"].as_array_mut().unwrap().remove(3);
+    let json = serde_json::to_vec(&v).unwrap();
+    assert!(matches!(
+        parse_envelope(26_708_390, &json),
+        Err(SourceError::Malformed {
+            block: 26_708_390,
+            ..
+        })
+    ));
+}

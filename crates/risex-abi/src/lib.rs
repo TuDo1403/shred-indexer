@@ -1,0 +1,117 @@
+//! Typed decoding of RISEx and Stork events.
+//!
+//! The RISEx bindings are generated from `abi/risex_events.json`, the union of every event the contracts
+//! repo declares under `src/` (rebuilt by `scripts/sync-abi.sh`; `abi/SOURCE` records the contracts commit).
+//! Stork is a third-party oracle whose feed updates the RISEx mark price depends on, so its one event is
+//! declared by hand.
+//!
+//! Decoding looks only at the log's topics and data. Whether the emitter is a contract we trust is the
+//! caller's check: the same topic0 from an unrelated contract decodes just as well.
+
+use std::{collections::HashMap, sync::LazyLock};
+
+use alloy::{
+    json_abi::Event as AbiEvent,
+    primitives::{B256, Log},
+    sol_types::{SolEvent, SolEventInterface},
+};
+
+#[allow(
+    missing_docs,
+    missing_debug_implementations,
+    unreachable_pub,
+    clippy::all,
+    clippy::pedantic,
+    clippy::nursery
+)]
+mod generated {
+    alloy::sol!(
+        #[derive(Debug, PartialEq, Eq)]
+        RisexEvents,
+        "abi/risex_events.json"
+    );
+
+    alloy::sol! {
+        #[derive(Debug, PartialEq, Eq)]
+        event ValueUpdate(bytes32 indexed id, uint64 timestampNs, int192 quantizedValue);
+    }
+}
+
+pub use generated::{RisexEvents, RisexEvents::RisexEventsEvents, ValueUpdate};
+
+const RISEX_EVENTS_JSON: &str = include_str!("../abi/risex_events.json");
+
+/// A decoded event.
+// Not boxed: the large variant is the common one, and a box would cost an allocation per event on the hot
+// path to save stack space on the rare Stork-only case.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    /// An event declared by the RISEx contracts. Names the contracts overload (the perps and spot
+    /// `OnTakeLevel`, for example) appear as numbered variants.
+    Risex(RisexEventsEvents),
+    /// A Stork feed update.
+    Stork(ValueUpdate),
+}
+
+/// Why a log did not decode.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DecodeError {
+    /// The log has no topics, so it cannot be a named event.
+    #[error("log has no topics")]
+    NoTopics,
+    /// No known event has this topic0.
+    #[error("unknown topic0 {0}")]
+    UnknownTopic(B256),
+    /// The topic0 is known but the topics or data do not fit the event's layout.
+    #[error("malformed {topic0}: {reason}")]
+    Malformed {
+        /// The event the log claimed to be.
+        topic0: B256,
+        /// The decoder's complaint.
+        reason: String,
+    },
+}
+
+/// Event name by topic0 for everything [`decode`] accepts.
+static NAMES: LazyLock<HashMap<B256, String>> = LazyLock::new(|| {
+    // The file is embedded at compile time and the generated bindings above were built from the same bytes,
+    // so a parse failure here is a build defect, not a runtime condition.
+    let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
+        .expect("embedded risex_events.json is a list of ABI events");
+    let mut names: HashMap<B256, String> =
+        events.into_iter().map(|e| (e.selector(), e.name)).collect();
+    names.insert(ValueUpdate::SIGNATURE_HASH, "ValueUpdate".to_owned());
+    names
+});
+
+/// Name of the event with this topic0, for example `"PlaceOrder"`. `None` when [`decode`] would report
+/// [`DecodeError::UnknownTopic`].
+pub fn event_name(topic0: &B256) -> Option<&'static str> {
+    NAMES.get(topic0).map(String::as_str)
+}
+
+/// Decodes one log into a typed event.
+pub fn decode(log: &Log) -> Result<Event, DecodeError> {
+    let topics = log.topics();
+    let Some(&topic0) = topics.first() else {
+        return Err(DecodeError::NoTopics);
+    };
+    let malformed = |e: alloy::sol_types::Error| DecodeError::Malformed {
+        topic0,
+        reason: e.to_string(),
+    };
+    if topic0 == ValueUpdate::SIGNATURE_HASH {
+        return ValueUpdate::decode_raw_log(topics, &log.data.data)
+            .map(Event::Stork)
+            .map_err(malformed);
+    }
+    // Checked before decoding so that "unknown event" and "known event, bad payload" stay distinct whatever
+    // error the generated decoder returns for an unmatched selector.
+    if !NAMES.contains_key(&topic0) {
+        return Err(DecodeError::UnknownTopic(topic0));
+    }
+    RisexEventsEvents::decode_raw_log(topics, &log.data.data)
+        .map(Event::Risex)
+        .map_err(malformed)
+}

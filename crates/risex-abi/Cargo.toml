@@ -1,0 +1,23 @@
+[package]
+name = "risex-abi"
+description = "Typed decoding of RISEx and Stork events"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "sol-types", "json", "json-abi"] }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion = "0.7"
+risex-source.workspace = true
+tokio.workspace = true
+
+[[bench]]
+name = "decode"
+harness = false

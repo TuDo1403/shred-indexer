@@ -9,9 +9,12 @@ use alloy::primitives::{B256, Log};
 
 mod file;
 mod record;
+mod rpc;
+pub mod shred;
 
 pub use file::FileSource;
 pub use record::{parse_envelope, write_envelope};
+pub use rpc::{RpcSource, block_from_rpc};
 
 /// The logs one transaction emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]

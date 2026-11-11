@@ -331,9 +331,24 @@ snapshot age, segment bytes written.
     mainnet, both directions). Without a book it is still reported and not applied.
   - Expiry needs no clock: an expired order reaches the mirror as `CancelOrder`, and matching never reads a
     timestamp.
+- After plan 5 (`docs/audit/2026-11-mark-margin-verification.md`: the same window with the oracle of all 54
+  markets and the gaps of six mirrored; 25,920 `OracleData` checkpoints, 54 marks equal to `getPerpsPrices`,
+  5,519 gap writes equal to storage, 882 margin numbers of 126 accounts equal to the views) this is closed:
+  - The mark price is rebuilt from events and the block timestamp, starting from one storage read.
+  - The Isolated maker credit to `isolatedUsdcBalance` is exact, in settlement and in projection, for an
+    account whose resting gaps are known: seeded from storage, then recomputed at each resting placement in a
+    market with a book.
+  - Margin is computed by pure functions (`risex_state::margin`). Folding an account from live state is the
+    views plan.
 - Still inexact or unproven, each detected and reported, never guessed:
-  - The Isolated maker credit to `isolatedUsdcBalance`, in settlement and in projection. Owner: plan 5 (mark
-    price and resting gaps).
+  - A resting placement's gap write, and every later credit of that account, when the mark, the stored gaps
+    or the book is missing, or when the account's own order was cancelled earlier in the same transaction
+    and left a side with a gap empty.
+  - Oracle paths the window did not contain rest on unit tests: a fallback price served, a halted or
+    fallback-only feed, a stale feed, a Stork update and an oracle read in one transaction, a post-only
+    batch, `RestingGapsBackfilled`, the liquidation predicates on an unhealthy account.
+  - An `OracleData` that disagrees with the mirrored mark means the mirror diverged; like a book error, the
+    consumer stops and re-seeds. Owner: the live pipeline plan.
   - A liquidation whose taker level flips: applied, and reported, because the raw-surcharge refund is unconfirmed.
   - Paths the replayed window did not contain rest on unit tests: reduce-only adjustments, a settlement call
     stopped by its budget, liquidations in a mirrored market, compaction. The projection with pending chunks
@@ -347,8 +362,9 @@ snapshot age, segment bytes written.
 - A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
   the book config, which emits nothing. Bootstrap or a storage read has to supply them.
 - Fee tiers are reduced but not yet compared with storage.
-- Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. Views that expose
-  margin must take the timestamp as an input.
+- Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. The reducer
+  takes it per block (`State::begin_block`). Which timestamp a transaction inside an unsealed shred saw is
+  open. Owner: the shred-source plan.
 - Events with no mainnet transaction since the v0.1.30 upgrade are unaudited: ADL, collateral transfer, market
   config and market fee-tier changes, market lock, failed batch items, and others listed in the audit.
 - Mainnet runs contracts v0.1.30 (active from block 26,616,862). Layouts and roots are built from that tag; the

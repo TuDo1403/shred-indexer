@@ -1,8 +1,9 @@
 //! `State::apply`: one decoded log to its change of settled state (R§2).
 //!
-//! Two cases cannot be exact from events alone and are reported instead of guessed (R§5): a taker level that
-//! takes a position through zero to the other side, whose split around a maker order is in no event, and the Isolated maker credit, which
-//! depends on the maker's resting gap. Both mark the position [`Inexact`].
+//! What cannot be computed from the state held is reported instead of guessed (R§5, M§4): a taker level that
+//! takes a position through zero in a market without a book, whose split around a maker order is in no
+//! event; a resting placement's gap write when the mark, the stored gaps or the book is missing; and the
+//! Isolated maker credit of an account whose gaps are unknown. Each marks the position [`Inexact`].
 //!
 //! On `Err` the state may hold part of the failed event's effect (an OTC match whose second party failed, for
 //! example). An error means the reducer's model does not hold for that transaction: discard the state.

@@ -1,0 +1,16 @@
+[package]
+name = "risex-state"
+description = "Pure reducer that rebuilds settled RISEx perps state from events"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1"

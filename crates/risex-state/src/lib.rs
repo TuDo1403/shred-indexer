@@ -1,0 +1,7 @@
+//! Settled RISEx perps state rebuilt from events, bit for bit as contracts v0.1.30 store it.
+//!
+//! Pure: no I/O, no clocks, no floats. Every formula follows
+//! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
+
+pub mod ids;
+pub mod math;

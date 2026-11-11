@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, path::Path as FsPath};
 use alloy::primitives::{Address, B256, U256, address};
 use common::{LAYOUT_JSON, ROOTS_TOML};
 use risex_audit::{
-    import::{ImportCtx, MapStorage, RpcStorage, Storage, import_book},
+    import::{ImportCtx, MapStorage, RpcStorage, Storage, import_book, import_gaps, import_oracle},
     layout::Layout,
     locate::{Step, locate},
     resolve::Roots,
@@ -371,4 +371,273 @@ async fn rpc_storage_batches_in_hundreds() {
     let words = storage.words(OM, &slots).unwrap();
     assert_eq!(words.len(), 250);
     assert_eq!(storage.requests(), 3);
+}
+
+// The oracle and the resting gaps.
+
+const ORACLE: Address = address!("00000000000000000000000000000000000000a7");
+const STORK: Address = address!("00000000000000000000000000000000000000a8");
+const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
+const FEEDS: &str = "risex.storage.oracles.Feed";
+const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
+const INDEX_ID: B256 = B256::repeat_byte(1);
+const MARK_ID: B256 = B256::repeat_byte(2);
+const NS: u64 = 1_000_000_000;
+
+fn e18(n: u64) -> U256 {
+    U256::from(n) * U256::from(10u64.pow(18))
+}
+
+impl Fixture {
+    /// Writes `value` into the member at `path` of `namespace` in `contract`.
+    fn set(
+        &self,
+        map: &mut MapStorage,
+        contract: Address,
+        namespace: &str,
+        path: &[Step<'_>],
+        value: U256,
+    ) {
+        let at = locate(&self.roots, &self.layout, namespace, path).unwrap();
+        let word = map.0.entry((contract, at.slot)).or_default();
+        *word |= value << (8 * usize::from(at.byte_offset));
+    }
+
+    /// Market 1 bound to feed slots 1 (index, 100) and 2 (external mark, 100.2), both stamped 850 s by
+    /// Stork; impact prices 99 and 102, premium EMA +1: the mark at block time 1000 is 100.5.
+    fn oracle(&self) -> MapStorage {
+        let mut map = MapStorage(BTreeMap::new());
+        let mut market = |part, member, value: U256| {
+            let path = [
+                Step::Member("markets"),
+                Step::Index(1),
+                Step::Member(part),
+                Step::Member(member),
+            ];
+            self.set(&mut map, ORACLE, PERPS_ORACLE, &path, value);
+        };
+        market("price", "impactBidPrice", e18(99));
+        market("price", "impactAskPrice", e18(102));
+        market("price", "externalIndexFeedSlot", U256::from(1));
+        market("price", "externalMarkFeedSlot", U256::from(2));
+        market("ema", "premiumEma", e18(1));
+        for (slot, id, value) in [
+            (1, INDEX_ID, e18(100)),
+            (2, MARK_ID, e18(1002) / U256::from(10)),
+        ] {
+            self.feed(&mut map, slot, "priceId", U256::from_be_bytes(id.0));
+            map.0.insert(
+                (STORK, stork_slot(id)),
+                (value << 64) | U256::from(850 * NS),
+            );
+        }
+        map
+    }
+
+    fn feed(&self, map: &mut MapStorage, slot: u64, member: &str, value: U256) {
+        let path = [
+            Step::Member("feeds"),
+            Step::Index(slot),
+            Step::Member(member),
+        ];
+        self.set(map, ORACLE, FEEDS, &path, value);
+    }
+}
+
+/// Stork keeps a feed's latest value in a mapping at slot 3.
+fn stork_slot(id: B256) -> U256 {
+    let mut preimage = [0u8; 64];
+    preimage[..32].copy_from_slice(&id.0);
+    preimage[63] = 3;
+    U256::from_be_bytes(alloy::primitives::keccak256(preimage).0)
+}
+
+#[test]
+fn oracle_import_reads_market_and_feeds() {
+    let f = Fixture::new();
+    let mut map = f.oracle();
+    f.feed(&mut map, 1, "fallbackPrice", e18(98));
+    f.feed(&mut map, 1, "fallbackTimestampNs", U256::from(990 * NS));
+    f.feed(&mut map, 1, "maxAgeSeconds", U256::from(200));
+    f.feed(&mut map, 2, "fallbackOnly", U256::from(1));
+
+    let oracle = import_oracle(&mut map, &f.ctx(), ORACLE, STORK, 2).unwrap();
+    let market = oracle.market(1).unwrap();
+    assert_eq!(
+        (market.index_feed, market.mark_feed),
+        (Some(INDEX_ID), Some(MARK_ID))
+    );
+    assert_eq!(market.premium_ema, 10i128.pow(18));
+    let index = oracle.feed(&INDEX_ID).unwrap();
+    assert_eq!(index.stork_value.into_raw(), e18(100));
+    assert_eq!(index.stork_timestamp_ns, 850 * NS);
+    assert_eq!(
+        (index.fallback_price, index.fallback_timestamp_ns),
+        (e18(98), 990 * NS)
+    );
+    assert_eq!(
+        (index.max_age_secs, index.halted, index.fallback_only),
+        (200, false, false)
+    );
+    assert!(oracle.feed(&MARK_ID).unwrap().fallback_only);
+    // Market 2 has no words: imported, unbound, no mark.
+    assert_eq!(oracle.market(2).unwrap().index_feed, None);
+    assert_eq!(oracle.prices(2, 1000), None);
+
+    // Without the fallback-only flag the mark is the median of the Task 1 case.
+    let oracle = import_oracle(&mut f.oracle(), &f.ctx(), ORACLE, STORK, 1).unwrap();
+    let prices = oracle.prices(1, 1000).unwrap();
+    assert_eq!(prices.mark, e18(1005) / U256::from(10));
+    assert_eq!(prices.index, e18(100));
+    assert!(oracle.market(2).is_none());
+}
+
+#[test]
+fn halted_feed_imports_as_halted() {
+    let f = Fixture::new();
+    let mut map = f.oracle();
+    f.feed(&mut map, 1, "halted", U256::from(1));
+    let oracle = import_oracle(&mut map, &f.ctx(), ORACLE, STORK, 1).unwrap();
+    assert!(oracle.feed(&INDEX_ID).unwrap().halted);
+    assert_eq!(oracle.prices(1, 1000), None);
+}
+
+#[test]
+fn negative_stork_value_imports_signed() {
+    let f = Fixture::new();
+    let mut map = f.oracle();
+    // int192 -1 in the high 192 bits, timestamp 7 in the low 64.
+    map.0.insert(
+        (STORK, stork_slot(INDEX_ID)),
+        (U256::MAX << 64) | U256::from(7),
+    );
+    let oracle = import_oracle(&mut map, &f.ctx(), ORACLE, STORK, 1).unwrap();
+    let feed = oracle.feed(&INDEX_ID).unwrap();
+    assert_eq!(feed.stork_value, alloy::primitives::I256::MINUS_ONE);
+    assert_eq!(feed.stork_timestamp_ns, 7);
+}
+
+#[test]
+fn gaps_import_skips_zero_slots() {
+    let f = Fixture::new();
+    let mut map = MapStorage(BTreeMap::new());
+    let users = locate(
+        &f.roots,
+        &f.layout,
+        REGISTRY,
+        &[Step::Member("s_currentUserId")],
+    )
+    .unwrap();
+    map.0.insert((AR, users.slot), U256::from(3));
+    let gap = |market: u16, user: u64, member| {
+        [
+            Step::Member("tradingAccountByMarketId"),
+            key(market.into()),
+            key(user),
+            Step::Member("restingGaps"),
+            Step::Member(member),
+        ]
+    };
+    f.set(
+        &mut map,
+        PM,
+        TRADING_ACCOUNT,
+        &gap(M, 2, "bid"),
+        U256::from(5),
+    );
+    f.set(
+        &mut map,
+        PM,
+        TRADING_ACCOUNT,
+        &gap(M, 2, "ask"),
+        U256::from(7),
+    );
+    // Another market's gap, and a user past the counter, are not this market's.
+    f.set(
+        &mut map,
+        PM,
+        TRADING_ACCOUNT,
+        &gap(M + 1, 1, "bid"),
+        U256::from(9),
+    );
+    f.set(
+        &mut map,
+        PM,
+        TRADING_ACCOUNT,
+        &gap(M, 4, "bid"),
+        U256::from(9),
+    );
+
+    let gaps = import_gaps(&mut map, &f.ctx(), M).unwrap();
+    assert_eq!(gaps, [(2, risex_state::gaps::Gaps { bid: 5, ask: 7 })]);
+    // The bid is the low half of the word.
+    let at = locate(&f.roots, &f.layout, TRADING_ACCOUNT, &gap(M, 2, "bid")).unwrap();
+    assert_eq!(
+        map.0[&(PM, at.slot)],
+        (U256::from(7) << 128) | U256::from(5)
+    );
+}
+
+/// Opt-in: needs the network. `cargo test -p risex-audit --test import -- --ignored`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "calls the archive RPC"]
+async fn mainnet_oracle_and_gaps_import_agree_with_the_views() {
+    use alloy::{
+        eips::BlockNumberOrTag,
+        primitives::Bytes,
+        providers::{Provider, RootProvider},
+        sol_types::SolCall,
+    };
+    alloy::sol! {
+        struct PerpsPrices { uint256 indexPrice; uint256 markPrice; uint256 impactBidPrice; uint256 impactAskPrice; }
+        function getPerpsPrices(uint16 marketId) external view returns (PerpsPrices memory);
+    }
+    const BLOCK: u64 = 26_812_400;
+    // `RISEX_RPC` overrides the archive node, for when it is down and another node still has the block.
+    let url = std::env::var("RISEX_RPC")
+        .unwrap_or_else(|_| "https://archive.rpc.risechain.com".to_owned());
+    let url: url::Url = url.parse().unwrap();
+    let emitters =
+        risex_indexer::config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
+    let address = |name| emitters.address(name).unwrap();
+    let (oracle, stork) = (address("oracle"), address("stork"));
+    let f = Fixture::new();
+    let ctx = ImportCtx {
+        account_registry: address("account_registry"),
+        ..f.ctx()
+    };
+
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(url.clone());
+    let block = provider
+        .get_block_by_number(BlockNumberOrTag::Number(BLOCK))
+        .await
+        .unwrap()
+        .unwrap();
+    let call = serde_json::json!({
+        "to": oracle,
+        "data": Bytes::from(getPerpsPricesCall { marketId: M }.abi_encode()),
+    });
+    let data: Bytes = provider
+        .raw_request("eth_call".into(), (call, BlockNumberOrTag::Number(BLOCK)))
+        .await
+        .unwrap();
+    let view = getPerpsPricesCall::abi_decode_returns(&data).unwrap();
+
+    let mut storage = RpcStorage::new(url, BLOCK);
+    let imported = import_oracle(&mut storage, &ctx, oracle, stork, M).unwrap();
+    let prices = imported.prices(M, block.header.timestamp).unwrap();
+    assert_eq!(
+        (prices.index, prices.mark, prices.bid, prices.ask),
+        (
+            view.indexPrice,
+            view.markPrice,
+            view.impactBidPrice,
+            view.impactAskPrice
+        )
+    );
+
+    // M§4.1: user 2400 keeps a bid gap with no order on the book.
+    let gaps = import_gaps(&mut storage, &ctx, M).unwrap();
+    let (_, of_2400) = gaps.iter().find(|(user, _)| *user == 2400).unwrap();
+    assert_eq!(of_2400.bid, 1_924_585_085_587_971_880);
 }

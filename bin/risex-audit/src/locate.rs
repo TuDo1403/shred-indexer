@@ -18,6 +18,9 @@ pub enum Step<'a> {
     /// An element of a dynamic array. Its data starts at `keccak(slot)`; elements of at most 16 bytes are
     /// packed `32 / bytes` to a slot from the low-order end, larger ones take whole slots.
     Element(u64),
+    /// An element of a fixed-size array of whole-slot elements: element `i` is `i` element sizes into the
+    /// array, in place.
+    Index(u64),
     /// The array's own slot, which holds its length. Only valid as the last step.
     Length,
 }
@@ -76,6 +79,15 @@ pub fn locate(
                     slot = data + U256::from(*index) * U256::from(bytes.div_ceil(32));
                     byte_offset = 0;
                 }
+                ty = base;
+            }
+            Step::Index(index) => {
+                let (base, element_slots, length) = layout.fixed_array(ty)?;
+                if *index >= length {
+                    return None;
+                }
+                slot += U256::from(*index) * U256::from(element_slots);
+                byte_offset = 0;
                 ty = base;
             }
             Step::Length => {

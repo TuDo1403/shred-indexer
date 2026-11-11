@@ -26,6 +26,7 @@ use risex_indexer::config::{Emitters, load_tokens};
 use risex_source::TxLogs;
 use risex_state::{
     book::Book,
+    gaps::Gaps,
     ids::{RestingOrderId, WideOrderId},
     position::{MarginMode, Position},
     reduce::Inexact,
@@ -158,6 +159,8 @@ enum Scope {
     Position(u16, u32),
     /// A position's isolated margin balance.
     Isolated(u16, u32),
+    /// An account's resting gaps in a market.
+    Gaps(u16, u32),
     /// A user's collateral balance.
     Balance(u32),
     /// A market's open interest.
@@ -177,8 +180,10 @@ impl Scope {
             }
             (Inexact::TakerFlip, Self::Balance(u)) => u == user,
             (Inexact::TakerFlip, Self::OpenInterest(m)) => m == market,
-            // Only the margin earmark lacks its credit.
-            (Inexact::IsolatedMakerCredit, Self::Isolated(m, u)) => (m, u) == (market, user),
+            // Only the margin earmark lacks its credit; a gap write that was not computed leaves the mirror
+            // with no gaps to compare.
+            (Inexact::IsolatedMakerCredit, Self::Isolated(m, u))
+            | (Inexact::RestingGap, Self::Gaps(m, u)) => (m, u) == (market, user),
             _ => false,
         }
     }
@@ -509,6 +514,50 @@ impl Seeder<'_> {
         }
     }
 
+    /// The account's resting gaps before the transaction, `None` when it never touched the slot: the
+    /// contract reads it for a resting placement and for a chunk of an Isolated maker, and nothing the
+    /// reducer does needs it otherwise. Only a slot the pre-state holds is compared.
+    fn gaps(&mut self, market: u16, user: u32) -> Option<Gaps> {
+        let pm = self.ctx.contracts.perps_manager;
+        let path = |side| {
+            [
+                Step::Member("tradingAccountByMarketId"),
+                key_of(market.into()),
+                key_of(user),
+                Step::Member("restingGaps"),
+                Step::Member(side),
+            ]
+        };
+        let at = locate(
+            self.ctx.roots,
+            self.ctx.layout,
+            TRADING_ACCOUNT,
+            &path("bid"),
+        )?;
+        self.pre.word(&pm, at.slot)?;
+        let key = format!("market {market} user {user:#x}");
+        let mut read = |field, side, got: fn(Gaps) -> u128| {
+            self.field(
+                field,
+                &key,
+                Scope::Gaps(market, user),
+                pm,
+                TRADING_ACCOUNT,
+                &path(side),
+                false,
+                move |s| {
+                    s.gaps(market, user)
+                        .map_or(U256::ZERO, |g| U256::from(got(g)))
+                },
+            )
+            .to()
+        };
+        Some(Gaps {
+            bid: read("restingGaps.bid", "bid", |g| g.bid),
+            ask: read("restingGaps.ask", "ask", |g| g.ask),
+        })
+    }
+
     fn balance(&mut self, token: Address, user: u32, required: bool) -> I256 {
         let path = [
             Step::Member("balance"),
@@ -541,6 +590,9 @@ struct Entities {
     positions: BTreeMap<(u16, u32), bool>,
     /// Positions named by account address, with the same flag.
     positions_by_account: BTreeMap<(u16, Address), bool>,
+    /// Owners of the resting placements, whose gaps the placement writes. The gaps of every position
+    /// above are seeded too.
+    resting: BTreeSet<(u16, u32)>,
     /// Balances an event moves directly.
     balances: BTreeSet<(Address, Address)>,
     /// `(protocol, token, receiver)` of each liquidation surcharge paid to an account. The contract knows the
@@ -580,6 +632,17 @@ impl Entities {
                         e.accounts.insert(party);
                         e.positions_by_account.insert((ev.marketId, party), true);
                     }
+                }
+                Ev::PlaceOrder(ev)
+                    if from(c.orders_manager)
+                        && ev.protocol == c.perps_manager
+                        && WideOrderId(ev.orderId.to()).is_resting() =>
+                {
+                    e.resting
+                        .insert((ev.marketId, WideOrderId(ev.orderId.to()).owner()));
+                }
+                Ev::RestingGapsBackfilled(ev) if from(c.perps_manager) => {
+                    e.setting(ev.marketId, ev.account)
                 }
                 Ev::DepositedCollateral(ev) if from(c.collateral_manager) => {
                     e.direct_balance(ev.token, ev.receiver)
@@ -631,7 +694,8 @@ impl Entities {
         self.balances.insert((token, account));
     }
 
-    /// A leverage, margin-mode or isolated-balance change: it writes one field and need not read the others.
+    /// A leverage, margin-mode, isolated-balance or gap change: it writes one field and need not read the
+    /// others.
     fn setting(&mut self, market: u16, account: Address) {
         self.accounts.insert(account);
         self.positions_by_account
@@ -709,9 +773,16 @@ fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
         }
     }
 
+    let with_gaps: BTreeSet<(u16, u32)> =
+        positions.keys().copied().chain(entities.resting).collect();
     for ((market, user), filled) in positions {
         let position = seeder.position(market, user, filled);
         state.set_position(market, user, position);
+    }
+    for (market, user) in with_gaps {
+        if let Some(gaps) = seeder.gaps(market, user) {
+            state.seed_gaps(market, user, gaps);
+        }
     }
     for ((token, user), required) in balances {
         let balance = seeder.balance(token, user, required);
@@ -934,6 +1005,7 @@ fn in_scope(row: &SlotRow) -> bool {
     match row.field.as_deref() {
         Some(
             "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].position"
+            | "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].restingGaps"
             | "risex.storage.shared.token.Token.balance[·][·]",
         ) => true,
         Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),

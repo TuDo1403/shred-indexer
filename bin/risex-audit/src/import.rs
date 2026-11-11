@@ -13,7 +13,7 @@ use std::{
 
 use alloy::{
     eips::BlockNumberOrTag,
-    primitives::{Address, B256, U256},
+    primitives::{Address, B256, I256, U256, keccak256},
     providers::{Provider, RootProvider},
     rpc::client::BatchRequest,
 };
@@ -22,7 +22,9 @@ use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
 use risex_indexer::config::Emitters;
 use risex_state::{
     book::{Book, Level, Order, Segment},
+    gaps::Gaps,
     ids::RestingOrderId,
+    oracle::Oracle,
 };
 use url::Url;
 
@@ -35,6 +37,12 @@ use crate::{
 
 const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
 const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
+const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
+const FEEDS: &str = "risex.storage.oracles.Feed";
+const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
+/// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
+/// `quantizedValue << 64 | timestampNs`.
+const STORK_VALUES_SLOT: u8 = 3;
 
 /// `eth_getStorageAt` calls sent as one JSON-RPC batch.
 const BATCH: usize = 100;
@@ -462,6 +470,202 @@ pub fn import_book(
         "market {market}: dirtyLevelCount {dirty} in storage, found {found} levels with pending segments"
     );
     Ok(book)
+}
+
+/// The values of the members at `paths` of `namespace` in `contract`, in order, each slot read once.
+fn members(
+    storage: &mut impl Storage,
+    ctx: &ImportCtx<'_>,
+    contract: Address,
+    namespace: &str,
+    paths: &[Vec<Step<'_>>],
+) -> eyre::Result<Vec<U256>> {
+    let at = paths
+        .iter()
+        .map(|path| {
+            locate(ctx.roots, ctx.layout, namespace, path)
+                .ok_or_else(|| eyre!("the layout has no {namespace} member at {path:?}"))
+        })
+        .collect::<eyre::Result<Vec<_>>>()?;
+    let slots: Vec<U256> = at
+        .iter()
+        .map(|at| at.slot)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let words = storage.words(contract, &slots)?;
+    ensure!(
+        words.len() == slots.len(),
+        "asked for {} storage words, got {}",
+        slots.len(),
+        words.len()
+    );
+    let words: HashMap<U256, U256> = slots.into_iter().zip(words).collect();
+    Ok(at.iter().map(|at| extract(words[&at.slot], at)).collect())
+}
+
+/// The user id counter of the registry: every assigned id is at most this.
+fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u32> {
+    let path = vec![Step::Member("s_currentUserId")];
+    let users = members(
+        storage,
+        ctx,
+        ctx.account_registry,
+        ACCOUNT_REGISTRY,
+        &[path],
+    )?;
+    Ok(users[0].to())
+}
+
+/// The oracle's inputs of the mark as storage holds them (M§2.1, M§6.1): the two words of each market
+/// `1..=markets`, the price id and policy word of each feed a market is bound to, and Stork's word for
+/// that id. A feed's freshness limit is its own `maxAgeSeconds`, not the market's cached read limit.
+pub fn import_oracle(
+    storage: &mut impl Storage,
+    ctx: &ImportCtx<'_>,
+    oracle: Address,
+    stork: Address,
+    markets: u16,
+) -> eyre::Result<Oracle> {
+    const MARKET: [(&str, &str); 5] = [
+        ("price", "impactBidPrice"),
+        ("price", "impactAskPrice"),
+        ("price", "externalIndexFeedSlot"),
+        ("price", "externalMarkFeedSlot"),
+        ("ema", "premiumEma"),
+    ];
+    const FEED: [&str; 6] = [
+        "priceId",
+        "fallbackPrice",
+        "fallbackTimestampNs",
+        "halted",
+        "maxAgeSeconds",
+        "fallbackOnly",
+    ];
+    let paths: Vec<Vec<Step<'_>>> = (1..=markets)
+        .flat_map(|market| {
+            MARKET.map(|(part, member)| {
+                vec![
+                    Step::Member("markets"),
+                    Step::Index(market.into()),
+                    Step::Member(part),
+                    Step::Member(member),
+                ]
+            })
+        })
+        .collect();
+    let values = members(storage, ctx, oracle, PERPS_ORACLE, &paths)?;
+
+    let mut result = Oracle::default();
+    // Feed slot to price id; slot 0 means "not bound".
+    let mut feeds: BTreeMap<u64, B256> = BTreeMap::new();
+    let mut bindings = Vec::with_capacity(usize::from(markets));
+    for (market, v) in (1..=markets).zip(values.chunks_exact(MARKET.len())) {
+        let state = result.market_mut(market);
+        state.impact_bid = v[0];
+        state.impact_ask = v[1];
+        // An int96 on chain.
+        state.premium_ema = signed(v[4], 12);
+        let (index, mark): (u64, u64) = (v[2].to(), v[3].to());
+        feeds.extend(
+            [index, mark]
+                .into_iter()
+                .filter(|slot| *slot != 0)
+                .map(|slot| (slot, B256::ZERO)),
+        );
+        bindings.push((market, index, mark));
+    }
+
+    let slots: Vec<u64> = feeds.keys().copied().collect();
+    let paths: Vec<Vec<Step<'_>>> = slots
+        .iter()
+        .flat_map(|slot| {
+            FEED.map(|member| {
+                vec![
+                    Step::Member("feeds"),
+                    Step::Index(*slot),
+                    Step::Member(member),
+                ]
+            })
+        })
+        .collect();
+    let values = members(storage, ctx, oracle, FEEDS, &paths)?;
+    for (slot, v) in slots.iter().zip(values.chunks_exact(FEED.len())) {
+        let id = B256::from(v[0]);
+        feeds.insert(*slot, id);
+        let feed = result.feed_mut(id);
+        feed.fallback_price = v[1];
+        feed.fallback_timestamp_ns = v[2].to();
+        feed.halted = !v[3].is_zero();
+        feed.max_age_secs = v[4].to();
+        feed.fallback_only = !v[5].is_zero();
+    }
+    let ids: Vec<B256> = feeds.values().copied().collect();
+    let stork_slots: Vec<U256> = ids
+        .iter()
+        .map(|id| {
+            let mut preimage = [0u8; 64];
+            preimage[..32].copy_from_slice(&id.0);
+            preimage[63] = STORK_VALUES_SLOT;
+            U256::from_be_bytes(keccak256(preimage).0)
+        })
+        .collect();
+    let words = storage.words(stork, &stork_slots)?;
+    ensure!(
+        words.len() == ids.len(),
+        "asked for {} Stork words, got {}",
+        ids.len(),
+        words.len()
+    );
+    for (id, word) in ids.into_iter().zip(words) {
+        let feed = result.feed_mut(id);
+        feed.stork_timestamp_ns = word.as_limbs()[0];
+        // The high 192 bits are an int192: an arithmetic shift keeps its sign.
+        feed.stork_value = I256::from_raw(word).asr(64);
+    }
+    for (market, index, mark) in bindings {
+        let state = result.market_mut(market);
+        state.index_feed = feeds.get(&index).copied();
+        state.mark_feed = feeds.get(&mark).copied();
+    }
+    Ok(result)
+}
+
+/// The non-zero `restingGaps` of users `1..=s_currentUserId` in one market (M§4.1). A gap outlives the
+/// orders it was written for, so every trading account is read, not only those with an order.
+pub fn import_gaps(
+    storage: &mut impl Storage,
+    ctx: &ImportCtx<'_>,
+    market: u16,
+) -> eyre::Result<Vec<(u32, Gaps)>> {
+    let users = user_count(storage, ctx)?;
+    let paths: Vec<Vec<Step<'_>>> = (1..=users)
+        .flat_map(|user| {
+            ["bid", "ask"].map(|side| {
+                vec![
+                    Step::Member("tradingAccountByMarketId"),
+                    key(market.into()),
+                    key(user.into()),
+                    Step::Member("restingGaps"),
+                    Step::Member(side),
+                ]
+            })
+        })
+        .collect();
+    let values = members(storage, ctx, ctx.perps_manager, TRADING_ACCOUNT, &paths)?;
+    Ok((1..=users)
+        .zip(values.chunks_exact(2))
+        .map(|(user, v)| {
+            (
+                user,
+                Gaps {
+                    bid: v[0].to(),
+                    ask: v[1].to(),
+                },
+            )
+        })
+        .filter(|(_, gaps)| *gaps != Gaps::default())
+        .collect())
 }
 
 /// Arguments of the `import-book` command.

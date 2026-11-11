@@ -250,3 +250,48 @@ fn packed_array_elements_share_slots() {
         None
     );
 }
+
+#[test]
+fn fixed_array_element_is_offset_by_its_size() {
+    const PERPS: &str = "risex.storage.oracles.Perps";
+    const FEED: &str = "risex.storage.oracles.Feed";
+    let slot = |namespace, path: &[Step<'_>]| find(namespace, path).unwrap().slot;
+    let market = |index, part, member| {
+        [
+            Step::Member("markets"),
+            Step::Index(index),
+            Step::Member(part),
+            Step::Member(member),
+        ]
+    };
+    // `markets` is a fixed array of two-slot structs at the root: market 1 is at root + 2 and root + 3.
+    let root = roots().root(PERPS).unwrap();
+    let bid = find(PERPS, &market(1, "price", "impactBidPrice")).unwrap();
+    assert_eq!(
+        (bid.slot, bid.byte_offset, bid.bytes),
+        (root + U256::from(2), 0, 11)
+    );
+    assert_eq!(
+        slot(PERPS, &market(1, "ema", "premiumEma")),
+        root + U256::from(3)
+    );
+    assert_eq!(
+        slot(PERPS, &market(7, "price", "impactAskPrice")),
+        root + U256::from(14)
+    );
+    // `feeds` starts two slots into its namespace: feed slot 1 is at F + 4 (price id) and F + 5 (policy).
+    let feed = |member| [Step::Member("feeds"), Step::Index(1), Step::Member(member)];
+    let f = roots().root(FEED).unwrap();
+    assert_eq!(slot(FEED, &feed("priceId")), f + U256::from(4));
+    assert_eq!(slot(FEED, &feed("halted")), f + U256::from(5));
+    // Not an array, and a dynamic array, do not take an index.
+    assert_eq!(
+        find(PERPS, &[Step::Member("maxMarketId"), Step::Index(0)]),
+        None
+    );
+    // Past the end of the array.
+    assert_eq!(
+        find(PERPS, &market(65_536, "price", "impactBidPrice")),
+        None
+    );
+}

@@ -131,6 +131,15 @@ impl Layout {
         Some((base, self.bytes(base)?))
     }
 
+    /// The element type of a fixed-size array, how many whole slots one element takes, and the array's
+    /// length. `None` when `ty` is not one, or its elements are packed several to a slot.
+    pub fn fixed_array(&self, ty: &str) -> Option<(&str, u64, u64)> {
+        let raw = self.ty(ty)?;
+        let base = raw.base.as_deref().filter(|_| raw.encoding == "inplace")?;
+        let element = self.bytes(base).filter(|bytes| *bytes >= 32)?.div_ceil(32);
+        Some((base, element, self.slots(ty)? / element))
+    }
+
     fn ty(&self, id: &str) -> Option<&RawType> {
         self.types.get(id)
     }

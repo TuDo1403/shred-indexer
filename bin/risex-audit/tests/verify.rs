@@ -138,20 +138,124 @@ fn taker_fill_fixture_verifies() {
 }
 
 #[test]
-fn maker_settlement_fixture_verifies_or_is_marked_inexact() {
-    // An Isolated maker's margin balance also takes the resting-gap credit, which the reducer reports instead
-    // of computing. Size, quote and everything else are still compared and must be equal.
+fn maker_settlement_fixture_credits_the_isolated_makers() {
+    // Two Isolated makers: each chunk adds the resting-gap credit to the margin balance, from the gap the
+    // pre-state holds. Nothing is left out of the comparison.
     let v = verify(&load("maker_settlement"));
     assert!(v.error.is_none(), "{:?}", v.error);
     assert!(v.compared > 0);
     assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert!(v.inexact.is_empty(), "{:?}", v.inexact);
+}
+
+#[test]
+fn isolated_maker_credit_fixture_is_exact() {
+    // One of the 20 transactions plan 4 left inexact: a settlement call with chunks of an Isolated maker
+    // (market 1, user 0xaf6). With the gap seeded from the pre-state the credit is computed, so the margin
+    // balance is compared like every other field.
+    let f = load("isolated_credit");
+    let v = verify(&f);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert!(v.inexact.is_empty(), "{:?}", v.inexact);
+    assert!(v.changed > 0, "{v:?}");
+
+    // The margin balance is among the compared fields: with both gaps one unit of price larger it no
+    // longer matches.
+    let mut wrong = load("isolated_credit");
+    let (storage, k) = pre_slot(&mut wrong.pre, PERPS_MANAGER, gaps_slot(1, 0xaf6));
+    let word = storage[&k].as_str().unwrap().parse::<U256>().unwrap();
+    let unit = U256::from(10).pow(U256::from(18));
+    let bumped = word + unit + (unit << 128);
+    storage.insert(k, Value::String(format!("{bumped:#066x}")));
+    let v = verify(&wrong);
     assert!(
-        v.inexact
+        v.mismatches
             .iter()
-            .all(|why| why.starts_with("IsolatedMakerCredit")),
-        "{:?}",
-        v.inexact
+            .any(|m| m.field == "position.isolatedUsdcBalance"),
+        "{:#?}",
+        v.mismatches
     );
+}
+
+/// An Isolated maker of the `maker_settlement` fixture: market 1, user 0x960.
+const ISOLATED_MAKER: (u16, u32) = (1, 0x960);
+
+/// The slot of an account's resting gaps.
+fn gaps_slot(market: u16, user: u32) -> U256 {
+    let path = [
+        Step::Member("tradingAccountByMarketId"),
+        key(market.into()),
+        key(user.into()),
+        Step::Member("restingGaps"),
+        Step::Member("bid"),
+    ];
+    locate(&roots(), &layout(), TRADING_ACCOUNT, &path)
+        .unwrap()
+        .slot
+}
+
+#[test]
+fn a_wrong_gap_shows_in_the_isolated_balance() {
+    let mut f = load("maker_settlement");
+    let (market, user) = ISOLATED_MAKER;
+    // One more wei per unit on both sides of the stored gap: the credit, and so the margin balance, moves.
+    let (storage, k) = pre_slot(&mut f.pre, PERPS_MANAGER, gaps_slot(market, user));
+    let word = storage[&k].as_str().unwrap().parse::<U256>().unwrap();
+    let bumped = word + U256::from(1) + (U256::from(1) << 128);
+    storage.insert(k, Value::String(format!("{bumped:#066x}")));
+
+    let v = verify(&f);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(
+        v.mismatches
+            .iter()
+            .any(|m| m.field == "position.isolatedUsdcBalance"
+                && m.key.ends_with(&format!("user {user:#x}"))),
+        "{:#?}",
+        v.mismatches
+    );
+}
+
+#[test]
+fn a_gap_the_mirror_did_not_write_is_a_mismatch() {
+    let mut f = load("maker_settlement");
+    let (market, user) = ISOLATED_MAKER;
+    // The transaction leaves another bid gap than the one it started with; no event of it writes a gap.
+    let slot = gaps_slot(market, user);
+    let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
+    let word = pre.word(&PERPS_MANAGER.parse().unwrap(), slot).unwrap();
+    let account = f
+        .diff
+        .post
+        .entry(PERPS_MANAGER.parse().unwrap())
+        .or_default();
+    account.storage.insert(slot, word + U256::from(1));
+
+    let v = verify(&f);
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert_eq!(m.field, "restingGaps.bid");
+    assert!(m.key.ends_with(&format!("user {user:#x}")), "{}", m.key);
+}
+
+#[test]
+fn an_unchecked_gap_write_is_uncovered() {
+    const GAPS: &str =
+        "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].restingGaps";
+    let f = load("maker_settlement");
+    let (market, user) = ISOLATED_MAKER;
+    let stranger = gaps_slot(market, 0xdead_beef);
+    let written = [
+        row(gaps_slot(market, user), GAPS, &["bid"]), // the maker's own gaps: seeded, so covered
+        row(stranger, GAPS, &["bid"]),                // gaps no event names
+    ];
+    let v = verify_with(&f, &written);
+    let [uncovered] = v.uncovered.as_slice() else {
+        panic!("{:?}", v.uncovered)
+    };
+    assert!(uncovered.contains(&format!("{stranger:#x}")), "{uncovered}");
 }
 
 #[test]

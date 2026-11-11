@@ -9,12 +9,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+risex-abi.workspace = true
 alloy = { workspace = true, features = ["std"] }
 thiserror.workspace = true
 
 [dev-dependencies]
 proptest = "1"
 # Test-only: reading the recorded mainnet block. The library itself stays free of I/O crates.
-risex-abi.workspace = true
 risex-source.workspace = true
 tokio.workspace = true

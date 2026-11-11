@@ -26,7 +26,7 @@ use alloy::{
 )]
 mod generated {
     alloy::sol!(
-        #[derive(Debug, PartialEq, Eq)]
+        #[derive(Debug, Default, PartialEq, Eq)]
         RisexEvents,
         "abi/risex_events.json"
     );

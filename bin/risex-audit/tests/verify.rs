@@ -82,7 +82,16 @@ fn verify_with(f: &Fixture, written: &[SlotRow]) -> TxVerdict {
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
-    verify_tx(f.tx, "fixture", &f.logs, &pre, &f.diff, written, &ctx)
+    verify_tx(
+        f.tx,
+        "fixture",
+        &f.logs,
+        &pre,
+        &f.diff,
+        written,
+        &ctx,
+        &mut std::collections::BTreeMap::new(),
+    )
 }
 
 fn key(n: u64) -> Step<'static> {

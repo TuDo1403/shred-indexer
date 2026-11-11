@@ -25,6 +25,7 @@ use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_indexer::config::{Emitters, load_tokens};
 use risex_source::TxLogs;
 use risex_state::{
+    book::Book,
     ids::{RestingOrderId, WideOrderId},
     position::{MarginMode, Position},
     reduce::Inexact,
@@ -95,6 +96,10 @@ pub struct TxVerdict {
     /// Positions the reducer reported as not exact, `TakerFlip market 2 user 0x883`. Their affected fields are
     /// left out of the comparison.
     pub inexact: Vec<String>,
+    /// Taker placements the contract settled in slices, with the position size before and after:
+    /// `market 2 user 0x883 size -5 -> 3`. With an order book they are settled exactly and compared.
+    #[serde(default)]
+    pub sliced: Vec<String>,
     /// Slots of state the reducer holds that the transaction wrote but no check covered: a write to an entity
     /// none of its handled events names. Only filled when the caller supplies the written slots.
     pub uncovered: Vec<String>,
@@ -105,10 +110,10 @@ pub struct TxVerdict {
 /// The fixed inputs of verification.
 #[derive(Debug, Clone, Copy)]
 pub struct VerifyCtx<'a> {
-    roots: &'a Roots,
-    layout: &'a Layout,
-    emitters: &'a Emitters,
-    contracts: Contracts,
+    pub(crate) roots: &'a Roots,
+    pub(crate) layout: &'a Layout,
+    pub(crate) emitters: &'a Emitters,
+    pub(crate) contracts: Contracts,
     tokens: &'a HashMap<Address, u8>,
 }
 
@@ -717,8 +722,31 @@ fn word_after(contract: &Address, slot: U256, pre: U256, diff: &PrestateDiff) ->
     }
 }
 
+/// Whether the transaction has an event that names settled state to seed. One that has none can be applied
+/// with an empty pre-state: nothing is read and nothing is compared.
+pub fn names_settled_state(logs: &[Log], ctx: &VerifyCtx<'_>) -> bool {
+    let events: Vec<(Address, Event)> = logs
+        .iter()
+        .filter_map(|log| Some((log.address, decode(log).ok()?)))
+        .collect();
+    let e = Entities::collect(&ctx.contracts, &events);
+    !(e.markets.is_empty()
+        && e.funding.is_empty()
+        && e.positions.is_empty()
+        && e.positions_by_account.is_empty()
+        && e.balances.is_empty()
+        && e.fee_receivers.is_empty()
+        && e.accounts.is_empty()
+        && e.registered.is_empty())
+}
+
 /// Seeds a `State` from `pre` with exactly the entities `logs` name, applies the logs, and compares with
 /// `post`.
+///
+/// `books` are the order-book mirrors carried from one transaction to the next: they are put into the seeded
+/// state before the events are applied and taken back afterwards, also when the verdict is an error. A book
+/// the reducer dropped after an error is then missing from the map.
+#[allow(clippy::too_many_arguments)]
 pub fn verify_tx(
     tx: B256,
     class: &str,
@@ -727,6 +755,7 @@ pub fn verify_tx(
     post: &PrestateDiff,
     written: &[SlotRow],
     ctx: &VerifyCtx<'_>,
+    books: &mut BTreeMap<u16, Book>,
 ) -> TxVerdict {
     let mut verdict = TxVerdict {
         tx,
@@ -750,11 +779,41 @@ pub fn verify_tx(
         verdict.error = Some(seeder.missing.join("; "));
         return verdict;
     }
+    let sizes_before = state.clone();
+    let carried: Vec<u16> = books.keys().copied().collect();
+    for (market, book) in std::mem::take(books) {
+        state.set_book(market, book);
+    }
 
-    let applied = events
+    // Every event is applied even after one failed: the settled state is then not compared, but a book of
+    // another market must not miss its events. The first error is the one reported.
+    let mut failed = None;
+    for (emitter, event) in &events {
+        if let Err(e) = state.apply(emitter, event) {
+            failed.get_or_insert(e);
+        }
+    }
+    verdict.sliced = state
+        .sliced_placements()
         .iter()
-        .try_for_each(|(emitter, event)| state.apply(emitter, event).map(drop));
-    if let Err(e) = applied.and_then(|()| state.end_tx()) {
+        .map(|&(market, user)| {
+            format!(
+                "market {market} user {user:#x} size {} -> {}",
+                sizes_before.position(market, user).size,
+                state.position(market, user).size
+            )
+        })
+        .collect();
+    if let Err(e) = state.end_tx() {
+        failed.get_or_insert(e);
+    }
+    // A book the reducer dropped after an error is missing from the map afterwards.
+    for market in carried {
+        if let Some(book) = state.take_book(market) {
+            books.insert(market, book);
+        }
+    }
+    if let Some(e) = failed {
         verdict.error = Some(e.to_string());
         return verdict;
     }
@@ -878,6 +937,15 @@ async fn fetch(
     tx: B256,
 ) -> eyre::Result<(Vec<Log>, PreState, PrestateDiff)> {
     let (_, logs) = receipt_logs(provider, tx).await?;
+    let (pre, diff) = fetch_states(provider, tx).await?;
+    Ok((logs, pre, diff))
+}
+
+/// The storage a transaction read before running and the storage it wrote.
+pub(crate) async fn fetch_states(
+    provider: &RootProvider,
+    tx: B256,
+) -> eyre::Result<(PreState, PrestateDiff)> {
     let pre = provider
         .raw_request(
             "debug_traceTransaction".into(),
@@ -895,7 +963,7 @@ async fn fetch(
         )
         .await
         .wrap_err_with(|| format!("storage diff of {tx}"))?;
-    Ok((logs, pre, diff))
+    Ok((pre, diff))
 }
 
 /// Runs the `verify` command.
@@ -944,7 +1012,17 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
             ctx.emitters,
         );
         let rows = written.get(&tx).map_or(&[][..], Vec::as_slice);
-        let verdict = verify_tx(tx, &class, &logs, &pre, &diff, rows, &ctx);
+        // No order books: this command verifies settled state alone.
+        let verdict = verify_tx(
+            tx,
+            &class,
+            &logs,
+            &pre,
+            &diff,
+            rows,
+            &ctx,
+            &mut BTreeMap::new(),
+        );
         compared += u64::from(verdict.compared);
         changed += u64::from(verdict.changed);
         uncovered += u32::from(!verdict.uncovered.is_empty());

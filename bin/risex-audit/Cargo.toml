@@ -9,7 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http", "reqwest-rustls-tls", "rpc-client"] }
+alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http", "reqwest-rustls-tls", "rpc-client", "sol-types"] }
 clap = { version = "4", features = ["derive"] }
 eyre = "0.6"
 futures-util = "0.3"

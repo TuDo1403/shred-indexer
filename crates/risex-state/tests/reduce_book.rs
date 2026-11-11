@@ -230,3 +230,28 @@ fn take_that_is_not_whole_steps_is_a_book_error() {
     );
     assert_eq!(s.book(M), None);
 }
+
+#[test]
+fn a_book_can_be_taken_back_out_of_the_state() {
+    let mut s = taken(0);
+    let book = s.take_book(M).unwrap();
+    assert_eq!(book.order(BOB_SELL).unwrap().size_steps, 2);
+    assert_eq!(s.book(M), None);
+    assert_eq!(s.take_book(M), None);
+}
+
+#[test]
+fn sliced_placements_are_listed_until_the_transaction_ends() {
+    let mut s = taken(0);
+    assert_eq!(s.sliced_placements(), []);
+    // Bob is short 2 steps after his chunk; he buys them back from a new maker, exactly to zero.
+    s.apply(&PM, &chunk_claimed(9, Sell, PX, 2 * STEP, 0, 5, true))
+        .unwrap();
+    s.apply(&OM, &place_resting(7, Sell, 2, PX)).unwrap();
+    s.apply(&PM, &take(9, Buy, PX, 2 * STEP, 0, 0, 5)).unwrap();
+    let placed = place_order(PM, ephemeral_wide(9, Buy), 2, PX, (0, 0, 0), false);
+    s.apply(&OM, &placed).unwrap();
+    assert_eq!(s.sliced_placements(), [(M, 9)]);
+    s.end_tx().unwrap();
+    assert_eq!(s.sliced_placements(), []);
+}

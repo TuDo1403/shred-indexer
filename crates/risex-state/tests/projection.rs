@@ -173,3 +173,19 @@ fn no_chunks_returns_the_stored_position() {
     assert_eq!((p.position, p.exact), (stored, true));
     assert!(p.pnl.is_zero());
 }
+
+#[test]
+fn projected_fills_name_every_maker_in_dispatch_order() {
+    let mut book = book();
+    book.take(TICK, 6, 7).unwrap();
+    book.take(TICK, 4, 9).unwrap();
+    assert_eq!(
+        book.projected_fills(),
+        Ok(vec![
+            (A, projected(5, 7, 10, 1)),
+            (B, projected(1, 7, 20, 1)),
+            (B, projected(2, 9, 20, 2)),
+            (A2, projected(2, 9, 30, 2)),
+        ])
+    );
+}

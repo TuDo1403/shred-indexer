@@ -6,6 +6,7 @@ pub mod collect;
 pub mod import;
 pub mod layout;
 pub mod locate;
+pub mod replay;
 pub mod report;
 pub mod resolve;
 pub mod trace;

@@ -71,26 +71,36 @@ pub struct ProjectedChunk {
 }
 
 impl Book {
-    /// The chunks a complete settlement would dispatch for `user`, in dispatch order, without changing the
-    /// book: `getProjectedFillChunksV2`.
-    pub fn projected_chunks(&self, user: u32) -> Result<Vec<ProjectedChunk>, BookError> {
+    /// Every chunk a complete settlement would dispatch, with its maker, in dispatch order, without
+    /// changing the book.
+    pub fn projected_fills(&self) -> Result<Vec<(RestingOrderId, ProjectedChunk)>, BookError> {
         // shortcut: runs the whole walk on a copy of the book, the simplest form that is the walk by
-        // construction; scan only the user's ticks as the contract does if this is ever on a hot path.
+        // construction; scan only the dirty ticks as the contract does if this is ever on a hot path.
         let mut book = self.clone();
-        let mut chunks = Vec::new();
+        let mut fills = Vec::new();
         while let Some((chunk, match_seq)) = book.next_chunk_of_segment()? {
             book.apply_chunk(&chunk);
-            if chunk.maker.owner() == user {
-                chunks.push(ProjectedChunk {
-                    side: chunk.maker.side(),
-                    tick: chunk.tick,
-                    steps: chunk.steps,
-                    funding: chunk.funding,
-                    fee_ppm: chunk.fee_ppm,
-                    match_seq,
-                });
-            }
+            let projected = ProjectedChunk {
+                side: chunk.maker.side(),
+                tick: chunk.tick,
+                steps: chunk.steps,
+                funding: chunk.funding,
+                fee_ppm: chunk.fee_ppm,
+                match_seq,
+            };
+            fills.push((chunk.maker, projected));
         }
-        Ok(chunks)
+        Ok(fills)
+    }
+
+    /// The chunks a complete settlement would dispatch for `user`, in dispatch order:
+    /// `getProjectedFillChunksV2`.
+    pub fn projected_chunks(&self, user: u32) -> Result<Vec<ProjectedChunk>, BookError> {
+        let fills = self.projected_fills()?;
+        Ok(fills
+            .into_iter()
+            .filter(|(maker, _)| maker.owner() == user)
+            .map(|(_, chunk)| chunk)
+            .collect())
     }
 }

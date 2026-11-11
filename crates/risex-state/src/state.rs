@@ -138,6 +138,15 @@ impl State {
     pub fn book(&self, market: u16) -> Option<&Book> {
         self.books.get(&market)
     }
+    /// Removes and returns the market's order-book mirror, to carry it into another state.
+    pub fn take_book(&mut self, market: u16) -> Option<Book> {
+        self.books.remove(&market)
+    }
+    /// `(market, user)` of the taker placements of the current transaction that the contract settled in
+    /// slices. Cleared by [`State::end_tx`].
+    pub fn sliced_placements(&self) -> &[(u16, u32)] {
+        &self.sliced_closes
+    }
     /// A user's position in a market; the default (flat) position when none is stored.
     pub fn position(&self, market: u16, user: u32) -> Position {
         self.positions

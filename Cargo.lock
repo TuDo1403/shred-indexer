@@ -3654,7 +3654,10 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "proptest",
+ "risex-abi",
+ "risex-source",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

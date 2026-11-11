@@ -10,7 +10,8 @@
 use alloy::primitives::{Address, I256, U256, Uint, address};
 use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev};
 use risex_state::{
-    ids::Side,
+    book::{Book, Level, Order},
+    ids::{RestingOrderId, Side},
     position::Position,
     state::{Contracts, Funding, Market, State},
 };
@@ -149,4 +150,50 @@ pub fn otc(
         accumulatedFundingPayment: funding,
         ..Default::default()
     }))
+}
+
+// Order-book fixtures: one level at tick 100 with Sell orders A, B, C of users 1, 2, 3 (slot 0), queued
+// 5, 3, 4, and a tombstone between A and B.
+
+pub const TICK: u32 = 100;
+pub const A: RestingOrderId = sell_id(1);
+pub const B: RestingOrderId = sell_id(2);
+pub const C: RestingOrderId = sell_id(3);
+
+pub const fn sell_id(user: u64) -> RestingOrderId {
+    RestingOrderId((user << 1) | 1)
+}
+pub const fn buy_id(user: u64) -> RestingOrderId {
+    RestingOrderId(user << 1)
+}
+pub fn order(queued: u32, seq_id: u16) -> Order {
+    Order {
+        size_steps: queued,
+        filled_steps: 0,
+        claimed: 0,
+        fee_ppm: 0,
+        tick: TICK,
+        seq_id,
+        reduce_only: false,
+    }
+}
+pub fn abc_orders() -> Vec<(RestingOrderId, Order)> {
+    vec![(A, order(5, 1)), (B, order(3, 3)), (C, order(4, 4))]
+}
+pub fn abc_level(claimable: u64, settled: u64) -> Level {
+    Level {
+        entries: vec![A.0, 0, B.0, C.0],
+        claimable,
+        settled,
+        ..Level::default()
+    }
+}
+pub fn book_of(level: Level, orders: &[(RestingOrderId, Order)]) -> Book {
+    let mut book = Book::new(1_000_000_000_000_000, 10_000_000_000_000, 0);
+    book.seed_level(TICK, level, orders).unwrap();
+    book
+}
+/// The three-order level with nothing taken.
+pub fn abc() -> Book {
+    book_of(abc_level(0, 0), &abc_orders())
 }

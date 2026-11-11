@@ -3,6 +3,7 @@
 //! Pure: no I/O, no clocks, no floats. Every formula follows
 //! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
 
+pub mod book;
 pub mod ids;
 pub mod math;
 pub mod position;

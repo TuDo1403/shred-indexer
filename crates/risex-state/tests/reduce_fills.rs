@@ -217,7 +217,7 @@ fn opening_from_flat_over_two_levels_does_not_flip() {
     assert_eq!(s.position(M, 7), long(2 * W, -2 * W));
 }
 #[test]
-fn isolated_maker_chunk_is_marked_inexact() {
+fn isolated_maker_chunk_with_an_unknown_gap_is_reported() {
     let mut s = state();
     let isolated = Position {
         leverage: 10,
@@ -243,6 +243,36 @@ fn isolated_maker_chunk_is_marked_inexact() {
     assert_eq!(s.inexact(), [(M, 9, Inexact::IsolatedMakerCredit)]);
     // Re-seeding the position clears the mark.
     s.set_position(M, 9, isolated);
+    assert!(s.inexact().is_empty());
+}
+#[test]
+fn isolated_maker_chunk_with_a_known_gap_is_exact() {
+    let mut s = state();
+    let isolated = Position {
+        leverage: 10,
+        margin_mode: MarginMode::Isolated,
+        ..Position::default()
+    };
+    s.set_position(M, 9, isolated);
+    // The maker bought: the bid gap is the one credited, per unit of the chunk's size.
+    s.seed_gaps(
+        M,
+        9,
+        risex_state::gaps::Gaps {
+            bid: W as u128,
+            ask: 5 * W as u128,
+        },
+    );
+    s.apply(&PM, &chunk(9, Buy, 10_000_000, W, 0, 0)).unwrap();
+    assert_eq!(
+        s.position(M, 9),
+        Position {
+            size: W,
+            quote: -100 * W,
+            isolated_balance: (11 * W) as u128,
+            ..isolated
+        }
+    );
     assert!(s.inexact().is_empty());
 }
 #[test]

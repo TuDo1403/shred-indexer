@@ -500,6 +500,7 @@ async fn compare_projection(
                 book.step_size(),
                 book.step_price(),
                 max_leverage,
+                None,
             )?;
             let account = view(provider, registry, getAddressCall { userId: user }, block).await?;
             let call = getPositionCall {
@@ -507,7 +508,7 @@ async fn compare_projection(
                 account,
             };
             let got = view(provider, c.perps_manager, call, block).await?;
-            row.exact = p.exact;
+            row.exact = !p.credit_unknown;
             let mut differ = |name: &str, mirrored: String, view: String| {
                 if mirrored != view {
                     row.differences
@@ -533,7 +534,7 @@ async fn compare_projection(
                 v.marginMode.to_string(),
             );
             // The resting-gap credit of an Isolated maker is not mirrored (R§5.2).
-            if p.exact {
+            if !p.credit_unknown {
                 differ(
                     "isolatedUsdcBalance",
                     m.isolated_balance.to_string(),

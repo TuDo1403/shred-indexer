@@ -1,7 +1,11 @@
 //! Resting gaps: per side, the largest adverse distance between a resting order's limit price and the mark
 //! at its placement, since the side last had no resting size (M§4).
 
-use crate::{ids::Side, math::MathError};
+use crate::{
+    ids::Side,
+    math::{MathError, mul_wad_up},
+    position::{MarginMode, Position, to_uint112},
+};
 use alloy::primitives::U256;
 
 /// `RestingGaps` of one trading account, WAD price per unit size.
@@ -48,4 +52,46 @@ pub fn staged_gaps(
         Side::Sell => staged.ask = staged.ask.max(adverse),
     }
     Ok(staged)
+}
+
+/// The quote a maker chunk adds to an Isolated position's margin balance (M§4.8):
+/// `ceil(gap * kept / 1e18)`, where `kept` is the new leg on a flip and the chunk's size otherwise. A
+/// close keeps nothing. `gap` is the stored gap of the maker's side.
+pub fn isolated_fill_credit(
+    size_before: i128,
+    size_after: i128,
+    claim_size: U256,
+    gap: u128,
+) -> Result<U256, MathError> {
+    if size_after == 0 || gap == 0 {
+        return Ok(U256::ZERO);
+    }
+    let flipped = size_before != 0 && (size_before < 0) != (size_after < 0);
+    let kept = if flipped {
+        U256::from(size_after.unsigned_abs())
+    } else {
+        claim_size
+    };
+    mul_wad_up(U256::from(gap), kept)
+}
+
+/// Adds that credit to `position`, which already holds the chunk's fill. Nothing for a Cross position.
+pub(crate) fn credit_maker_chunk(
+    position: &mut Position,
+    size_before: i128,
+    claim_size: U256,
+    maker_side: Side,
+    gaps: Gaps,
+) -> Result<(), MathError> {
+    if position.margin_mode != MarginMode::Isolated {
+        return Ok(());
+    }
+    let credit = isolated_fill_credit(
+        size_before,
+        position.size,
+        claim_size,
+        gaps.side(maker_side),
+    )?;
+    position.isolated_balance = to_uint112(U256::from(position.isolated_balance) + credit)?;
+    Ok(())
 }

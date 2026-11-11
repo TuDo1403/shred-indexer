@@ -3,6 +3,7 @@
 
 use crate::{
     book::ProjectedChunk,
+    gaps::{Gaps, credit_maker_chunk},
     ids::tick_price,
     math::{MathError, fill_quote, trading_fee},
     position::{MarginMode, Position},
@@ -16,19 +17,21 @@ pub struct Projected {
     pub position: Position,
     /// What the chunks would realize. The contract adds it to no stored balance.
     pub pnl: I256,
-    /// False for an Isolated position with at least one chunk: the resting-gap credit to its margin
-    /// balance is not added (R§5.2).
-    pub exact: bool,
+    /// True for an Isolated position with at least one chunk whose resting gaps are not known: the
+    /// credit to its margin balance is not added (M§4.8).
+    pub credit_unknown: bool,
 }
 
 /// `LibDeferredMarketProjection`: each chunk is one `applyFill` on a copy of the stored position, with the
-/// chunk's own quote and the order's fee rate.
+/// chunk's own quote and the order's fee rate, followed for an Isolated position by the resting-gap credit
+/// from `gaps`, the account's stored gaps in the market (`None` = unknown).
 pub fn project(
     stored: Position,
     chunks: &[ProjectedChunk],
     step_size: u64,
     step_price: u64,
     max_leverage: u8,
+    gaps: Option<Gaps>,
 ) -> Result<Projected, MathError> {
     let mut position = stored;
     // The view reports the effective leverage, also with nothing pending.
@@ -40,13 +43,19 @@ pub fn project(
         let size = U256::from(chunk.steps) * U256::from(step_size);
         let quote = fill_quote(chunk.side, size, tick_price(chunk.tick, step_price))?;
         let fees = trading_fee(quote, i32::from(chunk.fee_ppm))?;
+        let before = position.size;
         let outcome =
             position.apply_fill(chunk.funding, size, quote, fees, chunk.side, max_leverage)?;
         pnl = pnl.checked_add(outcome.pnl).ok_or(MathError::Overflow)?;
+        if let Some(gaps) = gaps {
+            credit_maker_chunk(&mut position, before, size, chunk.side, gaps)?;
+        }
     }
     Ok(Projected {
         position,
         pnl,
-        exact: chunks.is_empty() || stored.margin_mode != MarginMode::Isolated,
+        credit_unknown: gaps.is_none()
+            && !chunks.is_empty()
+            && stored.margin_mode == MarginMode::Isolated,
     })
 }

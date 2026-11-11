@@ -9,7 +9,7 @@
 
 use crate::{
     book::{Book, BookError, Cancelled, Chunk},
-    gaps::{Gaps, staged_gaps},
+    gaps::{Gaps, credit_maker_chunk, staged_gaps},
     ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
     math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
     oracle::Prices,
@@ -28,7 +28,8 @@ pub enum Inexact {
     /// with the placement applied, for a liquidation that bought a short exactly to zero in slices: there the
     /// fee totals are derived, not confirmed.
     TakerFlip,
-    /// An Isolated maker's resting-gap credit was not added to its margin balance (R§2.2 step 3).
+    /// An Isolated maker's resting-gap credit was not added to its margin balance, because the account's
+    /// gaps are unknown (R§2.2 step 3, M§4.8).
     IsolatedMakerCredit,
     /// A resting placement's gap write could not be computed: no mark, unknown stored gaps, no book, or
     /// the account's own order was cancelled earlier in the transaction and left a side with a gap empty
@@ -409,6 +410,7 @@ impl State {
                         });
                     }
                 }
+                let before = self.position(market, user).size;
                 self.fill(
                     market,
                     user,
@@ -418,9 +420,15 @@ impl State {
                     e.makerFee,
                     id.side(),
                 )?;
-                let position = self.position(market, user);
+                // The resting-gap credit of an Isolated maker (M§4.8): from the stored gap, read now.
+                let mut position = self.position(market, user);
                 if position.margin_mode == MarginMode::Isolated && position.size != 0 {
-                    self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
+                    if let Some(gaps) = self.gaps(market, user) {
+                        credit_maker_chunk(&mut position, before, size, id.side(), gaps)?;
+                        self.positions.insert((market, user), position);
+                    } else {
+                        self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
+                    }
                 }
                 Ok(Applied::Changed)
             }

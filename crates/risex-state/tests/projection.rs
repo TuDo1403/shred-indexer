@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use risex_state::{
     book::{Book, Level, ProjectedChunk, Segment},
+    gaps::{Gaps, isolated_fill_credit},
     ids::{
         RestingOrderId,
         Side::{self, Sell},
@@ -108,7 +109,7 @@ fn long() -> Position {
 #[test]
 fn projected_position_applies_each_chunk_as_a_fill() {
     let chunks = [projected(500, 7, 100, 1), projected(700, 9, -20, 2)];
-    let p = project(long(), &chunks, STEP, STEP_PRICE, 20).unwrap();
+    let p = project(long(), &chunks, STEP, STEP_PRICE, 20, None).unwrap();
 
     let mut expected = Position {
         leverage: 20,
@@ -129,21 +130,24 @@ fn projected_position_applies_each_chunk_as_a_fill() {
             .unwrap()
             .pnl;
     }
-    assert_eq!((p.position, p.pnl, p.exact), (expected, pnl, true));
+    assert_eq!(
+        (p.position, p.pnl, p.credit_unknown),
+        (expected, pnl, false)
+    );
     assert_eq!(p.position.size, 2 * W - 1200 * i128::from(STEP));
     assert_eq!(p.position.last_funding, 9);
 }
 
 #[test]
 fn projection_defaults_the_leverage() {
-    let p = project(long(), &[], STEP, STEP_PRICE, 20).unwrap();
+    let p = project(long(), &[], STEP, STEP_PRICE, 20, None).unwrap();
     assert_eq!(p.position.leverage, 20);
     let set = Position {
         leverage: 5,
         ..long()
     };
     assert_eq!(
-        project(set, &[], STEP, STEP_PRICE, 20)
+        project(set, &[], STEP, STEP_PRICE, 20, None)
             .unwrap()
             .position
             .leverage,
@@ -152,25 +156,69 @@ fn projection_defaults_the_leverage() {
 }
 
 #[test]
-fn isolated_projection_with_chunks_is_not_exact() {
+fn projection_without_gaps_flags_the_credit() {
     let isolated = Position {
         margin_mode: MarginMode::Isolated,
         isolated_balance: 10 * W as u128,
         ..long()
     };
-    let p = project(isolated, &[projected(500, 7, 0, 1)], STEP, STEP_PRICE, 20).unwrap();
-    assert!(!p.exact);
-    assert!(project(isolated, &[], STEP, STEP_PRICE, 20).unwrap().exact);
+    let p = project(
+        isolated,
+        &[projected(500, 7, 0, 1)],
+        STEP,
+        STEP_PRICE,
+        20,
+        None,
+    )
+    .unwrap();
+    assert!(p.credit_unknown);
+    let none = project(isolated, &[], STEP, STEP_PRICE, 20, None).unwrap();
+    assert!(!none.credit_unknown);
+}
+
+#[test]
+fn projection_adds_the_credit_per_chunk() {
+    let isolated = Position {
+        margin_mode: MarginMode::Isolated,
+        isolated_balance: 10 * W as u128,
+        ..long()
+    };
+    // A gap of 3 wei shows the rounding is per chunk: ceil(1.5) + ceil(2.1) = 5, not ceil(3.6) = 4.
+    let gaps = Gaps { bid: 7, ask: 3 };
+    let chunks = [projected(500, 7, 0, 1), projected(700, 9, 0, 2)];
+    let p = project(isolated, &chunks, STEP, STEP_PRICE, 20, Some(gaps)).unwrap();
+
+    let mut expected = Position {
+        leverage: 20,
+        ..isolated
+    };
+    let mut credits = 0;
+    for c in chunks {
+        let size = u(i128::from(c.steps) * i128::from(STEP));
+        let price = u(i128::from(TICK) * i128::from(STEP_PRICE));
+        let quote = fill_quote(Side::Sell, size, price).unwrap();
+        let before = expected.size;
+        expected
+            .apply_fill(c.funding, size, quote, i(0), Sell, 20)
+            .unwrap();
+        let credit: u128 = isolated_fill_credit(before, expected.size, size, gaps.ask)
+            .unwrap()
+            .to();
+        expected.isolated_balance += credit;
+        credits += credit;
+    }
+    assert_eq!(credits, 5);
+    assert_eq!((p.position, p.credit_unknown), (expected, false));
 }
 
 #[test]
 fn no_chunks_returns_the_stored_position() {
-    let p = project(long(), &[], STEP, STEP_PRICE, 20).unwrap();
+    let p = project(long(), &[], STEP, STEP_PRICE, 20, None).unwrap();
     let stored = Position {
         leverage: 20,
         ..long()
     };
-    assert_eq!((p.position, p.exact), (stored, true));
+    assert_eq!((p.position, p.credit_unknown), (stored, false));
     assert!(p.pnl.is_zero());
 }
 

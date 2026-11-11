@@ -86,6 +86,41 @@ impl Layout {
         })
     }
 
+    /// Type id of a namespace's struct.
+    pub fn namespace(&self, namespace: &str) -> Option<&str> {
+        self.namespaces.get(namespace).map(String::as_str)
+    }
+
+    /// A struct member by name: its slot relative to the struct, its byte offset in that slot, its type id.
+    pub fn member(&self, struct_ty: &str, label: &str) -> Option<(u64, u8, &str)> {
+        let member = self
+            .ty(struct_ty)?
+            .members
+            .as_ref()?
+            .iter()
+            .find(|m| m.label == label)?;
+        Some((member.slot.parse().ok()?, member.offset, &member.ty))
+    }
+
+    /// The value type of a mapping, when `ty` is one and `key` fits its key type.
+    pub fn mapping_value(&self, ty: &str, key: &alloy::primitives::B256) -> Option<&str> {
+        let raw = self.ty(ty)?;
+        if raw.encoding != "mapping" || !key_fits(self, raw.key.as_deref(), key) {
+            return None;
+        }
+        raw.value.as_deref()
+    }
+
+    /// Width in bytes of a plain value type (an integer, address, bool or enum). `None` for a struct, array,
+    /// mapping, `bytes` or `string`.
+    pub fn value_bytes(&self, ty: &str) -> Option<u8> {
+        let raw = self.ty(ty)?;
+        let plain = !raw.is_hashed() && raw.members.is_none() && raw.base.is_none();
+        u8::try_from(self.bytes(ty)?)
+            .ok()
+            .filter(|bytes| plain && *bytes <= 32)
+    }
+
     fn ty(&self, id: &str) -> Option<&RawType> {
         self.types.get(id)
     }

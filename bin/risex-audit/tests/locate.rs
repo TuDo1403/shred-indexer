@@ -1,0 +1,203 @@
+//! Locating a named field's storage slot: the forward direction of what `resolve` and `name` do backward.
+#![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
+
+mod common;
+
+use std::path::Path as FsPath;
+
+use alloy::primitives::{Address, B256, U256, address, keccak256};
+use common::{LAYOUT_JSON, ROOTS_TOML, fixture_preimages, fixture_slots};
+use risex_audit::{
+    layout::{Layout, name},
+    locate::{Location, Step, extract, locate},
+    resolve::{Roots, resolve},
+    trace::{Preimages, Step as TraceStep},
+};
+
+const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
+const FEE: &str = "risex.storage.shared.fee.Fee";
+const PERPS_MANAGER: Address = address!("53f10facfc8965750494e6965f5d6da39b41d852");
+
+fn roots() -> Roots {
+    Roots::load(FsPath::new(ROOTS_TOML)).unwrap()
+}
+fn layout() -> Layout {
+    Layout::load(FsPath::new(LAYOUT_JSON)).unwrap()
+}
+fn key(n: u64) -> Step<'static> {
+    Step::Key(B256::from(U256::from(n)))
+}
+fn find(namespace: &str, path: &[Step<'_>]) -> Option<Location> {
+    locate(&roots(), &layout(), namespace, path)
+}
+/// Market 2, user 0x883, then `tail`.
+fn account<'a>(tail: &[Step<'a>]) -> Vec<Step<'a>> {
+    [
+        &[Step::Member("tradingAccountByMarketId"), key(2), key(0x883)],
+        tail,
+    ]
+    .concat()
+}
+
+#[test]
+fn locates_the_fixture_order_risk_slot() {
+    let pre = fixture_preimages();
+    let want = fixture_slots()
+        .into_iter()
+        .map(|(_, slot)| slot)
+        .find(|slot| {
+            resolve(*slot, &pre, &roots()).unwrap().to_string()
+                == format!("{TRADING_ACCOUNT}+0[0x2][0x883]+2")
+        })
+        .unwrap();
+    let at = find(
+        TRADING_ACCOUNT,
+        &account(&[Step::Member("orderRisk"), Step::Member("notional")]),
+    )
+    .unwrap();
+    assert_eq!(
+        at,
+        Location {
+            slot: want,
+            byte_offset: 0,
+            bytes: 20
+        }
+    );
+}
+
+#[test]
+fn position_members_have_the_packed_offsets() {
+    let member = |name| {
+        find(
+            TRADING_ACCOUNT,
+            &account(&[Step::Member("position"), Step::Member(name)]),
+        )
+        .unwrap()
+    };
+    let first = member("size").slot;
+    let at = |slot, byte_offset, bytes| Location {
+        slot,
+        byte_offset,
+        bytes,
+    };
+    assert_eq!(member("size"), at(first, 0, 16));
+    assert_eq!(member("quoteAmount"), at(first, 16, 16));
+    let second = first + U256::from(1);
+    assert_eq!(member("lastFundingPayment"), at(second, 0, 16));
+    assert_eq!(member("leverage"), at(second, 16, 1));
+    assert_eq!(member("marginMode"), at(second, 17, 1));
+    assert_eq!(member("isolatedUsdcBalance"), at(second, 18, 14));
+}
+
+#[test]
+fn scoped_namespace_starts_at_the_protocol_hash() {
+    let path = [
+        Step::Scope(PERPS_MANAGER),
+        Step::Member("feeTiers"),
+        key(0x883),
+        Step::Member("maker"),
+        Step::Member("feeBps"),
+    ];
+    let at = find(FEE, &path).unwrap();
+    assert_eq!((at.byte_offset, at.bytes), (0, 2));
+
+    // Round trip: the two hashes on the way, as a trace would show them, resolve and name the located slot.
+    let root = find(FEE, &[Step::Member("feeVault")]).unwrap().slot;
+    let hash = |key: U256, base: U256| {
+        U256::from_be_bytes(
+            keccak256([key.to_be_bytes::<32>(), base.to_be_bytes::<32>()].concat()).0,
+        )
+    };
+    let selector = U256::from_be_slice(PERPS_MANAGER.as_slice());
+    let scoped = hash(selector, root);
+    let mut steps = Vec::new();
+    for (key, base) in [
+        (selector, root),
+        (U256::from(0x883), scoped + U256::from(2)),
+    ] {
+        let step = |op: &str, stack: &[U256]| TraceStep {
+            op: op.to_owned(),
+            depth: 1,
+            stack: stack.to_vec(),
+        };
+        steps.extend([
+            step("MSTORE", &[key, U256::ZERO]),
+            step("MSTORE", &[base, U256::from(32)]),
+            step("KECCAK256", &[U256::from(64), U256::ZERO]),
+            step("PUSH1", &[hash(key, base)]),
+        ]);
+    }
+    let pre = Preimages::from_steps(&steps).0;
+    let named = name(&resolve(at.slot, &pre, &roots()).unwrap(), &layout()).unwrap();
+    assert!(
+        named
+            .label
+            .starts_with("risex.storage.shared.fee.Fee{·}.feeTiers[·]"),
+        "{}",
+        named.label
+    );
+}
+
+#[test]
+fn extract_cuts_a_packed_member() {
+    let word = (U256::from(0xbeefu64) << 128) | U256::from(0xaaaau64);
+    let at = |byte_offset, bytes| Location {
+        slot: U256::ZERO,
+        byte_offset,
+        bytes,
+    };
+    assert_eq!(extract(word, &at(16, 16)), U256::from(0xbeefu64));
+    assert_eq!(extract(word, &at(0, 16)), U256::from(0xaaaau64));
+    assert_eq!(extract(word, &at(16, 1)), U256::from(0xefu64));
+    assert_eq!(extract(U256::MAX, &at(0, 32)), U256::MAX);
+}
+
+#[test]
+fn unknown_member_is_none() {
+    assert_eq!(find(TRADING_ACCOUNT, &[Step::Member("nope")]), None);
+    assert_eq!(find("no.such.namespace", &[Step::Member("x")]), None);
+}
+
+#[test]
+fn key_on_a_non_mapping_is_none() {
+    assert_eq!(
+        find(
+            TRADING_ACCOUNT,
+            &account(&[Step::Member("position"), key(1)])
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_path_ending_on_a_container_is_none() {
+    // A struct and a mapping are not value members.
+    assert_eq!(
+        find(TRADING_ACCOUNT, &account(&[Step::Member("position")])),
+        None
+    );
+    assert_eq!(
+        find(TRADING_ACCOUNT, &[Step::Member("tradingAccountByMarketId")]),
+        None
+    );
+}
+
+#[test]
+fn a_key_wider_than_the_mapping_key_type_is_none() {
+    // The outer mapping is keyed by uint16.
+    assert_eq!(
+        find(
+            TRADING_ACCOUNT,
+            &[Step::Member("tradingAccountByMarketId"), key(0x1_0000)]
+        ),
+        None
+    );
+}
+
+#[test]
+fn scope_is_only_valid_first() {
+    assert_eq!(
+        find(FEE, &[Step::Member("feeTiers"), Step::Scope(PERPS_MANAGER)]),
+        None
+    );
+}

@@ -43,6 +43,15 @@ impl Roots {
         Ok(Self { by_slot })
     }
 
+    /// The root slot of a namespace. A scan: there are a few dozen namespaces and the map is keyed the other
+    /// way, for [`resolve`].
+    pub fn root(&self, namespace: &str) -> Option<U256> {
+        self.by_slot
+            .iter()
+            .find(|(_, name)| *name == namespace)
+            .map(|(slot, _)| *slot)
+    }
+
     /// The namespace whose struct contains `slot`, and the slot's offset from its root.
     fn containing(&self, slot: U256) -> Option<(&str, u64)> {
         let (&root, namespace) = self.by_slot.range(..=slot).next_back()?;

@@ -6,6 +6,7 @@
 pub mod book;
 pub mod ids;
 pub mod math;
+pub mod oracle;
 pub mod position;
 pub mod projection;
 pub mod reduce;

@@ -1,0 +1,152 @@
+//! The oracle's mark price, from the five inputs its events announce.
+//!
+//! Follows `docs/research/2026-11-mark-price-margin.md` (M§2). The only input no event carries is the block
+//! timestamp, which decides whether a feed observation is still fresh; it is a parameter here.
+
+use std::collections::HashMap;
+
+use alloy::primitives::{B256, I256, U256};
+
+/// The freshness limit of a feed whose `maxAgeSeconds` is 0 (`LibStorkFeed.sol:28`).
+pub const DEFAULT_MAX_AGE_SECS: u16 = 150;
+
+/// The largest price a feed may serve: `type(uint88).max`.
+pub const MAX_PRICE: U256 = U256::from_limbs([u64::MAX, (1 << 24) - 1, 0, 0]);
+
+const NS_PER_SEC: u128 = 1_000_000_000;
+
+/// One price feed: its Stork observation, the oracle's fallback observation, and the feed's policy.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Feed {
+    /// Stork's `quantizedValue`, WAD.
+    pub stork_value: I256,
+    /// Stork's observation time, Unix nanoseconds.
+    pub stork_timestamp_ns: u64,
+    /// The fallback price, WAD.
+    pub fallback_price: U256,
+    /// The fallback's observation time, Unix nanoseconds.
+    pub fallback_timestamp_ns: u64,
+    /// Seconds an observation stays fresh. 0 selects [`DEFAULT_MAX_AGE_SECS`].
+    pub max_age_secs: u16,
+    /// A halted feed serves nothing. Wins over `fallback_only`.
+    pub halted: bool,
+    /// Stork is not consulted.
+    pub fallback_only: bool,
+}
+
+impl Feed {
+    /// The price the feed serves at block time `now` (seconds), `None` where the contract reverts (M§2.2).
+    ///
+    /// Without the transaction pin: a Stork update logged after a transaction's first oracle read is seen
+    /// here and not by the contract. No recorded transaction carries both.
+    pub fn price(&self, now: u64) -> Option<U256> {
+        if self.halted {
+            return None;
+        }
+        let limit = if self.max_age_secs == 0 {
+            DEFAULT_MAX_AGE_SECS
+        } else {
+            self.max_age_secs
+        };
+        let valid = |price: U256, timestamp_ns: u64| {
+            !price.is_zero()
+                && price <= MAX_PRICE
+                && u128::from(timestamp_ns) + u128::from(limit) * NS_PER_SEC
+                    >= u128::from(now) * NS_PER_SEC
+        };
+        if !self.fallback_only
+            && self.stork_value.is_positive()
+            && valid(self.stork_value.into_raw(), self.stork_timestamp_ns)
+        {
+            return Some(self.stork_value.into_raw());
+        }
+        valid(self.fallback_price, self.fallback_timestamp_ns).then_some(self.fallback_price)
+    }
+}
+
+/// The oracle's per-market inputs of the mark.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct MarketOracle {
+    /// Stored impact bid, WAD. 0 = empty side.
+    pub impact_bid: U256,
+    /// Stored impact ask, WAD. 0 = empty side.
+    pub impact_ask: U256,
+    /// The premium EMA, a signed WAD price difference.
+    pub premium_ema: i128,
+    /// Price id of the index feed. `None` = not bound.
+    pub index_feed: Option<B256>,
+    /// Price id of the external mark feed. `None` = not bound.
+    pub mark_feed: Option<B256>,
+}
+
+/// What `getPerpsPrices` returns.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Prices {
+    /// The index price.
+    pub index: U256,
+    /// The mark price.
+    pub mark: U256,
+    /// The impact bid, the index when the side is empty.
+    pub bid: U256,
+    /// The impact ask, the index when the side is empty.
+    pub ask: U256,
+}
+
+/// The mirrored oracle: feeds by price id, markets by id.
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+pub struct Oracle {
+    feeds: HashMap<B256, Feed>,
+    markets: HashMap<u16, MarketOracle>,
+}
+
+impl Oracle {
+    /// The feed with this price id, if any event or seed named it.
+    pub fn feed(&self, id: &B256) -> Option<&Feed> {
+        self.feeds.get(id)
+    }
+
+    /// The feed with this price id, inserted empty when absent.
+    pub fn feed_mut(&mut self, id: B256) -> &mut Feed {
+        self.feeds.entry(id).or_default()
+    }
+
+    /// The market's oracle inputs, if any event or seed named it.
+    pub fn market(&self, id: u16) -> Option<&MarketOracle> {
+        self.markets.get(&id)
+    }
+
+    /// The market's oracle inputs, inserted empty when absent.
+    pub fn market_mut(&mut self, id: u16) -> &mut MarketOracle {
+        self.markets.entry(id).or_default()
+    }
+
+    /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market or one
+    /// of its feeds is unknown or unbound, or a feed has no price: the contract's views revert there.
+    pub fn prices(&self, market: u16, now: u64) -> Option<Prices> {
+        let m = self.markets.get(&market)?;
+        let index = self.feeds.get(&m.index_feed?)?.price(now)?;
+        let external = self.feeds.get(&m.mark_feed?)?.price(now)?;
+        let or_index = |stored: U256| if stored.is_zero() { index } else { stored };
+        let (bid, ask) = (or_index(m.impact_bid), or_index(m.impact_ask));
+        // A served price is at most 2^88 - 1, so neither the signed sum nor its conversions can overflow.
+        let p1 = I256::from_raw(index) + I256::unchecked_from(m.premium_ema);
+        let p1 = if p1.is_negative() {
+            U256::ZERO
+        } else {
+            p1.into_raw()
+        };
+        // Solady `avg`: floor((bid + ask) / 2) without the sum.
+        let p2 = (bid & ask) + ((bid ^ ask) >> 1);
+        Some(Prices {
+            index,
+            mark: median3(p1, p2, external),
+            bid,
+            ask,
+        })
+    }
+}
+
+/// `LibMarkPrice.median3`: `c` clamped between `a` and `b`.
+pub fn median3(a: U256, b: U256, c: U256) -> U256 {
+    c.clamp(a.min(b), a.max(b))
+}

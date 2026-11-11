@@ -13,6 +13,7 @@ use crate::{
     math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
     position::{MarginMode, to_uint112},
     state::{CustomFee, FeeTier, Funding, Market, State},
+    taker::{self, TakenLevel, settle_placement, trigger_step},
 };
 use alloy::primitives::{Address, I256, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
@@ -77,6 +78,19 @@ pub enum ReduceError {
         market: u16,
         /// What the mirror found.
         source: BookError,
+    },
+    /// The slices of a flipping taker level do not add up to the level's trading fee in the event: the
+    /// taker's rate or the split is wrong. The book is dropped.
+    #[error("taker fee of user {user} in market {market}: slices {mirrored}, event {event}")]
+    SliceFee {
+        /// The market.
+        market: u16,
+        /// The taker.
+        user: u32,
+        /// The trading fee of the slices' quotes at the taker's rate.
+        mirrored: I256,
+        /// `takerFee` of the level's event.
+        event: I256,
     },
     /// A maker chunk's fee is not the mirrored order's rate applied to the chunk's quote. The book is dropped.
     #[error("maker fee of {maker:?} in market {market}: mirrored {mirrored}, event {event}")]
@@ -143,6 +157,9 @@ pub(crate) struct TakerFill {
     /// `(tick, match sequence)` of the segments this placement appended to the book. Their taker rate is
     /// known only at the `PlaceOrder`.
     segments: Vec<(u32, u32)>,
+    /// The levels one by one, when the market has a book, each with its event's trading fee.
+    levels: Vec<TakenLevel>,
+    taker_fees: Vec<I256>,
 }
 
 impl State {
@@ -162,11 +179,10 @@ impl State {
                     id.side(),
                     e.tickLevel.to(),
                     U256::from(e.matchedSize),
+                    e.takerFee,
                     // The event's liquidation fee stands in for the raw surcharge minus the flush's excess
                     // (R§2.1, "derived shortcut").
-                    e.takerFee
-                        .checked_add(e.liquidationFee)
-                        .ok_or(MathError::Overflow)?,
+                    e.liquidationFee,
                     e.accumulatedFundingPayment,
                 )
             }
@@ -198,7 +214,8 @@ impl State {
                     }
                     Ok(id.is_resting() || !segments.is_empty())
                 })?;
-                let flushed = self.flush_taker(e.marketId, id.owner(), id.side())?;
+                let taker_fee_ppm = i32::from(e.fee.takerFeeBps) + i32::from(e.fee.builderFeeBps);
+                let flushed = self.flush_taker(e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
                 Ok(if booked == Some(true) {
                     Applied::Changed
                 } else {
@@ -563,8 +580,8 @@ impl State {
     }
 
     /// One taker level, summed into its placement's accumulator. Nothing is written until the placement's
-    /// `PlaceOrder`: the stored position does not move between the levels of one placement, so whether a
-    /// level flipped it can be decided there, from the totals.
+    /// `PlaceOrder`. In a market with a book the level also moves the book, and a level that takes the
+    /// position through zero gets its three runs from the book now, while its segment is the level's tail.
     #[allow(clippy::too_many_arguments)]
     fn take_level(
         &mut self,
@@ -573,21 +590,45 @@ impl State {
         side: Side,
         tick: u32,
         size: U256,
-        fees: I256,
+        taker_fee: I256,
+        liquidation_fee: I256,
         funding: i128,
     ) -> Result<Applied, ReduceError> {
-        let price = tick_price(tick, self.market_or_err(market)?.step_price);
+        let m = self.market_or_err(market)?;
+        let (step_size, max_leverage) = (m.step_size, m.max_leverage);
+        let price = tick_price(tick, m.step_price);
         // The level's resting side is the opposite of the taker's.
         let quote = fill_quote(side.opposite(), size, price)?;
-        let taken = self.book_op(market, |book| {
-            let steps = whole_steps(size, book.step_size())?;
-            Ok((steps, book.take(tick, steps, funding)?))
-        })?;
+        let fees = taker_fee
+            .checked_add(liquidation_fee)
+            .ok_or(MathError::Overflow)?;
 
         let at = self
             .taker_fills
             .iter()
             .position(|f| (f.market, f.user, f.side) == (market, user, side));
+        let trigger = if self.books.contains_key(&market) {
+            let earlier = at.map_or(&[][..], |at| &self.taker_fills[at].levels);
+            let (stored, pending) = taker::pending(
+                self.position(market, user),
+                earlier,
+                funding,
+                side,
+                max_leverage,
+            )?;
+            trigger_step(stored, pending, size, side, step_size)
+        } else {
+            None
+        };
+        let taken = self.book_op(market, |book| {
+            let steps = whole_steps(size, book.step_size())?;
+            let match_seq = book.take(tick, steps, funding)?;
+            let boundary = trigger
+                .map(|trigger| book.fill_boundary(tick, trigger))
+                .transpose()?;
+            Ok((steps, match_seq, boundary))
+        })?;
+
         let at = at.unwrap_or_else(|| {
             self.taker_fills.push(TakerFill {
                 market,
@@ -599,13 +640,26 @@ impl State {
                 funding,
                 steps: 0,
                 segments: Vec::new(),
+                levels: Vec::new(),
+                taker_fees: Vec::new(),
             });
             self.taker_fills.len() - 1
         });
         let acc = &mut self.taker_fills[at];
-        if let Some((steps, match_seq)) = taken {
+        if let Some((steps, match_seq, boundary)) = taken {
             acc.steps = acc.steps.checked_add(steps).ok_or(MathError::Overflow)?;
             acc.segments.push((tick, match_seq));
+            let run = |steps: u32| U256::from(steps) * U256::from(step_size);
+            acc.levels.push(TakenLevel {
+                price,
+                size,
+                quote,
+                fees,
+                runs: boundary
+                    .map(|(before, maker, after, _)| [run(before), run(maker), run(after)]),
+                maker_side: boundary.map_or(side.opposite(), |(.., maker_side)| maker_side),
+            });
+            acc.taker_fees.push(taker_fee);
         }
         acc.size = acc.size.checked_add(size).ok_or(MathError::Overflow)?;
         acc.quote = acc.quote.checked_add(quote).ok_or(MathError::Overflow)?;
@@ -613,11 +667,11 @@ impl State {
         Ok(Applied::Changed)
     }
 
-    /// The placement's `PlaceOrder`: its accumulated levels become one fill, unless the placement took the
-    /// position through zero.
+    /// The placement's `PlaceOrder`: its accumulated levels are settled.
     ///
     /// The contract applies a placement as one fill only while no level flips the position (R§2.1). A level
-    /// that does is settled in slices split around a maker order, and no event carries the split:
+    /// that does is settled in slices split around a maker order. In a market with a book the split is known
+    /// and the placement is settled exactly: see [`State::settle_sliced`]. Without one, no event carries it:
     ///
     /// - The placement ends on the other side of zero. What the slices realize depends on the split, so the
     ///   placement is not applied and the position is marked [`Inexact::TakerFlip`].
@@ -626,7 +680,13 @@ impl State {
     ///   split. It is applied like any other placement (confirmed on mainnet,
     ///   `docs/audit/2026-11-reducer-verification.md`), and remembered in case it turns out to be a
     ///   liquidation: see `Liquidate` in [`State::apply`].
-    fn flush_taker(&mut self, market: u16, user: u32, side: Side) -> Result<Applied, ReduceError> {
+    fn flush_taker(
+        &mut self,
+        market: u16,
+        user: u32,
+        side: Side,
+        taker_fee_ppm: i32,
+    ) -> Result<Applied, ReduceError> {
         let Some(at) = self
             .taker_fills
             .iter()
@@ -635,6 +695,9 @@ impl State {
             return Ok(Applied::Ignored);
         };
         let acc = self.taker_fills.swap_remove(at);
+        if self.books.contains_key(&market) {
+            return self.settle_sliced(&acc, taker_fee_ppm);
+        }
 
         let stored = I256::unchecked_from(self.position(market, user).size);
         let filled = I256::try_from(acc.size).map_err(|_| MathError::Overflow)?;
@@ -661,6 +724,70 @@ impl State {
             acc.fees,
             side,
         )?;
+        Ok(Applied::Changed)
+    }
+
+    /// A placement in a market with a book, settled as the contract does: level by level, a flipping level
+    /// in the slices the book gave at its `OnTakeLevel`. The slices' trading fees must add up to the event's.
+    fn settle_sliced(
+        &mut self,
+        acc: &TakerFill,
+        taker_fee_ppm: i32,
+    ) -> Result<Applied, ReduceError> {
+        let (market_id, user) = (acc.market, acc.user);
+        for (level, event) in acc.levels.iter().zip(&acc.taker_fees) {
+            let mirrored = taker::sliced_taker_fee(level, taker_fee_ppm)?;
+            if let Some(mirrored) = mirrored.filter(|mirrored| mirrored != event) {
+                self.books.remove(&market_id);
+                return Err(ReduceError::SliceFee {
+                    market: market_id,
+                    user,
+                    mirrored,
+                    event: *event,
+                });
+            }
+        }
+        let market = self
+            .markets
+            .get_mut(&market_id)
+            .ok_or(ReduceError::UnknownMarket(market_id))?;
+        let mut position = self
+            .positions
+            .get(&(market_id, user))
+            .copied()
+            .unwrap_or_default();
+        let before = position.size.unsigned_abs();
+        let pnl = settle_placement(
+            &mut position,
+            &acc.levels,
+            acc.funding,
+            acc.side,
+            taker_fee_ppm,
+            market.max_leverage,
+        )?;
+        let open_interest = market
+            .open_interest
+            .checked_sub(before)
+            .and_then(|oi| oi.checked_add(position.size.unsigned_abs()))
+            .ok_or(MathError::Overflow)?;
+        let balance = self
+            .balances
+            .get(&(market.quote_token, user))
+            .copied()
+            .unwrap_or_default()
+            .checked_add(pnl)
+            .ok_or(MathError::Overflow)?;
+
+        // Everything is computed; nothing above wrote.
+        market.open_interest = open_interest;
+        if !pnl.is_zero() {
+            self.balances.insert((market.quote_token, user), balance);
+        }
+        self.positions.insert((market_id, user), position);
+        // Remembered in case the placement turns out to be a liquidation: see `Liquidate`.
+        if acc.levels.iter().any(|level| level.runs.is_some()) {
+            self.sliced_closes.push((market_id, user));
+        }
         Ok(Applied::Changed)
     }
 

@@ -54,7 +54,7 @@ fn oracle_data_checkpoint_passes() {
 #[test]
 fn oracle_data_checkpoint_fails() {
     let mut s = seeded();
-    let mirrored = s.prices(M);
+    let mirrored = s.prices(M).map(Box::new);
     let mark = tenths(1005) + U256::from(1);
     assert_eq!(
         s.apply(&ORACLE, &oracle_data(M, mark, e18(100))),

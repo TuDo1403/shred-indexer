@@ -112,8 +112,8 @@ pub enum ReduceError {
     MarkCheckpoint {
         /// The market.
         market: u16,
-        /// What the mirror computes at this log. `None` = no price.
-        mirrored: Option<Prices>,
+        /// What the mirror computes at this log. `None` = no price. Boxed to keep the error small.
+        mirrored: Option<Box<Prices>>,
         /// `markPrice` of the event.
         mark: U256,
         /// `indexPrice` of the event.
@@ -251,7 +251,7 @@ impl State {
                 {
                     return Err(ReduceError::MarkCheckpoint {
                         market: e.marketId,
-                        mirrored,
+                        mirrored: mirrored.map(Box::new),
                         mark: e.markPrice,
                         index: e.indexPrice,
                     });

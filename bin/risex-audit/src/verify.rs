@@ -107,9 +107,13 @@ pub struct TxVerdict {
     pub uncovered: Vec<String>,
     /// A reducer error, or a slot the reducer needed that the transaction never touched.
     pub error: Option<String>,
-    /// `OracleData` logs of the oracle in the transaction: checkpoints of the mirrored mark.
+    /// `OracleData` logs of the oracle that were compared with the mirrored mark: those of a market the
+    /// mirror holds seeded.
     #[serde(default)]
     pub oracle_checkpoints: u32,
+    /// `OracleData` logs of a market the mirror does not hold seeded: nothing was compared.
+    #[serde(default)]
+    pub oracle_checkpoints_ignored: u32,
     /// Checkpoints the mirrored mark failed. The transaction's other events are still applied.
     #[serde(default)]
     pub mark_errors: Vec<String>,
@@ -119,6 +123,9 @@ pub struct TxVerdict {
     /// Those whose gap the reducer could not compute (`RestingGap`).
     #[serde(default)]
     pub gap_writes_inexact: u32,
+    /// Those whose computed gap was compared with the storage the transaction left.
+    #[serde(default)]
+    pub gap_writes_compared: u32,
     /// Maker chunks of Isolated positions settled with a known gap, so with their credit.
     #[serde(default)]
     pub credited_chunks: u32,
@@ -556,12 +563,16 @@ impl Seeder<'_> {
                 Step::Member(side),
             ]
         };
-        let at = locate(
+        let Some(at) = locate(
             self.ctx.roots,
             self.ctx.layout,
             TRADING_ACCOUNT,
             &path("bid"),
-        )?;
+        ) else {
+            self.missing
+                .push("restingGaps has no location in the storage layout".to_owned());
+            return None;
+        };
         self.pre.word(&pm, at.slot)?;
         let key = format!("market {market} user {user:#x}");
         let mut read = |field, side, got: fn(Gaps) -> u128| {
@@ -960,6 +971,17 @@ pub fn verify_tx(
 
     let mut failed = None;
     for (emitter, event) in &events {
+        // Counted here, before the event is applied and whatever happens after it: a checkpoint is a
+        // comparison only for a market the mirror holds seeded.
+        if let Event::Risex(Ev::OracleData(e)) = event
+            && *emitter == ctx.contracts.oracle
+        {
+            if state.oracle().is_seeded(e.marketId) {
+                verdict.oracle_checkpoints += 1;
+            } else {
+                verdict.oracle_checkpoints_ignored += 1;
+            }
+        }
         match state.apply(emitter, event) {
             Ok(_) => {}
             Err(e @ ReduceError::MarkCheckpoint { .. }) => verdict.mark_errors.push(e.to_string()),
@@ -997,17 +1019,27 @@ pub fn verify_tx(
         return verdict;
     }
     let marked = |market, user, why| state.inexact().contains(&(market, user, why));
+    // Accounts whose gaps have a check: the pre-state held their slot.
+    let gap_checks: BTreeSet<(u16, u32)> = seeder
+        .checks
+        .iter()
+        .filter_map(|check| match check.scope {
+            Scope::Gaps(market, user) => Some((market, user)),
+            _ => None,
+        })
+        .collect();
     for (emitter, event) in &events {
         let Event::Risex(event) = event else { continue };
         let c = &ctx.contracts;
         match event {
-            Ev::OracleData(_) if *emitter == c.oracle => verdict.oracle_checkpoints += 1,
             Ev::PlaceOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
                 let id = WideOrderId(e.orderId.to());
                 if id.is_resting() {
+                    let inexact = marked(e.marketId, id.owner(), Inexact::RestingGap);
                     verdict.gap_writes += 1;
-                    verdict.gap_writes_inexact +=
-                        u32::from(marked(e.marketId, id.owner(), Inexact::RestingGap));
+                    verdict.gap_writes_inexact += u32::from(inexact);
+                    verdict.gap_writes_compared +=
+                        u32::from(!inexact && gap_checks.contains(&(e.marketId, id.owner())));
                 }
             }
             Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {

@@ -41,6 +41,7 @@ fn booked() -> State {
 /// [`booked`] with a mark of exactly 100 at block time 1000, and every account's gaps known to be zero.
 fn seeded() -> State {
     let mut s = booked();
+    seed_oracle(&mut s);
     s.apply(&ORACLE, &feeds_configured(M, MARK_FEED, INDEX_FEED))
         .unwrap();
     for feed in [INDEX_FEED, MARK_FEED] {
@@ -182,4 +183,20 @@ fn resting_steps_counts_reduce_only_and_ignores_other_users() {
     assert_eq!(book.resting_steps(7, Sell), 4);
     assert_eq!(RestingOrderId::new(Sell, 7, 127).slot(), 127);
     assert_eq!(RestingOrderId::new(Sell, 7, 127).owner(), 7);
+}
+
+#[test]
+fn binding_to_a_feed_known_only_from_stork_is_inexact() {
+    // Feed X was never seeded: its age limit, halt and fallback-only flags are unknown, so a mark computed
+    // from its Stork value alone would be a guess.
+    let x = alloy::primitives::B256::repeat_byte(9);
+    let mut s = seeded();
+    s.apply(&STORK, &value_update(x, 850 * NS, 100 * W))
+        .unwrap();
+    s.apply(&ORACLE, &feeds_configured(M, x, INDEX_FEED))
+        .unwrap();
+    assert_eq!(s.prices(M), None);
+    s.apply(&OM, &place_resting(7, Buy, 2, 103 * UNIT)).unwrap();
+    assert_eq!(s.inexact(), [(M, 7, Inexact::RestingGap)]);
+    assert_eq!(s.gaps(M, 7), None);
 }

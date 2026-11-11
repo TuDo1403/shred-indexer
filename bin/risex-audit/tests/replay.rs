@@ -265,7 +265,19 @@ fn carried_oracle_survives_between_transactions() {
         second.error.is_none() && second.mark_errors.is_empty(),
         "{second:?}"
     );
-    assert_eq!(second.oracle_checkpoints, 1);
+    assert_eq!(
+        (second.oracle_checkpoints, second.oracle_checkpoints_ignored),
+        (1, 0)
+    );
+}
+
+#[test]
+fn a_checkpoint_of_an_unseeded_market_is_counted_apart() {
+    // Nothing was imported for the market: its `OracleData` is not a comparison and must not count as one.
+    let mut carried = Carried::default();
+    let v = apply(&[oracle_data(e18(100))], &mut carried);
+    assert!(v.error.is_none() && v.mark_errors.is_empty(), "{v:?}");
+    assert_eq!((v.oracle_checkpoints, v.oracle_checkpoints_ignored), (0, 1));
 }
 
 #[test]

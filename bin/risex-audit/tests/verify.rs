@@ -482,3 +482,42 @@ fn a_carried_gap_is_checked_against_the_pre_state() {
     assert_eq!(m.field, "restingGaps carried into the transaction");
     assert_eq!(after, Some(stored));
 }
+
+#[test]
+fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
+    // A synthetic resting placement with an empty pre-state: the gap slot is not there to compare, and
+    // without an oracle the write is reported inexact. Neither may count as a compared write.
+    use alloy::sol_types::SolEvent;
+    let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let (roots, layout) = (roots(), layout());
+    let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+    let mut place = risex_abi::RisexEvents::PlaceOrder {
+        protocol: emitters.address("perps_manager").unwrap(),
+        marketId: 1,
+        // Resting, user 7, buy, slot 0.
+        orderId: alloy::primitives::Uint::from((7u64 << 2) | 1),
+        ..Default::default()
+    };
+    place.orderParams.sizeSteps = 1;
+    let log = Log {
+        address: emitters.address("orders_manager").unwrap(),
+        data: place.encode_log_data(),
+    };
+    let v = verify_tx(
+        B256::ZERO,
+        "synthetic",
+        &[log],
+        &PreState::default(),
+        &PrestateDiff::default(),
+        &[],
+        &ctx,
+        &mut Carried::default(),
+        0,
+    );
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert_eq!(
+        (v.gap_writes, v.gap_writes_inexact, v.gap_writes_compared),
+        (1, 1, 0)
+    );
+}

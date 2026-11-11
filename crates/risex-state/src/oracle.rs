@@ -3,7 +3,7 @@
 //! Follows `docs/research/2026-11-mark-price-margin.md` (M§2). The only input no event carries is the block
 //! timestamp, which decides whether a feed observation is still fresh; it is a parameter here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use alloy::primitives::{B256, I256, U256};
 
@@ -93,10 +93,17 @@ pub struct Prices {
 }
 
 /// The mirrored oracle: feeds by price id, markets by id.
+///
+/// An event sets the fields it carries, but it does not say what the others held before it. So a feed or
+/// a market is only *seeded* once its whole state is known: read from storage through [`Oracle::feed_mut`]
+/// / [`Oracle::market_mut`], or, for a feed, announced as new by `FeedRegistered`. Without that there is no
+/// mark: a price computed from a default age limit or default impact prices would be a guess.
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
 pub struct Oracle {
     feeds: HashMap<B256, Feed>,
     markets: HashMap<u16, MarketOracle>,
+    seeded_feeds: HashSet<B256>,
+    seeded_markets: HashSet<u16>,
 }
 
 impl Oracle {
@@ -105,8 +112,14 @@ impl Oracle {
         self.feeds.get(id)
     }
 
-    /// The feed with this price id, inserted empty when absent.
+    /// The feed with this price id, for seeding: inserted empty when absent, and seeded from now on.
     pub fn feed_mut(&mut self, id: B256) -> &mut Feed {
+        self.seeded_feeds.insert(id);
+        self.feeds.entry(id).or_default()
+    }
+
+    /// The feed an event names, inserted empty when absent. Does not seed it.
+    pub(crate) fn feed_event(&mut self, id: B256) -> &mut Feed {
         self.feeds.entry(id).or_default()
     }
 
@@ -115,14 +128,34 @@ impl Oracle {
         self.markets.get(&id)
     }
 
-    /// The market's oracle inputs, inserted empty when absent.
+    /// The market's oracle inputs, for seeding: inserted empty when absent, and seeded from now on.
     pub fn market_mut(&mut self, id: u16) -> &mut MarketOracle {
+        self.seeded_markets.insert(id);
         self.markets.entry(id).or_default()
     }
 
-    /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market or one
-    /// of its feeds is unknown or unbound, or a feed has no price: the contract's views revert there.
+    /// The market an event names, inserted empty when absent. Does not seed it.
+    pub(crate) fn market_event(&mut self, id: u16) -> &mut MarketOracle {
+        self.markets.entry(id).or_default()
+    }
+
+    /// Whether everything the market's mark depends on is known: the market is seeded, and both feeds it
+    /// is bound to are.
+    pub fn is_seeded(&self, market: u16) -> bool {
+        self.seeded_markets.contains(&market)
+            && self.markets.get(&market).is_some_and(|m| {
+                [m.index_feed, m.mark_feed]
+                    .iter()
+                    .all(|id| id.is_some_and(|id| self.seeded_feeds.contains(&id)))
+            })
+    }
+
+    /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market is not
+    /// seeded (see [`Oracle::is_seeded`]), or a feed has no price: the contract's views revert there.
     pub fn prices(&self, market: u16, now: u64) -> Option<Prices> {
+        if !self.is_seeded(market) {
+            return None;
+        }
         let m = self.markets.get(&market)?;
         let index = self.feeds.get(&m.index_feed?)?.price(now)?;
         let external = self.feeds.get(&m.mark_feed?)?.price(now)?;

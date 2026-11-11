@@ -361,3 +361,10 @@ pub fn feed_configured(id: B256, max_age_secs: u16) -> Event {
     e.config.maxAgeSeconds = max_age_secs;
     Event::Risex(Ev::FeedConfigured(e))
 }
+
+/// Declares the test market's oracle words and its two feeds' policy as read from storage, all zero.
+pub fn seed_oracle(s: &mut State) {
+    s.oracle_mut().market_mut(M);
+    s.oracle_mut().feed_mut(INDEX_FEED);
+    s.oracle_mut().feed_mut(MARK_FEED);
+}

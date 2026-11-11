@@ -195,7 +195,7 @@ impl State {
                 if *emitter != c.stork {
                     return Ok(Applied::Ignored);
                 }
-                let feed = self.oracle.feed_mut(e.id);
+                let feed = self.oracle.feed_event(e.id);
                 // Sign-extended from int192: a negative value is kept as it is stored, and is never served.
                 let raw: U256 = e.quantizedValue.into_raw().to();
                 feed.stork_value = I256::from_raw(if e.quantizedValue.is_negative() {
@@ -209,49 +209,49 @@ impl State {
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
-                let feed = self.oracle.feed_mut(e.priceId);
+                let feed = self.oracle.feed_event(e.priceId);
                 feed.fallback_price = e.price.to();
                 feed.fallback_timestamp_ns = e.timestampNs;
                 Ok(Applied::Changed)
             }
             Ev::FeedHaltUpdated(e) if *emitter == c.oracle => {
-                self.oracle.feed_mut(e.priceId).halted = e.halted;
+                self.oracle.feed_event(e.priceId).halted = e.halted;
                 Ok(Applied::Changed)
             }
             Ev::FeedFallbackOnlyUpdated(e) if *emitter == c.oracle => {
-                self.oracle.feed_mut(e.priceId).fallback_only = e.fallbackOnly;
+                self.oracle.feed_event(e.priceId).fallback_only = e.fallbackOnly;
                 Ok(Applied::Changed)
             }
             Ev::FeedConfigured(e) if *emitter == c.oracle => {
-                self.oracle.feed_mut(e.priceId).max_age_secs = e.config.maxAgeSeconds;
+                self.oracle.feed_event(e.priceId).max_age_secs = e.config.maxAgeSeconds;
                 Ok(Applied::Changed)
             }
             Ev::PerpsFeedsConfigured(e) if *emitter == c.oracle => {
-                let market = self.oracle.market_mut(e.marketId);
+                let market = self.oracle.market_event(e.marketId);
                 market.mark_feed = Some(e.markPriceId);
                 market.index_feed = Some(e.indexPriceId);
                 Ok(Applied::Changed)
             }
             Ev::PerpsImpactPricesUpdated(e) if *emitter == c.oracle => {
-                let market = self.oracle.market_mut(e.marketId);
+                let market = self.oracle.market_event(e.marketId);
                 market.impact_bid = e.impactBidPrice;
                 market.impact_ask = e.impactAskPrice;
                 Ok(Applied::Changed)
             }
             Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
-                self.oracle.market_mut(e.marketId).premium_ema =
+                self.oracle.market_event(e.marketId).premium_ema =
                     i128::try_from(e.premiumEma).map_err(|_| MathError::Overflow)?;
                 Ok(Applied::Changed)
             }
-            // A checkpoint, not a write. The contract cannot emit it for a market with an unbound feed, so a
-            // mirror with no binding, or with a bound feed it has never heard of, was not seeded for this
-            // market: nothing to check. A seeded market must agree, "no price" included.
+            // A new feed: its policy is all zero, so it is known from here on.
+            Ev::FeedRegistered(e) if *emitter == c.oracle => {
+                self.oracle.feed_mut(e.priceId);
+                Ok(Applied::Changed)
+            }
+            // A checkpoint, not a write. A market that is not seeded has nothing to be checked against. A
+            // seeded market must agree, "no price" included.
             Ev::OracleData(e) if *emitter == c.oracle => {
-                let seeded = self.oracle.market(e.marketId).is_some_and(|m| {
-                    [m.index_feed, m.mark_feed]
-                        .iter()
-                        .all(|id| id.is_some_and(|id| self.oracle.feed(&id).is_some()))
-                });
+                let seeded = self.oracle.is_seeded(e.marketId);
                 let mirrored = self.prices(e.marketId);
                 if seeded
                     && mirrored.is_none_or(|p| p.mark != e.markPrice || p.index != e.indexPrice)

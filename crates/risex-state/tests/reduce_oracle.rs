@@ -18,6 +18,7 @@ fn tenths(n: u64) -> U256 {
 /// block time 1000 the mark is 100.5.
 fn seeded() -> risex_state::state::State {
     let mut s = state();
+    seed_oracle(&mut s);
     for event in [
         feeds_configured(M, MARK_FEED, INDEX_FEED),
         impact(M, e18(99), e18(102)),
@@ -137,4 +138,45 @@ fn a_negative_stork_value_is_kept_signed() {
     s.apply(&STORK, &value_update(INDEX_FEED, 850 * NS, -W))
         .unwrap();
     assert_eq!(s.oracle().feed(&INDEX_FEED).unwrap().stork_value, i(-W));
+}
+
+#[test]
+fn events_alone_do_not_seed_a_market() {
+    // Every input of the mark has appeared in an event, but the market's and the feeds' earlier state was
+    // never read: no mark, and the checkpoint has nothing to be checked against.
+    let mut s = state();
+    for event in [
+        feeds_configured(M, MARK_FEED, INDEX_FEED),
+        impact(M, e18(99), e18(102)),
+        premium_ema(M, W),
+    ] {
+        s.apply(&ORACLE, &event).unwrap();
+    }
+    for feed in [INDEX_FEED, MARK_FEED] {
+        s.apply(&STORK, &value_update(feed, 850 * NS, 100 * W))
+            .unwrap();
+    }
+    s.begin_block(1000);
+    assert_eq!(s.prices(M), None);
+    assert!(!s.oracle().is_seeded(M));
+    assert_eq!(
+        s.apply(&ORACLE, &oracle_data(M, e18(1), e18(1))),
+        Ok(Applied::Ignored)
+    );
+}
+
+#[test]
+fn a_registered_feed_is_known() {
+    // `FeedRegistered` announces a new feed, whose policy is all zero: it is known from then on.
+    let x = alloy::primitives::B256::repeat_byte(9);
+    let mut s = seeded();
+    let registered = risex_abi::Event::Risex(risex_abi::RisexEventsEvents::FeedRegistered(
+        risex_abi::RisexEvents::FeedRegistered { priceId: x },
+    ));
+    s.apply(&ORACLE, &registered).unwrap();
+    s.apply(&STORK, &value_update(x, 850 * NS, 100 * W))
+        .unwrap();
+    s.apply(&ORACLE, &feeds_configured(M, x, INDEX_FEED))
+        .unwrap();
+    assert!(s.prices(M).is_some());
 }

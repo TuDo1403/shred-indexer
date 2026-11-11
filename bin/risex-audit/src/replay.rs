@@ -1096,6 +1096,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
     let (mut traced, mut sliced) = (0u32, Vec::new());
     let (mut compared, mut changed, mut mismatching, mut errors) = (0u64, 0u64, 0u32, 0u32);
     let (mut checkpoints, mut gap_writes, mut gap_writes_inexact) = (0u64, 0u64, 0u64);
+    let (mut checkpoints_ignored, mut gap_writes_compared) = (0u64, 0u64);
     let (mut gap_writes_inexact_listed, mut credited_chunks, mut pinned) = (0u64, 0u64, 0u32);
     let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
     // `buffered` keeps the transactions in block order: the carried state depends on it.
@@ -1170,6 +1171,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
         mismatching += u32::from(!verdict.mismatches.is_empty());
         errors += u32::from(verdict.error.is_some());
         checkpoints += u64::from(verdict.oracle_checkpoints);
+        checkpoints_ignored += u64::from(verdict.oracle_checkpoints_ignored);
+        gap_writes_compared += u64::from(verdict.gap_writes_compared);
         gap_writes += u64::from(verdict.gap_writes);
         gap_writes_inexact += u64::from(verdict.gap_writes_inexact);
         credited_chunks += u64::from(verdict.credited_chunks);
@@ -1336,8 +1339,9 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
         "settled state: compared {compared} changed {changed} mismatching {mismatching} errors {errors} inexact {inexact:?}"
     );
     println!(
-        "mark: OracleData checkpoints passed {} failed {}; transactions reading the oracle after a Stork update {pinned}",
-        checkpoints - mark_errors.len() as u64,
+        "mark: OracleData checkpoints compared {checkpoints} passed {} failed {} ignored (market not seeded) {checkpoints_ignored}; \
+         transactions reading the oracle after a Stork update {pinned}",
+        checkpoints.saturating_sub(mark_errors.len() as u64),
         mark_errors.len()
     );
     println!(
@@ -1349,7 +1353,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
         oracle_diffs.len()
     );
     println!(
-        "resting gaps: writes {gap_writes} applied {} inexact {gap_writes_inexact} (in a listed market {gap_writes_inexact_listed}); \
+        "resting gaps: writes {gap_writes} computed {} of which compared with storage {gap_writes_compared}; inexact {gap_writes_inexact} (accounts in a listed market {gap_writes_inexact_listed}); \
          at block {}: accounts with a gap in storage {} differing {} unknown to the mirror {gaps_unknown}",
         gap_writes - gap_writes_inexact,
         args.to,

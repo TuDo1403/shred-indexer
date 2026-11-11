@@ -191,3 +191,16 @@ fn a_slot_missing_from_the_pre_state_is_an_error_not_a_zero() {
     );
     assert_eq!(v.compared, 0);
 }
+
+#[test]
+fn liquidation_fixture_verifies() {
+    // The surcharge receiver is named by address in `CollectedLiquidationFees`, but the contract knows it by
+    // user id (the fee storage's `liquidationFeeReceiverId`) and never reads the registry's address-to-id slot.
+    // The liquidated position also tests the event's liquidation fee standing in for the raw surcharge.
+    let v = verify(&load("liquidation"));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert!(v.inexact.is_empty(), "{:?}", v.inexact);
+    // The receiver's balance is among the compared values.
+    assert!(v.compared >= 13, "{}", v.compared);
+}

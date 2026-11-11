@@ -46,6 +46,7 @@ const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
 const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFundingRate";
 const TOKEN: &str = "risex.storage.shared.token.Token";
 const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
+const FEE: &str = "risex.storage.shared.fee.Fee";
 
 /// Storage as one transaction saw it before running: every slot it read or wrote, by contract. This is the
 /// node's `prestateTracer` output without `diffMode`.
@@ -260,6 +261,27 @@ impl Seeder<'_> {
             &path,
             true,
             move |s| U256::from(s.user_id(&account).unwrap_or(0)),
+        )
+        .to()
+    }
+
+    /// The user id of the account a protocol's liquidation surcharge is paid to, from its fee storage; 0 when
+    /// it has none.
+    fn fee_receiver(&mut self, protocol: Address, receiver: Address) -> u32 {
+        let path = [
+            Step::Scope(protocol),
+            Step::Member("liquidationFeeReceiverId"),
+        ];
+        let fee_manager = self.ctx.contracts.fee_manager;
+        self.field(
+            "fee.liquidationFeeReceiverId",
+            &format!("protocol {protocol}"),
+            Scope::Other,
+            fee_manager,
+            FEE,
+            &path,
+            true,
+            move |s| U256::from(s.user_id(&receiver).unwrap_or(0)),
         )
         .to()
     }
@@ -498,7 +520,10 @@ struct Entities {
     positions_by_account: BTreeMap<(u16, Address), bool>,
     /// Balances an event moves directly.
     balances: BTreeSet<(Address, Address)>,
-    /// Every account address an event names.
+    /// `(protocol, token, receiver)` of each liquidation surcharge paid to an account. The contract knows the
+    /// receiver by user id, from the protocol's fee storage, and never looks its address up in the registry.
+    fee_receivers: BTreeSet<(Address, Address, Address)>,
+    /// Every account address an event names, to be looked up in the registry.
     accounts: BTreeSet<Address>,
     /// Accounts registered by this transaction.
     registered: HashMap<Address, u32>,
@@ -542,7 +567,7 @@ impl Entities {
                 Ev::CollectedLiquidationFees(ev)
                     if from(c.fee_manager) && ev.receiver != Address::ZERO =>
                 {
-                    e.direct_balance(ev.token, ev.receiver);
+                    e.fee_receivers.insert((ev.protocol, ev.token, ev.receiver));
                 }
                 Ev::UpdateLeverage(ev) if from(c.perps_manager) => {
                     e.setting(ev.marketId, ev.account)
@@ -610,6 +635,16 @@ fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
         }
     }
 
+    let mut direct_balances = entities.balances;
+    for (protocol, token, receiver) in entities.fee_receivers {
+        let id = seeder.fee_receiver(protocol, receiver);
+        if id != 0 {
+            state.register(receiver, id);
+            ids.insert(receiver, id);
+            direct_balances.insert((token, receiver));
+        }
+    }
+
     for &id in &entities.markets {
         let market = seeder.market(id);
         state.set_market(id, market);
@@ -644,7 +679,7 @@ fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
             balances.entry((m.quote_token, user)).or_insert(false);
         }
     }
-    for (token, account) in entities.balances {
+    for (token, account) in direct_balances {
         if let Some(&user) = ids.get(&account) {
             balances.insert((token, user), true);
         }

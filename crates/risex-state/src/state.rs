@@ -1,6 +1,7 @@
 //! The settled state the reducer maintains: markets, positions, collateral balances and the account registry.
 
 use crate::{
+    book::Book,
     position::Position,
     reduce::{Inexact, TakerFill},
 };
@@ -87,6 +88,9 @@ pub struct State {
     pub(crate) default_maker_fee: i16,
     pub(crate) default_taker_fee: i16,
     pub(crate) token_decimals: HashMap<Address, u8>,
+    /// Order-book mirrors, for the markets that have one. A market without one is reduced from the fill
+    /// events alone.
+    pub(crate) books: HashMap<u16, Book>,
     pub(crate) inexact: Vec<(u16, u32, Inexact)>,
     /// Taker placements whose levels have been seen but whose `PlaceOrder` has not. Transaction-scoped.
     pub(crate) taker_fills: Vec<TakerFill>,
@@ -111,6 +115,7 @@ impl State {
             default_maker_fee: 0,
             default_taker_fee: 0,
             token_decimals: HashMap::new(),
+            books: HashMap::new(),
             inexact: Vec::new(),
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
@@ -124,6 +129,14 @@ impl State {
     /// Seeds or replaces a market.
     pub fn set_market(&mut self, id: u16, m: Market) {
         self.markets.insert(id, m);
+    }
+    /// Gives a market an order-book mirror, seeded as of the state's block.
+    pub fn set_book(&mut self, market: u16, book: Book) {
+        self.books.insert(market, book);
+    }
+    /// The market's order-book mirror. `None` if it was never set, or was dropped after an error.
+    pub fn book(&self, market: u16) -> Option<&Book> {
+        self.books.get(&market)
     }
     /// A user's position in a market; the default (flat) position when none is stored.
     pub fn position(&self, market: u16, user: u32) -> Position {

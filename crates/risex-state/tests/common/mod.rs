@@ -152,6 +152,97 @@ pub fn otc(
     }))
 }
 
+// Order-book events. All carry `protocol`, so a test can send a foreign one.
+
+/// The wide id of a resting order in slot 0.
+pub fn resting_wide(owner: u32, side: Side) -> u64 {
+    (((u64::from(owner) << 1) | side as u64) << 1) | 1
+}
+pub fn ephemeral_wide(owner: u32, side: Side) -> u64 {
+    (u64::from(owner) << 2) | ((side as u64) << 1)
+}
+/// A `PlaceOrder` with its size, tick and `(maker, taker, builder)` rates.
+pub fn place_order(
+    protocol: Address,
+    wide_id: u64,
+    size_steps: u32,
+    tick: u32,
+    fees: (i16, i16, u16),
+    reduce_only: bool,
+) -> Event {
+    let mut e = E::PlaceOrder {
+        protocol,
+        marketId: M,
+        orderId: Uint::from(wide_id),
+        ..Default::default()
+    };
+    e.orderParams.sizeSteps = size_steps;
+    e.orderParams.priceTicks = Uint::from(tick);
+    e.orderParams.reduceOnly = reduce_only;
+    (e.fee.makerFeeBps, e.fee.takerFeeBps, e.fee.builderFeeBps) = fees;
+    Event::Risex(Ev::PlaceOrder(e))
+}
+/// A resting `PlaceOrder` of the perps protocol with no fees.
+pub fn place_resting(owner: u32, side: Side, size_steps: u32, tick: u32) -> Event {
+    place_order(
+        PM,
+        resting_wide(owner, side),
+        size_steps,
+        tick,
+        (0, 0, 0),
+        false,
+    )
+}
+pub fn cancel(protocol: Address, wide_id: u64) -> Event {
+    Event::Risex(Ev::CancelOrder(E::CancelOrder {
+        protocol,
+        marketId: M,
+        orderId: Uint::from(wide_id),
+    }))
+}
+pub fn reduce_only(
+    protocol: Address,
+    owner: u32,
+    side: Side,
+    old_open: u32,
+    new_open: u32,
+) -> Event {
+    Event::Risex(Ev::ReduceOnlyOrderAdjusted(E::ReduceOnlyOrderAdjusted {
+        protocol,
+        marketId: M,
+        orderId: resting(owner, side),
+        oldOpenSteps: old_open,
+        newOpenSteps: new_open,
+    }))
+}
+pub fn progressed(protocol: Address, finalized: u32, completed: u32) -> Event {
+    Event::Risex(Ev::SettlementProgressed(E::SettlementProgressed {
+        protocol,
+        marketId: M,
+        finalizedOrders: finalized,
+        completedSegments: completed,
+        ..Default::default()
+    }))
+}
+/// [`chunk`] with its `makerFullyClaimed` flag.
+pub fn chunk_claimed(
+    owner: u32,
+    side: Side,
+    tick: u32,
+    size: i128,
+    fee: i128,
+    funding: i128,
+    fully: bool,
+) -> Event {
+    let Event::Risex(Ev::OnSettleMakerChunk_1(mut e)) =
+        chunk(owner, side, tick, size, fee, funding)
+    else {
+        unreachable!()
+    };
+    e.makerFullyClaimed = fully;
+    Event::Risex(Ev::OnSettleMakerChunk_1(e))
+}
+
 // Order-book fixtures: one level at tick 100 with Sell orders A, B, C of users 1, 2, 3 (slot 0), queued
 // 5, 3, 4, and a tombstone between A and B.
 

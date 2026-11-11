@@ -204,6 +204,16 @@ impl Book {
         }
     }
 
+    /// Base WAD per size step.
+    pub const fn step_size(&self) -> u64 {
+        self.step_size
+    }
+
+    /// Quote WAD per price tick.
+    pub const fn step_price(&self) -> u64 {
+        self.step_price
+    }
+
     /// The level at this tick, if it holds anything.
     pub fn level(&self, tick: u32) -> Option<&Level> {
         self.levels.get(&tick)

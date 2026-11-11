@@ -8,8 +8,9 @@
 //! example). An error means the reducer's model does not hold for that transaction: discard the state.
 
 use crate::{
+    book::{Book, BookError, Chunk},
     ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
-    math::{MathError, WAD, fill_quote, mul_wad},
+    math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
     position::{MarginMode, to_uint112},
     state::{CustomFee, FeeTier, Funding, Market, State},
 };
@@ -68,6 +69,46 @@ pub enum ReduceError {
         /// Owner of the placement.
         user: u32,
     },
+    /// The market's order-book mirror could not follow an event. The book is dropped from the state: later
+    /// events of that market are reduced without one.
+    #[error("order book of market {market}: {source}")]
+    Book {
+        /// The market whose book failed.
+        market: u16,
+        /// What the mirror found.
+        source: BookError,
+    },
+    /// A maker chunk's fee is not the mirrored order's rate applied to the chunk's quote. The book is dropped.
+    #[error("maker fee of {maker:?} in market {market}: mirrored {mirrored}, event {event}")]
+    ChunkFee {
+        /// The market.
+        market: u16,
+        /// The maker order.
+        maker: RestingOrderId,
+        /// `tradingFee(quote, order rate)`.
+        mirrored: I256,
+        /// `makerFee` of the event.
+        event: I256,
+    },
+}
+
+/// A fill size in steps. The contract only ever fills whole steps (`LibMatchingEngine.sol:339`).
+fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
+    let broken = BookError::Inconsistent("fill size is not a whole number of steps");
+    if step_size == 0 {
+        return Err(broken);
+    }
+    let (steps, rest) = size.div_rem(U256::from(step_size));
+    if !rest.is_zero() {
+        return Err(broken);
+    }
+    u32::try_from(steps).map_err(|_| broken)
+}
+
+/// A base rate plus the builder's, as the contract stores it in an `int16`.
+fn composite_rate(base: i16, builder: u16) -> Result<i16, BookError> {
+    i16::try_from(i32::from(base) + i32::from(builder))
+        .map_err(|_| BookError::Inconsistent("composite fee rate does not fit int16"))
 }
 
 /// The generated `IFeeManager.FeeTier` as the state's own type.
@@ -97,6 +138,11 @@ pub(crate) struct TakerFill {
     fees: I256,
     /// The same for every level of a placement.
     funding: i128,
+    /// Steps taken so far, when the market has a book: `filledSteps` of the order if it then rests.
+    steps: u32,
+    /// `(tick, match sequence)` of the segments this placement appended to the book. Their taker rate is
+    /// known only at the `PlaceOrder`.
+    segments: Vec<(u32, u32)>,
 }
 
 impl State {
@@ -126,13 +172,97 @@ impl State {
             }
             Ev::PlaceOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
                 let id = WideOrderId(e.orderId.to());
-                self.flush_taker(e.marketId, id.owner(), id.side())
+                let key = (e.marketId, id.owner(), id.side());
+                let (filled, segments) = self
+                    .taker_fills
+                    .iter_mut()
+                    .find(|f| (f.market, f.user, f.side) == key)
+                    .map_or((0, Vec::new()), |f| {
+                        (f.steps, std::mem::take(&mut f.segments))
+                    });
+                let booked = self.book_op(e.marketId, |book| {
+                    for (tick, match_seq) in &segments {
+                        let rate = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)?;
+                        book.set_taker_fee(*tick, *match_seq, rate)?;
+                    }
+                    if id.is_resting() {
+                        // The event's size is the request; what the placement took first is not queued (Q§2.1).
+                        book.rest(
+                            RestingOrderId(id.0 >> 1),
+                            e.orderParams.sizeSteps,
+                            filled,
+                            e.orderParams.priceTicks.to(),
+                            composite_rate(e.fee.makerFeeBps, e.fee.builderFeeBps)?,
+                            e.orderParams.reduceOnly,
+                        )?;
+                    }
+                    Ok(id.is_resting() || !segments.is_empty())
+                })?;
+                let flushed = self.flush_taker(e.marketId, id.owner(), id.side())?;
+                Ok(if booked == Some(true) {
+                    Applied::Changed
+                } else {
+                    flushed
+                })
+            }
+            Ev::CancelOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
+                let id = WideOrderId(e.orderId.to());
+                // An ephemeral id is a dropped remainder: nothing was on the book (Q§2.3).
+                if !id.is_resting() {
+                    return Ok(Applied::Ignored);
+                }
+                let cancelled =
+                    self.book_op(e.marketId, |book| book.cancel(RestingOrderId(id.0 >> 1)))?;
+                Ok(cancelled.map_or(Applied::Ignored, |_| Applied::Changed))
+            }
+            Ev::ReduceOnlyOrderAdjusted(e)
+                if *emitter == c.orders_manager && e.protocol == c.perps_manager =>
+            {
+                let adjusted = self.book_op(e.marketId, |book| {
+                    book.reduce_only_adjust(
+                        RestingOrderId(e.orderId.to()),
+                        e.oldOpenSteps,
+                        e.newOpenSteps,
+                    )
+                })?;
+                Ok(adjusted.map_or(Applied::Ignored, |_| Applied::Changed))
+            }
+            Ev::SettlementProgressed(e)
+                if *emitter == c.orders_manager && e.protocol == c.perps_manager =>
+            {
+                let reconciled = self.book_op(e.marketId, |book| {
+                    book.settlement_progressed(e.finalizedOrders, e.completedSegments)
+                })?;
+                Ok(reconciled.map_or(Applied::Ignored, |()| Applied::Changed))
             }
             Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
                 let id = RestingOrderId(e.makerOrderId.to());
                 let (market, user, size) = (e.marketId, id.owner(), U256::from(e.claimSize));
                 let price = tick_price(e.tickLevel.to(), self.market_or_err(market)?.step_price);
                 let quote = fill_quote(id.side(), size, price)?;
+                // The chunk is a checkpoint: it must be the one the mirror predicted, at the order's rate.
+                let predicted = self.book_op(market, |book| {
+                    book.settle_chunk(Chunk {
+                        maker: id,
+                        tick: e.tickLevel.to(),
+                        steps: whole_steps(size, book.step_size())?,
+                        funding: e.accumulatedFundingPayment,
+                        fee_ppm: 0,
+                        fully_claimed: e.makerFullyClaimed,
+                    })
+                })?;
+                if let Some(chunk) = predicted {
+                    let mirrored = trading_fee(quote, i32::from(chunk.fee_ppm))?;
+                    if mirrored != e.makerFee {
+                        self.books.remove(&market);
+                        return Err(ReduceError::ChunkFee {
+                            market,
+                            maker: id,
+                            mirrored,
+                            event: e.makerFee,
+                        });
+                    }
+                }
                 self.fill(
                     market,
                     user,
@@ -413,6 +543,25 @@ impl State {
         }
     }
 
+    /// Runs `op` on the market's book. `None` when the market has no book: its book events are then ignored.
+    /// A failed `op` drops the book, so one error is reported once instead of compounding.
+    fn book_op<T>(
+        &mut self,
+        market: u16,
+        op: impl FnOnce(&mut Book) -> Result<T, BookError>,
+    ) -> Result<Option<T>, ReduceError> {
+        let Some(book) = self.books.get_mut(&market) else {
+            return Ok(None);
+        };
+        match op(book) {
+            Ok(value) => Ok(Some(value)),
+            Err(source) => {
+                self.books.remove(&market);
+                Err(ReduceError::Book { market, source })
+            }
+        }
+    }
+
     /// One taker level, summed into its placement's accumulator. Nothing is written until the placement's
     /// `PlaceOrder`: the stored position does not move between the levels of one placement, so whether a
     /// level flipped it can be decided there, from the totals.
@@ -430,6 +579,10 @@ impl State {
         let price = tick_price(tick, self.market_or_err(market)?.step_price);
         // The level's resting side is the opposite of the taker's.
         let quote = fill_quote(side.opposite(), size, price)?;
+        let taken = self.book_op(market, |book| {
+            let steps = whole_steps(size, book.step_size())?;
+            Ok((steps, book.take(tick, steps, funding)?))
+        })?;
 
         let at = self
             .taker_fills
@@ -444,10 +597,16 @@ impl State {
                 quote: U256::ZERO,
                 fees: I256::ZERO,
                 funding,
+                steps: 0,
+                segments: Vec::new(),
             });
             self.taker_fills.len() - 1
         });
         let acc = &mut self.taker_fills[at];
+        if let Some((steps, match_seq)) = taken {
+            acc.steps = acc.steps.checked_add(steps).ok_or(MathError::Overflow)?;
+            acc.segments.push((tick, match_seq));
+        }
         acc.size = acc.size.checked_add(size).ok_or(MathError::Overflow)?;
         acc.quote = acc.quote.checked_add(quote).ok_or(MathError::Overflow)?;
         acc.fees = acc.fees.checked_add(fees).ok_or(MathError::Overflow)?;

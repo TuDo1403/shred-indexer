@@ -1,0 +1,413 @@
+//! The settled events that are not fills: collateral, margin settings, funding, fee tiers, registry, markets.
+#![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
+
+mod common;
+
+use alloy::primitives::{Address, U256};
+use common::*;
+use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev};
+use risex_state::{
+    math::MathError,
+    position::{MarginMode, Position},
+    reduce::{Applied, ReduceError},
+    state::{CustomFee, FeeTier, Funding},
+};
+
+fn deposit(receiver: Address, token: Address, amount: u64) -> Event {
+    Event::Risex(Ev::DepositedCollateral(E::DepositedCollateral {
+        payer: STRANGER,
+        receiver,
+        token,
+        amount: U256::from(amount),
+    }))
+}
+fn withdraw(sender: Address, to: Address, amount: u64) -> Event {
+    Event::Risex(Ev::WithdrawnCollateral(E::WithdrawnCollateral {
+        sender,
+        to,
+        token: USDC,
+        amount: U256::from(amount),
+    }))
+}
+fn leverage(new: U256) -> Event {
+    Event::Risex(Ev::UpdateLeverage(E::UpdateLeverage {
+        account: ALICE,
+        marketId: M,
+        oldLeverage: U256::ZERO,
+        newLeverage: new,
+    }))
+}
+fn margin_mode(new: u8) -> Event {
+    Event::Risex(Ev::UpdateMarginMode(E::UpdateMarginMode {
+        account: ALICE,
+        marketId: M,
+        oldMarginMode: 0,
+        newMarginMode: new,
+    }))
+}
+fn settle_funding(rate: i128, accumulated: i128, end: u64) -> Event {
+    Event::Risex(Ev::SettleFundingRate(E::SettleFundingRate {
+        marketId: M,
+        fundingRate: i(rate),
+        newAccumulated: i(accumulated),
+        endTimestamp: U256::from(end),
+        ..Default::default()
+    }))
+}
+fn registered(account: Address, user: u32) -> Event {
+    Event::Risex(Ev::AccountRegistered(E::AccountRegistered {
+        account,
+        userId: user,
+    }))
+}
+fn tier(maker: i16, taker: i16) -> FeeTier {
+    FeeTier {
+        maker: CustomFee {
+            fee_ppm: maker,
+            is_set: true,
+        },
+        taker: CustomFee {
+            fee_ppm: taker,
+            is_set: false,
+        },
+    }
+}
+/// Fills the event's `newFeeTier` with [`tier`]`(maker, taker)`.
+macro_rules! with_tier {
+    ($variant:ident, $e:expr, $maker:expr, $taker:expr) => {{
+        let mut e = $e;
+        e.newFeeTier.maker.feeBps = $maker;
+        e.newFeeTier.maker.isSet = true;
+        e.newFeeTier.taker.feeBps = $taker;
+        Event::Risex(Ev::$variant(e))
+    }};
+}
+fn market_config(max_leverage: u8, quote: Address) -> Event {
+    let mut e = E::UpdateMarketConfig_0 {
+        marketId: M,
+        ..Default::default()
+    };
+    e.newConfig.maxLeverage = max_leverage;
+    e.newConfig.quote = quote;
+    e.newConfig.stepSize = 5;
+    e.newConfig.stepPrice = 6;
+    Event::Risex(Ev::UpdateMarketConfig_0(e))
+}
+
+#[test]
+fn deposited_collateral_credits_the_receiver_in_wad() {
+    let mut s = state();
+    assert_eq!(
+        s.apply(&CM, &deposit(ALICE, USDC, 1_500_000)).unwrap(),
+        Applied::Changed
+    );
+    assert_eq!(s.balance(USDC, 7), i(3 * W / 2));
+}
+#[test]
+fn deposited_collateral_needs_a_registered_receiver_and_known_decimals() {
+    let mut s = state();
+    assert_eq!(
+        s.apply(&CM, &deposit(STRANGER, USDC, 1)),
+        Err(ReduceError::UnknownAccount(STRANGER))
+    );
+    assert_eq!(
+        s.apply(&CM, &deposit(ALICE, STRANGER, 1)),
+        Err(ReduceError::UnknownTokenDecimals(STRANGER))
+    );
+}
+#[test]
+fn withdrawn_collateral_debits_the_sender_not_the_destination() {
+    let mut s = state();
+    s.apply(&CM, &withdraw(ALICE, BOB, 2_000_000)).unwrap();
+    assert_eq!(s.balance(USDC, 7), i(-2 * W)); // the ledger is signed
+    assert_eq!(s.balance(USDC, 9), i(0));
+}
+#[test]
+fn collected_liquidation_fees_credits_a_receiver() {
+    let mut s = state();
+    let fee = |receiver| {
+        Event::Risex(Ev::CollectedLiquidationFees(E::CollectedLiquidationFees {
+            protocol: PM,
+            token: USDC,
+            receiver,
+            amount: u(5 * W),
+        }))
+    };
+    assert_eq!(s.apply(&FM, &fee(BOB)).unwrap(), Applied::Changed);
+    assert_eq!(s.balance(USDC, 9), i(5 * W)); // already WAD: not rescaled by the token's decimals
+    // No receiver: the amount went to the protocol fee pool.
+    let before = s.clone();
+    s.apply(&FM, &fee(Address::ZERO)).unwrap();
+    assert_eq!(s, before);
+}
+#[test]
+fn update_leverage_stores_the_whole_number() {
+    let mut s = state();
+    s.apply(&PM, &leverage(u(10 * W))).unwrap();
+    assert_eq!(
+        s.position(M, 7),
+        Position {
+            leverage: 10,
+            ..Position::default()
+        }
+    );
+    assert_eq!(
+        s.apply(&PM, &leverage(u(10 * W + 1))),
+        Err(ReduceError::Math(MathError::Overflow))
+    );
+    assert_eq!(
+        s.apply(&PM, &leverage(u(256 * W))),
+        Err(ReduceError::Math(MathError::Overflow))
+    );
+    assert_eq!(s.position(M, 7).leverage, 10);
+}
+#[test]
+fn update_margin_mode_leaves_the_isolated_balance() {
+    let mut s = state();
+    s.set_position(
+        M,
+        7,
+        Position {
+            isolated_balance: 4,
+            ..Position::default()
+        },
+    );
+    s.apply(&PM, &margin_mode(1)).unwrap();
+    assert_eq!(
+        s.position(M, 7),
+        Position {
+            margin_mode: MarginMode::Isolated,
+            isolated_balance: 4,
+            ..Position::default()
+        }
+    );
+    s.apply(&PM, &margin_mode(0)).unwrap();
+    assert_eq!(s.position(M, 7).margin_mode, MarginMode::Cross);
+}
+#[test]
+fn update_isolated_position_margin_balance_sets_it_without_moving_collateral() {
+    let mut s = state();
+    let e = |new: U256| {
+        Event::Risex(Ev::UpdateIsolatedPositionMarginBalance(
+            E::UpdateIsolatedPositionMarginBalance {
+                account: ALICE,
+                marketId: M,
+                oldBalance: U256::ZERO,
+                newBalance: new,
+            },
+        ))
+    };
+    s.apply(&PM, &e(u(9 * W))).unwrap();
+    assert_eq!(s.position(M, 7).isolated_balance, (9 * W) as u128);
+    assert_eq!(s.balance(USDC, 7), i(0));
+    assert_eq!(
+        s.apply(&PM, &e(U256::from(1) << 112)),
+        Err(ReduceError::Math(MathError::Overflow))
+    );
+}
+#[test]
+fn settle_funding_rate_replaces_the_funding_state() {
+    let mut s = state();
+    s.apply(&FUNDING, &settle_funding(-3, 42, 1_700_000_000))
+        .unwrap();
+    assert_eq!(
+        s.market(M).unwrap().funding,
+        Funding {
+            accumulated: 42,
+            current_rate: -3,
+            last_updated_at: 1_700_000_000
+        }
+    );
+}
+#[test]
+fn set_dividend_yield_lowers_accumulated_funding() {
+    let mut s = state();
+    s.apply(&FUNDING, &settle_funding(0, 10, 1)).unwrap();
+    let e = |y: U256| {
+        Event::Risex(Ev::SetDividendYield(E::SetDividendYield {
+            marketId: M,
+            dividendYield: y,
+        }))
+    };
+    s.apply(&FUNDING, &e(U256::from(25))).unwrap();
+    assert_eq!(
+        s.market(M).unwrap().funding,
+        Funding {
+            accumulated: -15,
+            current_rate: 0,
+            last_updated_at: 1
+        }
+    );
+    assert_eq!(
+        s.apply(&FUNDING, &e(U256::MAX)),
+        Err(ReduceError::Math(MathError::Overflow))
+    );
+}
+#[test]
+fn account_registered_adds_the_mapping_and_rejects_conflicts() {
+    let mut s = state();
+    assert_eq!(
+        s.apply(&REGISTRY, &registered(STRANGER, 11)).unwrap(),
+        Applied::Changed
+    );
+    assert_eq!(s.user_id(&STRANGER), Some(11));
+    // The same pair again is the same fact; a second address for the id, or a second id for the address, is not.
+    s.apply(&REGISTRY, &registered(STRANGER, 11)).unwrap();
+    assert_eq!(
+        s.apply(&REGISTRY, &registered(USDC, 11)),
+        Err(ReduceError::RegistryConflict {
+            account: USDC,
+            user: 11
+        })
+    );
+    assert_eq!(
+        s.apply(&REGISTRY, &registered(STRANGER, 12)),
+        Err(ReduceError::RegistryConflict {
+            account: STRANGER,
+            user: 12
+        })
+    );
+}
+#[test]
+fn update_fee_tier_is_stored_by_user() {
+    let mut s = state();
+    let e = E::UpdateFeeTier {
+        protocol: PM,
+        account: ALICE,
+        ..Default::default()
+    };
+    s.apply(&FM, &with_tier!(UpdateFeeTier, e, -5, 7)).unwrap();
+    assert_eq!(s.fee_tier(7), tier(-5, 7));
+    assert_eq!(s.fee_tier(9), FeeTier::default());
+}
+#[test]
+fn update_market_fee_tier_is_stored_by_market() {
+    let mut s = state();
+    let e = E::UpdateMarketFeeTier {
+        protocol: PM,
+        marketId: M,
+        ..Default::default()
+    };
+    s.apply(&FM, &with_tier!(UpdateMarketFeeTier, e, 1, 2))
+        .unwrap();
+    assert_eq!(s.market_fee_tier(M), tier(1, 2));
+}
+#[test]
+fn update_relayer_fee_tier_is_stored_by_address() {
+    let mut s = state();
+    let e = E::UpdateRelayerFeeTier {
+        protocol: PM,
+        relayer: STRANGER,
+        ..Default::default()
+    };
+    s.apply(&FM, &with_tier!(UpdateRelayerFeeTier, e, 3, 4))
+        .unwrap();
+    assert_eq!(s.relayer_fee_tier(&STRANGER), tier(3, 4));
+}
+#[test]
+fn update_default_fees_are_stored() {
+    let mut s = state();
+    let maker = E::UpdateDefaultMakerFee {
+        protocol: PM,
+        oldDefaultMakerFeeBps: 0,
+        newDefaultMakerFeeBps: -10,
+    };
+    let taker = E::UpdateDefaultTakerFee {
+        protocol: PM,
+        oldDefaultTakerFeeBps: 0,
+        newDefaultTakerFeeBps: 30,
+    };
+    s.apply(&FM, &Event::Risex(Ev::UpdateDefaultMakerFee(maker)))
+        .unwrap();
+    s.apply(&FM, &Event::Risex(Ev::UpdateDefaultTakerFee(taker)))
+        .unwrap();
+    assert_eq!(s.default_fees(), (-10, 30));
+}
+#[test]
+fn fee_events_of_another_protocol_are_ignored() {
+    let mut s = state();
+    let before = s.clone();
+    let e = E::UpdateFeeTier {
+        protocol: STRANGER,
+        account: ALICE,
+        ..Default::default()
+    };
+    assert_eq!(
+        s.apply(&FM, &with_tier!(UpdateFeeTier, e, -5, 7)).unwrap(),
+        Applied::Ignored
+    );
+    assert_eq!(s, before);
+}
+#[test]
+fn update_market_config_leaves_the_steps_alone() {
+    let mut s = state();
+    let steps = (
+        s.market(M).unwrap().step_size,
+        s.market(M).unwrap().step_price,
+    );
+    s.apply(&PM, &market_config(50, STRANGER)).unwrap();
+    let m = s.market(M).unwrap();
+    assert_eq!((m.max_leverage, m.quote_token), (50, STRANGER));
+    assert_eq!((m.step_size, m.step_price), steps);
+}
+#[test]
+fn open_market_updates_a_seeded_market_and_rejects_an_unseeded_one() {
+    let mut s = state();
+    let open = |id: u16| {
+        let mut e = E::OpenMarket_0 {
+            marketId: id,
+            ..Default::default()
+        };
+        e.perpsConfig.maxLeverage = 40;
+        e.perpsConfig.quote = USDC;
+        e.perpsConfig.stepPrice = 6;
+        Event::Risex(Ev::OpenMarket_0(e))
+    };
+    s.apply(&PM, &open(M)).unwrap();
+    assert_eq!(
+        (
+            s.market(M).unwrap().max_leverage,
+            s.market(M).unwrap().step_price
+        ),
+        (40, 10_000_000_000_000)
+    );
+    // The stored steps come from the book config, which emits nothing: an unseeded market cannot be built.
+    assert_eq!(s.apply(&PM, &open(2)), Err(ReduceError::UnknownMarket(2)));
+}
+#[test]
+fn funding_config_and_snapshot_events_are_not_reduced_yet() {
+    let mut s = state();
+    let before = s.clone();
+    let lock = Event::Risex(Ev::SetMarketLock(E::SetMarketLock {
+        marketId: M,
+        unlocked: false,
+    }));
+    let snapshot = Event::Risex(Ev::SnapshotPremiumIndex(E::SnapshotPremiumIndex {
+        marketId: M,
+        ..Default::default()
+    }));
+    assert_eq!(s.apply(&PM, &lock).unwrap(), Applied::Ignored);
+    assert_eq!(s.apply(&FUNDING, &snapshot).unwrap(), Applied::Ignored);
+    assert_eq!(s, before);
+}
+#[test]
+fn wrong_emitter_is_ignored() {
+    let mut s = state();
+    let before = s.clone();
+    let fee = E::UpdateDefaultMakerFee {
+        protocol: PM,
+        oldDefaultMakerFeeBps: 0,
+        newDefaultMakerFeeBps: -10,
+    };
+    let events = [
+        deposit(ALICE, USDC, 1),                      // collateral manager
+        Event::Risex(Ev::UpdateDefaultMakerFee(fee)), // fee manager
+        leverage(u(10 * W)),                          // perps manager
+        settle_funding(1, 2, 3),                      // funding
+        registered(STRANGER, 11),                     // account registry
+    ];
+    for e in &events {
+        assert_eq!(s.apply(&STRANGER, e).unwrap(), Applied::Ignored, "{e:?}");
+    }
+    assert_eq!(s, before);
+}

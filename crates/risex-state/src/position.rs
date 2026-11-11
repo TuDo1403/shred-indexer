@@ -51,7 +51,7 @@ fn to_i128(x: I256) -> Result<i128, MathError> {
     i128::try_from(x).map_err(|_| MathError::Overflow)
 }
 
-fn to_uint112(x: U256) -> Result<u128, MathError> {
+pub(crate) fn to_uint112(x: U256) -> Result<u128, MathError> {
     u128::try_from(x)
         .ok()
         .filter(|v| *v <= MAX_ISOLATED_BALANCE)

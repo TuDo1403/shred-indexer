@@ -8,10 +8,10 @@
 //! example). An error means the reducer's model does not hold for that transaction: discard the state.
 
 use crate::{
-    ids::{RestingOrderId, Side, WideOrderId, tick_price},
-    math::{MathError, fill_quote, mul_wad},
-    position::MarginMode,
-    state::State,
+    ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
+    math::{MathError, WAD, fill_quote, mul_wad},
+    position::{MarginMode, to_uint112},
+    state::{CustomFee, FeeTier, Funding, Market, State},
 };
 use alloy::primitives::{Address, I256, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
@@ -49,6 +49,14 @@ pub enum ReduceError {
     /// A deposit or withdrawal in a token whose decimals were never seeded.
     #[error("token {0} has no known decimals")]
     UnknownTokenDecimals(Address),
+    /// `AccountRegistered` contradicts the registry: a second address for an id, or a second id for an address.
+    #[error("registering {account} as user {user} conflicts with the registry")]
+    RegistryConflict {
+        /// The account in the event.
+        account: Address,
+        /// The user id in the event.
+        user: u32,
+    },
     /// A transaction ended with taker levels whose `PlaceOrder` never came.
     #[error("taker fill of user {user} in market {market} was never closed by a PlaceOrder")]
     DanglingTakerFill {
@@ -57,6 +65,22 @@ pub enum ReduceError {
         /// Owner of the placement.
         user: u32,
     },
+}
+
+/// The generated `IFeeManager.FeeTier` as the state's own type.
+macro_rules! fee_tier {
+    ($t:expr) => {
+        FeeTier {
+            maker: CustomFee {
+                fee_ppm: $t.maker.feeBps,
+                is_set: $t.maker.isSet,
+            },
+            taker: CustomFee {
+                fee_ppm: $t.taker.feeBps,
+                is_set: $t.taker.isSet,
+            },
+        }
+    };
 }
 
 /// One taker placement's levels, summed until its `PlaceOrder` (the contract's transient accumulator, R§2.1).
@@ -154,11 +178,196 @@ impl State {
                 )?;
                 Ok(Applied::Changed)
             }
+            Ev::DepositedCollateral(e) if *emitter == c.collateral_manager => {
+                self.move_collateral(&e.receiver, e.token, e.amount, false)
+            }
+            // The debited account is the sender, wherever the tokens went (R§2.9).
+            Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => {
+                self.move_collateral(&e.sender, e.token, e.amount, true)
+            }
+            Ev::CollectedLiquidationFees(e) if *emitter == c.fee_manager => {
+                // No receiver: the surcharge went to the protocol fee pool, which is not held here.
+                if e.receiver != Address::ZERO {
+                    let user = self.user_or_err(&e.receiver)?;
+                    // Already WAD, unlike a deposit's token amount.
+                    let amount = I256::try_from(e.amount).map_err(|_| MathError::Overflow)?;
+                    self.credit(e.token, user, amount)?;
+                }
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateLeverage(e) if *emitter == c.perps_manager => {
+                let user = self.user_or_err(&e.account)?;
+                // The event carries leverage in WAD; the position stores the whole number in a uint8.
+                let (whole, fraction) = e.newLeverage.div_rem(U256::from(WAD));
+                let leverage = u8::try_from(whole)
+                    .ok()
+                    .filter(|_| fraction.is_zero())
+                    .ok_or(MathError::Overflow)?;
+                self.positions
+                    .entry((e.marketId, user))
+                    .or_default()
+                    .leverage = leverage;
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateMarginMode(e) if *emitter == c.perps_manager => {
+                let user = self.user_or_err(&e.account)?;
+                let mode = match e.newMarginMode {
+                    0 => MarginMode::Cross,
+                    1 => MarginMode::Isolated,
+                    _ => return Err(MathError::Overflow.into()),
+                };
+                // The isolated balance is not written here (R§2.11).
+                self.positions
+                    .entry((e.marketId, user))
+                    .or_default()
+                    .margin_mode = mode;
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateIsolatedPositionMarginBalance(e) if *emitter == c.perps_manager => {
+                let user = self.user_or_err(&e.account)?;
+                let balance = to_uint112(e.newBalance)?;
+                // An earmark only: collateral does not move (R§2.12).
+                self.positions
+                    .entry((e.marketId, user))
+                    .or_default()
+                    .isolated_balance = balance;
+                Ok(Applied::Changed)
+            }
+            Ev::SettleFundingRate(e) if *emitter == c.funding => {
+                let funding = Funding {
+                    accumulated: i128::try_from(e.newAccumulated)
+                        .map_err(|_| MathError::Overflow)?,
+                    current_rate: i128::try_from(e.fundingRate).map_err(|_| MathError::Overflow)?,
+                    last_updated_at: u32::try_from(e.endTimestamp)
+                        .map_err(|_| MathError::Overflow)?,
+                };
+                self.market_mut_or_err(e.marketId)?.funding = funding;
+                Ok(Applied::Changed)
+            }
+            Ev::SetDividendYield(e) if *emitter == c.funding => {
+                let funding = &mut self.market_mut_or_err(e.marketId)?.funding;
+                let dividend = i128::try_from(e.dividendYield).map_err(|_| MathError::Overflow)?;
+                funding.accumulated = funding
+                    .accumulated
+                    .checked_sub(dividend)
+                    .ok_or(MathError::Overflow)?;
+                Ok(Applied::Changed)
+            }
+            Ev::AccountRegistered(e) if *emitter == c.account_registry => {
+                let conflict = ReduceError::RegistryConflict {
+                    account: e.account,
+                    user: e.userId,
+                };
+                if self
+                    .user_ids
+                    .get(&e.account)
+                    .is_some_and(|u| *u != e.userId)
+                    || self
+                        .accounts
+                        .get(&e.userId)
+                        .is_some_and(|a| *a != e.account)
+                {
+                    return Err(conflict);
+                }
+                self.register(e.account, e.userId);
+                Ok(Applied::Changed)
+            }
+            // Fee tiers are stored per protocol; only the perps protocol's are held.
+            Ev::UpdateFeeTier(e) if *emitter == c.fee_manager && e.protocol == c.perps_manager => {
+                let user = self.user_or_err(&e.account)?;
+                self.fee_tiers.insert(user, fee_tier!(e.newFeeTier));
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateRelayerFeeTier(e)
+                if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
+            {
+                self.relayer_fee_tiers
+                    .insert(e.relayer, fee_tier!(e.newFeeTier));
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateMarketFeeTier(e)
+                if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
+            {
+                self.market_fee_tiers
+                    .insert(e.marketId, fee_tier!(e.newFeeTier));
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateDefaultMakerFee(e)
+                if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
+            {
+                self.default_maker_fee = e.newDefaultMakerFeeBps;
+                Ok(Applied::Changed)
+            }
+            Ev::UpdateDefaultTakerFee(e)
+                if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
+            {
+                self.default_taker_fee = e.newDefaultTakerFeeBps;
+                Ok(Applied::Changed)
+            }
+            // The stored step size and step price come from the book config, which emits nothing (R§5.3):
+            // they are never taken from these events, so a market that was not seeded cannot be built here.
+            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => {
+                self.set_market_config(e.marketId, e.perpsConfig.maxLeverage, e.perpsConfig.quote)
+            }
+            Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => {
+                self.set_market_config(e.marketId, e.newConfig.maxLeverage, e.newConfig.quote)
+            }
             // Liquidate, Takeover, ADL and RiskResolution are markers after the events that carry the change;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
-            // here (R§2.4 to R§2.6, R§2.10).
+            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced: SnapshotPremiumIndex, SetMarketLock,
+            // SetInterestRate, SetFundingDampener, SetFundingClamp.
             _ => Ok(Applied::Ignored),
         }
+    }
+
+    fn market_mut_or_err(&mut self, id: u16) -> Result<&mut Market, ReduceError> {
+        self.markets
+            .get_mut(&id)
+            .ok_or(ReduceError::UnknownMarket(id))
+    }
+
+    fn set_market_config(
+        &mut self,
+        id: u16,
+        max_leverage: u8,
+        quote_token: Address,
+    ) -> Result<Applied, ReduceError> {
+        let market = self.market_mut_or_err(id)?;
+        market.max_leverage = max_leverage;
+        market.quote_token = quote_token;
+        Ok(Applied::Changed)
+    }
+
+    fn credit(&mut self, token: Address, user: u32, amount: I256) -> Result<(), ReduceError> {
+        let balance = self.balances.entry((token, user)).or_default();
+        *balance = balance.checked_add(amount).ok_or(MathError::Overflow)?;
+        Ok(())
+    }
+
+    /// A deposit or withdrawal: the token amount, scaled to WAD, added to or taken from the account's balance.
+    fn move_collateral(
+        &mut self,
+        account: &Address,
+        token: Address,
+        raw: U256,
+        debit: bool,
+    ) -> Result<Applied, ReduceError> {
+        let user = self.user_or_err(account)?;
+        let decimals = *self
+            .token_decimals
+            .get(&token)
+            .ok_or(ReduceError::UnknownTokenDecimals(token))?;
+        let amount = I256::try_from(to_wad(raw, decimals)?).map_err(|_| MathError::Overflow)?;
+        self.credit(
+            token,
+            user,
+            if debit {
+                amount.checked_neg().ok_or(MathError::Overflow)?
+            } else {
+                amount
+            },
+        )?;
+        Ok(Applied::Changed)
     }
 
     /// Call after the last log of a transaction. A taker accumulator still open is `DanglingTakerFill`; it is
@@ -175,7 +384,7 @@ impl State {
         dangling.map_or(Ok(()), Err)
     }
 
-    fn market_or_err(&self, id: u16) -> Result<&crate::state::Market, ReduceError> {
+    fn market_or_err(&self, id: u16) -> Result<&Market, ReduceError> {
         self.markets.get(&id).ok_or(ReduceError::UnknownMarket(id))
     }
 

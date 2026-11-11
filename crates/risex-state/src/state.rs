@@ -52,6 +52,24 @@ pub struct Funding {
     pub last_updated_at: u32,
 }
 
+/// One side of a fee tier, as `IFeeManager.CustomFee` stores it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CustomFee {
+    /// Rate in parts per million; negative is a rebate.
+    pub fee_ppm: i16,
+    /// False means this side falls through to the next tier in the resolution order.
+    pub is_set: bool,
+}
+
+/// A fee tier: the maker and taker overrides of one account, relayer or market.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct FeeTier {
+    /// Override for resting orders.
+    pub maker: CustomFee,
+    /// Override for taking orders.
+    pub taker: CustomFee,
+}
+
 /// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
@@ -60,6 +78,14 @@ pub struct State {
     pub(crate) positions: HashMap<(u16, u32), Position>,
     pub(crate) balances: HashMap<(Address, u32), I256>,
     pub(crate) user_ids: HashMap<Address, u32>,
+    /// The registry's other direction, to reject a second address for one id.
+    pub(crate) accounts: HashMap<u32, Address>,
+    // Fee tiers of the perps protocol. No fill formula reads them: the fees charged are in the fill events.
+    pub(crate) fee_tiers: HashMap<u32, FeeTier>,
+    pub(crate) relayer_fee_tiers: HashMap<Address, FeeTier>,
+    pub(crate) market_fee_tiers: HashMap<u16, FeeTier>,
+    pub(crate) default_maker_fee: i16,
+    pub(crate) default_taker_fee: i16,
     pub(crate) token_decimals: HashMap<Address, u8>,
     pub(crate) inexact: Vec<(u16, u32, Inexact)>,
     /// Taker placements whose levels have been seen but whose `PlaceOrder` has not. Transaction-scoped.
@@ -75,6 +101,12 @@ impl State {
             positions: HashMap::new(),
             balances: HashMap::new(),
             user_ids: HashMap::new(),
+            accounts: HashMap::new(),
+            fee_tiers: HashMap::new(),
+            relayer_fee_tiers: HashMap::new(),
+            market_fee_tiers: HashMap::new(),
+            default_maker_fee: 0,
+            default_taker_fee: 0,
             token_decimals: HashMap::new(),
             inexact: Vec::new(),
             taker_fills: Vec::new(),
@@ -119,6 +151,29 @@ impl State {
     /// Seeds an account's user id.
     pub fn register(&mut self, account: Address, user: u32) {
         self.user_ids.insert(account, user);
+        self.accounts.insert(user, account);
+    }
+    /// A user's fee tier in the perps protocol; unset when none is stored.
+    pub fn fee_tier(&self, user: u32) -> FeeTier {
+        self.fee_tiers.get(&user).copied().unwrap_or_default()
+    }
+    /// A relayer's fee tier in the perps protocol.
+    pub fn relayer_fee_tier(&self, relayer: &Address) -> FeeTier {
+        self.relayer_fee_tiers
+            .get(relayer)
+            .copied()
+            .unwrap_or_default()
+    }
+    /// A market's fee tier in the perps protocol.
+    pub fn market_fee_tier(&self, market: u16) -> FeeTier {
+        self.market_fee_tiers
+            .get(&market)
+            .copied()
+            .unwrap_or_default()
+    }
+    /// The perps protocol's default `(maker, taker)` rates, parts per million.
+    pub const fn default_fees(&self) -> (i16, i16) {
+        (self.default_maker_fee, self.default_taker_fee)
     }
     /// Seeds a token's ERC-20 decimals, needed to scale deposit and withdrawal amounts.
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {

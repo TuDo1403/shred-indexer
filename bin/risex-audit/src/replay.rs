@@ -263,6 +263,8 @@ struct BookFailure {
 /// One user's projection in one market, mirror against the contract's views.
 #[derive(Debug, Serialize)]
 struct ProjectionRow {
+    /// The block whose end state was compared.
+    block: u64,
     market: u16,
     user: u32,
     /// Chunks the mirror projects.
@@ -504,6 +506,7 @@ async fn compare_projection(
             .collect::<eyre::Result<Vec<_>>>()?;
         let viewed_keys: Vec<ChunkKey> = viewed.iter().map(view_chunk).collect();
         let mut row = ProjectionRow {
+            block,
             market,
             user,
             chunks: chunks.len(),
@@ -600,6 +603,21 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
 
     let mut books = import(args.from - 1)?;
     println!("imported {} books at block {}", books.len(), args.from - 1);
+    // The projection is compared at both ends of the window: at the start on the imported books, which
+    // tests the projection alone, at the end on the mirrored ones.
+    let mut projections = Vec::new();
+    for (market, book) in &books {
+        let rows = compare_projection(
+            &provider,
+            &args.rpc,
+            &ctx,
+            account_registry,
+            *market,
+            book,
+            args.from - 1,
+        );
+        projections.extend(rows.await?);
+    }
 
     let mut source = FileSource::new(&args.dir);
     let mut txs = Vec::new();
@@ -692,7 +710,6 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
 
     let imported = import(args.to)?;
     let mut diffs = Vec::new();
-    let mut projections = Vec::new();
     for (market, storage_book) in &imported {
         let mirrored = books.get(market);
         if let Some(mirrored) = mirrored {

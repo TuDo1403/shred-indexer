@@ -499,9 +499,11 @@ pub fn run(args: &ImportArgs) -> eyre::Result<()> {
             (l + 1, e + level.entries.len(), s + level.segments.len())
         });
         println!(
-            "market {market} block {}: levels {levels} entries {entries} orders {} pending segments {segments} \
-             next match seq {} requests {} in {:.1?}",
+            "market {market} block {}: step size {} step price {} levels {levels} entries {entries} orders {} \
+             pending segments {segments} next match seq {} requests {} in {:.1?}",
             args.block,
+            book.step_size(),
+            book.step_price(),
             book.orders().count(),
             book.next_match_seq(),
             storage.requests(),

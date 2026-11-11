@@ -3,6 +3,7 @@
 //! Verification tooling only: it calls the node's trace API and must never be linked into the indexer.
 
 pub mod collect;
+pub mod import;
 pub mod layout;
 pub mod locate;
 pub mod report;

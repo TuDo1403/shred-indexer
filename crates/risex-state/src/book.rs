@@ -216,6 +216,23 @@ impl Book {
         self.step_price
     }
 
+    /// The last match sequence assigned to a fill segment.
+    pub const fn next_match_seq(&self) -> u32 {
+        self.next_match_seq
+    }
+
+    /// Every level the book holds, by ascending tick.
+    pub fn levels(&self) -> impl Iterator<Item = (u32, &Level)> {
+        self.levels.iter().map(|(tick, level)| (*tick, level))
+    }
+
+    /// Every order the book holds, in no particular order.
+    pub fn orders(&self) -> impl Iterator<Item = (RestingOrderId, &Order)> {
+        self.orders
+            .iter()
+            .map(|(id, order)| (RestingOrderId(*id), order))
+    }
+
     /// The level at this tick, if it holds anything.
     pub fn level(&self, tick: u32) -> Option<&Level> {
         self.levels.get(&tick)

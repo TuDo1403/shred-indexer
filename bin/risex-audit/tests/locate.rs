@@ -201,3 +201,52 @@ fn scope_is_only_valid_first() {
         None
     );
 }
+
+#[test]
+fn packed_array_elements_share_slots() {
+    // `orderIds` of a tick level is `uint40[]`: six elements to a slot, from the low-order end.
+    let level = |tail: &[Step<'static>]| {
+        let head = [
+            Step::Scope(PERPS_MANAGER),
+            Step::Member("bookByMarketId"),
+            key(1),
+            Step::Member("queue"),
+            Step::Member("tickLevel"),
+            key(100),
+            Step::Member("orderIds"),
+        ];
+        find(
+            "risex.storage.orderbook.MarketBook",
+            &[&head[..], tail].concat(),
+        )
+    };
+    let length = level(&[Step::Length]).unwrap();
+    assert_eq!((length.byte_offset, length.bytes), (0, 32));
+
+    let data = U256::from_be_bytes(keccak256(length.slot.to_be_bytes::<32>()).0);
+    for index in 0..6u64 {
+        let at = Location {
+            slot: data,
+            byte_offset: (index * 5) as u8,
+            bytes: 5,
+        };
+        assert_eq!(level(&[Step::Element(index)]), Some(at));
+    }
+    let next = Location {
+        slot: data + U256::from(1),
+        byte_offset: 0,
+        bytes: 5,
+    };
+    assert_eq!(level(&[Step::Element(6)]), Some(next));
+
+    // Neither step fits anything but a dynamic array, and nothing follows a length.
+    assert_eq!(level(&[Step::Length, Step::Element(0)]), None);
+    assert_eq!(level(&[Step::Element(0), Step::Element(0)]), None);
+    assert_eq!(
+        find(
+            TRADING_ACCOUNT,
+            &account(&[Step::Member("position"), Step::Length])
+        ),
+        None
+    );
+}

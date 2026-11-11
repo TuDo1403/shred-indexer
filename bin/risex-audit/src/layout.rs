@@ -121,6 +121,16 @@ impl Layout {
             .filter(|bytes| plain && *bytes <= 32)
     }
 
+    /// The element type of a dynamic array and that type's width in bytes. `None` when `ty` is not one.
+    pub fn array_element(&self, ty: &str) -> Option<(&str, u64)> {
+        let raw = self.ty(ty)?;
+        let base = raw
+            .base
+            .as_deref()
+            .filter(|_| raw.encoding == "dynamic_array")?;
+        Some((base, self.bytes(base)?))
+    }
+
     fn ty(&self, id: &str) -> Option<&RawType> {
         self.types.get(id)
     }

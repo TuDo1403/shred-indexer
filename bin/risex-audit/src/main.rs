@@ -3,6 +3,7 @@
 use clap::{Parser, Subcommand};
 use risex_audit::{
     collect::{self, CollectArgs},
+    import::{self, ImportArgs},
     report::{self, ReportArgs},
     verify::{self, VerifyArgs},
 };
@@ -24,6 +25,8 @@ enum Command {
     Report(ReportArgs),
     /// Run the reducer over transactions and compare its state with the storage each one wrote.
     Verify(VerifyArgs),
+    /// Import order books from storage at one block and print what they hold.
+    ImportBook(ImportArgs),
 }
 
 #[tokio::main]
@@ -32,5 +35,6 @@ async fn main() -> eyre::Result<()> {
         Command::Collect(args) => collect::run(args).await,
         Command::Report(args) => report::run(&args),
         Command::Verify(args) => verify::run(args).await,
+        Command::ImportBook(args) => import::run(&args),
     }
 }

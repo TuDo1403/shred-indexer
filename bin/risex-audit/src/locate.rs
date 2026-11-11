@@ -15,6 +15,11 @@ pub enum Step<'a> {
     /// The per-protocol instance of a namespace that is instantiated once per protocol (fees, the order book):
     /// the struct sits at `keccak(protocol ‖ root)`. Only valid as the first step.
     Scope(Address),
+    /// An element of a dynamic array. Its data starts at `keccak(slot)`; elements of at most 16 bytes are
+    /// packed `32 / bytes` to a slot from the low-order end, larger ones take whole slots.
+    Element(u64),
+    /// The array's own slot, which holds its length. Only valid as the last step.
+    Length,
 }
 
 /// Where a value member lives.
@@ -33,9 +38,9 @@ fn hashed(key: B256, base: U256) -> U256 {
     U256::from_be_bytes(keccak256([key.0, base.to_be_bytes::<32>()].concat()).0)
 }
 
-/// Forward walk of the layout: namespace root, then members and mapping keys, to one value member. `None`
-/// when the namespace or a member is unknown, a step does not fit the type it is applied to, or the path
-/// ends on a struct, mapping or array instead of a value.
+/// Forward walk of the layout: namespace root, then members, mapping keys and array elements, to one value
+/// member or an array's length. `None` when the namespace or a member is unknown, a step does not fit the
+/// type it is applied to, or the path ends on a struct, mapping or array instead of a value.
 pub fn locate(
     roots: &Roots,
     layout: &Layout,
@@ -59,6 +64,27 @@ pub fn locate(
                 ty = layout.mapping_value(ty, key)?;
                 slot = hashed(*key, slot);
                 byte_offset = 0;
+            }
+            Step::Element(index) => {
+                let (base, bytes) = layout.array_element(ty)?;
+                let data = U256::from_be_bytes(keccak256(slot.to_be_bytes::<32>()).0);
+                if bytes <= 16 {
+                    let per_slot = 32 / bytes;
+                    slot = data + U256::from(index / per_slot);
+                    byte_offset = ((index % per_slot) * bytes) as u8;
+                } else {
+                    slot = data + U256::from(*index) * U256::from(bytes.div_ceil(32));
+                    byte_offset = 0;
+                }
+                ty = base;
+            }
+            Step::Length => {
+                layout.array_element(ty)?;
+                return (i + 1 == path.len()).then_some(Location {
+                    slot,
+                    byte_offset: 0,
+                    bytes: 32,
+                });
             }
         }
     }

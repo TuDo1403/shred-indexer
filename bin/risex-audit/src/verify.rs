@@ -204,7 +204,7 @@ fn key_of(n: u32) -> Step<'static> {
 }
 
 /// A signed storage member of `bytes` bytes as `i128`.
-fn signed(raw: U256, bytes: u32) -> i128 {
+pub(crate) fn signed(raw: U256, bytes: u32) -> i128 {
     let unused = 128 - 8 * bytes;
     ((raw.to::<u128>() << unused) as i128) >> unused
 }

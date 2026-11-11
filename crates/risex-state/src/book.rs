@@ -66,6 +66,13 @@ pub enum BookError {
         /// `completedSegments` of the event.
         event_completed: u32,
     },
+    /// A `CancelOrder` names a resting order the mirror does not hold. The contract cancels only an order
+    /// that exists, except right after a reduce-only adjustment removed it (Q§2.3): the mirror lost one.
+    #[error("cancel of order {id:?}, which the mirror does not hold")]
+    UnknownCancel {
+        /// The cancelled order.
+        id: RestingOrderId,
+    },
     /// An entry whose metadata has `sizeSteps == 0`, left by code older than v0.1.30 (Q§2.8). Not ported.
     #[error("legacy entry at tick {tick}, index {index}")]
     LegacyEntry {

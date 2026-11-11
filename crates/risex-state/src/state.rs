@@ -97,6 +97,10 @@ pub struct State {
     /// Shorts a taker placement of this transaction bought exactly to zero, `(market, user)`: the contract
     /// settled those in slices. Transaction-scoped; read by `Liquidate`.
     pub(crate) sliced_closes: Vec<(u16, u32)>,
+    /// Orders a reduce-only adjustment of this transaction removed, `(market, raw resting id)`: the one
+    /// case where the contract then emits a `CancelOrder` for an order that is already gone.
+    /// Transaction-scoped.
+    pub(crate) adjust_removed: Vec<(u16, u64)>,
 }
 
 impl State {
@@ -119,6 +123,7 @@ impl State {
             inexact: Vec::new(),
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
+            adjust_removed: Vec::new(),
         }
     }
 

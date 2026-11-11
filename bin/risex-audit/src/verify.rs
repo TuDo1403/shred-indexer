@@ -722,6 +722,30 @@ fn word_after(contract: &Address, slot: U256, pre: U256, diff: &PrestateDiff) ->
     }
 }
 
+/// The market of an order-book event the reducer would act on, and its kind: 0 taker level, 1 maker chunk,
+/// 2 resting placement, 3 cancel of a resting order, 4 reduce-only adjustment, 5 settlement call.
+pub(crate) fn book_event(c: &Contracts, emitter: &Address, event: &Event) -> Option<(u16, usize)> {
+    let Event::Risex(event) = event else {
+        return None;
+    };
+    let from_book =
+        |protocol: &Address| *emitter == c.orders_manager && *protocol == c.perps_manager;
+    let resting = |id: u64| WideOrderId(id).is_resting();
+    match event {
+        Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => Some((e.marketId, 0)),
+        Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => Some((e.marketId, 1)),
+        Ev::PlaceOrder(e) if from_book(&e.protocol) && resting(e.orderId.to()) => {
+            Some((e.marketId, 2))
+        }
+        Ev::CancelOrder(e) if from_book(&e.protocol) && resting(e.orderId.to()) => {
+            Some((e.marketId, 3))
+        }
+        Ev::ReduceOnlyOrderAdjusted(e) if from_book(&e.protocol) => Some((e.marketId, 4)),
+        Ev::SettlementProgressed(e) if from_book(&e.protocol) => Some((e.marketId, 5)),
+        _ => None,
+    }
+}
+
 /// Whether the transaction has an event that names settled state to seed. One that has none can be applied
 /// with an empty pre-state: nothing is read and nothing is compared.
 pub fn names_settled_state(logs: &[Log], ctx: &VerifyCtx<'_>) -> bool {
@@ -775,8 +799,18 @@ pub fn verify_tx(
         missing: Vec::new(),
     };
     let mut state = seed(&mut seeder, Entities::collect(&ctx.contracts, &events));
+    // A transaction that is not applied in full leaves the books it has events for behind the chain: they
+    // are dropped, so the caller sees a book failure instead of a mirror that silently skipped events.
+    let drop_named = |books: &mut BTreeMap<u16, Book>| {
+        for (emitter, event) in &events {
+            if let Some((market, _)) = book_event(&ctx.contracts, emitter, event) {
+                books.remove(&market);
+            }
+        }
+    };
     if !seeder.missing.is_empty() {
         verdict.error = Some(seeder.missing.join("; "));
+        drop_named(books);
         return verdict;
     }
     let sizes_before = state.clone();
@@ -785,14 +819,10 @@ pub fn verify_tx(
         state.set_book(market, book);
     }
 
-    // Every event is applied even after one failed: the settled state is then not compared, but a book of
-    // another market must not miss its events. The first error is the one reported.
-    let mut failed = None;
-    for (emitter, event) in &events {
-        if let Err(e) = state.apply(emitter, event) {
-            failed.get_or_insert(e);
-        }
-    }
+    let mut failed = events
+        .iter()
+        .try_for_each(|(emitter, event)| state.apply(emitter, event).map(drop))
+        .err();
     verdict.sliced = state
         .sliced_placements()
         .iter()
@@ -815,6 +845,7 @@ pub fn verify_tx(
     }
     if let Some(e) = failed {
         verdict.error = Some(e.to_string());
+        drop_named(books);
         return verdict;
     }
 

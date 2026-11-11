@@ -8,7 +8,7 @@
 //! example). An error means the reducer's model does not hold for that transaction: discard the state.
 
 use crate::{
-    book::{Book, BookError, Chunk},
+    book::{Book, BookError, Cancelled, Chunk},
     ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
     math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
     position::{MarginMode, to_uint112},
@@ -70,8 +70,9 @@ pub enum ReduceError {
         /// Owner of the placement.
         user: u32,
     },
-    /// The market's order-book mirror could not follow an event. The book is dropped from the state: later
-    /// events of that market are reduced without one.
+    /// The market's order-book mirror could not follow an event. The book is dropped from the state, so the
+    /// error is reported once: later events of that market are reduced without a book. The failing event
+    /// itself was not applied to settled state either, so as with every error the state is to be discarded.
     #[error("order book of market {market}: {source}")]
     Book {
         /// The market whose book failed.
@@ -228,9 +229,26 @@ impl State {
                 if !id.is_resting() {
                     return Ok(Applied::Ignored);
                 }
-                let cancelled =
-                    self.book_op(e.marketId, |book| book.cancel(RestingOrderId(id.0 >> 1)))?;
-                Ok(cancelled.map_or(Applied::Ignored, |_| Applied::Changed))
+                let order = RestingOrderId(id.0 >> 1);
+                let removed_by_adjust = self
+                    .adjust_removed
+                    .iter()
+                    .position(|removed| *removed == (e.marketId, order.0));
+                let cancelled = self.book_op(e.marketId, |book| match book.cancel(order)? {
+                    Cancelled::Unknown if removed_by_adjust.is_none() => {
+                        Err(BookError::UnknownCancel { id: order })
+                    }
+                    outcome => Ok(outcome),
+                })?;
+                Ok(match (cancelled, removed_by_adjust) {
+                    // The cancel the reduce-only site emits after its own removal: nothing left to do.
+                    (Some(Cancelled::Unknown), Some(at)) => {
+                        self.adjust_removed.swap_remove(at);
+                        Applied::Ignored
+                    }
+                    (Some(_), _) => Applied::Changed,
+                    (None, _) => Applied::Ignored,
+                })
             }
             Ev::ReduceOnlyOrderAdjusted(e)
                 if *emitter == c.orders_manager && e.protocol == c.perps_manager =>
@@ -242,6 +260,9 @@ impl State {
                         e.newOpenSteps,
                     )
                 })?;
+                if adjusted == Some(Cancelled::Removed) {
+                    self.adjust_removed.push((e.marketId, e.orderId.to()));
+                }
                 Ok(adjusted.map_or(Applied::Ignored, |_| Applied::Changed))
             }
             Ev::SettlementProgressed(e)
@@ -542,6 +563,7 @@ impl State {
             });
         self.taker_fills.clear();
         self.sliced_closes.clear();
+        self.adjust_removed.clear();
         dangling.map_or(Ok(()), Err)
     }
 

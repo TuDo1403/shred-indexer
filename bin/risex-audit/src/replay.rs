@@ -20,12 +20,12 @@ use alloy::{
 };
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use risex_abi::{Event, RisexEventsEvents as Ev, decode};
+use risex_abi::decode;
 use risex_indexer::config::{Emitters, load_tokens};
 use risex_source::{BlockSource, FileSource, TxLogs};
 use risex_state::{
     book::{Book, ProjectedChunk},
-    ids::{RestingOrderId, WideOrderId, tick_price},
+    ids::{RestingOrderId, tick_price},
     math::fill_quote,
     position::{MarginMode, Position},
     projection::project,
@@ -36,11 +36,11 @@ use url::Url;
 
 use crate::{
     collect::class_of,
-    import::{ImportCtx, RpcStorage, Storage, import_addresses, import_book},
+    import::{ImportCtx, RpcStorage, Storage, import_addresses, import_book, retry},
     layout::Layout,
     locate::{Step, extract, locate},
     resolve::Roots,
-    verify::{VerifyCtx, fetch_states, names_settled_state, signed, verify_tx},
+    verify::{VerifyCtx, book_event, fetch_states, names_settled_state, signed, verify_tx},
 };
 
 const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
@@ -322,42 +322,15 @@ fn write_jsonl<T: Serialize>(path: &Path, rows: &[T]) -> eyre::Result<()> {
     Ok(out.flush()?)
 }
 
-/// The order-book events of the listed markets in one transaction, by market: `[takes, chunks, rests,
-/// cancels, reduce-only adjustments, settlement calls]`.
+/// The order-book events of the listed markets in one transaction, by market and kind (see
+/// [`book_event`]).
 fn book_events(tx: &TxLogs, ctx: &VerifyCtx<'_>, markets: &[u16]) -> BTreeMap<u16, [u64; 6]> {
-    let c = ctx.contracts;
     let mut counts: BTreeMap<u16, [u64; 6]> = BTreeMap::new();
     for log in &tx.logs {
-        let Ok(Event::Risex(event)) = decode(log) else {
-            continue;
-        };
-        let from_book = log.address == c.orders_manager;
-        let (market, kind) = match &event {
-            Ev::OnTakeLevel_1(e) if log.address == c.perps_manager => (e.marketId, 0),
-            Ev::OnSettleMakerChunk_1(e) if log.address == c.perps_manager => (e.marketId, 1),
-            Ev::PlaceOrder(e)
-                if from_book
-                    && e.protocol == c.perps_manager
-                    && WideOrderId(e.orderId.to()).is_resting() =>
-            {
-                (e.marketId, 2)
-            }
-            Ev::CancelOrder(e)
-                if from_book
-                    && e.protocol == c.perps_manager
-                    && WideOrderId(e.orderId.to()).is_resting() =>
-            {
-                (e.marketId, 3)
-            }
-            Ev::ReduceOnlyOrderAdjusted(e) if from_book && e.protocol == c.perps_manager => {
-                (e.marketId, 4)
-            }
-            Ev::SettlementProgressed(e) if from_book && e.protocol == c.perps_manager => {
-                (e.marketId, 5)
-            }
-            _ => continue,
-        };
-        if markets.contains(&market) {
+        let Ok(event) = decode(log) else { continue };
+        if let Some((market, kind)) = book_event(&ctx.contracts, &log.address, &event)
+            && markets.contains(&market)
+        {
             counts.entry(market).or_default()[kind] += 1;
         }
     }
@@ -371,16 +344,14 @@ async fn view<C: SolCall>(
     call: C,
     block: u64,
 ) -> eyre::Result<C::Return> {
-    let data: Bytes = provider
-        .raw_request(
-            "eth_call".into(),
-            (
-                json!({ "to": to, "data": Bytes::from(call.abi_encode()) }),
-                BlockNumberOrTag::Number(block),
-            ),
-        )
-        .await
-        .wrap_err_with(|| format!("{} on {to} at block {block}", C::SIGNATURE))?;
+    let params = (
+        json!({ "to": to, "data": Bytes::from(call.abi_encode()) }),
+        BlockNumberOrTag::Number(block),
+    );
+    let data: Bytes =
+        retry(|| async { Ok(provider.raw_request("eth_call".into(), &params).await?) })
+            .await
+            .wrap_err_with(|| format!("{} on {to} at block {block}", C::SIGNATURE))?;
     C::abi_decode_returns(&data).wrap_err_with(|| format!("decoding {}", C::SIGNATURE))
 }
 
@@ -642,7 +613,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
             async move {
                 // Only a transaction that names settled state needs its pre-state, and the network.
                 let states = if names_settled_state(&tx.logs, ctx) {
-                    Some(fetch_states(provider, tx.tx_hash).await?)
+                    Some(retry(|| fetch_states(provider, tx.tx_hash)).await?)
                 } else {
                     None
                 };

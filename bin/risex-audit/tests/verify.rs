@@ -16,7 +16,7 @@ use risex_audit::{
     verify::{PreState, TxVerdict, VerifyCtx, verify_tx},
 };
 use risex_indexer::config::{Emitters, load_tokens};
-use risex_state::ids::WideOrderId;
+use risex_state::{book::Book, ids::WideOrderId};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -289,4 +289,41 @@ fn flip_to_flat_fixture_verifies_exactly() {
     assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
     assert!(v.inexact.is_empty(), "{:?}", v.inexact);
     assert!(v.changed > 0, "{v:?}");
+}
+
+#[test]
+fn a_transaction_that_is_not_fully_applied_drops_the_books_it_names() {
+    let mut f = load("taker_fill");
+    let (market, _) = first_taker(&f);
+    let path = [
+        Step::Member("marketById"),
+        key(market.into()),
+        Step::Member("config"),
+        Step::Member("stepPrice"),
+    ];
+    let at = locate(&roots(), &layout(), PERPS_MARKET, &path).unwrap();
+    let (storage, k) = pre_slot(&mut f.pre, PERPS_MANAGER, at.slot);
+    storage.remove(&k);
+
+    // Seeding fails, so no event reaches the market's book: it must not be carried on as if it had.
+    let other = market + 1;
+    let mut books: std::collections::BTreeMap<u16, Book> =
+        [market, other].map(|m| (m, Book::new(1, 1, 0))).into();
+    let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let (roots, layout) = (roots(), layout());
+    let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+    let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
+    let v = verify_tx(
+        f.tx,
+        "fixture",
+        &f.logs,
+        &pre,
+        &f.diff,
+        &[],
+        &ctx,
+        &mut books,
+    );
+    assert!(v.error.is_some());
+    assert_eq!(books.keys().copied().collect::<Vec<_>>(), [other]);
 }

@@ -8,7 +8,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use alloy::{
@@ -40,6 +40,26 @@ const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
 const BATCH: usize = 100;
 /// Batches in flight at once. A book is tens of thousands of slots, most of them user bitmaps.
 const CONCURRENT_BATCHES: usize = 8;
+
+/// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
+/// requests and the archive node resets a connection now and then.
+pub(crate) async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = eyre::Result<T>>,
+{
+    let mut failures = 0;
+    loop {
+        match call().await {
+            Ok(value) => return Ok(value),
+            Err(e) if failures == 3 => return Err(e),
+            Err(_) => {
+                failures += 1;
+                tokio::time::sleep(Duration::from_millis(500 * failures)).await;
+            }
+        }
+    }
+}
 
 /// Reads storage words. The importer never sees the network.
 pub trait Storage {
@@ -80,16 +100,18 @@ impl Storage for RpcStorage {
         let provider = &self.provider;
         // `buffered` keeps the batches, and so the words, in slot order.
         let batches = stream::iter(slots.chunks(BATCH))
-            .map(|chunk| async move {
-                let mut batch = BatchRequest::new(provider.client());
-                let calls = chunk
-                    .iter()
-                    .map(|slot| {
-                        batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slot, block))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                batch.send().await?;
-                try_join_all(calls).await
+            .map(|chunk| {
+                retry(move || async move {
+                    let mut batch = BatchRequest::new(provider.client());
+                    let calls = chunk
+                        .iter()
+                        .map(|slot| {
+                            batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slot, block))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    batch.send().await?;
+                    Ok(try_join_all(calls).await?)
+                })
             })
             .buffered(CONCURRENT_BATCHES)
             .try_collect::<Vec<_>>();

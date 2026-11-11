@@ -205,15 +205,49 @@ fn cancel_and_reduce_only_events_reach_the_book() {
         Ok(Applied::Changed)
     );
     assert_eq!(s.book(M).unwrap().order(BOB_SELL), None);
-    // The reduce-only site emits a second cancel for an order already gone.
-    assert_eq!(
-        s.apply(&OM, &cancel(PM, resting_wide(9, Sell))),
-        Ok(Applied::Changed)
-    );
 
     let wrong = s.apply(&OM, &reduce_only(PM, 9, Sell, 4, 1));
     assert!(matches!(wrong, Err(ReduceError::Book { market: M, .. })));
     assert_eq!(s.book(M), None);
+}
+
+#[test]
+fn cancel_after_a_reduce_only_removal_is_expected() {
+    // The reduce-only site removes the order at its adjustment and then emits a cancel for it (Q§2.3).
+    let mut s = booked();
+    s.apply(&OM, &place_resting(9, Sell, 4, PX)).unwrap();
+    assert_eq!(
+        s.apply(&OM, &reduce_only(PM, 9, Sell, 4, 0)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(s.book(M).unwrap().order(BOB_SELL), None);
+    assert_eq!(
+        s.apply(&OM, &cancel(PM, resting_wide(9, Sell))),
+        Ok(Applied::Ignored)
+    );
+    assert!(s.book(M).is_some());
+    s.end_tx().unwrap();
+}
+
+#[test]
+fn cancel_of_an_order_the_mirror_does_not_hold_is_a_book_error() {
+    // The contract only cancels an order that exists: the mirror lost one.
+    let mut s = booked();
+    assert_eq!(
+        s.apply(&OM, &cancel(PM, resting_wide(9, Sell))),
+        Err(ReduceError::Book {
+            market: M,
+            source: BookError::UnknownCancel { id: BOB_SELL }
+        })
+    );
+    assert_eq!(s.book(M), None);
+
+    // The allowance of a reduce-only removal is used once, and does not outlive its transaction.
+    let mut s = booked();
+    s.apply(&OM, &place_resting(9, Sell, 4, PX)).unwrap();
+    s.apply(&OM, &reduce_only(PM, 9, Sell, 4, 0)).unwrap();
+    s.end_tx().unwrap();
+    assert!(s.apply(&OM, &cancel(PM, resting_wide(9, Sell))).is_err());
 }
 
 #[test]

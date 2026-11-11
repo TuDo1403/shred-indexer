@@ -604,12 +604,18 @@ impl State {
             }
             // The stored step size and step price come from the book config, which emits nothing (R§5.3):
             // they are never taken from these events, so a market that was not seeded cannot be built here.
-            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => {
-                self.set_market_config(e.marketId, e.perpsConfig.maxLeverage, e.perpsConfig.quote)
-            }
-            Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => {
-                self.set_market_config(e.marketId, e.newConfig.maxLeverage, e.newConfig.quote)
-            }
+            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => self.set_market_config(
+                e.marketId,
+                e.perpsConfig.maxLeverage,
+                e.perpsConfig.quote,
+                e.perpsConfig.maintenanceMarginFactor.to(),
+            ),
+            Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => self.set_market_config(
+                e.marketId,
+                e.newConfig.maxLeverage,
+                e.newConfig.quote,
+                e.newConfig.maintenanceMarginFactor.to(),
+            ),
             // A marker after the liquidation order's own events. The liquidation flush refunds the excess of the
             // raw surcharge that each slice charged; that its total equals the event fees is derived from the
             // code (R§2.1) and confirmed on mainnet only for liquidations applied as one fill. One that closed
@@ -641,9 +647,11 @@ impl State {
         id: u16,
         max_leverage: u8,
         quote_token: Address,
+        maintenance_margin_factor: U256,
     ) -> Result<Applied, ReduceError> {
         let market = self.market_mut_or_err(id)?;
         market.max_leverage = max_leverage;
+        market.maintenance_margin_factor = maintenance_margin_factor;
         market.quote_token = quote_token;
         Ok(Applied::Changed)
     }

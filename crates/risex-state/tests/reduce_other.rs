@@ -89,6 +89,7 @@ fn market_config(max_leverage: u8, quote: Address) -> Event {
     };
     e.newConfig.maxLeverage = max_leverage;
     e.newConfig.quote = quote;
+    e.newConfig.maintenanceMarginFactor = alloy::primitives::Uint::from(75);
     e.newConfig.stepSize = 5;
     e.newConfig.stepPrice = 6;
     Event::Risex(Ev::UpdateMarketConfig_0(e))
@@ -348,6 +349,7 @@ fn update_market_config_leaves_the_steps_alone() {
     s.apply(&PM, &market_config(50, STRANGER)).unwrap();
     let m = s.market(M).unwrap();
     assert_eq!((m.max_leverage, m.quote_token), (50, STRANGER));
+    assert_eq!(m.maintenance_margin_factor, u(75));
     assert_eq!((m.step_size, m.step_price), steps);
 }
 #[test]
@@ -360,6 +362,7 @@ fn open_market_updates_a_seeded_market_and_rejects_an_unseeded_one() {
         };
         e.perpsConfig.maxLeverage = 40;
         e.perpsConfig.quote = USDC;
+        e.perpsConfig.maintenanceMarginFactor = alloy::primitives::Uint::from(80);
         e.perpsConfig.stepPrice = 6;
         Event::Risex(Ev::OpenMarket_0(e))
     };
@@ -371,6 +374,7 @@ fn open_market_updates_a_seeded_market_and_rejects_an_unseeded_one() {
         ),
         (40, 10_000_000_000_000)
     );
+    assert_eq!(s.market(M).unwrap().maintenance_margin_factor, u(80));
     // The stored steps come from the book config, which emits nothing: an unseeded market cannot be built.
     assert_eq!(s.apply(&PM, &open(2)), Err(ReduceError::UnknownMarket(2)));
 }

@@ -324,6 +324,16 @@ impl Seeder<'_> {
                     move |s| get(s, |m| U256::from(m.max_leverage)),
                 )
                 .to(),
+            maintenance_margin_factor: self.field(
+                "market.maintenanceMarginFactor",
+                &key,
+                Scope::Other,
+                pm,
+                PERPS_MARKET,
+                &config("maintenanceMarginFactor"),
+                true,
+                move |s| get(s, |m| m.maintenance_margin_factor),
+            ),
             quote_token: Address::from_word(B256::from(self.field(
                 "market.quote",
                 &key,
@@ -669,6 +679,7 @@ fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
             step_size: 0,
             step_price: 0,
             max_leverage: 0,
+            maintenance_margin_factor: U256::ZERO,
             quote_token: Address::ZERO,
             open_interest: 0,
             funding,
@@ -926,9 +937,13 @@ fn in_scope(row: &SlotRow) -> bool {
             | "risex.storage.shared.token.Token.balance[·][·]",
         ) => true,
         Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),
-        Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => {
-            changed(&["quote", "maxLeverage", "stepSize", "stepPrice"])
-        }
+        Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => changed(&[
+            "quote",
+            "maxLeverage",
+            "maintenanceMarginFactor",
+            "stepSize",
+            "stepPrice",
+        ]),
         Some("risex.storage.perps.market.CompactFundingRate.marketState[·]") => {
             changed(&["accumulated", "currentFundingRate", "lastUpdatedAt"])
         }

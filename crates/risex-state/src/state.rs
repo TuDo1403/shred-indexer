@@ -8,7 +8,7 @@ use crate::{
     position::Position,
     reduce::{Inexact, TakerFill},
 };
-use alloy::primitives::{Address, I256};
+use alloy::primitives::{Address, I256, U256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
@@ -41,6 +41,8 @@ pub struct Market {
     pub step_price: u64,
     /// Leverage a position uses when it has none set.
     pub max_leverage: u8,
+    /// Divisor of the maintenance margin, WAD (`uint80` on chain).
+    pub maintenance_margin_factor: U256,
     /// The collateral token realized profit is credited in.
     pub quote_token: Address,
     /// Sum of `abs(size)` over all positions, WAD.

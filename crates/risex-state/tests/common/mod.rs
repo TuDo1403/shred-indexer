@@ -50,6 +50,7 @@ pub fn state() -> State {
             step_size: 1_000_000_000_000_000,
             step_price: 10_000_000_000_000,
             max_leverage: 20,
+            maintenance_margin_factor: U256::ZERO,
             quote_token: USDC,
             open_interest: 0,
             funding: Funding::default(),

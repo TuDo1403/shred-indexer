@@ -1,7 +1,7 @@
 //! `State::apply`: one decoded log to its change of settled state (R§2).
 //!
 //! Two cases cannot be exact from events alone and are reported instead of guessed (R§5): a taker level that
-//! flips a position, whose split around a maker order is in no event, and the Isolated maker credit, which
+//! takes a position through zero to the other side, whose split around a maker order is in no event, and the Isolated maker credit, which
 //! depends on the maker's resting gap. Both mark the position [`Inexact`].
 //!
 //! On `Err` the state may hold part of the failed event's effect (an OTC match whose second party failed, for
@@ -19,7 +19,10 @@ use risex_abi::{Event, RisexEventsEvents as Ev};
 /// Why a position is not exact.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Inexact {
-    /// A taker level crossed the position through zero; its placement was not applied (R§5.1).
+    /// A taker placement crossed the position through zero to the other side and was not applied: the
+    /// position, its owner's collateral balance and the market's open interest are all stale (R§5.1). Also set,
+    /// with the placement applied, for a liquidation that bought a short exactly to zero in slices: there the
+    /// fee totals are derived, not confirmed.
     TakerFlip,
     /// An Isolated maker's resting-gap credit was not added to its margin balance (R§2.2 step 3).
     IsolatedMakerCredit,
@@ -94,8 +97,6 @@ pub(crate) struct TakerFill {
     fees: I256,
     /// The same for every level of a placement.
     funding: i128,
-    /// A level flipped the position: nothing of this placement is applied.
-    flipped: bool,
 }
 
 impl State {
@@ -312,7 +313,19 @@ impl State {
             Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => {
                 self.set_market_config(e.marketId, e.newConfig.maxLeverage, e.newConfig.quote)
             }
-            // Liquidate, Takeover, ADL and RiskResolution are markers after the events that carry the change;
+            // A marker after the liquidation order's own events. The liquidation flush refunds the excess of the
+            // raw surcharge that each slice charged; that its total equals the event fees is derived from the
+            // code (R§2.1) and confirmed on mainnet only for liquidations applied as one fill. One that closed
+            // a short in slices is therefore reported.
+            Ev::Liquidate(e) if *emitter == c.perps_manager => {
+                let closed = (e.marketId, WideOrderId(e.orderId.to()).owner());
+                if !self.sliced_closes.contains(&closed) {
+                    return Ok(Applied::Ignored);
+                }
+                self.mark_inexact(closed.0, closed.1, Inexact::TakerFlip);
+                Ok(Applied::Changed)
+            }
+            // Takeover, ADL and RiskResolution are markers after the events that carry the change;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
             // here (R§2.4 to R§2.6, R§2.10). Not yet reduced: SnapshotPremiumIndex, SetMarketLock,
             // SetInterestRate, SetFundingDampener, SetFundingClamp.
@@ -381,6 +394,7 @@ impl State {
                 user: f.user,
             });
         self.taker_fills.clear();
+        self.sliced_closes.clear();
         dangling.map_or(Ok(()), Err)
     }
 
@@ -399,8 +413,9 @@ impl State {
         }
     }
 
-    /// One taker level: summed into its placement's accumulator, or, if it flips the position, the whole
-    /// placement is marked inexact.
+    /// One taker level, summed into its placement's accumulator. Nothing is written until the placement's
+    /// `PlaceOrder`: the stored position does not move between the levels of one placement, so whether a
+    /// level flipped it can be decided there, from the totals.
     #[allow(clippy::too_many_arguments)]
     fn take_level(
         &mut self,
@@ -415,7 +430,6 @@ impl State {
         let price = tick_price(tick, self.market_or_err(market)?.step_price);
         // The level's resting side is the opposite of the taker's.
         let quote = fill_quote(side.opposite(), size, price)?;
-        let stored = I256::unchecked_from(self.position(market, user).size);
 
         let at = self
             .taker_fills
@@ -430,41 +444,29 @@ impl State {
                 quote: U256::ZERO,
                 fees: I256::ZERO,
                 funding,
-                flipped: false,
             });
             self.taker_fills.len() - 1
         });
         let acc = &mut self.taker_fills[at];
-        if acc.flipped {
-            return Ok(Applied::Ignored);
-        }
-
-        // The flip test of R§2.1 on the effective size: what is stored plus what is pending.
-        let signed = |x: U256| I256::try_from(x).map_err(|_| MathError::Overflow);
-        let toward = |from: I256, by: I256| match side {
-            Side::Buy => from.checked_add(by),
-            Side::Sell => from.checked_sub(by),
-        };
-        let effective = toward(stored, signed(acc.size)?).ok_or(MathError::Overflow)?;
-        let flips = if effective.is_zero() {
-            acc.size > U256::ZERO
-        } else {
-            // Zero counts as non-negative: a short bought exactly to zero flips, a long sold to zero does not.
-            let after = toward(effective, signed(size)?).ok_or(MathError::Overflow)?;
-            effective.is_negative() != after.is_negative()
-        };
-        if flips {
-            acc.flipped = true;
-            self.mark_inexact(market, user, Inexact::TakerFlip);
-            return Ok(Applied::Changed);
-        }
         acc.size = acc.size.checked_add(size).ok_or(MathError::Overflow)?;
         acc.quote = acc.quote.checked_add(quote).ok_or(MathError::Overflow)?;
         acc.fees = acc.fees.checked_add(fees).ok_or(MathError::Overflow)?;
         Ok(Applied::Changed)
     }
 
-    /// The placement's `PlaceOrder`: its accumulated levels become one fill.
+    /// The placement's `PlaceOrder`: its accumulated levels become one fill, unless the placement took the
+    /// position through zero.
+    ///
+    /// The contract applies a placement as one fill only while no level flips the position (R§2.1). A level
+    /// that does is settled in slices split around a maker order, and no event carries the split:
+    ///
+    /// - The placement ends on the other side of zero. What the slices realize depends on the split, so the
+    ///   placement is not applied and the position is marked [`Inexact::TakerFlip`].
+    /// - A short is bought exactly to zero, which the contract also counts as a flip. Every slice is then a
+    ///   reduction or the close, quote and fees add up, and the result equals one aggregate fill whatever the
+    ///   split. It is applied like any other placement (confirmed on mainnet,
+    ///   `docs/audit/2026-11-reducer-verification.md`), and remembered in case it turns out to be a
+    ///   liquidation: see `Liquidate` in [`State::apply`].
     fn flush_taker(&mut self, market: u16, user: u32, side: Side) -> Result<Applied, ReduceError> {
         let Some(at) = self
             .taker_fills
@@ -474,17 +476,32 @@ impl State {
             return Ok(Applied::Ignored);
         };
         let acc = self.taker_fills.swap_remove(at);
-        if !acc.flipped {
-            self.fill(
-                market,
-                user,
-                acc.funding,
-                acc.size,
-                acc.quote,
-                acc.fees,
-                side,
-            )?;
+
+        let stored = I256::unchecked_from(self.position(market, user).size);
+        let filled = I256::try_from(acc.size).map_err(|_| MathError::Overflow)?;
+        let ends = match side {
+            Side::Buy => stored.checked_add(filled),
+            Side::Sell => stored.checked_sub(filled),
         }
+        .ok_or(MathError::Overflow)?;
+        if !stored.is_zero() && !ends.is_zero() && stored.is_negative() != ends.is_negative() {
+            self.mark_inexact(market, user, Inexact::TakerFlip);
+            return Ok(Applied::Changed);
+        }
+        // A long sold exactly to zero is not a flip in the contract (zero counts as non-negative), so only
+        // the short is settled in slices.
+        if stored.is_negative() && ends.is_zero() {
+            self.sliced_closes.push((market, user));
+        }
+        self.fill(
+            market,
+            user,
+            acc.funding,
+            acc.size,
+            acc.quote,
+            acc.fees,
+            side,
+        )?;
         Ok(Applied::Changed)
     }
 

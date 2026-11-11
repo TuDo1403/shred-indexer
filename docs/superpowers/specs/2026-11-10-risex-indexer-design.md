@@ -324,10 +324,11 @@ snapshot age, segment bytes written.
 
 ## 15. Open items and risks
 
-- After plan 3 (`docs/audit/2026-11-reducer-verification.md`: 238 mainnet transactions, 1,333 values compared of which 387 changed, no mismatch)
+- After plan 3 (`docs/audit/2026-11-reducer-verification.md`: 238 mainnet transactions, 1,373 values compared of which 410 changed, no mismatch)
   two things remain inexact in the settled reducer, each detected and reported, never guessed:
-  - A taker placement with a level that flips the position. Owner: plan 4 (order-book queue). A placement that
-    ends exactly flat was shown to equal one aggregate fill on 5 transactions; adopting that is undecided.
+  - A taker placement that takes the position through zero to the other side. Owner: plan 4 (order-book
+    queue). A placement that buys a short exactly to zero is applied as one fill (exact on 5 transactions),
+    except in a liquidation, where it is applied but reported, since no mainnet transaction has confirmed it.
   - The Isolated maker credit to `isolatedUsdcBalance`. Owner: plan 5 (mark price and resting gaps).
 - A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
   the book config, which emits nothing. Bootstrap or a storage read has to supply them.

@@ -112,15 +112,75 @@ fn otc_with_an_unregistered_party_is_an_error() {
     );
 }
 #[test]
-fn short_bought_exactly_to_zero_is_a_flip() {
+fn short_bought_exactly_to_zero_is_applied_as_one_close() {
+    let mut s = state();
+    seed(&mut s, 7, long(-3 * W, 300 * W));
+    s.apply(&PM, &take(7, Buy, 100_000, W, 2, 0, 0)).unwrap();
+    // This level takes the short exactly to zero, which the contract treats as a flip and settles in slices.
+    // Every slice is a reduction or the close, so the placement equals one aggregate fill.
+    s.apply(&PM, &take(7, Buy, 100_000, 2 * W, 3, 0, 0))
+        .unwrap();
+    assert_eq!(s.position(M, 7), long(-3 * W, 300 * W));
+    assert_eq!(s.apply(&OM, &place(PM, 7, Buy)).unwrap(), Applied::Changed);
+    assert_eq!(s.position(M, 7), Position::default());
+    assert_eq!(s.balance(USDC, 7), i(297 * W - 5));
+    assert_eq!(s.market(M).unwrap().open_interest, 0);
+    assert!(s.inexact().is_empty());
+    s.end_tx().unwrap();
+}
+#[test]
+fn flip_that_ends_on_the_other_side_is_inexact() {
     let mut s = state();
     seed(&mut s, 7, long(-W, 100 * W));
-    let before = s.position(M, 7);
-    s.apply(&PM, &take(7, Buy, 100_000, W, 0, 0, 0)).unwrap();
-    assert_eq!(s.inexact(), [(M, 7, Inexact::TakerFlip)]);
+    s.apply(&PM, &take(7, Buy, 100_000, 2 * W, 0, 0, 0))
+        .unwrap();
+    // Nothing is known to be inexact until the placement is complete.
+    assert!(s.inexact().is_empty());
     s.apply(&OM, &place(PM, 7, Buy)).unwrap();
-    assert_eq!(s.position(M, 7), before);
+    assert_eq!(s.inexact(), [(M, 7, Inexact::TakerFlip)]);
+    assert_eq!(s.position(M, 7), long(-W, 100 * W));
     s.end_tx().unwrap();
+}
+#[test]
+fn flip_to_flat_then_a_further_level_is_inexact() {
+    let mut s = state();
+    seed(&mut s, 7, long(-W, 100 * W));
+    s.apply(&PM, &take(7, Buy, 100_000, W, 0, 0, 0)).unwrap();
+    s.apply(&PM, &take(7, Buy, 100_000, W, 0, 0, 0)).unwrap();
+    s.apply(&OM, &place(PM, 7, Buy)).unwrap();
+    assert_eq!(s.inexact(), [(M, 7, Inexact::TakerFlip)]);
+    assert_eq!(s.position(M, 7), long(-W, 100 * W));
+}
+#[test]
+fn flat_ending_flip_in_a_liquidation_is_inexact() {
+    let mut s = state();
+    seed(&mut s, 7, long(-W, 100 * W));
+    // A liquidation charges the raw surcharge per slice and refunds the excess at the flush: that the totals
+    // equal the event fees is derived, and no mainnet transaction has confirmed it. The placement is applied,
+    // and reported once the `Liquidate` marker shows what it was.
+    s.apply(&PM, &take(7, Buy, 100_000, W, 5, 2, 0)).unwrap();
+    s.apply(&OM, &place(PM, 7, Buy)).unwrap();
+    assert!(s.inexact().is_empty());
+    assert_eq!(
+        s.apply(&STRANGER, &liquidate(7, Buy)).unwrap(),
+        Applied::Ignored
+    );
+    assert_eq!(s.apply(&PM, &liquidate(7, Buy)).unwrap(), Applied::Changed);
+    assert_eq!(s.inexact(), [(M, 7, Inexact::TakerFlip)]);
+    assert_eq!(s.position(M, 7), Position::default());
+    s.end_tx().unwrap();
+    // The marker of a later transaction does not reach back.
+    assert_eq!(s.apply(&PM, &liquidate(7, Buy)).unwrap(), Applied::Ignored);
+}
+#[test]
+fn liquidation_applied_as_one_fill_stays_exact() {
+    let mut s = state();
+    seed(&mut s, 7, long(W, -100 * W));
+    s.apply(&PM, &take(7, Sell, 12_000_000, W, 5, 2, 0))
+        .unwrap();
+    s.apply(&OM, &place(PM, 7, Sell)).unwrap();
+    assert_eq!(s.apply(&PM, &liquidate(7, Sell)).unwrap(), Applied::Ignored);
+    assert!(s.inexact().is_empty());
 }
 #[test]
 fn long_sold_exactly_to_zero_is_not_a_flip() {
@@ -141,12 +201,8 @@ fn level_after_the_position_is_pending_flat_flips() {
     assert!(s.inexact().is_empty());
     // Stored 1W minus the pending 1W is zero with a non-empty accumulator: R§2.1 calls that a flip.
     s.apply(&PM, &take(7, Sell, 100_000, W, 0, 0, 0)).unwrap();
-    assert_eq!(s.inexact(), [(M, 7, Inexact::TakerFlip)]);
-    // Later levels of the flipped placement are dropped, and so is the placement itself.
-    assert_eq!(
-        s.apply(&PM, &take(7, Sell, 100_000, W, 0, 0, 0)).unwrap(),
-        Applied::Ignored
-    );
+    // The placement ends short, so at its PlaceOrder it is reported and not applied.
+    assert!(s.inexact().is_empty());
     s.apply(&OM, &place(PM, 7, Sell)).unwrap();
     assert_eq!(s.position(M, 7), long(W, -100 * W));
     assert_eq!(s.inexact(), [(M, 7, Inexact::TakerFlip)]);

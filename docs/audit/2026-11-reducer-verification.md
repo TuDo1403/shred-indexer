@@ -8,22 +8,22 @@ Date: 2026-11-11. Tool: `risex-audit verify` (plan 3). Input: the 238 distinct t
 
 | | Transactions | Values compared |
 |---|---|---|
-| Sampled | 238 | 1,333 |
-| With at least one event the reducer acts on | 121 | 1,333 |
-| Values the transaction changed | | 387 |
-| Every compared value equal, nothing inexact | 109 | |
-| Equal, with one or more positions reported inexact | 12 | |
+| Sampled | 238 | 1,373 |
+| With at least one event the reducer acts on | 121 | 1,373 |
+| Values the transaction changed | | 410 |
+| Every compared value equal, nothing inexact | 114 | |
+| Equal, with one or more positions reported inexact | 7 | |
 | With a mismatch | 0 | |
 | With an error | 0 | |
 
 - No value the reducer computed differs from what the transaction left in storage.
-- 387 of the 1,333 compared values were changed by their transaction. Those are the evidence for the arithmetic.
-  The other 946 (market config, a leverage or margin mode no event in the transaction sets, registry ids) only
+- 410 of the 1,373 compared values were changed by their transaction. Those are the evidence for the arithmetic.
+  The other 963 (market config, a leverage or margin mode no event in the transaction sets, registry ids) only
   show that the reducer left alone what the chain left alone.
 - No transaction wrote a position, collateral balance, open interest, market config or funding value that the
   checks did not cover: every such slot in plan 2's attribution rows belongs to an entity one of the
   transaction's handled events names.
-- 12 transactions contain a position the reducer reports as inexact instead of computing (section 2). Their
+- 7 transactions contain a position the reducer reports as inexact instead of computing (section 2). Their
   affected fields are left out of the comparison; everything else in them was compared and is equal.
 - The other 117 transactions emitted only events the reducer ignores (order placement and cancellation with no
   fill, oracle updates), so nothing was compared for them.
@@ -48,7 +48,7 @@ margin-mode or isolated-balance change.
 
 | Event | Transactions | Exact | Inexact | Values compared |
 |---|---|---|---|---|
-| `OnTakeLevel` | 50 | 45 | 5 `TakerFlip` | 572 |
+| `OnTakeLevel` | 50 | 50 | 0 | 612 |
 | `OnSettleMakerChunk` | 38 | 31 | 7 `IsolatedMakerCredit` | 565 |
 | `MatchOtcOrder` (all four are takeovers) | 4 | 4 | 0 | 84 |
 | `Liquidate` with `CollectedLiquidationFees` | 6 | 6 | 0 | 83 |
@@ -65,9 +65,11 @@ A transaction with several events appears in several rows, so the rows do not ad
 
 Inexact, by reason:
 
-- **`TakerFlip`, 5 transactions.** A taker level crossed the position through zero. The reducer does not apply
-  that placement. The position's fields, the owner's collateral balance and the market's open interest are not
-  compared for it. Owner: plan 4 (the order-book queue gives the slice split).
+- **`TakerFlip`, 0 transactions.** A taker placement that takes the position through zero to the other side is
+  not applied: the contract settles the crossing level in slices split around a maker order, and no event
+  carries the split. No sampled transaction does this. Owner: plan 4 (the order-book queue). Five sampled
+  placements buy a short exactly to zero, which the contract also settles in slices; the reducer applies those
+  as one fill and all five are exact (section 4).
 - **`IsolatedMakerCredit`, 7 transactions** (two makers, users `0x960` and `0xaf6`, market 1). The fill itself is
   applied and size, quote, funding snapshot, leverage and collateral are compared and equal. Only
   `isolatedUsdcBalance` is left out: it also takes the resting-gap credit. Owner: plan 5 (mark price and resting
@@ -93,15 +95,14 @@ Inexact, by reason:
 | Identity (research section) | Verdict | Evidence |
 |---|---|---|
 | Liquidation fee shortcut (2.1): the event's `liquidationFee` can stand in for the raw surcharge minus the flush's excess | Confirmed | 6 liquidation transactions, 83 values, all equal. None of them flipped |
-| Exactly-flat equivalence (2.1, 5.1): a flipping placement that ends exactly flat equals one aggregate fill | Confirmed by experiment, not used by the reducer | See below |
+| Exactly-flat equivalence (2.1, 5.1): a placement that buys a short exactly to zero, settled in slices by the contract, equals one aggregate fill | Confirmed, and now used by the reducer | 5 transactions, 60 values, all equal; one is Isolated (`flip_to_flat_fixture_verifies_exactly`) |
 | Incremental funding rule (2.13) | Confirmed for the part the reducer keeps | 3 `SettleFundingRate` and 1 `SetDividendYield` transactions: `accumulated`, `currentFundingRate`, `lastUpdatedAt` equal. The premium-sum half of the rule (`SnapshotPremiumIndex`) is not reduced and was not tested |
 
-The exactly-flat experiment: with a temporary switch that made the reducer accumulate a flipping level instead of
-marking the placement inexact, the 5 `TakerFlip` transactions were verified again. All 5 came out exact (60 values
-compared, 0 mismatches). All 5 placements end with the position exactly flat; one of them is Isolated. The switch
-was not committed. Applying such placements as one fill would make them exact without the order-book queue; a
-placement that ends on the other side still needs the slice split. That change is a decision for the next plan,
-since no sampled transaction ends on the other side and the rule is confirmed on 5 transactions only.
+The reducer decides at the placement's `PlaceOrder`, from the stored size and the placement's total: it ends on
+the other side of zero (not applied, `TakerFlip`), or it does not (one fill). One case is applied and still
+reported: a liquidation that buys a short exactly to zero. There the slices charge the raw surcharge and the
+flush refunds the excess, and that the totals equal the event fees is derived from the code but has no mainnet
+transaction behind it, so the `Liquidate` marker of such a placement marks the position `TakerFlip`.
 
 ## 5. What this does not show
 
@@ -109,7 +110,7 @@ since no sampled transaction ends on the other side and the rule is confirmed on
   settlements, 1 dividend.
 - **Not exercised at all:** ADL, vault OTC, `OpenMarket`, `UpdateMarketConfig`, market and relayer fee tiers,
   default fees, a liquidation surcharge with no receiver, a taker placement that ends on the other side of zero,
-  a liquidation that flips, a deposit or withdrawal in a token other than USDC.e.
+  a liquidation that buys a short exactly to zero (applied, but reported inexact), a deposit or withdrawal in a token other than USDC.e.
 - **The uncovered-write check depends on plan 2's rows.** It names slots from `recordings/attribution.jsonl`; a
   slot plan 2 could not name (0.1% of them) is not classified, and a transaction verified by `--tx` alone gets no
   such check.

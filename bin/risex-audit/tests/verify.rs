@@ -270,3 +270,14 @@ fn an_in_scope_write_no_event_names_is_reported() {
         "{uncovered}"
     );
 }
+
+#[test]
+fn flip_to_flat_fixture_verifies_exactly() {
+    // An Isolated short bought exactly to zero: the contract settles the last level in slices, and the reducer
+    // applies the whole placement as one close. Position, margin balance, collateral and open interest match.
+    let v = verify(&load("flip_to_flat"));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert!(v.inexact.is_empty(), "{:?}", v.inexact);
+    assert!(v.changed > 0, "{v:?}");
+}

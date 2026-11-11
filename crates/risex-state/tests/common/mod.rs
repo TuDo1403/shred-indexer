@@ -112,6 +112,14 @@ pub fn place(protocol: Address, owner: u32, side: Side) -> Event {
         ..Default::default()
     }))
 }
+pub fn liquidate(owner: u32, side: Side) -> Event {
+    Event::Risex(Ev::Liquidate(E::Liquidate {
+        account: ALICE,
+        liquidator: BOB,
+        marketId: M,
+        orderId: ephemeral(owner, side),
+    }))
+}
 pub fn chunk(owner: u32, side: Side, tick: u32, size: i128, fee: i128, funding: i128) -> Event {
     Event::Risex(Ev::OnSettleMakerChunk_1(E::OnSettleMakerChunk_1 {
         marketId: M,

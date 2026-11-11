@@ -90,6 +90,9 @@ pub struct State {
     pub(crate) inexact: Vec<(u16, u32, Inexact)>,
     /// Taker placements whose levels have been seen but whose `PlaceOrder` has not. Transaction-scoped.
     pub(crate) taker_fills: Vec<TakerFill>,
+    /// Shorts a taker placement of this transaction bought exactly to zero, `(market, user)`: the contract
+    /// settled those in slices. Transaction-scoped; read by `Liquidate`.
+    pub(crate) sliced_closes: Vec<(u16, u32)>,
 }
 
 impl State {
@@ -110,6 +113,7 @@ impl State {
             token_decimals: HashMap::new(),
             inexact: Vec::new(),
             taker_fills: Vec::new(),
+            sliced_closes: Vec::new(),
         }
     }
 

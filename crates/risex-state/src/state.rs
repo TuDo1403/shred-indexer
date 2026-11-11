@@ -2,14 +2,14 @@
 
 use crate::{
     book::Book,
-    gaps::Gaps,
+    gaps::{GapBook, Gaps},
     ids::Side,
     oracle::{Oracle, Prices},
     position::Position,
     reduce::{Inexact, TakerFill},
 };
 use alloy::primitives::{Address, I256, U256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -105,12 +105,8 @@ pub struct State {
     pub(crate) oracle: Oracle,
     /// Timestamp of the block being reduced, seconds: the one input of the mark no event carries.
     pub(crate) now: u64,
-    /// Resting gaps by `(market, user)`, as last written or seeded.
-    pub(crate) gaps: BTreeMap<(u16, u32), Gaps>,
-    /// Markets whose every non-zero gap is in `gaps`: an account with no entry there has zero gaps.
-    pub(crate) gaps_complete: BTreeSet<u16>,
-    /// Accounts whose gaps could not be computed. Wins over `gaps_complete`.
-    pub(crate) gaps_unknown: BTreeSet<(u16, u32)>,
+    /// What is known of the accounts' resting gaps.
+    pub(crate) gaps: GapBook,
     /// Sides on which a `CancelOrder` of this transaction took open steps from an account's own order,
     /// `(market, user, side)`: the sizes a later placement of that account was admitted with may have
     /// included them (M§4.5). Transaction-scoped.
@@ -146,9 +142,7 @@ impl State {
             inexact: Vec::new(),
             oracle: Oracle::default(),
             now: 0,
-            gaps: BTreeMap::new(),
-            gaps_complete: BTreeSet::new(),
-            gaps_unknown: BTreeSet::new(),
+            gaps: GapBook::default(),
             own_cancels: Vec::new(),
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
@@ -245,23 +239,20 @@ impl State {
     }
     /// Seeds one account's resting gaps, read from storage.
     pub fn seed_gaps(&mut self, market: u16, user: u32, gaps: Gaps) {
-        self.gaps_unknown.remove(&(market, user));
-        self.gaps.insert((market, user), gaps);
+        self.gaps.seed(market, user, gaps);
     }
     /// Declares that every non-zero gap of the market has been seeded: an account with no entry has zero
     /// gaps.
     pub fn set_gaps_complete(&mut self, market: u16) {
-        self.gaps_complete.insert(market);
+        self.gaps.set_complete(market);
     }
     /// The account's resting gaps. `None` = unknown: never seeded, or a write could not be computed.
     pub fn gaps(&self, market: u16, user: u32) -> Option<Gaps> {
-        if self.gaps_unknown.contains(&(market, user)) {
-            return None;
-        }
-        self.gaps
-            .get(&(market, user))
-            .copied()
-            .or_else(|| self.gaps_complete.contains(&market).then(Gaps::default))
+        self.gaps.get(market, user)
+    }
+    /// Everything known of the resting gaps, to carry into another state.
+    pub const fn gap_book_mut(&mut self) -> &mut GapBook {
+        &mut self.gaps
     }
     /// Sets the timestamp of the block whose logs are applied next. Feed freshness is judged against it.
     pub const fn begin_block(&mut self, timestamp: u64) {

@@ -7,6 +7,7 @@ use crate::{
     position::{MarginMode, Position, to_uint112},
 };
 use alloy::primitives::U256;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `RestingGaps` of one trading account, WAD price per unit size.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -24,6 +25,58 @@ impl Gaps {
             Side::Buy => self.bid,
             Side::Sell => self.ask,
         }
+    }
+}
+
+/// What is known of every account's resting gaps. A caller that reduces one transaction at a time carries
+/// it from one state to the next.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct GapBook {
+    /// Gaps by `(market, user)`, as last written or seeded.
+    entries: BTreeMap<(u16, u32), Gaps>,
+    /// Markets whose every non-zero gap is in `entries`: an account with no entry there has zero gaps.
+    complete: BTreeSet<u16>,
+    /// Accounts whose gaps could not be computed. Wins over `complete`.
+    unknown: BTreeSet<(u16, u32)>,
+}
+
+impl GapBook {
+    /// The account's gaps. `None` = unknown: never seeded, or a write could not be computed.
+    pub fn get(&self, market: u16, user: u32) -> Option<Gaps> {
+        if self.unknown.contains(&(market, user)) {
+            return None;
+        }
+        self.entries
+            .get(&(market, user))
+            .copied()
+            .or_else(|| self.complete.contains(&market).then(Gaps::default))
+    }
+
+    /// Sets one account's gaps: a value read from storage, or a computed write.
+    pub fn seed(&mut self, market: u16, user: u32, gaps: Gaps) {
+        self.unknown.remove(&(market, user));
+        self.entries.insert((market, user), gaps);
+    }
+
+    /// Declares that every non-zero gap of the market has been seeded.
+    pub fn set_complete(&mut self, market: u16) {
+        self.complete.insert(market);
+    }
+
+    /// Forgets one account's gaps: a write to them could not be computed.
+    pub fn set_unknown(&mut self, market: u16, user: u32) {
+        self.entries.remove(&(market, user));
+        self.unknown.insert((market, user));
+    }
+
+    /// Every held entry, by `(market, user)`.
+    pub fn entries(&self) -> impl Iterator<Item = ((u16, u32), Gaps)> + '_ {
+        self.entries.iter().map(|(key, gaps)| (*key, *gaps))
+    }
+
+    /// The accounts whose gaps are unknown.
+    pub fn unknown(&self) -> impl Iterator<Item = (u16, u32)> + '_ {
+        self.unknown.iter().copied()
     }
 }
 

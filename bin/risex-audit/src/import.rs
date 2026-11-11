@@ -517,6 +517,16 @@ fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u
     Ok(users[0].to())
 }
 
+/// The highest market id the oracle has state for (`maxMarketId`).
+pub fn oracle_market_count(
+    storage: &mut impl Storage,
+    ctx: &ImportCtx<'_>,
+    oracle: Address,
+) -> eyre::Result<u16> {
+    let path = vec![Step::Member("maxMarketId")];
+    Ok(members(storage, ctx, oracle, PERPS_ORACLE, &[path])?[0].to())
+}
+
 /// The oracle's inputs of the mark as storage holds them (M§2.1, M§6.1): the two words of each market
 /// `1..=markets`, the price id and policy word of each feed a market is bound to, and Stork's word for
 /// that id. A feed's freshness limit is its own `maxAgeSeconds`, not the market's cached read limit.

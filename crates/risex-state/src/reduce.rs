@@ -743,11 +743,10 @@ impl State {
         });
         if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
             let staged = staged_gaps(stored, has_buy, has_sell, side, price, mark)?;
-            self.gaps.insert((market, user), staged);
+            self.gaps.seed(market, user, staged);
         } else {
             self.mark_inexact(market, user, Inexact::RestingGap);
-            self.gaps.remove(&(market, user));
-            self.gaps_unknown.insert((market, user));
+            self.gaps.set_unknown(market, user);
         }
         Ok(())
     }

@@ -13,7 +13,7 @@ use risex_audit::{
     layout::Layout,
     locate::{Step, locate},
     resolve::Roots,
-    verify::{PreState, TxVerdict, VerifyCtx, verify_tx},
+    verify::{Carried, PreState, TxVerdict, VerifyCtx, verify_tx},
 };
 use risex_indexer::config::{Emitters, load_tokens};
 use risex_state::{book::Book, ids::WideOrderId};
@@ -90,7 +90,8 @@ fn verify_with(f: &Fixture, written: &[SlotRow]) -> TxVerdict {
         &f.diff,
         written,
         &ctx,
-        &mut std::collections::BTreeMap::new(),
+        &mut Carried::default(),
+        0,
     )
 }
 
@@ -411,8 +412,10 @@ fn a_transaction_that_is_not_fully_applied_drops_the_books_it_names() {
 
     // Seeding fails, so no event reaches the market's book: it must not be carried on as if it had.
     let other = market + 1;
-    let mut books: std::collections::BTreeMap<u16, Book> =
-        [market, other].map(|m| (m, Book::new(1, 1, 0))).into();
+    let mut carried = Carried {
+        books: [market, other].map(|m| (m, Book::new(1, 1, 0))).into(),
+        ..Carried::default()
+    };
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
     let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
     let (roots, layout) = (roots(), layout());
@@ -426,8 +429,56 @@ fn a_transaction_that_is_not_fully_applied_drops_the_books_it_names() {
         &f.diff,
         &[],
         &ctx,
-        &mut books,
+        &mut carried,
+        0,
     );
     assert!(v.error.is_some());
-    assert_eq!(books.keys().copied().collect::<Vec<_>>(), [other]);
+    assert_eq!(carried.books.keys().copied().collect::<Vec<_>>(), [other]);
+}
+
+#[test]
+fn a_carried_gap_is_checked_against_the_pre_state() {
+    let f = load("isolated_credit");
+    let slot = gaps_slot(1, 0xaf6);
+    let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
+    let word = pre.word(&PERPS_MANAGER.parse().unwrap(), slot).unwrap();
+    let stored = risex_state::gaps::Gaps {
+        bid: (word & U256::from(u128::MAX)).to(),
+        ask: (word >> 128usize).to(),
+    };
+    let run = |carried_gaps| {
+        let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+        let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+        let (roots, layout) = (roots(), layout());
+        let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+        let mut carried = Carried::default();
+        carried.gaps.seed(1, 0xaf6, carried_gaps);
+        let v = verify_tx(
+            f.tx,
+            "fixture",
+            &f.logs,
+            &pre,
+            &f.diff,
+            &[],
+            &ctx,
+            &mut carried,
+            0,
+        );
+        (v, carried.gaps.get(1, 0xaf6))
+    };
+    // The mirror carried what the chain holds: nothing to report, and the gap stays carried.
+    let (v, after) = run(stored);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert_eq!(after, Some(stored));
+
+    // The mirror carried something else: reported, and the transaction is verified from the chain's value.
+    let (v, after) = run(risex_state::gaps::Gaps {
+        bid: stored.bid + 1,
+        ..stored
+    });
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert_eq!(m.field, "restingGaps carried into the transaction");
+    assert_eq!(after, Some(stored));
 }

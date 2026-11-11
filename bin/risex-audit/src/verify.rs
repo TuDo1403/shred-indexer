@@ -26,10 +26,11 @@ use risex_indexer::config::{Emitters, load_tokens};
 use risex_source::TxLogs;
 use risex_state::{
     book::Book,
-    gaps::Gaps,
+    gaps::{GapBook, Gaps},
     ids::{RestingOrderId, WideOrderId},
+    oracle::Oracle,
     position::{MarginMode, Position},
-    reduce::Inexact,
+    reduce::{Inexact, ReduceError},
     state::{Contracts, Funding, Market, State},
 };
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,33 @@ pub struct TxVerdict {
     pub uncovered: Vec<String>,
     /// A reducer error, or a slot the reducer needed that the transaction never touched.
     pub error: Option<String>,
+    /// `OracleData` logs of the oracle in the transaction: checkpoints of the mirrored mark.
+    #[serde(default)]
+    pub oracle_checkpoints: u32,
+    /// Checkpoints the mirrored mark failed. The transaction's other events are still applied.
+    #[serde(default)]
+    pub mark_errors: Vec<String>,
+    /// Resting placements, each of which writes the owner's resting gaps.
+    #[serde(default)]
+    pub gap_writes: u32,
+    /// Those whose gap the reducer could not compute (`RestingGap`).
+    #[serde(default)]
+    pub gap_writes_inexact: u32,
+    /// Maker chunks of Isolated positions settled with a known gap, so with their credit.
+    #[serde(default)]
+    pub credited_chunks: u32,
+}
+
+/// What replay carries from one transaction to the next: everything the reducer holds that a
+/// transaction's own pre-state does not give.
+#[derive(Debug, Default)]
+pub struct Carried {
+    /// The order-book mirrors, by market.
+    pub books: BTreeMap<u16, Book>,
+    /// The oracle inputs of the mark.
+    pub oracle: Oracle,
+    /// The resting gaps.
+    pub gaps: GapBook,
 }
 
 /// The fixed inputs of verification.
@@ -704,8 +732,13 @@ impl Entities {
     }
 }
 
-/// Builds the state the transaction started from, for the entities its events name.
-fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
+/// Resting gaps read from a transaction's pre-state, by `(market, user)`.
+type PreGaps = Vec<((u16, u32), Gaps)>;
+
+/// Builds the state the transaction started from, for the entities its events name, and the resting gaps
+/// its pre-state holds for them. The gaps are not put into the state: the caller checks them against the
+/// ones it carried first.
+fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> (State, PreGaps) {
     let mut state = State::new(seeder.ctx.contracts);
     for (token, decimals) in seeder.ctx.tokens {
         state.set_token_decimals(*token, *decimals);
@@ -779,16 +812,15 @@ fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
         let position = seeder.position(market, user, filled);
         state.set_position(market, user, position);
     }
-    for (market, user) in with_gaps {
-        if let Some(gaps) = seeder.gaps(market, user) {
-            state.seed_gaps(market, user, gaps);
-        }
-    }
+    let gaps = with_gaps
+        .into_iter()
+        .filter_map(|(market, user)| Some(((market, user), seeder.gaps(market, user)?)))
+        .collect();
     for ((token, user), required) in balances {
         let balance = seeder.balance(token, user, required);
         state.set_balance(token, user, balance);
     }
-    state
+    (state, gaps)
 }
 
 /// The word a transaction left at `slot`. The diff shows a slot set from zero only under `post` and a slot
@@ -851,9 +883,16 @@ pub fn names_settled_state(logs: &[Log], ctx: &VerifyCtx<'_>) -> bool {
 /// Seeds a `State` from `pre` with exactly the entities `logs` name, applies the logs, and compares with
 /// `post`.
 ///
-/// `books` are the order-book mirrors carried from one transaction to the next: they are put into the seeded
-/// state before the events are applied and taken back afterwards, also when the verdict is an error. A book
-/// the reducer dropped after an error is then missing from the map.
+/// `carried` is moved into the seeded state before the events are applied and taken back afterwards, also
+/// when the verdict is an error. A book the reducer dropped after an error is then missing from it.
+/// `timestamp` is the block's: the mark is computed for it.
+///
+/// Resting gaps the pre-state holds are the chain's value at the start of the transaction. Where the
+/// carried mirror holds another value, that is a mismatch, and the transaction is verified from the
+/// chain's value; where it holds none, the chain's value seeds it.
+///
+/// A failed `OracleData` checkpoint does not stop the transaction: it is recorded and the remaining events
+/// are applied, so one wrong mark is one finding.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_tx(
     tx: B256,
@@ -863,7 +902,8 @@ pub fn verify_tx(
     post: &PrestateDiff,
     written: &[SlotRow],
     ctx: &VerifyCtx<'_>,
-    books: &mut BTreeMap<u16, Book>,
+    carried: &mut Carried,
+    timestamp: u64,
 ) -> TxVerdict {
     let mut verdict = TxVerdict {
         tx,
@@ -882,7 +922,7 @@ pub fn verify_tx(
         checks: Vec::new(),
         missing: Vec::new(),
     };
-    let mut state = seed(&mut seeder, Entities::collect(&ctx.contracts, &events));
+    let (mut state, pre_gaps) = seed(&mut seeder, Entities::collect(&ctx.contracts, &events));
     // A transaction that is not applied in full leaves the books it has events for behind the chain: they
     // are dropped, so the caller sees a book failure instead of a mirror that silently skipped events.
     let drop_named = |books: &mut BTreeMap<u16, Book>| {
@@ -894,19 +934,41 @@ pub fn verify_tx(
     };
     if !seeder.missing.is_empty() {
         verdict.error = Some(seeder.missing.join("; "));
-        drop_named(books);
+        drop_named(&mut carried.books);
         return verdict;
     }
     let sizes_before = state.clone();
-    let carried: Vec<u16> = books.keys().copied().collect();
-    for (market, book) in std::mem::take(books) {
+    let held: Vec<u16> = carried.books.keys().copied().collect();
+    for (market, book) in std::mem::take(&mut carried.books) {
         state.set_book(market, book);
     }
+    *state.oracle_mut() = std::mem::take(&mut carried.oracle);
+    *state.gap_book_mut() = std::mem::take(&mut carried.gaps);
+    state.begin_block(timestamp);
+    for ((market, user), stored) in pre_gaps {
+        if let Some(mirrored) = state.gaps(market, user).filter(|gaps| *gaps != stored) {
+            verdict.mismatches.push(Mismatch {
+                tx,
+                field: "restingGaps carried into the transaction".to_owned(),
+                key: format!("market {market} user {user:#x}"),
+                expected: format!("{stored:?}"),
+                got: format!("{mirrored:?}"),
+            });
+        }
+        state.seed_gaps(market, user, stored);
+    }
 
-    let mut failed = events
-        .iter()
-        .try_for_each(|(emitter, event)| state.apply(emitter, event).map(drop))
-        .err();
+    let mut failed = None;
+    for (emitter, event) in &events {
+        match state.apply(emitter, event) {
+            Ok(_) => {}
+            Err(e @ ReduceError::MarkCheckpoint { .. }) => verdict.mark_errors.push(e.to_string()),
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        }
+    }
     verdict.sliced = state
         .sliced_placements()
         .iter()
@@ -922,15 +984,40 @@ pub fn verify_tx(
         failed.get_or_insert(e);
     }
     // A book the reducer dropped after an error is missing from the map afterwards.
-    for market in carried {
+    for market in held {
         if let Some(book) = state.take_book(market) {
-            books.insert(market, book);
+            carried.books.insert(market, book);
         }
     }
     if let Some(e) = failed {
+        carried.oracle = std::mem::take(state.oracle_mut());
+        carried.gaps = std::mem::take(state.gap_book_mut());
         verdict.error = Some(e.to_string());
-        drop_named(books);
+        drop_named(&mut carried.books);
         return verdict;
+    }
+    let marked = |market, user, why| state.inexact().contains(&(market, user, why));
+    for (emitter, event) in &events {
+        let Event::Risex(event) = event else { continue };
+        let c = &ctx.contracts;
+        match event {
+            Ev::OracleData(_) if *emitter == c.oracle => verdict.oracle_checkpoints += 1,
+            Ev::PlaceOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
+                let id = WideOrderId(e.orderId.to());
+                if id.is_resting() {
+                    verdict.gap_writes += 1;
+                    verdict.gap_writes_inexact +=
+                        u32::from(marked(e.marketId, id.owner(), Inexact::RestingGap));
+                }
+            }
+            Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
+                let user = RestingOrderId(e.makerOrderId.to()).owner();
+                let isolated = state.position(e.marketId, user).margin_mode == MarginMode::Isolated;
+                verdict.credited_chunks +=
+                    u32::from(isolated && !marked(e.marketId, user, Inexact::IsolatedMakerCredit));
+            }
+            _ => {}
+        }
     }
 
     verdict.inexact = state
@@ -996,6 +1083,8 @@ pub fn verify_tx(
             )
         })
         .collect();
+    carried.oracle = std::mem::take(state.oracle_mut());
+    carried.gaps = std::mem::take(state.gap_book_mut());
     verdict
 }
 
@@ -1052,13 +1141,19 @@ pub struct VerifyArgs {
 /// Transactions fetched from the node at once. Each needs three small requests.
 const CONCURRENT_FETCHES: usize = 8;
 
+/// A transaction's logs, the timestamp of its block, and its storage before and after.
 async fn fetch(
     provider: &RootProvider,
     tx: B256,
-) -> eyre::Result<(Vec<Log>, PreState, PrestateDiff)> {
-    let (_, logs) = receipt_logs(provider, tx).await?;
+) -> eyre::Result<(Vec<Log>, u64, PreState, PrestateDiff)> {
+    let (number, logs) = receipt_logs(provider, tx).await?;
+    let block = provider
+        .get_block_by_number(number.into())
+        .await
+        .wrap_err_with(|| format!("block {number}"))?
+        .ok_or_else(|| eyre!("block {number} of {tx} not found"))?;
     let (pre, diff) = fetch_states(provider, tx).await?;
-    Ok((logs, pre, diff))
+    Ok((logs, block.header.timestamp, pre, diff))
 }
 
 /// The storage a transaction read before running and the storage it wrote.
@@ -1122,7 +1217,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
         .map(|tx| async { (*tx, fetch(&provider, *tx).await) })
         .buffered(CONCURRENT_FETCHES);
     while let Some((tx, result)) = fetched.next().await {
-        let (logs, pre, diff) = result?;
+        let (logs, timestamp, pre, diff) = result?;
         let class = class_of(
             &TxLogs {
                 tx_index: 0,
@@ -1132,7 +1227,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
             ctx.emitters,
         );
         let rows = written.get(&tx).map_or(&[][..], Vec::as_slice);
-        // No order books: this command verifies settled state alone.
+        // Nothing carried: this command verifies settled state alone, each transaction on its own.
         let verdict = verify_tx(
             tx,
             &class,
@@ -1141,7 +1236,8 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
             &diff,
             rows,
             &ctx,
-            &mut BTreeMap::new(),
+            &mut Carried::default(),
+            timestamp,
         );
         compared += u64::from(verdict.compared);
         changed += u64::from(verdict.changed);

@@ -1,9 +1,28 @@
-//! Comparing a mirrored book with the one imported from storage.
+//! Comparing a mirrored book with the one imported from storage, and what replay carries between
+//! transactions.
 #![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
 
-use risex_audit::replay::{BookDiff, diff_books};
+mod common;
+
+use std::path::Path as FsPath;
+
+use alloy::{
+    primitives::{Address, B256, Log, U256, aliases::I192},
+    sol_types::SolEvent,
+};
+use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
+use risex_abi::{RisexEvents as E, ValueUpdate};
+use risex_audit::{
+    collect::PrestateDiff,
+    layout::Layout,
+    replay::{BookDiff, GapDiff, diff_books, diff_gaps},
+    resolve::Roots,
+    verify::{Carried, PreState, TxVerdict, VerifyCtx, verify_tx},
+};
+use risex_indexer::config::{Emitters, load_tokens};
 use risex_state::{
     book::{Book, Level, Order, Segment},
+    gaps::Gaps,
     ids::RestingOrderId,
 };
 
@@ -158,4 +177,151 @@ fn diff_ignores_nothing() {
     let found = diff_books(M, &Book::new(1, 2, 5), &Book::new(1, 1, 4));
     let fields: Vec<_> = found.iter().map(|d| (d.tick, d.field)).collect();
     assert_eq!(fields, [(0, "config.stepPrice"), (0, "nextMatchSeq")]);
+}
+
+// What replay carries.
+
+const INDEX: B256 = B256::repeat_byte(1);
+const MARK: B256 = B256::repeat_byte(2);
+const NS: u64 = 1_000_000_000;
+
+fn e18(n: u64) -> U256 {
+    U256::from(n) * U256::from(10u64.pow(18))
+}
+
+/// Applies one synthetic transaction of `logs` at block time 1000, with nothing in its pre-state.
+fn apply(logs: &[Log], carried: &mut Carried) -> TxVerdict {
+    let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let roots = Roots::load(FsPath::new(ROOTS_TOML)).unwrap();
+    let layout = Layout::load(FsPath::new(LAYOUT_JSON)).unwrap();
+    let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+    verify_tx(
+        B256::ZERO,
+        "synthetic",
+        logs,
+        &PreState::default(),
+        &PrestateDiff::default(),
+        &[],
+        &ctx,
+        carried,
+        1000,
+    )
+}
+
+fn emitter(name: &str) -> Address {
+    Emitters::load(FsPath::new(MAINNET_TOML))
+        .unwrap()
+        .address(name)
+        .unwrap()
+}
+fn log(from: &str, event: &impl SolEvent) -> Log {
+    Log {
+        address: emitter(from),
+        data: event.encode_log_data(),
+    }
+}
+fn stork(id: B256, price: u64) -> Log {
+    let event = ValueUpdate {
+        id,
+        timestampNs: 900 * NS,
+        quantizedValue: I192::try_from(i128::from(price) * 10i128.pow(18)).unwrap(),
+    };
+    log("stork", &event)
+}
+fn oracle_data(mark: U256) -> Log {
+    let event = E::OracleData {
+        marketId: M,
+        markPrice: mark,
+        indexPrice: e18(100),
+    };
+    log("oracle", &event)
+}
+
+/// Market `M` bound to two feeds with no observation yet, as an import would leave it.
+fn bound() -> Carried {
+    let mut carried = Carried::default();
+    let market = carried.oracle.market_mut(M);
+    market.index_feed = Some(INDEX);
+    market.mark_feed = Some(MARK);
+    carried.oracle.feed_mut(INDEX);
+    carried.oracle.feed_mut(MARK);
+    carried
+}
+
+#[test]
+fn carried_oracle_survives_between_transactions() {
+    let mut carried = bound();
+    let first = apply(&[stork(INDEX, 100), stork(MARK, 100)], &mut carried);
+    assert!(
+        first.error.is_none() && first.mark_errors.is_empty(),
+        "{first:?}"
+    );
+    assert_eq!(carried.oracle.prices(M, 1000).unwrap().mark, e18(100));
+
+    // The second transaction's checkpoint is checked against what the first one left.
+    let second = apply(&[oracle_data(e18(100))], &mut carried);
+    assert!(
+        second.error.is_none() && second.mark_errors.is_empty(),
+        "{second:?}"
+    );
+    assert_eq!(second.oracle_checkpoints, 1);
+}
+
+#[test]
+fn mark_checkpoint_error_does_not_drop_the_oracle() {
+    let mut carried = bound();
+    apply(&[stork(INDEX, 100), stork(MARK, 100)], &mut carried);
+    carried.books.insert(M, unchanged());
+
+    // A wrong checkpoint is reported, and the events after it in the transaction are still applied.
+    let impact = E::PerpsImpactPricesUpdated {
+        marketId: M,
+        impactBidPrice: e18(99),
+        impactAskPrice: e18(101),
+    };
+    let wrong = e18(100) + U256::from(1);
+    let v = apply(&[oracle_data(wrong), log("oracle", &impact)], &mut carried);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    let [error] = v.mark_errors.as_slice() else {
+        panic!("{:?}", v.mark_errors)
+    };
+    assert!(error.contains("mark of market 7"), "{error}");
+    assert_eq!(v.oracle_checkpoints, 1);
+    let market = carried.oracle.market(M).unwrap();
+    assert_eq!((market.impact_bid, market.impact_ask), (e18(99), e18(101)));
+    assert_eq!(carried.oracle.prices(M, 1000).unwrap().mark, e18(100));
+    assert!(carried.books.contains_key(&M));
+}
+
+#[test]
+fn gap_diff_reports_a_differing_side() {
+    let mut carried = Carried::default();
+    carried.gaps.set_complete(M);
+    carried.gaps.seed(M, 1, Gaps { bid: 5, ask: 7 });
+    carried.gaps.seed(M, 2, Gaps { bid: 1, ask: 0 });
+    carried.gaps.seed(M, 5, Gaps { bid: 3, ask: 3 });
+    carried.gaps.set_unknown(M, 3);
+    // Another market's entries are not this market's.
+    carried.gaps.seed(M + 1, 1, Gaps { bid: 9, ask: 9 });
+    let stored = [
+        (1, Gaps { bid: 5, ask: 8 }), // the ask differs
+        (3, Gaps { bid: 9, ask: 9 }), // unknown to the mirror: not a difference
+        (4, Gaps { bid: 2, ask: 2 }), // the mirror holds zero
+        (5, Gaps { bid: 3, ask: 3 }), // equal
+    ];
+    let diff = |user, mirrored: (u128, u128), stored: (u128, u128)| GapDiff {
+        market: M,
+        user,
+        mirrored,
+        stored,
+    };
+    assert_eq!(
+        diff_gaps(M, &carried.gaps, &stored),
+        [
+            diff(1, (5, 7), (5, 8)),
+            diff(2, (1, 0), (0, 0)), // storage holds zero
+            diff(4, (0, 0), (2, 2)),
+        ]
+    );
 }

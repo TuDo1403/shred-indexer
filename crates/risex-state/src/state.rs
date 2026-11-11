@@ -2,6 +2,7 @@
 
 use crate::{
     book::Book,
+    oracle::{Oracle, Prices},
     position::Position,
     reduce::{Inexact, TakerFill},
 };
@@ -23,6 +24,10 @@ pub struct Contracts {
     pub funding: Address,
     /// Emits `AccountRegistered`.
     pub account_registry: Address,
+    /// The RISEx oracle: emits the impact-price, premium-EMA, feed and `OracleData` events.
+    pub oracle: Address,
+    /// Stork, a third-party contract: emits `ValueUpdate`.
+    pub stork: Address,
 }
 
 /// One perps market: the config the formulas read, and its running totals.
@@ -92,6 +97,10 @@ pub struct State {
     /// events alone.
     pub(crate) books: HashMap<u16, Book>,
     pub(crate) inexact: Vec<(u16, u32, Inexact)>,
+    /// The mirrored oracle inputs of the mark.
+    pub(crate) oracle: Oracle,
+    /// Timestamp of the block being reduced, seconds: the one input of the mark no event carries.
+    pub(crate) now: u64,
     /// Taker placements whose levels have been seen but whose `PlaceOrder` has not. Transaction-scoped.
     pub(crate) taker_fills: Vec<TakerFill>,
     /// Shorts a taker placement of this transaction bought exactly to zero, `(market, user)`: the contract
@@ -121,6 +130,8 @@ impl State {
             token_decimals: HashMap::new(),
             books: HashMap::new(),
             inexact: Vec::new(),
+            oracle: Oracle::default(),
+            now: 0,
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
             adjust_removed: Vec::new(),
@@ -213,5 +224,21 @@ impl State {
     /// Positions the reducer could not compute exactly, with why. Cleared by [`State::set_position`].
     pub fn inexact(&self) -> &[(u16, u32, Inexact)] {
         &self.inexact
+    }
+    /// Sets the timestamp of the block whose logs are applied next. Feed freshness is judged against it.
+    pub const fn begin_block(&mut self, timestamp: u64) {
+        self.now = timestamp;
+    }
+    /// The mirrored oracle.
+    pub const fn oracle(&self) -> &Oracle {
+        &self.oracle
+    }
+    /// The mirrored oracle, for seeding.
+    pub const fn oracle_mut(&mut self) -> &mut Oracle {
+        &mut self.oracle
+    }
+    /// Index, mark and impact prices of a market at the current block's timestamp. `None` = no mark.
+    pub fn prices(&self, market: u16) -> Option<Prices> {
+        self.oracle.prices(market, self.now)
     }
 }

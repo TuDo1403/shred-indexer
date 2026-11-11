@@ -137,6 +137,8 @@ impl<'a> VerifyCtx<'a> {
             fee_manager: address("fee_manager")?,
             funding: address("funding")?,
             account_registry: address("account_registry")?,
+            oracle: address("oracle")?,
+            stork: address("stork")?,
         };
         Ok(Self {
             roots,

@@ -7,8 +7,8 @@
     clippy::missing_const_for_fn
 )]
 
-use alloy::primitives::{Address, I256, U256, Uint, address};
-use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev};
+use alloy::primitives::{Address, B256, I256, U256, Uint, address, aliases::I192};
+use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev, ValueUpdate};
 use risex_state::{
     book::{Book, Level, Order},
     ids::{RestingOrderId, Side},
@@ -23,6 +23,8 @@ pub const CM: Address = address!("00000000000000000000000000000000000000a3");
 pub const FM: Address = address!("00000000000000000000000000000000000000a4");
 pub const FUNDING: Address = address!("00000000000000000000000000000000000000a5");
 pub const REGISTRY: Address = address!("00000000000000000000000000000000000000a6");
+pub const ORACLE: Address = address!("00000000000000000000000000000000000000a7");
+pub const STORK: Address = address!("00000000000000000000000000000000000000a8");
 pub const STRANGER: Address = address!("00000000000000000000000000000000000000ff");
 pub const USDC: Address = address!("00000000000000000000000000000000000000c0");
 pub const ALICE: Address = address!("0000000000000000000000000000000000000007");
@@ -39,6 +41,8 @@ pub fn state() -> State {
         fee_manager: FM,
         funding: FUNDING,
         account_registry: REGISTRY,
+        oracle: ORACLE,
+        stork: STORK,
     });
     s.set_market(
         M,
@@ -287,4 +291,72 @@ pub fn book_of(level: Level, orders: &[(RestingOrderId, Order)]) -> Book {
 /// The three-order level with nothing taken.
 pub fn abc() -> Book {
     book_of(abc_level(0, 0), &abc_orders())
+}
+
+// Oracle events.
+
+pub const INDEX_FEED: B256 = B256::repeat_byte(1);
+pub const MARK_FEED: B256 = B256::repeat_byte(2);
+pub const NS: u64 = 1_000_000_000;
+
+pub fn value_update(id: B256, timestamp_ns: u64, value: i128) -> Event {
+    Event::Stork(ValueUpdate {
+        id,
+        timestampNs: timestamp_ns,
+        quantizedValue: I192::try_from(value).unwrap(),
+    })
+}
+pub fn feeds_configured(market: u16, mark: B256, index: B256) -> Event {
+    Event::Risex(Ev::PerpsFeedsConfigured(E::PerpsFeedsConfigured {
+        marketId: market,
+        markPriceId: mark,
+        indexPriceId: index,
+    }))
+}
+pub fn impact(market: u16, bid: U256, ask: U256) -> Event {
+    Event::Risex(Ev::PerpsImpactPricesUpdated(E::PerpsImpactPricesUpdated {
+        marketId: market,
+        impactBidPrice: bid,
+        impactAskPrice: ask,
+    }))
+}
+pub fn premium_ema(market: u16, ema: i128) -> Event {
+    Event::Risex(Ev::PerpsPremiumEmaUpdated(E::PerpsPremiumEmaUpdated {
+        marketId: market,
+        premiumEma: i(ema),
+    }))
+}
+pub fn oracle_data(market: u16, mark: U256, index: U256) -> Event {
+    Event::Risex(Ev::OracleData(E::OracleData {
+        marketId: market,
+        markPrice: mark,
+        indexPrice: index,
+    }))
+}
+pub fn fallback(id: B256, price: U256, timestamp_ns: u64) -> Event {
+    Event::Risex(Ev::FallbackPriceUpdated(E::FallbackPriceUpdated {
+        priceId: id,
+        price: price.to(),
+        timestampNs: timestamp_ns,
+    }))
+}
+pub fn halt(id: B256, halted: bool) -> Event {
+    Event::Risex(Ev::FeedHaltUpdated(E::FeedHaltUpdated {
+        priceId: id,
+        halted,
+    }))
+}
+pub fn fallback_only(id: B256, on: bool) -> Event {
+    Event::Risex(Ev::FeedFallbackOnlyUpdated(E::FeedFallbackOnlyUpdated {
+        priceId: id,
+        fallbackOnly: on,
+    }))
+}
+pub fn feed_configured(id: B256, max_age_secs: u16) -> Event {
+    let mut e = E::FeedConfigured {
+        priceId: id,
+        ..Default::default()
+    };
+    e.config.maxAgeSeconds = max_age_secs;
+    Event::Risex(Ev::FeedConfigured(e))
 }

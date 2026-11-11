@@ -11,6 +11,7 @@ use crate::{
     book::{Book, BookError, Cancelled, Chunk},
     ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
     math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
+    oracle::Prices,
     position::{MarginMode, to_uint112},
     state::{CustomFee, FeeTier, Funding, Market, State},
     taker::{self, TakenLevel, settle_placement, trigger_step},
@@ -105,6 +106,19 @@ pub enum ReduceError {
         /// `makerFee` of the event.
         event: I256,
     },
+    /// `OracleData` of a seeded market disagrees with the mirrored oracle: an oracle input was missed or
+    /// the model of the mark is wrong. The oracle is left as it is.
+    #[error("mark of market {market}: mirrored {mirrored:?}, event mark {mark} index {index}")]
+    MarkCheckpoint {
+        /// The market.
+        market: u16,
+        /// What the mirror computes at this log. `None` = no price.
+        mirrored: Option<Prices>,
+        /// `markPrice` of the event.
+        mark: U256,
+        /// `indexPrice` of the event.
+        index: U256,
+    },
 }
 
 /// A fill size in steps. The contract only ever fills whole steps (`LibMatchingEngine.sol:339`).
@@ -167,11 +181,83 @@ impl State {
     /// Applies one decoded log. `emitter` is the log's address: an event is acted on only when it comes from the
     /// contract that owns it.
     pub fn apply(&mut self, emitter: &Address, event: &Event) -> Result<Applied, ReduceError> {
-        let Event::Risex(event) = event else {
-            return Ok(Applied::Ignored);
-        };
         let c = self.contracts;
+        let event = match event {
+            Event::Risex(event) => event,
+            Event::Stork(e) => {
+                if *emitter != c.stork {
+                    return Ok(Applied::Ignored);
+                }
+                let feed = self.oracle.feed_mut(e.id);
+                // Sign-extended from int192: a negative value is kept as it is stored, and is never served.
+                let raw: U256 = e.quantizedValue.into_raw().to();
+                feed.stork_value = I256::from_raw(if e.quantizedValue.is_negative() {
+                    raw | (U256::MAX << 192)
+                } else {
+                    raw
+                });
+                feed.stork_timestamp_ns = e.timestampNs;
+                return Ok(Applied::Changed);
+            }
+        };
         match event {
+            Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
+                let feed = self.oracle.feed_mut(e.priceId);
+                feed.fallback_price = e.price.to();
+                feed.fallback_timestamp_ns = e.timestampNs;
+                Ok(Applied::Changed)
+            }
+            Ev::FeedHaltUpdated(e) if *emitter == c.oracle => {
+                self.oracle.feed_mut(e.priceId).halted = e.halted;
+                Ok(Applied::Changed)
+            }
+            Ev::FeedFallbackOnlyUpdated(e) if *emitter == c.oracle => {
+                self.oracle.feed_mut(e.priceId).fallback_only = e.fallbackOnly;
+                Ok(Applied::Changed)
+            }
+            Ev::FeedConfigured(e) if *emitter == c.oracle => {
+                self.oracle.feed_mut(e.priceId).max_age_secs = e.config.maxAgeSeconds;
+                Ok(Applied::Changed)
+            }
+            Ev::PerpsFeedsConfigured(e) if *emitter == c.oracle => {
+                let market = self.oracle.market_mut(e.marketId);
+                market.mark_feed = Some(e.markPriceId);
+                market.index_feed = Some(e.indexPriceId);
+                Ok(Applied::Changed)
+            }
+            Ev::PerpsImpactPricesUpdated(e) if *emitter == c.oracle => {
+                let market = self.oracle.market_mut(e.marketId);
+                market.impact_bid = e.impactBidPrice;
+                market.impact_ask = e.impactAskPrice;
+                Ok(Applied::Changed)
+            }
+            Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
+                self.oracle.market_mut(e.marketId).premium_ema =
+                    i128::try_from(e.premiumEma).map_err(|_| MathError::Overflow)?;
+                Ok(Applied::Changed)
+            }
+            // A checkpoint, not a write. The contract cannot emit it for a market with an unbound feed, so a
+            // mirror with no binding, or with a bound feed it has never heard of, was not seeded for this
+            // market: nothing to check. A seeded market must agree, "no price" included.
+            Ev::OracleData(e) if *emitter == c.oracle => {
+                let seeded = self.oracle.market(e.marketId).is_some_and(|m| {
+                    [m.index_feed, m.mark_feed]
+                        .iter()
+                        .all(|id| id.is_some_and(|id| self.oracle.feed(&id).is_some()))
+                });
+                let mirrored = self.prices(e.marketId);
+                if seeded
+                    && mirrored.is_none_or(|p| p.mark != e.markPrice || p.index != e.indexPrice)
+                {
+                    return Err(ReduceError::MarkCheckpoint {
+                        market: e.marketId,
+                        mirrored,
+                        mark: e.markPrice,
+                        index: e.indexPrice,
+                    });
+                }
+                Ok(Applied::Ignored)
+            }
             Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => {
                 let id = WideOrderId(e.takerOrderId.to());
                 self.take_level(

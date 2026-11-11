@@ -340,8 +340,10 @@ snapshot age, segment bytes written.
     was compared with the views for one user only. Owner: the differential fuzz of section 12, not yet built.
   - Legacy queue entries fail the book import by decision; none exists in the six books read. The other 48
     markets were not read.
-  - After a book error the reducer drops that market's book and does not apply the failing event to settled
-    state. Whoever consumes the reducer in production must discard and re-seed, or this has to change first.
+  - A book error cannot come from the chain: the contract reverts every case it names. It means the mirror
+    diverged (missed or reordered input, a bad seed, or a contract path the model lacks). Decided 2026-11-12:
+    the reducer keeps dropping that market's book without applying the failing event, and the consumer must
+    stop, log the market and event, and re-seed that market from chain. Owner: the live pipeline plan.
 - A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
   the book config, which emits nothing. Bootstrap or a storage read has to supply them.
 - Fee tiers are reduced but not yet compared with storage.

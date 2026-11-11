@@ -1,4 +1,5 @@
-//! Read-only questions to the book: the boundary of a flipping taker level (Q§3).
+//! Read-only questions to the book: the boundary of a flipping taker level (Q§3) and a user's projected
+//! chunks (Q§4.1).
 
 use super::{Book, BookError, weight};
 use crate::ids::{RestingOrderId, Side};
@@ -49,5 +50,47 @@ impl Book {
         Err(BookError::Inconsistent(
             "trigger step lies beyond the level's orders",
         ))
+    }
+}
+
+/// One chunk a complete settlement would dispatch to a user's order (Q§4.1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ProjectedChunk {
+    /// Side of the maker order.
+    pub side: Side,
+    /// Its level.
+    pub tick: u32,
+    /// Steps of the chunk.
+    pub steps: u32,
+    /// The funding snapshot of the segment the chunk lies in.
+    pub funding: i128,
+    /// The order's composite maker rate, parts per million.
+    pub fee_ppm: i16,
+    /// Match sequence of that segment: the dispatch order over the whole book.
+    pub match_seq: u32,
+}
+
+impl Book {
+    /// The chunks a complete settlement would dispatch for `user`, in dispatch order, without changing the
+    /// book: `getProjectedFillChunksV2`.
+    pub fn projected_chunks(&self, user: u32) -> Result<Vec<ProjectedChunk>, BookError> {
+        // shortcut: runs the whole walk on a copy of the book, the simplest form that is the walk by
+        // construction; scan only the user's ticks as the contract does if this is ever on a hot path.
+        let mut book = self.clone();
+        let mut chunks = Vec::new();
+        while let Some((chunk, match_seq)) = book.next_chunk_of_segment()? {
+            book.apply_chunk(&chunk);
+            if chunk.maker.owner() == user {
+                chunks.push(ProjectedChunk {
+                    side: chunk.maker.side(),
+                    tick: chunk.tick,
+                    steps: chunk.steps,
+                    funding: chunk.funding,
+                    fee_ppm: chunk.fee_ppm,
+                    match_seq,
+                });
+            }
+        }
+        Ok(chunks)
     }
 }

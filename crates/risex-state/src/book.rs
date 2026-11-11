@@ -8,6 +8,7 @@
 mod query;
 mod settle;
 
+pub use query::ProjectedChunk;
 pub use settle::Chunk;
 
 use crate::ids::RestingOrderId;

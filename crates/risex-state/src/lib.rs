@@ -4,6 +4,7 @@
 //! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
 
 pub mod book;
+pub mod gaps;
 pub mod ids;
 pub mod math;
 pub mod oracle;

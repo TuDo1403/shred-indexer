@@ -9,6 +9,7 @@
 
 use crate::{
     book::{Book, BookError, Cancelled, Chunk},
+    gaps::{Gaps, staged_gaps},
     ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
     math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
     oracle::Prices,
@@ -29,6 +30,10 @@ pub enum Inexact {
     TakerFlip,
     /// An Isolated maker's resting-gap credit was not added to its margin balance (R§2.2 step 3).
     IsolatedMakerCredit,
+    /// A resting placement's gap write could not be computed: no mark, unknown stored gaps, no book, or
+    /// the account's own order was cancelled earlier in the transaction and left a side with a gap empty
+    /// (M§4.5). The account's gaps in that market are unknown from here on. The position itself is exact.
+    RestingGap,
 }
 
 /// What [`State::apply`] did with a log.
@@ -283,6 +288,15 @@ impl State {
                     .map_or((0, Vec::new()), |f| {
                         (f.steps, std::mem::take(&mut f.segments))
                     });
+                if id.is_resting() {
+                    // Before the order enters the book: the rule reads the sizes it was admitted with.
+                    self.rest_gap(
+                        e.marketId,
+                        id.owner(),
+                        id.side(),
+                        e.orderParams.priceTicks.to(),
+                    )?;
+                }
                 let booked = self.book_op(e.marketId, |book| {
                     for (tick, match_seq) in &segments {
                         let rate = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)?;
@@ -320,12 +334,20 @@ impl State {
                     .adjust_removed
                     .iter()
                     .position(|removed| *removed == (e.marketId, order.0));
-                let cancelled = self.book_op(e.marketId, |book| match book.cancel(order)? {
-                    Cancelled::Unknown if removed_by_adjust.is_none() => {
-                        Err(BookError::UnknownCancel { id: order })
+                let cancelled = self.book_op(e.marketId, |book| {
+                    let open = book.open_steps(order).unwrap_or(0);
+                    match book.cancel(order)? {
+                        Cancelled::Unknown if removed_by_adjust.is_none() => {
+                            Err(BookError::UnknownCancel { id: order })
+                        }
+                        outcome => Ok((outcome, open)),
                     }
-                    outcome => Ok(outcome),
                 })?;
+                if cancelled.is_some_and(|(_, open)| open != 0) {
+                    self.own_cancels
+                        .push((e.marketId, order.owner(), order.side()));
+                }
+                let cancelled = cancelled.map(|(outcome, _)| outcome);
                 Ok(match (cancelled, removed_by_adjust) {
                     // The cancel the reduce-only site emits after its own removal: nothing left to do.
                     (Some(Cancelled::Unknown), Some(at)) => {
@@ -486,6 +508,19 @@ impl State {
                     .entry((e.marketId, user))
                     .or_default()
                     .isolated_balance = balance;
+                Ok(Applied::Changed)
+            }
+            // The keeper backfill stores the struct it emits (M§4.7).
+            Ev::RestingGapsBackfilled(e) if *emitter == c.perps_manager => {
+                let user = self.user_or_err(&e.account)?;
+                self.seed_gaps(
+                    e.marketId,
+                    user,
+                    Gaps {
+                        bid: e.gaps.bid,
+                        ask: e.gaps.ask,
+                    },
+                );
                 Ok(Applied::Changed)
             }
             Ev::SettleFundingRate(e) if *emitter == c.funding => {
@@ -650,6 +685,7 @@ impl State {
         self.taker_fills.clear();
         self.sliced_closes.clear();
         self.adjust_removed.clear();
+        self.own_cancels.clear();
         dangling.map_or(Ok(()), Err)
     }
 
@@ -666,6 +702,38 @@ impl State {
         if !self.inexact.contains(&(market, user, why)) {
             self.inexact.push((market, user, why));
         }
+    }
+
+    /// The gap write of a resting placement (M§4.3, M§4.5), from the mark at this log and the account's
+    /// resting sizes before the order entered the book. Reported and left unknown, never guessed, when the
+    /// mark, the stored gaps or the book is missing, or when a cancel of the account's own order earlier
+    /// in the transaction left a side with a gap empty: whether the contract admitted the placement before
+    /// or after that removal is in no log, and only there does it change the result.
+    fn rest_gap(
+        &mut self,
+        market: u16,
+        user: u32,
+        side: Side,
+        tick: u32,
+    ) -> Result<(), ReduceError> {
+        let inputs = self.books.get(&market).and_then(|book| {
+            let (mark, stored) = (self.prices(market)?.mark, self.gaps(market, user)?);
+            let has = |side| book.resting_steps(user, side) != 0;
+            let ambiguous = self.own_cancels.iter().any(|&(m, u, cancelled)| {
+                (m, u) == (market, user) && !has(cancelled) && stored.side(cancelled) != 0
+            });
+            let price = tick_price(tick, book.step_price());
+            (!ambiguous).then(|| (stored, has(Side::Buy), has(Side::Sell), price, mark))
+        });
+        if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
+            let staged = staged_gaps(stored, has_buy, has_sell, side, price, mark)?;
+            self.gaps.insert((market, user), staged);
+        } else {
+            self.mark_inexact(market, user, Inexact::RestingGap);
+            self.gaps.remove(&(market, user));
+            self.gaps_unknown.insert((market, user));
+        }
+        Ok(())
     }
 
     /// Runs `op` on the market's book. `None` when the market has no book: its book events are then ignored.

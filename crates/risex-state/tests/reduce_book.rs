@@ -11,7 +11,7 @@ use risex_state::{
         Side::{Buy, Sell},
     },
     position::Position,
-    reduce::{Applied, ReduceError},
+    reduce::{Applied, Inexact, ReduceError},
     state::State,
 };
 
@@ -137,7 +137,10 @@ fn market_without_a_book_ignores_book_events() {
     ] {
         assert_eq!(s.apply(&emitter, &e), Ok(Applied::Ignored));
     }
-    assert_eq!(s, state());
+    // Nothing is held for the market, and the resting order's gap write is reported, not computed.
+    assert!(s.book(M).is_none());
+    assert_eq!(s.position(M, 9), Position::default());
+    assert_eq!(s.inexact(), [(M, 9, Inexact::RestingGap)]);
     // A chunk no book predicted is applied as before.
     let e = chunk_claimed(9, Sell, PX, 2 * STEP, 7, 5, false);
     assert_eq!(s.apply(&PM, &e), Ok(Applied::Changed));

@@ -50,6 +50,10 @@ impl WideOrderId {
 pub struct RestingOrderId(pub u64);
 
 impl RestingOrderId {
+    /// The id of `owner`'s order in `slot` (0 to 127) on `side`.
+    pub const fn new(side: Side, owner: u32, slot: u8) -> Self {
+        Self(((slot as u64) << 33) | ((owner as u64) << 1) | side as u64)
+    }
     /// The order's side.
     pub const fn side(self) -> Side {
         Side::from_bit(self.0)

@@ -2,12 +2,14 @@
 
 use crate::{
     book::Book,
+    gaps::Gaps,
+    ids::Side,
     oracle::{Oracle, Prices},
     position::Position,
     reduce::{Inexact, TakerFill},
 };
 use alloy::primitives::{Address, I256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -101,6 +103,16 @@ pub struct State {
     pub(crate) oracle: Oracle,
     /// Timestamp of the block being reduced, seconds: the one input of the mark no event carries.
     pub(crate) now: u64,
+    /// Resting gaps by `(market, user)`, as last written or seeded.
+    pub(crate) gaps: BTreeMap<(u16, u32), Gaps>,
+    /// Markets whose every non-zero gap is in `gaps`: an account with no entry there has zero gaps.
+    pub(crate) gaps_complete: BTreeSet<u16>,
+    /// Accounts whose gaps could not be computed. Wins over `gaps_complete`.
+    pub(crate) gaps_unknown: BTreeSet<(u16, u32)>,
+    /// Sides on which a `CancelOrder` of this transaction took open steps from an account's own order,
+    /// `(market, user, side)`: the sizes a later placement of that account was admitted with may have
+    /// included them (M§4.5). Transaction-scoped.
+    pub(crate) own_cancels: Vec<(u16, u32, Side)>,
     /// Taker placements whose levels have been seen but whose `PlaceOrder` has not. Transaction-scoped.
     pub(crate) taker_fills: Vec<TakerFill>,
     /// Shorts a taker placement of this transaction bought exactly to zero, `(market, user)`: the contract
@@ -132,6 +144,10 @@ impl State {
             inexact: Vec::new(),
             oracle: Oracle::default(),
             now: 0,
+            gaps: BTreeMap::new(),
+            gaps_complete: BTreeSet::new(),
+            gaps_unknown: BTreeSet::new(),
+            own_cancels: Vec::new(),
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
             adjust_removed: Vec::new(),
@@ -224,6 +240,26 @@ impl State {
     /// Positions the reducer could not compute exactly, with why. Cleared by [`State::set_position`].
     pub fn inexact(&self) -> &[(u16, u32, Inexact)] {
         &self.inexact
+    }
+    /// Seeds one account's resting gaps, read from storage.
+    pub fn seed_gaps(&mut self, market: u16, user: u32, gaps: Gaps) {
+        self.gaps_unknown.remove(&(market, user));
+        self.gaps.insert((market, user), gaps);
+    }
+    /// Declares that every non-zero gap of the market has been seeded: an account with no entry has zero
+    /// gaps.
+    pub fn set_gaps_complete(&mut self, market: u16) {
+        self.gaps_complete.insert(market);
+    }
+    /// The account's resting gaps. `None` = unknown: never seeded, or a write could not be computed.
+    pub fn gaps(&self, market: u16, user: u32) -> Option<Gaps> {
+        if self.gaps_unknown.contains(&(market, user)) {
+            return None;
+        }
+        self.gaps
+            .get(&(market, user))
+            .copied()
+            .or_else(|| self.gaps_complete.contains(&market).then(Gaps::default))
     }
     /// Sets the timestamp of the block whose logs are applied next. Feed freshness is judged against it.
     pub const fn begin_block(&mut self, timestamp: u64) {

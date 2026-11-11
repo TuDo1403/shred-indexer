@@ -4,7 +4,19 @@
 use super::{Book, BookError, weight};
 use crate::ids::{RestingOrderId, Side};
 
+/// Order slots of one user per side of a book: the slot is seven bits of the order id.
+const SLOTS: u8 = 128;
+
 impl Book {
+    /// The user's resting size on one side, in steps: what is still open to takers of every order they
+    /// hold there, reduce-only orders included (M§4.6). Looks up the user's slots, not every order.
+    pub fn resting_steps(&self, user: u32, side: Side) -> u64 {
+        (0..SLOTS)
+            .filter_map(|slot| self.open_steps(RestingOrderId::new(side, user, slot)))
+            .map(u64::from)
+            .sum()
+    }
+
     /// `getCurrentFillBoundary`: the three runs of the level's tail segment around the maker that holds
     /// `trigger_step` (1-based within the segment), as `(before, maker, after)` in steps, and that maker's
     /// side. Call right after the [`Book::take`] that appended the segment.

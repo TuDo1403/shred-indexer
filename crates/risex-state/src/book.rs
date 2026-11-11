@@ -5,6 +5,10 @@
 //! steps. A taker fill writes nothing per maker: which order was filled is derived from FIFO prefix sums
 //! against the level's live frontier (Q§1.9).
 
+mod settle;
+
+pub use settle::Chunk;
+
 use crate::ids::RestingOrderId;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -36,6 +40,37 @@ pub enum BookError {
         mirrored: u32,
         /// `oldOpenSteps` of the event.
         event: u32,
+    },
+    /// An `OnSettleMakerChunk` is not the chunk the walk dispatches next.
+    #[error("maker chunk {event:?} is not the predicted {predicted:?}")]
+    ChunkMismatch {
+        /// The mirror's next chunk; `None` when it has nothing pending.
+        predicted: Option<Chunk>,
+        /// The event's chunk.
+        event: Chunk,
+    },
+    /// The counters of a `SettlementProgressed` cannot be reached by the walk's silent operations.
+    #[error(
+        "settlement call finalized {event_finalized} orders and completed {event_completed} segments, \
+         the walk stops at {finalized} and {completed}"
+    )]
+    ProgressMismatch {
+        /// Orders the mirror finalized in this call before it could go no further.
+        finalized: u32,
+        /// Segments the mirror completed in this call.
+        completed: u32,
+        /// `finalizedOrders` of the event.
+        event_finalized: u32,
+        /// `completedSegments` of the event.
+        event_completed: u32,
+    },
+    /// An entry whose metadata has `sizeSteps == 0`, left by code older than v0.1.30 (Q§2.8). Not ported.
+    #[error("legacy entry at tick {tick}, index {index}")]
+    LegacyEntry {
+        /// The level.
+        tick: u32,
+        /// 0-based index in the level's entries.
+        index: usize,
     },
 }
 
@@ -149,6 +184,10 @@ pub struct Book {
     next_match_seq: u32,
     levels: BTreeMap<u32, Level>,
     orders: HashMap<u64, Order>,
+    /// Orders finalized and segments completed by the settlement walk since the last
+    /// `SettlementProgressed`: the running totals of the current cleaner call.
+    call_finalized: u32,
+    call_completed: u32,
 }
 
 impl Book {
@@ -160,6 +199,8 @@ impl Book {
             next_match_seq,
             levels: BTreeMap::new(),
             orders: HashMap::new(),
+            call_finalized: 0,
+            call_completed: 0,
         }
     }
 
@@ -199,6 +240,9 @@ impl Book {
                 return Err(BookError::Inconsistent(
                     "seeded order's tick or seq_id is not its entry's",
                 ));
+            }
+            if order.size_steps == 0 {
+                return Err(BookError::LegacyEntry { tick, index });
             }
             if order.filled_steps >= order.size_steps {
                 return Err(BookError::Inconsistent("seeded order has no queued steps"));
@@ -430,20 +474,19 @@ impl Book {
         self.reset_if_empty(order.tick);
         for _ in 0..16 {
             match self.head(order.tick) {
-                Some(head) if head.queued() == head.claimed => self.finalize_head(&head)?,
+                Some((_, head)) if head.queued() == head.claimed => self.finalize_head(&head)?,
                 _ => break,
             }
         }
         Ok(Cancelled::Removed)
     }
 
-    /// The first order of a level with weight.
-    fn head(&self, tick: u32) -> Option<Order> {
-        self.level(tick)?
-            .entries
-            .iter()
-            .find_map(|id| self.orders.get(id).filter(|o| o.queued() != 0))
-            .copied()
+    /// The first order of a level with weight, and its raw id.
+    fn head(&self, tick: u32) -> Option<(u64, Order)> {
+        self.level(tick)?.entries.iter().find_map(|id| {
+            let order = self.orders.get(id).filter(|o| o.queued() != 0)?;
+            Some((*id, *order))
+        })
     }
 
     /// Finalization of a fully claimed head (Q§2.6): its steps are retired, its entry becomes a tombstone

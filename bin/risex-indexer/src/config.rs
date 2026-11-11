@@ -15,6 +15,22 @@ struct File {
     emitters: BTreeMap<String, Address>,
 }
 
+#[derive(Deserialize)]
+struct TokensFile {
+    #[serde(default)]
+    tokens: HashMap<Address, u8>,
+}
+
+/// Reads the `[tokens]` table (`"0x…" = decimals`) of a config file: each collateral token's ERC-20 decimals.
+/// Empty when the file has no such table.
+pub fn load_tokens(path: &Path) -> eyre::Result<HashMap<Address, u8>> {
+    let text =
+        std::fs::read_to_string(path).wrap_err_with(|| format!("reading {}", path.display()))?;
+    let file: TokensFile =
+        toml::from_str(&text).wrap_err_with(|| format!("parsing {}", path.display()))?;
+    Ok(file.tokens)
+}
+
 /// The contracts whose logs and storage writes the indexer attributes, by address.
 ///
 /// Decoding alone cannot tell a RISEx event from the same event emitted by an unrelated contract, so every
@@ -57,6 +73,14 @@ impl Emitters {
     /// The chain these addresses belong to.
     pub const fn chain_id(&self) -> u64 {
         self.chain_id
+    }
+
+    /// The address configured under `name`. A scan: the map is keyed for the per-log lookup, [`Self::name`].
+    pub fn address(&self, name: &str) -> Option<Address> {
+        self.names
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(address, _)| *address)
     }
 
     /// The configured name of `address`, if it is one of ours.

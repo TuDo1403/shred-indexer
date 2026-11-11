@@ -17,3 +17,8 @@ router             = "0xaadde0cea454f2bcb26f46ed54c5709b7bb34a7e"
 stork              = "0xacc0a0cf13571d30b4b8637996f5d6d774d4fd62"
 # Inferred, not confirmed by a getter: the only contract emitting IRISExFallbackOracle.SetPrice.
 fallback_oracle    = "0x9b1685839cb36724eb6295f76de8cc9207ae354c"
+
+# ERC-20 decimals of each collateral token, read with decimals() on 2026-11-11. No event carries them, and
+# deposit and withdrawal amounts are in the token's own units.
+[tokens]
+"0xe436820ba0c69702c1d3e601d421c0ef38262739" = 6  # USDC.e

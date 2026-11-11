@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use risex_audit::{
     collect::{self, CollectArgs},
     report::{self, ReportArgs},
+    verify::{self, VerifyArgs},
 };
 
 #[derive(Debug, Parser)]
@@ -21,6 +22,8 @@ enum Command {
     Collect(CollectArgs),
     /// Aggregate `collect` rows into a per-field markdown report.
     Report(ReportArgs),
+    /// Run the reducer over transactions and compare its state with the storage each one wrote.
+    Verify(VerifyArgs),
 }
 
 #[tokio::main]
@@ -28,5 +31,6 @@ async fn main() -> eyre::Result<()> {
     match Cli::parse().command {
         Command::Collect(args) => collect::run(args).await,
         Command::Report(args) => report::run(&args),
+        Command::Verify(args) => verify::run(args).await,
     }
 }

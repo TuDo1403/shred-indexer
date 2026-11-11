@@ -33,6 +33,7 @@ use_self = "warn"
 # internal
 risex-abi = { path = "crates/risex-abi" }
 risex-source = { path = "crates/risex-source" }
+risex-state = { path = "crates/risex-state" }
 
 # Version 2 because the first consumer, the Rust risk bot, links alloy 2 and will link these crates in-process.
 alloy = { version = "2", default-features = false }

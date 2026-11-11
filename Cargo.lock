@@ -3609,6 +3609,7 @@ dependencies = [
  "risex-abi",
  "risex-indexer",
  "risex-source",
+ "risex-state",
  "serde",
  "serde_json",
  "tokio",

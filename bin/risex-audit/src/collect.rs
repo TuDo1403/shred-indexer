@@ -280,6 +280,26 @@ async fn fetch(
     }
 }
 
+/// One transaction's block number and logs, from its receipt.
+pub(crate) async fn receipt_logs(
+    provider: &RootProvider,
+    tx: B256,
+) -> eyre::Result<(u64, Vec<Log>)> {
+    let receipt: Option<RpcReceipt> = provider
+        .raw_request("eth_getTransactionReceipt".into(), (tx,))
+        .await
+        .wrap_err_with(|| format!("receipt of {tx}"))?;
+    let Some(receipt) = receipt else {
+        bail!("transaction {tx} has no receipt");
+    };
+    let logs = receipt
+        .logs
+        .into_iter()
+        .map(|l| Log::new_unchecked(l.address, l.topics, l.data))
+        .collect();
+    Ok((receipt.block_number.to(), logs))
+}
+
 /// Runs the `collect` command.
 pub async fn run(args: CollectArgs) -> eyre::Result<()> {
     let emitters = Emitters::load(&args.config)?;
@@ -294,18 +314,7 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
         .collect::<BTreeSet<_>>()
         .len();
     for &tx in &args.txs {
-        let receipt: Option<RpcReceipt> = provider
-            .raw_request("eth_getTransactionReceipt".into(), (tx,))
-            .await
-            .wrap_err_with(|| format!("receipt of {tx}"))?;
-        let Some(receipt) = receipt else {
-            bail!("transaction {tx} has no receipt");
-        };
-        let logs = receipt
-            .logs
-            .into_iter()
-            .map(|l| Log::new_unchecked(l.address, l.topics, l.data))
-            .collect();
+        let (block, logs) = receipt_logs(&provider, tx).await?;
         let class = class_of(
             &TxLogs {
                 tx_index: 0,
@@ -314,11 +323,7 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
             },
             &emitters,
         );
-        samples.push(Sample {
-            tx,
-            block: receipt.block_number.to(),
-            class,
-        });
+        samples.push(Sample { tx, block, class });
     }
     eprintln!(
         "{} transactions: {classes} classes from recordings, {} given by hash",

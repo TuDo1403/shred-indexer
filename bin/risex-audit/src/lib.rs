@@ -8,3 +8,4 @@ pub mod locate;
 pub mod report;
 pub mod resolve;
 pub mod trace;
+pub mod verify;

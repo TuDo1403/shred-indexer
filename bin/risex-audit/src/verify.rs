@@ -1,0 +1,881 @@
+//! Proves the reducer against mainnet one transaction at a time.
+//!
+//! For one transaction the node gives the storage it read before running (its pre-state) and the storage it
+//! wrote. The reducer is seeded from the pre-state with exactly the positions, balances and markets the
+//! transaction's events name, the events are applied in log order, and every seeded field is compared with
+//! what the transaction left in storage. No bootstrap and no local EVM are needed, and each transaction is an
+//! independent test.
+//!
+//! A field the reducer needs but the transaction never touched is an error, not a zero: the contract computed
+//! its result without that slot, so the reducer should not need it either.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    io::Write,
+    path::PathBuf,
+};
+
+use alloy::{
+    primitives::{Address, B256, I256, Log, U256},
+    providers::{Provider, RootProvider},
+};
+use eyre::{WrapErr, eyre};
+use futures_util::{StreamExt, stream};
+use risex_abi::{Event, RisexEventsEvents as Ev, decode};
+use risex_indexer::config::{Emitters, load_tokens};
+use risex_source::TxLogs;
+use risex_state::{
+    ids::{RestingOrderId, WideOrderId},
+    position::{MarginMode, Position},
+    reduce::Inexact,
+    state::{Contracts, Funding, Market, State},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use url::Url;
+
+use crate::{
+    collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
+    layout::Layout,
+    locate::{Location, Step, extract, locate},
+    resolve::Roots,
+};
+
+const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
+const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
+const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFundingRate";
+const TOKEN: &str = "risex.storage.shared.token.Token";
+const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
+
+/// Storage as one transaction saw it before running: every slot it read or wrote, by contract. This is the
+/// node's `prestateTracer` output without `diffMode`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(transparent)]
+pub struct PreState {
+    accounts: BTreeMap<Address, Account>,
+}
+
+impl PreState {
+    /// The word at `slot` before the transaction. `None` when the transaction never touched the slot.
+    pub fn word(&self, contract: &Address, slot: U256) -> Option<U256> {
+        self.accounts.get(contract)?.storage.get(&slot).copied()
+    }
+}
+
+/// One in-scope value that the reducer and the chain disagree on.
+#[derive(Debug, Serialize)]
+pub struct Mismatch {
+    /// The transaction.
+    pub tx: B256,
+    /// The field, `position.quoteAmount` for example.
+    pub field: String,
+    /// Which instance of it: `market 2 user 0x883`.
+    pub key: String,
+    /// What the transaction left in storage.
+    pub expected: String,
+    /// What the reducer computed.
+    pub got: String,
+}
+
+/// The outcome of verifying one transaction.
+#[derive(Debug, Default, Serialize)]
+pub struct TxVerdict {
+    /// The transaction.
+    pub tx: B256,
+    /// Its event class, as in the attribution rows.
+    pub class: String,
+    /// In-scope values compared with storage.
+    pub compared: u32,
+    /// Values that differ.
+    pub mismatches: Vec<Mismatch>,
+    /// Positions the reducer reported as not exact, `TakerFlip market 2 user 0x883`. Their affected fields are
+    /// left out of the comparison.
+    pub inexact: Vec<String>,
+    /// A reducer error, or a slot the reducer needed that the transaction never touched.
+    pub error: Option<String>,
+}
+
+/// The fixed inputs of verification.
+#[derive(Debug, Clone, Copy)]
+pub struct VerifyCtx<'a> {
+    roots: &'a Roots,
+    layout: &'a Layout,
+    emitters: &'a Emitters,
+    contracts: Contracts,
+    tokens: &'a HashMap<Address, u8>,
+}
+
+impl<'a> VerifyCtx<'a> {
+    /// Fails when the config does not name one of the six contracts the reducer listens to.
+    pub fn new(
+        roots: &'a Roots,
+        layout: &'a Layout,
+        emitters: &'a Emitters,
+        tokens: &'a HashMap<Address, u8>,
+    ) -> eyre::Result<Self> {
+        let address = |name: &str| {
+            emitters
+                .address(name)
+                .ok_or_else(|| eyre!("config has no `{name}` emitter"))
+        };
+        let contracts = Contracts {
+            perps_manager: address("perps_manager")?,
+            orders_manager: address("orders_manager")?,
+            collateral_manager: address("collateral_manager")?,
+            fee_manager: address("fee_manager")?,
+            funding: address("funding")?,
+            account_registry: address("account_registry")?,
+        };
+        Ok(Self {
+            roots,
+            layout,
+            emitters,
+            contracts,
+            tokens,
+        })
+    }
+}
+
+/// Which part of the state a compared field belongs to, so the fields a reported inexactness makes
+/// meaningless can be left out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// A position field other than the isolated balance.
+    Position(u16, u32),
+    /// A position's isolated margin balance.
+    Isolated(u16, u32),
+    /// A user's collateral balance.
+    Balance(u32),
+    /// A market's open interest.
+    OpenInterest(u16),
+    /// Nothing an inexact position affects.
+    Other,
+}
+
+impl Scope {
+    /// Whether an inexact position `(market, user)` makes a field of this scope incomparable.
+    fn spoiled_by(self, market: u16, user: u32, why: Inexact) -> bool {
+        match (why, self) {
+            // The placement was not applied at all: the position, the realized profit and the open interest
+            // are all stale.
+            (Inexact::TakerFlip, Self::Position(m, u) | Self::Isolated(m, u)) => {
+                (m, u) == (market, user)
+            }
+            (Inexact::TakerFlip, Self::Balance(u)) => u == user,
+            (Inexact::TakerFlip, Self::OpenInterest(m)) => m == market,
+            // Only the margin earmark lacks its credit.
+            (Inexact::IsolatedMakerCredit, Self::Isolated(m, u)) => (m, u) == (market, user),
+            _ => false,
+        }
+    }
+}
+
+/// One seeded field: where it lives, and how to read it back out of the reducer in storage encoding.
+struct Check {
+    field: &'static str,
+    key: String,
+    scope: Scope,
+    contract: Address,
+    at: Location,
+    /// False when the transaction never touched the slot: the field was seeded as zero and the reducer must
+    /// leave it alone.
+    in_pre: bool,
+    got: Box<dyn Fn(&State) -> U256>,
+}
+
+/// Reads fields out of the pre-state, remembering each one for the comparison.
+struct Seeder<'a> {
+    ctx: &'a VerifyCtx<'a>,
+    pre: &'a PreState,
+    checks: Vec<Check>,
+    /// Required fields the pre-state lacks.
+    missing: Vec<String>,
+}
+
+fn key_of(n: u32) -> Step<'static> {
+    Step::Key(B256::from(U256::from(n)))
+}
+
+/// A signed storage member of `bytes` bytes as `i128`.
+fn signed(raw: U256, bytes: u32) -> i128 {
+    let unused = 128 - 8 * bytes;
+    ((raw.to::<u128>() << unused) as i128) >> unused
+}
+
+/// An `i128` as the storage encoding of a signed member of `bytes` bytes.
+fn unsigned(value: i128, bytes: u32) -> U256 {
+    U256::from((value as u128) & (u128::MAX >> (128 - 8 * bytes)))
+}
+
+impl Seeder<'_> {
+    /// Locates one field, reads it from the pre-state and registers it for comparison. A field the pre-state
+    /// lacks reads as zero; when `required`, that is also recorded as an error.
+    #[allow(clippy::too_many_arguments)]
+    fn field(
+        &mut self,
+        field: &'static str,
+        key: &str,
+        scope: Scope,
+        contract: Address,
+        namespace: &str,
+        path: &[Step<'_>],
+        required: bool,
+        got: impl Fn(&State) -> U256 + 'static,
+    ) -> U256 {
+        let Some(at) = locate(self.ctx.roots, self.ctx.layout, namespace, path) else {
+            self.missing
+                .push(format!("{field} has no location in the storage layout"));
+            return U256::ZERO;
+        };
+        let word = self.pre.word(&contract, at.slot);
+        if word.is_none() && required {
+            self.missing
+                .push(format!("needed {field} of {key}, not in the pre-state"));
+        }
+        self.checks.push(Check {
+            field,
+            key: key.to_owned(),
+            scope,
+            contract,
+            at,
+            in_pre: word.is_some(),
+            got: Box::new(got),
+        });
+        word.map_or(U256::ZERO, |w| extract(w, &at))
+    }
+
+    /// The user id the registry held for `account` before the transaction; 0 when it had none.
+    fn user_id(&mut self, account: Address) -> u32 {
+        let path = [
+            Step::Member("s_userIdByAccount"),
+            Step::Key(account.into_word()),
+        ];
+        let registry = self.ctx.contracts.account_registry;
+        self.field(
+            "registry.userId",
+            &format!("account {account}"),
+            Scope::Other,
+            registry,
+            ACCOUNT_REGISTRY,
+            &path,
+            true,
+            move |s| U256::from(s.user_id(&account).unwrap_or(0)),
+        )
+        .to()
+    }
+
+    /// The config the fill formulas read and the open interest. Funding state is left at its default.
+    fn market(&mut self, id: u16) -> Market {
+        let (key, pm) = (format!("market {id}"), self.ctx.contracts.perps_manager);
+        let base = [Step::Member("marketById"), key_of(id.into())];
+        let config = |name| {
+            [
+                base.as_slice(),
+                &[Step::Member("config"), Step::Member(name)],
+            ]
+            .concat()
+        };
+        let get = move |s: &State, read: fn(&Market) -> U256| s.market(id).map_or(U256::ZERO, read);
+        Market {
+            max_leverage: self
+                .field(
+                    "market.maxLeverage",
+                    &key,
+                    Scope::Other,
+                    pm,
+                    PERPS_MARKET,
+                    &config("maxLeverage"),
+                    true,
+                    move |s| get(s, |m| U256::from(m.max_leverage)),
+                )
+                .to(),
+            quote_token: Address::from_word(B256::from(self.field(
+                "market.quote",
+                &key,
+                Scope::Other,
+                pm,
+                PERPS_MARKET,
+                &config("quote"),
+                true,
+                move |s| get(s, |m| U256::from_be_slice(m.quote_token.as_slice())),
+            ))),
+            step_size: self
+                .field(
+                    "market.stepSize",
+                    &key,
+                    Scope::Other,
+                    pm,
+                    PERPS_MARKET,
+                    &config("stepSize"),
+                    true,
+                    move |s| get(s, |m| U256::from(m.step_size)),
+                )
+                .to(),
+            step_price: self
+                .field(
+                    "market.stepPrice",
+                    &key,
+                    Scope::Other,
+                    pm,
+                    PERPS_MARKET,
+                    &config("stepPrice"),
+                    true,
+                    move |s| get(s, |m| U256::from(m.step_price)),
+                )
+                .to(),
+            open_interest: self
+                .field(
+                    "market.openInterest",
+                    &key,
+                    Scope::OpenInterest(id),
+                    pm,
+                    PERPS_MARKET,
+                    &[base.as_slice(), &[Step::Member("openInterest")]].concat(),
+                    true,
+                    move |s| get(s, |m| U256::from(m.open_interest)),
+                )
+                .to(),
+            funding: Funding::default(),
+        }
+    }
+
+    fn funding(&mut self, id: u16) -> Funding {
+        let (key, contract) = (format!("market {id}"), self.ctx.contracts.funding);
+        let path = |name| {
+            [
+                Step::Member("marketState"),
+                key_of(id.into()),
+                Step::Member(name),
+            ]
+        };
+        let get = move |s: &State, read: fn(&Funding) -> U256| {
+            s.market(id).map_or(U256::ZERO, |m| read(&m.funding))
+        };
+        Funding {
+            accumulated: signed(
+                self.field(
+                    "funding.accumulated",
+                    &key,
+                    Scope::Other,
+                    contract,
+                    FUNDING_RATE,
+                    &path("accumulated"),
+                    true,
+                    move |s| get(s, |f| unsigned(f.accumulated, 16)),
+                ),
+                16,
+            ),
+            // An int96 on chain.
+            current_rate: signed(
+                self.field(
+                    "funding.currentFundingRate",
+                    &key,
+                    Scope::Other,
+                    contract,
+                    FUNDING_RATE,
+                    &path("currentFundingRate"),
+                    true,
+                    move |s| get(s, |f| unsigned(f.current_rate, 12)),
+                ),
+                12,
+            ),
+            last_updated_at: self
+                .field(
+                    "funding.lastUpdatedAt",
+                    &key,
+                    Scope::Other,
+                    contract,
+                    FUNDING_RATE,
+                    &path("lastUpdatedAt"),
+                    true,
+                    move |s| get(s, |f| U256::from(f.last_updated_at)),
+                )
+                .to(),
+        }
+    }
+
+    fn position(&mut self, market: u16, user: u32, required: bool) -> Position {
+        let (key, pm) = (
+            format!("market {market} user {user:#x}"),
+            self.ctx.contracts.perps_manager,
+        );
+        let path = |name| {
+            [
+                Step::Member("tradingAccountByMarketId"),
+                key_of(market.into()),
+                key_of(user),
+                Step::Member("position"),
+                Step::Member(name),
+            ]
+        };
+        let whole = Scope::Position(market, user);
+        let mut read = |field, name, scope, got: fn(&Position) -> U256| {
+            self.field(
+                field,
+                &key,
+                scope,
+                pm,
+                TRADING_ACCOUNT,
+                &path(name),
+                required,
+                move |s| got(&s.position(market, user)),
+            )
+        };
+        Position {
+            size: signed(
+                read("position.size", "size", whole, |p| unsigned(p.size, 16)),
+                16,
+            ),
+            quote: signed(
+                read("position.quoteAmount", "quoteAmount", whole, |p| {
+                    unsigned(p.quote, 16)
+                }),
+                16,
+            ),
+            last_funding: signed(
+                read(
+                    "position.lastFundingPayment",
+                    "lastFundingPayment",
+                    whole,
+                    |p| unsigned(p.last_funding, 16),
+                ),
+                16,
+            ),
+            leverage: read("position.leverage", "leverage", whole, |p| {
+                U256::from(p.leverage)
+            })
+            .to(),
+            margin_mode: if read("position.marginMode", "marginMode", whole, |p| {
+                U256::from(p.margin_mode as u8)
+            })
+            .is_zero()
+            {
+                MarginMode::Cross
+            } else {
+                MarginMode::Isolated
+            },
+            isolated_balance: read(
+                "position.isolatedUsdcBalance",
+                "isolatedUsdcBalance",
+                Scope::Isolated(market, user),
+                |p| U256::from(p.isolated_balance),
+            )
+            .to(),
+        }
+    }
+
+    fn balance(&mut self, token: Address, user: u32, required: bool) -> I256 {
+        let path = [
+            Step::Member("balance"),
+            Step::Key(token.into_word()),
+            key_of(user),
+        ];
+        let contract = self.ctx.contracts.collateral_manager;
+        let key = format!("token {token} user {user:#x}");
+        I256::from_raw(self.field(
+            "balance",
+            &key,
+            Scope::Balance(user),
+            contract,
+            TOKEN,
+            &path,
+            required,
+            move |s| s.balance(token, user).into_raw(),
+        ))
+    }
+}
+
+/// What a transaction's events name: the entities to seed before applying them.
+#[derive(Default)]
+struct Entities {
+    /// Markets whose config and open interest a fill reads.
+    markets: BTreeSet<u16>,
+    /// Markets whose funding state an event writes.
+    funding: BTreeSet<u16>,
+    /// Positions by user id; `true` when a fill applies to it, which reads every field.
+    positions: BTreeMap<(u16, u32), bool>,
+    /// Positions named by account address, with the same flag.
+    positions_by_account: BTreeMap<(u16, Address), bool>,
+    /// Balances an event moves directly.
+    balances: BTreeSet<(Address, Address)>,
+    /// Every account address an event names.
+    accounts: BTreeSet<Address>,
+    /// Accounts registered by this transaction.
+    registered: HashMap<Address, u32>,
+}
+
+impl Entities {
+    /// Mirrors the emitter checks of `State::apply`: an event the reducer would ignore names nothing.
+    fn collect(c: &Contracts, events: &[(Address, Event)]) -> Self {
+        let mut e = Self::default();
+        for (emitter, event) in events {
+            let Event::Risex(event) = event else { continue };
+            let from = |contract: Address| *emitter == contract;
+            match event {
+                Ev::OnTakeLevel_1(ev) if from(c.perps_manager) => {
+                    e.markets.insert(ev.marketId);
+                    e.positions.insert(
+                        (ev.marketId, WideOrderId(ev.takerOrderId.to()).owner()),
+                        true,
+                    );
+                }
+                Ev::OnSettleMakerChunk_1(ev) if from(c.perps_manager) => {
+                    e.markets.insert(ev.marketId);
+                    e.positions.insert(
+                        (ev.marketId, RestingOrderId(ev.makerOrderId.to()).owner()),
+                        true,
+                    );
+                }
+                Ev::MatchOtcOrder(ev) if from(c.perps_manager) => {
+                    e.markets.insert(ev.marketId);
+                    for party in [ev.maker, ev.taker] {
+                        e.accounts.insert(party);
+                        e.positions_by_account.insert((ev.marketId, party), true);
+                    }
+                }
+                Ev::DepositedCollateral(ev) if from(c.collateral_manager) => {
+                    e.direct_balance(ev.token, ev.receiver)
+                }
+                Ev::WithdrawnCollateral(ev) if from(c.collateral_manager) => {
+                    e.direct_balance(ev.token, ev.sender)
+                }
+                Ev::CollectedLiquidationFees(ev)
+                    if from(c.fee_manager) && ev.receiver != Address::ZERO =>
+                {
+                    e.direct_balance(ev.token, ev.receiver);
+                }
+                Ev::UpdateLeverage(ev) if from(c.perps_manager) => {
+                    e.setting(ev.marketId, ev.account)
+                }
+                Ev::UpdateMarginMode(ev) if from(c.perps_manager) => {
+                    e.setting(ev.marketId, ev.account)
+                }
+                Ev::UpdateIsolatedPositionMarginBalance(ev) if from(c.perps_manager) => {
+                    e.setting(ev.marketId, ev.account)
+                }
+                Ev::SettleFundingRate(ev) if from(c.funding) => {
+                    e.funding.insert(ev.marketId);
+                }
+                Ev::SetDividendYield(ev) if from(c.funding) => {
+                    e.funding.insert(ev.marketId);
+                }
+                Ev::AccountRegistered(ev) if from(c.account_registry) => {
+                    e.accounts.insert(ev.account);
+                    e.registered.insert(ev.account, ev.userId);
+                }
+                Ev::UpdateFeeTier(ev) if from(c.fee_manager) && ev.protocol == c.perps_manager => {
+                    e.accounts.insert(ev.account);
+                }
+                Ev::OpenMarket_0(ev) if from(c.perps_manager) => {
+                    e.markets.insert(ev.marketId);
+                }
+                Ev::UpdateMarketConfig_0(ev) if from(c.perps_manager) => {
+                    e.markets.insert(ev.marketId);
+                }
+                _ => {}
+            }
+        }
+        e
+    }
+
+    fn direct_balance(&mut self, token: Address, account: Address) {
+        self.accounts.insert(account);
+        self.balances.insert((token, account));
+    }
+
+    /// A leverage, margin-mode or isolated-balance change: it writes one field and need not read the others.
+    fn setting(&mut self, market: u16, account: Address) {
+        self.accounts.insert(account);
+        self.positions_by_account
+            .entry((market, account))
+            .or_insert(false);
+    }
+}
+
+/// Builds the state the transaction started from, for the entities its events name.
+fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> State {
+    let mut state = State::new(seeder.ctx.contracts);
+    for (token, decimals) in seeder.ctx.tokens {
+        state.set_token_decimals(*token, *decimals);
+    }
+
+    // Accounts first: everything keyed by address needs the user id. One registered by this transaction is
+    // not put in the state (its `AccountRegistered` event will), but its id is known for seeding.
+    let mut ids = entities.registered;
+    for account in entities.accounts {
+        let id = seeder.user_id(account);
+        if id != 0 {
+            state.register(account, id);
+            ids.insert(account, id);
+        }
+    }
+
+    for &id in &entities.markets {
+        let market = seeder.market(id);
+        state.set_market(id, market);
+    }
+    for id in entities.funding {
+        let funding = seeder.funding(id);
+        // A funding event needs the market to exist; its config is only read by fills.
+        let mut market = state.market(id).cloned().unwrap_or(Market {
+            step_size: 0,
+            step_price: 0,
+            max_leverage: 0,
+            quote_token: Address::ZERO,
+            open_interest: 0,
+            funding,
+        });
+        market.funding = funding;
+        state.set_market(id, market);
+    }
+
+    let mut positions = entities.positions;
+    for ((market, account), filled) in entities.positions_by_account {
+        // An unregistered account has no position to seed; applying its event reports it.
+        if let Some(&user) = ids.get(&account) {
+            *positions.entry((market, user)).or_insert(false) |= filled;
+        }
+    }
+    // A fill credits realized profit to the user's balance of the market's quote token, but only when it
+    // closes or flips: the transaction need not have touched that slot.
+    let mut balances: BTreeMap<(Address, u32), bool> = BTreeMap::new();
+    for (&(market, user), &filled) in &positions {
+        if let (true, Some(m)) = (filled, state.market(market)) {
+            balances.entry((m.quote_token, user)).or_insert(false);
+        }
+    }
+    for (token, account) in entities.balances {
+        if let Some(&user) = ids.get(&account) {
+            balances.insert((token, user), true);
+        }
+    }
+
+    for ((market, user), filled) in positions {
+        let position = seeder.position(market, user, filled);
+        state.set_position(market, user, position);
+    }
+    for ((token, user), required) in balances {
+        let balance = seeder.balance(token, user, required);
+        state.set_balance(token, user, balance);
+    }
+    state
+}
+
+/// The word a transaction left at `slot`. The diff shows a slot set from zero only under `post` and a slot
+/// cleared to zero only under `pre`; a slot it does not list kept its pre-state value.
+fn word_after(contract: &Address, slot: U256, pre: U256, diff: &PrestateDiff) -> U256 {
+    let side = |accounts: &BTreeMap<Address, Account>| {
+        accounts
+            .get(contract)
+            .and_then(|a| a.storage.get(&slot).copied())
+    };
+    match (side(&diff.post), side(&diff.pre)) {
+        (Some(word), _) => word,
+        (None, Some(_)) => U256::ZERO,
+        (None, None) => pre,
+    }
+}
+
+/// Seeds a `State` from `pre` with exactly the entities `logs` name, applies the logs, and compares with
+/// `post`.
+pub fn verify_tx(
+    tx: B256,
+    class: &str,
+    logs: &[Log],
+    pre: &PreState,
+    post: &PrestateDiff,
+    ctx: &VerifyCtx<'_>,
+) -> TxVerdict {
+    let mut verdict = TxVerdict {
+        tx,
+        class: class.to_owned(),
+        ..TxVerdict::default()
+    };
+    // A log that does not decode is not one of ours; `State::apply` checks the emitter of those that do.
+    let events: Vec<(Address, Event)> = logs
+        .iter()
+        .filter_map(|log| Some((log.address, decode(log).ok()?)))
+        .collect();
+
+    let mut seeder = Seeder {
+        ctx,
+        pre,
+        checks: Vec::new(),
+        missing: Vec::new(),
+    };
+    let mut state = seed(&mut seeder, Entities::collect(&ctx.contracts, &events));
+    if !seeder.missing.is_empty() {
+        verdict.error = Some(seeder.missing.join("; "));
+        return verdict;
+    }
+
+    let applied = events
+        .iter()
+        .try_for_each(|(emitter, event)| state.apply(emitter, event).map(drop));
+    if let Err(e) = applied.and_then(|()| state.end_tx()) {
+        verdict.error = Some(e.to_string());
+        return verdict;
+    }
+
+    verdict.inexact = state
+        .inexact()
+        .iter()
+        .map(|(market, user, why)| format!("{why:?} market {market} user {user:#x}"))
+        .collect();
+    for check in &seeder.checks {
+        if state
+            .inexact()
+            .iter()
+            .any(|&(market, user, why)| check.scope.spoiled_by(market, user, why))
+        {
+            continue;
+        }
+        let got = (check.got)(&state);
+        let expected = if check.in_pre {
+            verdict.compared += 1;
+            // `in_pre` means the pre-state has the slot.
+            let before = pre.word(&check.contract, check.at.slot).unwrap_or_default();
+            extract(
+                word_after(&check.contract, check.at.slot, before, post),
+                &check.at,
+            )
+        } else {
+            // Seeded as zero because the transaction never touched it: the reducer must not have either.
+            U256::ZERO
+        };
+        if got != expected {
+            verdict.mismatches.push(Mismatch {
+                tx,
+                field: check.field.to_owned(),
+                key: check.key.clone(),
+                expected: if check.in_pre {
+                    format!("{expected:#x}")
+                } else {
+                    "untouched by the transaction".to_owned()
+                },
+                got: format!("{got:#x}"),
+            });
+        }
+    }
+    verdict
+}
+
+/// Arguments of the `verify` command.
+#[derive(Debug, clap::Args)]
+pub struct VerifyArgs {
+    /// Config file listing the tracked contracts and token decimals.
+    #[arg(long)]
+    pub config: PathBuf,
+    /// Storage roots file (`audit/roots.toml`).
+    #[arg(long)]
+    pub roots: PathBuf,
+    /// Storage layout file (`audit/layout/layout.json`).
+    #[arg(long)]
+    pub layout: PathBuf,
+    /// JSON-RPC endpoint with `debug_traceTransaction`.
+    #[arg(long)]
+    pub rpc: Url,
+    /// Transactions to verify.
+    #[arg(long = "tx")]
+    pub txs: Vec<B256>,
+    /// A `collect` rows file: every distinct transaction in it is verified too.
+    #[arg(long)]
+    pub from_rows: Option<PathBuf>,
+    /// Output file, one JSON verdict per line.
+    #[arg(long)]
+    pub out: PathBuf,
+}
+
+/// Transactions fetched from the node at once. Each needs three small requests.
+const CONCURRENT_FETCHES: usize = 8;
+
+async fn fetch(
+    provider: &RootProvider,
+    tx: B256,
+) -> eyre::Result<(Vec<Log>, PreState, PrestateDiff)> {
+    let (_, logs) = receipt_logs(provider, tx).await?;
+    let pre = provider
+        .raw_request(
+            "debug_traceTransaction".into(),
+            (tx, json!({ "tracer": "prestateTracer" })),
+        )
+        .await
+        .wrap_err_with(|| format!("pre-state of {tx}"))?;
+    let diff = provider
+        .raw_request(
+            "debug_traceTransaction".into(),
+            (
+                tx,
+                json!({ "tracer": "prestateTracer", "tracerConfig": { "diffMode": true } }),
+            ),
+        )
+        .await
+        .wrap_err_with(|| format!("storage diff of {tx}"))?;
+    Ok((logs, pre, diff))
+}
+
+/// Runs the `verify` command.
+pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
+    let emitters = Emitters::load(&args.config)?;
+    let tokens = load_tokens(&args.config)?;
+    let roots = Roots::load(&args.roots)?;
+    let layout = Layout::load(&args.layout)?;
+    let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
+
+    // Distinct transactions in first-seen order: the rows file lists one per written slot.
+    let mut txs = args.txs.clone();
+    if let Some(path) = &args.from_rows {
+        let text = std::fs::read_to_string(path)
+            .wrap_err_with(|| format!("reading {}", path.display()))?;
+        for line in text.lines() {
+            let row: SlotRow = serde_json::from_str(line)
+                .wrap_err_with(|| format!("parsing {}", path.display()))?;
+            txs.push(row.tx);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    txs.retain(|tx| seen.insert(*tx));
+
+    let file = std::fs::File::create(&args.out)
+        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    let mut out = std::io::BufWriter::new(file);
+    let (mut compared, mut mismatching, mut errors) = (0u64, 0u32, 0u32);
+    let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
+    // `buffered` keeps the verdicts in input order.
+    let mut fetched = stream::iter(&txs)
+        .map(|tx| async { (*tx, fetch(&provider, *tx).await) })
+        .buffered(CONCURRENT_FETCHES);
+    while let Some((tx, result)) = fetched.next().await {
+        let (logs, pre, diff) = result?;
+        let class = class_of(
+            &TxLogs {
+                tx_index: 0,
+                tx_hash: tx,
+                logs: logs.clone(),
+            },
+            ctx.emitters,
+        );
+        let verdict = verify_tx(tx, &class, &logs, &pre, &diff, &ctx);
+        compared += u64::from(verdict.compared);
+        mismatching += u32::from(!verdict.mismatches.is_empty());
+        errors += u32::from(verdict.error.is_some());
+        // One transaction counts once per reason, however many positions it left inexact.
+        let reasons: BTreeSet<&str> = verdict
+            .inexact
+            .iter()
+            .filter_map(|why| why.split(' ').next())
+            .collect();
+        for reason in reasons {
+            *inexact.entry(reason.to_owned()).or_default() += 1;
+        }
+        serde_json::to_writer(&mut out, &verdict)?;
+        out.write_all(b"\n")?;
+    }
+    out.flush()?;
+    println!(
+        "transactions {} compared {compared} mismatching {mismatching} errors {errors} inexact {inexact:?}",
+        txs.len()
+    );
+    Ok(())
+}

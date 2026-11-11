@@ -1,0 +1,193 @@
+//! The reducer against the storage two recorded mainnet transactions read and wrote.
+#![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
+
+mod common;
+
+use std::path::Path as FsPath;
+
+use alloy::primitives::{Address, B256, Bytes, Log, U256};
+use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
+use risex_abi::{Event, RisexEventsEvents as Ev, decode};
+use risex_audit::{
+    collect::PrestateDiff,
+    layout::Layout,
+    locate::{Step, locate},
+    resolve::Roots,
+    verify::{PreState, TxVerdict, VerifyCtx, verify_tx},
+};
+use risex_indexer::config::{Emitters, load_tokens};
+use risex_state::ids::WideOrderId;
+use serde::Deserialize;
+use serde_json::Value;
+
+const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
+const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
+
+#[derive(Deserialize)]
+struct Receipt {
+    #[serde(rename = "transactionHash")]
+    tx: B256,
+    logs: Vec<RawLog>,
+}
+#[derive(Deserialize)]
+struct RawLog {
+    address: Address,
+    topics: Vec<B256>,
+    data: Bytes,
+}
+
+struct Fixture {
+    tx: B256,
+    logs: Vec<Log>,
+    pre: Value,
+    diff: PrestateDiff,
+}
+
+fn load(name: &str) -> Fixture {
+    let dir = format!(
+        "{}/../../fixtures/verify/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let json = |file: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(format!("{dir}/{file}")).unwrap()).unwrap()
+    };
+    let receipt: Receipt = serde_json::from_value(json("receipt.json")).unwrap();
+    Fixture {
+        tx: receipt.tx,
+        logs: receipt
+            .logs
+            .into_iter()
+            .map(|l| Log::new_unchecked(l.address, l.topics, l.data))
+            .collect(),
+        pre: json("pre.json"),
+        diff: serde_json::from_value(json("diff.json")).unwrap(),
+    }
+}
+
+fn roots() -> Roots {
+    Roots::load(FsPath::new(ROOTS_TOML)).unwrap()
+}
+fn layout() -> Layout {
+    Layout::load(FsPath::new(LAYOUT_JSON)).unwrap()
+}
+
+fn verify(f: &Fixture) -> TxVerdict {
+    let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let (roots, layout) = (roots(), layout());
+    let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+    let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
+    verify_tx(f.tx, "fixture", &f.logs, &pre, &f.diff, &ctx)
+}
+
+fn key(n: u64) -> Step<'static> {
+    Step::Key(B256::from(U256::from(n)))
+}
+
+/// Market and owner of the fixture's first taker level.
+fn first_taker(f: &Fixture) -> (u16, u32) {
+    f.logs
+        .iter()
+        .find_map(|l| match decode(l) {
+            Ok(Event::Risex(Ev::OnTakeLevel_1(e))) => {
+                Some((e.marketId, WideOrderId(e.takerOrderId.to()).owner()))
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// The pre-state JSON entry of `slot` in `contract`: the storage map and the key as the node spelled it.
+fn pre_slot<'a>(
+    pre: &'a mut Value,
+    contract: &str,
+    slot: U256,
+) -> (&'a mut serde_json::Map<String, Value>, String) {
+    let storage = pre[contract]["storage"].as_object_mut().unwrap();
+    let key = storage
+        .keys()
+        .find(|k| k.parse::<U256>().unwrap() == slot)
+        .unwrap()
+        .clone();
+    (storage, key)
+}
+
+const PERPS_MANAGER: &str = "0x53f10facfc8965750494e6965f5d6da39b41d852";
+
+#[test]
+fn taker_fill_fixture_verifies() {
+    let v = verify(&load("taker_fill"));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.compared > 0);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert!(v.inexact.is_empty(), "{:?}", v.inexact);
+}
+
+#[test]
+fn maker_settlement_fixture_verifies_or_is_marked_inexact() {
+    // An Isolated maker's margin balance also takes the resting-gap credit, which the reducer reports instead
+    // of computing. Size, quote and everything else are still compared and must be equal.
+    let v = verify(&load("maker_settlement"));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.compared > 0);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert!(
+        v.inexact
+            .iter()
+            .all(|why| why.starts_with("IsolatedMakerCredit")),
+        "{:?}",
+        v.inexact
+    );
+}
+
+#[test]
+fn a_wrong_reducer_result_is_reported() {
+    let mut f = load("taker_fill");
+    let (market, user) = first_taker(&f);
+    let path = [
+        Step::Member("tradingAccountByMarketId"),
+        key(market.into()),
+        key(user.into()),
+        Step::Member("position"),
+        Step::Member("quoteAmount"),
+    ];
+    let at = locate(&roots(), &layout(), TRADING_ACCOUNT, &path).unwrap();
+    // Flip the low bit of quoteAmount, which sits in the high half of the word.
+    let (storage, k) = pre_slot(&mut f.pre, PERPS_MANAGER, at.slot);
+    let word = storage[&k].as_str().unwrap().parse::<U256>().unwrap() ^ (U256::from(1) << 128);
+    storage.insert(k, Value::String(format!("{word:#066x}")));
+
+    let v = verify(&f);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    // This taker closes its position: the stored quote ends at zero either way, and the corrupted wei is
+    // realized into the collateral balance.
+    assert_eq!(m.field, "balance");
+    assert!(m.key.ends_with(&format!("user {user:#x}")), "{}", m.key);
+    assert_ne!(m.expected, m.got);
+}
+
+#[test]
+fn a_slot_missing_from_the_pre_state_is_an_error_not_a_zero() {
+    let mut f = load("taker_fill");
+    let (market, _) = first_taker(&f);
+    let path = [
+        Step::Member("marketById"),
+        key(market.into()),
+        Step::Member("config"),
+        Step::Member("stepPrice"),
+    ];
+    let at = locate(&roots(), &layout(), PERPS_MARKET, &path).unwrap();
+    let (storage, k) = pre_slot(&mut f.pre, PERPS_MANAGER, at.slot);
+    storage.remove(&k);
+
+    let v = verify(&f);
+    let error = v.error.unwrap();
+    assert!(
+        error.contains("market.stepPrice") && error.contains("not in the pre-state"),
+        "{error}"
+    );
+    assert_eq!(v.compared, 0);
+}

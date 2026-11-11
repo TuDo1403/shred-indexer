@@ -30,7 +30,7 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Market ids | Count of `OpenMarket` events, or probe `PerpsMarket.marketById[id]` until empty |
 | A user's active markets | `Portfolio.portfolioByUserId[user].crossMarkets` and `.isolatedMarkets` bitmaps |
 | A user's open orders in a market | `BOOK.orderById.openOrdersByUserId[user]` `buyBitmap` / `sellBitmap`: 128 slots per side; the order id is side + user + slot |
-| Ticks with resting depth | The level bitmaps `BOOK.queue.sideLevel[·][·]` (not analysed here; the alternative is the tick of every open order found through the row above) |
+| Levels of a book | The tick of every order found through the row above, then that level's `orderIds[]`. Not the level bitmaps `BOOK.queue.sideLevel[·][·]`: a level with no open depth has its bit cleared while it still holds matched orders and pending segments. A level with pending segments and no live order would be found only through `BOOK.queue.dirtyHeadHeap`; the importer checks for one by comparing its count of levels with pending segments with `BOOK.queue.dirtyLevelCount` (equal on markets 1, 2 and 16 at blocks 26,708,333 and 26,708,573) |
 | Fill segments of a tick | `tickLevel[tick].segmentHead` to `.segmentTail` |
 | Feeds | `PerpsFeedsConfigured` events per market, or `oracles.Perps.markets[marketId]` |
 
@@ -40,7 +40,7 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 
 | State | Path | View, where known |
 |---|---|---|
-| Position (size, quote, last funding, leverage, margin mode, isolated balance) | `TA.tradingAccountByMarketId[market][user].position` (2 slots) | `getPosition(uint16,address)` |
+| Position (size, quote, last funding, leverage, margin mode, isolated balance) | `TA.tradingAccountByMarketId[market][user].position` (2 slots) | raw. `getPosition(uint16,address)` is not the stored position: it returns the projected one (pending maker chunks applied) with a leverage of 0 replaced by the market maximum |
 | Order risk | `TA.tradingAccountByMarketId[market][user].orderRisk` (1 slot) | raw |
 | Resting gaps | `TA.tradingAccountByMarketId[market][user].restingGaps` (1 slot) | `getRestingGaps` |
 | Active markets | `Portfolio.portfolioByUserId[user].crossMarkets` / `.isolatedMarkets` | raw |
@@ -51,16 +51,21 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Funding premium window | same struct: `lastPremium`, `activeWeightedPremiumSum`, `totalSnapshots`, `lastSnapshotAt` | raw |
 | Mark-price inputs | `oracles.Perps.markets[market].price`, `.ema`; `oracles.Feed.feeds[·]`; Stork `plain+3[id]` | the risk bot's `replica/layout.rs` already reads these |
 | Fee tiers | `shared.fee.Fee{P}.feeTiers[user].maker` / `.taker`, plus default and market tiers in the same struct | raw |
-| Order metadata | `BOOK.orderById.metadataByOrderId[orderId]` | raw |
-| Level queue | `BOOK.queue.tickLevel[tick]`: `orderIds[]` (packed, tombstones included), `liveOrders`, `totalClaimableSteps`, `totalSettledSteps`, `segmentHead`, `segmentTail`, `segmentOffset` | raw |
+| Order metadata | `BOOK.orderById.metadataByOrderId[orderId]` | raw. Keep `claimedStepsPlusOne` and `flags` as stored: raw 0 means nothing claimed on an order older than the plus-one encoding, raw `2^32 - 1` is a sentinel |
+| Level queue | `BOOK.queue.tickLevel[tick]`: `orderIds[]` (packed, tombstones included), `liveOrders`, `totalClaimableSteps`, `totalSettledSteps`, `segmentHead`, `segmentTail`, `segmentOffset` | raw. The FIFO is `orderIds[]`, not the slot bitmaps: an entry whose metadata has `sizeSteps == 0` (left by older code) cannot be found by tick through its metadata, only by reading the array |
 | Fill segments | `BOOK.queue.tickLevel[tick].fillSegmentByIndex[i]` | raw; `getProjectedFillChunksV2` gives the per-user projection, not the segments |
 | Match sequence | `BOOK.queue.nextMatchSeq` | raw |
+| Book grid | `BOOK.queue.config`: `stepSize`, `stepPrice` | `getBookConfig`. No event carries it |
+| Epoch grid | `risex.storage.registry.OrdersManager`: `epochInterval`, `epochBucketSize` | `getEpochInterval`. Needed only to reproduce `epochId` and `queueIndexInEpoch` |
 | Expiry buckets | `BOOK.orderById.expiryQueue.*` | raw; needed only if the reducer mirrors expiry (audit open item) |
 | Address to user id | `AccountRegistry.s_userIdByAccount[address]`, `s_packedAddresses[·]` | raw |
 
 Not imported although derivable: protocol fee totals (`Fee{P}.feeBalances[·].totalCollected`) and builder fee
 balances. They are protocol accounting, not account or book state; import them only if the indexer is to report
 fee totals.
+
+Not in this inventory and not imported: `PerpsMarket.marketById[market].pendingMakerUpper`, which rises at each
+taker level and falls at each maker chunk. It feeds only the open-interest limit check.
 
 Not imported (classed Not needed): order-risk aggregation tree, tick index sums, side aggregates, the settlement
 heap, withdrawal rate-limit buckets, permit nonces, deferred-fee accounting, authorization storage.

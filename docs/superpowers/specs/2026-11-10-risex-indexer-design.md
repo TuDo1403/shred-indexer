@@ -324,18 +324,29 @@ snapshot age, segment bytes written.
 
 ## 15. Open items and risks
 
-- After plan 3 (`docs/audit/2026-11-reducer-verification.md`: 238 mainnet transactions, 1,373 values compared of which 410 changed, no mismatch)
-  two things remain inexact in the settled reducer, each detected and reported, never guessed:
-  - A taker placement that takes the position through zero to the other side. Owner: plan 4 (order-book
-    queue). A placement that buys a short exactly to zero is applied as one fill (exact on 5 transactions),
-    except in a liquidation, where it is applied but reported, since no mainnet transaction has confirmed it.
-  - The Isolated maker credit to `isolatedUsdcBalance`. Owner: plan 5 (mark price and resting gaps).
+- After plan 4 (`docs/audit/2026-11-queue-verification.md`: six books mirrored over 240 mainnet blocks, 243
+  chunk checkpoints, 121 settlement calls, no book error, no field differing from storage at the end, 5,847
+  settled values compared with no mismatch) the queue mirror and the projection exist and this is closed:
+  - A taker placement that takes the position through zero is settled exactly in a market with a book (5 on
+    mainnet, both directions). Without a book it is still reported and not applied.
+  - Expiry needs no clock: an expired order reaches the mirror as `CancelOrder`, and matching never reads a
+    timestamp.
+- Still inexact or unproven, each detected and reported, never guessed:
+  - The Isolated maker credit to `isolatedUsdcBalance`, in settlement and in projection. Owner: plan 5 (mark
+    price and resting gaps).
+  - A liquidation whose taker level flips: applied, and reported, because the raw-surcharge refund is unconfirmed.
+  - Paths the replayed window did not contain rest on unit tests: reduce-only adjustments, a settlement call
+    stopped by its budget, liquidations in a mirrored market, compaction. The projection with pending chunks
+    was compared with the views for one user only. Owner: the differential fuzz of section 12, not yet built.
+  - Legacy queue entries fail the book import by decision; none exists in the six books read. The other 48
+    markets were not read.
+  - After a book error the reducer drops that market's book and does not apply the failing event to settled
+    state. Whoever consumes the reducer in production must discard and re-seed, or this has to change first.
 - A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
   the book config, which emits nothing. Bootstrap or a storage read has to supply them.
 - Fee tiers are reduced but not yet compared with storage.
 - Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. Views that expose
   margin must take the timestamp as an input.
-- How matching treats an order past its TTL before any `CancelOrder` is emitted (audit open item, for plan 4).
 - Events with no mainnet transaction since the v0.1.30 upgrade are unaudited: ADL, collateral transfer, market
   config and market fee-tier changes, market lock, failed batch items, and others listed in the audit.
 - Mainnet runs contracts v0.1.30 (active from block 26,616,862). Layouts and roots are built from that tag; the
@@ -344,6 +355,6 @@ snapshot age, segment bytes written.
 - The 128-slot order bitmap is per user per market book (the order registry lives inside each market book).
 - Whether a missed shred can be refetched. The risk bot's stream client only reports the gap today.
 - Confirm how often shreds are replaced at seal time on mainnet.
-- Largest risk: porting the deferred-settlement queue and projection math exactly. Mitigated by chunk checkpoints,
-  differential fuzzing, and shred storage diffs.
+- Largest risk: porting the deferred-settlement queue and projection math exactly. Mitigated so far by chunk
+  checkpoints and the mainnet replay of plan 4; differential fuzzing and shred storage diffs are still to come.
 - Second risk: gaps that make historical replay impossible without traces (section 11).

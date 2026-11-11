@@ -17,6 +17,37 @@ pub enum BookError {
     /// A seed or an event contradicts an invariant of the model.
     #[error("order book inconsistent: {0}")]
     Inconsistent(&'static str),
+    /// A taker took more steps at a level than the mirror has open there.
+    #[error("take of {steps} steps at tick {tick} exceeds the open depth {depth}")]
+    TakeExceedsDepth {
+        /// The level.
+        tick: u32,
+        /// Steps the event took.
+        steps: u32,
+        /// Open steps the mirror holds.
+        depth: u64,
+    },
+    /// `ReduceOnlyOrderAdjusted.oldOpenSteps` is not the mirror's open steps of that order.
+    #[error("order {id:?} has {mirrored} open steps, the event says {event}")]
+    OpenStepsMismatch {
+        /// The adjusted order.
+        id: RestingOrderId,
+        /// Open steps the mirror holds.
+        mirrored: u32,
+        /// `oldOpenSteps` of the event.
+        event: u32,
+    },
+}
+
+/// What a cancel did with the order (Q§2.3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cancelled {
+    /// The book holds no order with that id: nothing changed.
+    Unknown,
+    /// The order keeps its entry and slot until its matched steps are claimed.
+    Retained,
+    /// The order left the book and its slot is free.
+    Removed,
 }
 
 /// One resting order's metadata (Q§1.5). `claimed` is the decoded value, not the stored plus-one.
@@ -86,6 +117,28 @@ impl Level {
 fn overlap(frontier: u64, before: u64, width: u32) -> u32 {
     // Bounded by `width`, so the cast cannot truncate.
     frontier.saturating_sub(before).min(u64::from(width)) as u32
+}
+
+/// The order's weight if it is live. A tombstone and an id the book does not hold weigh nothing.
+fn weight(orders: &HashMap<u64, Order>, id: u64) -> u64 {
+    orders.get(&id).map_or(0, |o| u64::from(o.queued()))
+}
+
+/// Sum of the weights of a level's live entries.
+fn weight_sum(orders: &HashMap<u64, Order>, level: &Level) -> u64 {
+    level.entries.iter().map(|id| weight(orders, *id)).sum()
+}
+
+/// `trimTrailingTombstonesViaTree`: the array ends at its last entry with weight. A level with no weight is
+/// left alone (the reset handles it).
+fn trim(orders: &HashMap<u64, Order>, level: &mut Level) {
+    if let Some(last) = level
+        .entries
+        .iter()
+        .rposition(|id| weight(orders, *id) != 0)
+    {
+        level.entries.truncate(last + 1);
+    }
 }
 
 /// One market's book.
@@ -166,11 +219,6 @@ impl Book {
         self.level(tick).map_or(0, Level::live_frontier)
     }
 
-    /// The order's weight if it is live. A tombstone and an id the book does not hold weigh nothing.
-    fn weight(&self, id: u64) -> u64 {
-        self.orders.get(&id).map_or(0, |o| u64::from(o.queued()))
-    }
-
     /// Sum of the weights in front of `order` in its level: `P` of Q§1.9.
     fn prefix(&self, order: &Order) -> u64 {
         self.level(order.tick).map_or(0, |level| {
@@ -178,43 +226,249 @@ impl Book {
                 .entries
                 .iter()
                 .take(usize::from(order.seq_id).saturating_sub(1))
-                .map(|id| self.weight(*id))
+                .map(|id| weight(&self.orders, *id))
                 .sum()
         })
     }
 
-    /// Steps of the order that takers consumed: `overlap(L, P, queued)`.
-    pub fn claimable_steps(&self, id: RestingOrderId) -> Option<u32> {
-        let order = self.order(id)?;
-        Some(overlap(
+    fn claimable_of(&self, order: &Order) -> u32 {
+        overlap(
             self.live_frontier(order.tick),
             self.prefix(order),
             order.queued(),
-        ))
+        )
+    }
+
+    /// Steps of the order that takers consumed: `overlap(L, P, queued)`.
+    pub fn claimable_steps(&self, id: RestingOrderId) -> Option<u32> {
+        self.order(id).map(|o| self.claimable_of(o))
     }
 
     /// Steps of the order still open to takers: `queued - claimable`.
     pub fn open_steps(&self, id: RestingOrderId) -> Option<u32> {
-        Some(self.order(id)?.queued() - self.claimable_steps(id)?)
+        self.order(id).map(|o| o.queued() - self.claimable_of(o))
     }
 
     /// Matched steps not yet dispatched as chunks: `sat(claimable - claimed)`.
     pub fn pending_steps(&self, id: RestingOrderId) -> Option<u32> {
-        Some(
-            self.claimable_steps(id)?
-                .saturating_sub(self.order(id)?.claimed),
-        )
-    }
-
-    /// Sum of the weights of a level's live entries.
-    fn weight_sum(&self, level: &Level) -> u64 {
-        level.entries.iter().map(|id| self.weight(*id)).sum()
+        self.order(id)
+            .map(|o| self.claimable_of(o).saturating_sub(o.claimed))
     }
 
     /// Steps of a level still open to takers: `sat(sum(queued) - L)`.
     pub fn open_depth(&self, tick: u32) -> u64 {
         self.level(tick).map_or(0, |level| {
-            self.weight_sum(level).saturating_sub(level.live_frontier())
+            weight_sum(&self.orders, level).saturating_sub(level.live_frontier())
         })
+    }
+
+    /// A new resting order, appended to its level (Q§2.1, `LibPriceLevelQueue.add`): trailing tombstones are
+    /// trimmed first, and a full array is compacted. `filled_steps` are the steps the placement took before
+    /// it rested.
+    pub fn rest(
+        &mut self,
+        id: RestingOrderId,
+        size_steps: u32,
+        filled_steps: u32,
+        tick: u32,
+        fee_ppm: i16,
+        reduce_only: bool,
+    ) -> Result<(), BookError> {
+        if filled_steps >= size_steps {
+            return Err(BookError::Inconsistent("rested order has no queued steps"));
+        }
+        if self.orders.contains_key(&id.0) {
+            return Err(BookError::Inconsistent("rested order id is already held"));
+        }
+        let live = |level: &Level| level.entries.iter().filter(|id| **id != 0).count();
+        // A level full of live orders reverts the placement, so no event can ask for it.
+        if self
+            .level(tick)
+            .is_some_and(|level| live(level) >= MAX_SEQ_ID)
+        {
+            return Err(BookError::Inconsistent("rest on a full level"));
+        }
+        let level = self.levels.entry(tick).or_default();
+        if level.entries.last() == Some(&0) {
+            trim(&self.orders, level);
+        }
+        if level.entries.len() >= MAX_SEQ_ID {
+            // `tryMakeRoom`: trim again, then move the live entries down in order.
+            trim(&self.orders, level);
+            if level.entries.len() >= MAX_SEQ_ID {
+                level.entries.retain(|id| *id != 0);
+                for (index, id) in level.entries.iter().enumerate() {
+                    if let Some(order) = self.orders.get_mut(id) {
+                        order.seq_id = (index + 1) as u16;
+                    }
+                }
+            }
+        }
+        level.entries.push(id.0);
+        let order = Order {
+            size_steps,
+            filled_steps,
+            claimed: 0,
+            fee_ppm,
+            tick,
+            // At most MAX_SEQ_ID, which fits.
+            seq_id: level.entries.len() as u16,
+            reduce_only,
+        };
+        self.orders.insert(id.0, order);
+        Ok(())
+    }
+
+    /// One level visit of a taker (Q§2.2): the frontier moves over the next `steps` steps of the FIFO and one
+    /// segment is appended. No order is touched. Returns the segment's match sequence.
+    pub fn take(&mut self, tick: u32, steps: u32, funding: i128) -> Result<u32, BookError> {
+        let depth = self.open_depth(tick);
+        if steps == 0 {
+            return Err(BookError::Inconsistent("take of zero steps"));
+        }
+        let (Some(level), true) = (self.levels.get_mut(&tick), u64::from(steps) <= depth) else {
+            return Err(BookError::TakeExceedsDepth { tick, steps, depth });
+        };
+        let match_seq = self
+            .next_match_seq
+            .checked_add(1)
+            .ok_or(BookError::Inconsistent("match sequence overflow"))?;
+        self.next_match_seq = match_seq;
+        level.claimable += u64::from(steps);
+        level.segments.push_back(Segment {
+            size_steps: steps,
+            match_seq,
+            funding,
+            taker_fee_ppm: None,
+        });
+        Ok(match_seq)
+    }
+
+    /// The taker's composite fee rate of a pending segment, known only at the placement's `PlaceOrder`.
+    pub fn set_taker_fee(
+        &mut self,
+        tick: u32,
+        match_seq: u32,
+        fee_ppm: i16,
+    ) -> Result<(), BookError> {
+        let segment = self
+            .levels
+            .get_mut(&tick)
+            .and_then(|level| level.segments.iter_mut().find(|s| s.match_seq == match_seq))
+            .ok_or(BookError::Inconsistent(
+                "taker fee for a segment that is not pending",
+            ))?;
+        segment.taker_fee_ppm = Some(fee_ppm);
+        Ok(())
+    }
+
+    /// `LibOrderRemoval.remove` (Q§2.3): the open part is dropped, then the order is retained for its
+    /// unclaimed matched steps or removed.
+    pub fn cancel(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
+        let Some(open) = self.open_steps(id) else {
+            return Ok(Cancelled::Unknown);
+        };
+        if let Some(order) = self.orders.get_mut(&id.0) {
+            // A cancel raises `filledSteps`; the order's weight becomes its matched part.
+            order.filled_steps += open;
+        }
+        self.finalize_or_retain(id)
+    }
+
+    /// `ReduceOnlyOrderAdjusted` (Q§2.4): the order's size shrinks by the open steps it lost, then it is
+    /// retained or removed as after a cancel.
+    pub fn reduce_only_adjust(
+        &mut self,
+        id: RestingOrderId,
+        old_open: u32,
+        new_open: u32,
+    ) -> Result<Cancelled, BookError> {
+        let mirrored = self.open_steps(id).ok_or(BookError::Inconsistent(
+            "reduce-only adjustment of an order the book does not hold",
+        ))?;
+        if mirrored != old_open {
+            return Err(BookError::OpenStepsMismatch {
+                id,
+                mirrored,
+                event: old_open,
+            });
+        }
+        if new_open > old_open {
+            return Err(BookError::Inconsistent(
+                "reduce-only adjustment raises the open steps",
+            ));
+        }
+        if let Some(order) = self.orders.get_mut(&id.0) {
+            order.size_steps -= old_open - new_open;
+        }
+        self.finalize_or_retain(id)
+    }
+
+    /// `LibOrderRemoval.finalizeOrRetain`: an order with unclaimed matched steps stays; any other leaves the
+    /// FIFO now, and up to 16 fully claimed heads behind it are finalized with it.
+    fn finalize_or_retain(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
+        let broken = BookError::Inconsistent("order has no entry in its level");
+        let order = *self.orders.get(&id.0).ok_or(broken)?;
+        let queued = order.queued();
+        if queued != 0 && order.claimed < queued {
+            return Ok(Cancelled::Retained);
+        }
+        let index = usize::from(order.seq_id).wrapping_sub(1);
+        let level = self.levels.get_mut(&order.tick).ok_or(broken)?;
+        let entry = level
+            .entries
+            .get_mut(index)
+            .filter(|e| **e == id.0)
+            .ok_or(broken)?;
+        *entry = 0;
+        // Fully claimed and not yet finalized: its steps are retired here.
+        level.settled += u64::from(queued);
+        self.orders.remove(&id.0);
+        if index + 1 == level.entries.len() {
+            trim(&self.orders, level);
+        }
+        self.reset_if_empty(order.tick);
+        for _ in 0..16 {
+            match self.head(order.tick) {
+                Some(head) if head.queued() == head.claimed => self.finalize_head(&head)?,
+                _ => break,
+            }
+        }
+        Ok(Cancelled::Removed)
+    }
+
+    /// The first order of a level with weight.
+    fn head(&self, tick: u32) -> Option<Order> {
+        self.level(tick)?
+            .entries
+            .iter()
+            .find_map(|id| self.orders.get(id).filter(|o| o.queued() != 0))
+            .copied()
+    }
+
+    /// Finalization of a fully claimed head (Q§2.6): its steps are retired, its entry becomes a tombstone
+    /// and its slot is free. The array is not trimmed here.
+    fn finalize_head(&mut self, head: &Order) -> Result<(), BookError> {
+        let broken = BookError::Inconsistent("head order has no entry in its level");
+        let level = self.levels.get_mut(&head.tick).ok_or(broken)?;
+        let entry = level
+            .entries
+            .get_mut(usize::from(head.seq_id).wrapping_sub(1))
+            .ok_or(broken)?;
+        self.orders.remove(entry);
+        *entry = 0;
+        level.settled += u64::from(head.queued());
+        self.reset_if_empty(head.tick);
+        Ok(())
+    }
+
+    /// `clearTickLevelIfEmpty` (Q§2.8): a level with no weight and no live entry is dropped, counters and
+    /// segment cursors with it.
+    fn reset_if_empty(&mut self, tick: u32) {
+        if self.level(tick).is_some_and(|level| {
+            weight_sum(&self.orders, level) == 0 && level.entries.iter().all(|id| *id == 0)
+        }) {
+            self.levels.remove(&tick);
+        }
     }
 }

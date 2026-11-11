@@ -324,6 +324,14 @@ snapshot age, segment bytes written.
 
 ## 15. Open items and risks
 
+- After plan 3 (`docs/audit/2026-11-reducer-verification.md`: 238 mainnet transactions, 1,333 values, no mismatch)
+  two things remain inexact in the settled reducer, each detected and reported, never guessed:
+  - A taker placement with a level that flips the position. Owner: plan 4 (order-book queue). A placement that
+    ends exactly flat was shown to equal one aggregate fill on 5 transactions; adopting that is undecided.
+  - The Isolated maker credit to `isolatedUsdcBalance`. Owner: plan 5 (mark price and resting gaps).
+- A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
+  the book config, which emits nothing. Bootstrap or a storage read has to supply them.
+- Fee tiers are reduced but not yet compared with storage.
 - Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. Views that expose
   margin must take the timestamp as an input.
 - How matching treats an order past its TTL before any `CancelOrder` is emitted (audit open item, for plan 4).

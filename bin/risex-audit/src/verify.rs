@@ -87,11 +87,17 @@ pub struct TxVerdict {
     pub class: String,
     /// In-scope values compared with storage.
     pub compared: u32,
+    /// How many of the compared values the transaction changed. The rest (market config, a leverage no event
+    /// in the transaction sets) only show that the reducer left alone what the chain left alone.
+    pub changed: u32,
     /// Values that differ.
     pub mismatches: Vec<Mismatch>,
     /// Positions the reducer reported as not exact, `TakerFlip market 2 user 0x883`. Their affected fields are
     /// left out of the comparison.
     pub inexact: Vec<String>,
+    /// Slots of state the reducer holds that the transaction wrote but no check covered: a write to an entity
+    /// none of its handled events names. Only filled when the caller supplies the written slots.
+    pub uncovered: Vec<String>,
     /// A reducer error, or a slot the reducer needed that the transaction never touched.
     pub error: Option<String>,
 }
@@ -719,6 +725,7 @@ pub fn verify_tx(
     logs: &[Log],
     pre: &PreState,
     post: &PrestateDiff,
+    written: &[SlotRow],
     ctx: &VerifyCtx<'_>,
 ) -> TxVerdict {
     let mut verdict = TxVerdict {
@@ -770,10 +777,12 @@ pub fn verify_tx(
             verdict.compared += 1;
             // `in_pre` means the pre-state has the slot.
             let before = pre.word(&check.contract, check.at.slot).unwrap_or_default();
-            extract(
+            let after = extract(
                 word_after(&check.contract, check.at.slot, before, post),
                 &check.at,
-            )
+            );
+            verdict.changed += u32::from(after != extract(before, &check.at));
+            after
         } else {
             // Seeded as zero because the transaction never touched it: the reducer must not have either.
             U256::ZERO
@@ -792,7 +801,47 @@ pub fn verify_tx(
             });
         }
     }
+
+    // The checks only look at what the events name. A write to the same kind of state for anyone else would
+    // otherwise pass unseen, so every written in-scope slot must belong to a check.
+    let covered: BTreeSet<(&str, U256)> = seeder
+        .checks
+        .iter()
+        .filter_map(|c| Some((ctx.emitters.name(&c.contract)?, c.at.slot)))
+        .collect();
+    verdict.uncovered = written
+        .iter()
+        .filter(|row| in_scope(row) && !covered.contains(&(row.contract.as_str(), row.slot)))
+        .map(|row| {
+            format!(
+                "{} slot {:#x} ({}) changed {}",
+                row.contract,
+                row.slot,
+                row.field.as_deref().unwrap_or("?"),
+                row.changed.join(",")
+            )
+        })
+        .collect();
     verdict
+}
+
+/// Whether a written slot holds state the reducer maintains, going by the name plan 2's attribution gave it.
+fn in_scope(row: &SlotRow) -> bool {
+    let changed = |members: &[&str]| row.changed.iter().any(|c| members.contains(&c.as_str()));
+    match row.field.as_deref() {
+        Some(
+            "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].position"
+            | "risex.storage.shared.token.Token.balance[·][·]",
+        ) => true,
+        Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),
+        Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => {
+            changed(&["quote", "maxLeverage", "stepSize", "stepPrice"])
+        }
+        Some("risex.storage.perps.market.CompactFundingRate.marketState[·]") => {
+            changed(&["accumulated", "currentFundingRate", "lastUpdatedAt"])
+        }
+        _ => false,
+    }
 }
 
 /// Arguments of the `verify` command.
@@ -860,6 +909,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
 
     // Distinct transactions in first-seen order: the rows file lists one per written slot.
     let mut txs = args.txs.clone();
+    let mut written: HashMap<B256, Vec<SlotRow>> = HashMap::new();
     if let Some(path) = &args.from_rows {
         let text = std::fs::read_to_string(path)
             .wrap_err_with(|| format!("reading {}", path.display()))?;
@@ -867,6 +917,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
             let row: SlotRow = serde_json::from_str(line)
                 .wrap_err_with(|| format!("parsing {}", path.display()))?;
             txs.push(row.tx);
+            written.entry(row.tx).or_default().push(row);
         }
     }
     let mut seen = BTreeSet::new();
@@ -875,7 +926,8 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
     let file = std::fs::File::create(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let mut out = std::io::BufWriter::new(file);
-    let (mut compared, mut mismatching, mut errors) = (0u64, 0u32, 0u32);
+    let (mut compared, mut changed, mut mismatching, mut errors, mut uncovered) =
+        (0u64, 0u64, 0u32, 0u32, 0u32);
     let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
     // `buffered` keeps the verdicts in input order.
     let mut fetched = stream::iter(&txs)
@@ -891,8 +943,11 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
             },
             ctx.emitters,
         );
-        let verdict = verify_tx(tx, &class, &logs, &pre, &diff, &ctx);
+        let rows = written.get(&tx).map_or(&[][..], Vec::as_slice);
+        let verdict = verify_tx(tx, &class, &logs, &pre, &diff, rows, &ctx);
         compared += u64::from(verdict.compared);
+        changed += u64::from(verdict.changed);
+        uncovered += u32::from(!verdict.uncovered.is_empty());
         mismatching += u32::from(!verdict.mismatches.is_empty());
         errors += u32::from(verdict.error.is_some());
         // One transaction counts once per reason, however many positions it left inexact.
@@ -909,7 +964,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
     }
     out.flush()?;
     println!(
-        "transactions {} compared {compared} mismatching {mismatching} errors {errors} inexact {inexact:?}",
+        "transactions {} compared {compared} changed {changed} mismatching {mismatching} errors {errors} uncovered {uncovered} inexact {inexact:?}",
         txs.len()
     );
     Ok(())

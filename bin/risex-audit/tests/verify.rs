@@ -9,7 +9,7 @@ use alloy::primitives::{Address, B256, Bytes, Log, U256};
 use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_audit::{
-    collect::PrestateDiff,
+    collect::{PrestateDiff, SlotRow},
     layout::Layout,
     locate::{Step, locate},
     resolve::Roots,
@@ -72,12 +72,17 @@ fn layout() -> Layout {
 }
 
 fn verify(f: &Fixture) -> TxVerdict {
+    verify_with(f, &[])
+}
+
+/// Verifies with `written`: the attribution rows of the slots the transaction wrote.
+fn verify_with(f: &Fixture, written: &[SlotRow]) -> TxVerdict {
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
     let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
-    verify_tx(f.tx, "fixture", &f.logs, &pre, &f.diff, &ctx)
+    verify_tx(f.tx, "fixture", &f.logs, &pre, &f.diff, written, &ctx)
 }
 
 fn key(n: u64) -> Step<'static> {
@@ -203,4 +208,65 @@ fn liquidation_fixture_verifies() {
     assert!(v.inexact.is_empty(), "{:?}", v.inexact);
     // The receiver's balance is among the compared values.
     assert!(v.compared >= 13, "{}", v.compared);
+}
+
+fn row(slot: U256, field: &str, changed: &[&str]) -> SlotRow {
+    SlotRow {
+        tx: B256::ZERO,
+        block: 0,
+        class: String::new(),
+        contract: "perps_manager".to_owned(),
+        slot,
+        pre: U256::ZERO,
+        post: U256::from(1),
+        path: None,
+        field: Some(field.to_owned()),
+        changed: changed.iter().map(|c| (*c).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn a_changed_value_is_counted_apart_from_one_that_only_stayed_equal() {
+    // Market config, leverage and margin mode are compared but no fill can move them: only the values the
+    // transaction changed are evidence about the reducer's arithmetic.
+    let v = verify(&load("taker_fill"));
+    assert!(v.changed > 0, "{v:?}");
+    assert!(v.changed < v.compared, "{v:?}");
+}
+
+#[test]
+fn an_in_scope_write_no_event_names_is_reported() {
+    const POSITION: &str =
+        "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].position";
+    const ORDER_RISK: &str =
+        "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].orderRisk";
+    let f = load("taker_fill");
+    let (market, user) = first_taker(&f);
+    let size_of = |user: u32| {
+        let path = [
+            Step::Member("tradingAccountByMarketId"),
+            key(market.into()),
+            key(user.into()),
+            Step::Member("position"),
+            Step::Member("size"),
+        ];
+        locate(&roots(), &layout(), TRADING_ACCOUNT, &path)
+            .unwrap()
+            .slot
+    };
+    let stranger = size_of(0xdead_beef);
+    let written = [
+        row(size_of(user), POSITION, &["size"]), // the taker's own position: seeded, so covered
+        row(stranger, POSITION, &["size"]),      // a position no event names
+        row(stranger + U256::from(2), ORDER_RISK, &["notional"]), // not state the reducer holds
+    ];
+    let v = verify_with(&f, &written);
+    assert!(v.error.is_none() && v.mismatches.is_empty(), "{v:?}");
+    let [uncovered] = v.uncovered.as_slice() else {
+        panic!("{:?}", v.uncovered)
+    };
+    assert!(
+        uncovered.contains(&format!("{stranger:#x}")) && uncovered.contains("size"),
+        "{uncovered}"
+    );
 }

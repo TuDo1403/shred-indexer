@@ -324,7 +324,7 @@ snapshot age, segment bytes written.
 
 ## 15. Open items and risks
 
-- After plan 3 (`docs/audit/2026-11-reducer-verification.md`: 238 mainnet transactions, 1,333 values, no mismatch)
+- After plan 3 (`docs/audit/2026-11-reducer-verification.md`: 238 mainnet transactions, 1,333 values compared of which 387 changed, no mismatch)
   two things remain inexact in the settled reducer, each detected and reported, never guessed:
   - A taker placement with a level that flips the position. Owner: plan 4 (order-book queue). A placement that
     ends exactly flat was shown to equal one aggregate fill on 5 transactions; adopting that is undecided.

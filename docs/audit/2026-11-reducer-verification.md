@@ -10,12 +10,19 @@ Date: 2026-11-11. Tool: `risex-audit verify` (plan 3). Input: the 238 distinct t
 |---|---|---|
 | Sampled | 238 | 1,333 |
 | With at least one event the reducer acts on | 121 | 1,333 |
+| Values the transaction changed | | 387 |
 | Every compared value equal, nothing inexact | 109 | |
 | Equal, with one or more positions reported inexact | 12 | |
 | With a mismatch | 0 | |
 | With an error | 0 | |
 
 - No value the reducer computed differs from what the transaction left in storage.
+- 387 of the 1,333 compared values were changed by their transaction. Those are the evidence for the arithmetic.
+  The other 946 (market config, a leverage or margin mode no event in the transaction sets, registry ids) only
+  show that the reducer left alone what the chain left alone.
+- No transaction wrote a position, collateral balance, open interest, market config or funding value that the
+  checks did not cover: every such slot in plan 2's attribution rows belongs to an entity one of the
+  transaction's handled events names.
 - 12 transactions contain a position the reducer reports as inexact instead of computing (section 2). Their
   affected fields are left out of the comparison; everything else in them was compared and is equal.
 - The other 117 transactions emitted only events the reducer ignores (order placement and cancellation with no
@@ -73,6 +80,11 @@ Inexact, by reason:
   `CollectedLiquidationFees` is an address, and the verifier looked its user id up in the registry's
   address-to-id mapping, which the transaction never reads (the contract holds the receiver as a user id in the
   fee storage). Fixed by seeding it from `liquidationFeeReceiverId`. Test: `liquidation_fixture_verifies`.
+- **Verifier, from review: two gaps in what it could show, both closed.** It only looked at entities the events
+  name, so a write to anyone else's position or balance would have passed unseen; it now reports every written
+  in-scope slot no check covers (`an_in_scope_write_no_event_names_is_reported`; 0 found). And its count of
+  compared values included values no event could move; it now also counts the changed ones
+  (`a_changed_value_is_counted_apart_from_one_that_only_stayed_equal`).
 - **Plan: one test case could not fail as written.** A Buy quote of `2^127` gives a stored quote of `-2^127`,
   which fits `int128`. The overflow test uses a Sell instead (`overflow_leaves_the_position_unchanged`).
 
@@ -98,6 +110,9 @@ since no sampled transaction ends on the other side and the rule is confirmed on
 - **Not exercised at all:** ADL, vault OTC, `OpenMarket`, `UpdateMarketConfig`, market and relayer fee tiers,
   default fees, a liquidation surcharge with no receiver, a taker placement that ends on the other side of zero,
   a liquidation that flips, a deposit or withdrawal in a token other than USDC.e.
+- **The uncovered-write check depends on plan 2's rows.** It names slots from `recordings/attribution.jsonl`; a
+  slot plan 2 could not name (0.1% of them) is not classified, and a transaction verified by `--tx` alone gets no
+  such check.
 - **Fee tiers are reduced but not compared with storage.** `UpdateFeeTier` appears in 2 transactions; only the
   registry lookup beside it was compared.
 - **Each transaction is verified alone.** State carried from one transaction to the next (the taker accumulator

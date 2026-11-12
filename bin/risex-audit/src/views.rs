@@ -357,14 +357,14 @@ pub fn compare_market(
 /// The first reason a number of the account is unknown.
 fn unknown_reason(view: &AccountView) -> Option<&'static str> {
     let leg = view.markets.iter().find_map(|leg| leg.unknown);
-    let reason = leg.or(view.stored.is_none().then_some(Unknown::OtherCollateral))?;
+    // No stored collateral is the sum's overflow: arithmetic where the contract's reverts.
+    let reason = leg.or(view.stored.is_none().then_some(Unknown::Projection))?;
     Some(match reason {
         Unknown::NoMark => "NoMark",
         Unknown::NoBook => "NoBook",
         Unknown::NoGaps => "NoGaps",
         Unknown::Projection => "Projection",
         Unknown::Credit => "Credit",
-        Unknown::OtherCollateral => "OtherCollateral",
     })
 }
 

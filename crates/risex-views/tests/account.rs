@@ -169,17 +169,36 @@ fn reduce_only_order_counts_in_size_not_notional() {
     assert_eq!(leg.order_notional, u(0));
 }
 
+const OTHER: alloy::primitives::Address =
+    alloy::primitives::address!("00000000000000000000000000000000000000c1");
+
 #[test]
-fn second_collateral_token_gives_no_collateral() {
+fn collateral_is_the_sum_over_the_tokens_at_par() {
+    // `CollateralManager._storedTotalTokenBalanceInUSDCByUserId` adds the WAD balances of every token.
     let mut s = base(100 * W);
-    let other = alloy::primitives::address!("00000000000000000000000000000000000000c1");
-    s.set_token_decimals(other, 18);
-    s.set_balance(other, USER, i(W));
+    s.set_token_decimals(OTHER, 18);
+    s.set_balance(OTHER, USER, i(-W));
     let view = account_view(&s, USER);
-    assert_eq!(view.stored, None);
-    assert_eq!(view.balances, None);
-    assert_eq!(view.cross_health, None);
-    assert!(view.total.is_some());
+    assert_eq!(view.stored, Some(i(99 * W)));
+    assert_eq!(view.balances.unwrap().collateral, i(99 * W));
+    assert!(view.cross_health.is_some());
+}
+
+#[test]
+fn token_without_configured_decimals_is_counted() {
+    // Decimals scale deposits; a balance is WAD whatever its token's are.
+    let mut s = base(100 * W);
+    s.set_balance(OTHER, USER, i(W));
+    assert_eq!(account_view(&s, USER).stored, Some(i(101 * W)));
+}
+
+#[test]
+fn collateral_that_overflows_is_unknown() {
+    let mut s = base(100 * W);
+    s.set_balance(USDC, USER, alloy::primitives::I256::MAX);
+    s.set_balance(OTHER, USER, i(1));
+    let view = account_view(&s, USER);
+    assert_eq!((view.stored, view.balances), (None, None));
 }
 
 #[test]

@@ -31,8 +31,6 @@ pub enum Unknown {
     /// An Isolated position's margin balance missed a maker credit the reducer could not compute, and
     /// nothing has set it since (`State::isolated_unknown`).
     Credit,
-    /// The account holds more than one collateral token; only one is valued.
-    OtherCollateral,
 }
 
 /// One active market of an account.
@@ -65,8 +63,7 @@ pub struct AccountView {
     pub user: u32,
     /// Its active markets, ascending id.
     pub markets: Vec<MarketLeg>,
-    /// Stored collateral, WAD. `None` when the account holds more than one token
-    /// ([`Unknown::OtherCollateral`]).
+    /// Stored collateral, WAD. `None` when the sum overflows, where the contract's reverts.
     pub stored: Option<I256>,
     /// The fold's sums. `None` when any leg's facts are unknown.
     pub total: Option<Facts>,
@@ -152,15 +149,14 @@ pub(crate) fn fold_with(
     }
 }
 
-/// The account's stored collateral: its balance in the one token it holds. Collateral is valued 1:1, as
-/// the contract sums token balances; an account with balances in two tokens gets none.
+/// The account's stored collateral: the sum of its WAD balances over the tokens, at par, as
+/// `CollateralManager._storedTotalTokenBalanceInUSDCByUserId` adds them. The contract's loop is over its
+/// supported tokens, which the reducer does not track (`SupportedTokenUpdated`); this one is over every
+/// token with a balance. The two differ only for a balance left in a token whose support was removed.
 fn stored(state: &State, user: u32) -> Option<I256> {
-    let mut held = state
-        .tokens()
-        .map(|token| state.balance(token, user))
-        .filter(|balance| !balance.is_zero());
-    let first = held.next().unwrap_or(I256::ZERO);
-    held.next().is_none().then_some(first)
+    state.balance_tokens().try_fold(I256::ZERO, |sum, token| {
+        sum.checked_add(state.balance(token, user))
+    })
 }
 
 /// Fills `leg` as far as the state knows its inputs; the error is the first input it does not know.

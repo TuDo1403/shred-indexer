@@ -105,6 +105,14 @@ fn deposited_collateral_credits_the_receiver_in_wad() {
     assert_eq!(s.balance(USDC, 7), i(3 * W / 2));
 }
 #[test]
+fn a_token_is_listed_once_a_balance_is_written_in_it() {
+    let mut s = state();
+    assert_eq!(s.balance_tokens().count(), 0);
+    s.apply(&CM, &deposit(ALICE, USDC, 1)).unwrap();
+    s.apply(&CM, &deposit(BOB, USDC, 1)).unwrap();
+    assert_eq!(s.balance_tokens().collect::<Vec<_>>(), [USDC]);
+}
+#[test]
 fn deposited_collateral_needs_a_registered_receiver_and_known_decimals() {
     let mut s = state();
     assert_eq!(

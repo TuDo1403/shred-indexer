@@ -88,6 +88,9 @@ pub struct State {
     pub(crate) markets: HashMap<u16, Market>,
     pub(crate) positions: HashMap<(u16, u32), Position>,
     pub(crate) balances: HashMap<(Address, u32), I256>,
+    /// Every token a balance was ever written in: what an account's collateral is summed over, without
+    /// a pass over all balances. Ordered, so that its encoding is the same on every run.
+    pub(crate) balance_tokens: BTreeSet<Address>,
     pub(crate) user_ids: HashMap<Address, u32>,
     /// The registry's other direction, to reject a second address for one id.
     pub(crate) accounts: HashMap<u32, Address>,
@@ -135,6 +138,7 @@ impl State {
             markets: HashMap::new(),
             positions: HashMap::new(),
             balances: HashMap::new(),
+            balance_tokens: BTreeSet::new(),
             user_ids: HashMap::new(),
             accounts: HashMap::new(),
             fee_tiers: HashMap::new(),
@@ -206,9 +210,14 @@ impl State {
             .copied()
             .unwrap_or_default()
     }
-    /// Seeds or replaces a collateral balance.
+    /// Seeds or replaces a collateral balance. Every balance write goes through here.
     pub fn set_balance(&mut self, token: Address, user: u32, v: I256) {
+        self.balance_tokens.insert(token);
         self.balances.insert((token, user), v);
+    }
+    /// Every token a balance was ever written in, ascending.
+    pub fn balance_tokens(&self) -> impl Iterator<Item = Address> + '_ {
+        self.balance_tokens.iter().copied()
     }
     /// The user id registered for an account.
     pub fn user_id(&self, account: &Address) -> Option<u32> {
@@ -313,10 +322,6 @@ impl State {
         self.token_decimals.insert(token, decimals);
     }
 
-    /// The collateral tokens whose decimals are configured.
-    pub fn tokens(&self) -> impl Iterator<Item = Address> + '_ {
-        self.token_decimals.keys().copied()
-    }
     /// Positions the reducer could not compute exactly, with why. Cleared by [`State::set_position`].
     pub fn inexact(&self) -> &[(u16, u32, Inexact)] {
         &self.inexact

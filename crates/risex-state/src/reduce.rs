@@ -663,8 +663,11 @@ impl State {
     }
 
     fn credit(&mut self, token: Address, user: u32, amount: I256) -> Result<(), ReduceError> {
-        let balance = self.balances.entry((token, user)).or_default();
-        *balance = balance.checked_add(amount).ok_or(MathError::Overflow)?;
+        let balance = self
+            .balance(token, user)
+            .checked_add(amount)
+            .ok_or(MathError::Overflow)?;
+        self.set_balance(token, user, balance);
         Ok(())
     }
 
@@ -1001,8 +1004,9 @@ impl State {
 
         // Everything is computed; nothing above wrote.
         market.open_interest = open_interest;
+        let quote_token = market.quote_token;
         if !pnl.is_zero() {
-            self.balances.insert((market.quote_token, user), balance);
+            self.set_balance(quote_token, user, balance);
         }
         self.positions.insert((market_id, user), position);
         // Remembered in case the placement turns out to be a liquidation: see `Liquidate`.
@@ -1050,8 +1054,9 @@ impl State {
 
         // Everything is computed; nothing above wrote.
         market.open_interest = open_interest;
+        let quote_token = market.quote_token;
         if !outcome.pnl.is_zero() {
-            self.balances.insert((market.quote_token, user), balance);
+            self.set_balance(quote_token, user, balance);
         }
         self.positions.insert((market_id, user), position);
         Ok(())

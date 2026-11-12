@@ -44,7 +44,8 @@ pub struct DiffSummary {
     pub compared: BTreeMap<&'static str, u64>,
     /// Fields that differ. An area without a difference has no entry.
     pub different: BTreeMap<&'static str, u64>,
-    /// Positions and balances left out because the left state's run reported them inexact.
+    /// What was left out because the left state's run reported it inexact: positions, balances, isolated
+    /// balances and gap entries, the gaps the left state does not know among them.
     pub excluded_inexact: u64,
 }
 
@@ -60,10 +61,11 @@ fn tier(tier: FeeTier) -> [(&'static str, String); 4] {
 /// Every field on which `left` and `right` differ, by area and key, and the counts.
 ///
 /// `inexact` is what the left state's run reported. Exactly what each report spoils is excluded, and
-/// counted: a `TakerFlip` the position and its owner's balances, an `IsolatedMakerCredit` the position
-/// (only its margin earmark is wrong, and the balance is exact), a `RestingGap` nothing (the account's
-/// gaps are unknown, which the gap comparison skips by itself). A key only one side holds is compared with the default the
-/// other side reads for it, so a position that is all zero on the side that has it is no difference.
+/// counted: a `TakerFlip` the position and its owner's balances, an `IsolatedMakerCredit` the position's
+/// isolated balance (only that earmark is wrong), a `RestingGap` the account's gaps in that market. A gap
+/// the left state does not know is excluded and counted the same way, reported or not. A key only one
+/// side holds is compared with the default the other side reads for it, so a position that is all zero
+/// on the side that has it is no difference.
 pub fn diff_states(
     left: &State,
     right: &State,
@@ -166,16 +168,24 @@ pub fn diff_states(
         );
     }
 
-    let excluded_pairs: BTreeSet<(u16, u32)> = inexact
-        .iter()
-        .filter(|(_, _, why)| *why != Inexact::RestingGap)
-        .map(|(market, user, _)| (*market, *user))
-        .collect();
-    let excluded_users: BTreeSet<u32> = inexact
-        .iter()
-        .filter(|(_, _, why)| *why == Inexact::TakerFlip)
-        .map(|(_, user, _)| *user)
-        .collect();
+    let mut excluded_pairs = BTreeSet::new();
+    let mut excluded_users = BTreeSet::new();
+    let mut excluded_isolated = BTreeSet::new();
+    let mut excluded_gaps = BTreeSet::new();
+    for &(market, user, why) in inexact {
+        match why {
+            Inexact::TakerFlip => {
+                excluded_pairs.insert((market, user));
+                excluded_users.insert(user);
+            }
+            Inexact::IsolatedMakerCredit => {
+                excluded_isolated.insert((market, user));
+            }
+            Inexact::RestingGap => {
+                excluded_gaps.insert((market, user));
+            }
+        }
+    }
     let mut excluded = 0;
 
     let positions: BTreeSet<(u16, u32)> = both
@@ -209,13 +219,17 @@ pub fn diff_states(
             &(a.margin_mode as u8),
             &(b.margin_mode as u8),
         );
-        field(
-            "position",
-            &key,
-            "isolatedUsdcBalance",
-            &a.isolated_balance,
-            &b.isolated_balance,
-        );
+        if excluded_isolated.contains(&(market, user)) {
+            excluded += 1;
+        } else {
+            field(
+                "position",
+                &key,
+                "isolatedUsdcBalance",
+                &a.isolated_balance,
+                &b.isolated_balance,
+            );
+        }
     }
 
     let balances: BTreeSet<(Address, u32)> = both
@@ -312,8 +326,7 @@ pub fn diff_states(
         }
     }
 
-    // An account whose gaps the left state reports as unknown is not compared: it was reported inexact
-    // when it became unknown.
+    // An account whose gaps were reported, or that the left state does not know, is not compared.
     let gap_markets: BTreeSet<u16> = both
         .iter()
         .flat_map(|s| s.gap_book().entries().map(|((market, _), _)| market))
@@ -333,8 +346,17 @@ pub fn diff_states(
             .map(|((_, user), _)| user)
             .chain(stored.iter().map(|(user, _)| *user))
             .collect();
-        gap_keys += users.len();
-        for diff in diff_gaps(market, left.gap_book(), &stored) {
+        let skipped: BTreeSet<u32> = users
+            .iter()
+            .copied()
+            .filter(|&user| {
+                excluded_gaps.contains(&(market, user)) || left.gaps(market, user).is_none()
+            })
+            .collect();
+        excluded += skipped.len();
+        gap_keys += users.len() - skipped.len();
+        let diffs = diff_gaps(market, left.gap_book(), &stored);
+        for diff in diffs.iter().filter(|diff| !skipped.contains(&diff.user)) {
             let key = format!("market {market} user {}", diff.user);
             field(
                 "gaps",

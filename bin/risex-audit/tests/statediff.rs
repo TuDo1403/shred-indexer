@@ -5,6 +5,7 @@ use alloy::primitives::{Address, I256, U256};
 use risex_audit::statediff::diff_states;
 use risex_state::{
     book::Book,
+    gaps::Gaps,
     position::Position,
     reduce::Inexact,
     state::{Contracts, Funding, Market, State},
@@ -146,25 +147,63 @@ fn inexact_exclusion_does_not_hide_another_user() {
     assert_eq!(keys, ["market 1 user 6", "market 2 user 5"]);
 }
 
-/// An uncredited Isolated maker has a wrong margin earmark and an exact collateral balance.
+/// An uncredited Isolated maker has a wrong margin earmark; the rest of its position and its collateral
+/// balance are exact.
 #[test]
-fn isolated_credit_report_excludes_the_position_and_not_the_balance() {
-    let mut left = with_quote(state(), 1, 5, -401);
+fn isolated_credit_report_excludes_only_the_isolated_balance() {
+    let mut left = state();
+    left.set_position(
+        1,
+        5,
+        Position {
+            size: 5,
+            isolated_balance: 77,
+            ..left.position(1, 5)
+        },
+    );
     left.set_balance(TOKEN, 5, I256::try_from(999).unwrap());
     let inexact = [(1, 5, Inexact::IsolatedMakerCredit)];
     let (diffs, summary) = diff_states(&left, &state(), &inexact);
-    let found: Vec<&str> = diffs.iter().map(|diff| diff.area).collect();
-    assert_eq!(found, ["balance"]);
+    let found: Vec<(&str, &str)> = diffs
+        .iter()
+        .map(|diff| (diff.area, diff.field.as_str()))
+        .collect();
+    assert_eq!(found, [("position", "size"), ("balance", "balance")]);
     assert_eq!(summary.excluded_inexact, 1);
+    assert_eq!(summary.compared["position"], 2);
 }
 
 /// A gap that could not be computed leaves the position and the balance exact.
 #[test]
-fn resting_gap_report_excludes_nothing() {
-    let left = with_quote(state(), 1, 5, -401);
+fn resting_gap_report_excludes_only_the_gaps() {
+    let mut left = with_quote(state(), 1, 5, -401);
+    // Known to the left state again, yet reported: not compared.
+    left.seed_gaps(1, 5, Gaps { bid: 3, ask: 0 });
+    left.seed_gaps(1, 6, Gaps { bid: 4, ask: 0 });
     let (diffs, summary) = diff_states(&left, &state(), &[(1, 5, Inexact::RestingGap)]);
-    assert_eq!(diffs.len(), 1);
-    assert_eq!(summary.excluded_inexact, 0);
+    let found: Vec<(&str, &str)> = diffs
+        .iter()
+        .map(|diff| (diff.area, diff.key.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [("position", "market 1 user 5"), ("gaps", "market 1 user 6")]
+    );
+    assert_eq!(summary.excluded_inexact, 1);
+    assert_eq!(summary.compared["gaps"], 1);
+}
+
+/// Nothing was compared for a gap the left state does not know, so it is not among the compared.
+#[test]
+fn gap_unknown_on_the_left_is_excluded_not_compared() {
+    let mut left = state();
+    left.gap_book_mut().set_unknown(1, 5);
+    let mut right = state();
+    right.seed_gaps(1, 5, Gaps { bid: 3, ask: 0 });
+    let (diffs, summary) = diff_states(&left, &right, &[]);
+    assert!(diffs.is_empty(), "{diffs:?}");
+    assert_eq!(summary.excluded_inexact, 1);
+    assert_eq!(summary.compared["gaps"], 0);
 }
 
 #[test]
@@ -190,7 +229,7 @@ fn every_other_area_reports_its_difference() {
     left.set_market(1, market);
     left.set_default_fees(1, 2);
     left.register(Address::repeat_byte(9), 9);
-    left.seed_gaps(1, 5, risex_state::gaps::Gaps { bid: 3, ask: 0 });
+    left.seed_gaps(1, 5, Gaps { bid: 3, ask: 0 });
     left.oracle_mut().market_mut(1).impact_bid = U256::from(1);
     let (diffs, _) = diff_states(&left, &state(), &[]);
     let found: Vec<(&str, &str)> = diffs

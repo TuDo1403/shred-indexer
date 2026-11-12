@@ -180,3 +180,56 @@ fn a_registered_feed_is_known() {
         .unwrap();
     assert!(s.prices(M).is_some());
 }
+
+const NEW_FEED: alloy::primitives::B256 = alloy::primitives::B256::repeat_byte(9);
+
+/// The seeded market, its mark feed rebound to a feed that was only just registered.
+fn rebound_to_a_registered_feed() -> risex_state::state::State {
+    let mut s = seeded();
+    let registered = risex_abi::Event::Risex(risex_abi::RisexEventsEvents::FeedRegistered(
+        risex_abi::RisexEvents::FeedRegistered { priceId: NEW_FEED },
+    ));
+    s.apply(&ORACLE, &registered).unwrap();
+    s.apply(&ORACLE, &feeds_configured(M, NEW_FEED, INDEX_FEED))
+        .unwrap();
+    s
+}
+
+#[test]
+fn a_registered_feed_without_a_stork_observation_is_not_seeded() {
+    // Registration says the policy is zero, not what Stork holds for the id: a mark from a Stork value of
+    // zero would be the fallback's or none, and the checkpoint would fail on a guess.
+    let mut s = rebound_to_a_registered_feed();
+    assert!(!s.oracle().is_seeded(M));
+    assert_eq!(s.prices(M), None);
+    assert_eq!(
+        s.apply(&ORACLE, &oracle_data(M, e18(1), e18(1))),
+        Ok(Applied::Ignored)
+    );
+    s.apply(&STORK, &value_update(NEW_FEED, 850 * NS, 100 * W))
+        .unwrap();
+    assert!(s.oracle().is_seeded(M));
+    assert!(s.prices(M).is_some());
+}
+
+#[test]
+fn a_fallback_price_does_not_seed_a_registered_feed() {
+    let mut s = rebound_to_a_registered_feed();
+    s.apply(&ORACLE, &fallback(NEW_FEED, e18(100), 990 * NS))
+        .unwrap();
+    assert!(!s.oracle().is_seeded(M));
+}
+
+#[test]
+fn a_registered_fallback_only_feed_is_seeded() {
+    let mut s = rebound_to_a_registered_feed();
+    s.apply(&ORACLE, &fallback_only(NEW_FEED, true)).unwrap();
+    assert!(s.oracle().is_seeded(M));
+}
+
+#[test]
+fn a_registered_halted_feed_is_seeded() {
+    let mut s = rebound_to_a_registered_feed();
+    s.apply(&ORACLE, &halt(NEW_FEED, true)).unwrap();
+    assert!(s.oracle().is_seeded(M));
+}

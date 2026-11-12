@@ -244,7 +244,8 @@ impl State {
                     i128::try_from(e.premiumEma).map_err(|_| MathError::Overflow)?;
                 Ok(Applied::Changed)
             }
-            // A new feed: its policy is all zero, so it is known from here on.
+            // A new feed: its policy is all zero, so that is known from here on. Its Stork observation is
+            // not, until a `ValueUpdate` (see `Oracle::is_seeded`).
             Ev::FeedRegistered(e) if *emitter == c.oracle => {
                 self.oracle.feed_mut(e.priceId);
                 Ok(Applied::Changed)

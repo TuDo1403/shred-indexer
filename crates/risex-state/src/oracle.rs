@@ -98,7 +98,8 @@ pub struct Prices {
 /// An event sets the fields it carries, but it does not say what the others held before it. So a feed or
 /// a market is only *seeded* once its whole state is known: read from storage through [`Oracle::feed_mut`]
 /// / [`Oracle::market_mut`], or, for a feed, announced as new by `FeedRegistered`. Without that there is no
-/// mark: a price computed from a default age limit or default impact prices would be a guess.
+/// mark: a price computed from a default age limit or default impact prices would be a guess. A feed's
+/// Stork observation is not part of either: see [`Oracle::is_seeded`].
 #[derive(Default, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Oracle {
     feeds: HashMap<B256, Feed>,
@@ -141,14 +142,26 @@ impl Oracle {
     }
 
     /// Whether everything the market's mark depends on is known: the market is seeded, and both feeds it
-    /// is bound to are.
+    /// is bound to are, each with its Stork observation.
     pub fn is_seeded(&self, market: u16) -> bool {
         self.seeded_markets.contains(&market)
             && self.markets.get(&market).is_some_and(|m| {
                 [m.index_feed, m.mark_feed]
                     .iter()
-                    .all(|id| id.is_some_and(|id| self.seeded_feeds.contains(&id)))
+                    .all(|id| id.is_some_and(|id| self.feed_known(&id)))
             })
+    }
+
+    /// A seeded feed whose Stork observation is known. Seeding a feed gives its policy, and a registered
+    /// feed was never read: a real observation has a non-zero timestamp, so zero means none was imported
+    /// and no `ValueUpdate` has come. A halted feed has no price and a fallback-only feed does not read
+    /// Stork, so both are known without it.
+    fn feed_known(&self, id: &B256) -> bool {
+        self.seeded_feeds.contains(id)
+            && self
+                .feeds
+                .get(id)
+                .is_some_and(|f| f.stork_timestamp_ns != 0 || f.halted || f.fallback_only)
     }
 
     /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market is not

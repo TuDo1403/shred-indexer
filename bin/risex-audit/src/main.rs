@@ -9,6 +9,7 @@ use risex_audit::{
     report::{self, ReportArgs},
     shadow::{self, ShadowArgs},
     statediff::{self, DiffArgs},
+    stats::{self, StatsArgs},
     verify::{self, VerifyArgs},
     views::{self, ViewsArgs},
 };
@@ -47,6 +48,8 @@ enum Command {
     /// Compare the views computed from a snapshot with the contract's views at its block; exits with 1
     /// when a number differs, one was skipped as unknown, or nothing was compared.
     Views(ViewsArgs),
+    /// Print how large a snapshot's order books are: levels, entries, leading tombstones, segments.
+    Stats(StatsArgs),
 }
 
 #[tokio::main]
@@ -66,6 +69,7 @@ async fn main() -> eyre::Result<()> {
         }
         Command::DiffSnapshots(args) => statediff::run(&args),
         Command::Views(args) => views::run(args).await,
+        Command::Stats(args) => stats::run(&args).map(|()| true),
     }?;
     if !passed {
         std::process::exit(1);

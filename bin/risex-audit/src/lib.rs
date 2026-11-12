@@ -13,6 +13,7 @@ pub mod report;
 pub mod resolve;
 pub mod shadow;
 pub mod statediff;
+pub mod stats;
 pub mod trace;
 pub mod verify;
 pub mod views;

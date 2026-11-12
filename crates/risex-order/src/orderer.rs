@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
-use alloy::primitives::Log;
+use alloy::primitives::{B256, Log};
 use risex_source::{
     Block, TxLogs,
     shred::{Shred, ShredTx},
@@ -55,6 +55,20 @@ pub enum Cause {
     Logs,
 }
 
+
+/// A sealed block the orderer cannot take.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum OrderError {
+    /// Sealed blocks must arrive one by one in chain order.
+    #[error("sealed block {got} arrived, {expected} was next")]
+    OutOfOrder {
+        /// The block the orderer is waiting for.
+        expected: u64,
+        /// The block it was given.
+        got: u64,
+    },
+}
+
 /// Counters since the orderer started.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Stats {
@@ -87,6 +101,38 @@ struct Buf {
     emitted: usize,
     /// A shred was missed: nothing more is taken into or emitted from this buffer.
     broken: bool,
+}
+
+
+/// The transactions that emitted logs, as the seal check compares them. Transactions without logs change no
+/// reducer state, and shreds are not required to carry them.
+fn log_bearing(txs: &[TxLogs]) -> impl Iterator<Item = (B256, &[Log])> {
+    txs.iter()
+        .filter(|tx| !tx.logs.is_empty())
+        .map(|tx| (tx.tx_hash, tx.logs.as_slice()))
+}
+
+/// Every transaction's position and hash: where shreds and receipts can differ without the logs differing.
+fn ids(txs: &[TxLogs]) -> impl Iterator<Item = (u32, B256)> {
+    txs.iter().map(|tx| (tx.tx_index, tx.tx_hash))
+}
+
+impl Buf {
+    /// Why pending, fed from this buffer, does not hold exactly `block`; `None` when it does.
+    fn mismatch(&self, block: &Block) -> Option<Cause> {
+        // Shreds of a block can still arrive after pending moved past it (a later block's first shred
+        // overtook them). They sit in the buffer unemitted, so pending lacks them.
+        if self.broken || self.emitted != self.txs.len() {
+            return Some(Cause::Broken);
+        }
+        let mut sealed = log_bearing(&block.txs);
+        let is_prefix = log_bearing(&self.txs).all(|tx| sealed.next() == Some(tx));
+        match (is_prefix, sealed.next()) {
+            (false, _) => Some(Cause::Logs),
+            (true, Some(_)) => Some(Cause::Incomplete),
+            (true, None) => (self.timestamp != block.timestamp).then_some(Cause::Timestamp),
+        }
+    }
 }
 
 /// Merges shreds and sealed blocks into one ordered stream. See the module documentation.
@@ -183,6 +229,65 @@ impl Orderer {
             buf.broken = true;
             self.stats.broken_blocks += 1;
         }
+    }
+
+
+    /// Takes the next sealed block, which must be [`Self::next_sealed`], and appends to `out` its seal and
+    /// whatever pending needs to agree with it.
+    pub fn on_sealed(&mut self, block: Block, out: &mut Vec<Ordered>) -> Result<(), OrderError> {
+        let n = block.number;
+        if n != self.next_sealed {
+            return Err(OrderError::OutOfOrder {
+                expected: self.next_sealed,
+                got: n,
+            });
+        }
+        let buf = self.bufs.remove(&n);
+        // A block with no buffer was joined part-way, which is a block with shreds missing.
+        let mismatch = buf
+            .as_ref()
+            .map_or(Some(Cause::Broken), |b| b.mismatch(&block));
+        self.stats.timestamp_mismatches += u64::from(mismatch == Some(Cause::Timestamp));
+        if let Some(cause) = mismatch {
+            // Pending holds something the chain may not: a transaction of this block, or, when it is in a
+            // later block, everything it emitted after this one. Without that there is nothing to undo, and
+            // catching up from receipts alone never costs a rollback.
+            if self.pending_tip > n || buf.is_some_and(|b| b.emitted > 0) {
+                out.push(Ordered::Rollback { block: n, cause });
+                self.stats.rollbacks += 1;
+                for later in self.bufs.values_mut() {
+                    later.emitted = 0;
+                }
+            }
+            out.extend(block.txs.iter().map(|tx| Ordered::Tx {
+                block: n,
+                timestamp: block.timestamp,
+                tx: tx.clone(),
+            }));
+            self.stats.seals_from_receipts += 1;
+            self.pending_tip = n + 1;
+            out.push(Ordered::Seal {
+                block,
+                from_shreds: false,
+            });
+        } else {
+            let same_txs = buf.is_some_and(|b| ids(&b.txs).eq(ids(&block.txs)));
+            self.stats.logless_differences += u64::from(!same_txs);
+            self.stats.seals_from_shreds += 1;
+            self.pending_tip = self.pending_tip.max(n + 1);
+            out.push(Ordered::Seal {
+                block,
+                from_shreds: true,
+            });
+        }
+        self.next_sealed = n + 1;
+        self.drain(out);
+        Ok(())
+    }
+
+    /// Whether pending holds a transaction of a block that has not sealed.
+    pub fn pending_ahead(&self) -> bool {
+        self.bufs.values().any(|b| b.emitted > 0)
     }
 
     /// The first block whose sealed receipts have not arrived.

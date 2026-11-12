@@ -57,7 +57,7 @@ pub fn tx(tx_index: u32, seed: u8) -> TxLogs {
 }
 
 /// A transaction that emitted nothing.
-pub fn logless(tx_index: u32, seed: u8) -> TxLogs {
+pub const fn logless(tx_index: u32, seed: u8) -> TxLogs {
     TxLogs {
         tx_index,
         tx_hash: B256::repeat_byte(seed),
@@ -65,7 +65,7 @@ pub fn logless(tx_index: u32, seed: u8) -> TxLogs {
     }
 }
 
-pub fn sealed_of(block: u64, txs: Vec<TxLogs>) -> Block {
+pub const fn sealed_of(block: u64, txs: Vec<TxLogs>) -> Block {
     Block {
         number: block,
         hash: B256::repeat_byte(0xb0),

@@ -3642,6 +3642,7 @@ dependencies = [
  "alloy",
  "risex-source",
  "serde",
+ "thiserror",
 ]
 
 [[package]]

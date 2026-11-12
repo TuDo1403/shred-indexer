@@ -6,4 +6,4 @@
 
 mod orderer;
 
-pub use orderer::{Cause, Ordered, Orderer, Stats, tx_logs};
+pub use orderer::{Cause, OrderError, Ordered, Orderer, Stats, tx_logs};

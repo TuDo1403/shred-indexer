@@ -1,7 +1,7 @@
 //! Read-only questions to the book: the boundary of a flipping taker level (Q§3) and a user's projected
 //! chunks (Q§4.1).
 
-use super::{Book, BookError, weight};
+use super::{Book, BookError, Order, weight};
 use crate::ids::{RestingOrderId, Side};
 
 /// Order slots of one user per side of a book: the slot is seven bits of the order id.
@@ -15,6 +15,16 @@ impl Book {
             .filter_map(|slot| self.open_steps(RestingOrderId::new(side, user, slot)))
             .map(u64::from)
             .sum()
+    }
+
+    /// The user's resting orders, both sides: a lookup per slot, no scan of the book.
+    pub fn user_orders(&self, user: u32) -> impl Iterator<Item = (RestingOrderId, &Order)> + '_ {
+        [Side::Buy, Side::Sell].into_iter().flat_map(move |side| {
+            (0..SLOTS).filter_map(move |slot| {
+                let id = RestingOrderId::new(side, user, slot);
+                self.order(id).map(|order| (id, order))
+            })
+        })
     }
 
     /// `getCurrentFillBoundary`: the three runs of the level's tail segment around the maker that holds

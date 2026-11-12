@@ -1,0 +1,226 @@
+//! One account's margin, balances and health: the contract's portfolio fold (M§5.1, M§5.2) over the
+//! mirrored positions, pending chunks, orders, gaps, marks and funding. The arithmetic is
+//! `risex_state::margin`'s; this module only gathers its inputs.
+
+use alloy::primitives::{I256, U256};
+use risex_state::{
+    book::{Book, ProjectedChunk},
+    gaps::Gaps,
+    ids::{Side, tick_price},
+    margin::{
+        Balances, Facts, Health, Isolated, MarketInput, balances, health, isolated, market_facts,
+    },
+    math::{MathError, mul_wad},
+    position::{MarginMode, Position},
+    projection::project,
+    state::State,
+};
+
+/// Why a number of a view is `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unknown {
+    /// The market has no mark at the state's block time: the contract's views revert there.
+    NoMark,
+    /// The market has no order-book mirror, so the account's order sizes and pending fills are unknown.
+    NoBook,
+    /// The account's resting gaps are unknown and it has resting size, which the reserve multiplies.
+    NoGaps,
+    /// The pending chunks could not be projected onto the position, an Isolated position's credit is
+    /// unknown, or the fold's arithmetic failed where the contract's would revert.
+    Projection,
+    /// The account holds more than one collateral token; only one is valued.
+    OtherCollateral,
+}
+
+/// One active market of an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarketLeg {
+    /// The market.
+    pub market: u16,
+    /// The projected position with its effective leverage; the stored one when the projection is unknown.
+    pub position: Position,
+    /// Effective resting buy size, WAD, reduce-only orders included; 0 when the market has no book.
+    pub buy: U256,
+    /// Effective resting sell size, WAD.
+    pub sell: U256,
+    /// Sum over the ordinary open orders of `floor(open size * price / 1e18)` (M§5.7).
+    pub order_notional: U256,
+    /// What the market adds to the fold. `None` when an input is unknown.
+    pub facts: Option<Facts>,
+    /// The position's own balance and margins: only for an Isolated position with a size and a mark.
+    pub isolated: Option<Isolated>,
+    /// That balance against that maintenance margin.
+    pub isolated_health: Option<Health>,
+    /// The first input that is unknown, if any.
+    pub unknown: Option<Unknown>,
+}
+
+/// An account's margin numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountView {
+    /// The account's user id.
+    pub user: u32,
+    /// Its active markets, ascending id.
+    pub markets: Vec<MarketLeg>,
+    /// Stored collateral, WAD. `None` when the account holds more than one token
+    /// ([`Unknown::OtherCollateral`]).
+    pub stored: Option<I256>,
+    /// The fold's sums. `None` when any leg's facts are unknown.
+    pub total: Option<Facts>,
+    /// Total collateral, Cross balance and free Cross margin.
+    pub balances: Option<Balances>,
+    /// The Cross balance against the Cross maintenance margin.
+    pub cross_health: Option<Health>,
+}
+
+/// The view of `user`, its active markets found by probing every market: those where its stored position
+/// has a size or it holds an order. A pending chunk belongs to an order the book still holds, so it needs
+/// no probe of its own.
+pub fn account_view(state: &State, user: u32) -> AccountView {
+    let mut markets: Vec<u16> = state
+        .markets()
+        .map(|(id, _)| id)
+        .filter(|&id| {
+            state.position(id, user).size != 0
+                || state
+                    .book(id)
+                    .is_some_and(|book| book.user_orders(user).next().is_some())
+        })
+        .collect();
+    markets.sort_unstable();
+    fold_account(state, user, &markets)
+}
+
+/// The view of `user` over `markets`, its active markets in ascending order.
+pub fn fold_account(state: &State, user: u32, markets: &[u16]) -> AccountView {
+    fold_with(state, user, markets, |_, book| {
+        book.projected_chunks(user).ok()
+    })
+}
+
+/// [`fold_account`] with the source of the user's pending chunks in a market given: `None` when they
+/// cannot be projected. The sweep passes chunks it projected once per book.
+pub(crate) fn fold_with(
+    state: &State,
+    user: u32,
+    markets: &[u16],
+    chunks: impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+) -> AccountView {
+    let legs: Vec<MarketLeg> = markets
+        .iter()
+        .map(|&market| {
+            let mut leg = MarketLeg {
+                market,
+                position: state.position(market, user),
+                buy: U256::ZERO,
+                sell: U256::ZERO,
+                order_notional: U256::ZERO,
+                facts: None,
+                isolated: None,
+                isolated_health: None,
+                unknown: None,
+            };
+            leg.unknown = fill(&mut leg, state, user, &chunks).err();
+            leg
+        })
+        .collect();
+    let total = legs.iter().try_fold(Facts::default(), |mut total, leg| {
+        total.add(&leg.facts?).ok()?;
+        Some(total)
+    });
+    let stored = stored(state, user);
+    let balances = stored
+        .zip(total.as_ref())
+        .and_then(|(stored, total)| balances(stored, total).ok());
+    AccountView {
+        user,
+        markets: legs,
+        stored,
+        total,
+        balances,
+        cross_health: balances
+            .zip(total)
+            .and_then(|(balances, total)| health(balances.cross_balance, total.mm).ok()),
+    }
+}
+
+/// The account's stored collateral: its balance in the one token it holds. Collateral is valued 1:1, as
+/// the contract sums token balances; an account with balances in two tokens gets none.
+fn stored(state: &State, user: u32) -> Option<I256> {
+    let mut held = state
+        .tokens()
+        .map(|token| state.balance(token, user))
+        .filter(|balance| !balance.is_zero());
+    let first = held.next().unwrap_or(I256::ZERO);
+    held.next().is_none().then_some(first)
+}
+
+/// Fills `leg` as far as the state knows its inputs; the error is the first input it does not know.
+fn fill(
+    leg: &mut MarketLeg,
+    state: &State,
+    user: u32,
+    chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+) -> Result<(), Unknown> {
+    let math = |_: MathError| Unknown::Projection;
+    let stored = leg.position;
+    let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
+    if leg.position.leverage == 0 {
+        leg.position.leverage = market.max_leverage;
+    }
+    let book = state.book(leg.market).ok_or(Unknown::NoBook)?;
+
+    let step = U256::from(book.step_size());
+    leg.buy = U256::from(book.resting_steps(user, Side::Buy)) * step;
+    leg.sell = U256::from(book.resting_steps(user, Side::Sell)) * step;
+    for (id, order) in book.user_orders(user) {
+        if !order.reduce_only {
+            let open = U256::from(book.open_steps(id).unwrap_or(0)) * step;
+            let notional =
+                mul_wad(open, tick_price(order.tick, book.step_price())).map_err(math)?;
+            leg.order_notional += notional;
+        }
+    }
+
+    let gaps = state.gaps(leg.market, user);
+    let chunks = chunks(leg.market, book).ok_or(Unknown::Projection)?;
+    let projected = project(
+        stored,
+        &chunks,
+        book.step_size(),
+        book.step_price(),
+        market.max_leverage,
+        gaps,
+    )
+    .map_err(math)?;
+    if projected.credit_unknown {
+        return Err(Unknown::Projection);
+    }
+    leg.position = projected.position;
+
+    let gaps = match gaps {
+        Some(gaps) => gaps,
+        // The reserve multiplies each gap by the resting size on its side.
+        None if leg.buy.is_zero() && leg.sell.is_zero() => Gaps::default(),
+        None => return Err(Unknown::NoGaps),
+    };
+    let prices = state.prices(leg.market).ok_or(Unknown::NoMark)?;
+    let input = MarketInput {
+        position: leg.position,
+        pnl: projected.pnl,
+        buy: leg.buy,
+        sell: leg.sell,
+        order_notional: leg.order_notional,
+        gaps,
+        mark: prices.mark,
+        accumulated_funding: market.funding.accumulated,
+        maintenance_margin_factor: market.maintenance_margin_factor,
+    };
+    leg.facts = Some(market_facts(&input).map_err(math)?);
+    if leg.position.margin_mode == MarginMode::Isolated && leg.position.size != 0 {
+        let own = isolated(&input).map_err(math)?;
+        leg.isolated_health = Some(health(own.balance, own.mm).map_err(math)?);
+        leg.isolated = Some(own);
+    }
+    Ok(())
+}

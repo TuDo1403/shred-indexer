@@ -1,0 +1,201 @@
+//! The account view: margin, balances and health folded from the state.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use common::*;
+use risex_state::{
+    ids::Side,
+    margin::{Facts, Health},
+    position::MarginMode,
+    projection::project,
+};
+use risex_views::{Unknown, account_view};
+
+#[test]
+fn cross_account_with_orders() {
+    let view = account_view(&base(100 * W), USER);
+    let total = view.total.unwrap();
+    assert_eq!(total.im, u(31 * W));
+    assert_eq!(total.mm, u(4 * W));
+    assert_eq!(total.unsettled, i(50 * W));
+    assert_eq!(view.stored, Some(i(100 * W)));
+    assert_eq!(view.balances.unwrap().cross_balance, i(150 * W));
+    assert_eq!(view.cross_health, Some(Health::Healthy));
+    let leg = &view.markets[0];
+    assert_eq!((leg.market, leg.buy, leg.sell), (M, u(W), u(5 * W)));
+    assert_eq!(leg.order_notional, u(604 * W));
+    assert_eq!(leg.unknown, None);
+}
+
+#[test]
+fn below_maintenance_is_liquidatable() {
+    let view = account_view(&base(-47 * W), USER);
+    assert_eq!(view.balances.unwrap().cross_balance, i(3 * W));
+    assert_eq!(view.cross_health, Some(Health::Liquidatable));
+}
+
+#[test]
+fn closeout_band() {
+    let view = account_view(&base(-48 * W), USER);
+    assert_eq!(view.balances.unwrap().cross_balance, i(2 * W));
+    assert_eq!(view.cross_health, Some(Health::Closeout));
+}
+
+#[test]
+fn pending_chunks_are_projected() {
+    let mut s = state();
+    rest(&mut s, USER, Side::Buy, 1000, 1000);
+    take(&mut s, 1000, 1000);
+    let view = account_view(&s, USER);
+    let leg = &view.markets[0];
+    assert_eq!(leg.position.size, W);
+    assert_eq!(leg.position.quote, -100 * W);
+    assert_eq!(leg.buy, u(0));
+    let chunks = s.book(M).unwrap().projected_chunks(USER).unwrap();
+    assert_eq!(chunks.len(), 1);
+    let projected = project(
+        s.position(M, USER),
+        &chunks,
+        STEP_SIZE,
+        STEP_PRICE,
+        20,
+        s.gaps(M, USER),
+    )
+    .unwrap();
+    assert_eq!(view.total.unwrap().pnl, projected.pnl);
+    assert_eq!(leg.position, projected.position);
+}
+
+#[test]
+fn isolated_position() {
+    let mut s = base(100 * W);
+    let mut p = base_position();
+    p.margin_mode = MarginMode::Isolated;
+    p.isolated_balance = 20 * W as u128;
+    s.set_position(M, USER, p);
+    let view = account_view(&s, USER);
+    let leg = &view.markets[0];
+    let isolated = leg.isolated.unwrap();
+    assert_eq!(isolated.balance, i(70 * W));
+    assert_eq!(isolated.mm, u(2_666_666_666_666_666_667));
+    assert_eq!(leg.isolated_health, Some(Health::Healthy));
+    let total = view.total.unwrap();
+    // 20 isolated + 604 of order notional at leverage 10 + a reserve of 1.
+    assert_eq!(total.usage, u(81 * W + 4 * W / 10));
+    assert_eq!(total.mm, u(0));
+    assert_eq!(view.cross_health, Some(Health::Healthy));
+}
+
+#[test]
+fn cross_position_has_no_isolated_numbers() {
+    let view = account_view(&base(100 * W), USER);
+    assert_eq!(view.markets[0].isolated, None);
+    assert_eq!(view.markets[0].isolated_health, None);
+}
+
+#[test]
+fn market_without_a_book_is_unknown() {
+    let mut s = base(100 * W);
+    s.take_book(M);
+    let view = account_view(&s, USER);
+    let leg = &view.markets[0];
+    assert_eq!(leg.unknown, Some(Unknown::NoBook));
+    assert_eq!(leg.facts, None);
+    assert_eq!((leg.buy, leg.sell), (u(0), u(0)));
+    assert_eq!(leg.position.size, 2 * W);
+    assert_eq!(view.total, None);
+    assert_eq!(view.balances, None);
+    assert_eq!(view.cross_health, None);
+}
+
+#[test]
+fn stale_mark_is_unknown() {
+    let mut s = base(100 * W);
+    s.begin_block(NOW + 151);
+    let view = account_view(&s, USER);
+    assert_eq!(view.markets[0].unknown, Some(Unknown::NoMark));
+    assert_eq!(view.total, None);
+}
+
+#[test]
+fn stale_mark_elsewhere_leaves_an_account_alone() {
+    let mut s = base(100 * W);
+    add_market(&mut s, 2);
+    // Market 2 loses its mark; the account has nothing there.
+    s.oracle_mut().market_mut(2).mark_feed = None;
+    assert_eq!(account_view(&s, USER), account_view(&base(100 * W), USER));
+}
+
+#[test]
+fn unknown_gaps_with_resting_size() {
+    let mut s = state();
+    rest(&mut s, USER, Side::Buy, 1000, 990);
+    s.gap_book_mut().set_unknown(M, USER);
+    let view = account_view(&s, USER);
+    assert_eq!(view.markets[0].unknown, Some(Unknown::NoGaps));
+    assert_eq!(view.total, None);
+}
+
+#[test]
+fn unknown_gaps_without_orders_use_zero() {
+    let mut s = state();
+    s.set_position(M, USER, base_position());
+    s.gap_book_mut().set_unknown(M, USER);
+    let view = account_view(&s, USER);
+    assert_eq!(view.markets[0].unknown, None);
+    // Skew 2 at the mark of 100, leverage 10, no reserve.
+    assert_eq!(view.markets[0].facts.unwrap().im, u(20 * W));
+}
+
+#[test]
+fn flat_account_has_no_legs() {
+    let mut s = state();
+    s.set_balance(USDC, USER, i(5 * W));
+    let view = account_view(&s, USER);
+    assert!(view.markets.is_empty());
+    assert_eq!(view.total, Some(Facts::default()));
+    assert_eq!(view.balances.unwrap().collateral, i(5 * W));
+    assert_eq!(view.cross_health, Some(Health::Healthy));
+}
+
+#[test]
+fn reduce_only_order_counts_in_size_not_notional() {
+    let mut s = state();
+    rest_in(&mut s, M, USER, Side::Sell, 0, 1000, 1010, true);
+    let view = account_view(&s, USER);
+    let leg = &view.markets[0];
+    assert_eq!(leg.sell, u(W));
+    assert_eq!(leg.order_notional, u(0));
+}
+
+#[test]
+fn second_collateral_token_gives_no_collateral() {
+    let mut s = base(100 * W);
+    let other = alloy::primitives::address!("00000000000000000000000000000000000000c1");
+    s.set_token_decimals(other, 18);
+    s.set_balance(other, USER, i(W));
+    let view = account_view(&s, USER);
+    assert_eq!(view.stored, None);
+    assert_eq!(view.balances, None);
+    assert_eq!(view.cross_health, None);
+    assert!(view.total.is_some());
+}
+
+#[test]
+fn user_orders_are_the_users_own_on_both_sides() {
+    let mut s = base(0);
+    rest(&mut s, 9, Side::Buy, 10, 980);
+    rest_in(&mut s, M, USER, Side::Sell, 127, 7, 1020, false);
+    let mut ticks: Vec<u32> = s
+        .book(M)
+        .unwrap()
+        .user_orders(USER)
+        .map(|(id, order)| {
+            assert_eq!(id.owner(), USER);
+            order.tick
+        })
+        .collect();
+    ticks.sort_unstable();
+    assert_eq!(ticks, [990, 1010, 1020]);
+}

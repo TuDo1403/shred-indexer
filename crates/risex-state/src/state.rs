@@ -301,6 +301,11 @@ impl State {
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {
         self.token_decimals.insert(token, decimals);
     }
+
+    /// The collateral tokens whose decimals are configured.
+    pub fn tokens(&self) -> impl Iterator<Item = Address> + '_ {
+        self.token_decimals.keys().copied()
+    }
     /// Positions the reducer could not compute exactly, with why. Cleared by [`State::set_position`].
     pub fn inexact(&self) -> &[(u16, u32, Inexact)] {
         &self.inexact

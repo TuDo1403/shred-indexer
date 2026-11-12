@@ -3702,6 +3702,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-views"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "risex-state",
+]
+
+[[package]]
 name = "rlp"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

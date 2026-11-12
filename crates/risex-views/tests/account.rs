@@ -199,3 +199,39 @@ fn user_orders_are_the_users_own_on_both_sides() {
     ticks.sort_unstable();
     assert_eq!(ticks, [990, 1010, 1020]);
 }
+
+#[test]
+fn orders_in_a_market_without_a_book_cannot_be_ruled_out() {
+    // Market 2 has no book: whether the account rests orders there is unknown, and they would count in
+    // its Cross margin.
+    let mut s = base(100 * W);
+    add_market(&mut s, 2);
+    s.take_book(2);
+    let view = account_view(&s, USER);
+    assert_eq!(view.markets.len(), 2);
+    assert_eq!(view.markets[0].unknown, None);
+    assert_eq!(
+        (view.markets[1].market, view.markets[1].unknown),
+        (2, Some(Unknown::NoBook))
+    );
+    assert_eq!(view.total, None);
+    assert_eq!(view.cross_health, None);
+}
+
+#[test]
+fn pending_chunk_that_closes_at_a_profit_is_realized() {
+    // Long 2 bought at 75; a resting sell of 2 at 100 is taken and not settled. The contract realizes
+    // profit when a fill closes the position.
+    let mut s = state();
+    s.set_position(M, USER, base_position());
+    s.set_balance(USDC, USER, i(100 * W));
+    rest(&mut s, USER, Side::Sell, 2000, 1000);
+    take(&mut s, 1000, 2000);
+    let view = account_view(&s, USER);
+    assert_eq!(view.markets[0].position.size, 0);
+    let total = view.total.unwrap();
+    assert_eq!(total.pnl, i(50 * W));
+    assert_eq!((total.unsettled, total.mm), (i(0), u(0)));
+    assert_eq!(view.balances.unwrap().collateral, i(150 * W));
+    assert_eq!(view.balances.unwrap().cross_balance, i(150 * W));
+}

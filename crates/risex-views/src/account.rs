@@ -75,7 +75,11 @@ pub struct AccountView {
 
 /// The view of `user`, its active markets found by probing every market: those where its stored position
 /// has a size or it holds an order. A pending chunk belongs to an order the book still holds, so it needs
-/// no probe of its own.
+/// no probe of its own. A market without a book is always a leg: the account's orders there cannot be
+/// ruled out, and they would count in its margin.
+///
+/// Probes up to 256 order slots in every market and projects a copy of each active market's book; for
+/// many accounts use [`crate::sweep`].
 pub fn account_view(state: &State, user: u32) -> AccountView {
     let mut markets: Vec<u16> = state
         .markets()
@@ -84,14 +88,15 @@ pub fn account_view(state: &State, user: u32) -> AccountView {
             state.position(id, user).size != 0
                 || state
                     .book(id)
-                    .is_some_and(|book| book.user_orders(user).next().is_some())
+                    .is_none_or(|book| book.user_orders(user).next().is_some())
         })
         .collect();
     markets.sort_unstable();
     fold_account(state, user, &markets)
 }
 
-/// The view of `user` over `markets`, its active markets in ascending order.
+/// The view of `user` over `markets`: its active markets and every market without a book, in ascending
+/// order.
 pub fn fold_account(state: &State, user: u32, markets: &[u16]) -> AccountView {
     fold_with(state, user, markets, |_, book| {
         book.projected_chunks(user).ok()

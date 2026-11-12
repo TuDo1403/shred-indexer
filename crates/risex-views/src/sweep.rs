@@ -7,7 +7,8 @@ use risex_state::{book::ProjectedChunk, margin::Health, state::State};
 use crate::account::{AccountView, fold_with};
 
 /// The view of every account that has a position with a size, an order or a collateral balance, in
-/// ascending user id. (A pending chunk belongs to an order the book still holds.)
+/// ascending user id. (A pending chunk belongs to an order the book still holds.) An account whose only
+/// trace is an order in a market without a book is not found.
 ///
 /// One pass over the positions, the balances and each book's orders finds every account's active
 /// markets, and each book's pending fills are projected once, not once per account.
@@ -38,9 +39,16 @@ pub fn sweep(state: &State) -> Vec<AccountView> {
         });
         pending.insert(market, by_maker);
     }
+    // Whether an account rests orders in a market without a book is unknown: it is a leg of every account.
+    let bookless: Vec<u16> = state
+        .markets()
+        .map(|(id, _)| id)
+        .filter(|&id| state.book(id).is_none())
+        .collect();
     active
         .into_iter()
-        .map(|(user, markets)| {
+        .map(|(user, mut markets)| {
+            markets.extend(&bookless);
             let markets: Vec<u16> = markets.into_iter().collect();
             fold_with(state, user, &markets, |market, _| {
                 let by_maker = pending.get(&market)?.as_ref()?;

@@ -87,3 +87,15 @@ fn unhealthy_lists_cross_and_isolated() {
         ]
     );
 }
+
+#[test]
+fn market_without_a_book_makes_every_swept_account_unknown() {
+    let mut s = five_users();
+    add_market(&mut s, 3);
+    s.take_book(3);
+    let views = sweep(&s);
+    for view in &views {
+        assert_eq!(*view, account_view(&s, view.user), "user {}", view.user);
+        assert_eq!(view.total, None, "user {}", view.user);
+    }
+}

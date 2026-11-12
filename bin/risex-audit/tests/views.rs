@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{I256, U256};
-use risex_audit::views::{ChainAccount, ChainMarket, compare_account, compare_market};
+use risex_audit::views::{
+    ChainAccount, ChainMarket, compare_account, compare_market, every_account,
+};
 use risex_state::{
     margin::{Balances, Facts, Health},
     oracle::Prices,
@@ -263,4 +265,49 @@ fn different_best_price_is_named() {
     let rows = compare_market(&view, Some([u(7), U256::ZERO]), &chain).rows;
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].field, rows[0].local.as_str()), ("bestAsk", "0"));
+}
+
+#[test]
+fn registered_account_the_state_holds_nothing_for_is_still_compared() {
+    use alloy::primitives::Address;
+    use risex_state::state::{Contracts, State};
+    let zero = Address::ZERO;
+    let mut s = State::new(Contracts {
+        perps_manager: zero,
+        orders_manager: zero,
+        collateral_manager: zero,
+        fee_manager: zero,
+        funding: zero,
+        account_registry: zero,
+        oracle: zero,
+        stork: zero,
+    });
+    let usdc = Address::repeat_byte(0xc0);
+    s.set_token_decimals(usdc, 6);
+    s.register(Address::repeat_byte(7), 7);
+    s.register(Address::repeat_byte(9), 9);
+    s.register(Address::repeat_byte(3), 3);
+    s.set_balance(usdc, 7, i(W));
+    let swept = risex_views::sweep(&s);
+    assert_eq!(swept.len(), 1);
+    let all = every_account(&s, swept);
+    assert_eq!(all.iter().map(|v| v.user).collect::<Vec<_>>(), [3, 7, 9]);
+    assert_eq!(all[0].total, Some(Facts::default()));
+    // A deposit the state missed is then a difference.
+    let mut chain = ChainAccount {
+        collateral: Some(i(W)),
+        active: Some(vec![]),
+        im: Some(U256::ZERO),
+        mm: Some(U256::ZERO),
+        unsettled: Some(i(0)),
+        usage: Some(U256::ZERO),
+        cross_balance: Some(i(W)),
+    };
+    let rows = compare_account(&all[0], &chain).rows;
+    assert_eq!(
+        rows.iter().map(|r| r.field).collect::<Vec<_>>(),
+        ["collateral", "crossBalance"]
+    );
+    (chain.collateral, chain.cross_balance) = (Some(i(0)), Some(i(0)));
+    assert!(compare_account(&all[0], &chain).rows.is_empty());
 }

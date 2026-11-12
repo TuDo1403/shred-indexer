@@ -19,7 +19,8 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_indexer::config::Emitters;
 use risex_state::{ids::Side, margin::Health, state::State};
 use risex_views::{
-    AccountView, MarketLeg, MarketView, Unknown, market_view, size_until_price, sweep, unhealthy,
+    AccountView, MarketLeg, MarketView, Unknown, account_view, market_view, size_until_price,
+    sweep, unhealthy,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -87,9 +88,11 @@ pub struct ViewRow {
 pub struct ViewsReport {
     /// The block the chain's views were read at: the snapshot's, unless a control named another.
     pub block: u64,
-    /// Accounts swept and compared.
+    /// Accounts compared: every swept account and every other registered account.
     pub accounts: u64,
-    /// Swept accounts the registry mirror has no address for: not compared.
+    /// Accounts the sweep found: those with a position, an order or a collateral balance.
+    pub accounts_swept: u64,
+    /// Swept accounts the registry mirror has no address for: not compared, and the command fails.
     pub accounts_without_address: u64,
     /// Accounts with a number the state does not know, by the first reason.
     pub accounts_unknown: BTreeMap<&'static str, u64>,
@@ -440,6 +443,21 @@ async fn multicall(
     ))
 }
 
+/// The views the audit compares: the sweep's, and the view of every registered account the sweep did not
+/// find (the state holds nothing for it, so the chain must answer zeros), in ascending user id.
+pub fn every_account(state: &State, swept: Vec<AccountView>) -> Vec<AccountView> {
+    let found: BTreeSet<u32> = swept.iter().map(|view| view.user).collect();
+    let mut views = swept;
+    views.extend(
+        state
+            .accounts()
+            .filter(|(user, _)| !found.contains(user))
+            .map(|(user, _)| account_view(state, user)),
+    );
+    views.sort_unstable_by_key(|view| view.user);
+    views
+}
+
 /// Arguments of the `views` command.
 #[derive(Debug, clap::Args)]
 pub struct ViewsArgs {
@@ -655,6 +673,8 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let elapsed = started.elapsed();
     (report.sweep_ms, report.sweep_us) = (elapsed.as_millis() as u64, elapsed.as_micros() as u64);
     eprintln!("swept {} accounts in {elapsed:?}", views.len());
+    report.accounts_swept = views.len() as u64;
+    let views = every_account(&state, views);
 
     let known: Vec<(&AccountView, Address)> = views
         .iter()
@@ -705,5 +725,5 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let text = serde_json::to_string_pretty(&report)?;
     std::fs::write(args.out.join("report.json"), &text)?;
     println!("{text}");
-    Ok(rows.is_empty())
+    Ok(rows.is_empty() && report.accounts_without_address == 0)
 }

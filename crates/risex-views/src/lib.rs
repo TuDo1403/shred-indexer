@@ -4,7 +4,9 @@
 //! A number that depends on something the state does not know is `None`, with the reason in [`Unknown`].
 
 mod account;
+mod market;
 mod sweep;
 
 pub use account::{AccountView, MarketLeg, Unknown, account_view, fold_account};
+pub use market::{MarketView, market_view, size_until_price};
 pub use sweep::{sweep, unhealthy};

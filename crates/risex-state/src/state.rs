@@ -343,4 +343,14 @@ impl State {
     pub fn prices(&self, market: u16) -> Option<Prices> {
         self.oracle.prices(market, self.now)
     }
+
+    /// The price of the market's mark feed at the current block's timestamp (`getPerpsExternalMarkPrice`).
+    /// `None` when the market's oracle is not seeded or the feed has no price.
+    pub fn external_mark(&self, market: u16) -> Option<U256> {
+        if !self.oracle.is_seeded(market) {
+            return None;
+        }
+        let feed = self.oracle.market(market)?.mark_feed?;
+        self.oracle.feed(&feed)?.price(self.now)
+    }
 }

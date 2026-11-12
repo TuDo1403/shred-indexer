@@ -230,6 +230,42 @@ impl State {
     pub const fn default_fees(&self) -> (i16, i16) {
         (self.default_maker_fee, self.default_taker_fee)
     }
+
+    /// Seeds a user's fee tier.
+    pub fn set_fee_tier(&mut self, user: u32, tier: FeeTier) {
+        self.fee_tiers.insert(user, tier);
+    }
+    /// Seeds a relayer's fee tier.
+    pub fn set_relayer_fee_tier(&mut self, relayer: Address, tier: FeeTier) {
+        self.relayer_fee_tiers.insert(relayer, tier);
+    }
+    /// Seeds a market's fee tier.
+    pub fn set_market_fee_tier(&mut self, market: u16, tier: FeeTier) {
+        self.market_fee_tiers.insert(market, tier);
+    }
+    /// Seeds the default `(maker, taker)` rates, parts per million.
+    pub const fn set_default_fees(&mut self, maker: i16, taker: i16) {
+        self.default_maker_fee = maker;
+        self.default_taker_fee = taker;
+    }
+    /// The account registered for a user id.
+    pub fn account(&self, user: u32) -> Option<Address> {
+        self.accounts.get(&user).copied()
+    }
+    /// Every market held, in no particular order.
+    pub fn markets(&self) -> impl Iterator<Item = (u16, &Market)> {
+        self.markets.iter().map(|(id, market)| (*id, market))
+    }
+    /// Every position held, by `(market, user)`, in no particular order.
+    pub fn positions(&self) -> impl Iterator<Item = ((u16, u32), &Position)> {
+        self.positions
+            .iter()
+            .map(|(key, position)| (*key, position))
+    }
+    /// Every collateral balance held, by `(token, user)`, in no particular order.
+    pub fn balances(&self) -> impl Iterator<Item = ((Address, u32), I256)> + '_ {
+        self.balances.iter().map(|(key, balance)| (*key, *balance))
+    }
     /// Seeds a token's ERC-20 decimals, needed to scale deposit and withdrawal amounts.
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {
         self.token_decimals.insert(token, decimals);

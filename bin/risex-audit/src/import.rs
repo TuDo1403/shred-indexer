@@ -46,8 +46,10 @@ const STORK_VALUES_SLOT: u8 = 3;
 
 /// `eth_getStorageAt` calls sent as one JSON-RPC batch.
 const BATCH: usize = 100;
-/// Batches in flight at once. A book is tens of thousands of slots, most of them user bitmaps.
-const CONCURRENT_BATCHES: usize = 8;
+/// Batches in flight at once. A book is tens of thousands of slots, most of them user bitmaps. The archive
+/// node answers a batch in about two seconds whatever the load, so throughput is this over two per second
+/// (measured 2026-11-12 at 8, 32 and 64).
+const CONCURRENT_BATCHES: usize = 32;
 
 /// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
 /// requests and the archive node resets a connection now and then.
@@ -159,7 +161,7 @@ pub struct ImportCtx<'a> {
     pub account_registry: Address,
 }
 
-fn key(n: u64) -> Step<'static> {
+pub(crate) fn key(n: u64) -> Step<'static> {
     Step::Key(B256::from(U256::from(n)))
 }
 
@@ -473,7 +475,7 @@ pub fn import_book(
 }
 
 /// The values of the members at `paths` of `namespace` in `contract`, in order, each slot read once.
-fn members(
+pub(crate) fn members(
     storage: &mut impl Storage,
     ctx: &ImportCtx<'_>,
     contract: Address,
@@ -505,7 +507,7 @@ fn members(
 }
 
 /// The user id counter of the registry: every assigned id is at most this.
-fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u32> {
+pub(crate) fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u32> {
     let path = vec![Step::Member("s_currentUserId")];
     let users = members(
         storage,

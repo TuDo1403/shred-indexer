@@ -39,6 +39,7 @@ use url::Url;
 
 use crate::{
     collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
+    decode::{decode_balance, decode_funding, decode_market, decode_position},
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
@@ -237,6 +238,9 @@ struct Check {
     got: Box<dyn Fn(&State) -> U256>,
 }
 
+/// Reads one field of a stored struct back out of the reducer, in storage encoding.
+type Got<T> = fn(&T) -> U256;
+
 /// Reads fields out of the pre-state, remembering each one for the comparison.
 struct Seeder<'a> {
     ctx: &'a VerifyCtx<'a>,
@@ -298,6 +302,14 @@ impl Seeder<'_> {
         word.map_or(U256::ZERO, |w| extract(w, &at))
     }
 
+    /// The pre-state word holding the member at `path`. Zero when the pre-state lacks it or the layout has
+    /// no such member: `field` records both.
+    fn word(&self, contract: Address, namespace: &str, path: &[Step<'_>]) -> U256 {
+        locate(self.ctx.roots, self.ctx.layout, namespace, path)
+            .and_then(|at| self.pre.word(&contract, at.slot))
+            .unwrap_or_default()
+    }
+
     /// The user id the registry held for `account` before the transaction; 0 when it had none.
     fn user_id(&mut self, account: Address) -> u32 {
         let path = [
@@ -339,7 +351,6 @@ impl Seeder<'_> {
         .to()
     }
 
-    /// The config the fill formulas read and the open interest. Funding state is left at its default.
     fn market(&mut self, id: u16) -> Market {
         let (key, pm) = (format!("market {id}"), self.ctx.contracts.perps_manager);
         let base = [Step::Member("marketById"), key_of(id.into())];
@@ -350,78 +361,53 @@ impl Seeder<'_> {
             ]
             .concat()
         };
-        let get = move |s: &State, read: fn(&Market) -> U256| s.market(id).map_or(U256::ZERO, read);
-        Market {
-            max_leverage: self
-                .field(
-                    "market.maxLeverage",
-                    &key,
-                    Scope::Other,
-                    pm,
-                    PERPS_MARKET,
-                    &config("maxLeverage"),
-                    true,
-                    move |s| get(s, |m| U256::from(m.max_leverage)),
-                )
-                .to(),
-            maintenance_margin_factor: self.field(
-                "market.maintenanceMarginFactor",
-                &key,
+        let open_interest = [base.as_slice(), &[Step::Member("openInterest")]].concat();
+        let fields: [(&'static str, Vec<Step<'_>>, Scope, Got<Market>); 6] = [
+            (
+                "market.maxLeverage",
+                config("maxLeverage"),
                 Scope::Other,
-                pm,
-                PERPS_MARKET,
-                &config("maintenanceMarginFactor"),
-                true,
-                move |s| get(s, |m| m.maintenance_margin_factor),
+                |m| U256::from(m.max_leverage),
             ),
-            quote_token: Address::from_word(B256::from(self.field(
-                "market.quote",
-                &key,
+            (
+                "market.maintenanceMarginFactor",
+                config("maintenanceMarginFactor"),
                 Scope::Other,
+                |m| m.maintenance_margin_factor,
+            ),
+            ("market.quote", config("quote"), Scope::Other, |m| {
+                U256::from_be_slice(m.quote_token.as_slice())
+            }),
+            ("market.stepSize", config("stepSize"), Scope::Other, |m| {
+                U256::from(m.step_size)
+            }),
+            ("market.stepPrice", config("stepPrice"), Scope::Other, |m| {
+                U256::from(m.step_price)
+            }),
+            (
+                "market.openInterest",
+                open_interest.clone(),
+                Scope::OpenInterest(id),
+                |m| U256::from(m.open_interest),
+            ),
+        ];
+        for (field, path, scope, got) in fields {
+            self.field(
+                field,
+                &key,
+                scope,
                 pm,
                 PERPS_MARKET,
-                &config("quote"),
+                &path,
                 true,
-                move |s| get(s, |m| U256::from_be_slice(m.quote_token.as_slice())),
-            ))),
-            step_size: self
-                .field(
-                    "market.stepSize",
-                    &key,
-                    Scope::Other,
-                    pm,
-                    PERPS_MARKET,
-                    &config("stepSize"),
-                    true,
-                    move |s| get(s, |m| U256::from(m.step_size)),
-                )
-                .to(),
-            step_price: self
-                .field(
-                    "market.stepPrice",
-                    &key,
-                    Scope::Other,
-                    pm,
-                    PERPS_MARKET,
-                    &config("stepPrice"),
-                    true,
-                    move |s| get(s, |m| U256::from(m.step_price)),
-                )
-                .to(),
-            open_interest: self
-                .field(
-                    "market.openInterest",
-                    &key,
-                    Scope::OpenInterest(id),
-                    pm,
-                    PERPS_MARKET,
-                    &[base.as_slice(), &[Step::Member("openInterest")]].concat(),
-                    true,
-                    move |s| get(s, |m| U256::from(m.open_interest)),
-                )
-                .to(),
-            funding: Funding::default(),
+                move |s| s.market(id).map_or(U256::ZERO, got),
+            );
         }
+        decode_market(
+            self.word(pm, PERPS_MARKET, &config("quote")),
+            self.word(pm, PERPS_MARKET, &config("stepSize")),
+            self.word(pm, PERPS_MARKET, &open_interest),
+        )
     }
 
     fn funding(&mut self, id: u16) -> Funding {
@@ -433,50 +419,31 @@ impl Seeder<'_> {
                 Step::Member(name),
             ]
         };
-        let get = move |s: &State, read: fn(&Funding) -> U256| {
-            s.market(id).map_or(U256::ZERO, |m| read(&m.funding))
-        };
-        Funding {
-            accumulated: signed(
-                self.field(
-                    "funding.accumulated",
-                    &key,
-                    Scope::Other,
-                    contract,
-                    FUNDING_RATE,
-                    &path("accumulated"),
-                    true,
-                    move |s| get(s, |f| unsigned(f.accumulated, 16)),
-                ),
-                16,
-            ),
+        let fields: [(&'static str, &'static str, Got<Funding>); 3] = [
+            ("funding.accumulated", "accumulated", |f| {
+                unsigned(f.accumulated, 16)
+            }),
             // An int96 on chain.
-            current_rate: signed(
-                self.field(
-                    "funding.currentFundingRate",
-                    &key,
-                    Scope::Other,
-                    contract,
-                    FUNDING_RATE,
-                    &path("currentFundingRate"),
-                    true,
-                    move |s| get(s, |f| unsigned(f.current_rate, 12)),
-                ),
-                12,
-            ),
-            last_updated_at: self
-                .field(
-                    "funding.lastUpdatedAt",
-                    &key,
-                    Scope::Other,
-                    contract,
-                    FUNDING_RATE,
-                    &path("lastUpdatedAt"),
-                    true,
-                    move |s| get(s, |f| U256::from(f.last_updated_at)),
-                )
-                .to(),
+            ("funding.currentFundingRate", "currentFundingRate", |f| {
+                unsigned(f.current_rate, 12)
+            }),
+            ("funding.lastUpdatedAt", "lastUpdatedAt", |f| {
+                U256::from(f.last_updated_at)
+            }),
+        ];
+        for (field, name, got) in fields {
+            self.field(
+                field,
+                &key,
+                Scope::Other,
+                contract,
+                FUNDING_RATE,
+                &path(name),
+                true,
+                move |s| s.market(id).map_or(U256::ZERO, |m| got(&m.funding)),
+            );
         }
+        decode_funding(self.word(contract, FUNDING_RATE, &path("accumulated")))
     }
 
     fn position(&mut self, market: u16, user: u32, required: bool) -> Position {
@@ -494,7 +461,31 @@ impl Seeder<'_> {
             ]
         };
         let whole = Scope::Position(market, user);
-        let mut read = |field, name, scope, got: fn(&Position) -> U256| {
+        let fields: [(&'static str, &'static str, Scope, Got<Position>); 6] = [
+            ("position.size", "size", whole, |p| unsigned(p.size, 16)),
+            ("position.quoteAmount", "quoteAmount", whole, |p| {
+                unsigned(p.quote, 16)
+            }),
+            (
+                "position.lastFundingPayment",
+                "lastFundingPayment",
+                whole,
+                |p| unsigned(p.last_funding, 16),
+            ),
+            ("position.leverage", "leverage", whole, |p| {
+                U256::from(p.leverage)
+            }),
+            ("position.marginMode", "marginMode", whole, |p| {
+                U256::from(p.margin_mode as u8)
+            }),
+            (
+                "position.isolatedUsdcBalance",
+                "isolatedUsdcBalance",
+                Scope::Isolated(market, user),
+                |p| U256::from(p.isolated_balance),
+            ),
+        ];
+        for (field, name, scope, got) in fields {
             self.field(
                 field,
                 &key,
@@ -504,49 +495,12 @@ impl Seeder<'_> {
                 &path(name),
                 required,
                 move |s| got(&s.position(market, user)),
-            )
-        };
-        Position {
-            size: signed(
-                read("position.size", "size", whole, |p| unsigned(p.size, 16)),
-                16,
-            ),
-            quote: signed(
-                read("position.quoteAmount", "quoteAmount", whole, |p| {
-                    unsigned(p.quote, 16)
-                }),
-                16,
-            ),
-            last_funding: signed(
-                read(
-                    "position.lastFundingPayment",
-                    "lastFundingPayment",
-                    whole,
-                    |p| unsigned(p.last_funding, 16),
-                ),
-                16,
-            ),
-            leverage: read("position.leverage", "leverage", whole, |p| {
-                U256::from(p.leverage)
-            })
-            .to(),
-            margin_mode: if read("position.marginMode", "marginMode", whole, |p| {
-                U256::from(p.margin_mode as u8)
-            })
-            .is_zero()
-            {
-                MarginMode::Cross
-            } else {
-                MarginMode::Isolated
-            },
-            isolated_balance: read(
-                "position.isolatedUsdcBalance",
-                "isolatedUsdcBalance",
-                Scope::Isolated(market, user),
-                |p| U256::from(p.isolated_balance),
-            )
-            .to(),
+            );
         }
+        decode_position(
+            self.word(pm, TRADING_ACCOUNT, &path("size")),
+            self.word(pm, TRADING_ACCOUNT, &path("lastFundingPayment")),
+        )
     }
 
     /// The account's resting gaps before the transaction, `None` when it never touched the slot: the
@@ -605,7 +559,7 @@ impl Seeder<'_> {
         ];
         let contract = self.ctx.contracts.collateral_manager;
         let key = format!("token {token} user {user:#x}");
-        I256::from_raw(self.field(
+        decode_balance(self.field(
             "balance",
             &key,
             Scope::Balance(user),
@@ -1294,4 +1248,139 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
         txs.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::path::Path;
+
+    use super::*;
+    use crate::{
+        bootstrap::{BootstrapCtx, import_state},
+        import::{ImportCtx, MapStorage},
+    };
+
+    const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
+
+    /// The verifier's seeder and the bootstrap read a position through one decoder: the same two words
+    /// give the same position either way.
+    #[test]
+    fn seeder_and_import_decode_a_position_identically() {
+        let roots = Roots::load(Path::new(&format!("{MANIFEST}/../../audit/roots.toml"))).unwrap();
+        let layout = Layout::load(Path::new(&format!(
+            "{MANIFEST}/../../audit/layout/layout.json"
+        )))
+        .unwrap();
+        let emitters =
+            Emitters::load(Path::new(&format!("{MANIFEST}/../../config/mainnet.toml"))).unwrap();
+        let tokens = HashMap::new();
+        let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+        let c = ctx.contracts;
+        let slot = |namespace: &str, path: &[Step<'_>]| {
+            locate(&roots, &layout, namespace, path).unwrap().slot
+        };
+        let position = |name| {
+            [
+                Step::Member("tradingAccountByMarketId"),
+                key_of(1),
+                key_of(1),
+                Step::Member("position"),
+                Step::Member(name),
+            ]
+        };
+        // Every field non-zero, the signed ones negative.
+        let first = (U256::from(400) << 128) | (U256::MAX >> 128);
+        let second = (U256::from(12) << 144) | (U256::from(0x0107) << 128) | (U256::MAX >> 128);
+        let words = [
+            (
+                c.perps_manager,
+                slot(TRADING_ACCOUNT, &position("size")),
+                first,
+            ),
+            (
+                c.perps_manager,
+                slot(TRADING_ACCOUNT, &position("leverage")),
+                second,
+            ),
+        ];
+
+        let pre = PreState {
+            accounts: BTreeMap::from([(
+                c.perps_manager,
+                Account {
+                    storage: words.iter().map(|(_, slot, word)| (*slot, *word)).collect(),
+                },
+            )]),
+        };
+        let mut seeder = Seeder {
+            ctx: &ctx,
+            pre: &pre,
+            checks: Vec::new(),
+            missing: Vec::new(),
+        };
+        let seeded = seeder.position(1, 1, true);
+        assert!(seeder.missing.is_empty(), "{:?}", seeder.missing);
+
+        // The least an import needs around the position: one user, one market with a quote token.
+        let mut map = MapStorage(words.into_iter().map(|(c, s, w)| ((c, s), w)).collect());
+        let mut put = |contract, namespace: &str, path: &[Step<'_>], word: U256| {
+            map.0.insert((contract, slot(namespace, path)), word);
+        };
+        put(
+            c.account_registry,
+            ACCOUNT_REGISTRY,
+            &[Step::Member("s_currentUserId")],
+            U256::from(1),
+        );
+        put(
+            c.account_registry,
+            ACCOUNT_REGISTRY,
+            &[Step::Member("s_packedAddresses"), key_of(0)],
+            U256::MAX,
+        );
+        put(
+            c.oracle,
+            "risex.storage.oracles.Perps",
+            &[Step::Member("maxMarketId")],
+            U256::from(1),
+        );
+        let quote = [
+            Step::Member("marketById"),
+            key_of(1),
+            Step::Member("config"),
+            Step::Member("quote"),
+        ];
+        put(c.perps_manager, PERPS_MARKET, &quote, U256::from(1));
+        let (state, _) = import_state(
+            &mut map,
+            &BootstrapCtx {
+                import: ImportCtx {
+                    roots: &roots,
+                    layout: &layout,
+                    orders_manager: c.orders_manager,
+                    perps_manager: c.perps_manager,
+                    account_registry: c.account_registry,
+                },
+                contracts: c,
+                tokens: &[],
+                relayers: &[],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(state.position(1, 1), seeded);
+        assert_eq!(
+            seeded,
+            Position {
+                size: -1,
+                quote: 400,
+                last_funding: -1,
+                leverage: 7,
+                margin_mode: MarginMode::Isolated,
+                isolated_balance: 12,
+            }
+        );
+    }
 }

@@ -2,6 +2,7 @@
 
 use clap::{Parser, Subcommand};
 use risex_audit::{
+    bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
     import::{self, ImportArgs},
     replay::{self, ReplayArgs},
@@ -28,6 +29,8 @@ enum Command {
     Verify(VerifyArgs),
     /// Import order books from storage at one block and print what they hold.
     ImportBook(ImportArgs),
+    /// Import the whole state from storage at one block and write it as a snapshot.
+    Bootstrap(BootstrapArgs),
     /// Replay recorded blocks against the order-book mirror and compare it with storage and the views.
     Replay(ReplayArgs),
 }
@@ -40,5 +43,6 @@ async fn main() -> eyre::Result<()> {
         Command::Verify(args) => verify::run(args).await,
         Command::ImportBook(args) => import::run(&args),
         Command::Replay(args) => replay::run(args).await,
+        Command::Bootstrap(args) => bootstrap::run(args).await,
     }
 }

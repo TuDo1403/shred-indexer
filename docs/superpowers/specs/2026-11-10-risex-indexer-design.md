@@ -138,7 +138,7 @@ Contract facts
 | `risex-order` | Merges shreds and sealed blocks into one stream of `Tx`, `Seal`, `Rollback`; detects and refetches gaps in shred indexes | Owns all pending-versus-sealed logic |
 | `risex-state` | The reducer: `apply(&mut State, &Event, Pos { block, tx_idx, log_idx, timestamp })` | Pure. No I/O, async, clocks, floats, or iteration-order-dependent results |
 | `risex-store` | Snapshots and their manifest | Never on the hot path |
-| `risex-views` | Derived indexes built from deltas: margin, liquidation candidates, L2 depth | Never reads or writes core state directly |
+| `risex-views` | Read functions over `&State`, computed on demand: one account's margin, balances and health, a sweep of every account, a market's prices, funding and depth. Not kept incrementally from deltas: a sweep of all 13,800 non-empty accounts takes about 45 ms (`docs/audit/2026-11-views-verification.md`) | Pure; never writes state. A number that depends on something the state does not know is `None` with a reason |
 | `bin/risex-indexer` | Wiring, config, metrics | |
 | `bin/risex-bootstrap` | One-time state import at a pinned sealed block (section 11a) | Setup only; never runs beside the reducer |
 | `bin/risex-verify` | Differential and shadow checks (section 12) | With `risex-bootstrap`, the only places `eth_call` is allowed |
@@ -378,6 +378,21 @@ snapshot age, segment bytes written.
   - No market holds a legacy queue entry: all 54 books import.
   - A market's step size and step price are read by the bootstrap; a book on another grid than its market's
     config is not imported.
+- After plan 8 (`docs/audit/2026-11-views-verification.md`: the views of every registered account and of
+  all 54 markets computed from a fresh import, from a state carried over the 240 recorded blocks and from a
+  state followed live for 2,217 blocks; about 200,000 account numbers and 648 market numbers in each, none
+  differing from the contract's views at the same block; a control 27 blocks off differs in 10,930) this is
+  closed:
+  - Margin, balances and Cross health are folded from mirrored inputs for every account, not from
+    chain-read positions for a sample.
+  - `getActiveMarkets` is pruned to the markets active after projected fills; it equals the view's legs
+    with a size or open resting size for every account.
+  - Best prices and depth to a price come from the mirrored book and equal `getBestPrice` and
+    `getTotalSizeUntilPrice`.
+  - A full sweep per block is affordable (about 45 ms); incremental views are not needed for it.
+  Not exercised there, resting on unit tests: pending maker chunks at the compared block, a stale mark, a
+  market without a book (then a leg of every account, whose Cross numbers are `None`), an unhealthy Isolated
+  position. How a consumer reaches the live state is its own piece of work.
 - Still inexact or unproven, each detected and reported, never guessed:
   - A resting placement's gap write, and every later credit of that account, when the mark, the stored gaps
     or the book is missing, or when the account's own order was cancelled earlier in the same transaction

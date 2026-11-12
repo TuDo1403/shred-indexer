@@ -56,7 +56,7 @@ pub struct Reducer {
     pub state: State,
     /// Reducer errors so far: the length of `error_rows`.
     pub errors: u64,
-    /// The last block a transaction was applied in. 0 before the first.
+    /// The last block a transaction with logs was applied in. 0 before the first.
     pub last_block: u64,
     /// The errors.
     pub error_rows: Vec<ErrorRow>,
@@ -79,6 +79,11 @@ impl Reducer {
 
 impl Apply for Reducer {
     fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
+        // A transaction without logs changes nothing, and the sealed side may see one that pending never
+        // did: shreds need not carry it.
+        if tx.logs.is_empty() {
+            return;
+        }
         if block != self.last_block {
             self.state.begin_block(timestamp);
             self.last_block = block;
@@ -203,6 +208,15 @@ pub struct RunReport {
     /// Whether the pending state equalled the sealed state at the end, when everything pending held had
     /// sealed.
     pub states_equal: bool,
+}
+
+impl RunReport {
+    /// Whether the run proved what it is for: no reducer error, pending equal to sealed at the end, and
+    /// catch-up finished, so that blocks were sealed from shreds. A run stopped while still catching up
+    /// applied receipts only.
+    pub const fn ok(&self) -> bool {
+        self.reducer_errors == 0 && self.states_equal && self.catch_up_blocks.is_some()
+    }
 }
 
 fn write_jsonl<T: Serialize>(path: &std::path::Path, rows: &[T]) -> eyre::Result<()> {

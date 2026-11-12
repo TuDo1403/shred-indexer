@@ -44,8 +44,8 @@ enum Command {
     /// shreds, or from the sealed state at the end.
     Follow(FollowArgs),
     /// Run the reducer live from a snapshot: catch up from receipts, follow shreds, and write the sealed
-    /// state as a snapshot at the end. Prints a JSON report. Exits 1 on a reducer error, or if pending
-    /// differed from the sealed state at the end.
+    /// state as a snapshot at the end. Prints a JSON report. Exits 1 on a reducer error, if pending
+    /// differed from the sealed state at the end, or if the run stopped before a block sealed from shreds.
     Run(RunArgs),
 }
 
@@ -168,7 +168,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     close().await;
     let report = report?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(if report.reducer_errors == 0 && report.states_equal {
+    Ok(if report.ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

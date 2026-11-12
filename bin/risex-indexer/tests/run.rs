@@ -140,6 +140,22 @@ fn reducer_records_an_error_with_its_block_and_transaction() {
     assert_eq!(follower.pending().errors, 0);
 }
 
+/// Shreds need not carry a transaction without logs and the seal check does not compare them: one must
+/// leave the reducer as it was, or pending and sealed could differ over nothing.
+#[test]
+fn logless_transaction_does_not_touch_the_reducer() {
+    use risex_order::Apply;
+    let mut reducer = Reducer::new(state());
+    let logless = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::repeat_byte(1),
+        logs: Vec::new(),
+    };
+    reducer.apply(START, 1_000, &logless);
+    assert_eq!(reducer.state, state());
+    assert_eq!(reducer.last_block, 0);
+}
+
 /// Runs over `blocks` from a snapshot at `START - 1`, with `shreds` all delivered up front.
 async fn run_over(
     dir: &Path,
@@ -174,6 +190,7 @@ async fn run_writes_the_sealed_state_at_its_last_block() {
     assert_eq!(report.stats.seals_from_shreds, 3);
     assert_eq!(report.reducer_errors, 0);
     assert!(report.states_equal);
+    assert!(report.ok());
 
     let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
     assert_eq!(
@@ -206,6 +223,10 @@ async fn catch_up_from_an_old_snapshot_does_not_roll_back() {
     assert_eq!(report.stats.seals_from_receipts, 80);
     assert_eq!(report.end_block, START + 79);
     assert!(report.states_equal);
+    // No block ever sealed from shreds: the run stopped while still catching up, and proved nothing
+    // about the live path.
+    assert_eq!(report.catch_up_blocks, None);
+    assert!(!report.ok());
     let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
     assert_eq!(state.balance(TOKEN, 9), tokens(400));
 }
@@ -217,6 +238,7 @@ async fn run_records_reducer_errors_of_the_sealed_side_once() {
     blocks[1].txs = vec![deposit(9, Address::repeat_byte(0xbb))];
     let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
     assert_eq!(report.reducer_errors, 1);
+    assert!(!report.ok());
     let errors = std::fs::read_to_string(dir.path().join("run/errors.jsonl")).unwrap();
     assert_eq!(errors.lines().count(), 1);
     assert!(errors.contains("no user id"), "{errors}");

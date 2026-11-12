@@ -6,6 +6,7 @@ use risex_audit::statediff::diff_states;
 use risex_state::{
     book::Book,
     position::Position,
+    reduce::Inexact,
     state::{Contracts, Funding, Market, State},
 };
 
@@ -120,7 +121,7 @@ fn missing_nonzero_position_is_a_difference() {
 fn inexact_pair_is_excluded_and_counted() {
     let mut left = with_quote(state(), 1, 5, -401);
     left.set_balance(TOKEN, 5, I256::try_from(999).unwrap());
-    let (diffs, summary) = diff_states(&left, &state(), &[(1, 5)]);
+    let (diffs, summary) = diff_states(&left, &state(), &[(1, 5, Inexact::TakerFlip)]);
     assert!(diffs.is_empty(), "{diffs:?}");
     // The position and the user's one balance.
     assert_eq!(summary.excluded_inexact, 2);
@@ -140,9 +141,30 @@ fn inexact_exclusion_does_not_hide_another_user() {
             ..Position::default()
         },
     );
-    let (diffs, _) = diff_states(&left, &state(), &[(1, 5)]);
+    let (diffs, _) = diff_states(&left, &state(), &[(1, 5, Inexact::TakerFlip)]);
     let keys: Vec<&str> = diffs.iter().map(|diff| diff.key.as_str()).collect();
     assert_eq!(keys, ["market 1 user 6", "market 2 user 5"]);
+}
+
+/// An uncredited Isolated maker has a wrong margin earmark and an exact collateral balance.
+#[test]
+fn isolated_credit_report_excludes_the_position_and_not_the_balance() {
+    let mut left = with_quote(state(), 1, 5, -401);
+    left.set_balance(TOKEN, 5, I256::try_from(999).unwrap());
+    let inexact = [(1, 5, Inexact::IsolatedMakerCredit)];
+    let (diffs, summary) = diff_states(&left, &state(), &inexact);
+    let found: Vec<&str> = diffs.iter().map(|diff| diff.area).collect();
+    assert_eq!(found, ["balance"]);
+    assert_eq!(summary.excluded_inexact, 1);
+}
+
+/// A gap that could not be computed leaves the position and the balance exact.
+#[test]
+fn resting_gap_report_excludes_nothing() {
+    let left = with_quote(state(), 1, 5, -401);
+    let (diffs, summary) = diff_states(&left, &state(), &[(1, 5, Inexact::RestingGap)]);
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(summary.excluded_inexact, 0);
 }
 
 #[test]

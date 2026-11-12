@@ -10,10 +10,11 @@ use std::{
 };
 
 use alloy::primitives::Address;
-use eyre::{WrapErr, ensure};
+use eyre::{WrapErr, bail, ensure};
 use risex_indexer::run::InexactRow;
 use risex_state::{
     gaps::Gaps,
+    reduce::Inexact,
     state::{FeeTier, State},
 };
 use serde::Serialize;
@@ -58,13 +59,15 @@ fn tier(tier: FeeTier) -> [(&'static str, String); 4] {
 
 /// Every field on which `left` and `right` differ, by area and key, and the counts.
 ///
-/// `inexact` are the (market, user) pairs the left state's run reported; their positions and the balances
-/// of those users are excluded and counted. A key only one side holds is compared with the default the
+/// `inexact` is what the left state's run reported. Exactly what each report spoils is excluded, and
+/// counted: a `TakerFlip` the position and its owner's balances, an `IsolatedMakerCredit` the position
+/// (only its margin earmark is wrong, and the balance is exact), a `RestingGap` nothing (the account's
+/// gaps are unknown, which the gap comparison skips by itself). A key only one side holds is compared with the default the
 /// other side reads for it, so a position that is all zero on the side that has it is no difference.
 pub fn diff_states(
     left: &State,
     right: &State,
-    inexact: &[(u16, u32)],
+    inexact: &[(u16, u32, Inexact)],
 ) -> (Vec<StateDiff>, DiffSummary) {
     let mut diffs = Vec::new();
     let mut summary = DiffSummary::default();
@@ -163,8 +166,16 @@ pub fn diff_states(
         );
     }
 
-    let excluded_pairs: BTreeSet<(u16, u32)> = inexact.iter().copied().collect();
-    let excluded_users: BTreeSet<u32> = inexact.iter().map(|(_, user)| *user).collect();
+    let excluded_pairs: BTreeSet<(u16, u32)> = inexact
+        .iter()
+        .filter(|(_, _, why)| *why != Inexact::RestingGap)
+        .map(|(market, user, _)| (*market, *user))
+        .collect();
+    let excluded_users: BTreeSet<u32> = inexact
+        .iter()
+        .filter(|(_, _, why)| *why == Inexact::TakerFlip)
+        .map(|(_, user, _)| *user)
+        .collect();
     let mut excluded = 0;
 
     let positions: BTreeSet<(u16, u32)> = both
@@ -398,13 +409,18 @@ pub fn run(args: &DiffArgs) -> eyre::Result<bool> {
             rows.push(serde_json::from_str(line).wrap_err("parsing an inexact row")?);
         }
     }
-    // A `RestingGap` leaves the position and the balance exact: only the account's gaps are unknown, and
-    // the gap comparison skips those by itself.
-    let pairs: Vec<(u16, u32)> = rows
+    let pairs = rows
         .iter()
-        .filter(|row| row.reason != "RestingGap")
-        .map(|row| (row.market, row.user))
-        .collect();
+        .map(|row| {
+            let why = match row.reason.as_str() {
+                "TakerFlip" => Inexact::TakerFlip,
+                "IsolatedMakerCredit" => Inexact::IsolatedMakerCredit,
+                "RestingGap" => Inexact::RestingGap,
+                other => bail!("unknown inexact reason `{other}`"),
+            };
+            Ok((row.market, row.user, why))
+        })
+        .collect::<eyre::Result<Vec<_>>>()?;
     let mut by_reason: BTreeMap<&str, u64> = BTreeMap::new();
     for row in &rows {
         *by_reason.entry(&row.reason).or_default() += 1;

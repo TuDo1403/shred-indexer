@@ -555,3 +555,76 @@ fn verify_fails_on_an_uncovered_write() {
     };
     assert!(totals.failed());
 }
+
+// Fee tiers: a mainnet transaction that set the tier of fifteen accounts, some for the first time.
+
+const FEE_MANAGER: &str = "0x11541dc387b9c307043ea732127df92b80bab52b";
+const USER_TIER: &str = "risex.storage.shared.fee.Fee{·}.feeTiers[·].maker";
+
+/// One attribution row per slot the fixture wrote in the fee manager, as a user fee tier.
+fn fee_rows(f: &Fixture) -> Vec<SlotRow> {
+    let fee_manager: Address = FEE_MANAGER.parse().unwrap();
+    f.diff.post[&fee_manager]
+        .storage
+        .keys()
+        .map(|slot| SlotRow {
+            contract: "fee_manager".to_owned(),
+            ..row(*slot, USER_TIER, &["feeBps"])
+        })
+        .collect()
+}
+
+#[test]
+fn fee_tier_fixture_verifies() {
+    let f = load("fee_tier");
+    let written = fee_rows(&f);
+    assert_eq!(written.len(), 30);
+    let v = verify_with(&f, &written);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    // Every slot the transaction wrote belongs to a tier one of its events names.
+    assert!(v.uncovered.is_empty(), "{:#?}", v.uncovered);
+    // Fifteen events, each with the account's id and the four fields of its tier; nothing but tier
+    // fields can have changed.
+    assert!(v.compared >= 75, "{v:?}");
+    assert!(v.changed >= 15, "{v:?}");
+}
+
+#[test]
+fn a_wrong_fee_tier_is_a_mismatch() {
+    let mut f = load("fee_tier");
+    let fee_manager: Address = FEE_MANAGER.parse().unwrap();
+    // The chain is made to have stored another rate in one written word.
+    let word = f
+        .diff
+        .post
+        .get_mut(&fee_manager)
+        .unwrap()
+        .storage
+        .values_mut()
+        .next()
+        .unwrap();
+    *word ^= U256::from(1);
+    let v = verify(&f);
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert!(m.field.starts_with("feeTier."), "{}", m.field);
+    assert!(m.field.ends_with(".feeBps"), "{}", m.field);
+}
+
+#[test]
+fn a_fee_tier_write_no_event_names_is_uncovered() {
+    let f = load("fee_tier");
+    let mut written = fee_rows(&f);
+    let stranger = U256::from(0xdead_beef_u64);
+    written.push(SlotRow {
+        contract: "fee_manager".to_owned(),
+        ..row(stranger, USER_TIER, &["isSet"])
+    });
+    let v = verify_with(&f, &written);
+    let [uncovered] = v.uncovered.as_slice() else {
+        panic!("{:?}", v.uncovered)
+    };
+    assert!(uncovered.contains(&format!("{stranger:#x}")), "{uncovered}");
+}

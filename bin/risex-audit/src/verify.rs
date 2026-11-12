@@ -31,7 +31,7 @@ use risex_state::{
     oracle::Oracle,
     position::{MarginMode, Position},
     reduce::{Inexact, ReduceError},
-    state::{Contracts, Funding, Market, State},
+    state::{Contracts, FeeTier, Funding, Market, State},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -39,7 +39,7 @@ use url::Url;
 
 use crate::{
     collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
-    decode::{decode_balance, decode_funding, decode_market, decode_position},
+    decode::{decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position},
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
@@ -268,8 +268,12 @@ struct Seeder<'a> {
     missing: Vec<String>,
 }
 
+fn key_word(n: u32) -> B256 {
+    B256::from(U256::from(n))
+}
+
 fn key_of(n: u32) -> Step<'static> {
-    Step::Key(B256::from(U256::from(n)))
+    Step::Key(key_word(n))
 }
 
 /// A signed storage member of `bytes` bytes as `i128`.
@@ -367,6 +371,90 @@ impl Seeder<'_> {
             move |s| U256::from(s.user_id(&receiver).unwrap_or(0)),
         )
         .to()
+    }
+
+    /// One fee tier of the perps protocol before the transaction: `map` is the mapping's name and
+    /// `map_key` the entry's key, `got` reads the tier back out of the reducer. An event that sets a
+    /// tier wrote both of its words, so the pre-state holds them.
+    fn fee_tier(
+        &mut self,
+        map: &'static str,
+        map_key: B256,
+        key: &str,
+        got: impl Fn(&State) -> FeeTier + Clone + 'static,
+    ) -> FeeTier {
+        let fee_manager = self.ctx.contracts.fee_manager;
+        let pm = self.ctx.contracts.perps_manager;
+        let fields: [(&'static str, &'static str, &'static str, Got<FeeTier>); 4] = [
+            ("feeTier.maker.feeBps", "maker", "feeBps", |t| {
+                unsigned(t.maker.fee_ppm.into(), 2)
+            }),
+            ("feeTier.maker.isSet", "maker", "isSet", |t| {
+                U256::from(t.maker.is_set)
+            }),
+            ("feeTier.taker.feeBps", "taker", "feeBps", |t| {
+                unsigned(t.taker.fee_ppm.into(), 2)
+            }),
+            ("feeTier.taker.isSet", "taker", "isSet", |t| {
+                U256::from(t.taker.is_set)
+            }),
+        ];
+        let path = |side, member| {
+            [
+                Step::Scope(pm),
+                Step::Member(map),
+                Step::Key(map_key),
+                Step::Member(side),
+                Step::Member(member),
+            ]
+        };
+        for (field, side, member, read) in fields {
+            let got = got.clone();
+            self.field(
+                field,
+                key,
+                Scope::Other,
+                fee_manager,
+                FEE,
+                &path(side, member),
+                true,
+                move |s| read(&got(s)),
+            );
+        }
+        decode_fee_tier(
+            self.word(fee_manager, FEE, &path("maker", "feeBps")),
+            self.word(fee_manager, FEE, &path("taker", "feeBps")),
+        )
+    }
+
+    /// The perps protocol's default `(maker, taker)` rates before the transaction. Only the side an
+    /// event of the transaction sets is required of the pre-state.
+    fn default_fees(&mut self, maker: bool, taker: bool) -> (i16, i16) {
+        let fee_manager = self.ctx.contracts.fee_manager;
+        let pm = self.ctx.contracts.perps_manager;
+        let key = format!("protocol {pm}");
+        let mut read = |field, member, required, got: fn(&State) -> i16| {
+            let path = [Step::Scope(pm), Step::Member(member)];
+            let raw = self.field(
+                field,
+                &key,
+                Scope::Other,
+                fee_manager,
+                FEE,
+                &path,
+                required,
+                move |s| unsigned(got(s).into(), 2),
+            );
+            signed(raw, 2) as i16
+        };
+        (
+            read("fee.defaultMakerFeeBps", "defaultMakerFeeBps", maker, |s| {
+                s.default_fees().0
+            }),
+            read("fee.defaultTakerFeeBps", "defaultTakerFeeBps", taker, |s| {
+                s.default_fees().1
+            }),
+        )
     }
 
     fn market(&mut self, id: u16) -> Market {
@@ -613,6 +701,12 @@ struct Entities {
     accounts: BTreeSet<Address>,
     /// Accounts registered by this transaction.
     registered: HashMap<Address, u32>,
+    /// Accounts, markets and relayers whose fee tier in the perps protocol an event sets.
+    user_tiers: BTreeSet<Address>,
+    market_tiers: BTreeSet<u16>,
+    relayer_tiers: BTreeSet<Address>,
+    /// Whether an event sets the perps protocol's default maker rate, and its default taker rate.
+    default_fees: (bool, bool),
 }
 
 impl Entities {
@@ -687,6 +781,27 @@ impl Entities {
                 }
                 Ev::UpdateFeeTier(ev) if from(c.fee_manager) && ev.protocol == c.perps_manager => {
                     e.accounts.insert(ev.account);
+                    e.user_tiers.insert(ev.account);
+                }
+                Ev::UpdateMarketFeeTier(ev)
+                    if from(c.fee_manager) && ev.protocol == c.perps_manager =>
+                {
+                    e.market_tiers.insert(ev.marketId);
+                }
+                Ev::UpdateRelayerFeeTier(ev)
+                    if from(c.fee_manager) && ev.protocol == c.perps_manager =>
+                {
+                    e.relayer_tiers.insert(ev.relayer);
+                }
+                Ev::UpdateDefaultMakerFee(ev)
+                    if from(c.fee_manager) && ev.protocol == c.perps_manager =>
+                {
+                    e.default_fees.0 = true;
+                }
+                Ev::UpdateDefaultTakerFee(ev)
+                    if from(c.fee_manager) && ev.protocol == c.perps_manager =>
+                {
+                    e.default_fees.1 = true;
                 }
                 Ev::OpenMarket_0(ev) if from(c.perps_manager) => {
                     e.markets.insert(ev.marketId);
@@ -746,6 +861,34 @@ fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> (State, PreGaps) {
             ids.insert(receiver, id);
             direct_balances.insert((token, receiver));
         }
+    }
+
+    // Fee tiers of the perps protocol. No fill reads them, so only an event that sets one names it.
+    for account in entities.user_tiers {
+        // An unregistered account has no tier to seed; applying its event reports it.
+        if let Some(&user) = ids.get(&account) {
+            let key = format!("user {user:#x}");
+            let tier = seeder.fee_tier("feeTiers", key_word(user), &key, move |s| s.fee_tier(user));
+            state.set_fee_tier(user, tier);
+        }
+    }
+    for market in entities.market_tiers {
+        let key = format!("market {market}");
+        let tier = seeder.fee_tier("marketFeeTiers", key_word(market.into()), &key, move |s| {
+            s.market_fee_tier(market)
+        });
+        state.set_market_fee_tier(market, tier);
+    }
+    for relayer in entities.relayer_tiers {
+        let key = format!("relayer {relayer}");
+        let tier = seeder.fee_tier("relayerFeeTiers", relayer.into_word(), &key, move |s| {
+            s.relayer_fee_tier(&relayer)
+        });
+        state.set_relayer_fee_tier(relayer, tier);
+    }
+    if entities.default_fees != (false, false) {
+        let (maker, taker) = seeder.default_fees(entities.default_fees.0, entities.default_fees.1);
+        state.set_default_fees(maker, taker);
     }
 
     for &id in &entities.markets {
@@ -860,7 +1003,10 @@ pub fn names_settled_state(logs: &[Log], ctx: &VerifyCtx<'_>) -> bool {
         && e.balances.is_empty()
         && e.fee_receivers.is_empty()
         && e.accounts.is_empty()
-        && e.registered.is_empty())
+        && e.registered.is_empty()
+        && e.market_tiers.is_empty()
+        && e.relayer_tiers.is_empty()
+        && e.default_fees == (false, false))
 }
 
 /// Seeds a `State` from `pre` with exactly the entities `logs` name, applies the logs, and compares with
@@ -1099,8 +1245,19 @@ fn in_scope(row: &SlotRow) -> bool {
         Some(
             "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].position"
             | "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].restingGaps"
-            | "risex.storage.shared.token.Token.balance[·][·]",
+            | "risex.storage.shared.token.Token.balance[·][·]"
+            // The label does not carry the protocol: a tier of another protocol, which the reducer does
+            // not hold, is reported uncovered too.
+            | "risex.storage.shared.fee.Fee{·}.feeTiers[·].maker"
+            | "risex.storage.shared.fee.Fee{·}.feeTiers[·].taker"
+            | "risex.storage.shared.fee.Fee{·}.marketFeeTiers[·].maker"
+            | "risex.storage.shared.fee.Fee{·}.marketFeeTiers[·].taker"
+            | "risex.storage.shared.fee.Fee{·}.relayerFeeTiers[·].maker"
+            | "risex.storage.shared.fee.Fee{·}.relayerFeeTiers[·].taker",
         ) => true,
+        Some("risex.storage.shared.fee.Fee{·}") => {
+            changed(&["defaultMakerFeeBps", "defaultTakerFeeBps"])
+        }
         Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),
         Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => changed(&[
             "quote",

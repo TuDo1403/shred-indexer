@@ -26,7 +26,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     config::Emitters,
-    follow::{block_in_time, drive},
+    follow::{FETCH_TIMEOUT, block_in_time, drive},
 };
 
 /// One reducer error.
@@ -202,10 +202,6 @@ impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
     }
 
     async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
-        let behind = self.tip >= number + BEHIND;
-        if behind {
-            self.depth = self.full_depth;
-        }
         // Only a caller that asks for consecutive blocks is served from the fetches in flight.
         if self.inflight.front().is_some_and(|(n, _)| *n != number) {
             self.cancel();
@@ -224,11 +220,18 @@ impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
         let result = task
             .await
             .unwrap_or_else(|e| Err(SourceError::Transport(e.to_string())));
-        if let Err(error) = &result {
-            // The later blocks would be handed out after a block that was not: fetch them again.
-            self.cancel();
-            if matches!(error, SourceError::NotYetAvailable(_)) && !behind {
-                self.depth = 1;
+        match &result {
+            // The source has blocks and the chain is far ahead: read ahead again.
+            Ok(_) if self.tip >= number + BEHIND => self.depth = self.full_depth,
+            Ok(_) => {}
+            Err(error) => {
+                // The later blocks would be handed out after a block that was not: fetch them again.
+                self.cancel();
+                // Also when the chain is known to be ahead: a source that lags it and says so is asked
+                // for one block per poll, not for sixteen it cannot have.
+                if matches!(error, SourceError::NotYetAvailable(_)) {
+                    self.depth = 1;
+                }
             }
         }
         result
@@ -437,7 +440,11 @@ async fn confirm_grid(
             tokio::time::sleep(delay).await;
             delay *= 2;
         }
-        match books.book_config(market, block).await {
+        // The follow loop waits for this: a call that is never answered must not hold it for ever.
+        let answer = tokio::time::timeout(FETCH_TIMEOUT, books.book_config(market, block))
+            .await
+            .unwrap_or_else(|_| Err(eyre::eyre!("no answer within {FETCH_TIMEOUT:?}")));
+        match answer {
             Ok(stored) if stored == grid => return Ok(()),
             Ok(stored) => {
                 return Err(format!(

@@ -217,7 +217,7 @@ async fn run_from(
     source: impl BlockSource,
     shreds: Vec<risex_source::shred::Shred>,
     options: &RunOptions,
-    grids: &Grids,
+    grids: &impl BookConfigs,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
@@ -889,4 +889,75 @@ fn error_rows_are_capped() {
     // The most recent thousand.
     assert_eq!(reducer.error_rows.front().unwrap().tx_index, 5);
     assert_eq!(reducer.error_rows.back().unwrap().tx_index, 1_004);
+}
+
+/// An order book that takes the call and never answers.
+struct SilentBook;
+
+impl BookConfigs for SilentBook {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        pending().await
+    }
+}
+
+/// The follow loop waits for the confirmation: a call that is never answered must not hold it for ever.
+#[tokio::test(start_paused = true)]
+async fn opened_market_whose_grid_call_is_never_answered_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: POLL,
+    };
+    let stop = tokio::time::sleep(Duration::from_secs(5));
+    let report = run_from(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options(),
+        &SilentBook,
+        stop,
+        pending(),
+    )
+    .await
+    .unwrap();
+    let stopped = report.stopped_on.unwrap();
+    assert_eq!(stopped.block, START + 1);
+    assert!(
+        stopped.cause.contains("no answer within"),
+        "{}",
+        stopped.cause
+    );
+}
+
+/// The endpoint answers but does not advance while shreds run on: the block it lacks is asked for once
+/// per poll, not sixteen at a time.
+#[tokio::test(start_paused = true)]
+async fn ahead_asks_once_per_poll_for_a_block_the_endpoint_lacks() {
+    use risex_indexer::run::Ahead;
+    use risex_source::{BlockSource, SourceError};
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    let calls = Arc::new(AtomicU64::new(0));
+    let mut source = Ahead::new(
+        SlowSource {
+            blocks: Arc::new(AtomicU64::new(40)),
+            calls: Arc::clone(&calls),
+        },
+        16,
+    );
+    source.chain_tip(1_000);
+    assert_eq!(source.block(39).await.unwrap().number, 39);
+    assert!(matches!(
+        source.block(40).await,
+        Err(SourceError::NotYetAvailable(40))
+    ));
+    let before = calls.load(std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..5 {
+        assert!(matches!(
+            source.block(40).await,
+            Err(SourceError::NotYetAvailable(40))
+        ));
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed) - before, 5);
 }

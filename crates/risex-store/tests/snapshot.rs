@@ -226,9 +226,7 @@ fn header_length_above_the_cap_is_a_decode_error() {
     bytes[..4].copy_from_slice(&4097u32.to_le_bytes());
     bytes.resize(8192, 0);
     fs::write(&path, bytes).unwrap();
-    assert!(
-        matches!(read(&path), Err(StoreError::Decode(reason)) if reason.contains("header")),
-    );
+    assert!(matches!(read(&path), Err(StoreError::Decode(reason)) if reason.contains("header")),);
 }
 
 #[test]

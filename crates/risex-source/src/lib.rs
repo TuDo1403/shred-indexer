@@ -57,10 +57,23 @@ pub enum SourceError {
     /// The source could not be reached or failed while answering.
     #[error("transport: {0}")]
     Transport(String),
+    /// The source took the request and did not answer within the caller's limit.
+    #[error("block {block}: no answer within {seconds} s")]
+    Timeout {
+        /// The block that was requested.
+        block: u64,
+        /// The limit, seconds.
+        seconds: u64,
+    },
 }
 
 /// Anything that can produce a block by number.
 pub trait BlockSource {
     /// Returns block `number` with all of its transactions' logs.
     fn block(&mut self, number: u64) -> impl Future<Output = Result<Block, SourceError>> + Send;
+
+    /// Tells the source the newest block the caller has seen the chain produce, by another way than this
+    /// source. One that reads ahead uses it to tell falling behind from waiting at the tip. Nothing by
+    /// default.
+    fn chain_tip(&mut self, _newest: u64) {}
 }

@@ -24,7 +24,10 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, error, info, warn};
 
-use crate::{config::Emitters, follow::drive};
+use crate::{
+    config::Emitters,
+    follow::{block_in_time, drive},
+};
 
 /// One reducer error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,13 +137,19 @@ impl Apply for Reducer {
 /// chain, and hands them out in order.
 ///
 /// A run starts from a snapshot that is thousands of blocks old, and one block takes most of a second to
-/// fetch: one at a time, catch-up would barely outrun the chain. The first block the inner source does
-/// not have yet means the caller reached the tip; from then on blocks are fetched one at a time, so that
-/// polling for the next block costs one request.
+/// fetch: one at a time, catch-up would barely outrun the chain. A block the inner source does not have
+/// yet means the caller reached the tip; from then on blocks are fetched one at a time, so that polling
+/// for the next block costs one request. When the chain is seen to be [`BEHIND`] blocks ahead again (the
+/// endpoint stalled, say) the full depth returns: one at a time would never close the distance.
 #[derive(Debug)]
 pub struct Ahead<B> {
     source: B,
+    /// Fetches at once while behind.
+    full_depth: usize,
+    /// Fetches at once now: `full_depth`, or 1 at the tip.
     depth: usize,
+    /// The newest block the caller has seen the chain produce. 0 until it says.
+    tip: u64,
     /// Fetches in flight, for consecutive blocks.
     inflight: VecDeque<(u64, JoinHandle<Result<Block, SourceError>>)>,
 }
@@ -150,7 +159,9 @@ impl<B> Ahead<B> {
     pub const fn new(source: B, depth: usize) -> Self {
         Self {
             source,
+            full_depth: depth,
             depth,
+            tip: 0,
             inflight: VecDeque::new(),
         }
     }
@@ -162,8 +173,19 @@ impl<B> Ahead<B> {
     }
 }
 
+/// How far the chain must be ahead of the block asked for before [`Ahead`] counts as behind.
+const BEHIND: u64 = 8;
+
 impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
+    fn chain_tip(&mut self, newest: u64) {
+        self.tip = newest;
+    }
+
     async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+        let behind = self.tip >= number + BEHIND;
+        if behind {
+            self.depth = self.full_depth;
+        }
         // Only a caller that asks for consecutive blocks is served from the fetches in flight.
         if self.inflight.front().is_some_and(|(n, _)| *n != number) {
             self.cancel();
@@ -171,7 +193,8 @@ impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
         let mut next = self.inflight.back().map_or(number, |(n, _)| n + 1);
         while self.inflight.len() < self.depth.max(1) {
             let mut source = self.source.clone();
-            let task = tokio::spawn(async move { source.block(next).await });
+            // Bounded here too: a fetch whose handle is dropped must not wait for ever.
+            let task = tokio::spawn(async move { block_in_time(&mut source, next).await });
             self.inflight.push_back((next, task));
             next += 1;
         }
@@ -184,7 +207,7 @@ impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
         if let Err(error) = &result {
             // The later blocks would be handed out after a block that was not: fetch them again.
             self.cancel();
-            if matches!(error, SourceError::NotYetAvailable(_)) {
+            if matches!(error, SourceError::NotYetAvailable(_)) && !behind {
                 self.depth = 1;
             }
         }
@@ -284,6 +307,12 @@ pub struct RunReport {
     /// Whether the pending state equalled the sealed state at the end, when everything pending held had
     /// sealed.
     pub states_equal: bool,
+    /// Requests for a sealed block that were not answered in time.
+    pub fetch_timeouts: u64,
+    /// Requests for a sealed block that failed, timeouts included.
+    pub fetch_errors: u64,
+    /// The longest one sealed block took to arrive after it was first asked for, seconds.
+    pub stalled_seconds_max: u64,
 }
 
 impl RunReport {
@@ -379,8 +408,7 @@ pub async fn run<B: BlockSource>(
         header.chain_id,
         options.chain_id
     );
-    let at_snapshot = sealed
-        .block(header.block)
+    let at_snapshot = block_in_time(&mut sealed, header.block)
         .await
         .wrap_err_with(|| format!("fetching the snapshot's block {}", header.block))?;
     ensure!(
@@ -522,6 +550,9 @@ pub async fn run<B: BlockSource>(
     report.stats = followed.stats;
     report.stream_gaps = followed.stream_gaps;
     report.late_shreds = followed.late_shreds;
+    report.fetch_timeouts = followed.fetch_timeouts;
+    report.fetch_errors = followed.fetch_errors;
+    report.stalled_seconds_max = followed.stalled_seconds_max;
     report.reducer_errors = sealed.errors;
     for row in &sealed.inexact {
         *report.inexact.entry(row.reason.clone()).or_default() += 1;

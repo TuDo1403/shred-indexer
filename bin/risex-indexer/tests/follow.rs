@@ -307,3 +307,162 @@ fn seal_from_receipts_is_never_a_mismatch() {
     check.on(&seal(blocks().remove(0), false), &mut follower);
     assert_eq!(check.mismatches, 0);
 }
+
+// The sealed fetch: bounded, backed off, and loud when it stalls.
+
+mod fetching {
+    use std::{
+        collections::VecDeque,
+        io::Write,
+        sync::{Arc, Mutex, atomic::Ordering},
+        time::Duration,
+    };
+
+    use alloy::primitives::B256;
+    use risex_indexer::follow::{FetchStats, fetch};
+    use risex_source::{Block, BlockSource, SourceError};
+    use tokio::time::Instant;
+
+    /// What a scripted source does with one call. A call past the script's end is served.
+    #[derive(Clone, Copy)]
+    enum Step {
+        /// Accepts the request and never answers.
+        Hang,
+        Fail,
+        NotYet,
+        Serve,
+    }
+
+    /// Answers each call from a script and records when it was called.
+    struct Scripted {
+        script: VecDeque<Step>,
+        calls: Arc<Mutex<Vec<Instant>>>,
+    }
+
+    impl Scripted {
+        fn new(script: &[Step]) -> (Self, Arc<Mutex<Vec<Instant>>>) {
+            let calls = Arc::default();
+            let source = Self {
+                script: script.iter().copied().collect(),
+                calls: Arc::clone(&calls),
+            };
+            (source, calls)
+        }
+    }
+
+    impl BlockSource for Scripted {
+        async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+            self.calls.lock().unwrap().push(Instant::now());
+            match self.script.pop_front().unwrap_or(Step::Serve) {
+                Step::Hang => std::future::pending().await,
+                Step::Fail => Err(SourceError::Transport("connection reset".to_owned())),
+                Step::NotYet => Err(SourceError::NotYetAvailable(number)),
+                Step::Serve => Ok(Block {
+                    number,
+                    hash: B256::ZERO,
+                    timestamp: number,
+                    txs: Vec::new(),
+                }),
+            }
+        }
+    }
+
+    /// The time between consecutive calls, milliseconds.
+    fn gaps_ms(calls: &Mutex<Vec<Instant>>) -> Vec<u128> {
+        let calls = calls.lock().unwrap();
+        calls
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).as_millis())
+            .collect()
+    }
+
+    const POLL: Duration = Duration::from_secs(1);
+
+    #[tokio::test(start_paused = true)]
+    async fn hung_fetch_times_out_and_is_retried() {
+        let (source, calls) = Scripted::new(&[Step::Hang]);
+        let stats = Arc::new(FetchStats::default());
+        let (_, block) = fetch(source, 7, POLL, Arc::clone(&stats)).await;
+        assert_eq!(block.number, 7);
+        // Ten seconds for the answer that never came, then the first backoff.
+        assert_eq!(gaps_ms(&calls), [10_200]);
+        assert_eq!(stats.timeouts.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.errors.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.stalled_seconds_max.load(Ordering::Relaxed), 10);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn errors_back_off_and_reset_on_success() {
+        use Step::{Fail, Serve};
+        let (source, calls) = Scripted::new(&[Fail, Fail, Fail, Serve, Fail, Serve]);
+        let stats = Arc::new(FetchStats::default());
+        let (source, block) = fetch(source, 7, POLL, Arc::clone(&stats)).await;
+        assert_eq!(block.number, 7);
+        let (_, block) = fetch(source, 8, POLL, Arc::clone(&stats)).await;
+        assert_eq!(block.number, 8);
+        // 200, 400 and 800 ms; block 8 is asked for at once; its failure starts again at 200 ms.
+        assert_eq!(gaps_ms(&calls), [200, 400, 800, 0, 200]);
+        assert_eq!(stats.errors.load(Ordering::Relaxed), 4);
+        assert_eq!(stats.timeouts.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn backoff_is_capped_at_five_seconds() {
+        let (source, calls) = Scripted::new(&[Step::Fail; 7]);
+        fetch(source, 7, POLL, Arc::default()).await;
+        assert_eq!(gaps_ms(&calls), [200, 400, 800, 1_600, 3_200, 5_000, 5_000]);
+    }
+
+    /// Collects what the tracing subscriber writes.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stall_is_logged_and_counted() {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        // The node does not have block 7 for 70 seconds, asked once a second.
+        let (source, _) = Scripted::new(&[Step::NotYet; 70]);
+        let stats = Arc::new(FetchStats::default());
+        let (_, block) = fetch(source, 7, POLL, Arc::clone(&stats)).await;
+        assert_eq!(block.number, 7);
+        assert_eq!(stats.stalled_seconds_max.load(Ordering::Relaxed), 70);
+        assert_eq!(stats.errors.load(Ordering::Relaxed), 0);
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        // Once it has been 30 seconds, then once per 30 seconds: at 30 and at 60.
+        assert_eq!(
+            log.matches("sealed side stalled at block 7").count(),
+            2,
+            "{log}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn report_carries_the_fetch_counters() {
+    let report = follow(shreds(&blocks()), POLL, Duration::from_secs(1)).await;
+    assert_eq!(
+        (
+            report.fetch_timeouts,
+            report.fetch_errors,
+            report.stalled_seconds_max
+        ),
+        (0, 0, 0)
+    );
+}

@@ -580,7 +580,7 @@ async fn opened_market_whose_grid_cannot_be_read_stops_the_run() {
 /// Serves blocks `0..blocks` after one second each and counts the requests.
 #[derive(Clone)]
 struct SlowSource {
-    blocks: u64,
+    blocks: std::sync::Arc<std::sync::atomic::AtomicU64>,
     calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -589,7 +589,7 @@ impl risex_source::BlockSource for SlowSource {
         self.calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         tokio::time::sleep(Duration::from_secs(1)).await;
-        if number >= self.blocks {
+        if number >= self.blocks.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(risex_source::SourceError::NotYetAvailable(number));
         }
         Ok(Block {
@@ -612,7 +612,7 @@ async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
     let load = || calls.load(std::sync::atomic::Ordering::Relaxed);
     let mut source = Ahead::new(
         SlowSource {
-            blocks: 40,
+            blocks: std::sync::Arc::new(40.into()),
             calls: std::sync::Arc::clone(&calls),
         },
         8,
@@ -640,4 +640,51 @@ async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
         ));
     }
     assert_eq!(load() - at_tip, 3);
+}
+
+/// At the tip the depth is one. When the chain is seen to be far ahead again (a stall of the endpoint,
+/// say), blocks are fetched at the full depth once more.
+#[tokio::test(start_paused = true)]
+async fn catch_up_depth_returns_after_falling_behind() {
+    use risex_indexer::run::Ahead;
+    use risex_source::{BlockSource, SourceError};
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    let have = Arc::new(AtomicU64::new(40));
+    let mut source = Ahead::new(
+        SlowSource {
+            blocks: Arc::clone(&have),
+            calls: Arc::default(),
+        },
+        16,
+    );
+    for number in 0..40 {
+        source.block(number).await.unwrap();
+    }
+    assert!(matches!(
+        source.block(40).await,
+        Err(SourceError::NotYetAvailable(40))
+    ));
+
+    // Seven blocks ahead is still the tip: one at a time, seven seconds.
+    have.store(47, std::sync::atomic::Ordering::Relaxed);
+    source.chain_tip(47);
+    let started = tokio::time::Instant::now();
+    for number in 40..47 {
+        source.block(number).await.unwrap();
+    }
+    assert_eq!(started.elapsed(), Duration::from_secs(7));
+
+    // Twenty behind: sixteen at once, then the rest.
+    have.store(67, std::sync::atomic::Ordering::Relaxed);
+    source.chain_tip(67);
+    let started = tokio::time::Instant::now();
+    for number in 47..67 {
+        source.block(number).await.unwrap();
+    }
+    assert!(
+        started.elapsed() <= Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
 }

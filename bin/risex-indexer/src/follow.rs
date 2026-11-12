@@ -11,6 +11,10 @@ use std::{
     collections::BTreeMap,
     future::Future,
     ops::ControlFlow,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -117,19 +121,101 @@ pub struct FollowReport {
     pub seal_digest_mismatches: u64,
     /// Whether the pending digest equalled the sealed digest at the end.
     pub digests_equal: bool,
+    /// Requests for a sealed block that were not answered within [`FETCH_TIMEOUT`].
+    pub fetch_timeouts: u64,
+    /// Requests for a sealed block that failed, timeouts included.
+    pub fetch_errors: u64,
+    /// The longest one sealed block took to arrive after it was first asked for, seconds.
+    pub stalled_seconds_max: u64,
 }
 
-/// Fetches sealed block `number`, waiting `poll` between attempts for as long as it takes.
+/// How long one request for a sealed block may take. An endpoint that accepts a request and never
+/// answers would otherwise hold the sealed side forever, silently.
+pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The first wait after a failed fetch; doubled per failure up to [`BACKOFF_MAX`].
+const BACKOFF_MIN: Duration = Duration::from_millis(200);
+const BACKOFF_MAX: Duration = Duration::from_secs(5);
+
+/// The least time between two warnings of the same kind about one block.
+const WARN_EVERY: Duration = Duration::from_secs(30);
+
+/// Counters of the sealed fetch, shared between the follow loop and the fetch in flight.
+#[derive(Debug, Default)]
+pub struct FetchStats {
+    /// Requests given up after [`FETCH_TIMEOUT`].
+    pub timeouts: AtomicU64,
+    /// Failed requests, timeouts included. "Not available yet" is not a failure.
+    pub errors: AtomicU64,
+    /// The longest one block took from the first request for it to its arrival, whole seconds.
+    pub stalled_seconds_max: AtomicU64,
+    /// The newest block seen in shreds: how far the chain is known to be.
+    pub tip: AtomicU64,
+}
+
+/// `source.block(number)`, given up after [`FETCH_TIMEOUT`].
+pub async fn block_in_time<B: BlockSource>(
+    source: &mut B,
+    number: u64,
+) -> Result<Block, SourceError> {
+    tokio::time::timeout(FETCH_TIMEOUT, source.block(number))
+        .await
+        .unwrap_or(Err(SourceError::Timeout {
+            block: number,
+            seconds: FETCH_TIMEOUT.as_secs(),
+        }))
+}
+
+/// Fetches sealed block `number`, for as long as it takes.
+///
+/// While the node does not have the block yet it is asked again every `poll`. A request that fails or
+/// is not answered in time is retried after a backoff, so a broken endpoint is not hammered. Both say so
+/// in the log, at most once per [`WARN_EVERY`]: a sealed side that does not advance must be visible.
 ///
 /// Owns the source and hands it back, so the caller can keep one fetch in flight across its loop turns.
-async fn fetch<B: BlockSource>(mut source: B, number: u64, poll: Duration) -> (B, Block) {
+pub async fn fetch<B: BlockSource>(
+    mut source: B,
+    number: u64,
+    poll: Duration,
+    stats: Arc<FetchStats>,
+) -> (B, Block) {
+    let asked = tokio::time::Instant::now();
+    let mut backoff = BACKOFF_MIN;
+    // Failures since the last warning about them, and when that was.
+    let (mut failures, mut warned) = (0u64, None::<tokio::time::Instant>);
+    let mut stall_warned = asked;
     loop {
-        match source.block(number).await {
+        source.chain_tip(stats.tip.load(Ordering::Relaxed));
+        let wait = match block_in_time(&mut source, number).await {
             Ok(block) => return (source, block),
-            Err(SourceError::NotYetAvailable(_)) => {}
-            Err(error) => warn!(block = number, %error, "sealed block fetch failed, retrying"),
+            Err(SourceError::NotYetAvailable(_)) => {
+                backoff = BACKOFF_MIN;
+                poll
+            }
+            Err(error) => {
+                if matches!(error, SourceError::Timeout { .. }) {
+                    stats.timeouts.fetch_add(1, Ordering::Relaxed);
+                }
+                stats.errors.fetch_add(1, Ordering::Relaxed);
+                failures += 1;
+                if warned.is_none_or(|at| at.elapsed() >= WARN_EVERY) {
+                    warn!(block = number, %error, failures, retry_in = ?backoff, "sealed block fetch failed");
+                    (failures, warned) = (0, Some(tokio::time::Instant::now()));
+                }
+                let wait = backoff;
+                backoff = (backoff * 2).min(BACKOFF_MAX);
+                wait
+            }
+        };
+        tokio::time::sleep(wait).await;
+        let stalled = asked.elapsed().as_secs();
+        stats
+            .stalled_seconds_max
+            .fetch_max(stalled, Ordering::Relaxed);
+        if stall_warned.elapsed() >= WARN_EVERY {
+            warn!(seconds = stalled, "sealed side stalled at block {number}");
+            stall_warned = tokio::time::Instant::now();
         }
-        tokio::time::sleep(poll).await;
     }
 }
 
@@ -170,7 +256,8 @@ pub async fn drive<B: BlockSource>(
     let mut last_block = u64::MAX;
     let mut shreds_open = true;
 
-    let fetching = fetch(sealed, start, poll);
+    let fetch_stats = Arc::new(FetchStats::default());
+    let fetching = fetch(sealed, start, poll, Arc::clone(&fetch_stats));
     // Armed at the stop.
     let give_up = tokio::time::sleep(DRAIN_TIMEOUT);
     tokio::pin!(fetching, stop, give_up);
@@ -187,6 +274,7 @@ pub async fn drive<B: BlockSource>(
             item = shreds.recv(), if shreds_open => match item {
                 Some(StreamItem::Shred { shred, recv }) => {
                     let block = shred.block_number;
+                    fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
                     if (orderer.next_sealed()..=last_block).contains(&block) {
                         last_shred.insert(block, recv);
                         orderer.on_shred(&shred, &mut out);
@@ -216,7 +304,7 @@ pub async fn drive<B: BlockSource>(
                 if let Some(recv) = recv.filter(|_| orderer.stats().seals_from_shreds > before) {
                     leads_ms.push(fetched.saturating_duration_since(recv).as_millis() as u64);
                 }
-                fetching.set(fetch(source, number + 1, poll));
+                fetching.set(fetch(source, number + 1, poll, Arc::clone(&fetch_stats)));
             }
             () = &mut give_up, if last_block != u64::MAX => eyre::bail!(
                 "block {} did not seal within {DRAIN_TIMEOUT:?} of the stop; pending still holds it",
@@ -253,6 +341,9 @@ pub async fn drive<B: BlockSource>(
     report.stats = *orderer.stats();
     report.lead_ms_p50 = percentile(&leads_ms, 50);
     report.lead_ms_p99 = percentile(&leads_ms, 99);
+    report.fetch_timeouts = fetch_stats.timeouts.load(Ordering::Relaxed);
+    report.fetch_errors = fetch_stats.errors.load(Ordering::Relaxed);
+    report.stalled_seconds_max = fetch_stats.stalled_seconds_max.load(Ordering::Relaxed);
     Ok(report)
 }
 

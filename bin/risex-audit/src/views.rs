@@ -132,6 +132,20 @@ pub struct ViewsReport {
     pub sweep_us: u64,
 }
 
+impl ViewsReport {
+    /// Whether the command exits non-zero: a number differs, a number was skipped as unknown (an
+    /// account's, or a market's best prices and depth for want of a book), a swept account has no
+    /// address, or nothing was compared at all.
+    pub fn failed(&self) -> bool {
+        self.numbers_different != 0
+            || self.market_numbers_different != 0
+            || !self.accounts_unknown.is_empty()
+            || self.markets_without_book != 0
+            || self.accounts_without_address != 0
+            || self.numbers_compared + self.market_numbers_compared == 0
+    }
+}
+
 /// The chain's answers for one account. `None` = the view reverted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChainAccount {
@@ -648,7 +662,7 @@ async fn compare_markets(
     Ok(rows)
 }
 
-/// Runs the `views` command. Returns whether every compared number was equal.
+/// Runs the `views` command. `Ok(false)` when the report [`ViewsReport::failed`].
 pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let address = |name: &str| {
@@ -726,5 +740,5 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let text = serde_json::to_string_pretty(&report)?;
     std::fs::write(args.out.join("report.json"), &text)?;
     println!("{text}");
-    Ok(rows.is_empty() && report.accounts_without_address == 0)
+    Ok(!report.failed())
 }

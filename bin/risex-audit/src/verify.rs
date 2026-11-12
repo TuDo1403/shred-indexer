@@ -132,6 +132,24 @@ pub struct TxVerdict {
     pub credited_chunks: u32,
 }
 
+/// The counts of transactions that decide the `verify` command's exit code.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct VerifyTotals {
+    /// Transactions with a value that differs from storage.
+    pub mismatching: u32,
+    /// Transactions with a reducer error or a missing slot.
+    pub errors: u32,
+    /// Transactions with a write no check covered.
+    pub uncovered: u32,
+}
+
+impl VerifyTotals {
+    /// Whether the command exits non-zero.
+    pub const fn failed(&self) -> bool {
+        self.mismatching != 0 || self.errors != 0 || self.uncovered != 0
+    }
+}
+
 /// What replay carries from one transaction to the next: everything the reducer holds that a
 /// transaction's own pre-state does not give.
 #[derive(Debug, Default)]
@@ -1167,8 +1185,8 @@ pub(crate) async fn fetch_states(
     Ok((pre, diff))
 }
 
-/// Runs the `verify` command.
-pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
+/// Runs the `verify` command. `Ok(false)` when its totals [`VerifyTotals::failed`].
+pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let tokens = load_tokens(&args.config)?;
     let roots = Roots::load(&args.roots)?;
@@ -1195,8 +1213,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
     let file = std::fs::File::create(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let mut out = std::io::BufWriter::new(file);
-    let (mut compared, mut changed, mut mismatching, mut errors, mut uncovered) =
-        (0u64, 0u64, 0u32, 0u32, 0u32);
+    let (mut compared, mut changed, mut totals) = (0u64, 0u64, VerifyTotals::default());
     let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
     // `buffered` keeps the verdicts in input order.
     let mut fetched = stream::iter(&txs)
@@ -1227,9 +1244,9 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
         );
         compared += u64::from(verdict.compared);
         changed += u64::from(verdict.changed);
-        uncovered += u32::from(!verdict.uncovered.is_empty());
-        mismatching += u32::from(!verdict.mismatches.is_empty());
-        errors += u32::from(verdict.error.is_some());
+        totals.uncovered += u32::from(!verdict.uncovered.is_empty());
+        totals.mismatching += u32::from(!verdict.mismatches.is_empty());
+        totals.errors += u32::from(verdict.error.is_some());
         // One transaction counts once per reason, however many positions it left inexact.
         let reasons: BTreeSet<&str> = verdict
             .inexact
@@ -1244,10 +1261,13 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<()> {
     }
     out.flush()?;
     println!(
-        "transactions {} compared {compared} changed {changed} mismatching {mismatching} errors {errors} uncovered {uncovered} inexact {inexact:?}",
-        txs.len()
+        "transactions {} compared {compared} changed {changed} mismatching {} errors {} uncovered {} inexact {inexact:?}",
+        txs.len(),
+        totals.mismatching,
+        totals.errors,
+        totals.uncovered
     );
-    Ok(())
+    Ok(!totals.failed())
 }
 
 #[cfg(test)]

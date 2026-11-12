@@ -26,6 +26,14 @@ pub struct ShadowReport {
     pub inexact: BTreeMap<String, u64>,
 }
 
+impl ShadowReport {
+    /// Whether the command exits non-zero: the reducer reported an error, so the state written is not
+    /// one to compare.
+    pub const fn failed(&self) -> bool {
+        self.errors != 0
+    }
+}
+
 /// Arguments of the `shadow` command.
 #[derive(Debug, clap::Args)]
 pub struct ShadowArgs {

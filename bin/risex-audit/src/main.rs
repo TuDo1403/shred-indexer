@@ -28,48 +28,47 @@ enum Command {
     Collect(CollectArgs),
     /// Aggregate `collect` rows into a per-field markdown report.
     Report(ReportArgs),
-    /// Run the reducer over transactions and compare its state with the storage each one wrote.
+    /// Run the reducer over transactions and compare its state with the storage each one wrote; exits
+    /// with 1 on a mismatch, an error or an uncovered write.
     Verify(VerifyArgs),
     /// Import order books from storage at one block and print what they hold.
     ImportBook(ImportArgs),
-    /// Import the whole state from storage at one block and write it as a snapshot.
+    /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
+    /// book failed to import.
     Bootstrap(BootstrapArgs),
     /// Compare two snapshots of one block field by field; exits with 1 when they differ.
     DiffSnapshots(DiffArgs),
-    /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot.
+    /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
+    /// on a reducer error.
     Shadow(ShadowArgs),
-    /// Replay recorded blocks against the order-book mirror and compare it with storage and the views.
+    /// Replay recorded blocks against the order-book mirror and compare it with storage and the views;
+    /// exits with 1 when anything differs or a listed book was not held to the end.
     Replay(ReplayArgs),
     /// Compare the views computed from a snapshot with the contract's views at its block; exits with 1
-    /// when a number differs.
+    /// when a number differs, one was skipped as unknown, or nothing was compared.
     Views(ViewsArgs),
 }
 
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
-    match Cli::parse().command {
-        Command::Collect(args) => collect::run(args).await,
-        Command::Report(args) => report::run(&args),
+    // Each command has written its files and printed its summary by the time it says it did not pass.
+    let passed = match Cli::parse().command {
+        Command::Collect(args) => collect::run(args).await.map(|()| true),
+        Command::Report(args) => report::run(&args).map(|()| true),
         Command::Verify(args) => verify::run(args).await,
-        Command::ImportBook(args) => import::run(&args),
+        Command::ImportBook(args) => import::run(&args).map(|()| true),
         Command::Replay(args) => replay::run(args).await,
         Command::Bootstrap(args) => bootstrap::run(args).await,
         Command::Shadow(args) => {
             let report = shadow::run(args).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
-            Ok(())
+            Ok(!report.failed())
         }
-        Command::DiffSnapshots(args) => {
-            if !statediff::run(&args)? {
-                std::process::exit(1);
-            }
-            Ok(())
-        }
-        Command::Views(args) => {
-            if !views::run(args).await? {
-                std::process::exit(1);
-            }
-            Ok(())
-        }
+        Command::DiffSnapshots(args) => statediff::run(&args),
+        Command::Views(args) => views::run(args).await,
+    }?;
+    if !passed {
+        std::process::exit(1);
     }
+    Ok(())
 }

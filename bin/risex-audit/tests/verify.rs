@@ -13,7 +13,7 @@ use risex_audit::{
     layout::Layout,
     locate::{Step, locate},
     resolve::Roots,
-    verify::{Carried, PreState, TxVerdict, VerifyCtx, verify_tx},
+    verify::{Carried, PreState, TxVerdict, VerifyCtx, VerifyTotals, verify_tx},
 };
 use risex_indexer::config::{Emitters, load_tokens};
 use risex_state::{book::Book, ids::WideOrderId};
@@ -520,4 +520,38 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
         (v.gap_writes, v.gap_writes_inexact, v.gap_writes_compared),
         (1, 1, 0)
     );
+}
+
+// The command's exit code: `VerifyTotals::failed`.
+
+#[test]
+fn verify_without_a_mismatch_error_or_uncovered_write_passes() {
+    assert!(!VerifyTotals::default().failed());
+}
+
+#[test]
+fn verify_fails_on_a_mismatch() {
+    let totals = VerifyTotals {
+        mismatching: 1,
+        ..VerifyTotals::default()
+    };
+    assert!(totals.failed());
+}
+
+#[test]
+fn verify_fails_on_an_error() {
+    let totals = VerifyTotals {
+        errors: 1,
+        ..VerifyTotals::default()
+    };
+    assert!(totals.failed());
+}
+
+#[test]
+fn verify_fails_on_an_uncovered_write() {
+    let totals = VerifyTotals {
+        uncovered: 1,
+        ..VerifyTotals::default()
+    };
+    assert!(totals.failed());
 }

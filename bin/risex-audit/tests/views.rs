@@ -3,7 +3,7 @@
 
 use alloy::primitives::{I256, U256};
 use risex_audit::views::{
-    ChainAccount, ChainMarket, compare_account, compare_market, every_account,
+    ChainAccount, ChainMarket, ViewsReport, compare_account, compare_market, every_account,
 };
 use risex_state::{
     margin::{Balances, Facts, Health},
@@ -310,4 +310,67 @@ fn registered_account_the_state_holds_nothing_for_is_still_compared() {
     );
     (chain.collateral, chain.cross_balance) = (Some(i(0)), Some(i(0)));
     assert!(compare_account(&all[0], &chain).rows.is_empty());
+}
+
+// The command's exit code: `ViewsReport::failed`.
+
+fn clean_report() -> ViewsReport {
+    ViewsReport {
+        numbers_compared: 8,
+        market_numbers_compared: 12,
+        ..ViewsReport::default()
+    }
+}
+
+#[test]
+fn views_with_every_number_equal_and_known_passes() {
+    assert!(!clean_report().failed());
+}
+
+#[test]
+fn views_fails_on_a_differing_account_number() {
+    let report = ViewsReport {
+        numbers_different: 1,
+        ..clean_report()
+    };
+    assert!(report.failed());
+}
+
+#[test]
+fn views_fails_on_a_differing_market_number() {
+    let report = ViewsReport {
+        market_numbers_different: 1,
+        ..clean_report()
+    };
+    assert!(report.failed());
+}
+
+#[test]
+fn views_fails_on_an_account_number_skipped_as_unknown() {
+    let mut report = clean_report();
+    report.accounts_unknown.insert("NoGaps", 1);
+    assert!(report.failed());
+}
+
+#[test]
+fn views_fails_on_market_numbers_skipped_for_want_of_a_book() {
+    let report = ViewsReport {
+        markets_without_book: 1,
+        ..clean_report()
+    };
+    assert!(report.failed());
+}
+
+#[test]
+fn views_fails_on_an_account_without_an_address() {
+    let report = ViewsReport {
+        accounts_without_address: 1,
+        ..clean_report()
+    };
+    assert!(report.failed());
+}
+
+#[test]
+fn views_fails_when_nothing_was_compared() {
+    assert!(ViewsReport::default().failed());
 }

@@ -687,3 +687,18 @@ async fn mainnet_zero_second_slot_means_no_position_and_no_gap() {
     );
     println!("{} requests", storage.requests());
 }
+
+#[test]
+fn bootstrap_fails_on_a_failed_book_and_passes_without() {
+    let clean = ImportReport {
+        markets: 1,
+        books: 1,
+        ..ImportReport::default()
+    };
+    assert!(!clean.failed());
+    let failed = ImportReport {
+        books_failed: vec![(2, "level 5 does not decode".to_owned())],
+        ..clean
+    };
+    assert!(failed.failed());
+}

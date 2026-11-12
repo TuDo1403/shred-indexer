@@ -91,6 +91,13 @@ pub struct ImportReport {
     pub seconds: u64,
 }
 
+impl ImportReport {
+    /// Whether the command exits non-zero: a market was imported without its book.
+    pub const fn failed(&self) -> bool {
+        !self.books_failed.is_empty()
+    }
+}
+
 /// Fails on a storage error and remembers that it did: a book whose import failed because the node did
 /// not answer is not a book the mirror cannot hold.
 struct Tracked<'a, S> {
@@ -501,8 +508,8 @@ pub struct BootstrapArgs {
 }
 
 /// Runs the `bootstrap` command: imports the state at one block, writes it as a snapshot and prints the
-/// [`ImportReport`] as JSON.
-pub async fn run(args: BootstrapArgs) -> eyre::Result<()> {
+/// [`ImportReport`] as JSON. `Ok(false)` when the report [`ImportReport::failed`].
+pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
     let token_decimals = load_tokens(&args.config)?;
@@ -553,5 +560,5 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<()> {
         &state,
     )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(())
+    Ok(!report.failed())
 }

@@ -8,7 +8,7 @@ use alloy::{
     sol_types::SolEvent,
 };
 use risex_abi::RisexEvents::DepositedCollateral;
-use risex_audit::shadow::{ShadowArgs, run};
+use risex_audit::shadow::{ShadowArgs, ShadowReport, run};
 use risex_source::write_envelope;
 use risex_state::state::{Contracts, State};
 use serde_json::json;
@@ -126,4 +126,15 @@ async fn shadow_fails_on_a_block_that_was_not_recorded() {
     };
     assert!(run(args).await.is_err());
     assert!(!dir.path().join("out.snap").exists());
+}
+
+#[test]
+fn shadow_fails_on_a_reducer_error_and_passes_without() {
+    let clean = ShadowReport {
+        blocks: 1,
+        txs: 1,
+        ..ShadowReport::default()
+    };
+    assert!(!clean.failed());
+    assert!(ShadowReport { errors: 1, ..clean }.failed());
 }

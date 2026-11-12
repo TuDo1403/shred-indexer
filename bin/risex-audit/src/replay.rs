@@ -422,6 +422,49 @@ struct ProjectionRow {
     differences: Vec<String>,
 }
 
+/// The counts that decide the `replay` command's exit code.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ReplayTotals {
+    /// Transactions with a settled-state value that differs from storage.
+    pub mismatching: u64,
+    /// Transactions with a reducer error or a missing slot.
+    pub errors: u64,
+    /// Books the reducer dropped.
+    pub book_errors: u64,
+    /// `OracleData` checkpoints the mirrored mark failed.
+    pub mark_errors: u64,
+    /// Book fields that differ from storage at the end block.
+    pub book_diffs: u64,
+    /// Accounts whose gaps differ from storage at the end block.
+    pub gap_diffs: u64,
+    /// Oracle parts that differ from storage at the end block.
+    pub oracle_diffs: u64,
+    /// Margin numbers that differ from the views.
+    pub margin_differing: u64,
+    /// Projections whose chunk list or position differs from the views.
+    pub projection_differing: u64,
+    /// Markets listed.
+    pub markets: u64,
+    /// Of those, the ones whose book was held to the end. The book of any other was never compared.
+    pub books_held: u64,
+}
+
+impl ReplayTotals {
+    /// Whether the command exits non-zero.
+    pub const fn failed(&self) -> bool {
+        self.mismatching != 0
+            || self.errors != 0
+            || self.book_errors != 0
+            || self.mark_errors != 0
+            || self.book_diffs != 0
+            || self.gap_diffs != 0
+            || self.oracle_diffs != 0
+            || self.margin_differing != 0
+            || self.projection_differing != 0
+            || self.books_held < self.markets
+    }
+}
+
 /// Arguments of the `replay` command.
 #[derive(Debug, clap::Args)]
 pub struct ReplayArgs {
@@ -1005,8 +1048,8 @@ async fn compare_margin(
         .await
 }
 
-/// Runs the `replay` command.
-pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
+/// Runs the `replay` command. `Ok(false)` when its totals [`ReplayTotals::failed`].
+pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let tokens = load_tokens(&args.config)?;
     let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
@@ -1376,5 +1419,21 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<()> {
             .sum::<usize>(),
         compared_margin().map(|row| row.differing).sum::<usize>()
     );
-    Ok(())
+    let totals = ReplayTotals {
+        mismatching: mismatching.into(),
+        errors: errors.into(),
+        book_errors: failures.len() as u64,
+        mark_errors: mark_errors.len() as u64,
+        book_diffs: diffs.len() as u64,
+        gap_diffs: gap_diffs.len() as u64,
+        oracle_diffs: oracle_diffs.len() as u64,
+        margin_differing: compared_margin().map(|row| row.differing).sum::<usize>() as u64,
+        projection_differing: projections
+            .iter()
+            .filter(|row| !row.chunks_equal || row.position_equal == Some(false))
+            .count() as u64,
+        markets: args.markets.len() as u64,
+        books_held: carried.books.len() as u64,
+    };
+    Ok(!totals.failed())
 }

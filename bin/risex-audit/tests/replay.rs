@@ -15,7 +15,7 @@ use risex_abi::{RisexEvents as E, ValueUpdate};
 use risex_audit::{
     collect::PrestateDiff,
     layout::Layout,
-    replay::{BookDiff, GapDiff, diff_books, diff_gaps},
+    replay::{BookDiff, GapDiff, ReplayTotals, diff_books, diff_gaps},
     resolve::Roots,
     verify::{Carried, PreState, TxVerdict, VerifyCtx, verify_tx},
 };
@@ -336,4 +336,47 @@ fn gap_diff_reports_a_differing_side() {
             diff(4, (0, 0), (2, 2)),
         ]
     );
+}
+
+// The command's exit code: `ReplayTotals::failed`.
+
+/// Two listed markets, both books held to the end, nothing wrong.
+fn clean_totals() -> ReplayTotals {
+    ReplayTotals {
+        markets: 2,
+        books_held: 2,
+        ..ReplayTotals::default()
+    }
+}
+
+#[test]
+fn replay_with_nothing_wrong_passes() {
+    assert!(!clean_totals().failed());
+}
+
+#[test]
+fn replay_fails_on_each_kind_of_finding() {
+    let one = |set: fn(&mut ReplayTotals)| {
+        let mut totals = clean_totals();
+        set(&mut totals);
+        totals.failed()
+    };
+    assert!(one(|t| t.mismatching = 1), "mismatch");
+    assert!(one(|t| t.errors = 1), "reducer error");
+    assert!(one(|t| t.book_errors = 1), "book error");
+    assert!(one(|t| t.mark_errors = 1), "mark error");
+    assert!(one(|t| t.book_diffs = 1), "book field");
+    assert!(one(|t| t.gap_diffs = 1), "gap");
+    assert!(one(|t| t.oracle_diffs = 1), "oracle field");
+    assert!(one(|t| t.margin_differing = 1), "margin");
+    assert!(one(|t| t.projection_differing = 1), "projection");
+}
+
+#[test]
+fn replay_fails_when_a_listed_book_was_not_held_to_the_end() {
+    let totals = ReplayTotals {
+        books_held: 1,
+        ..clean_totals()
+    };
+    assert!(totals.failed());
 }

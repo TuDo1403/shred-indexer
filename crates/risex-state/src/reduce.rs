@@ -18,7 +18,7 @@ use crate::{
     state::{CustomFee, FeeTier, Funding, Market, State},
     taker::{self, TakenLevel, settle_placement, trigger_step},
 };
-use alloy::primitives::{Address, I256, U256};
+use alloy::primitives::{Address, I256, Log, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
 use serde::{Deserialize, Serialize};
 
@@ -705,6 +705,30 @@ impl State {
         self.adjust_removed.clear();
         self.own_cancels.clear();
         dangling.map_or(Ok(()), Err)
+    }
+
+    /// Decodes and applies every log of one transaction in order, then ends the transaction. A log that
+    /// does not decode is not one of ours and is skipped. An error does not stop the remaining logs: all of
+    /// them are returned, a transaction left open (see [`State::end_tx`]) last.
+    pub fn apply_tx(&mut self, logs: &[Log]) -> Vec<ReduceError> {
+        let mut errors = Vec::new();
+        for log in logs {
+            let Ok(event) = risex_abi::decode(log) else {
+                continue;
+            };
+            if let Err(error) = self.apply(&log.address, &event) {
+                errors.push(error);
+            }
+        }
+        if let Err(error) = self.end_tx() {
+            errors.push(error);
+        }
+        errors
+    }
+
+    /// Removes and returns the positions reported as not exact since the last call, with why.
+    pub fn take_inexact(&mut self) -> Vec<(u16, u32, Inexact)> {
+        std::mem::take(&mut self.inexact)
     }
 
     fn market_or_err(&self, id: u16) -> Result<&Market, ReduceError> {

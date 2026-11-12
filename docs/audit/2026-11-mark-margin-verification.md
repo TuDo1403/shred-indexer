@@ -3,7 +3,7 @@
 Date: 2026-11-12. Tool: `risex-audit replay` (plan 5). Input: the 240 recorded blocks 26,708,334 to 26,708,573
 (`recordings/`), all after the v0.1.30 upgrade block 26,616,862. Markets with a mirrored book and imported gaps:
 1, 2, 16, 12, 17, 47. The oracle is mirrored for all 54 markets. Output files are not committed; regenerate them
-with the command in section 6.
+with the command in section 5.
 
 M§x, Q§x and R§x cite `docs/research/2026-11-mark-price-margin.md`, `2026-11-order-book-queue.md` and
 `2026-11-settled-state-transitions.md`. The order-book results of plan 4
@@ -15,16 +15,16 @@ M§x, Q§x and R§x cite `docs/research/2026-11-mark-price-margin.md`, `2026-11-
 |---|---|
 | Recorded transactions applied, in order, each with its block's timestamp | 58,185 |
 | Of those, verified against their pre-state and diff | 5,981 (477 in plan 4) |
-| `OracleData` checkpoints: mirrored mark and index equal to the event | 25,920 of 25,920 |
+| `OracleData` checkpoints compared (market seeded) / mirrored mark and index equal to the event / ignored | 25,920 / 25,920 / 0 |
 | Markets whose prices at block 26,708,573 equal `getPerpsPrices` (index, mark, both impact prices) | 54 of 54 |
 | Oracle parts (market words, bound feeds, Stork values) differing from a second import at block 26,708,573 | 0 |
 | Transactions with a Stork update followed by an oracle read (the pin corner, M§2.2) | 0 |
 | Resting placements, each a gap write | 20,265 |
-| Gap writes computed (all 5,519 in the six listed markets) and compared with storage after the transaction | 5,519 |
+| Gap writes computed (all in the six listed markets) / of which compared with storage after the transaction | 5,519 / 5,519 |
 | Gap writes reported `RestingGap` (all in markets without a book; none in a listed market) | 14,746 |
 | Carried gaps that differ from a transaction's pre-state | 0 |
 | Accounts with a non-zero gap in storage at block 26,708,573, listed markets / differing from the mirror / unknown to the mirror | 739 / 0 / 0 |
-| Maker chunks of Isolated positions settled with their credit | 33, in 21 transactions |
+| Maker chunks of Isolated positions settled with known gaps (closing and zero-gap chunks included, which credit nothing) | 33, in 21 transactions |
 | Transactions left `IsolatedMakerCredit` | 0 (20 in plan 4) |
 | Settled values compared / of which the transaction changed | 17,746 / 2,010 |
 | Settled values that differ | 0 |
@@ -92,7 +92,19 @@ stored collateral (`getStoredTotalTokenBalanceInUSDCByUserId`) and the pending r
 ## 3. Defects found
 
 None by the replay: the first mainnet run had no failed checkpoint, no differing gap, mark or margin number
-and no settled mismatch. Defects found by the code review are listed in the commit history of the branch.
+and no settled mismatch. Three by the code review, fixed before the run of record:
+
+- A feed or market the mirror knew only from events could produce a mark from default policy values (a 150 s
+  age limit, not halted, empty impact prices). The oracle now has no mark until the market and both bound
+  feeds are seeded from storage, or the feed was announced by `FeedRegistered`
+  (`binding_to_a_feed_known_only_from_stork_is_inexact`, `events_alone_do_not_seed_a_market`).
+- "Checkpoints passed" counted `OracleData` logs, not comparisons. Compared, failed and ignored are now
+  counted apart (`a_checkpoint_of_an_unseeded_market_is_counted_apart`).
+- "Gap writes compared" was inferred. A write now counts as compared only when its check against the
+  transaction's diff ran, and a missing layout location is an error
+  (`a_gap_write_counts_as_compared_only_when_its_check_ran`).
+
+The first run, before these fixes, gave the same totals.
 
 ## 4. M's open questions
 
@@ -104,7 +116,7 @@ and no settled mismatch. Defects found by the code review are listed in the comm
 | 4 | Size rule when the account's own order is removed inside the same book call | Not exercised: no such placement in a listed market. Reported, not computed, when the emptied side has a gap |
 | 5 | Stork: every stored change emits `ValueUpdate` | Supported: the mirrored Stork values of every bound feed equal storage at the end of the window. Stork's source is still unread |
 | 6 | Telling a post-only batch from single placements | Open; no difference appeared in 5,519 writes |
-| 7 | Order-risk route against book route for sizes; `orderNotional` dust | Sizes: supported by 882 equal margin numbers. Dust: not exercised, markets 1, 2, 12, 16, 17 only |
+| 7 | Order-risk route against book route for sizes; `orderNotional` dust | Sizes: supported by 882 equal margin numbers. Dust: not exercised; the sampled accounts are active in markets 1, 2, 12, 16 and 17 |
 | 8 | A lagging active-market bit adds zero | Supported on the sample; not isolated as a case |
 | 9 | Risk resolution, takeover, ADL gates | Not analysed |
 | 10 | The impact-price walk | Not ported; the event values gave 25,920 equal marks |
@@ -120,9 +132,10 @@ cargo run --release -p risex-audit -- replay --config config/mainnet.toml --root
 ```
 
 It writes plan 4's files plus `mark-errors.jsonl`, `gaps-diff.jsonl`, `oracle-diff.jsonl`, `marks.jsonl` and
-`margin.jsonl`, and prints the totals above. The run of record took about four and a half hours: it traces
-5,981 transactions instead of 477, and it ran against `https://rpc.risechain.com` because the archive node
-answered 503 that night. That node served the same historical state and traces.
+`margin.jsonl`, and prints the totals above. The run of record took about nine hours on the archive node:
+it traces 5,981 transactions instead of 477, two `debug_traceTransaction` calls each. An earlier run of the
+unfixed binary against `https://rpc.risechain.com`, while the archive node answered 503, took four and a
+half hours and gave the same totals.
 
 ## 6. Limits of this evidence
 
@@ -133,7 +146,7 @@ answered 503 that night. That node served the same historical state and traces.
   consumer without pre-states would keep such an account unknown until a backfill.
 - Margin takes the projected position, the stored collateral and the pending profit from views. The fold of a
   whole account from mirrored state alone is the views plan.
-- `OracleData` checkpoints of a market the mirror does not hold bound would be ignored and counted as passed;
-  after a full oracle import there is none.
+- Total collateral in the margin comparison is the stored collateral and pending profit from views minus the
+  mirrored funding, so it adds little beyond the funding number.
 - The 14,746 gap writes in markets without a book are not computed, so an Isolated maker there would still be
   reported `IsolatedMakerCredit`; the window had none.

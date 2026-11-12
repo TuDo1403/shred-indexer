@@ -221,3 +221,68 @@ async fn run_records_reducer_errors_of_the_sealed_side_once() {
     assert_eq!(errors.lines().count(), 1);
     assert!(errors.contains("no user id"), "{errors}");
 }
+
+/// Serves blocks `0..blocks` after one second each and counts the requests.
+#[derive(Clone)]
+struct SlowSource {
+    blocks: u64,
+    calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl risex_source::BlockSource for SlowSource {
+    async fn block(&mut self, number: u64) -> Result<Block, risex_source::SourceError> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if number >= self.blocks {
+            return Err(risex_source::SourceError::NotYetAvailable(number));
+        }
+        Ok(Block {
+            number,
+            hash: B256::ZERO,
+            timestamp: number,
+            txs: Vec::new(),
+        })
+    }
+}
+
+/// Behind the chain, blocks are fetched several at once and still handed out in order; at the tip, where
+/// the next block does not exist yet, one request is made per poll.
+#[tokio::test(start_paused = true)]
+async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
+    use risex_indexer::run::Ahead;
+    use risex_source::{BlockSource, SourceError};
+
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let load = || calls.load(std::sync::atomic::Ordering::Relaxed);
+    let mut source = Ahead::new(
+        SlowSource {
+            blocks: 40,
+            calls: std::sync::Arc::clone(&calls),
+        },
+        8,
+    );
+    let started = tokio::time::Instant::now();
+    for number in 0..40 {
+        assert_eq!(source.block(number).await.unwrap().number, number);
+    }
+    // 40 seconds one by one.
+    assert!(
+        started.elapsed() <= Duration::from_secs(6),
+        "{:?}",
+        started.elapsed()
+    );
+
+    assert!(matches!(
+        source.block(40).await,
+        Err(SourceError::NotYetAvailable(40))
+    ));
+    let at_tip = load();
+    for _ in 0..3 {
+        assert!(matches!(
+            source.block(40).await,
+            Err(SourceError::NotYetAvailable(40))
+        ));
+    }
+    assert_eq!(load() - at_tip, 3);
+}

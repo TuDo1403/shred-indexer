@@ -93,6 +93,9 @@ struct FollowArgs {
     out: Option<PathBuf>,
 }
 
+/// Sealed blocks fetched at once while a run catches up from its snapshot.
+const CATCH_UP_FETCHES: usize = 16;
+
 /// How often the next sealed block is asked for while the node does not have it yet.
 const SEALED_POLL: Duration = Duration::from_millis(200);
 
@@ -160,7 +163,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         out: args.out,
     };
     let (items, stop, close) = live(args.ws, args.seconds);
-    let source = RpcSource::new(args.rpc);
+    let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report = risex_indexer::run::run(&paths, items, source, SEALED_POLL, stop).await;
     close().await;
     let report = report?;

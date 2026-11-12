@@ -5,7 +5,7 @@
 //! has to see everything that goes wrong; production stops and re-seeds.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     future::Future,
     path::PathBuf,
     time::{Duration, Instant},
@@ -14,10 +14,10 @@ use std::{
 use alloy::primitives::B256;
 use eyre::WrapErr;
 use risex_order::{Apply, Follower, Ordered, Stats};
-use risex_source::{BlockSource, TxLogs, shred::StreamItem};
+use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::StreamItem};
 use risex_state::state::State;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{info, warn};
 
 use crate::follow::drive;
@@ -100,6 +100,68 @@ impl Apply for Reducer {
                 reason: format!("{why:?}"),
             });
         }
+    }
+}
+
+/// A block source that fetches up to `depth` consecutive blocks at once while its caller is behind the
+/// chain, and hands them out in order.
+///
+/// A run starts from a snapshot that is thousands of blocks old, and one block takes most of a second to
+/// fetch: one at a time, catch-up would barely outrun the chain. The first block the inner source does
+/// not have yet means the caller reached the tip; from then on blocks are fetched one at a time, so that
+/// polling for the next block costs one request.
+#[derive(Debug)]
+pub struct Ahead<B> {
+    source: B,
+    depth: usize,
+    /// Fetches in flight, for consecutive blocks.
+    inflight: VecDeque<(u64, JoinHandle<Result<Block, SourceError>>)>,
+}
+
+impl<B> Ahead<B> {
+    /// Fetches up to `depth` blocks of `source` at once.
+    pub const fn new(source: B, depth: usize) -> Self {
+        Self {
+            source,
+            depth,
+            inflight: VecDeque::new(),
+        }
+    }
+
+    fn cancel(&mut self) {
+        for (_, task) in self.inflight.drain(..) {
+            task.abort();
+        }
+    }
+}
+
+impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
+    async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+        // Only a caller that asks for consecutive blocks is served from the fetches in flight.
+        if self.inflight.front().is_some_and(|(n, _)| *n != number) {
+            self.cancel();
+        }
+        let mut next = self.inflight.back().map_or(number, |(n, _)| n + 1);
+        while self.inflight.len() < self.depth.max(1) {
+            let mut source = self.source.clone();
+            let task = tokio::spawn(async move { source.block(next).await });
+            self.inflight.push_back((next, task));
+            next += 1;
+        }
+        let Some((_, task)) = self.inflight.pop_front() else {
+            unreachable!("at least one fetch was started")
+        };
+        let result = task
+            .await
+            .unwrap_or_else(|e| Err(SourceError::Transport(e.to_string())));
+        if let Err(error) = &result {
+            // The later blocks would be handed out after a block that was not: fetch them again.
+            self.cancel();
+            if matches!(error, SourceError::NotYetAvailable(_)) {
+                self.depth = 1;
+            }
+        }
+        result
     }
 }
 

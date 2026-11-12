@@ -235,3 +235,61 @@ fn pending_chunk_that_closes_at_a_profit_is_realized() {
     assert_eq!(view.balances.unwrap().collateral, i(150 * W));
     assert_eq!(view.balances.unwrap().cross_balance, i(150 * W));
 }
+
+/// [`USER`], Isolated with unknown gaps, after a resting buy of `rested` steps at 100 was taken for 1000
+/// steps and that chunk settled: the reducer could not add the chunk's resting-gap credit.
+fn missed_credit(rested: u32) -> risex_state::state::State {
+    use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev};
+    let mut s = state();
+    let mut p = base_position();
+    p.margin_mode = MarginMode::Isolated;
+    p.isolated_balance = 20 * W as u128;
+    s.set_position(M, USER, p);
+    // The reducer moves the open interest by the fill.
+    let mut market = market();
+    market.open_interest = p.size.unsigned_abs();
+    s.set_market(M, market);
+    s.set_balance(USDC, USER, i(100 * W));
+    rest(&mut s, USER, Side::Buy, rested, 1000);
+    take(&mut s, 1000, 1000);
+    s.gap_book_mut().set_unknown(M, USER);
+    let chunk = Event::Risex(Ev::OnSettleMakerChunk_1(E::OnSettleMakerChunk_1 {
+        marketId: M,
+        makerOrderId: alloy::primitives::Uint::from(
+            risex_state::ids::RestingOrderId::new(Side::Buy, USER, 0).0,
+        ),
+        tickLevel: alloy::primitives::Uint::from(1000),
+        claimSize: W as u128,
+        makerFee: i(0),
+        accumulatedFundingPayment: 0,
+        makerFullyClaimed: rested == 1000,
+    }));
+    s.apply(&alloy::primitives::Address::ZERO, &chunk).unwrap();
+    assert!(s.isolated_unknown(M, USER));
+    s
+}
+
+fn assert_credit_unknown(s: &risex_state::state::State) {
+    let view = account_view(s, USER);
+    let leg = &view.markets[0];
+    assert_eq!(leg.unknown, Some(Unknown::Credit));
+    assert_eq!(
+        (leg.facts, leg.isolated, leg.isolated_health),
+        (None, None, None)
+    );
+    assert_eq!(view.total, None);
+    assert_eq!(view.cross_health, None);
+}
+
+#[test]
+fn isolated_balance_that_missed_a_credit_is_unknown() {
+    assert_credit_unknown(&missed_credit(2000));
+}
+
+#[test]
+fn isolated_balance_that_missed_a_credit_stays_unknown_without_resting_size() {
+    // Nothing rests any more, so the unknown gaps alone would not stop the fold.
+    let s = missed_credit(1000);
+    assert_eq!(s.book(M).unwrap().resting_steps(USER, Side::Buy), 0);
+    assert_credit_unknown(&s);
+}

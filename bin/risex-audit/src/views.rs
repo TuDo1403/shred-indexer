@@ -363,6 +363,7 @@ fn unknown_reason(view: &AccountView) -> Option<&'static str> {
         Unknown::NoBook => "NoBook",
         Unknown::NoGaps => "NoGaps",
         Unknown::Projection => "Projection",
+        Unknown::Credit => "Credit",
         Unknown::OtherCollateral => "OtherCollateral",
     })
 }

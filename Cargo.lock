@@ -3707,6 +3707,7 @@ name = "risex-views"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "risex-abi",
  "risex-state",
 ]
 

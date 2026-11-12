@@ -28,6 +28,9 @@ pub enum Unknown {
     /// The pending chunks could not be projected onto the position, an Isolated position's credit is
     /// unknown, or the fold's arithmetic failed where the contract's would revert.
     Projection,
+    /// An Isolated position's margin balance missed a maker credit the reducer could not compute, and
+    /// nothing has set it since (`State::isolated_unknown`).
+    Credit,
     /// The account holds more than one collateral token; only one is valued.
     OtherCollateral,
 }
@@ -202,6 +205,10 @@ fn fill(
         return Err(Unknown::Projection);
     }
     leg.position = projected.position;
+    // The size is right and the margin balance is not: nothing that reads it is given.
+    if stored.margin_mode == MarginMode::Isolated && state.isolated_unknown(leg.market, user) {
+        return Err(Unknown::Credit);
+    }
 
     let gaps = match gaps {
         Some(gaps) => gaps,

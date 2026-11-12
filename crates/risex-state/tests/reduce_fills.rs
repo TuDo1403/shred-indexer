@@ -246,6 +246,50 @@ fn isolated_maker_chunk_with_an_unknown_gap_is_reported() {
     assert!(s.inexact().is_empty());
 }
 #[test]
+fn a_skipped_isolated_credit_leaves_the_balance_unknown_until_it_is_set() {
+    let mut s = state();
+    let isolated = Position {
+        leverage: 10,
+        margin_mode: MarginMode::Isolated,
+        ..Position::default()
+    };
+    s.set_position(M, 9, isolated);
+    assert!(!s.isolated_unknown(M, 9));
+    s.apply(&PM, &chunk(9, Buy, 10_000_000, W, 0, 0)).unwrap();
+    assert!(s.isolated_unknown(M, 9));
+    // Reading the report away does not make the balance known.
+    s.take_inexact();
+    assert!(s.isolated_unknown(M, 9));
+    assert!(!s.isolated_unknown(M, 7));
+    // The event carries the absolute balance the contract stored.
+    let set = risex_abi::Event::Risex(
+        risex_abi::RisexEventsEvents::UpdateIsolatedPositionMarginBalance(
+            risex_abi::RisexEvents::UpdateIsolatedPositionMarginBalance {
+                account: BOB,
+                marketId: M,
+                oldBalance: u(10 * W),
+                newBalance: u(11 * W),
+            },
+        ),
+    );
+    s.apply(&PM, &set).unwrap();
+    assert!(!s.isolated_unknown(M, 9));
+    assert_eq!(s.position(M, 9).isolated_balance, (11 * W) as u128);
+}
+#[test]
+fn seeding_the_position_makes_its_isolated_balance_known() {
+    let mut s = state();
+    let isolated = Position {
+        leverage: 10,
+        margin_mode: MarginMode::Isolated,
+        ..Position::default()
+    };
+    s.set_position(M, 9, isolated);
+    s.apply(&PM, &chunk(9, Buy, 10_000_000, W, 0, 0)).unwrap();
+    s.set_position(M, 9, isolated);
+    assert!(!s.isolated_unknown(M, 9));
+}
+#[test]
 fn isolated_maker_chunk_with_a_known_gap_is_exact() {
     let mut s = state();
     let isolated = Position {

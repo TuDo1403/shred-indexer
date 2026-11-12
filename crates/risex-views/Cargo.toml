@@ -11,3 +11,7 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
 risex-state.workspace = true
+
+[dev-dependencies]
+# Test-only: events for the reducer, to reach states only it can produce.
+risex-abi.workspace = true

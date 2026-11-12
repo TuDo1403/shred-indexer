@@ -214,11 +214,11 @@ fn write_leaves_no_partial_file() {
 fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (_, header) = written(dir.path());
-    assert_eq!(risex_state::STATE_REVISION, 1);
-    assert!(header.reducer.ends_with("+state-1"), "{}", header.reducer);
+    assert_eq!(risex_state::STATE_REVISION, 2);
+    assert!(header.reducer.ends_with("+state-2"), "{}", header.reducer);
     assert_eq!(
         header.checksum,
-        "0x5f1537ba4070e3e14ed2f5421a9dc74defb618d6ba57d38a07f73f74d9e7f41f"
+        "0xe36da42ab9191b48eb12e26acbe009dd173f74ceb392448132be4cb60fc4288d"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"

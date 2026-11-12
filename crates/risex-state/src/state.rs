@@ -10,7 +10,7 @@ use crate::{
 };
 use alloy::primitives::{Address, I256, U256};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -108,6 +108,10 @@ pub struct State {
     pub(crate) now: u64,
     /// What is known of the accounts' resting gaps.
     pub(crate) gaps: GapBook,
+    /// `(market, user)` of the Isolated positions whose margin balance missed a maker credit
+    /// ([`Inexact::IsolatedMakerCredit`]): unknown until an event or a seed sets it. Unlike `inexact`, not
+    /// cleared by reading. Ordered, so that its encoding is the same on every run.
+    pub(crate) isolated_unknown: BTreeSet<(u16, u32)>,
     /// Sides on which a `CancelOrder` of this transaction took open steps from an account's own order,
     /// `(market, user, side)`: the sizes a later placement of that account was admitted with may have
     /// included them (M§4.5). Transaction-scoped.
@@ -144,6 +148,7 @@ impl State {
             oracle: Oracle::default(),
             now: 0,
             gaps: GapBook::default(),
+            isolated_unknown: BTreeSet::new(),
             own_cancels: Vec::new(),
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
@@ -187,6 +192,12 @@ impl State {
     pub fn set_position(&mut self, market: u16, user: u32, p: Position) {
         self.positions.insert((market, user), p);
         self.inexact.retain(|(m, u, _)| (*m, *u) != (market, user));
+        self.isolated_unknown.remove(&(market, user));
+    }
+    /// Whether the position's isolated margin balance is unknown: a maker credit was not added to it, and
+    /// nothing has set the balance since.
+    pub fn isolated_unknown(&self, market: u16, user: u32) -> bool {
+        self.isolated_unknown.contains(&(market, user))
     }
     /// A user's collateral balance of a token, WAD, signed. Zero when none is stored.
     pub fn balance(&self, token: Address, user: u32) -> I256 {

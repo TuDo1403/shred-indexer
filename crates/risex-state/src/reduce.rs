@@ -431,6 +431,7 @@ impl State {
                         self.positions.insert((market, user), position);
                     } else {
                         self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
+                        self.isolated_unknown.insert((market, user));
                     }
                 }
                 Ok(Applied::Changed)
@@ -519,6 +520,8 @@ impl State {
                     .entry((e.marketId, user))
                     .or_default()
                     .isolated_balance = balance;
+                // The absolute balance: whatever credit was missed before is in it.
+                self.isolated_unknown.remove(&(e.marketId, user));
                 Ok(Applied::Changed)
             }
             // The keeper backfill stores the struct it emits (M§4.7).

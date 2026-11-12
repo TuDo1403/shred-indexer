@@ -36,8 +36,8 @@ M§x, Q§x and R§x cite `docs/research/2026-11-mark-price-margin.md`, `2026-11-
   54 end-of-window views agree to the wei, and the mirrored oracle ends equal to storage.
 - The gap rule is exact where the mirror has a book. Every one of the 5,519 resting placements in the listed
   markets wrote the gap the reducer computed from the mark at its `PlaceOrder` log and the account's resting
-  sizes before the order. The last inexact case of plan 4 is closed: all 33 Isolated maker chunks got their
-  credit and `isolatedUsdcBalance` equals storage.
+  sizes before the order. The last inexact case of plan 4 is closed: all 33 Isolated maker chunks were
+  settled with known gaps and `isolatedUsdcBalance` equals storage.
 - The margin fold is exact on the sample: initial and maintenance margin, unsettled profit, Isolated usage,
   funding, total collateral and the Cross balance of 126 accounts.
 

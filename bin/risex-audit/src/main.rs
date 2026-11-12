@@ -10,6 +10,7 @@ use risex_audit::{
     shadow::{self, ShadowArgs},
     statediff::{self, DiffArgs},
     verify::{self, VerifyArgs},
+    views::{self, ViewsArgs},
 };
 
 #[derive(Debug, Parser)]
@@ -39,6 +40,9 @@ enum Command {
     Shadow(ShadowArgs),
     /// Replay recorded blocks against the order-book mirror and compare it with storage and the views.
     Replay(ReplayArgs),
+    /// Compare the views computed from a snapshot with the contract's views at its block; exits with 1
+    /// when a number differs.
+    Views(ViewsArgs),
 }
 
 #[tokio::main]
@@ -57,6 +61,12 @@ async fn main() -> eyre::Result<()> {
         }
         Command::DiffSnapshots(args) => {
             if !statediff::run(&args)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Command::Views(args) => {
+            if !views::run(args).await? {
                 std::process::exit(1);
             }
             Ok(())

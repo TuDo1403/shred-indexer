@@ -1,0 +1,231 @@
+//! `compare_account` and `compare_market`: a local view against the decoded answers of the chain's views.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use alloy::primitives::{I256, U256};
+use risex_audit::views::{ChainAccount, ChainMarket, compare_account, compare_market};
+use risex_state::{
+    margin::{Balances, Facts, Health},
+    oracle::Prices,
+    position::Position,
+    state::Funding,
+};
+use risex_views::{AccountView, MarketLeg, MarketView, Unknown};
+
+const W: i128 = 1_000_000_000_000_000_000;
+
+fn i(x: i128) -> I256 {
+    I256::try_from(x).unwrap()
+}
+fn u(x: i128) -> U256 {
+    U256::from(x)
+}
+
+/// User 7 with one Cross leg in market 1: `im` 31, `mm` 4, unsettled 50, collateral 100.
+fn view() -> AccountView {
+    let total = Facts {
+        unsettled: i(50 * W),
+        im: u(31 * W),
+        mm: u(4 * W),
+        position_mm: u(3 * W),
+        ..Facts::default()
+    };
+    AccountView {
+        user: 7,
+        markets: vec![MarketLeg {
+            market: 1,
+            position: Position::default(),
+            buy: U256::ZERO,
+            sell: U256::ZERO,
+            order_notional: U256::ZERO,
+            facts: Some(total),
+            isolated: None,
+            isolated_health: None,
+            unknown: None,
+        }],
+        stored: Some(i(100 * W)),
+        total: Some(total),
+        balances: Some(Balances {
+            collateral: i(100 * W),
+            cross_balance: i(150 * W),
+            free_cross: u(119 * W),
+        }),
+        cross_health: Some(Health::Healthy),
+    }
+}
+
+/// What the chain answers for [`view`] when the two agree.
+fn chain() -> ChainAccount {
+    ChainAccount {
+        collateral: Some(i(100 * W)),
+        active: Some(vec![1]),
+        im: Some(u(31 * W)),
+        mm: Some(u(4 * W)),
+        unsettled: Some(i(50 * W)),
+        usage: Some(U256::ZERO),
+        cross_balance: Some(i(150 * W)),
+    }
+}
+
+#[test]
+fn equal_numbers_give_no_rows() {
+    let compared = compare_account(&view(), &chain());
+    assert!(compared.rows.is_empty(), "{:?}", compared.rows);
+    // Collateral, im, mm, unsettled, usage, the Cross balance and the health derived from them.
+    assert_eq!(compared.numbers, 7);
+    assert_eq!(compared.lagging_bits, 0);
+}
+
+#[test]
+fn different_maintenance_margin_is_named() {
+    let mut chain = chain();
+    chain.mm = Some(u(5 * W));
+    let rows = compare_account(&view(), &chain).rows;
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!((row.kind, row.key, row.field), ("account", 7, "mm"));
+    assert_eq!(row.local, (4 * W).to_string());
+    assert_eq!(row.chain, (5 * W).to_string());
+}
+
+#[test]
+fn unknown_leg_is_not_compared() {
+    let mut view = view();
+    view.markets[0].facts = None;
+    view.markets[0].unknown = Some(Unknown::NoBook);
+    (view.total, view.balances, view.cross_health) = (None, None, None);
+    let compared = compare_account(&view, &chain());
+    assert!(compared.rows.is_empty(), "{:?}", compared.rows);
+    assert_eq!(compared.numbers, 0);
+}
+
+#[test]
+fn lagging_active_bit_is_not_a_difference() {
+    let mut chain = chain();
+    chain.active = Some(vec![1, 3]);
+    let compared = compare_account(&view(), &chain);
+    assert!(compared.rows.is_empty());
+    assert_eq!(compared.lagging_bits, 1);
+}
+
+#[test]
+fn missing_active_bit_is_a_difference() {
+    let mut chain = chain();
+    chain.active = Some(vec![3]);
+    let compared = compare_account(&view(), &chain);
+    assert_eq!(compared.rows.len(), 1);
+    assert_eq!(compared.rows[0].field, "activeMarket");
+    assert_eq!(compared.rows[0].local, "1");
+    assert_eq!(compared.lagging_bits, 1);
+}
+
+#[test]
+fn chain_revert_where_the_view_answers_is_a_difference() {
+    let mut chain = chain();
+    chain.unsettled = None;
+    let rows = compare_account(&view(), &chain).rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].field, rows[0].chain.as_str()),
+        ("unsettled", "revert")
+    );
+}
+
+#[test]
+fn health_is_compared_as_the_bot_derives_it() {
+    // Both sides below maintenance: equal.
+    let (mut view, mut chain) = (view(), chain());
+    view.balances.as_mut().unwrap().cross_balance = i(3 * W);
+    view.cross_health = Some(Health::Liquidatable);
+    chain.cross_balance = Some(i(3 * W));
+    assert!(compare_account(&view, &chain).rows.is_empty());
+    // The view calls it healthy where the chain's numbers do not.
+    view.cross_health = Some(Health::Healthy);
+    let rows = compare_account(&view, &chain).rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (
+            rows[0].field,
+            rows[0].local.as_str(),
+            rows[0].chain.as_str()
+        ),
+        ("unhealthy", "false", "true")
+    );
+}
+
+fn market() -> (MarketView, ChainMarket) {
+    let view = MarketView {
+        market: 2,
+        prices: Some(Prices {
+            index: u(100),
+            mark: u(101),
+            bid: u(99),
+            ask: u(102),
+        }),
+        external_mark: Some(u(101)),
+        funding: Funding {
+            accumulated: -5,
+            current_rate: 3,
+            last_updated_at: 9,
+        },
+        open_interest: 0,
+        best_bid: Some(u(99)),
+        best_ask: None,
+    };
+    let chain = ChainMarket {
+        prices: Some([u(100), u(101), u(99), u(102)]),
+        external_mark: Some(u(101)),
+        best: [Some(u(99)), Some(U256::ZERO)],
+        funding: Some((-5, 3, 9)),
+        depth: [Some(u(7)), Some(U256::ZERO)],
+    };
+    (view, chain)
+}
+
+#[test]
+fn equal_market_gives_no_rows_and_an_empty_side_is_zero_on_chain() {
+    let (view, chain) = market();
+    let compared = compare_market(&view, Some([u(7), U256::ZERO]), &chain);
+    assert!(compared.rows.is_empty(), "{:?}", compared.rows);
+    // Four prices, the external mark, two best prices, three funding fields, two depths.
+    assert_eq!(compared.numbers, 12);
+}
+
+#[test]
+fn market_without_a_mark_must_revert_on_chain() {
+    let (mut view, mut chain) = market();
+    view.prices = None;
+    let rows = compare_market(&view, Some([u(7), U256::ZERO]), &chain).rows;
+    assert_eq!(rows.len(), 4);
+    assert_eq!(
+        (rows[0].kind, rows[0].key, rows[0].field),
+        ("market", 2, "index")
+    );
+    assert_eq!(
+        (rows[0].local.as_str(), rows[0].chain.as_str()),
+        ("none", "100")
+    );
+    chain.prices = None;
+    assert!(
+        compare_market(&view, Some([u(7), U256::ZERO]), &chain)
+            .rows
+            .is_empty()
+    );
+}
+
+#[test]
+fn market_without_a_book_is_not_compared_on_depth() {
+    let (mut view, chain) = market();
+    view.best_bid = None;
+    let compared = compare_market(&view, None, &chain);
+    assert!(compared.rows.is_empty(), "{:?}", compared.rows);
+    assert_eq!(compared.numbers, 8);
+}
+
+#[test]
+fn different_best_price_is_named() {
+    let (view, mut chain) = market();
+    chain.best[1] = Some(u(103));
+    let rows = compare_market(&view, Some([u(7), U256::ZERO]), &chain).rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].field, rows[0].local.as_str()), ("bestAsk", "0"));
+}

@@ -18,6 +18,7 @@ risex-indexer = { path = "../risex-indexer" }
 risex-source.workspace = true
 risex-state.workspace = true
 risex-store.workspace = true
+risex-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

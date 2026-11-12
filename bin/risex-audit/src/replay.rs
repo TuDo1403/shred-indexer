@@ -526,7 +526,7 @@ async fn view_or_revert<C: SolCall>(
 }
 
 /// `eth_call` of `call` on `to` at the end of `block`.
-async fn view<C: SolCall>(
+pub(crate) async fn view<C: SolCall>(
     provider: &RootProvider,
     to: Address,
     call: C,
@@ -753,7 +753,7 @@ async fn compare_projection(
 }
 
 /// The market ids set in `getActiveMarkets`' bitmaps: bit `b` of word `w` is market `256 * w + b`.
-fn active_markets(bitmaps: &[U256]) -> Vec<u16> {
+pub(crate) fn active_markets(bitmaps: &[U256]) -> Vec<u16> {
     bitmaps
         .iter()
         .enumerate()

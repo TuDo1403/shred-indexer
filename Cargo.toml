@@ -36,6 +36,7 @@ risex-order = { path = "crates/risex-order" }
 risex-source = { path = "crates/risex-source" }
 risex-state = { path = "crates/risex-state" }
 risex-store = { path = "crates/risex-store" }
+risex-views = { path = "crates/risex-views" }
 
 # Version 2 because the first consumer, the Rust risk bot, links alloy 2 and will link these crates in-process.
 alloy = { version = "2", default-features = false }

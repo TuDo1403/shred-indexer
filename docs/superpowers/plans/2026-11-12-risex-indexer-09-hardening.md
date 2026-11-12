@@ -41,9 +41,13 @@ pipeline; proof tooling). Seven of its findings are already fixed on this branch
    snapshot stays. `--on-error continue` keeps today's record-and-continue behaviour for verification runs. This
    implements the stop-and-re-seed decision; the re-seed itself is a fresh `risex-audit bootstrap` by whoever
    supervises the process.
-2. **A market opened after the bootstrap stops the process** under decision 1, because the book grid has no
-   event. A listing therefore needs a re-bootstrap (about 20 minutes). The contracts-team request to emit the
-   grid in `OpenMarket` is added to the results document.
+2. **A market opened after the bootstrap is onboarded from its `OpenMarket` event.** The event carries
+   `perpsConfig.stepSize` and `.stepPrice`. The contract stores the grid from a second argument, `bookConfig`,
+   which no event carries (R§5.3), so the two can differ if the caller passes different numbers; they are equal
+   in all 54 mainnet markets. The reducer takes the event's grid and starts the market with an empty book. `run`
+   confirms the grid with one `getBookConfig` call at the block that sealed the `OpenMarket`, and stops under
+   decision 1 if it differs. This is the one chain read `run` makes besides blocks, and it happens once per
+   listing. The contracts-team request to emit the stored grid is added to the results document.
 3. **Half-applied state after an error is not repaired.** With decision 1 the state is discarded. The wrong
    sentence in the `ReduceError::Book` documentation is corrected.
 4. **A stream gap keeps marking the newest buffer broken.** It can cost a needless rollback and never a wrong
@@ -106,15 +110,27 @@ pipeline; proof tooling). Seven of its findings are already fixed on this branch
    exceeds the head segment's size or an order's claimed steps exceed its queued steps.
 3. **`CollectedLiquidationFees` is filtered by protocol** like the other fee-manager events: ignored unless
    `protocol == perps_manager`.
-4. The documentation of `ReduceError::Book` says what is true: the book is dropped, and settled state may hold
+4. **A new market is onboarded.** `OpenMarket` for a market the state does not hold creates it from the event:
+   max leverage, quote token, maintenance margin factor, step size and step price from `perpsConfig`, zero open
+   interest, default funding, an empty book on that grid, and complete (empty) gaps. Its oracle inputs arrive
+   through `PerpsFeedsConfigured` and the feed events, as for any market. `OpenMarket` for a market the state
+   already holds keeps today's behaviour (the grid is not overwritten). Read R§5.5 and the funding handlers
+   first: the market's first funding call sets its timestamps without an event, so check what the first
+   `SnapshotPremiumIndex` and `SettleFundingRate` of a fresh market need and cover it in the tests. `State`
+   exposes `pub fn opened_markets(&mut self) -> Vec<u16>` (markets created by an event since the last call) for
+   `run`'s confirmation in Task 3.
+5. The documentation of `ReduceError::Book` says what is true: the book is dropped, and settled state may hold
    part of the failing transaction, so the state must be discarded.
 
 - [ ] **Step 1: Write the failing tests.** `unknown_gaps_recover_when_both_sides_are_empty` (gaps set unknown, no
   orders, a resting buy 3 above the mark: `gaps == Some((3e18, 0))`, no `RestingGap` reported),
   `unknown_gaps_stay_unknown_with_resting_size`, `unknown_gaps_stay_unknown_after_an_own_cancel_in_the_transaction`,
   `seed_rejects_an_offset_past_the_head_segment`, `seed_rejects_claimed_above_queued`,
-  `liquidation_fee_of_another_protocol_is_ignored`.
-- [ ] **Step 2: Run** `rtk cargo test -p risex-state`. Expected: the six new tests FAIL.
+  `liquidation_fee_of_another_protocol_is_ignored`, `open_market_creates_a_market_with_an_empty_book` (the
+  event's grid, `book(m)` is `Some` and empty, `gaps(m, u) == Some(default)`), `a_new_market_takes_its_first_order_and_fill`
+  (rest, take, maker chunk, position and open interest move), `a_new_market_settles_its_first_funding`,
+  `open_market_of_a_known_market_keeps_its_grid`, `opened_markets_is_drained_by_reading_it`.
+- [ ] **Step 2: Run** `rtk cargo test -p risex-state`. Expected: the new tests FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `rtk cargo test --workspace`. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(state): gaps recover on an empty account, seeds are validated, fees are filtered by protocol`.
@@ -134,6 +150,11 @@ pipeline; proof tooling). Seven of its findings are already fixed on this branch
    block `header.block` must equal `header.block_hash`. A mismatch is an error exit with both values in the
    message.
 3. `begin_block` is called for every block, also one with no log-bearing transaction, on both copies.
+4. After a sealed block that opened a market (`State::opened_markets` on the sealed copy), call the order book's
+   `getBookConfig` for that market at that block's hash and compare step size and step price with the market's.
+   A difference, or a call that fails after the fetch's retries, stops the run under `--on-error stop` with the
+   market and both grids in the message. If a mainnet `OpenMarket` since block 26,616,862 exists (subgraph),
+   record it as a `verify` fixture and assert its grid; if none exists, say so in the results document.
 
 **Interfaces:**
 - Produces: `pub enum OnError { Stop, Continue }`; `RunReport` gains `stopped_on: Option<Stopped>` with
@@ -142,7 +163,8 @@ pipeline; proof tooling). Seven of its findings are already fixed on this branch
 - [ ] **Step 1: Write the failing tests.** `sealed_reducer_error_stops_the_run_without_a_snapshot`,
   `on_error_continue_records_and_goes_on`, `pending_only_error_does_not_stop` (a corrupt shred whose sealed
   block is fine), `undecodable_log_of_a_tracked_contract_stops_the_run`, `snapshot_of_another_chain_is_refused`,
-  `snapshot_block_hash_must_match_the_endpoint`, `a_block_without_logs_advances_the_block_time`.
+  `snapshot_block_hash_must_match_the_endpoint`, `a_block_without_logs_advances_the_block_time`,
+  `opened_market_with_a_matching_grid_goes_on`, `opened_market_with_another_grid_stops_the_run`.
 - [ ] **Step 2: Run** `rtk cargo test -p risex-indexer --test run`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `rtk cargo test --workspace` and clippy. Expected: PASS, no warnings.
@@ -279,7 +301,7 @@ the new fields so a snapshot cannot carry a wrong one.
   rollbacks, snapshots written, restart catch-up time, the stall and its recovery, apply time per transaction if
   measured), the fee-tier fixtures and what stays unproven, the full enumeration check, the request to the
   contracts team (emit the book grid in `OpenMarket`), and what is still not handled: a sealed-block reorg, a
-  listing without a re-bootstrap, automatic re-seeding, metrics export, the stream-gap attribution.
+  automatic re-seeding, metrics export, the stream-gap attribution.
 - [ ] **Step 3: Update the spec**: section 8 (stop policy, no reorg handling), 10 (periodic snapshots, schema 2),
   12 (what stops the process), 15 (close what closed, keep what did not).
 - [ ] **Step 4: Commit** `docs(audit): hardening and soak run on mainnet`.
@@ -288,6 +310,5 @@ the new fields so a snapshot cannot carry a wrong one.
 
 - Automatic re-bootstrap inside the process, metrics export, alerts.
 - Sealed-block reorg detection.
-- Supporting a market opened after the bootstrap without a restart.
 - An incremental account index for the views (the sweep is 38 to 52 ms on mainnet).
 - The risk bot integration.

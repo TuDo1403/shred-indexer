@@ -203,6 +203,21 @@ chunk), and per-segment funding and fee snapshots.
   - Shreds are buffered for at most 64 blocks past the sealed tip; a block further ahead is applied from its
     receipts.
 - Snapshots are taken only at sealed blocks, so they never contain state that can roll back.
+- **Stop policy (plan 9, `docs/audit/2026-11-hardening.md`).** `run` ends itself, with exit code 2 and without
+  writing the state, on the first of: a reducer error applied to the sealed copy; a log of a tracked contract
+  in a sealed block that does not decode (how a contract upgrade shows); a market opened on a grid the order
+  book does not store. The log line names the block, the transaction and the cause. Errors on the pending copy
+  alone are counted and do not stop it: a rollback takes them back. Re-seeding is a fresh bootstrap by whoever
+  supervises the process; `--on-error continue` keeps record-and-continue for verification runs.
+- **Start-up checks.** Before anything is applied, the endpoint's chain id must be the snapshot's and its hash of
+  the snapshot's block must be the snapshot's.
+- **Block time.** Every sealed block sets the block time on both copies, also one without a log.
+- **A market opened after the bootstrap** is created from its `OpenMarket` event with an empty book on the
+  event's grid. The contract stores the grid from another argument that no event carries, so `run` confirms it
+  with one `getBookConfig` call at the sealing block's hash and stops if it differs.
+- **The sealed fetch** gives a request up after 10 s, backs off from 200 ms to 5 s on failures, logs a block that
+  has not arrived for 30 s, and returns to 16 fetches at once whenever shreds show the chain 8 blocks ahead.
+- **No reorg handling.** Sealed blocks are treated as final (section 15).
 - **Contract upgrades (call):** the reducer has versions keyed by activation block. If a proxy `Upgraded` event
   points at an implementation the binary does not know, the service marks state unverified and alerts.
 
@@ -243,12 +258,16 @@ Consequences of having no log:
 
 Snapshots
 
-- Taken at sealed blocks every K blocks; K is left to the builder.
+- Taken at sealed blocks every K blocks; K is left to the builder. As built (plan 9): `run --snapshot-every`,
+  600 blocks by default, written off the reducer's thread to one path (temporary file, then rename), one write
+  at a time; and once more at the end. SIGTERM and Ctrl-C stop the run and wait for the blocks pending holds to
+  seal; if they do not within 60 s, or a second signal comes, the sealed state is written where it stands and
+  the exit code is 3. A run that stopped itself (section 8) writes nothing: the last periodic snapshot stays.
 - **Format (call):** a plain serialized format (bincode), not a zero-copy layout, so a snapshot loads on a
   different CPU architecture. Built in plan 7 (`crates/risex-store`): bincode 2 in serde mode, **not compressed
   yet**. The mainnet state (24,948 users, 54 markets with their books) is 4.26 MB; zstd would make it 2.5 MB and
   is added when a snapshot is large enough to matter.
-- Header as built: schema version, reducer version, chain id, block number, hash and timestamp, keccak of the
+- Header as built (schema 2, whose checksum also covers the header): schema version, reducer version, chain id, block number, hash and timestamp, keccak of the
   body. A snapshot is always as of the end of a block, so there is no transaction or log index. A state hash
   that is equal across machines is not built: the body's bytes depend on hash-map order.
 - A binary with a different reducer version refuses the snapshot and re-bootstraps. The reducer version is the
@@ -325,7 +344,13 @@ resting gaps at placement. The audit also lists what it did not exercise.
   archive reads periodically.
 - **Cross-machine state hash:** two replicas at the same sealed block must produce the same hash.
 - **Invariants in debug builds:** for example, open interest equals the sum of positions per market.
-- **On divergence:** mark state unverified, alert, keep ingesting, stop serving as verified.
+- **On divergence:** mark state unverified, alert, keep ingesting, stop serving as verified. As built (plan 9)
+  the live run does the stricter thing: it stops (section 8). What stops the process: a sealed-side reducer
+  error (a book error, a failed mark checkpoint, an unknown account or market, arithmetic the contract would
+  have reverted on), an undecodable log of a tracked contract, an unconfirmed grid of a new market, a snapshot
+  of another chain or of a block hash the endpoint does not have. What does not: an error on the pending copy,
+  a rollback, a stream gap, a lost stream (logged, and the run is reported not ok), a failed periodic snapshot
+  write (logged and counted), a failing or silent endpoint (retried for ever, logged as a stall).
 - **Why not a local EVM for reads:** mirroring contract storage from shred diffs and running the contract's view
   bytecode in revm would be exact by construction, but each read is an interpreted call, orders of magnitude slower
   than a struct read. Storage diffs are used here for verification and gap patching only.

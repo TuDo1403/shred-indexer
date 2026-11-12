@@ -35,3 +35,65 @@ from shreds, 0 rollbacks, 0 reducer errors, pending equal to sealed at the end. 
 The review's 229 µs per cancel-and-rest was measured with 10,000 leading tombstones. Mainnet's worst level
 has 18, and both snapshots hold no pending segment at all, so neither scan is long today. The numbers are
 one afternoon's: `stats` is the command to run again when volume grows.
+
+## 3. Fee tiers, checked per transaction
+
+`risex-audit verify` now seeds and compares the fee-tier words an `UpdateFeeTier`-family event names (four
+fields per tier: both rates and both `isSet` flags; the two default rates), and a written fee-tier or
+default-fee slot that no event of the transaction names is reported as uncovered.
+
+Which events of the family have fired on mainnet since block 26,616,862 (subgraph `indexedEvents`):
+
+| Event | Rows in the subgraph | Last block | Fixture |
+|---|---|---|---|
+| `UpdateFeeTier` | 811 | 26,831,746 | `fixtures/verify/fee_tier`: transaction `0x7f5bb11d…52237f`, block 26,807,119, 15 events (tiers set for the first time and tiers overwritten); 0 mismatches, all 30 written slots covered |
+| `UpdateRelayerFeeTier` | 26 | 8,549,133 | none since v0.1.30: unproven per transaction |
+| `UpdateDefaultMakerFee` | 3 | 8,549,125 | none since v0.1.30: unproven per transaction |
+| `UpdateDefaultTakerFee` | 3 | 8,549,126 | none since v0.1.30: unproven per transaction |
+| `UpdateMarketFeeTier` | 0 | never | unproven per transaction |
+
+The four without a fixture are seeded and compared by the same code, and rest on unit tests and on the
+whole-state comparison of the bootstrap (`diff-snapshots` compares fee tiers and default fees with storage).
+The attribution label of a fee slot does not carry the protocol, so a tier written for another protocol
+than perps would be reported as uncovered; none exists on mainnet.
+
+## 4. A market opened after the bootstrap
+
+The reducer now creates a market from its `OpenMarket` event (empty book on the event's grid, zero gaps, zero
+oracle words) and `run` confirms the grid with one `getBookConfig` call at the sealing block's hash.
+
+- **No mainnet fixture exists.** The subgraph indexes no `OpenMarket` at all (0 rows, although 54 markets
+  exist), so the archive node was asked instead: `eth_getLogs` for the perps manager's `OpenMarket` topic
+  from block 26,616,862 to 26,882,142, in 54 ranges of 5,000 blocks, returned no log and no error. No market
+  has been opened since v0.1.30. The onboarding path rests on unit tests.
+- The `getBookConfig` call itself was run against mainnet (ignored test
+  `mainnet_grid_of_market_1_is_read_by_block_hash`): market 1 returns the grid `(1e12, 1e17)` at a recent
+  block's hash.
+- **Request to the contracts team:** emit the stored grid. `openMarket` stores step size and step price from
+  its `bookConfig` argument and emits `perpsConfig`; `setBookConfig` emits nothing. Either
+  `OpenMarket` carrying `bookConfig`, or an event in `setBookConfig`, removes the one chain read `run` makes
+  besides blocks, and the reason it can stop at a listing.
+- Not exact for a new market: between its first funding call (which sets the funding cursors and emits
+  nothing) and its first `SnapshotPremiumIndex`, the state holds `lastUpdatedAt = 0`. From that event on it
+  is the contract's value. A feed binding made before the bootstrap for a market opened after it is not
+  known, so that market has no mark until a `PerpsFeedsConfigured` is seen.
+
+## 5. The position scan, checked in full
+
+The bootstrap finds positions by reading the second position word of every (market, user) and treats a zero
+there as "no position and no gap". Plan 7 sampled that (2,000 pairs and the active-market bitmaps). The
+ignored test `mainnet_every_zero_second_slot_has_no_position_and_no_gap` reads, at block 26,708,573, the
+second word of every pair, and the first position word and the gap word of every pair whose second word is
+zero.
+
+| | |
+|---|---|
+| Users, markets | 24,948, 54 |
+| Pairs read | 1,347,192 |
+| With a zero second word | 1,255,103 |
+| Of those, with a non-zero first position word or gap word | 0 |
+| With a non-zero second word | 92,089 |
+| Requests, time | 38,652, 1,478 s |
+
+The assumption holds for every pair at that block. It is one block: a contract path that writes a position
+or a gap and leaves the second word zero would still have to be found by reading the code, as plan 7 did.

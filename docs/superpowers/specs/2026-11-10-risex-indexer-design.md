@@ -418,6 +418,23 @@ snapshot age, segment bytes written.
   Not exercised there, resting on unit tests: pending maker chunks at the compared block, a stale mark, a
   market without a book (then a leg of every account, whose Cross numbers are `None`), an unhealthy Isolated
   position. How a consumer reaches the live state is its own piece of work.
+- After plan 9 (`docs/audit/2026-11-hardening.md`: two one-hour live runs, 8,339 blocks, with a SIGTERM
+  restart between them and the sealed endpoint held for 60 seconds; no reducer error, no field differing
+  from a fresh import and none of about 200,000 view numbers differing at the end) this is closed:
+  - `run` stops on the first sealed-side reducer error or undecodable tracked log and does not save that
+    state (`--on-error continue` keeps the old behaviour for verification).
+  - Snapshots are written every `--snapshot-every` blocks and at SIGTERM, and a run restarts from one.
+  - A sealed fetch is bounded (10 s), retried with backoff, and a stall is logged every 30 s.
+  - A market opened after the bootstrap is built from `OpenMarket`, and `run` confirms its grid with one
+    `getBookConfig` call at the sealing block. No market was opened on mainnet since v0.1.30, so this rests
+    on unit tests.
+  - Fee tiers are checked per transaction for `UpdateFeeTier`. The other four events of the family have not
+    fired since v0.1.30.
+  - The bootstrap's position scan was checked for every (market, user) pair at one block.
+  - Book indexes are not needed at mainnet's size (worst level: 18 leading tombstones; largest book: 505
+    levels).
+  - A stream gap, a reconnect and a sealed-side stall were met on mainnet (8 reconnects, the 60-second
+    stall, and a 319-second one in the aborted first attempt).
 - Still inexact or unproven, each detected and reported, never guessed:
   - A resting placement's gap write, and every later credit of that account, when the mark, the stored gaps
     or the book is missing, or when the account's own order was cancelled earlier in the same transaction
@@ -433,18 +450,20 @@ snapshot age, segment bytes written.
     was compared with the views for one user only. Owner: the differential fuzz of section 12, not yet built.
   - Legacy queue entries fail the book import by decision, and the market is then imported without a book;
     none exists in any of the 54 books, so that path rests on unit tests.
-  - Neither window of plan 7 produced an inexact position or a reducer error: what the comparison excludes
-    for an inexact report, and "record and continue" on the live path, rest on unit tests.
+  - No live window produced a reducer error: stopping on one rests on unit tests. Plan 9's first run
+    produced six inexact reports; those pairs equalled storage two hours later, compared without exclusion.
+    What the comparison excludes for an inexact report still rests on unit tests.
   - A book error cannot come from the chain: the contract reverts every case it names. It means the mirror
     diverged (missed or reordered input, a bad seed, or a contract path the model lacks). Decided 2026-11-12:
     the reducer keeps dropping that market's book without applying the failing event, and the consumer must
     stop, log the market and event, and re-seed that market from chain. Owner: the live pipeline plan.
-- A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
-  the book config, which emits nothing. Bootstrap or a storage read has to supply them.
+- `OpenMarket` does not carry the book's stored step size and step price, and `setBookConfig` emits nothing.
+  The reducer takes the grid from the event's `perpsConfig` and `run` confirms it by a chain read, stopping
+  if it differs. Asked of the contracts team: emit the stored grid.
 - Relayer fee tiers are keyed by address: the bootstrap reads them for the relayers the subgraph's event
   history names (13, none holding a tier now). A relayer missing there has no tier in the snapshot.
-- On a reducer error the live run records it and continues, which is right for verification only. Stopping
-  and re-seeding is still to be built, with periodic snapshots and a cross-machine state hash.
+- After a stop the operator re-seeds with a fresh bootstrap (17 to 25 minutes). Re-seeding one market,
+  repairing half-applied state and a cross-machine state hash are not built.
 - The live run rolled back 32 times in 1,648 blocks (1.9 %), all but one because sealed receipts arrived
   before a block's last shreds; plan 6 saw 1 in 601. Each costs a clone of the whole state. Why the stream
   ran late that often was not investigated.
@@ -455,17 +474,23 @@ snapshot age, segment bytes written.
   config and market fee-tier changes, market lock, failed batch items, and others listed in the audit.
 - Mainnet runs contracts v0.1.30 (active from block 26,616,862). Layouts and roots are built from that tag; the
   event ABI was built from a local forge output and should be rebuilt from the deployed tag.
-- Re-measure volume and compression on a peak-trading window.
+- A peak window was met in plan 9: 1.4 to 2.5 MB of receipts per block (97 to 162 KB gzip, which the
+  sealed fetch now asks for) and 3.4 MB/s of shreds, uncompressed. A consumer whose link cannot carry the
+  stream is dropped by the endpoint and follows on receipts; its report does not say so unless it ends that
+  way. Storage volume and compression at peak are still to be measured.
 - The 128-slot order bitmap is per user per market book (the order registry lives inside each market book).
 - Whether a missed shred can be refetched. The risk bot's stream client only reports the gap today.
 - Shreds were never replaced at seal time in plan 6's runs (1,194 blocks). The only rollbacks, 1 in 601
-  blocks, were sealed receipts arriving before a block's last shreds.
-- Sealed-block reorgs are not handled: sealed blocks are treated as final, and `Block` carries no parent hash
-  to detect one.
+  blocks, were sealed receipts arriving before a block's last shreds. Plan 9's soak rolled back 505 times in
+  8,339 blocks, 504 for that reason and about one block in ten while the stream kept up; link or stream was
+  not separated.
+- Sealed-block reorgs are not handled: `run` checks the snapshot's block hash against the chain at start
+  only, sealed blocks are then treated as final, and `Block` carries no parent hash to detect one.
 - The hash a shred gives the system deposit transaction (position 0, no logs) is usually the previous block's.
   Nothing may key on the hash of a log-less shred transaction. Cause not found; a node-side question.
-- The live paths the runs did not contain rest on unit and property tests: a stream gap, a reconnect, a
-  sealed-side stall past the 64-block buffer cap.
+- The live paths the runs did not contain rest on unit and property tests: a sealed-side stall past the
+  64-block buffer cap while the stream is live, the stream and the sealed endpoint failing together, a
+  failed periodic snapshot write.
 - Largest risk: porting the deferred-settlement queue and projection math exactly. Mitigated so far by chunk
   checkpoints and the mainnet replay of plan 4; differential fuzzing and shred storage diffs are still to come.
 - Second risk: gaps that make historical replay impossible without traces (section 11).

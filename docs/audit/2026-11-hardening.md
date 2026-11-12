@@ -36,6 +36,83 @@ The review's 229 µs per cancel-and-rest was measured with 10,000 leading tombst
 has 18, and both snapshots hold no pending segment at all, so neither scan is long today. The numbers are
 one afternoon's: `stats` is the command to run again when volume grows.
 
+## 2. The soak
+
+Second attempt (section 6 has the first), binary at commit `9ac0472`, 14:48 to 17:24 UTC. A fresh import,
+two one-hour `risex-indexer run --snapshot-every 600` processes with a SIGTERM between them, the second
+started from the snapshot the first left and reading sealed blocks through a local forwarder that held every
+request for 60 seconds, then a fresh import at the end block, `diff-snapshots` and `views`.
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Wall time (UTC) | 15:07:11 to 16:07:12 | 16:07:13 to 17:07:14 |
+| Blocks | 26,889,138 to 26,893,874 (4,737) | 26,893,875 to 26,897,476 (3,602) |
+| Catch-up at start | 1,356 blocks in 219 s | 4 blocks in 1 s |
+| Sealed from shreds / from receipts | 1,371 / 3,366 | 2,749 / 853 |
+| Shred transactions applied | 617,352 | 1,101,387 |
+| Rollbacks | 134 | 371 |
+| Stream gaps (all reconnects) | 7 | 1 |
+| Sealed fetches timed out | 4 | 5 |
+| Longest sealed-side stall | 10 s | 56 s |
+| Periodic snapshots written, failed | 7, 0 | 6, 0 |
+| Reducer errors, sealed / pending | 0 / 0 | 0 / 0 |
+| Undecodable tracked logs | 0 | 0 |
+| Inexact reports | 6 | 0 |
+| Pending equal to sealed at the end | yes | yes |
+| Exit code, time from SIGTERM to exit | 0, 1 s | 0, under 1 s |
+
+**The comparisons at block 26,897,476** (the end import took 999 s, 30,738 requests):
+
+- `diff-snapshots`, nothing excluded: 93,220 positions, 13,846 balances, 2,454 gap entries, 54 books, 54
+  markets, 54 oracle entries, 403 fee entries and 25,079 registry entries compared; **0 different**.
+- `views`: 200,632 account numbers of 25,079 accounts and 648 market numbers; **0 different**.
+
+Run 1's six inexact reports (one `TakerFlip`, five `RestingGap` of one account in market 1) were not passed
+to the comparison, so those pairs were compared like any other and were equal two hours later.
+
+**What the plan expected, and what happened.**
+
+| Expected | Result |
+|---|---|
+| Both runs exit 0 | Yes |
+| Run 1 leaves a snapshot no older than 600 blocks | Yes. The file copied 100 s before the SIGTERM holds block 26,893,337, about 440 blocks behind the tip; the shutdown then wrote the end block itself |
+| Run 2 catches up from it without a rollback | Yes, but it proves little: run 2 started one second after run 1 stopped, so there were 4 blocks to catch up. Run 1's own catch-up (1,356 blocks) had one rollback |
+| 0 reducer errors, 0 state differences, 0 view differences | Yes |
+| The log shows the stall and the recovery to depth 16 | The stall, yes. The depth is not logged, so its recovery is not shown; it rests on Task 4's tests |
+
+**The stall.** The forwarder held requests from 16:27:13 to 16:28:13.
+
+```
+16:27:24 WARN sealed block fetch failed block=26895076 error=block 26895076: no answer within 10 s failures=1 retry_in=200ms
+16:27:46 WARN sealed side stalled at block 26895076 seconds=31
+16:27:56 WARN sealed block fetch failed block=26895076 error=block 26895076: no answer within 10 s failures=3 retry_in=1.6s
+```
+
+During that minute the sealed side applied 3 blocks while pending went on from shreds, from block 26,895,077
+to 26,895,138, with no rollback. In the minute after, 119 blocks sealed: 108 from the shreds pending already
+held and 11 from receipts. No line says the stall ended; the next `following` line shows it.
+
+**Rollbacks.** 504 of the 505 were `Incomplete`: the block's receipts arrived before its last shred. One was
+`Broken`, the block cut by run 2's reconnect. Each rebuilt pending from sealed, and none left a difference.
+While the stream kept up with the chain, about one block in ten was rolled back (plan 7 saw 1.9 %). Whether
+that is this machine's link or the stream itself was not separated.
+
+**The stream was starved for run 1's first half hour.** Blocks carried about 700 transactions until about
+15:38 UTC and about 200 after. Until then the endpoint dropped the stream seven times, and each reconnect
+resumed 143 to 238 blocks further on: the stream this machine received was that many seconds behind the
+chain. In that half hour 118 of 2,936 blocks sealed from shreds; the rest came from receipts, correctly. The
+run's report still says ok, because it judges the stream only by the last blocks before the end. Nothing but
+the `following` counters says, while it happens, that pending is behind sealed.
+
+**Found in the logs, not fixed** (the soak's binary is the branch head):
+
+- One WARN line per shred of a block that was already rolled back: 32,381 lines in run 1 and 63,255 in run
+  2, 6 and 12 MB of log per hour.
+- `snapshot written block=N` is logged when the next periodic write starts, one interval after the file was
+  written. The files themselves were on time.
+
+Not measured: apply time per transaction.
+
 ## 3. Fee tiers, checked per transaction
 
 `risex-audit verify` now seeds and compares the fee-tier words an `UpdateFeeTier`-family event names (four
@@ -128,3 +205,32 @@ after another in that window: 152 s before, 19 s after. The shred stream is a We
 compression and is not changed: a consumer needs about 3.5 MB/s inbound for it at this activity.
 
 The soak of section 2 is the second attempt, with the final binary.
+
+## 7. Review
+
+One review of the whole branch by a fresh reviewer: 0 Critical, 2 Important, 10 Minor.
+
+- Fixed, each with a test that failed first: a `getBookConfig` call that is never answered hung the run
+  (now bounded like a sealed fetch); the look-ahead asked for a block the endpoint lacked without waiting
+  for the poll interval.
+- Deferred: the run and follow reports are written before the final snapshot; the `--seconds` deadline
+  counts as a second signal; `shadow` never drains the opened-market list; the report's row cap keeps the
+  newest rows, not the first; `stalled_seconds_max` under-reports a stall that ends between two failures;
+  a sealed log is decoded twice; `ctrl_c()` is rebuilt on every loop turn; the look-ahead does not abort its
+  fetches when dropped; `seed_level` accepts a segment offset equal to the segment's size; two tests are
+  missing (no periodic write starts in the stopping block; a timeout inside a look-ahead fetch).
+
+## 8. Still not handled
+
+- **A sealed-block reorg.** `run` checks at start that the snapshot's block hash is the chain's; after that
+  sealed blocks are final.
+- **Re-seeding.** A stopped run is restarted by the operator from a fresh bootstrap (about 17 to 25 minutes
+  on the archive endpoint). Nothing re-seeds one market, and half-applied state is not repaired.
+- **Metrics export.** The numbers exist only in the log and in the report written at exit.
+- **Stream-gap attribution.** A gap marks the newest pending block broken, whichever block lost shreds.
+- **The stream and the sealed endpoint failing together** was not exercised.
+- **The shred stream's bandwidth.** It is an uncompressed WebSocket, about 3.4 MB/s at the peak of section 6.
+  A consumer on a slower link falls behind and is dropped, as run 1 was; it stays correct on receipts but
+  its pending side is then no earlier than the sealed one.
+- **A market opened on mainnet** has not been seen (section 4), and four of the five fee-tier events have no
+  transaction to check (section 3).

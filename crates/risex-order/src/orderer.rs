@@ -1,0 +1,222 @@
+//! The ordering state machine.
+//!
+//! Two cursors move over the chain. `next_sealed` is the first block whose sealed receipts have not arrived.
+//! `pending_tip` is the block the pending state is in: every earlier block has been emitted in full, and
+//! `pending_tip >= next_sealed` always. Shreds are buffered per block from `next_sealed` on, and a block's
+//! buffer lives until that block seals, because the seal check compares the buffer with the receipts.
+
+use std::collections::{BTreeMap, btree_map::Entry};
+
+use alloy::primitives::Log;
+use risex_source::{
+    Block, TxLogs,
+    shred::{Shred, ShredTx},
+};
+
+/// One step for the consumer's states, in the order it must be applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ordered {
+    /// Apply to pending.
+    Tx {
+        /// Block of the transaction.
+        block: u64,
+        /// Timestamp of that block.
+        timestamp: u64,
+        /// The transaction and its logs.
+        tx: TxLogs,
+    },
+    /// Pending no longer matches the chain from this block on: reset pending to sealed, which is at
+    /// `block - 1`.
+    Rollback {
+        /// The block whose sealed receipts disagreed with what pending holds.
+        block: u64,
+        /// Which part of the seal check failed.
+        cause: Cause,
+    },
+    /// Apply to sealed. `from_shreds` is true when pending already held exactly this block.
+    Seal {
+        /// The sealed block.
+        block: Block,
+        /// Whether the shreds of this block matched it.
+        from_shreds: bool,
+    },
+}
+
+/// Why a block's shreds did not match its sealed receipts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// A shred of the block was missed or arrived out of order.
+    Broken,
+    /// The logs match and the block timestamp does not.
+    Timestamp,
+    /// The shreds seen are a strict prefix of the block: its last transactions never arrived as shreds.
+    Incomplete,
+    /// A transaction or a log differs.
+    Logs,
+}
+
+/// Counters since the orderer started.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Stats {
+    /// Transactions taken from shreds into a buffer.
+    pub shred_txs: u64,
+    /// Blocks whose shreds matched their sealed receipts.
+    pub seals_from_shreds: u64,
+    /// Blocks applied from their sealed receipts.
+    pub seals_from_receipts: u64,
+    /// Blocks whose pending transactions had to be undone.
+    pub rollbacks: u64,
+    /// Blocks whose shred sequence was not contiguous.
+    pub broken_blocks: u64,
+    /// Blocks whose shreds matched in logs and differed in timestamp.
+    pub timestamp_mismatches: u64,
+    /// Blocks that matched while the shreds and the receipts disagreed on transactions without logs.
+    pub logless_differences: u64,
+}
+
+/// The shreds of one block.
+#[derive(Debug)]
+struct Buf {
+    /// Block timestamp, as the block's first shred gave it.
+    timestamp: u64,
+    /// Transactions in shred order; their `tx_index` is their position here.
+    txs: Vec<TxLogs>,
+    /// The shred index that continues the block.
+    next_idx: u32,
+    /// How many of `txs` pending already holds.
+    emitted: usize,
+    /// A shred was missed: nothing more is taken into or emitted from this buffer.
+    broken: bool,
+}
+
+/// Merges shreds and sealed blocks into one ordered stream. See the module documentation.
+#[derive(Debug)]
+pub struct Orderer {
+    next_sealed: u64,
+    pending_tip: u64,
+    bufs: BTreeMap<u64, Buf>,
+    stats: Stats,
+}
+
+/// The transaction of a shred as a source transaction; a failed transaction has no logs.
+pub fn tx_logs(tx: &ShredTx, tx_index: u32) -> TxLogs {
+    let logs = if tx.ok() {
+        tx.receipt
+            .logs
+            .iter()
+            .map(|l| Log::new_unchecked(l.address, l.topics.clone(), l.data.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    TxLogs {
+        tx_index,
+        tx_hash: tx.transaction.hash,
+        logs,
+    }
+}
+
+impl Orderer {
+    /// `start` is the first block not yet in the state.
+    pub const fn new(start: u64) -> Self {
+        Self {
+            next_sealed: start,
+            pending_tip: start,
+            bufs: BTreeMap::new(),
+            stats: Stats {
+                shred_txs: 0,
+                seals_from_shreds: 0,
+                seals_from_receipts: 0,
+                rollbacks: 0,
+                broken_blocks: 0,
+                timestamp_mismatches: 0,
+                logless_differences: 0,
+            },
+        }
+    }
+
+    /// Takes the next shred of the stream and appends what pending can now apply to `out`.
+    pub fn on_shred(&mut self, shred: &Shred, out: &mut Vec<Ordered>) {
+        if shred.block_number < self.next_sealed {
+            return;
+        }
+        let buf = match self.bufs.entry(shred.block_number) {
+            Entry::Occupied(e) => e.into_mut(),
+            // Transaction indexes are counted from the block's first shred, so a block joined part-way
+            // cannot be emitted; it is applied from its sealed receipts.
+            Entry::Vacant(e) if shred.shred_idx == 0 => e.insert(Buf {
+                timestamp: shred.block_timestamp,
+                txs: Vec::new(),
+                next_idx: 0,
+                emitted: 0,
+                broken: false,
+            }),
+            Entry::Vacant(_) => return,
+        };
+        if buf.broken {
+            return;
+        }
+        if shred.shred_idx != buf.next_idx {
+            buf.broken = true;
+            self.stats.broken_blocks += 1;
+            return;
+        }
+        buf.next_idx += 1;
+        let first = buf.txs.len() as u32;
+        buf.txs.extend(
+            shred
+                .transactions
+                .iter()
+                .zip(first..)
+                .map(|(tx, index)| tx_logs(tx, index)),
+        );
+        self.stats.shred_txs += shred.transactions.len() as u64;
+        self.drain(out);
+    }
+
+    /// The stream reported a discontinuity before its next shred.
+    ///
+    /// The shreds lost may be the last ones of the newest block, which nothing else would reveal: its
+    /// buffer looks complete and the next block starts at index 0. So that buffer is not trusted further.
+    pub fn on_gap(&mut self) {
+        if let Some(buf) = self.bufs.values_mut().next_back().filter(|b| !b.broken) {
+            buf.broken = true;
+            self.stats.broken_blocks += 1;
+        }
+    }
+
+    /// The first block whose sealed receipts have not arrived.
+    pub const fn next_sealed(&self) -> u64 {
+        self.next_sealed
+    }
+
+    /// The block pending is in: all earlier blocks are fully emitted.
+    pub const fn pending_tip(&self) -> u64 {
+        self.pending_tip
+    }
+
+    /// Counters since the start.
+    pub const fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    /// Emits every buffered transaction that directly continues pending.
+    fn drain(&mut self, out: &mut Vec<Ordered>) {
+        while let Some(buf) = self.bufs.get_mut(&self.pending_tip) {
+            if buf.broken {
+                return;
+            }
+            out.extend(buf.txs[buf.emitted..].iter().map(|tx| Ordered::Tx {
+                block: self.pending_tip,
+                timestamp: buf.timestamp,
+                tx: tx.clone(),
+            }));
+            buf.emitted = buf.txs.len();
+            // The block is over only once the next one has started.
+            if !self.bufs.contains_key(&(self.pending_tip + 1)) {
+                return;
+            }
+            self.pending_tip += 1;
+        }
+    }
+}

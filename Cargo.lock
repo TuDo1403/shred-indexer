@@ -3636,6 +3636,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-order"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "risex-source",
+ "serde",
+]
+
+[[package]]
 name = "risex-source"
 version = "0.1.0"
 dependencies = [

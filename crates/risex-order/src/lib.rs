@@ -1,0 +1,9 @@
+//! Orders live shreds and sealed blocks into one stream of transactions, seals and rollbacks.
+//!
+//! Shreds make a block's transactions available before the block seals; the sealed receipts are the truth.
+//! [`Orderer`] emits shred transactions in chain order and checks every block against its sealed receipts.
+//! Pure: no I/O, no async, no clock.
+
+mod orderer;
+
+pub use orderer::{Cause, Ordered, Orderer, Stats, tx_logs};

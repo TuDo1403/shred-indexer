@@ -33,6 +33,8 @@ struct Header {
     hash: B256,
     timestamp: U64,
     number: U64,
+    // Only the length is read; the entries are hashes or full objects depending on the request.
+    transactions: Vec<serde::de::IgnoredAny>,
 }
 
 fn malformed(block: u64, reason: impl ToString) -> SourceError {
@@ -72,6 +74,17 @@ pub fn block_from_rpc(number: u64, receipts: &Value, header: &Value) -> Result<B
         }
     }
     let txs = txs_from_receipts(number, receipts)?;
+    // Contiguous indexes do not catch a response cut short at the end; the header's count does.
+    if txs.len() != header.transactions.len() {
+        return Err(malformed(
+            number,
+            format!(
+                "{} receipts for {} transactions",
+                txs.len(),
+                header.transactions.len()
+            ),
+        ));
+    }
     Ok(Block {
         number,
         hash: header.hash,

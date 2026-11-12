@@ -19,7 +19,7 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_indexer::config::Emitters;
 use risex_state::{ids::Side, margin::Health, state::State};
 use risex_views::{
-    AccountView, MarketView, Unknown, market_view, size_until_price, sweep, unhealthy,
+    AccountView, MarketLeg, MarketView, Unknown, market_view, size_until_price, sweep, unhealthy,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -85,7 +85,7 @@ pub struct ViewRow {
 /// What the `views` command found.
 #[derive(Debug, Default, Serialize)]
 pub struct ViewsReport {
-    /// The snapshot's block.
+    /// The block the chain's views were read at: the snapshot's, unless a control named another.
     pub block: u64,
     /// Accounts swept and compared.
     pub accounts: u64,
@@ -109,8 +109,6 @@ pub struct ViewsReport {
     pub unhealthy_chain: u64,
     /// Isolated positions whose local health is not healthy. The chain has no view of it.
     pub unhealthy_isolated_local: u64,
-    /// Active-market bits the chain holds for markets the view does not consider active.
-    pub active_bits_lagging: u64,
     /// Active markets over all accounts.
     pub legs: u64,
     /// Isolated positions with a size.
@@ -168,10 +166,8 @@ pub struct ChainMarket {
 /// The outcome of comparing one account or one market.
 #[derive(Debug, Default)]
 pub struct Compared {
-    /// Numbers compared.
+    /// Numbers compared. An account's set of active markets counts as one.
     pub numbers: u64,
-    /// Active-market bits the chain holds and the view does not (accounts only).
-    pub lagging_bits: u64,
     /// The numbers that differ.
     pub rows: Vec<ViewRow>,
 }
@@ -252,23 +248,40 @@ pub fn compare_account(view: &AccountView, chain: &ChainAccount) -> Compared {
         );
     }
 
-    // The chain's bitmap may lag behind (a maker fill that closes a position does not clear its bit); a
-    // market the view has and the bitmap lacks is a difference.
-    let local: BTreeSet<u16> = view.markets.iter().map(|leg| leg.market).collect();
+    // `getActiveMarkets` prunes its bitmap to the markets that are active after projected fills: a
+    // position with a size or an order with open steps (`pruneInactive`, `isProjectedActiveMarket`). So
+    // the two sets must be equal. A leg whose book or projection is unknown is left out of both.
+    let unsure =
+        |leg: &&MarketLeg| matches!(leg.unknown, Some(Unknown::NoBook | Unknown::Projection));
+    let skipped: BTreeSet<u16> = view
+        .markets
+        .iter()
+        .filter(unsure)
+        .map(|l| l.market)
+        .collect();
+    let local: BTreeSet<u16> = view
+        .markets
+        .iter()
+        .filter(|leg| leg.position.size != 0 || !leg.buy.is_zero() || !leg.sell.is_zero())
+        .map(|leg| leg.market)
+        .filter(|market| !skipped.contains(market))
+        .collect();
     let on_chain: BTreeSet<u16> = chain.active.iter().flatten().copied().collect();
-    out.lagging_bits = on_chain.difference(&local).count() as u64;
-    for market in local.difference(&on_chain) {
+    let on_chain: BTreeSet<u16> = on_chain.difference(&skipped).copied().collect();
+    if skipped.is_empty() {
+        out.numbers += 1;
+    }
+    let state = |active: bool| if active { "active" } else { "not active" };
+    for market in local.symmetric_difference(&on_chain) {
         out.rows.push(ViewRow {
             kind: "account",
             key,
             field: "activeMarket",
-            local: market.to_string(),
-            chain: if chain.active.is_some() {
-                "not set"
-            } else {
-                "revert"
-            }
-            .to_owned(),
+            local: format!("{market}: {}", state(local.contains(market))),
+            chain: match chain.active {
+                Some(_) => format!("{market}: {}", state(on_chain.contains(market))),
+                None => "revert".to_owned(),
+            },
         });
     }
     out
@@ -442,6 +455,9 @@ pub struct ViewsArgs {
     /// Directory for `views.jsonl` (the differing numbers) and `report.json`.
     #[arg(long)]
     pub out: PathBuf,
+    /// Control: read the chain's views at this block instead of the snapshot's own. Numbers must differ.
+    #[arg(long)]
+    pub block: Option<u64>,
 }
 
 /// The chain's answers for every account of `accounts`, in order.
@@ -628,8 +644,9 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     // snapshot does not carry it (the follower sets it with the next block).
     state.begin_block(header.timestamp);
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
+    let block = args.block.unwrap_or(header.block);
     let mut report = ViewsReport {
-        block: header.block,
+        block,
         ..ViewsReport::default()
     };
 
@@ -661,7 +678,7 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     report.accounts_with_pending_chunks = makers.len() as u64;
 
     let addresses: Vec<Address> = known.iter().map(|(_, account)| *account).collect();
-    let chain = chain_accounts(&provider, header.block, contracts, &addresses, &mut report).await?;
+    let chain = chain_accounts(&provider, block, contracts, &addresses, &mut report).await?;
     eprintln!("read the views of {} accounts", chain.len());
     let mut rows = Vec::new();
     for ((view, _), chain) in known.iter().zip(&chain) {
@@ -678,10 +695,9 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
         let compared = compare_account(view, chain);
         report.numbers_compared += compared.numbers;
         report.numbers_different += compared.rows.len() as u64;
-        report.active_bits_lagging += compared.lagging_bits;
         rows.extend(compared.rows);
     }
-    rows.extend(compare_markets(&provider, header.block, &emitters, &state, &mut report).await?);
+    rows.extend(compare_markets(&provider, block, &emitters, &state, &mut report).await?);
 
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;

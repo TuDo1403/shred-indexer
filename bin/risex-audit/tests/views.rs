@@ -33,7 +33,10 @@ fn view() -> AccountView {
         user: 7,
         markets: vec![MarketLeg {
             market: 1,
-            position: Position::default(),
+            position: Position {
+                size: 2 * W,
+                ..Position::default()
+            },
             buy: U256::ZERO,
             sell: U256::ZERO,
             order_notional: U256::ZERO,
@@ -70,9 +73,9 @@ fn chain() -> ChainAccount {
 fn equal_numbers_give_no_rows() {
     let compared = compare_account(&view(), &chain());
     assert!(compared.rows.is_empty(), "{:?}", compared.rows);
-    // Collateral, im, mm, unsettled, usage, the Cross balance and the health derived from them.
-    assert_eq!(compared.numbers, 7);
-    assert_eq!(compared.lagging_bits, 0);
+    // Collateral, im, mm, unsettled, usage, the Cross balance, the health derived from them, and the
+    // set of active markets.
+    assert_eq!(compared.numbers, 8);
 }
 
 #[test]
@@ -99,23 +102,55 @@ fn unknown_leg_is_not_compared() {
 }
 
 #[test]
-fn lagging_active_bit_is_not_a_difference() {
+fn active_market_the_view_lacks_is_a_difference() {
     let mut chain = chain();
     chain.active = Some(vec![1, 3]);
-    let compared = compare_account(&view(), &chain);
-    assert!(compared.rows.is_empty());
-    assert_eq!(compared.lagging_bits, 1);
+    let rows = compare_account(&view(), &chain).rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].field, "activeMarket");
+    assert_eq!(
+        (rows[0].local.as_str(), rows[0].chain.as_str()),
+        ("3: not active", "3: active")
+    );
 }
 
 #[test]
-fn missing_active_bit_is_a_difference() {
+fn active_market_the_chain_lacks_is_a_difference() {
     let mut chain = chain();
-    chain.active = Some(vec![3]);
-    let compared = compare_account(&view(), &chain);
-    assert_eq!(compared.rows.len(), 1);
-    assert_eq!(compared.rows[0].field, "activeMarket");
-    assert_eq!(compared.rows[0].local, "1");
-    assert_eq!(compared.lagging_bits, 1);
+    chain.active = Some(vec![]);
+    let rows = compare_account(&view(), &chain).rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].field, "activeMarket");
+    assert_eq!(
+        (rows[0].local.as_str(), rows[0].chain.as_str()),
+        ("1: active", "1: not active")
+    );
+}
+
+#[test]
+fn leg_flat_after_its_pending_fills_with_nothing_open_is_not_active() {
+    // The view keeps the leg (its chunks realize profit); `getActiveMarkets` prunes the market.
+    let mut view = view();
+    view.markets[0].position.size = 0;
+    let mut chain = chain();
+    chain.active = Some(vec![]);
+    assert!(compare_account(&view, &chain).rows.is_empty());
+    // With an order still open it is active on both sides.
+    view.markets[0].sell = u(W);
+    assert_eq!(compare_account(&view, &chain).rows.len(), 1);
+}
+
+#[test]
+fn active_set_of_a_leg_without_a_book_is_not_compared() {
+    let mut view = view();
+    view.markets[0].facts = None;
+    view.markets[0].unknown = Some(Unknown::NoBook);
+    (view.total, view.balances, view.cross_health) = (None, None, None);
+    for active in [vec![], vec![1]] {
+        let mut chain = chain();
+        chain.active = Some(active);
+        assert!(compare_account(&view, &chain).rows.is_empty());
+    }
 }
 
 #[test]

@@ -181,6 +181,57 @@ fn other_schema_is_refused() {
 }
 
 #[test]
+fn schema_1_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    let bytes = fs::read(&path).unwrap();
+    let (mut header, body) = split(&bytes);
+    header.schema = 1;
+    fs::write(&path, join(&header, body)).unwrap();
+    assert!(matches!(read(&path), Err(StoreError::Schema { found: 1 })));
+}
+
+/// The header says which block the state is of: a file that claims another block is not the one written.
+#[test]
+fn changed_header_block_fails_the_checksum() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    let bytes = fs::read(&path).unwrap();
+    let (mut header, body) = split(&bytes);
+    header.block += 1;
+    fs::write(&path, join(&header, body)).unwrap();
+    assert!(matches!(read(&path), Err(StoreError::Checksum)));
+}
+
+#[test]
+fn huge_string_length_in_the_header_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    let bytes = fs::read(&path).unwrap();
+    // The schema, then the reducer string's length as a u64 varint of 2^62 where the real length was.
+    let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) + 8;
+    let mut file = len.to_le_bytes().to_vec();
+    file.extend([SCHEMA_VERSION as u8, 0xfd]);
+    file.extend((1u64 << 62).to_le_bytes());
+    file.extend(&bytes[6..]);
+    fs::write(&path, file).unwrap();
+    assert!(matches!(read(&path), Err(StoreError::Decode(_))));
+}
+
+#[test]
+fn header_length_above_the_cap_is_a_decode_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[..4].copy_from_slice(&4097u32.to_le_bytes());
+    bytes.resize(8192, 0);
+    fs::write(&path, bytes).unwrap();
+    assert!(
+        matches!(read(&path), Err(StoreError::Decode(reason)) if reason.contains("header")),
+    );
+}
+
+#[test]
 fn truncated_file_is_a_decode_error() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = written(dir.path());
@@ -213,11 +264,12 @@ fn write_leaves_no_partial_file() {
 #[test]
 fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
-    let (_, header) = written(dir.path());
+    let (path, header) = written(dir.path());
+    let bytes = fs::read(&path).unwrap();
     assert_eq!(risex_state::STATE_REVISION, 3);
     assert!(header.reducer.ends_with("+state-3"), "{}", header.reducer);
     assert_eq!(
-        header.checksum,
+        alloy::primitives::keccak256(split(&bytes).1),
         "0x3b4f1197e1a64f75f11122ca73717019c9bdc44bcd78836bcd4cc753f8227357"
             .parse::<B256>()
             .unwrap(),

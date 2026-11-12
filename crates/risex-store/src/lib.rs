@@ -1,7 +1,8 @@
 //! The snapshot file: one reducer [`State`] as of the end of one block.
 //!
 //! Layout: a `u32` little-endian header length, the bincode [`Header`], the bincode body (the state). The
-//! header carries the keccak of the body bytes. Not compressed: the mainnet state is small.
+//! header carries the keccak of itself, encoded with a zero checksum, followed by the body bytes. Not
+//! compressed: the mainnet state is small.
 //!
 //! File I/O and nothing else.
 
@@ -11,12 +12,16 @@ use std::{
     path::Path,
 };
 
-use alloy::primitives::{B256, keccak256};
+use alloy::primitives::{B256, Keccak256};
 use risex_state::state::State;
 use serde::{Deserialize, Serialize};
 
 /// Version of the file layout and of the state's encoding.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// The longest header `read` decodes, bytes. A real one is under 200: the cap keeps a corrupt length from
+/// being trusted.
+const MAX_HEADER_LEN: usize = 4096;
 
 /// The contracts tag the reducer implements.
 const CONTRACTS_TAG: &str = "v0.1.30";
@@ -36,7 +41,7 @@ pub struct Header {
     pub block_hash: B256,
     /// Timestamp of that block, seconds.
     pub timestamp: u64,
-    /// Keccak of the body bytes.
+    /// Keccak of this header encoded with a zero checksum, followed by the body bytes.
     pub checksum: B256,
 }
 
@@ -64,8 +69,8 @@ pub enum StoreError {
         /// The file's reducer version.
         found: String,
     },
-    /// The body is not the one the header was written for.
-    #[error("snapshot body does not match its checksum")]
+    /// The header or the body is not what was written.
+    #[error("snapshot does not match its checksum")]
     Checksum,
 }
 
@@ -85,6 +90,17 @@ pub fn reducer_version() -> String {
     )
 }
 
+/// The checksum of a snapshot: keccak of `header`, which must hold a zero checksum, and `body`.
+fn checksum(header: &Header, body: &[u8]) -> Result<B256, bincode::error::EncodeError> {
+    let mut hasher = Keccak256::new();
+    hasher.update(bincode::serde::encode_to_vec(
+        header,
+        bincode::config::standard(),
+    )?);
+    hasher.update(body);
+    Ok(hasher.finalize())
+}
+
 /// Writes `state` as the snapshot of `block`. The file appears at `path` whole or not at all: it is
 /// written to `path` + `.tmp` and renamed.
 pub fn write(
@@ -97,15 +113,16 @@ pub fn write(
 ) -> Result<Header, StoreError> {
     let config = bincode::config::standard();
     let body = bincode::serde::encode_to_vec(state, config)?;
-    let header = Header {
+    let mut header = Header {
         schema: SCHEMA_VERSION,
         reducer: reducer_version(),
         chain_id,
         block,
         block_hash,
         timestamp,
-        checksum: keccak256(&body),
+        checksum: B256::ZERO,
     };
+    header.checksum = checksum(&header, &body)?;
     let encoded = bincode::serde::encode_to_vec(&header, config)?;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -119,16 +136,22 @@ pub fn write(
 }
 
 /// Reads a snapshot. Schema, reducer version and checksum are checked, in that order, before the body is
-/// decoded.
+/// decoded. Nothing of the file is trusted before the checksum, so the header is decoded within a size
+/// limit: a corrupt length inside it is an error, not an allocation.
 pub fn read(path: &Path) -> Result<(Header, State), StoreError> {
     let bytes = fs::read(path)?;
     let config = bincode::config::standard();
     let cut = || StoreError::Decode("file is cut short".to_owned());
     let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(cut)?;
-    let (encoded, body) = rest
-        .split_at_checked(u32::from_le_bytes(*len) as usize)
-        .ok_or_else(cut)?;
-    let (header, _): (Header, usize) = bincode::serde::decode_from_slice(encoded, config)?;
+    let len = u32::from_le_bytes(*len) as usize;
+    if len > MAX_HEADER_LEN {
+        return Err(StoreError::Decode(format!(
+            "header of {len} bytes, at most {MAX_HEADER_LEN}"
+        )));
+    }
+    let (encoded, body) = rest.split_at_checked(len).ok_or_else(cut)?;
+    let (mut header, _): (Header, usize) =
+        bincode::serde::decode_from_slice(encoded, config.with_limit::<MAX_HEADER_LEN>())?;
     if header.schema != SCHEMA_VERSION {
         return Err(StoreError::Schema {
             found: header.schema,
@@ -139,9 +162,11 @@ pub fn read(path: &Path) -> Result<(Header, State), StoreError> {
             found: header.reducer,
         });
     }
-    if keccak256(body) != header.checksum {
+    let claimed = std::mem::take(&mut header.checksum);
+    if checksum(&header, body)? != claimed {
         return Err(StoreError::Checksum);
     }
+    header.checksum = claimed;
     let (state, used): (State, usize) = bincode::serde::decode_from_slice(body, config)?;
     if used != body.len() {
         return Err(StoreError::Decode("bytes left after the state".to_owned()));

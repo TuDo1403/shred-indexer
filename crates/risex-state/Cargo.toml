@@ -14,6 +14,10 @@ alloy = { workspace = true, features = ["std", "serde"] }
 serde.workspace = true
 thiserror.workspace = true
 
+[features]
+# A state with a value of its own in every field, for pinning the snapshot encoding in tests.
+fixture = []
+
 [dev-dependencies]
 proptest = "1"
 # Test-only: reading the recorded mainnet block. The library itself stays free of I/O crates.

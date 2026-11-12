@@ -196,8 +196,8 @@ pub struct Book {
     orders: HashMap<u64, Order>,
     /// Orders finalized and segments completed by the settlement walk since the last
     /// `SettlementProgressed`: the running totals of the current cleaner call.
-    call_finalized: u32,
-    call_completed: u32,
+    pub(crate) call_finalized: u32,
+    pub(crate) call_completed: u32,
 }
 
 impl Book {

@@ -4,6 +4,8 @@
 //! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
 
 pub mod book;
+#[cfg(feature = "fixture")]
+pub mod fixture;
 pub mod gaps;
 pub mod ids;
 pub mod margin;

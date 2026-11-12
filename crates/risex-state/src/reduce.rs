@@ -168,22 +168,22 @@ macro_rules! fee_tier {
 /// One taker placement's levels, summed until its `PlaceOrder` (the contract's transient accumulator, R§2.1).
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) struct TakerFill {
-    market: u16,
-    user: u32,
-    side: Side,
-    size: U256,
-    quote: U256,
-    fees: I256,
+    pub(crate) market: u16,
+    pub(crate) user: u32,
+    pub(crate) side: Side,
+    pub(crate) size: U256,
+    pub(crate) quote: U256,
+    pub(crate) fees: I256,
     /// The same for every level of a placement.
-    funding: i128,
+    pub(crate) funding: i128,
     /// Steps taken so far, when the market has a book: `filledSteps` of the order if it then rests.
-    steps: u32,
+    pub(crate) steps: u32,
     /// `(tick, match sequence)` of the segments this placement appended to the book. Their taker rate is
     /// known only at the `PlaceOrder`.
-    segments: Vec<(u32, u32)>,
+    pub(crate) segments: Vec<(u32, u32)>,
     /// The levels one by one, when the market has a book, each with its event's trading fee.
-    levels: Vec<TakenLevel>,
-    taker_fees: Vec<I256>,
+    pub(crate) levels: Vec<TakenLevel>,
+    pub(crate) taker_fees: Vec<I256>,
 }
 
 impl State {

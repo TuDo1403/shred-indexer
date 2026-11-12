@@ -16,4 +16,6 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# The fixture state whose encoding the pin test hashes.
+risex-state = { workspace = true, features = ["fixture"] }
 tempfile.workspace = true

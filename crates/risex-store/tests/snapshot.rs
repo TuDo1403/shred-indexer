@@ -2,108 +2,17 @@
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use std::{collections::VecDeque, fs, path::Path};
+use std::{fs, path::Path};
 
-use alloy::primitives::{Address, B256, I256, U256};
-use risex_state::{
-    book::{Book, Level, Order, Segment},
-    gaps::Gaps,
-    ids::{RestingOrderId, Side},
-    position::{MarginMode, Position},
-    state::{Contracts, Funding, Market, State},
-};
+use alloy::primitives::B256;
+use risex_state::state::State;
 use risex_store::{Header, SCHEMA_VERSION, StoreError, read, reducer_version, write};
 
-const TOKEN: Address = Address::repeat_byte(0x70);
 const HASH: B256 = B256::repeat_byte(0xb1);
 
-const fn contracts() -> Contracts {
-    Contracts {
-        perps_manager: Address::repeat_byte(1),
-        orders_manager: Address::repeat_byte(2),
-        collateral_manager: Address::repeat_byte(3),
-        fee_manager: Address::repeat_byte(4),
-        funding: Address::repeat_byte(5),
-        account_registry: Address::repeat_byte(6),
-        oracle: Address::repeat_byte(7),
-        stork: Address::repeat_byte(8),
-    }
-}
-
-/// One of everything the state holds.
+/// One of everything the state holds, every field with a value of its own.
 fn state() -> State {
-    let mut state = State::new(contracts());
-    state.set_market(
-        2,
-        Market {
-            step_size: 1_000,
-            step_price: 10,
-            max_leverage: 20,
-            maintenance_margin_factor: U256::from(40),
-            quote_token: TOKEN,
-            open_interest: 77,
-            funding: Funding {
-                accumulated: -5,
-                current_rate: 3,
-                last_updated_at: 1_700_000_000,
-            },
-        },
-    );
-    state.register(Address::repeat_byte(0xaa), 9);
-    state.set_token_decimals(TOKEN, 6);
-    state.set_position(
-        2,
-        9,
-        Position {
-            size: -4,
-            quote: 400,
-            last_funding: -5,
-            leverage: 7,
-            margin_mode: MarginMode::Isolated,
-            isolated_balance: 12,
-        },
-    );
-    state.set_balance(TOKEN, 9, I256::try_from(-123).unwrap());
-    let id = RestingOrderId::new(Side::Sell, 9, 3);
-    let mut book = Book::new(1_000, 10, 41);
-    book.seed_level(
-        500,
-        Level {
-            entries: vec![0, id.0],
-            claimable: 6,
-            settled: 1,
-            segment_head: 2,
-            segment_offset: 1,
-            segments: VecDeque::from([Segment {
-                size_steps: 5,
-                match_seq: 41,
-                funding: -5,
-                taker_fee_ppm: Some(450),
-            }]),
-        },
-        &[(
-            id,
-            Order {
-                size_steps: 8,
-                filled_steps: 1,
-                claimed: 2,
-                fee_ppm: -10,
-                tick: 500,
-                seq_id: 2,
-                reduce_only: true,
-            },
-        )],
-    )
-    .unwrap();
-    state.set_book(2, book);
-    let feed = state.oracle_mut().feed_mut(B256::repeat_byte(0xfe));
-    feed.stork_value = I256::try_from(-9).unwrap();
-    feed.fallback_price = U256::from(3);
-    state.oracle_mut().market_mut(2).index_feed = Some(B256::repeat_byte(0xfe));
-    state.seed_gaps(2, 9, Gaps { bid: 1, ask: 2 });
-    state.set_gaps_complete(2);
-    state.begin_block(1_700_000_123);
-    state
+    risex_state::fixture::sample()
 }
 
 fn written(dir: &Path) -> (std::path::PathBuf, Header) {
@@ -268,9 +177,318 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     assert!(header.reducer.ends_with("+state-4"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0xa8a30ec97bad659980be0227b5d47b1d73e370530803606d5305167e35565cb8"
+        "0xe8ce5d4292b4092c33a4fa53ad45d5d55a4f9317db337096329e6c715469c42b"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"
     );
+}
+
+// The fixture walked field by field: serde's data model, kept as a tree.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tree {
+    Leaf(String),
+    Bool(bool),
+    /// A sequence, tuple, map (of key-value pairs) or `Some`.
+    Seq(Vec<Self>),
+    Struct(&'static str, Vec<(&'static str, Self)>),
+}
+
+#[derive(Debug)]
+struct Unsupported(String);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unsupported {}
+impl serde::ser::Error for Unsupported {
+    fn custom<T: std::fmt::Display>(message: T) -> Self {
+        Self(message.to_string())
+    }
+}
+
+fn tree<T: serde::Serialize + ?Sized>(value: &T) -> Result<Tree, Unsupported> {
+    value.serialize(Walker)
+}
+
+struct Walker;
+
+/// The parts of a compound value so far: a struct's name and fields, or a sequence's items.
+struct Parts {
+    name: Option<&'static str>,
+    fields: Vec<&'static str>,
+    items: Vec<Tree>,
+}
+
+impl Parts {
+    const fn new(name: Option<&'static str>) -> Self {
+        Self {
+            name,
+            fields: Vec::new(),
+            items: Vec::new(),
+        }
+    }
+    fn push<T: serde::Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Unsupported> {
+        self.items.push(tree(value)?);
+        Ok(())
+    }
+    fn finish(self) -> Tree {
+        match self.name {
+            Some(name) => Tree::Struct(name, self.fields.into_iter().zip(self.items).collect()),
+            None => Tree::Seq(self.items),
+        }
+    }
+}
+
+macro_rules! leaves {
+    ($($method:ident: $ty:ty),*) => {$(
+        fn $method(self, v: $ty) -> Result<Tree, Unsupported> {
+            Ok(Tree::Leaf(v.to_string()))
+        }
+    )*};
+}
+
+macro_rules! compound {
+    ($($trait:ident: $method:ident),*) => {$(
+        impl serde::ser::$trait for Parts {
+            type Ok = Tree;
+            type Error = Unsupported;
+            fn $method<T: serde::Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Unsupported> {
+                self.push(value)
+            }
+            fn end(self) -> Result<Tree, Unsupported> {
+                Ok(self.finish())
+            }
+        }
+    )*};
+}
+compound!(SerializeSeq: serialize_element, SerializeTuple: serialize_element,
+    SerializeTupleStruct: serialize_field, SerializeTupleVariant: serialize_field);
+
+impl serde::ser::SerializeMap for Parts {
+    type Ok = Tree;
+    type Error = Unsupported;
+    fn serialize_key<T: serde::Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Unsupported> {
+        self.push(key)
+    }
+    fn serialize_value<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), Unsupported> {
+        let key = self
+            .items
+            .pop()
+            .ok_or_else(|| Unsupported("value without a key".to_owned()))?;
+        self.items.push(Tree::Seq(vec![key, tree(value)?]));
+        Ok(())
+    }
+    fn end(self) -> Result<Tree, Unsupported> {
+        Ok(self.finish())
+    }
+}
+
+macro_rules! fields {
+    ($($trait:ident),*) => {$(
+        impl serde::ser::$trait for Parts {
+            type Ok = Tree;
+            type Error = Unsupported;
+            fn serialize_field<T: serde::Serialize + ?Sized>(
+                &mut self,
+                name: &'static str,
+                value: &T,
+            ) -> Result<(), Unsupported> {
+                self.fields.push(name);
+                self.push(value)
+            }
+            fn end(self) -> Result<Tree, Unsupported> {
+                Ok(self.finish())
+            }
+        }
+    )*};
+}
+fields!(SerializeStruct, SerializeStructVariant);
+
+impl serde::Serializer for Walker {
+    type Ok = Tree;
+    type Error = Unsupported;
+    type SerializeSeq = Parts;
+    type SerializeTuple = Parts;
+    type SerializeTupleStruct = Parts;
+    type SerializeTupleVariant = Parts;
+    type SerializeMap = Parts;
+    type SerializeStruct = Parts;
+    type SerializeStructVariant = Parts;
+
+    leaves!(serialize_i8: i8, serialize_i16: i16, serialize_i32: i32, serialize_i64: i64,
+        serialize_i128: i128, serialize_u8: u8, serialize_u16: u16, serialize_u32: u32,
+        serialize_u64: u64, serialize_u128: u128, serialize_f32: f32, serialize_f64: f64,
+        serialize_char: char, serialize_str: &str);
+
+    fn serialize_bool(self, v: bool) -> Result<Tree, Unsupported> {
+        Ok(Tree::Bool(v))
+    }
+    fn serialize_bytes(self, v: &[u8]) -> Result<Tree, Unsupported> {
+        Ok(Tree::Leaf(format!("{v:x?}")))
+    }
+    fn serialize_none(self) -> Result<Tree, Unsupported> {
+        Ok(Tree::Leaf("None".to_owned()))
+    }
+    fn serialize_some<T: serde::Serialize + ?Sized>(self, value: &T) -> Result<Tree, Unsupported> {
+        Ok(Tree::Seq(vec![tree(value)?]))
+    }
+    fn serialize_unit(self) -> Result<Tree, Unsupported> {
+        Ok(Tree::Leaf("()".to_owned()))
+    }
+    fn serialize_unit_struct(self, name: &'static str) -> Result<Tree, Unsupported> {
+        Ok(Tree::Leaf(name.to_owned()))
+    }
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        index: u32,
+        variant: &'static str,
+    ) -> Result<Tree, Unsupported> {
+        // The index is what bincode writes: the first variant is the default-looking one.
+        Ok(Tree::Leaf(if index == 0 {
+            "0".to_owned()
+        } else {
+            variant.to_owned()
+        }))
+    }
+    fn serialize_newtype_struct<T: serde::Serialize + ?Sized>(
+        self,
+        _: &'static str,
+        value: &T,
+    ) -> Result<Tree, Unsupported> {
+        tree(value)
+    }
+    fn serialize_newtype_variant<T: serde::Serialize + ?Sized>(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<Tree, Unsupported> {
+        Ok(Tree::Seq(vec![
+            Tree::Leaf(variant.to_owned()),
+            tree(value)?,
+        ]))
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(None))
+    }
+    fn serialize_tuple(self, _: usize) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(None))
+    }
+    fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(None))
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(None))
+    }
+    fn serialize_map(self, _: Option<usize>) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(None))
+    }
+    fn serialize_struct(self, name: &'static str, _: usize) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(Some(name)))
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        variant: &'static str,
+        _: usize,
+    ) -> Result<Parts, Unsupported> {
+        Ok(Parts::new(Some(variant)))
+    }
+}
+
+/// Every struct in `tree`, by name, with its fields.
+fn structs<'a>(tree: &'a Tree, found: &mut Vec<(&'static str, &'a [(&'static str, Tree)])>) {
+    match tree {
+        Tree::Leaf(_) | Tree::Bool(_) => {}
+        Tree::Seq(items) => items.iter().for_each(|item| structs(item, found)),
+        Tree::Struct(name, fields) => {
+            found.push((name, fields));
+            fields.iter().for_each(|(_, field)| structs(field, found));
+        }
+    }
+}
+
+/// A value an untouched field would also hold: zero, `None`, the first variant, nothing.
+fn is_default(tree: &Tree) -> bool {
+    match tree {
+        Tree::Leaf(leaf) => {
+            let digits = leaf.trim_start_matches("0x");
+            leaf == "None" || digits.chars().all(|c| c == '0')
+        }
+        Tree::Seq(items) => items.is_empty(),
+        Tree::Bool(_) | Tree::Struct(..) => false,
+    }
+}
+
+/// The pin only notices two fields changing places if they hold different values, and a field left out
+/// of the fixture only if the others are not default either. Booleans are exempt from the comparison:
+/// two flags of one struct cannot both be set and differ.
+#[test]
+fn pinned_fixture_has_distinct_fields() {
+    let tree = tree(&state()).unwrap();
+    let mut found = Vec::new();
+    structs(&tree, &mut found);
+    let names: std::collections::BTreeSet<&str> = found.iter().map(|(name, _)| *name).collect();
+    for expected in [
+        "State",
+        "Contracts",
+        "Market",
+        "Funding",
+        "Position",
+        "FeeTier",
+        "CustomFee",
+        "Book",
+        "Level",
+        "Order",
+        "Segment",
+        "Oracle",
+        "Feed",
+        "MarketOracle",
+        "GapBook",
+        "Gaps",
+        "TakerFill",
+        "TakenLevel",
+    ] {
+        assert!(names.contains(expected), "the fixture holds no {expected}");
+    }
+    for (name, fields) in found {
+        for (i, (field, value)) in fields.iter().enumerate() {
+            assert!(
+                !is_default(value),
+                "{name}.{field} holds a default value: {value:?}"
+            );
+            if matches!(value, Tree::Bool(_)) {
+                continue;
+            }
+            for (other, same) in &fields[..i] {
+                assert!(
+                    value != same,
+                    "{name}.{field} and {name}.{other} both hold {value:?}"
+                );
+            }
+        }
+    }
+    // Both flags of the one feed are set.
+    let feed = &state()
+        .oracle()
+        .feed(&B256::repeat_byte(0xfe))
+        .copied()
+        .unwrap();
+    assert!(feed.halted && feed.fallback_only);
 }

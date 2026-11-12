@@ -688,6 +688,79 @@ async fn mainnet_zero_second_slot_means_no_position_and_no_gap() {
     println!("{} requests", storage.requests());
 }
 
+/// Opt-in: needs the network and about half an hour.
+/// `cargo test --release -p risex-audit --test bootstrap mainnet_every -- --ignored --nocapture`.
+///
+/// The assumption of the test above, checked in full instead of sampled: at block 26,708,573, every
+/// (market, user) whose second position word is zero has a zero first position word and a zero gap word.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "calls the archive RPC for every (market, user) pair"]
+async fn mainnet_every_zero_second_slot_has_no_position_and_no_gap() {
+    use risex_audit::import::RpcStorage;
+
+    const BLOCK: u64 = 26_708_573;
+    let started = std::time::Instant::now();
+    let url = std::env::var("RISEX_RPC")
+        .unwrap_or_else(|_| "https://archive.rpc.risechain.com".to_owned());
+    let emitters =
+        risex_indexer::config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
+    let address = |name| emitters.address(name).unwrap();
+    let pm = address("perps_manager");
+    let f = Fixture::new();
+    let mut storage = RpcStorage::new(url.parse().unwrap(), BLOCK);
+    let mut count = |contract, namespace, member| -> u32 {
+        let slot = f.slot(namespace, &[Step::Member(member)]);
+        (storage.words(contract, &[slot]).unwrap()[0] & U256::from(u32::MAX)).to()
+    };
+    let users = count(address("account_registry"), REGISTRY, "s_currentUserId");
+    let markets = count(address("oracle"), PERPS_ORACLE, "maxMarketId") as u16;
+    println!("{users} users, {markets} markets");
+
+    let (mut zero, mut non_zero) = (0u64, 0u64);
+    let mut broken = Vec::new();
+    for market in 1..=markets {
+        let slots = |users: &[u32], tail: [&'static str; 2]| -> Vec<U256> {
+            users
+                .iter()
+                .map(|user| f.slot(TRADING_ACCOUNT, &Fixture::account_path(market, *user, tail)))
+                .collect()
+        };
+        let all: Vec<u32> = (1..=users).collect();
+        let second = storage
+            .words(pm, &slots(&all, ["position", "leverage"]))
+            .unwrap();
+        let empty: Vec<u32> = all
+            .into_iter()
+            .zip(second)
+            .filter(|(_, word)| word.is_zero())
+            .map(|(user, _)| user)
+            .collect();
+        non_zero += u64::from(users) - empty.len() as u64;
+        zero += empty.len() as u64;
+        let first = storage
+            .words(pm, &slots(&empty, ["position", "size"]))
+            .unwrap();
+        let gaps = storage
+            .words(pm, &slots(&empty, ["restingGaps", "bid"]))
+            .unwrap();
+        broken.extend(
+            empty
+                .iter()
+                .zip(first.iter().zip(&gaps))
+                .filter(|(_, (first, gaps))| !first.is_zero() || !gaps.is_zero())
+                .map(|(user, words)| (market, *user, *words.0, *words.1)),
+        );
+    }
+    println!(
+        "{zero} pairs with a zero second word, {non_zero} without; {} of the zero ones hold a position \
+         word or a gap; {} requests, {} s",
+        broken.len(),
+        storage.requests(),
+        started.elapsed().as_secs()
+    );
+    assert!(broken.is_empty(), "zero second word, yet: {broken:?}");
+}
+
 #[test]
 fn bootstrap_fails_on_a_failed_book_and_passes_without() {
     let clean = ImportReport {

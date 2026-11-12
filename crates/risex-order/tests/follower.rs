@@ -185,6 +185,11 @@ fn run(events: &[Ev]) -> (Orderer, Follower<Trace>) {
         for item in &out {
             follower.on(item);
         }
+        // Not only at the end: a later rollback would hide an earlier divergence.
+        assert!(follower.pending().0.starts_with(&follower.sealed().0));
+        if !orderer.pending_ahead() {
+            assert_eq!(follower.pending(), follower.sealed());
+        }
     }
     (orderer, follower)
 }

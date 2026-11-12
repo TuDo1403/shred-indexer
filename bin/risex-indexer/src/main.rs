@@ -40,8 +40,8 @@ enum Command {
     /// emitted a log that does not decode.
     Tail(TailArgs),
     /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
-    /// its sealed receipts. Prints a JSON report. Exits 1 if the pending and the sealed state differ at the
-    /// end.
+    /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from
+    /// shreds, or from the sealed state at the end.
     Follow(FollowArgs),
 }
 
@@ -123,11 +123,13 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     if let Some(path) = &args.out {
         std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
     }
-    Ok(if report.digests_equal {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(
+        if report.digests_equal && report.seal_digest_mismatches == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 #[derive(Debug, Args)]

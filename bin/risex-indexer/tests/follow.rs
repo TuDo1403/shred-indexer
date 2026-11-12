@@ -4,11 +4,11 @@
 use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use risex_indexer::follow::{Digest, FollowReport, run};
-use risex_order::Apply;
+use risex_indexer::follow::{Digest, FollowReport, SealCheck, run};
+use risex_order::{Apply, Cause, Follower, Ordered};
 use risex_source::{
     Block, BlockSource, SourceError, TxLogs,
-    shred::{self, Receipt, Shred, ShredTx, StreamItem, Tx},
+    shred::{self, GapReason, Receipt, Shred, ShredTx, StreamItem, Tx},
 };
 use tokio::sync::mpsc;
 
@@ -193,4 +193,166 @@ fn report_serializes_flat() {
     let v = serde_json::to_value(FollowReport::default()).unwrap();
     assert_eq!(v["rollbacks"], 0);
     assert_eq!(v["digests_equal"], false);
+}
+
+fn item(shred: Shred) -> StreamItem {
+    StreamItem::Shred {
+        shred,
+        recv: Instant::now(),
+    }
+}
+
+/// The stream lost the second shred of block 100 and said so: the block must be marked broken, not found
+/// incomplete only when it seals.
+#[tokio::test(start_paused = true)]
+async fn stream_gap_reaches_the_orderer() {
+    let shreds = shreds(&blocks());
+    let (tx, rx) = mpsc::channel(64);
+    tx.send(item(shreds[0].clone())).await.unwrap();
+    let gap = StreamItem::Gap {
+        after: Some((START, 0)),
+        next: (START + 1, 0),
+        reason: GapReason::Reconnect,
+    };
+    tx.send(gap).await.unwrap();
+    for shred in &shreds[2..4] {
+        tx.send(item(shred.clone())).await.unwrap();
+    }
+    drop(tx);
+    let source = VecSource {
+        blocks: blocks(),
+        latency: POLL,
+    };
+    let report = run(
+        START,
+        rx,
+        source,
+        POLL,
+        tokio::time::sleep(Duration::from_secs(1)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stream_gaps, 1);
+    assert_eq!(report.stats.broken_blocks, 1);
+    assert_eq!(report.stats.rollbacks, 1);
+    assert!(report.digests_equal);
+}
+
+/// Shreds that arrive after the stop: the block pending is in is still completed, a later block is not
+/// started, so the run ends at the first seal and without a rollback.
+#[tokio::test(start_paused = true)]
+async fn after_the_stop_only_the_block_pending_is_in_takes_shreds() {
+    let shreds = shreds(&blocks());
+    let (tx, rx) = mpsc::channel(64);
+    tx.send(item(shreds[0].clone())).await.unwrap();
+    let late = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        for shred in &shreds[1..4] {
+            tx.send(item(shred.clone())).await.unwrap();
+        }
+        // Keep the channel open past the end of the run.
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    });
+    let source = VecSource {
+        blocks: blocks(),
+        latency: Duration::from_secs(5),
+    };
+    let report = run(
+        START,
+        rx,
+        source,
+        POLL,
+        tokio::time::sleep(Duration::from_secs(1)),
+    )
+    .await
+    .unwrap();
+    late.abort();
+    assert_eq!(report.blocks, 1);
+    assert_eq!(report.stats.shred_txs, 2);
+    assert_eq!(report.stats.seals_from_shreds, 1);
+    assert_eq!(report.stats.rollbacks, 0);
+    assert!(report.digests_equal);
+}
+
+/// Pending holds a block that never seals: the run must end with an error, not wait forever.
+#[tokio::test(start_paused = true)]
+async fn a_block_that_never_seals_ends_the_run_with_an_error() {
+    let (tx, rx) = mpsc::channel(64);
+    tx.send(item(shreds(&blocks())[0].clone())).await.unwrap();
+    drop(tx);
+    let source = VecSource {
+        blocks: Vec::new(),
+        latency: POLL,
+    };
+    let run = run(
+        START,
+        rx,
+        source,
+        POLL,
+        tokio::time::sleep(Duration::from_secs(1)),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(3600), run)
+        .await
+        .expect("the run must end by itself");
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("100"), "{error}");
+}
+
+const fn seal(block: Block, from_shreds: bool) -> Ordered {
+    Ordered::Seal { block, from_shreds }
+}
+
+const fn pending_tx(block: &Block, tx: TxLogs) -> Ordered {
+    Ordered::Tx {
+        block: block.number,
+        timestamp: block.timestamp,
+        tx,
+    }
+}
+
+#[test]
+fn seal_from_shreds_that_pending_held_exactly_is_not_a_mismatch() {
+    let block = blocks().remove(0);
+    let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    for tx in &block.txs {
+        check.on(&pending_tx(&block, tx.clone()), &mut follower);
+    }
+    check.on(&seal(block, true), &mut follower);
+    assert_eq!(check.mismatches, 0);
+}
+
+/// A later rollback copies sealed over pending and hides the difference from a comparison at the end.
+#[test]
+fn seal_from_shreds_that_pending_did_not_hold_is_counted_even_after_a_rollback() {
+    let block = blocks().remove(0);
+    let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    check.on(&pending_tx(&block, tx(0, 0x77)), &mut follower);
+    check.on(&seal(block, true), &mut follower);
+    check.on(
+        &Ordered::Rollback {
+            block: START + 1,
+            cause: Cause::Broken,
+        },
+        &mut follower,
+    );
+    assert_eq!(follower.pending(), follower.sealed());
+    assert_eq!(check.mismatches, 1);
+}
+
+#[test]
+fn seal_from_shreds_of_a_block_pending_never_saw_is_counted() {
+    let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    check.on(&seal(blocks().remove(0), true), &mut follower);
+    assert_eq!(check.mismatches, 1);
+}
+
+#[test]
+fn seal_from_receipts_is_never_a_mismatch() {
+    let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    check.on(&seal(blocks().remove(0), false), &mut follower);
+    assert_eq!(check.mismatches, 0);
 }

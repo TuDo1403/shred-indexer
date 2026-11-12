@@ -9,4 +9,4 @@ mod follower;
 mod orderer;
 
 pub use follower::{Apply, Follower};
-pub use orderer::{Cause, OrderError, Ordered, Orderer, Stats, tx_logs};
+pub use orderer::{Cause, MAX_AHEAD, OrderError, Ordered, Orderer, Stats, tx_logs};

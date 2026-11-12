@@ -1,9 +1,11 @@
 //! Follows the chain live: shreds feed a pending state as they arrive, and every block is checked against
 //! its sealed receipts.
 //!
-//! The state here is a [`Digest`], a running hash of what was applied. It proves the ordering mechanism:
-//! if the pending digest equals the sealed digest once everything pending holds has sealed, pending was
-//! applied the same transactions in the same order as the sealed chain, through every rollback.
+//! The state here is a [`Digest`], a running hash of what was applied. It proves the ordering mechanism in
+//! two steps. At every seal from shreds, [`SealCheck`] compares what pending held at the end of that block
+//! with the sealed digest. At the end, once everything pending holds has sealed, the two digests must be
+//! equal. The second alone would prove little: a rollback copies sealed over pending and so hides any
+//! difference before it.
 
 use std::{
     collections::BTreeMap,
@@ -54,6 +56,45 @@ impl Apply for Digest {
     }
 }
 
+/// Drives a [`Follower`] and checks every seal from shreds: pending, at the end of the sealed block, must
+/// have been exactly the sealed state.
+#[derive(Debug, Default)]
+pub struct SealCheck {
+    /// The pending digest after the last transaction emitted for each unsealed block.
+    pending_at: BTreeMap<u64, Digest>,
+    /// Seals from shreds where pending had not held the sealed state.
+    pub mismatches: u64,
+}
+
+impl SealCheck {
+    /// Applies `item` to `follower` and checks it.
+    pub fn on(&mut self, item: &Ordered, follower: &mut Follower<Digest>) {
+        match item {
+            Ordered::Tx { block, .. } => {
+                follower.on(item);
+                self.pending_at.insert(*block, follower.pending().clone());
+            }
+            Ordered::Rollback { block, .. } => {
+                follower.on(item);
+                self.pending_at.split_off(block);
+            }
+            Ordered::Seal { block, from_shreds } => {
+                // A block pending emitted nothing for left pending where the block before did, which is
+                // where sealed stands now.
+                let held = self
+                    .pending_at
+                    .remove(&block.number)
+                    .unwrap_or_else(|| follower.sealed().clone());
+                follower.on(item);
+                self.mismatches += u64::from(*from_shreds && held != *follower.sealed());
+            }
+        }
+    }
+}
+
+/// How long after the stop the blocks pending holds may take to seal before the run gives up.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// What a follow run saw.
 #[derive(Debug, Default, Serialize)]
 pub struct FollowReport {
@@ -69,6 +110,10 @@ pub struct FollowReport {
     pub lead_ms_p50: u64,
     /// The 99th percentile of the same.
     pub lead_ms_p99: u64,
+    /// Shreds that arrived after their block had sealed.
+    pub late_shreds: u64,
+    /// Seals from shreds where pending had not held exactly the sealed state. Must be 0.
+    pub seal_digest_mismatches: u64,
     /// Whether the pending digest equalled the sealed digest at the end.
     pub digests_equal: bool,
 }
@@ -100,7 +145,8 @@ fn percentile(sorted: &[u64], p: usize) -> u64 {
 ///
 /// Runs until `stop` resolves, then keeps fetching sealed blocks until every block pending holds is sealed.
 /// While it waits for those it still takes the shreds of the block pending is in, and no later one, so a
-/// stop does not look like a block cut short.
+/// stop does not look like a block cut short. If they have not sealed [`DRAIN_TIMEOUT`] after the stop, the
+/// run fails: the two digests could not be compared.
 pub async fn run<B: BlockSource>(
     start: u64,
     mut shreds: mpsc::Receiver<StreamItem>,
@@ -110,6 +156,9 @@ pub async fn run<B: BlockSource>(
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
     let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    // The last block that rolled back, to tell a shred that came too late from one that never came.
+    let mut rolled_back = None;
     let mut out = Vec::new();
     let mut report = FollowReport::default();
     // When the latest shred of each unsealed block arrived.
@@ -120,20 +169,30 @@ pub async fn run<B: BlockSource>(
     let mut shreds_open = true;
 
     let fetching = fetch(sealed, start, poll);
-    tokio::pin!(fetching, stop);
+    // Armed at the stop.
+    let give_up = tokio::time::sleep(DRAIN_TIMEOUT);
+    tokio::pin!(fetching, stop, give_up);
     let period = Duration::from_secs(60);
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 
     loop {
         tokio::select! {
             biased;
-            () = &mut stop, if last_block == u64::MAX => last_block = orderer.pending_tip(),
+            () = &mut stop, if last_block == u64::MAX => {
+                last_block = orderer.pending_tip();
+                give_up.as_mut().reset(tokio::time::Instant::now() + DRAIN_TIMEOUT);
+            }
             item = shreds.recv(), if shreds_open => match item {
                 Some(StreamItem::Shred { shred, recv }) => {
                     let block = shred.block_number;
                     if (orderer.next_sealed()..=last_block).contains(&block) {
                         last_shred.insert(block, recv);
                         orderer.on_shred(&shred, &mut out);
+                    } else if block < orderer.next_sealed() {
+                        report.late_shreds += 1;
+                        if rolled_back == Some(block) {
+                            warn!(block, shred_idx = shred.shred_idx, "shred of the rolled-back block arrived after its seal");
+                        }
                     }
                 }
                 Some(StreamItem::Gap { after, next, reason }) => {
@@ -157,6 +216,10 @@ pub async fn run<B: BlockSource>(
                 }
                 fetching.set(fetch(source, number + 1, poll));
             }
+            () = &mut give_up, if last_block != u64::MAX => eyre::bail!(
+                "block {} did not seal within {DRAIN_TIMEOUT:?} of the stop; pending still holds it",
+                orderer.next_sealed()
+            ),
             _ = status.tick() => info!(
                 blocks = report.blocks,
                 pending_tip = orderer.pending_tip(),
@@ -167,13 +230,14 @@ pub async fn run<B: BlockSource>(
         }
         for item in out.drain(..) {
             if let Ordered::Rollback { block, cause } = &item {
+                rolled_back = Some(*block);
                 warn!(
                     block,
                     ?cause,
                     "rollback: pending did not match the sealed block"
                 );
             }
-            follower.on(&item);
+            check.on(&item, &mut follower);
         }
         if last_block != u64::MAX && !orderer.pending_ahead() {
             break;
@@ -184,6 +248,7 @@ pub async fn run<B: BlockSource>(
     report.stats = *orderer.stats();
     report.lead_ms_p50 = percentile(&leads_ms, 50);
     report.lead_ms_p99 = percentile(&leads_ms, 99);
+    report.seal_digest_mismatches = check.mismatches;
     report.digests_equal = follower.pending() == follower.sealed();
     info!(
         pending = ?follower.pending(),

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{shred, shred_of, shred_tx, tx_item};
-use risex_order::{Ordered, Orderer, tx_logs};
+use risex_order::{MAX_AHEAD, Ordered, Orderer, tx_logs};
 use risex_source::shred::Shred;
 
 /// Feeds `shreds` to an orderer started at block 10 and returns it with everything it emitted.
@@ -84,4 +84,13 @@ fn shred_with_two_transactions_counts_two_indexes() {
         [tx_item(10, 0, 1), tx_item(10, 1, 2), tx_item(10, 2, 3)]
     );
     assert_eq!(orderer.stats().shred_txs, 3);
+}
+
+/// With the sealed side stalled, shreds must not pile up without bound: a block too far ahead gets no
+/// buffer and is applied from its receipts when it seals.
+#[test]
+fn block_too_far_ahead_of_the_sealed_tip_is_not_buffered() {
+    let (orderer, out) = run(&[shred(10 + MAX_AHEAD - 1, 0, 1), shred(10 + MAX_AHEAD, 0, 2)]);
+    assert!(out.is_empty());
+    assert_eq!(orderer.stats().shred_txs, 1);
 }

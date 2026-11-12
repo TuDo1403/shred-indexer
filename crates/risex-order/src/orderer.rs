@@ -13,6 +13,12 @@ use risex_source::{
     shred::{Shred, ShredTx},
 };
 
+/// How many blocks past the sealed tip shreds are buffered for.
+///
+/// Buffers live until their block seals, so with the sealed side stalled they would grow without bound.
+/// A block further ahead gets no buffer, like a block joined part-way, and is applied from its receipts.
+pub const MAX_AHEAD: u64 = 64;
+
 /// One step for the consumer's states, in the order it must be applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ordered {
@@ -188,13 +194,17 @@ impl Orderer {
             Entry::Occupied(e) => e.into_mut(),
             // Transaction indexes are counted from the block's first shred, so a block joined part-way
             // cannot be emitted; it is applied from its sealed receipts.
-            Entry::Vacant(e) if shred.shred_idx == 0 => e.insert(Buf {
-                timestamp: shred.block_timestamp,
-                txs: Vec::new(),
-                next_idx: 0,
-                emitted: 0,
-                broken: false,
-            }),
+            Entry::Vacant(e)
+                if shred.shred_idx == 0 && shred.block_number - self.next_sealed < MAX_AHEAD =>
+            {
+                e.insert(Buf {
+                    timestamp: shred.block_timestamp,
+                    txs: Vec::new(),
+                    next_idx: 0,
+                    emitted: 0,
+                    broken: false,
+                })
+            }
             Entry::Vacant(_) => return,
         };
         if buf.broken {

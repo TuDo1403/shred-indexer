@@ -205,3 +205,22 @@ fn write_leaves_no_partial_file() {
         .collect();
     assert_eq!(names, [path.file_name().unwrap()]);
 }
+
+/// The body's encoding of a fixed state. bincode is not self-describing: a field added, removed or
+/// reordered in `State` changes these bytes while an old snapshot would still decode, into the wrong
+/// fields. When this fails, bump `risex_state::STATE_REVISION` (old snapshots are then refused) and pin the
+/// new hash.
+#[test]
+fn state_encoding_is_pinned_to_the_state_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, header) = written(dir.path());
+    assert_eq!(risex_state::STATE_REVISION, 1);
+    assert!(header.reducer.ends_with("+state-1"), "{}", header.reducer);
+    assert_eq!(
+        header.checksum,
+        "0x5f1537ba4070e3e14ed2f5421a9dc74defb618d6ba57d38a07f73f74d9e7f41f"
+            .parse::<B256>()
+            .unwrap(),
+        "the encoding of `State` changed: bump STATE_REVISION"
+    );
+}

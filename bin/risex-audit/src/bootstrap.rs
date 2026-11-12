@@ -256,20 +256,22 @@ pub fn import_state(
         if imported.quote_token.is_zero() {
             continue;
         }
-        // The matching engine works on the book's grid and the fill formulas on the market's: one state
-        // cannot hold both if they differ.
-        ensure!(
-            grid[0] == U256::from(imported.step_size),
-            "market {market}: the book's step size {} is not the market config's {}",
-            grid[0],
-            imported.step_size
-        );
-        ensure!(
-            grid[1] == U256::from(imported.step_price),
-            "market {market}: the book's step price {} is not the market config's {}",
-            grid[1],
-            imported.step_price
-        );
+        // The matching engine works on the book's grid and the fill formulas on the market's. A book on
+        // another grid cannot be mirrored beside this market: it is not imported, and the market is
+        // reduced from the fill events alone.
+        if grid[0] != U256::from(imported.step_size) {
+            let why = format!(
+                "the book's step size {} is not the market config's {}",
+                grid[0], imported.step_size
+            );
+            report.books_failed.push((market, why));
+        } else if grid[1] != U256::from(imported.step_price) {
+            let why = format!(
+                "the book's step price {} is not the market config's {}",
+                grid[1], imported.step_price
+            );
+            report.books_failed.push((market, why));
+        }
         imported.funding = decode_funding(*funding);
         state.set_market(market, imported);
         markets.push(market);
@@ -409,6 +411,14 @@ pub fn import_state(
     //    matter, so an account without an entry has none.
     *state.oracle_mut() = import_oracle(storage, import, c.oracle, c.stork, count)?;
     for market in markets {
+        state.set_gaps_complete(market);
+        if report
+            .books_failed
+            .iter()
+            .any(|(failed, _)| *failed == market)
+        {
+            continue;
+        }
         let mut tracked = Tracked {
             inner: &mut *storage,
             failed: false,
@@ -421,7 +431,6 @@ pub fn import_state(
             Err(error) if tracked.failed => return Err(error),
             Err(error) => report.books_failed.push((market, format!("{error:#}"))),
         }
-        state.set_gaps_complete(market);
     }
     Ok((state, report))
 }

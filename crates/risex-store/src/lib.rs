@@ -75,9 +75,14 @@ impl From<bincode::error::DecodeError> for StoreError {
     }
 }
 
-/// The reducer this binary links: the `risex-state` crate version and the contracts tag it implements.
+/// The reducer this binary links: the `risex-state` crate version, the contracts tag it implements and the
+/// revision of its state.
 pub fn reducer_version() -> String {
-    format!("{}+contracts-{CONTRACTS_TAG}", risex_state::VERSION)
+    format!(
+        "{}+contracts-{CONTRACTS_TAG}+state-{}",
+        risex_state::VERSION,
+        risex_state::STATE_REVISION
+    )
 }
 
 /// Writes `state` as the snapshot of `block`. The file appears at `path` whole or not at all: it is

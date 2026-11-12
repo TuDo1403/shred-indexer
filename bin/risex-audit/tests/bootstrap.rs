@@ -431,12 +431,20 @@ fn markets_are_imported_with_config_open_interest_and_funding() {
 }
 
 #[test]
-fn book_grid_differing_from_the_market_config_fails() {
+fn market_whose_book_grid_differs_from_its_config_is_imported_without_a_book() {
     let mut f = Fixture::new();
     f.put_book(1, &["queue", "config", "stepSize"], 999);
-    let mut map = MapStorage(std::mem::take(&mut f.map.0));
-    let error = f.import_from(&mut map).unwrap_err();
-    assert!(error.to_string().contains("step size"), "{error}");
+    let (state, report) = f.import();
+    assert_eq!(state.market(1).unwrap().step_size, 1_000);
+    assert!(state.book(1).is_none());
+    assert!(state.book(2).is_some());
+    assert_eq!(report.books_failed.len(), 1);
+    assert_eq!(report.books_failed[0].0, 1);
+    assert!(
+        report.books_failed[0].1.contains("step size"),
+        "{:?}",
+        report.books_failed
+    );
 }
 
 #[test]

@@ -81,6 +81,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         for tx in &block.txs {
             errors.extend(state.apply_tx(&tx.logs).into_iter().map(|error| ErrorRow {
                 block: number,
+                tx_index: tx.tx_index,
                 tx: tx.tx_hash,
                 error: error.to_string(),
             }));

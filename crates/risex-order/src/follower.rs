@@ -8,6 +8,10 @@ use crate::Ordered;
 pub trait Apply {
     /// Applies one transaction of `block`, whose timestamp is `timestamp`.
     fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs);
+
+    /// A sealed block starts, or sealed without this copy having seen a transaction of it: a state that
+    /// reads the block time moves it here. Nothing by default.
+    fn begin_block(&mut self, _block: u64, _timestamp: u64) {}
 }
 
 /// Keeps a sealed and a pending copy of `S` in step with an [`crate::Orderer`]'s output.
@@ -38,9 +42,12 @@ impl<S: Apply + Clone> Follower<S> {
                 tx,
             } => self.pending.apply(*block, *timestamp, tx),
             Ordered::Seal { block, .. } => {
+                self.sealed.begin_block(block.number, block.timestamp);
                 for tx in &block.txs {
                     self.sealed.apply(block.number, block.timestamp, tx);
                 }
+                // Pending is told too: a block without transactions gave it nothing to apply.
+                self.pending.begin_block(block.number, block.timestamp);
             }
             Ordered::Rollback { .. } => self.pending.clone_from(&self.sealed),
         }

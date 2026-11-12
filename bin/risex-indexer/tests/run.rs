@@ -6,6 +6,7 @@ mod common;
 
 use std::{
     path::Path,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -14,8 +15,11 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{VecSource, shreds};
-use risex_abi::RisexEvents::DepositedCollateral;
-use risex_indexer::run::{Reducer, RunPaths, RunReport, run};
+use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
+use risex_indexer::{
+    config::Emitters,
+    run::{BookConfigs, OnError, Reducer, RunOptions, RunPaths, RunReport, run},
+};
 use risex_order::{Cause, Follower, Ordered};
 use risex_source::{Block, TxLogs, shred::StreamItem};
 use risex_state::state::{Contracts, State};
@@ -26,6 +30,7 @@ const POLL: Duration = Duration::from_millis(10);
 const TOKEN: Address = Address::repeat_byte(0x70);
 const ALICE: Address = Address::repeat_byte(0xaa);
 const CM: Address = Address::repeat_byte(3);
+const PM: Address = Address::repeat_byte(1);
 
 /// One registered account and a token with 6 decimals.
 fn state() -> State {
@@ -156,30 +161,99 @@ fn logless_transaction_does_not_touch_the_reducer() {
     assert_eq!(reducer.last_block, 0);
 }
 
+/// What the snapshot under test says its block's hash is.
+const SNAPSHOT_HASH: B256 = B256::repeat_byte(0xee);
+
+/// The order book's grid of every market, or why it cannot be read, and the calls made.
+#[derive(Clone)]
+struct Grids {
+    answer: Result<(u64, u64), String>,
+    calls: Arc<Mutex<Vec<(u16, B256)>>>,
+}
+
+impl Grids {
+    fn new(answer: Result<(u64, u64), String>) -> Self {
+        Self {
+            answer,
+            calls: Arc::default(),
+        }
+    }
+}
+
+impl BookConfigs for Grids {
+    async fn book_config(&self, market: u16, block: B256) -> eyre::Result<(u64, u64)> {
+        self.calls.lock().unwrap().push((market, block));
+        self.answer.clone().map_err(|e| eyre::eyre!(e))
+    }
+}
+
+/// The endpoint serves the snapshot's chain, errors stop the run, and the collateral manager is tracked.
+fn options() -> RunOptions {
+    RunOptions {
+        chain_id: 4153,
+        on_error: OnError::Stop,
+        tracked: Emitters::parse(&format!(
+            "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
+        ))
+        .unwrap(),
+    }
+}
+
 /// Runs over `blocks` from a snapshot at `START - 1`, with `shreds` all delivered up front.
-async fn run_over(
+async fn run_with(
     dir: &Path,
     blocks: Vec<Block>,
     shreds: Vec<risex_source::shred::Shred>,
-) -> RunReport {
+    options: &RunOptions,
+    grids: &Grids,
+) -> eyre::Result<RunReport> {
     let paths = RunPaths {
         snapshot: dir.join("in.snap"),
         out_snapshot: dir.join("out.snap"),
         out: dir.join("run"),
     };
-    risex_store::write(&paths.snapshot, 4153, START - 1, B256::ZERO, 999, &state()).unwrap();
+    risex_store::write(
+        &paths.snapshot,
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let (tx, rx) = mpsc::channel(64);
     for shred in shreds {
         let recv = Instant::now();
         tx.send(StreamItem::Shred { shred, recv }).await.unwrap();
     }
     drop(tx);
+    let mut blocks = blocks;
+    // The endpoint has the snapshot's block, unless the test put its own there.
+    if !blocks.iter().any(|b| b.number == START - 1) {
+        blocks.push(Block {
+            number: START - 1,
+            hash: SNAPSHOT_HASH,
+            timestamp: 999,
+            txs: Vec::new(),
+        });
+    }
     let source = VecSource {
         blocks,
         latency: POLL,
     };
     let stop = tokio::time::sleep(Duration::from_secs(5));
-    run(&paths, rx, source, POLL, stop).await.unwrap()
+    run(&paths, options, rx, source, grids, POLL, stop).await
+}
+
+async fn run_over(
+    dir: &Path,
+    blocks: Vec<Block>,
+    shreds: Vec<risex_source::shred::Shred>,
+) -> RunReport {
+    let grids = Grids::new(Err("no market was opened".to_owned()));
+    run_with(dir, blocks, shreds, &options(), &grids)
+        .await
+        .unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -231,17 +305,276 @@ async fn catch_up_from_an_old_snapshot_does_not_roll_back() {
     assert_eq!(state.balance(TOKEN, 9), tokens(400));
 }
 
-#[tokio::test(start_paused = true)]
-async fn run_records_reducer_errors_of_the_sealed_side_once() {
-    let dir = tempfile::tempdir().unwrap();
+/// Two blocks, the second with a deposit to an account the registry does not know.
+fn blocks_with_an_error() -> Vec<Block> {
     let mut blocks = blocks(2);
     blocks[1].txs = vec![deposit(9, Address::repeat_byte(0xbb))];
+    blocks
+}
+
+#[tokio::test(start_paused = true)]
+async fn sealed_reducer_error_stops_the_run_without_a_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_with_an_error();
     let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!(
+        (stopped.block, stopped.tx_index, stopped.tx_hash),
+        (START + 1, 0, B256::repeat_byte(9))
+    );
+    assert!(stopped.cause.contains("no user id"), "{}", stopped.cause);
     assert_eq!(report.reducer_errors, 1);
     assert!(!report.ok());
+    assert_eq!(report.exit_code(), 2);
+    assert!(!dir.path().join("out.snap").exists());
+    let errors = std::fs::read_to_string(dir.path().join("run/errors.jsonl")).unwrap();
+    assert_eq!(errors.lines().count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_error_continue_records_and_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_with_an_error();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        ..options()
+    };
+    let grids = Grids::new(Err(String::new()));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &grids,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped_on, None);
+    assert_eq!(report.reducer_errors, 1);
+    assert!(!report.ok());
+    assert_eq!(report.exit_code(), 1);
     let errors = std::fs::read_to_string(dir.path().join("run/errors.jsonl")).unwrap();
     assert_eq!(errors.lines().count(), 1);
     assert!(errors.contains("no user id"), "{errors}");
+    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 1);
+}
+
+/// A shred carried a transaction the sealed block does not: pending fails on it, the seal rolls it back.
+#[tokio::test(start_paused = true)]
+async fn pending_only_error_does_not_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks(2);
+    let mut corrupt = blocks.clone();
+    corrupt[0].txs = vec![deposit(1, Address::repeat_byte(0xbb))];
+    let report = run_over(dir.path(), blocks, shreds(&corrupt)).await;
+    assert_eq!(report.stopped_on, None);
+    assert_eq!(report.reducer_errors, 0);
+    assert_eq!(report.pending_errors, 1);
+    assert_eq!(report.stats.rollbacks, 1);
+    assert!(report.states_equal);
+    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(state.balance(TOKEN, 9), tokens(10));
+}
+
+/// A transaction with one log of `emitter` that is no event of the ABI.
+fn unknown_event(emitter: Address) -> TxLogs {
+    TxLogs {
+        tx_index: 0,
+        tx_hash: B256::repeat_byte(0x55),
+        logs: vec![Log::new_unchecked(
+            emitter,
+            vec![B256::repeat_byte(0x77)],
+            alloy::primitives::Bytes::new(),
+        )],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn undecodable_log_of_a_tracked_contract_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![unknown_event(CM)];
+    let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!(
+        (stopped.block, stopped.tx_index, stopped.tx_hash),
+        (START + 1, 0, B256::repeat_byte(0x55))
+    );
+    assert!(
+        stopped.cause.contains("does not decode"),
+        "{}",
+        stopped.cause
+    );
+    assert!(
+        stopped.cause.contains("collateral_manager"),
+        "{}",
+        stopped.cause
+    );
+    assert_eq!(report.exit_code(), 2);
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn undecodable_log_of_an_untracked_contract_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![unknown_event(Address::repeat_byte(0x99))];
+    let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
+    assert_eq!(report.stopped_on, None);
+    assert_eq!(report.undecodable, 0);
+    assert!(report.ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshot_of_another_chain_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        chain_id: 1,
+        ..options()
+    };
+    let grids = Grids::new(Err(String::new()));
+    let error = run_with(dir.path(), blocks(1), Vec::new(), &options, &grids)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("chain 4153") && error.contains("chain 1"),
+        "{error}"
+    );
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshot_block_hash_must_match_the_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(1);
+    let other = B256::repeat_byte(0xdd);
+    blocks.push(Block {
+        number: START - 1,
+        hash: other,
+        timestamp: 999,
+        txs: Vec::new(),
+    });
+    let grids = Grids::new(Err(String::new()));
+    let error = run_with(dir.path(), blocks, Vec::new(), &options(), &grids)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(&SNAPSHOT_HASH.to_string()) && error.contains(&other.to_string()),
+        "{error}"
+    );
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+/// The mark's freshness is judged against the block time: a block that moved nothing still moves it.
+#[tokio::test(start_paused = true)]
+async fn a_block_without_logs_advances_the_block_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(3);
+    blocks[2].txs = Vec::new();
+    let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
+    assert!(report.states_equal);
+    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!((header.block, header.timestamp), (START + 2, 1_002));
+    assert_eq!(state.now(), 1_002);
+}
+
+/// Two blocks, the second opening market 2 on the grid `(5, 6)`.
+fn blocks_opening_a_market() -> Vec<Block> {
+    let mut event = OpenMarket_0 {
+        marketId: 2,
+        ..Default::default()
+    };
+    event.perpsConfig.stepSize = 5;
+    event.perpsConfig.stepPrice = 6;
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![TxLogs {
+        tx_index: 0,
+        tx_hash: B256::repeat_byte(0x44),
+        logs: vec![Log {
+            address: PM,
+            data: event.encode_log_data(),
+        }],
+    }];
+    blocks
+}
+
+#[tokio::test(start_paused = true)]
+async fn opened_market_with_a_matching_grid_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let grids = Grids::new(Ok((5, 6)));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &grids,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped_on, None);
+    assert!(report.ok());
+    // Asked once, at the block that sealed the event.
+    assert_eq!(*grids.calls.lock().unwrap(), [(2, blocks[1].hash)]);
+    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(state.market(2).unwrap().step_price, 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn opened_market_with_another_grid_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let grids = Grids::new(Ok((5, 7)));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &grids,
+    )
+    .await
+    .unwrap();
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!(
+        (stopped.block, stopped.tx_index, stopped.tx_hash),
+        (START + 1, 0, B256::repeat_byte(0x44))
+    );
+    assert!(
+        stopped.cause.contains("market 2")
+            && stopped.cause.contains("(5, 6)")
+            && stopped.cause.contains("(5, 7)"),
+        "{}",
+        stopped.cause
+    );
+    assert_eq!(report.exit_code(), 2);
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn opened_market_whose_grid_cannot_be_read_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let grids = Grids::new(Err("execution reverted".to_owned()));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &grids,
+    )
+    .await
+    .unwrap();
+    let stopped = report.stopped_on.unwrap();
+    assert!(
+        stopped.cause.contains("execution reverted"),
+        "{}",
+        stopped.cause
+    );
+    // Retried before giving up.
+    assert_eq!(grids.calls.lock().unwrap().len(), 5);
 }
 
 /// Serves blocks `0..blocks` after one second each and counts the requests.

@@ -1,32 +1,38 @@
 //! Runs the reducer live: a snapshot is loaded into a [`Follower`], the blocks since the snapshot are
 //! caught up from their receipts, and from the live tip on shreds feed the pending state.
 //!
-//! On a reducer error the run records it and continues. That is the policy of a verification run, which
-//! has to see everything that goes wrong; production stops and re-seeds.
+//! A state that can no longer be trusted is not followed further and not saved: by default the run stops
+//! on the first reducer error of the sealed side, on a log of a tracked contract that does not decode (how
+//! a contract upgrade shows), and on a market opened on a grid the order book does not store. Re-seeding
+//! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
+//! for a verification run that has to see everything that goes wrong.
 
 use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
+    ops::ControlFlow,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
 use alloy::primitives::B256;
-use eyre::WrapErr;
+use eyre::{WrapErr, ensure};
 use risex_order::{Apply, Follower, Ordered, Stats};
 use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::StreamItem};
 use risex_state::state::State;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::mpsc, task::JoinHandle};
-use tracing::{info, warn};
+use tracing::{debug, error, info, warn};
 
-use crate::follow::drive;
+use crate::{config::Emitters, follow::drive};
 
 /// One reducer error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorRow {
     /// Block of the transaction.
     pub block: u64,
+    /// Position of the transaction in its block.
+    pub tx_index: u32,
     /// The transaction.
     pub tx: B256,
     /// The error.
@@ -62,6 +68,9 @@ pub struct Reducer {
     pub error_rows: Vec<ErrorRow>,
     /// The positions reported as not exact.
     pub inexact: Vec<InexactRow>,
+    /// Markets an `OpenMarket` event created, as `(market, transaction index, transaction)`, in order.
+    /// One per listing, so never trimmed.
+    pub opened: Vec<(u16, u32, B256)>,
 }
 
 impl Reducer {
@@ -73,11 +82,20 @@ impl Reducer {
             last_block: 0,
             error_rows: Vec::new(),
             inexact: Vec::new(),
+            opened: Vec::new(),
         }
     }
 }
 
 impl Apply for Reducer {
+    fn begin_block(&mut self, block: u64, timestamp: u64) {
+        // Pending may already be in a later block: its time is that block's.
+        if block > self.last_block {
+            self.state.begin_block(timestamp);
+            self.last_block = block;
+        }
+    }
+
     fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
         // A transaction without logs changes nothing, and the sealed side may see one that pending never
         // did: shreds need not carry it.
@@ -92,10 +110,14 @@ impl Apply for Reducer {
             self.errors += 1;
             self.error_rows.push(ErrorRow {
                 block,
+                tx_index: tx.tx_index,
                 tx: tx.tx_hash,
                 error: error.to_string(),
             });
         }
+        let opened = self.state.opened_markets();
+        self.opened
+            .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
         for (market, user, why) in self.state.take_inexact() {
             self.inexact.push(InexactRow {
                 block,
@@ -181,6 +203,51 @@ pub struct RunPaths {
     pub out: PathBuf,
 }
 
+/// What a run does when the sealed state can no longer be trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum OnError {
+    /// End the run at once, without writing the state.
+    #[default]
+    Stop,
+    /// Record it and go on: a verification run has to see everything that goes wrong.
+    Continue,
+}
+
+/// How a run behaves.
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    /// The chain the sealed endpoint serves. A snapshot of another chain is refused.
+    pub chain_id: u64,
+    /// What a reducer error, an undecodable log or an unconfirmed grid does.
+    pub on_error: OnError,
+    /// The tracked contracts: a log of one of them that does not decode is an error.
+    pub tracked: Emitters,
+}
+
+/// The one chain read a run makes besides blocks.
+pub trait BookConfigs {
+    /// `(step size, step price)` the order book stores for the perps `market`, at the block with hash
+    /// `block` (`getBookConfig`).
+    fn book_config(
+        &self,
+        market: u16,
+        block: B256,
+    ) -> impl Future<Output = eyre::Result<(u64, u64)>> + Send;
+}
+
+/// Why a run ended itself: what made the sealed state untrustworthy, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stopped {
+    /// The sealed block.
+    pub block: u64,
+    /// Position of the transaction in it.
+    pub tx_index: u32,
+    /// The transaction.
+    pub tx_hash: B256,
+    /// The reducer error, the log that did not decode, or the grid that was not confirmed.
+    pub cause: String,
+}
+
 /// What a run saw.
 #[derive(Debug, Default, Serialize)]
 pub struct RunReport {
@@ -203,6 +270,15 @@ pub struct RunReport {
     pub late_shreds: u64,
     /// Reducer errors of the sealed side.
     pub reducer_errors: u64,
+    /// Reducer errors of the pending side: transactions a shred carried and pending could not apply.
+    /// One that the sealed block also carries is counted in `reducer_errors` as well.
+    pub pending_errors: u64,
+    /// Logs of tracked contracts, in sealed blocks, that did not decode.
+    pub undecodable: u64,
+    /// Markets opened during the run whose grid the order book did not confirm.
+    pub unconfirmed_grids: u64,
+    /// Why the run ended itself. `None` when it ran until it was told to stop.
+    pub stopped_on: Option<Stopped>,
     /// Positions the sealed side reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
     /// Whether the pending state equalled the sealed state at the end, when everything pending held had
@@ -211,11 +287,28 @@ pub struct RunReport {
 }
 
 impl RunReport {
-    /// Whether the run proved what it is for: no reducer error, pending equal to sealed at the end, and
-    /// catch-up finished, so that blocks were sealed from shreds. A run stopped while still catching up
-    /// applied receipts only.
+    /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal
+    /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds. A run stopped
+    /// while still catching up applied receipts only.
     pub const fn ok(&self) -> bool {
-        self.reducer_errors == 0 && self.states_equal && self.catch_up_blocks.is_some()
+        self.stopped_on.is_none()
+            && self.reducer_errors == 0
+            && self.undecodable == 0
+            && self.unconfirmed_grids == 0
+            && self.states_equal
+            && self.catch_up_blocks.is_some()
+    }
+
+    /// The process exit code: 0 when [`Self::ok`], 2 when the run ended itself and wrote no state, 1
+    /// otherwise.
+    pub const fn exit_code(&self) -> u8 {
+        if self.stopped_on.is_some() {
+            2
+        } else if self.ok() {
+            0
+        } else {
+            1
+        }
     }
 }
 
@@ -228,18 +321,75 @@ fn write_jsonl<T: Serialize>(path: &std::path::Path, rows: &[T]) -> eyre::Result
     std::fs::write(path, text).wrap_err_with(|| format!("writing {}", path.display()))
 }
 
+/// Attempts of the `getBookConfig` call before a grid counts as unconfirmed.
+const GRID_ATTEMPTS: u32 = 5;
+
+/// Confirms that the order book stores `grid` for `market` at the block with hash `block`: an
+/// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3).
+async fn confirm_grid(
+    books: &impl BookConfigs,
+    market: u16,
+    grid: (u64, u64),
+    block: B256,
+) -> Result<(), String> {
+    let mut delay = Duration::from_millis(200);
+    let mut last = String::new();
+    for attempt in 0..GRID_ATTEMPTS {
+        if attempt != 0 {
+            tokio::time::sleep(delay).await;
+            delay *= 2;
+        }
+        match books.book_config(market, block).await {
+            Ok(stored) if stored == grid => return Ok(()),
+            Ok(stored) => {
+                return Err(format!(
+                    "market {market} was opened on the grid {grid:?} (step size, step price), the order \
+                     book stores {stored:?}"
+                ));
+            }
+            Err(error) => last = format!("{error:#}"),
+        }
+    }
+    Err(format!(
+        "the order book's grid of market {market} could not be read: {last}"
+    ))
+}
+
 /// Follows the chain from the snapshot at `paths.snapshot` until `stop` resolves and the blocks pending
 /// holds have sealed (see [`drive`]), then writes the sealed state as a snapshot at its last block, with
 /// that block's hash and timestamp, and the sealed side's errors and inexact reports.
+///
+/// Before anything is applied the snapshot is checked against the endpoint: same chain, and the
+/// endpoint's hash of the snapshot's block is the snapshot's. A run that ends itself (see [`OnError`])
+/// writes the reports and no snapshot.
 pub async fn run<B: BlockSource>(
     paths: &RunPaths,
+    options: &RunOptions,
     shreds: mpsc::Receiver<StreamItem>,
-    sealed: B,
+    mut sealed: B,
+    books: &impl BookConfigs,
     poll: Duration,
     stop: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
     let (header, state) = risex_store::read(&paths.snapshot)
         .wrap_err_with(|| format!("reading {}", paths.snapshot.display()))?;
+    ensure!(
+        header.chain_id == options.chain_id,
+        "the snapshot is of chain {}, the endpoint serves chain {}",
+        header.chain_id,
+        options.chain_id
+    );
+    let at_snapshot = sealed
+        .block(header.block)
+        .await
+        .wrap_err_with(|| format!("fetching the snapshot's block {}", header.block))?;
+    ensure!(
+        at_snapshot.hash == header.block_hash,
+        "the snapshot is of block {} with hash {}, the endpoint has {} there",
+        header.block,
+        header.block_hash,
+        at_snapshot.hash
+    );
     let start = header.block + 1;
     info!(
         snapshot_block = header.block,
@@ -252,19 +402,105 @@ pub async fn run<B: BlockSource>(
         start_block: start,
         ..RunReport::default()
     };
-    let on_item = |item: &Ordered| {
+    // Markets of `Reducer::opened` already confirmed.
+    let mut confirmed = 0;
+    let on_item = async |item: &Ordered| {
         let reported = follower.sealed().error_rows.len();
+        let pending_errors = follower.pending().errors;
         follower.on(item);
-        let Ordered::Seal { block, from_shreds } = item else {
-            return;
+        let (block, from_shreds) = match item {
+            Ordered::Tx { block, tx, .. } => {
+                // Pending applies what a rollback may take back: only the sealed side's errors are the
+                // run's.
+                let failed = follower.pending().errors.saturating_sub(pending_errors);
+                if failed != 0 {
+                    report.pending_errors += failed;
+                    debug!(block, tx = %tx.tx_hash, "reducer error on the pending state");
+                }
+                return ControlFlow::Continue(());
+            }
+            Ordered::Rollback { .. } => return ControlFlow::Continue(()),
+            Ordered::Seal { block, from_shreds } => (block, *from_shreds),
         };
         end = (block.number, block.hash, block.timestamp);
-        // Only the sealed side's errors are the run's: pending applies the same transactions first, and
-        // may apply ones a rollback takes back.
-        for row in &follower.sealed().error_rows[reported..] {
-            warn!(block = row.block, tx = %row.tx, error = %row.error, "reducer error");
+
+        // Everything in this block that makes the sealed state untrustworthy.
+        let mut causes = Vec::new();
+        for tx in &block.txs {
+            for log in &tx.logs {
+                let Some(name) = options.tracked.name(&log.address) else {
+                    continue;
+                };
+                if let Err(error) = risex_abi::decode(log) {
+                    report.undecodable += 1;
+                    causes.push(Stopped {
+                        block: block.number,
+                        tx_index: tx.tx_index,
+                        tx_hash: tx.tx_hash,
+                        cause: format!(
+                            "a log of {name} ({}) does not decode: {error}",
+                            log.address
+                        ),
+                    });
+                }
+            }
         }
-        if *from_shreds && report.catch_up_blocks.is_none() {
+        let sealed = follower.sealed();
+        causes.extend(sealed.error_rows[reported..].iter().map(|row| Stopped {
+            block: row.block,
+            tx_index: row.tx_index,
+            tx_hash: row.tx,
+            cause: row.error.clone(),
+        }));
+        for &(market, tx_index, tx_hash) in &sealed.opened[confirmed..] {
+            let Some(grid) = sealed.state.market(market) else {
+                continue;
+            };
+            let grid = (grid.step_size, grid.step_price);
+            match confirm_grid(books, market, grid, block.hash).await {
+                Ok(()) => info!(
+                    market,
+                    ?grid,
+                    block = block.number,
+                    "new market, grid confirmed"
+                ),
+                Err(cause) => {
+                    report.unconfirmed_grids += 1;
+                    causes.push(Stopped {
+                        block: block.number,
+                        tx_index,
+                        tx_hash,
+                        cause,
+                    });
+                }
+            }
+        }
+        confirmed = sealed.opened.len();
+
+        let stop = options.on_error == OnError::Stop;
+        for cause in &causes {
+            let Stopped {
+                block,
+                tx_index,
+                tx_hash,
+                cause,
+            } = cause;
+            if stop {
+                error!(block, tx_index, tx = %tx_hash, cause, "the sealed state cannot be trusted: stopping");
+            } else {
+                warn!(block, tx_index, tx = %tx_hash, cause, "the sealed state cannot be trusted");
+            }
+        }
+        if let Some(first) = causes
+            .into_iter()
+            .min_by_key(|c| c.tx_index)
+            .filter(|_| stop)
+        {
+            report.stopped_on = Some(first);
+            return ControlFlow::Break(());
+        }
+
+        if from_shreds && report.catch_up_blocks.is_none() {
             let blocks = block.number - start;
             let seconds = started.elapsed().as_secs();
             info!(
@@ -276,6 +512,7 @@ pub async fn run<B: BlockSource>(
             report.catch_up_blocks = Some(blocks);
             report.catch_up_seconds = Some(seconds);
         }
+        ControlFlow::Continue(())
     };
     let followed = drive(start, shreds, sealed, poll, stop, on_item).await?;
 
@@ -295,13 +532,16 @@ pub async fn run<B: BlockSource>(
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
     write_jsonl(&paths.out.join("errors.jsonl"), &sealed.error_rows)?;
     write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
-    risex_store::write(
-        &paths.out_snapshot,
-        header.chain_id,
-        end.0,
-        end.1,
-        end.2,
-        &sealed.state,
-    )?;
+    // A state that ended the run is not one to start from: the last good snapshot stays.
+    if report.stopped_on.is_none() {
+        risex_store::write(
+            &paths.out_snapshot,
+            header.chain_id,
+            end.0,
+            end.1,
+            end.2,
+            &sealed.state,
+        )?;
+    }
     Ok(report)
 }

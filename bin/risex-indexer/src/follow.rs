@@ -10,6 +10,7 @@
 use std::{
     collections::BTreeMap,
     future::Future,
+    ops::ControlFlow,
     time::{Duration, Instant},
 };
 
@@ -143,7 +144,7 @@ fn percentile(sorted: &[u64], p: usize) -> u64 {
 /// Follows the chain from block `start`: `shreds` feed pending, `sealed` is polled every `poll` for the next
 /// sealed block. Every step is handed to `on_item` in the order a [`Follower`] must apply it.
 ///
-/// Runs until `stop` resolves, then keeps fetching sealed blocks until every block pending holds is sealed.
+/// Ends at once when `on_item` breaks. Otherwise runs until `stop` resolves, then keeps fetching sealed blocks until every block pending holds is sealed.
 /// While it waits for those it still takes the shreds of the block pending is in, and no later one, so a
 /// stop does not look like a block cut short. If they have not sealed [`DRAIN_TIMEOUT`] after the stop, the
 /// run fails: pending and sealed could not be compared.
@@ -155,7 +156,7 @@ pub async fn drive<B: BlockSource>(
     sealed: B,
     poll: Duration,
     stop: impl Future<Output = ()>,
-    mut on_item: impl FnMut(&Ordered),
+    mut on_item: impl AsyncFnMut(&Ordered) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
     // The last block that rolled back, to tell a shred that came too late from one that never came.
@@ -176,7 +177,7 @@ pub async fn drive<B: BlockSource>(
     let period = Duration::from_secs(60);
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 
-    loop {
+    'follow: loop {
         tokio::select! {
             biased;
             () = &mut stop, if last_block == u64::MAX => {
@@ -238,7 +239,10 @@ pub async fn drive<B: BlockSource>(
                     "rollback: pending did not match the sealed block"
                 );
             }
-            on_item(&item);
+            // The consumer ends the run: nothing it was given can be taken further.
+            if on_item(&item).await.is_break() {
+                break 'follow;
+            }
         }
         if last_block != u64::MAX && !orderer.pending_ahead() {
             break;
@@ -263,7 +267,10 @@ pub async fn run<B: BlockSource>(
 ) -> eyre::Result<FollowReport> {
     let mut follower = Follower::new(Digest::default());
     let mut check = SealCheck::default();
-    let on_item = |item: &Ordered| check.on(item, &mut follower);
+    let on_item = async |item: &Ordered| {
+        check.on(item, &mut follower);
+        ControlFlow::Continue(())
+    };
     let mut report = drive(start, shreds, sealed, poll, stop, on_item).await?;
     report.seal_digest_mismatches = check.mismatches;
     report.digests_equal = follower.pending() == follower.sealed();

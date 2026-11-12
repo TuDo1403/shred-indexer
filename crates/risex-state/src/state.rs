@@ -357,6 +357,10 @@ impl State {
     pub const fn begin_block(&mut self, timestamp: u64) {
         self.now = timestamp;
     }
+    /// The timestamp of the block being reduced, as last set by [`State::begin_block`].
+    pub const fn now(&self) -> u64 {
+        self.now
+    }
     /// The mirrored oracle.
     pub const fn oracle(&self) -> &Oracle {
         &self.oracle

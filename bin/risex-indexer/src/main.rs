@@ -11,7 +11,9 @@ use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
 use risex_indexer::{
+    books::OrderBook,
     config::Emitters,
+    run::{OnError, RunOptions},
     scan::{Report, scan_block},
 };
 use risex_source::{
@@ -44,8 +46,9 @@ enum Command {
     /// shreds, or from the sealed state at the end.
     Follow(FollowArgs),
     /// Run the reducer live from a snapshot: catch up from receipts, follow shreds, and write the sealed
-    /// state as a snapshot at the end. Prints a JSON report. Exits 1 on a reducer error, if pending
-    /// differed from the sealed state at the end, or if the run stopped before a block sealed from shreds.
+    /// state as a snapshot at the end. Prints a JSON report. Exits 2, without writing the state, when the
+    /// sealed state could no longer be trusted (see `--on-error`); 1 if errors were recorded, pending
+    /// differed from the sealed state at the end, or the run stopped before a block sealed from shreds.
     Run(RunArgs),
 }
 
@@ -72,6 +75,11 @@ struct RunArgs {
     /// Directory for `errors.jsonl` and `inexact.jsonl`.
     #[arg(long)]
     out: PathBuf,
+    /// What a reducer error on the sealed state, an undecodable log of a tracked contract or an
+    /// unconfirmed grid of a new market does: `stop` ends the run with exit code 2 and writes no
+    /// snapshot, `continue` records it and goes on.
+    #[arg(long, value_enum, default_value_t)]
+    on_error: OnError,
 }
 
 #[derive(Debug, Args)]
@@ -99,8 +107,12 @@ const CATCH_UP_FETCHES: usize = 16;
 /// How often the next sealed block is asked for while the node does not have it yet.
 const SEALED_POLL: Duration = Duration::from_millis(200);
 
-/// A provider for `rpc`, after checking that it serves the chain the config is for.
-async fn provider_of(config: &std::path::Path, rpc: &Url) -> eyre::Result<RootProvider> {
+/// A provider for `rpc`, after checking that it serves the chain the config is for, and that config's
+/// contracts.
+async fn provider_of(
+    config: &std::path::Path,
+    rpc: &Url,
+) -> eyre::Result<(RootProvider, Emitters)> {
     let emitters = Emitters::load(config)?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(rpc.clone());
     let chain_id = provider.get_chain_id().await.wrap_err("eth_chainId")?;
@@ -110,7 +122,7 @@ async fn provider_of(config: &std::path::Path, rpc: &Url) -> eyre::Result<RootPr
             emitters.chain_id()
         );
     }
-    Ok(provider)
+    Ok((provider, emitters))
 }
 
 /// Starts the shred stream and builds the stop signal: `seconds` from now, or Ctrl-C. The returned
@@ -156,27 +168,39 @@ fn live(
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
-    provider_of(&args.config, &args.rpc).await?;
+    let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
+    let address = |name: &str| {
+        emitters
+            .address(name)
+            .ok_or_else(|| eyre::eyre!("the config names no `{name}`"))
+    };
+    let books = OrderBook {
+        provider,
+        orders_manager: address("orders_manager")?,
+        perps_manager: address("perps_manager")?,
+    };
     let paths = risex_indexer::run::RunPaths {
         snapshot: args.snapshot,
         out_snapshot: args.out_snapshot,
         out: args.out,
     };
+    let options = RunOptions {
+        chain_id: emitters.chain_id(),
+        on_error: args.on_error,
+        tracked: emitters,
+    };
     let (items, stop, close) = live(args.ws, args.seconds);
     let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
-    let report = risex_indexer::run::run(&paths, items, source, SEALED_POLL, stop).await;
+    let report =
+        risex_indexer::run::run(&paths, &options, items, source, &books, SEALED_POLL, stop).await;
     close().await;
     let report = report?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(if report.ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(ExitCode::from(report.exit_code()))
 }
 
 async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
-    let provider = provider_of(&args.config, &args.rpc).await?;
+    let (provider, _) = provider_of(&args.config, &args.rpc).await?;
     // The block being built now is joined part-way, so it is applied from its receipts; shreds take over
     // from the block after it.
     let start = provider

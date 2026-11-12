@@ -1,14 +1,17 @@
 //! The follow loop against a block source and a shred channel built from the same blocks.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, Bytes, Log};
+use common::{VecSource, shreds};
 use risex_indexer::follow::{Digest, FollowReport, SealCheck, run};
 use risex_order::{Apply, Cause, Follower, Ordered};
 use risex_source::{
-    Block, BlockSource, SourceError, TxLogs,
-    shred::{self, GapReason, Receipt, Shred, ShredTx, StreamItem, Tx},
+    Block, TxLogs,
+    shred::{GapReason, Shred, StreamItem},
 };
 use tokio::sync::mpsc;
 
@@ -37,58 +40,6 @@ fn blocks() -> Vec<Block> {
             txs: vec![tx(0, 2 * i + 1), tx(1, 2 * i + 2)],
         })
         .collect()
-}
-
-/// The shreds of `blocks`, one transaction per shred.
-fn shreds(blocks: &[Block]) -> Vec<Shred> {
-    blocks
-        .iter()
-        .flat_map(|block| {
-            block.txs.iter().map(|tx| Shred {
-                block_number: block.number,
-                block_timestamp: block.timestamp,
-                shred_idx: tx.tx_index,
-                transactions: vec![ShredTx {
-                    transaction: Tx {
-                        from: None,
-                        to: None,
-                        input: Bytes::new(),
-                        hash: tx.tx_hash,
-                    },
-                    receipt: Receipt {
-                        status: Some(1),
-                        logs: tx
-                            .logs
-                            .iter()
-                            .map(|l| shred::Log {
-                                address: l.address,
-                                topics: l.data.topics().to_vec(),
-                                data: l.data.data.clone(),
-                            })
-                            .collect(),
-                    },
-                }],
-                state_changes: Default::default(),
-            })
-        })
-        .collect()
-}
-
-/// Serves `blocks` after `latency`, and `NotYetAvailable` past their end.
-struct VecSource {
-    blocks: Vec<Block>,
-    latency: Duration,
-}
-
-impl BlockSource for VecSource {
-    async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
-        tokio::time::sleep(self.latency).await;
-        self.blocks
-            .iter()
-            .find(|b| b.number == number)
-            .cloned()
-            .ok_or(SourceError::NotYetAvailable(number))
-    }
 }
 
 /// Runs the follow loop over `shreds`, all delivered before the first sealed block, stopping after

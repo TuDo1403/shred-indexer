@@ -6,20 +6,12 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
+use risex_indexer::run::{ErrorRow, InexactRow};
 use risex_source::{BlockSource, FileSource};
 use serde::Serialize;
 
-use crate::{replay::write_jsonl, statediff::InexactRow};
-
-/// One reducer error.
-#[derive(Debug, Serialize)]
-struct ErrorRow {
-    block: u64,
-    tx: B256,
-    error: String,
-}
+use crate::replay::write_jsonl;
 
 /// What a shadow run applied.
 #[derive(Debug, Default, Serialize)]

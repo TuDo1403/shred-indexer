@@ -2,5 +2,6 @@
 
 pub mod config;
 pub mod follow;
+pub mod run;
 pub mod scan;
 pub mod tail;

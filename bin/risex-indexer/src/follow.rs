@@ -141,22 +141,23 @@ fn percentile(sorted: &[u64], p: usize) -> u64 {
 }
 
 /// Follows the chain from block `start`: `shreds` feed pending, `sealed` is polled every `poll` for the next
-/// sealed block.
+/// sealed block. Every step is handed to `on_item` in the order a [`Follower`] must apply it.
 ///
 /// Runs until `stop` resolves, then keeps fetching sealed blocks until every block pending holds is sealed.
 /// While it waits for those it still takes the shreds of the block pending is in, and no later one, so a
 /// stop does not look like a block cut short. If they have not sealed [`DRAIN_TIMEOUT`] after the stop, the
-/// run fails: the two digests could not be compared.
-pub async fn run<B: BlockSource>(
+/// run fails: pending and sealed could not be compared.
+///
+/// The digest fields of the report are left for the caller.
+pub async fn drive<B: BlockSource>(
     start: u64,
     mut shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
     poll: Duration,
     stop: impl Future<Output = ()>,
+    mut on_item: impl FnMut(&Ordered),
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
-    let mut follower = Follower::new(Digest::default());
-    let mut check = SealCheck::default();
     // The last block that rolled back, to tell a shred that came too late from one that never came.
     let mut rolled_back = None;
     let mut out = Vec::new();
@@ -237,7 +238,7 @@ pub async fn run<B: BlockSource>(
                     "rollback: pending did not match the sealed block"
                 );
             }
-            check.on(&item, &mut follower);
+            on_item(&item);
         }
         if last_block != u64::MAX && !orderer.pending_ahead() {
             break;
@@ -248,6 +249,22 @@ pub async fn run<B: BlockSource>(
     report.stats = *orderer.stats();
     report.lead_ms_p50 = percentile(&leads_ms, 50);
     report.lead_ms_p99 = percentile(&leads_ms, 99);
+    Ok(report)
+}
+
+/// Follows the chain with a [`Digest`] as the state and checks the ordering: see the module documentation
+/// and [`drive`].
+pub async fn run<B: BlockSource>(
+    start: u64,
+    shreds: mpsc::Receiver<StreamItem>,
+    sealed: B,
+    poll: Duration,
+    stop: impl Future<Output = ()>,
+) -> eyre::Result<FollowReport> {
+    let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    let on_item = |item: &Ordered| check.on(item, &mut follower);
+    let mut report = drive(start, shreds, sealed, poll, stop, on_item).await?;
     report.seal_digest_mismatches = check.mismatches;
     report.digests_equal = follower.pending() == follower.sealed();
     info!(

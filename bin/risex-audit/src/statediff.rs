@@ -9,13 +9,14 @@ use std::{
     path::PathBuf,
 };
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::Address;
 use eyre::{WrapErr, ensure};
+use risex_indexer::run::InexactRow;
 use risex_state::{
     gaps::Gaps,
     state::{FeeTier, State},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::replay::{diff_books, diff_gaps, diff_oracle, write_jsonl};
 
@@ -44,21 +45,6 @@ pub struct DiffSummary {
     pub different: BTreeMap<&'static str, u64>,
     /// Positions and balances left out because the left state's run reported them inexact.
     pub excluded_inexact: u64,
-}
-
-/// One position the reducer reported as not exact, as the shadow and live runs record it.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct InexactRow {
-    /// Block of the transaction.
-    pub block: u64,
-    /// The transaction.
-    pub tx: B256,
-    /// Market of the position.
-    pub market: u16,
-    /// Owner of the position.
-    pub user: u32,
-    /// The `Inexact` variant, by name.
-    pub reason: String,
 }
 
 fn tier(tier: FeeTier) -> [(&'static str, String); 4] {

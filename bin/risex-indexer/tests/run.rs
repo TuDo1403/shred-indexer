@@ -15,7 +15,7 @@ use alloy::{
     primitives::{Address, B256, I256, Log, U256},
     sol_types::SolEvent,
 };
-use common::{VecSource, shreds};
+use common::{VecSource, capture, shreds};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_indexer::{
     config::Emitters,
@@ -847,10 +847,10 @@ async fn second_signal_ends_the_drain_at_once() {
     assert_eq!(header.block, START + 1);
 }
 
-/// Shreds seal three blocks and then the stream ends: every later block comes from its receipts.
-async fn run_after_the_stream_closed(dir: &Path, count: u8) -> RunReport {
+/// Shreds seal `from_shreds` blocks and then the stream ends: every later block comes from its receipts.
+async fn run_after_the_stream_closed(dir: &Path, count: u8, from_shreds: usize) -> RunReport {
     let blocks = blocks(count);
-    let first = shreds(&blocks[..3]);
+    let first = shreds(&blocks[..from_shreds]);
     run_with(dir, blocks, first, &options(), &no_grids())
         .await
         .unwrap()
@@ -858,21 +858,77 @@ async fn run_after_the_stream_closed(dir: &Path, count: u8) -> RunReport {
 
 #[tokio::test(start_paused = true)]
 async fn closed_stream_is_reported_and_the_run_is_not_ok() {
+    let (captured, _guard) = capture();
     let dir = tempfile::tempdir().unwrap();
-    let report = run_after_the_stream_closed(dir.path(), 63).await;
+    let report = run_after_the_stream_closed(dir.path(), 120, 60).await;
     assert!(report.stream_closed);
-    assert_eq!(report.stats.seals_from_shreds, 3);
+    assert_eq!(report.stats.seals_from_shreds, 60);
     assert_eq!(report.receipts_since_shreds, 60);
     assert_eq!(report.reducer_errors, 0);
     assert!(report.states_equal);
     assert!(!report.ok());
     assert_eq!(report.exit_code(), 1);
 
+    // Said once, when the sixtieth block in a row came from its receipts.
+    let log = captured.log();
+    assert_eq!(log.matches("pending is not ahead").count(), 1, "{log}");
+
     // One block fewer from receipts is still a run that shreds were sealing.
     let dir = tempfile::tempdir().unwrap();
-    let report = run_after_the_stream_closed(dir.path(), 62).await;
+    let report = run_after_the_stream_closed(dir.path(), 119, 60).await;
     assert_eq!(report.receipts_since_shreds, 59);
     assert!(report.ok());
+}
+
+/// The stream was there at the end, but most of the run it was not: the report says how much, and the
+/// run is not one that shreds were sealing.
+#[tokio::test(start_paused = true)]
+async fn a_run_sealed_mostly_from_receipts_is_not_ok() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_after_the_stream_closed(dir.path(), 10, 4).await;
+    assert_eq!(report.catch_up_blocks, Some(0));
+    assert_eq!(report.receipts_after_catch_up, 6);
+    assert!(report.receipts_since_shreds < 60);
+    assert!(!report.ok());
+
+    // Half is still ok.
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_after_the_stream_closed(dir.path(), 10, 5).await;
+    assert_eq!(report.receipts_after_catch_up, 5);
+    assert!(report.ok());
+}
+
+/// The line that says a snapshot is on disk is written when it is, not when the next one starts.
+#[tokio::test(start_paused = true)]
+async fn periodic_snapshot_is_logged_when_it_is_written() {
+    let (captured, _guard) = capture();
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        snapshot_every: 2,
+        ..options()
+    };
+    // As in the test above: the second block seals at 3 s, the stop comes at 4.5 s.
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks(5)),
+        latency: Duration::from_secs(1),
+    };
+    let stop = tokio::time::sleep(Duration::from_millis(3_500));
+    run_from(
+        dir.path(),
+        source,
+        shreds(&blocks(5)),
+        &options,
+        &no_grids(),
+        stop,
+        pending(),
+    )
+    .await
+    .unwrap();
+    let log = captured.log();
+    let written = log
+        .find(&format!("snapshot written block={}", START + 1))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(written < log.find("stopping").unwrap(), "{log}");
 }
 
 #[test]

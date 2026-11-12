@@ -26,7 +26,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     config::Emitters,
-    follow::{FETCH_TIMEOUT, block_in_time, drive},
+    follow::{FETCH_TIMEOUT, STREAM_LOST_AFTER, block_in_time, drive},
 };
 
 /// One reducer error.
@@ -319,6 +319,8 @@ pub struct RunReport {
     pub stream_gaps: u64,
     /// Shreds that arrived after their block had sealed.
     pub late_shreds: u64,
+    /// Of those, the shreds of a block that had rolled back: pending lost the block for want of them.
+    pub shreds_after_rollback: u64,
     /// Reducer errors of the sealed side.
     pub reducer_errors: u64,
     /// Reducer errors of the pending side: transactions a shred carried and pending could not apply.
@@ -347,6 +349,9 @@ pub struct RunReport {
     pub stream_closed: bool,
     /// Blocks applied from their receipts since the last one that sealed from shreds.
     pub receipts_since_shreds: u64,
+    /// Blocks applied from their receipts after catch-up: the part of the run in which pending was not
+    /// ahead. Compare with `blocks - catch_up_blocks`.
+    pub receipts_after_catch_up: u64,
     /// Snapshots written while the run went on. The one at the end is not counted.
     pub snapshots_written: u64,
     /// Snapshot writes during the run that failed.
@@ -356,23 +361,23 @@ pub struct RunReport {
     pub unsealed: Option<(u64, u64)>,
 }
 
-/// After this many blocks in a row from receipts, once shreds had sealed blocks, the stream counts as
-/// lost: the run still follows the chain, a block behind what it is for.
-const STREAM_LOST_AFTER: u64 = 60;
-
 impl RunReport {
     /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal
-    /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, and still
-    /// were at the end. A run stopped while still catching up applied receipts only.
+    /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, still were
+    /// at the end, and were for at least half of the blocks after catch-up. A run stopped while still
+    /// catching up applied receipts only.
     pub const fn ok(&self) -> bool {
+        let Some(catch_up) = self.catch_up_blocks else {
+            return false;
+        };
         self.stopped_on.is_none()
             && self.reducer_errors == 0
             && self.undecodable == 0
             && self.unconfirmed_grids == 0
             && self.unsealed.is_none()
             && self.states_equal
-            && self.catch_up_blocks.is_some()
             && self.receipts_since_shreds < STREAM_LOST_AFTER
+            && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }
 
     /// The process exit code: 0 when [`Self::ok`]; 2 when the run ended itself and wrote no state; 3
@@ -400,25 +405,42 @@ fn write_jsonl<T: Serialize>(path: &std::path::Path, rows: &VecDeque<T>) -> eyre
     std::fs::write(path, text).wrap_err_with(|| format!("writing {}", path.display()))
 }
 
+/// Writes the sealed state as of `block` on a blocking thread and logs the outcome when the write ends.
+/// Whether it was written.
+fn write_snapshot(
+    path: PathBuf,
+    chain_id: u64,
+    (block, hash, timestamp): (u64, B256, u64),
+    state: State,
+) -> JoinHandle<bool> {
+    tokio::spawn(async move {
+        let write = tokio::task::spawn_blocking(move || {
+            risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ())
+        });
+        match write.await {
+            Ok(Ok(())) => {
+                info!(block, "snapshot written");
+                true
+            }
+            Ok(Err(error)) => {
+                error!(block, %error, "snapshot write failed");
+                false
+            }
+            Err(error) => {
+                error!(block, %error, "snapshot write failed");
+                false
+            }
+        }
+    })
+}
+
 /// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
 /// the snapshot before it stays, and the next interval tries again.
-async fn reap(
-    (block, task): (u64, JoinHandle<Result<(), risex_store::StoreError>>),
-    report: &mut RunReport,
-) {
-    match task.await {
-        Ok(Ok(())) => {
-            report.snapshots_written += 1;
-            info!(block, "snapshot written");
-        }
-        Ok(Err(error)) => {
-            report.snapshot_failures += 1;
-            error!(block, %error, "snapshot write failed");
-        }
-        Err(error) => {
-            report.snapshot_failures += 1;
-            error!(block, %error, "snapshot write failed");
-        }
+async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
+    if task.await.unwrap_or(false) {
+        report.snapshots_written += 1;
+    } else {
+        report.snapshot_failures += 1;
     }
 }
 
@@ -510,8 +532,8 @@ pub async fn run<B: BlockSource>(
     };
     // Markets of `Reducer::opened` already confirmed.
     let mut confirmed = 0;
-    // The snapshot write in flight, with its block, and the sealed blocks since the last one started.
-    let mut writing: Option<(u64, JoinHandle<Result<(), risex_store::StoreError>>)> = None;
+    // The snapshot write in flight, and the sealed blocks since the last one started.
+    let mut writing: Option<JoinHandle<bool>> = None;
     let mut since_snapshot = 0;
     let on_item = async |item: &Ordered| {
         let reported = follower.sealed().errors;
@@ -629,24 +651,20 @@ pub async fn run<B: BlockSource>(
         if options.snapshot_every != 0 && since_snapshot >= options.snapshot_every {
             // One write at a time: they share the temporary file. A write still running is not waited
             // for, the next block tries again.
-            if writing
-                .as_ref()
-                .is_some_and(|(_, task)| !task.is_finished())
-            {
+            if writing.as_ref().is_some_and(|task| !task.is_finished()) {
                 return ControlFlow::Continue(());
             }
             if let Some(write) = writing.take() {
                 reap(write, &mut report).await;
             }
             since_snapshot = 0;
-            let (path, chain_id) = (paths.out_snapshot.clone(), header.chain_id);
-            let (number, hash, timestamp) = (block.number, block.hash, block.timestamp);
             // The copy is the price of not holding the reducer while the file is written.
-            let state = follower.sealed().state.clone();
-            let task = tokio::task::spawn_blocking(move || {
-                risex_store::write(&path, chain_id, number, hash, timestamp, &state).map(|_| ())
-            });
-            writing = Some((number, task));
+            writing = Some(write_snapshot(
+                paths.out_snapshot.clone(),
+                header.chain_id,
+                (block.number, block.hash, block.timestamp),
+                follower.sealed().state.clone(),
+            ));
         }
         ControlFlow::Continue(())
     };
@@ -668,6 +686,8 @@ pub async fn run<B: BlockSource>(
     report.stream_silent_seconds_max = followed.stream_silent_seconds_max;
     report.stream_closed = followed.stream_closed;
     report.receipts_since_shreds = followed.receipts_since_shreds;
+    report.receipts_after_catch_up = followed.receipts_after_catch_up;
+    report.shreds_after_rollback = followed.shreds_after_rollback;
     report.unsealed = followed.unsealed;
     report.reducer_errors = sealed.errors;
     report.inexact.clone_from(&sealed.inexact_counts);

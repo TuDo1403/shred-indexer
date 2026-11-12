@@ -117,6 +117,8 @@ pub struct FollowReport {
     pub lead_ms_p99: u64,
     /// Shreds that arrived after their block had sealed.
     pub late_shreds: u64,
+    /// Of those, the shreds of a block that had rolled back: pending lost the block for want of them.
+    pub shreds_after_rollback: u64,
     /// Seals from shreds where pending had not held exactly the sealed state. Must be 0.
     pub seal_digest_mismatches: u64,
     /// Whether the pending digest equalled the sealed digest at the end.
@@ -133,6 +135,9 @@ pub struct FollowReport {
     pub stream_closed: bool,
     /// Blocks applied from their receipts since the last one that sealed from shreds.
     pub receipts_since_shreds: u64,
+    /// Blocks applied from their receipts after the first one that sealed from shreds: the part of the
+    /// run in which pending was not ahead.
+    pub receipts_after_catch_up: u64,
     /// The blocks, first and last, that pending held and that had not sealed when the drain ended: the
     /// timeout passed or a second signal came. `None` when everything sealed.
     pub unsealed: Option<(u64, u64)>,
@@ -196,7 +201,14 @@ pub async fn fetch<B: BlockSource>(
     loop {
         source.chain_tip(stats.tip.load(Ordering::Relaxed));
         let wait = match block_in_time(&mut source, number).await {
-            Ok(block) => return (source, block),
+            Ok(block) => {
+                // A stall that was reported must be seen to end.
+                if warned.is_some() || stall_warned != asked {
+                    let seconds = asked.elapsed().as_secs();
+                    info!(block = number, seconds, "sealed side advances again");
+                }
+                return (source, block);
+            }
             Err(SourceError::NotYetAvailable(_)) => {
                 backoff = BACKOFF_MIN;
                 poll
@@ -227,6 +239,10 @@ pub async fn fetch<B: BlockSource>(
         }
     }
 }
+
+/// This many blocks in a row applied from their receipts, after shreds had sealed blocks, mean the
+/// stream is lost: pending is not ahead of the chain any more.
+pub const STREAM_LOST_AFTER: u64 = 60;
 
 /// How long without any shred, while sealed blocks arrive, before the log says so; and how often after.
 const STREAM_SILENT: Duration = Duration::from_secs(10);
@@ -292,8 +308,10 @@ pub async fn drive<B: BlockSource>(
     mut on_item: impl AsyncFnMut(&Ordered) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
-    // The last block that rolled back, to tell a shred that came too late from one that never came.
+    // The last block that rolled back, to tell a shred that came too late from one that never came,
+    // and whether a late shred of it was already logged: one line per block, the rest are counted.
     let mut rolled_back = None;
+    let mut late_logged = false;
     let mut out = Vec::new();
     let mut report = FollowReport::default();
     // When the latest shred of each unsealed block arrived.
@@ -343,7 +361,11 @@ pub async fn drive<B: BlockSource>(
                     } else if block < orderer.next_sealed() {
                         report.late_shreds += 1;
                         if rolled_back == Some(block) {
-                            warn!(block, shred_idx = shred.shred_idx, "shred of the rolled-back block arrived after its seal");
+                            report.shreds_after_rollback += 1;
+                            if !late_logged {
+                                late_logged = true;
+                                warn!(block, shred_idx = shred.shred_idx, "shred of the rolled-back block arrived after its seal");
+                            }
                         }
                     }
                 }
@@ -375,6 +397,17 @@ pub async fn drive<B: BlockSource>(
                 last_shred = last_shred.split_off(&orderer.next_sealed());
                 report.receipts_since_shreds =
                     if from_shreds { 0 } else { report.receipts_since_shreds + 1 };
+                // Before the first seal from shreds the run is catching up, which is not a stream fault.
+                if !from_shreds && orderer.stats().seals_from_shreds != 0 {
+                    report.receipts_after_catch_up += 1;
+                    if report.receipts_since_shreds == STREAM_LOST_AFTER {
+                        warn!(
+                            sealed = number,
+                            blocks = STREAM_LOST_AFTER,
+                            "pending is not ahead: these last blocks all came from their receipts"
+                        );
+                    }
+                }
                 // Sealed blocks advance and shreds do not arrive: pending is no longer ahead.
                 let silent = shred_seen.elapsed();
                 report.stream_silent_seconds_max =
@@ -398,12 +431,15 @@ pub async fn drive<B: BlockSource>(
                 stream_gaps = report.stream_gaps,
                 seconds_since_shred = shred_seen.elapsed().as_secs(),
                 receipts_since_shreds = report.receipts_since_shreds,
+                receipts_after_catch_up = report.receipts_after_catch_up,
+                shreds_after_rollback = report.shreds_after_rollback,
                 "following"
             ),
         }
         for item in out.drain(..) {
             if let Ordered::Rollback { block, cause } = &item {
                 rolled_back = Some(*block);
+                late_logged = false;
                 warn!(
                     block,
                     ?cause,

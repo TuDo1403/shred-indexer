@@ -6,7 +6,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use common::{VecSource, shreds};
+use common::{VecSource, capture, shreds};
 use risex_indexer::follow::{Digest, FollowReport, SealCheck, run};
 use risex_order::{Apply, Cause, Follower, Ordered};
 use risex_source::{
@@ -313,10 +313,11 @@ fn seal_from_receipts_is_never_a_mismatch() {
 mod fetching {
     use std::{
         collections::VecDeque,
-        io::Write,
         sync::{Arc, Mutex, atomic::Ordering},
         time::Duration,
     };
+
+    use super::common::capture;
 
     use alloy::primitives::B256;
     use risex_indexer::follow::{FetchStats, fetch};
@@ -413,29 +414,9 @@ mod fetching {
         assert_eq!(gaps_ms(&calls), [200, 400, 800, 1_600, 3_200, 5_000, 5_000]);
     }
 
-    /// Collects what the tracing subscriber writes.
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn stall_is_logged_and_counted() {
-        let captured = Captured::default();
-        let writer = captured.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        let (captured, _guard) = capture();
 
         // The node does not have block 7 for 70 seconds, asked once a second.
         let (source, _) = Scripted::new(&[Step::NotYet; 70]);
@@ -444,14 +425,63 @@ mod fetching {
         assert_eq!(block.number, 7);
         assert_eq!(stats.stalled_seconds_max.load(Ordering::Relaxed), 70);
         assert_eq!(stats.errors.load(Ordering::Relaxed), 0);
-        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let log = captured.log();
         // Once it has been 30 seconds, then once per 30 seconds: at 30 and at 60.
         assert_eq!(
             log.matches("sealed side stalled at block 7").count(),
             2,
             "{log}"
         );
+        // And once when it ends, with how long it took.
+        assert_eq!(
+            log.matches("sealed side advances again block=7 seconds=70")
+                .count(),
+            1,
+            "{log}"
+        );
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_block_that_arrives_without_a_warning_logs_no_recovery() {
+        let (captured, _guard) = capture();
+        let (source, _) = Scripted::new(&[Step::NotYet; 3]);
+        fetch(source, 7, POLL, Arc::default()).await;
+        assert!(!captured.log().contains("advances again"));
+    }
+}
+
+/// Block 100 seals with one of its two shreds missing and rolls back; three shreds of it arrive after.
+#[tokio::test(start_paused = true)]
+async fn late_shreds_of_a_rolled_back_block_are_logged_once_and_counted() {
+    let (captured, _guard) = capture();
+    let shreds = shreds(&blocks());
+    let (tx, rx) = mpsc::channel(64);
+    tx.send(item(shreds[0].clone())).await.unwrap();
+    let late = shreds[1].clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for _ in 0..3 {
+            tx.send(item(late.clone())).await.unwrap();
+        }
+    });
+    let source = VecSource {
+        blocks: blocks(),
+        latency: POLL,
+    };
+    let report = run(
+        START,
+        rx,
+        source,
+        POLL,
+        tokio::time::sleep(Duration::from_secs(1)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stats.rollbacks, 1);
+    assert_eq!(report.late_shreds, 3);
+    assert_eq!(report.shreds_after_rollback, 3);
+    let log = captured.log();
+    assert_eq!(log.matches("arrived after its seal").count(), 1, "{log}");
 }
 
 #[tokio::test(start_paused = true)]

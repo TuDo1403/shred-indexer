@@ -97,3 +97,34 @@ zero.
 
 The assumption holds for every pair at that block. It is one block: a contract path that writes a position
 or a gap and leaves the second word zero would still have to be found by reading the code, as plan 7 did.
+
+## 6. A peak window, and what it broke
+
+The first soak attempt (binary at commit `6ba4ff6`) ran into a rise in chain activity at about 14:20 UTC.
+
+| | Afternoon (section 1's run) | From 14:20 UTC |
+|---|---|---|
+| Receipts of one block, as JSON | 437 to 694 KB | 1.4 to 2.5 MB |
+| The same, gzip | 33 to 46 KB | 97 to 162 KB |
+| Transactions per second in shreds | about 170 (plan 7) | about 540 |
+| Inbound bytes of the shred stream alone | not measured | 3.4 MB/s |
+
+The sealed fetch asked for uncompressed answers. On this machine's link (1.2 to 2.6 MB/s to a neutral host,
+0.5 MB/s from the public endpoint, measured idle) the stream and the receipts did not fit: in 22 minutes the
+run applied 643 blocks, 89 requests timed out, one block took 497 s to arrive, and no block ever sealed from
+shreds. A second run started beside it, to confirm the review fixes, shared the link and made it worse.
+
+What the stalled run did show, on mainnet and not by design:
+
+- It never died and never applied a wrong block: 0 reducer errors, pending equal to sealed.
+- The log said so: a `sealed block fetch failed … no answer within 10 s` line at the first failure and a
+  `sealed side stalled at block N seconds=…` line every 30 s.
+- A periodic snapshot was written after 600 blocks.
+- SIGTERM while the sealed side was stalled 319 s on one block: the process exited within one second and
+  left the sealed state as a snapshot at its last block, 26,886,582.
+
+**Fix (commit `9ac0472`).** The HTTP client now asks for gzip. Twenty consecutive sealed blocks fetched one
+after another in that window: 152 s before, 19 s after. The shred stream is a WebSocket without
+compression and is not changed: a consumer needs about 3.5 MB/s inbound for it at this activity.
+
+The soak of section 2 is the second attempt, with the final binary.

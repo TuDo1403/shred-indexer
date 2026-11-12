@@ -55,7 +55,6 @@ pub enum Cause {
     Logs,
 }
 
-
 /// A sealed block the orderer cannot take.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum OrderError {
@@ -102,7 +101,6 @@ struct Buf {
     /// A shred was missed: nothing more is taken into or emitted from this buffer.
     broken: bool,
 }
-
 
 /// The transactions that emitted logs, as the seal check compares them. Transactions without logs change no
 /// reducer state, and shreds are not required to carry them.
@@ -230,7 +228,6 @@ impl Orderer {
             self.stats.broken_blocks += 1;
         }
     }
-
 
     /// Takes the next sealed block, which must be [`Self::next_sealed`], and appends to `out` its seal and
     /// whatever pending needs to agree with it.

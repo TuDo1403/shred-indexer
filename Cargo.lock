@@ -3640,6 +3640,7 @@ name = "risex-order"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "proptest",
  "risex-source",
  "serde",
  "thiserror",

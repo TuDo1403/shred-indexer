@@ -78,7 +78,11 @@ pub const fn sealed_of(block: u64, txs: Vec<TxLogs>) -> Block {
 pub fn sealed(block: u64, seeds: &[u8]) -> Block {
     sealed_of(
         block,
-        seeds.iter().zip(0..).map(|(seed, i)| tx(i, *seed)).collect(),
+        seeds
+            .iter()
+            .zip(0..)
+            .map(|(seed, i)| tx(i, *seed))
+            .collect(),
     )
 }
 

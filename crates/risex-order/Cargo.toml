@@ -13,3 +13,6 @@ alloy = { workspace = true, features = ["std"] }
 risex-source.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1"

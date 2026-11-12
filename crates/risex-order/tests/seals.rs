@@ -45,7 +45,10 @@ const fn rollback(block: u64, cause: Cause) -> Ordered {
 #[test]
 fn matching_block_seals_from_shreds() {
     let mut o = after(&[shred(10, 0, 1), shred(11, 0, 2)]);
-    assert_eq!(seal(&mut o, sealed(10, &[1])), [from_shreds(sealed(10, &[1]))]);
+    assert_eq!(
+        seal(&mut o, sealed(10, &[1])),
+        [from_shreds(sealed(10, &[1]))]
+    );
     assert_eq!((o.next_sealed(), o.pending_tip()), (11, 11));
     assert_eq!(o.stats().seals_from_shreds, 1);
 }
@@ -53,7 +56,10 @@ fn matching_block_seals_from_shreds() {
 #[test]
 fn open_block_that_matches_seals_and_advances() {
     let mut o = after(&[shred(10, 0, 1)]);
-    assert_eq!(seal(&mut o, sealed(10, &[1])), [from_shreds(sealed(10, &[1]))]);
+    assert_eq!(
+        seal(&mut o, sealed(10, &[1])),
+        [from_shreds(sealed(10, &[1]))]
+    );
     assert_eq!(o.pending_tip(), 11);
 }
 
@@ -220,4 +226,20 @@ fn pending_is_ahead_only_while_it_holds_an_unsealed_transaction() {
     assert!(o.pending_ahead());
     seal(&mut o, sealed(10, &[1]));
     assert!(!o.pending_ahead());
+}
+
+/// The last shred of block 10 arrives after the first of block 11: pending already moved on without it.
+#[test]
+fn shred_arriving_after_pending_moved_on_rolls_back() {
+    let mut o = after(&[shred(10, 0, 1), shred(11, 0, 3), shred(10, 1, 2)]);
+    assert_eq!(
+        seal(&mut o, sealed(10, &[1, 2])),
+        [
+            rollback(10, Cause::Broken),
+            tx_item(10, 0, 1),
+            tx_item(10, 1, 2),
+            from_receipts(sealed(10, &[1, 2])),
+            tx_item(11, 0, 3)
+        ]
+    );
 }

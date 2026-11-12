@@ -3625,6 +3625,7 @@ dependencies = [
  "clap",
  "eyre",
  "risex-abi",
+ "risex-order",
  "risex-source",
  "serde",
  "serde_json",

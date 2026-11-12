@@ -360,31 +360,171 @@ fn update_market_config_leaves_the_steps_alone() {
     assert_eq!(m.maintenance_margin_factor, u(75));
     assert_eq!((m.step_size, m.step_price), steps);
 }
-#[test]
-fn open_market_updates_a_seeded_market_and_rejects_an_unseeded_one() {
-    let mut s = state();
-    let open = |id: u16| {
-        let mut e = E::OpenMarket_0 {
-            marketId: id,
-            ..Default::default()
-        };
-        e.perpsConfig.maxLeverage = 40;
-        e.perpsConfig.quote = USDC;
-        e.perpsConfig.maintenanceMarginFactor = alloy::primitives::Uint::from(80);
-        e.perpsConfig.stepPrice = 6;
-        Event::Risex(Ev::OpenMarket_0(e))
+/// `OpenMarket` with max leverage 40, quote USDC, margin factor 80 and the grid `(step size 5e14, step
+/// price 2e13)`.
+fn open_market(id: u16) -> Event {
+    let mut e = E::OpenMarket_0 {
+        marketId: id,
+        ..Default::default()
     };
-    s.apply(&PM, &open(M)).unwrap();
+    e.perpsConfig.maxLeverage = 40;
+    e.perpsConfig.quote = USDC;
+    e.perpsConfig.maintenanceMarginFactor = alloy::primitives::Uint::from(80);
+    e.perpsConfig.stepSize = NEW_STEP;
+    e.perpsConfig.stepPrice = NEW_STEP_PRICE;
+    Event::Risex(Ev::OpenMarket_0(e))
+}
+const NEW: u16 = 2;
+const NEW_STEP: u64 = 500_000_000_000_000;
+const NEW_STEP_PRICE: u64 = 20_000_000_000_000;
+
+/// The same event in another market.
+fn in_market(event: Event, market: u16) -> Event {
+    let Event::Risex(mut event) = event else {
+        unreachable!()
+    };
+    match &mut event {
+        Ev::PlaceOrder(e) => e.marketId = market,
+        Ev::OnTakeLevel_1(e) => e.marketId = market,
+        Ev::OnSettleMakerChunk_1(e) => e.marketId = market,
+        Ev::SettleFundingRate(e) => e.marketId = market,
+        _ => unreachable!(),
+    }
+    Event::Risex(event)
+}
+
+#[test]
+fn open_market_of_a_known_market_keeps_its_grid() {
+    let mut s = state();
+    assert_eq!(s.apply(&PM, &open_market(M)), Ok(Applied::Changed));
+    let m = s.market(M).unwrap();
+    assert_eq!((m.max_leverage, m.quote_token), (40, USDC));
+    assert_eq!(m.maintenance_margin_factor, u(80));
+    // The stored steps come from the book config, which emits nothing: the event's are not taken.
     assert_eq!(
-        (
-            s.market(M).unwrap().max_leverage,
-            s.market(M).unwrap().step_price
-        ),
-        (40, 10_000_000_000_000)
+        (m.step_size, m.step_price),
+        (1_000_000_000_000_000, 10_000_000_000_000)
     );
-    assert_eq!(s.market(M).unwrap().maintenance_margin_factor, u(80));
-    // The stored steps come from the book config, which emits nothing: an unseeded market cannot be built.
-    assert_eq!(s.apply(&PM, &open(2)), Err(ReduceError::UnknownMarket(2)));
+    assert_eq!(s.book(M), None);
+    assert_eq!(s.opened_markets(), Vec::<u16>::new());
+}
+#[test]
+fn open_market_creates_a_market_with_an_empty_book() {
+    let mut s = state();
+    assert_eq!(s.apply(&PM, &open_market(NEW)), Ok(Applied::Changed));
+    assert_eq!(
+        s.market(NEW),
+        Some(&risex_state::state::Market {
+            step_size: NEW_STEP,
+            step_price: NEW_STEP_PRICE,
+            max_leverage: 40,
+            maintenance_margin_factor: u(80),
+            quote_token: USDC,
+            open_interest: 0,
+            funding: Funding::default(),
+        })
+    );
+    let book = s.book(NEW).unwrap();
+    assert_eq!(
+        (book.step_size(), book.step_price(), book.next_match_seq()),
+        (NEW_STEP, NEW_STEP_PRICE, 0)
+    );
+    assert_eq!((book.levels().count(), book.orders().count()), (0, 0));
+    assert_eq!(s.gaps(NEW, 7), Some(risex_state::gaps::Gaps::default()));
+    // From another emitter it is not the perps manager's market.
+    assert_eq!(s.apply(&STRANGER, &open_market(3)), Ok(Applied::Ignored));
+    assert_eq!(s.market(3), None);
+}
+#[test]
+fn opened_markets_is_drained_by_reading_it() {
+    let mut s = state();
+    s.apply(&PM, &open_market(NEW)).unwrap();
+    s.apply(&PM, &open_market(3)).unwrap();
+    assert_eq!(s.opened_markets(), [NEW, 3]);
+    assert_eq!(s.opened_markets(), Vec::<u16>::new());
+}
+#[test]
+fn a_new_market_takes_its_first_order_and_fill() {
+    use risex_state::ids::Side::{Buy, Sell};
+    let mut s = state();
+    s.apply(&PM, &open_market(NEW)).unwrap();
+    let (tick, size) = (50_000, 2 * i128::from(NEW_STEP));
+    // Bob rests a sell of two steps, Alice takes it, the cleaner settles Bob's chunk.
+    s.apply(&OM, &in_market(place_resting(9, Sell, 2, tick), NEW))
+        .unwrap();
+    assert_eq!(s.book(NEW).unwrap().open_depth(tick), 2);
+    s.apply(&PM, &in_market(take(7, Buy, tick, size, 0, 0, 0), NEW))
+        .unwrap();
+    let placed = place_order(PM, ephemeral_wide(7, Buy), 2, tick, (0, 0, 0), false);
+    s.apply(&OM, &in_market(placed, NEW)).unwrap();
+    s.end_tx().unwrap();
+    assert_eq!(s.position(NEW, 7).size, size);
+    assert_eq!(s.market(NEW).unwrap().open_interest, size as u128);
+    assert_eq!(s.book(NEW).unwrap().open_depth(tick), 0);
+    s.apply(&PM, &in_market(chunk(9, Sell, tick, size, 0, 0), NEW))
+        .unwrap();
+    assert_eq!(s.position(NEW, 9).size, -size);
+    assert_eq!(s.market(NEW).unwrap().open_interest, 2 * size as u128);
+    assert!(s.book(NEW).is_some());
+}
+fn premium_snapshot(market: u16, start: u64) -> Event {
+    Event::Risex(Ev::SnapshotPremiumIndex(E::SnapshotPremiumIndex {
+        marketId: market,
+        startTimestamp: U256::from(start),
+        endTimestamp: U256::from(start + 60),
+        ..Default::default()
+    }))
+}
+#[test]
+fn a_new_market_settles_its_first_funding() {
+    let mut s = state();
+    s.apply(&PM, &open_market(NEW)).unwrap();
+    // The first funding call set both cursors to its block time and emitted nothing (R§5.5): the first
+    // premium snapshot starts there.
+    assert_eq!(
+        s.apply(&FUNDING, &premium_snapshot(NEW, 1_000)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(
+        s.market(NEW).unwrap().funding,
+        Funding {
+            accumulated: 0,
+            current_rate: 0,
+            last_updated_at: 1_000
+        }
+    );
+    s.apply(&FUNDING, &in_market(settle_funding(5, 7, 3_600), NEW))
+        .unwrap();
+    let settled = Funding {
+        accumulated: 7,
+        current_rate: 5,
+        last_updated_at: 3_600,
+    };
+    assert_eq!(s.market(NEW).unwrap().funding, settled);
+    // A later snapshot starts at the last snapshot, not at the settlement cursor: it sets nothing.
+    assert_eq!(
+        s.apply(&FUNDING, &premium_snapshot(NEW, 3_660)),
+        Ok(Applied::Ignored)
+    );
+    assert_eq!(s.market(NEW).unwrap().funding, settled);
+    // A market the state does not hold is still ignored.
+    assert_eq!(
+        s.apply(&FUNDING, &premium_snapshot(9, 1_000)),
+        Ok(Applied::Ignored)
+    );
+}
+#[test]
+fn liquidation_fee_of_another_protocol_is_ignored() {
+    let mut s = state();
+    let before = s.clone();
+    let fee = Event::Risex(Ev::CollectedLiquidationFees(E::CollectedLiquidationFees {
+        protocol: STRANGER,
+        token: USDC,
+        receiver: BOB,
+        amount: u(5 * W),
+    }));
+    assert_eq!(s.apply(&FM, &fee), Ok(Applied::Ignored));
+    assert_eq!(s, before);
 }
 #[test]
 fn funding_config_and_snapshot_events_are_not_reduced_yet() {

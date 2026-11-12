@@ -94,3 +94,42 @@ fn seed_rejects_a_wrong_seq_id() {
     let seeded = book.seed_level(TICK, abc_level(0, 0), &orders);
     assert!(matches!(seeded, Err(BookError::Inconsistent(_))));
 }
+
+#[test]
+fn seed_rejects_an_offset_past_the_head_segment() {
+    let segment = risex_state::book::Segment {
+        size_steps: 4,
+        match_seq: 1,
+        funding: 0,
+        taker_fee_ppm: None,
+    };
+    let level = |offset: u32, segments: &[risex_state::book::Segment]| Level {
+        segment_offset: offset,
+        segments: segments.iter().copied().collect(),
+        ..abc_level(4, 0)
+    };
+    let seed =
+        |level: Level| risex_state::book::Book::new(1, 1, 1).seed_level(TICK, level, &abc_orders());
+    assert_eq!(seed(level(4, &[segment])), Ok(()));
+    assert!(matches!(
+        seed(level(5, &[segment])),
+        Err(BookError::Inconsistent(_))
+    ));
+    // No pending segment: nothing can be partly dispatched.
+    assert!(matches!(
+        seed(level(1, &[])),
+        Err(BookError::Inconsistent(_))
+    ));
+}
+
+#[test]
+fn seed_rejects_claimed_above_queued() {
+    let mut orders = abc_orders();
+    orders[0].1.claimed = 5;
+    let mut book = risex_state::book::Book::new(1, 1, 0);
+    assert_eq!(book.seed_level(TICK, abc_level(5, 0), &orders), Ok(()));
+    orders[0].1.claimed = 6;
+    let mut book = risex_state::book::Book::new(1, 1, 0);
+    let seeded = book.seed_level(TICK, abc_level(5, 0), &orders);
+    assert!(matches!(seeded, Err(BookError::Inconsistent(_))));
+}

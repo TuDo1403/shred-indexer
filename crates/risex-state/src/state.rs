@@ -128,6 +128,9 @@ pub struct State {
     /// case where the contract then emits a `CancelOrder` for an order that is already gone.
     /// Transaction-scoped.
     pub(crate) adjust_removed: Vec<(u16, u64)>,
+    /// Markets an `OpenMarket` event created, until [`State::opened_markets`] reads them: their grid is
+    /// the event's and has not been confirmed against the order book's.
+    pub(crate) opened_markets: Vec<u16>,
 }
 
 impl State {
@@ -157,7 +160,14 @@ impl State {
             taker_fills: Vec::new(),
             sliced_closes: Vec::new(),
             adjust_removed: Vec::new(),
+            opened_markets: Vec::new(),
         }
+    }
+
+    /// Removes and returns the markets created by an `OpenMarket` event since the last call, in event
+    /// order. The caller confirms each one's grid against the order book (`getBookConfig`).
+    pub fn opened_markets(&mut self) -> Vec<u16> {
+        std::mem::take(&mut self.opened_markets)
     }
 
     /// The market with this id.

@@ -80,8 +80,9 @@ pub enum ReduceError {
         user: u32,
     },
     /// The market's order-book mirror could not follow an event. The book is dropped from the state, so the
-    /// error is reported once: later events of that market are reduced without a book. The failing event
-    /// itself was not applied to settled state either, so as with every error the state is to be discarded.
+    /// error is reported once: later events of that market are reduced without a book. Settled state may
+    /// hold part of the failing transaction (the events before this one, and of a placement whatever was
+    /// written before its book step), so as with every error the state is to be discarded.
     #[error("order book of market {market}: {source}")]
     Book {
         /// The market whose book failed.
@@ -474,7 +475,9 @@ impl State {
             Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => {
                 self.move_collateral(&e.sender, e.token, e.amount, true)
             }
-            Ev::CollectedLiquidationFees(e) if *emitter == c.fee_manager => {
+            Ev::CollectedLiquidationFees(e)
+                if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
+            {
                 // No receiver: the surcharge went to the protocol fee pool, which is not held here.
                 if e.receiver != Address::ZERO {
                     let user = self.user_or_err(&e.receiver)?;
@@ -608,14 +611,56 @@ impl State {
                 self.default_taker_fee = e.newDefaultTakerFeeBps;
                 Ok(Applied::Changed)
             }
-            // The stored step size and step price come from the book config, which emits nothing (R§5.3):
-            // they are never taken from these events, so a market that was not seeded cannot be built here.
-            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => self.set_market_config(
-                e.marketId,
-                e.perpsConfig.maxLeverage,
-                e.perpsConfig.quote,
-                e.perpsConfig.maintenanceMarginFactor.to(),
-            ),
+            // The first funding call of a market sets its cursors to that block's time and emits nothing
+            // (R§5.5). The first premium snapshot starts at that time, and nothing but a settlement, which
+            // carries the cursor itself, moves it afterwards.
+            Ev::SnapshotPremiumIndex(e) if *emitter == c.funding => {
+                let start = u32::try_from(e.startTimestamp).map_err(|_| MathError::Overflow)?;
+                match self.markets.get_mut(&e.marketId) {
+                    Some(market) if market.funding.last_updated_at == 0 && start != 0 => {
+                        market.funding.last_updated_at = start;
+                        Ok(Applied::Changed)
+                    }
+                    _ => Ok(Applied::Ignored),
+                }
+            }
+            // A market the state holds keeps its grid: the stored step size and step price come from the
+            // book config, which emits nothing (R§5.3), so the event's are not taken over a seeded pair.
+            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => {
+                if self.markets.contains_key(&e.marketId) {
+                    return self.set_market_config(
+                        e.marketId,
+                        e.perpsConfig.maxLeverage,
+                        e.perpsConfig.quote,
+                        e.perpsConfig.maintenanceMarginFactor.to(),
+                    );
+                }
+                // A market opened after the seed. Its grid is the event's, which equals the book config
+                // only if the caller passed the same numbers: whoever drives the reducer confirms it
+                // (`State::opened_markets`). Nothing of the market can exist before this event: its book
+                // is empty, no account has a gap, and its oracle words (impact prices, premium EMA) are
+                // zero, because only orders and funding of an open market write them. Its feeds are known
+                // only from a `PerpsFeedsConfigured` the reducer saw; until then it has no mark.
+                let (step_size, step_price) = (e.perpsConfig.stepSize, e.perpsConfig.stepPrice);
+                self.markets.insert(
+                    e.marketId,
+                    Market {
+                        step_size,
+                        step_price,
+                        max_leverage: e.perpsConfig.maxLeverage,
+                        maintenance_margin_factor: e.perpsConfig.maintenanceMarginFactor.to(),
+                        quote_token: e.perpsConfig.quote,
+                        open_interest: 0,
+                        funding: Funding::default(),
+                    },
+                );
+                self.books
+                    .insert(e.marketId, Book::new(step_size, step_price, 0));
+                self.gaps.set_complete(e.marketId);
+                self.oracle.market_mut(e.marketId);
+                self.opened_markets.push(e.marketId);
+                Ok(Applied::Changed)
+            }
             Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => self.set_market_config(
                 e.marketId,
                 e.newConfig.maxLeverage,
@@ -636,7 +681,7 @@ impl State {
             }
             // Takeover, ADL and RiskResolution are markers after the events that carry the change;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
-            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced: SnapshotPremiumIndex, SetMarketLock,
+            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced: SetMarketLock,
             // SetInterestRate, SetFundingDampener, SetFundingClamp.
             _ => Ok(Applied::Ignored),
         }
@@ -766,8 +811,19 @@ impl State {
         tick: u32,
     ) -> Result<(), ReduceError> {
         let inputs = self.books.get(&market).and_then(|book| {
-            let (mark, stored) = (self.prices(market)?.mark, self.gaps(market, user)?);
             let has = |side| book.resting_steps(user, side) != 0;
+            let mark = self.prices(market)?.mark;
+            // `_liveGaps` reads the slot only when a side has resting size: an account with none stages
+            // from zero whatever the slot holds, so gaps that were unknown are known again. Not after a
+            // cancel of its own order in this transaction: the sizes the placement was admitted with may
+            // have included that order.
+            let stored = self.gaps(market, user).or_else(|| {
+                let own_cancel = self
+                    .own_cancels
+                    .iter()
+                    .any(|&(m, u, _)| (m, u) == (market, user));
+                (!has(Side::Buy) && !has(Side::Sell) && !own_cancel).then(Gaps::default)
+            })?;
             let ambiguous = self.own_cancels.iter().any(|&(m, u, cancelled)| {
                 (m, u) == (market, user) && !has(cancelled) && stored.side(cancelled) != 0
             });

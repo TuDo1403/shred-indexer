@@ -264,11 +264,11 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (path, header) = written(dir.path());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(risex_state::STATE_REVISION, 3);
-    assert!(header.reducer.ends_with("+state-3"), "{}", header.reducer);
+    assert_eq!(risex_state::STATE_REVISION, 4);
+    assert!(header.reducer.ends_with("+state-4"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0x3b4f1197e1a64f75f11122ca73717019c9bdc44bcd78836bcd4cc753f8227357"
+        "0xa8a30ec97bad659980be0227b5d47b1d73e370530803606d5305167e35565cb8"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"

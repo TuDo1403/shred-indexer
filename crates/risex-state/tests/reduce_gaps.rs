@@ -148,6 +148,45 @@ fn cancel_in_an_earlier_transaction_rebases_the_side() {
     assert_eq!(s.gaps(M, 7), Some(gaps(1, 0)));
 }
 
+// `_liveGaps` (LibPerpsMargin.sol:609) reads the stored gaps only when a side has resting size: an
+// account with none stages from zero, whatever the slot holds.
+
+#[test]
+fn unknown_gaps_recover_when_both_sides_are_empty() {
+    let mut s = seeded();
+    s.gap_book_mut().set_unknown(M, 7);
+    assert_eq!(s.gaps(M, 7), None);
+    s.apply(&OM, &place_resting(7, Buy, 2, 103 * UNIT)).unwrap();
+    assert_eq!(s.gaps(M, 7), Some(gaps(3, 0)));
+    assert_eq!(s.inexact(), []);
+}
+
+#[test]
+fn unknown_gaps_stay_unknown_with_resting_size() {
+    let mut s = seeded();
+    s.apply(&OM, &place_resting(7, Sell, 2, 105 * UNIT))
+        .unwrap();
+    s.end_tx().unwrap();
+    s.gap_book_mut().set_unknown(M, 7);
+    s.apply(&OM, &place_resting(7, Buy, 2, 103 * UNIT)).unwrap();
+    assert_eq!(s.gaps(M, 7), None);
+    assert_eq!(s.inexact(), [(M, 7, Inexact::RestingGap)]);
+}
+
+#[test]
+fn unknown_gaps_stay_unknown_after_an_own_cancel_in_the_transaction() {
+    let mut s = seeded();
+    s.apply(&OM, &place_resting(7, Sell, 2, 105 * UNIT))
+        .unwrap();
+    s.end_tx().unwrap();
+    s.gap_book_mut().set_unknown(M, 7);
+    // Both sides are empty at the placement, but whether it was admitted before the cancel is in no log.
+    s.apply(&OM, &cancel(PM, resting_wide(7, Sell))).unwrap();
+    s.apply(&OM, &place_resting(7, Buy, 2, 103 * UNIT)).unwrap();
+    assert_eq!(s.gaps(M, 7), None);
+    assert_eq!(s.inexact(), [(M, 7, Inexact::RestingGap)]);
+}
+
 #[test]
 fn backfill_assigns_and_clears_unknown() {
     let mut s = booked();

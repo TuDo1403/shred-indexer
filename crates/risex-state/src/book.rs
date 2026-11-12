@@ -284,9 +284,20 @@ impl Book {
             if order.filled_steps >= order.size_steps {
                 return Err(BookError::Inconsistent("seeded order has no queued steps"));
             }
+            if order.claimed > order.queued() {
+                return Err(BookError::Inconsistent(
+                    "seeded order claimed more than it has queued",
+                ));
+            }
             if self.orders.contains_key(id) {
                 return Err(BookError::Inconsistent("seeded order id is already held"));
             }
+        }
+        // The walk subtracts the offset from the head segment's size.
+        if level.segment_offset > level.segments.front().map_or(0, |s| s.size_steps) {
+            return Err(BookError::Inconsistent(
+                "seeded segment offset is past the head segment",
+            ));
         }
         if self.levels.insert(tick, level).is_some() {
             return Err(BookError::Inconsistent("seeded level is already held"));

@@ -57,20 +57,35 @@ pub struct InexactRow {
     pub reason: String,
 }
 
-/// The reducer state as a followed state. Errors and inexact reports accumulate with their block and
-/// transaction, and are copied with the state: a rollback also takes back what pending reported.
+/// How many of the most recent error rows, and of the inexact rows, a [`Reducer`] keeps. The counts go
+/// on: a process that runs for weeks must not grow with what it reports.
+pub const ROWS_KEPT: usize = 1_000;
+
+/// Appends `row`, dropping the oldest once [`ROWS_KEPT`] are held.
+fn push_capped<T>(rows: &mut VecDeque<T>, row: T) {
+    if rows.len() == ROWS_KEPT {
+        rows.pop_front();
+    }
+    rows.push_back(row);
+}
+
+/// The reducer state as a followed state. Errors and inexact reports are counted and the most recent
+/// are kept with their block and transaction. They are copied with the state: a rollback also takes
+/// back what pending reported.
 #[derive(Debug, Clone)]
 pub struct Reducer {
     /// The reducer state.
     pub state: State,
-    /// Reducer errors so far: the length of `error_rows`.
+    /// Reducer errors so far.
     pub errors: u64,
-    /// The last block a transaction with logs was applied in. 0 before the first.
+    /// The last block a transaction with logs was applied in, or that sealed. 0 before the first.
     pub last_block: u64,
-    /// The errors.
-    pub error_rows: Vec<ErrorRow>,
-    /// The positions reported as not exact.
-    pub inexact: Vec<InexactRow>,
+    /// The most recent errors, at most [`ROWS_KEPT`].
+    pub error_rows: VecDeque<ErrorRow>,
+    /// The most recent positions reported as not exact, at most [`ROWS_KEPT`].
+    pub inexact: VecDeque<InexactRow>,
+    /// Positions reported as not exact so far, by reason.
+    pub inexact_counts: BTreeMap<String, u64>,
     /// Markets an `OpenMarket` event created, as `(market, transaction index, transaction)`, in order.
     /// One per listing, so never trimmed.
     pub opened: Vec<(u16, u32, B256)>,
@@ -83,8 +98,9 @@ impl Reducer {
             state,
             errors: 0,
             last_block: 0,
-            error_rows: Vec::new(),
-            inexact: Vec::new(),
+            error_rows: VecDeque::new(),
+            inexact: VecDeque::new(),
+            inexact_counts: BTreeMap::new(),
             opened: Vec::new(),
         }
     }
@@ -111,24 +127,28 @@ impl Apply for Reducer {
         }
         for error in self.state.apply_tx(&tx.logs) {
             self.errors += 1;
-            self.error_rows.push(ErrorRow {
+            let row = ErrorRow {
                 block,
                 tx_index: tx.tx_index,
                 tx: tx.tx_hash,
                 error: error.to_string(),
-            });
+            };
+            push_capped(&mut self.error_rows, row);
         }
         let opened = self.state.opened_markets();
         self.opened
             .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
         for (market, user, why) in self.state.take_inexact() {
-            self.inexact.push(InexactRow {
+            let reason = format!("{why:?}");
+            *self.inexact_counts.entry(reason.clone()).or_default() += 1;
+            let row = InexactRow {
                 block,
                 tx: tx.tx_hash,
                 market,
                 user,
-                reason: format!("{why:?}"),
-            });
+                reason,
+            };
+            push_capped(&mut self.inexact, row);
         }
     }
 }
@@ -243,6 +263,11 @@ pub struct RunOptions {
     pub chain_id: u64,
     /// What a reducer error, an undecodable log or an unconfirmed grid does.
     pub on_error: OnError,
+    /// Sealed blocks between two writes of the sealed state to `RunPaths::out_snapshot` while the run
+    /// goes on. 0 writes it at the end only.
+    pub snapshot_every: u64,
+    /// How often the next sealed block is asked for while the node does not have it yet.
+    pub poll: Duration,
     /// The tracked contracts: a log of one of them that does not decode is an error.
     pub tracked: Emitters,
 }
@@ -313,26 +338,48 @@ pub struct RunReport {
     pub fetch_errors: u64,
     /// The longest one sealed block took to arrive after it was first asked for, seconds.
     pub stalled_seconds_max: u64,
+    /// The longest time without any shred, as seen when a sealed block arrived, seconds.
+    pub stream_silent_seconds_max: u64,
+    /// Whether the shred channel closed: the stream task ended.
+    pub stream_closed: bool,
+    /// Blocks applied from their receipts since the last one that sealed from shreds.
+    pub receipts_since_shreds: u64,
+    /// Snapshots written while the run went on. The one at the end is not counted.
+    pub snapshots_written: u64,
+    /// Snapshot writes during the run that failed.
+    pub snapshot_failures: u64,
+    /// The blocks, first and last, that pending held and that had not sealed when the drain ended (its
+    /// timeout, or a second signal). The snapshot is then of the sealed state before them.
+    pub unsealed: Option<(u64, u64)>,
 }
+
+/// After this many blocks in a row from receipts, once shreds had sealed blocks, the stream counts as
+/// lost: the run still follows the chain, a block behind what it is for.
+const STREAM_LOST_AFTER: u64 = 60;
 
 impl RunReport {
     /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal
-    /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds. A run stopped
-    /// while still catching up applied receipts only.
+    /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, and still
+    /// were at the end. A run stopped while still catching up applied receipts only.
     pub const fn ok(&self) -> bool {
         self.stopped_on.is_none()
             && self.reducer_errors == 0
             && self.undecodable == 0
             && self.unconfirmed_grids == 0
+            && self.unsealed.is_none()
             && self.states_equal
             && self.catch_up_blocks.is_some()
+            && self.receipts_since_shreds < STREAM_LOST_AFTER
     }
 
-    /// The process exit code: 0 when [`Self::ok`], 2 when the run ended itself and wrote no state, 1
-    /// otherwise.
+    /// The process exit code: 0 when [`Self::ok`]; 2 when the run ended itself and wrote no state; 3
+    /// when the drain did not finish, so the state written is of the last sealed block and pending held
+    /// more; 1 otherwise.
     pub const fn exit_code(&self) -> u8 {
         if self.stopped_on.is_some() {
             2
+        } else if self.unsealed.is_some() {
+            3
         } else if self.ok() {
             0
         } else {
@@ -341,13 +388,35 @@ impl RunReport {
     }
 }
 
-fn write_jsonl<T: Serialize>(path: &std::path::Path, rows: &[T]) -> eyre::Result<()> {
+fn write_jsonl<T: Serialize>(path: &std::path::Path, rows: &VecDeque<T>) -> eyre::Result<()> {
     let mut text = String::new();
     for row in rows {
         text.push_str(&serde_json::to_string(row)?);
         text.push('\n');
     }
     std::fs::write(path, text).wrap_err_with(|| format!("writing {}", path.display()))
+}
+
+/// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
+/// the snapshot before it stays, and the next interval tries again.
+async fn reap(
+    (block, task): (u64, JoinHandle<Result<(), risex_store::StoreError>>),
+    report: &mut RunReport,
+) {
+    match task.await {
+        Ok(Ok(())) => {
+            report.snapshots_written += 1;
+            info!(block, "snapshot written");
+        }
+        Ok(Err(error)) => {
+            report.snapshot_failures += 1;
+            error!(block, %error, "snapshot write failed");
+        }
+        Err(error) => {
+            report.snapshot_failures += 1;
+            error!(block, %error, "snapshot write failed");
+        }
+    }
 }
 
 /// Attempts of the `getBookConfig` call before a grid counts as unconfirmed.
@@ -390,15 +459,17 @@ async fn confirm_grid(
 ///
 /// Before anything is applied the snapshot is checked against the endpoint: same chain, and the
 /// endpoint's hash of the snapshot's block is the snapshot's. A run that ends itself (see [`OnError`])
-/// writes the reports and no snapshot.
+/// writes the reports and no snapshot. While it runs, the sealed state is also written every
+/// `options.snapshot_every` sealed blocks, to the same path, so that a process that dies leaves a
+/// recent one. If the drain does not finish (see [`drive`]), the sealed state is written where it stands.
 pub async fn run<B: BlockSource>(
     paths: &RunPaths,
     options: &RunOptions,
     shreds: mpsc::Receiver<StreamItem>,
     mut sealed: B,
     books: &impl BookConfigs,
-    poll: Duration,
     stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
     let (header, state) = risex_store::read(&paths.snapshot)
         .wrap_err_with(|| format!("reading {}", paths.snapshot.display()))?;
@@ -432,8 +503,11 @@ pub async fn run<B: BlockSource>(
     };
     // Markets of `Reducer::opened` already confirmed.
     let mut confirmed = 0;
+    // The snapshot write in flight, with its block, and the sealed blocks since the last one started.
+    let mut writing: Option<(u64, JoinHandle<Result<(), risex_store::StoreError>>)> = None;
+    let mut since_snapshot = 0;
     let on_item = async |item: &Ordered| {
-        let reported = follower.sealed().error_rows.len();
+        let reported = follower.sealed().errors;
         let pending_errors = follower.pending().errors;
         follower.on(item);
         let (block, from_shreds) = match item {
@@ -474,7 +548,10 @@ pub async fn run<B: BlockSource>(
             }
         }
         let sealed = follower.sealed();
-        causes.extend(sealed.error_rows[reported..].iter().map(|row| Stopped {
+        // The rows of this block's errors are the newest ones.
+        let new = ((sealed.errors - reported) as usize).min(sealed.error_rows.len());
+        let new = sealed.error_rows.iter().skip(sealed.error_rows.len() - new);
+        causes.extend(new.map(|row| Stopped {
             block: row.block,
             tx_index: row.tx_index,
             tx_hash: row.tx,
@@ -540,9 +617,37 @@ pub async fn run<B: BlockSource>(
             report.catch_up_blocks = Some(blocks);
             report.catch_up_seconds = Some(seconds);
         }
+
+        since_snapshot += 1;
+        if options.snapshot_every != 0 && since_snapshot >= options.snapshot_every {
+            // One write at a time: they share the temporary file. A write still running is not waited
+            // for, the next block tries again.
+            if writing
+                .as_ref()
+                .is_some_and(|(_, task)| !task.is_finished())
+            {
+                return ControlFlow::Continue(());
+            }
+            if let Some(write) = writing.take() {
+                reap(write, &mut report).await;
+            }
+            since_snapshot = 0;
+            let (path, chain_id) = (paths.out_snapshot.clone(), header.chain_id);
+            let (number, hash, timestamp) = (block.number, block.hash, block.timestamp);
+            // The copy is the price of not holding the reducer while the file is written.
+            let state = follower.sealed().state.clone();
+            let task = tokio::task::spawn_blocking(move || {
+                risex_store::write(&path, chain_id, number, hash, timestamp, &state).map(|_| ())
+            });
+            writing = Some((number, task));
+        }
         ControlFlow::Continue(())
     };
-    let followed = drive(start, shreds, sealed, poll, stop, on_item).await?;
+    let followed = drive(start, shreds, sealed, options.poll, stop, hurry, on_item).await?;
+    // Before the last write: the two would share the temporary file.
+    if let Some(write) = writing {
+        reap(write, &mut report).await;
+    }
 
     let sealed = follower.sealed();
     report.end_block = end.0;
@@ -553,11 +658,21 @@ pub async fn run<B: BlockSource>(
     report.fetch_timeouts = followed.fetch_timeouts;
     report.fetch_errors = followed.fetch_errors;
     report.stalled_seconds_max = followed.stalled_seconds_max;
+    report.stream_silent_seconds_max = followed.stream_silent_seconds_max;
+    report.stream_closed = followed.stream_closed;
+    report.receipts_since_shreds = followed.receipts_since_shreds;
+    report.unsealed = followed.unsealed;
     report.reducer_errors = sealed.errors;
-    for row in &sealed.inexact {
-        *report.inexact.entry(row.reason.clone()).or_default() += 1;
-    }
+    report.inexact.clone_from(&sealed.inexact_counts);
     report.states_equal = follower.pending().state == sealed.state;
+    if let Some((first, last)) = report.unsealed {
+        error!(
+            first,
+            last,
+            sealed = end.0,
+            "the drain ended with blocks unsealed: the snapshot is of the last sealed block"
+        );
+    }
 
     std::fs::create_dir_all(&paths.out)
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;

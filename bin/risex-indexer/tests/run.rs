@@ -5,6 +5,7 @@
 mod common;
 
 use std::{
+    future::{Future, pending},
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -21,7 +22,7 @@ use risex_indexer::{
     run::{BookConfigs, OnError, Reducer, RunOptions, RunPaths, RunReport, run},
 };
 use risex_order::{Cause, Follower, Ordered};
-use risex_source::{Block, TxLogs, shred::StreamItem};
+use risex_source::{Block, BlockSource, TxLogs, shred::StreamItem};
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
 
@@ -192,6 +193,8 @@ fn options() -> RunOptions {
     RunOptions {
         chain_id: 4153,
         on_error: OnError::Stop,
+        snapshot_every: 0,
+        poll: POLL,
         tracked: Emitters::parse(&format!(
             "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
         ))
@@ -199,19 +202,26 @@ fn options() -> RunOptions {
     }
 }
 
-/// Runs over `blocks` from a snapshot at `START - 1`, with `shreds` all delivered up front.
-async fn run_with(
-    dir: &Path,
-    blocks: Vec<Block>,
-    shreds: Vec<risex_source::shred::Shred>,
-    options: &RunOptions,
-    grids: &Grids,
-) -> eyre::Result<RunReport> {
-    let paths = RunPaths {
+fn paths(dir: &Path) -> RunPaths {
+    RunPaths {
         snapshot: dir.join("in.snap"),
         out_snapshot: dir.join("out.snap"),
         out: dir.join("run"),
-    };
+    }
+}
+
+/// Runs from a snapshot at `START - 1` over what `source` serves, which must include that block with
+/// [`SNAPSHOT_HASH`]. `shreds` are all delivered up front and the channel is then closed.
+async fn run_from(
+    dir: &Path,
+    source: impl BlockSource,
+    shreds: Vec<risex_source::shred::Shred>,
+    options: &RunOptions,
+    grids: &Grids,
+    stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
+) -> eyre::Result<RunReport> {
+    let paths = paths(dir);
     risex_store::write(
         &paths.snapshot,
         4153,
@@ -221,14 +231,17 @@ async fn run_with(
         &state(),
     )
     .unwrap();
-    let (tx, rx) = mpsc::channel(64);
+    let (tx, rx) = mpsc::channel(256);
     for shred in shreds {
         let recv = Instant::now();
         tx.send(StreamItem::Shred { shred, recv }).await.unwrap();
     }
     drop(tx);
-    let mut blocks = blocks;
-    // The endpoint has the snapshot's block, unless the test put its own there.
+    run(&paths, options, rx, source, grids, stop, hurry).await
+}
+
+/// `blocks` and, unless the test put its own there, the snapshot's block.
+fn with_snapshot_block(mut blocks: Vec<Block>) -> Vec<Block> {
     if !blocks.iter().any(|b| b.number == START - 1) {
         blocks.push(Block {
             number: START - 1,
@@ -237,12 +250,23 @@ async fn run_with(
             txs: Vec::new(),
         });
     }
+    blocks
+}
+
+/// [`run_from`] over `blocks`, each served after [`POLL`], stopped after five seconds.
+async fn run_with(
+    dir: &Path,
+    blocks: Vec<Block>,
+    shreds: Vec<risex_source::shred::Shred>,
+    options: &RunOptions,
+    grids: &Grids,
+) -> eyre::Result<RunReport> {
     let source = VecSource {
-        blocks,
+        blocks: with_snapshot_block(blocks),
         latency: POLL,
     };
     let stop = tokio::time::sleep(Duration::from_secs(5));
-    run(&paths, options, rx, source, grids, POLL, stop).await
+    run_from(dir, source, shreds, options, grids, stop, pending()).await
 }
 
 async fn run_over(
@@ -687,4 +711,182 @@ async fn catch_up_depth_returns_after_falling_behind() {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// No grid is ever asked for.
+fn no_grids() -> Grids {
+    Grids::new(Err("no market was opened".to_owned()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn periodic_snapshot_is_written_at_the_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        snapshot_every: 2,
+        ..options()
+    };
+    // The snapshot's block is served at 1 s, then one block a second: the second seals at 3 s.
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks(5)),
+        latency: Duration::from_secs(1),
+    };
+    let out = dir.path().join("out.snap");
+    let during = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&during);
+    let stop = async {
+        // Counted from the first poll, which is after the snapshot's block: 4.5 s into the run, between
+        // the third block and the fourth.
+        tokio::time::sleep(Duration::from_millis(3_500)).await;
+        // The write runs on a blocking thread, in real time.
+        for _ in 0..400 {
+            if out.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        *seen.lock().unwrap() = risex_store::read(&out).ok().map(|(header, _)| header.block);
+    };
+    let report = run_from(
+        dir.path(),
+        source,
+        shreds(&blocks(5)),
+        &options,
+        &no_grids(),
+        stop,
+        pending(),
+    )
+    .await
+    .unwrap();
+    // While the run went on, the state as of the second block was on disk.
+    assert_eq!(*during.lock().unwrap(), Some(START + 1));
+    assert_eq!(report.snapshots_written, 2);
+    assert_eq!(report.snapshot_failures, 0);
+    let (header, state) = risex_store::read(&out).unwrap();
+    assert_eq!(header.block, START + 4);
+    assert_eq!(state.balance(TOKEN, 9), tokens(25));
+    assert!(report.ok());
+}
+
+/// The stop comes while pending is three blocks ahead of a slow sealed side: the run waits for them.
+#[tokio::test(start_paused = true)]
+async fn sigterm_writes_the_sealed_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks(3)),
+        latency: Duration::from_secs(2),
+    };
+    let stop = tokio::time::sleep(Duration::from_millis(3_500));
+    let report = run_from(
+        dir.path(),
+        source,
+        shreds(&blocks(3)),
+        &options(),
+        &no_grids(),
+        stop,
+        pending(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.unsealed, None);
+    assert_eq!(report.exit_code(), 0);
+    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 2);
+    assert_eq!(state.balance(TOKEN, 9), tokens(15));
+}
+
+/// Pending holds a third block that the endpoint never serves.
+async fn run_with_a_block_that_never_seals(
+    dir: &Path,
+    hurry: impl Future<Output = ()>,
+) -> (RunReport, Duration) {
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks(2)),
+        latency: POLL,
+    };
+    let started = tokio::time::Instant::now();
+    let stop = tokio::time::sleep(Duration::from_secs(5));
+    let report = run_from(
+        dir,
+        source,
+        shreds(&blocks(3)),
+        &options(),
+        &no_grids(),
+        stop,
+        hurry,
+    )
+    .await
+    .unwrap();
+    (report, started.elapsed())
+}
+
+#[tokio::test(start_paused = true)]
+async fn drain_timeout_still_writes_the_sealed_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let (report, took) = run_with_a_block_that_never_seals(dir.path(), pending()).await;
+    assert_eq!(report.unsealed, Some((START + 2, START + 2)));
+    assert_eq!(took, Duration::from_secs(65));
+    assert!(!report.ok());
+    assert_eq!(report.exit_code(), 3);
+    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(
+        (header.block, header.block_hash),
+        (START + 1, B256::repeat_byte(2))
+    );
+    assert_eq!(state.balance(TOKEN, 9), tokens(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn second_signal_ends_the_drain_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let hurry = tokio::time::sleep(Duration::from_secs(7));
+    let (report, took) = run_with_a_block_that_never_seals(dir.path(), hurry).await;
+    assert_eq!(report.unsealed, Some((START + 2, START + 2)));
+    assert_eq!(took, Duration::from_secs(7));
+    assert_eq!(report.exit_code(), 3);
+    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 1);
+}
+
+/// Shreds seal three blocks and then the stream ends: every later block comes from its receipts.
+async fn run_after_the_stream_closed(dir: &Path, count: u8) -> RunReport {
+    let blocks = blocks(count);
+    let first = shreds(&blocks[..3]);
+    run_with(dir, blocks, first, &options(), &no_grids())
+        .await
+        .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn closed_stream_is_reported_and_the_run_is_not_ok() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_after_the_stream_closed(dir.path(), 63).await;
+    assert!(report.stream_closed);
+    assert_eq!(report.stats.seals_from_shreds, 3);
+    assert_eq!(report.receipts_since_shreds, 60);
+    assert_eq!(report.reducer_errors, 0);
+    assert!(report.states_equal);
+    assert!(!report.ok());
+    assert_eq!(report.exit_code(), 1);
+
+    // One block fewer from receipts is still a run that shreds were sealing.
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_after_the_stream_closed(dir.path(), 62).await;
+    assert_eq!(report.receipts_since_shreds, 59);
+    assert!(report.ok());
+}
+
+#[test]
+fn error_rows_are_capped() {
+    use risex_order::Apply;
+    let mut reducer = Reducer::new(state());
+    for i in 0..1_005u32 {
+        let mut tx = deposit(1, Address::repeat_byte(0xbb));
+        tx.tx_index = i;
+        reducer.apply(START, 1_000, &tx);
+    }
+    assert_eq!(reducer.errors, 1_005);
+    assert_eq!(reducer.error_rows.len(), 1_000);
+    // The most recent thousand.
+    assert_eq!(reducer.error_rows.front().unwrap().tx_index, 5);
+    assert_eq!(reducer.error_rows.back().unwrap().tx_index, 1_004);
 }

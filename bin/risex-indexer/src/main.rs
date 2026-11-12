@@ -46,9 +46,12 @@ enum Command {
     /// shreds, or from the sealed state at the end.
     Follow(FollowArgs),
     /// Run the reducer live from a snapshot: catch up from receipts, follow shreds, and write the sealed
-    /// state as a snapshot at the end. Prints a JSON report. Exits 2, without writing the state, when the
-    /// sealed state could no longer be trusted (see `--on-error`); 1 if errors were recorded, pending
-    /// differed from the sealed state at the end, or the run stopped before a block sealed from shreds.
+    /// state as a snapshot every `--snapshot-every` blocks and at the end. Stops on Ctrl-C or SIGTERM;
+    /// a second one ends the wait for unsealed blocks. Prints a JSON report. Exits 2, without writing the
+    /// state, when the sealed state could no longer be trusted (see `--on-error`); 3 when blocks pending
+    /// held had not sealed at the end (the state written is the last sealed one); 1 if errors were
+    /// recorded, pending differed from the sealed state at the end, the run stopped before a block
+    /// sealed from shreds, or the shred stream was lost.
     Run(RunArgs),
 }
 
@@ -80,6 +83,10 @@ struct RunArgs {
     /// snapshot, `continue` records it and goes on.
     #[arg(long, value_enum, default_value_t)]
     on_error: OnError,
+    /// Also write the sealed state to `--out-snapshot` every this many sealed blocks while running, so
+    /// that a process that dies leaves a recent snapshot. 0 writes it at the end only.
+    #[arg(long, default_value_t = 600)]
+    snapshot_every: u64,
 }
 
 #[derive(Debug, Args)]
@@ -125,16 +132,47 @@ async fn provider_of(
     Ok((provider, emitters))
 }
 
-/// Starts the shred stream and builds the stop signal: `seconds` from now, or Ctrl-C. The returned
-/// closure stops the stream and logs what it dropped.
+/// Counts the reasons to stop: the time limit `seconds` from now, and every Ctrl-C and SIGTERM. One
+/// asks the run to stop; a second, to stop waiting for the blocks pending holds.
+fn signals(seconds: Option<u64>) -> eyre::Result<watch::Receiver<u32>> {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .wrap_err("installing the SIGTERM handler")?;
+    let (count, counted) = watch::channel(0u32);
+    tokio::spawn(async move {
+        // With no limit the deadline is far enough away to never fire.
+        let deadline = tokio::time::sleep(Duration::from_secs(seconds.unwrap_or(u64::MAX / 4)));
+        tokio::pin!(deadline);
+        let mut expired = false;
+        loop {
+            tokio::select! {
+                () = &mut deadline, if !expired => expired = true,
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            count.send_modify(|n| *n += 1);
+        }
+    });
+    Ok(counted)
+}
+
+/// Resolves once `signals` has counted `n` reasons to stop.
+async fn counted(mut signals: watch::Receiver<u32>, n: u32) {
+    // The counting task never ends; if it did, stopping is the safe answer.
+    let _ = signals.wait_for(|count| *count >= n).await;
+}
+
+/// Starts the shred stream and builds the stop signals (see [`signals`]): the first future asks the run
+/// to stop, the second to stop waiting. The returned closure stops the stream and logs what it dropped.
 fn live(
     ws: Url,
     seconds: Option<u64>,
-) -> (
+) -> eyre::Result<(
     mpsc::Receiver<risex_source::shred::StreamItem>,
     impl Future<Output = ()>,
+    impl Future<Output = ()>,
     impl AsyncFnOnce(),
-) {
+)> {
+    let signals = signals(seconds)?;
     // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
     let (items_tx, items) = mpsc::channel(4096);
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -145,14 +183,6 @@ fn live(
         stop_rx,
         Arc::clone(&stats),
     ));
-    let stop = async move {
-        // With no limit the deadline is far enough away to never fire.
-        let deadline = tokio::time::sleep(Duration::from_secs(seconds.unwrap_or(u64::MAX / 4)));
-        tokio::select! {
-            () = deadline => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-    };
     let close = async move || {
         // Stopping is best effort: if the stream task already exited, the send has no receiver and that
         // is fine.
@@ -164,7 +194,12 @@ fn live(
             "shred stream frames that were not shreds"
         );
     };
-    (items, stop, close)
+    Ok((
+        items,
+        counted(signals.clone(), 1),
+        counted(signals, 2),
+        close,
+    ))
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
@@ -187,12 +222,14 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let options = RunOptions {
         chain_id: emitters.chain_id(),
         on_error: args.on_error,
+        snapshot_every: args.snapshot_every,
+        poll: SEALED_POLL,
         tracked: emitters,
     };
-    let (items, stop, close) = live(args.ws, args.seconds);
+    let (items, stop, hurry, close) = live(args.ws, args.seconds)?;
     let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report =
-        risex_indexer::run::run(&paths, &options, items, source, &books, SEALED_POLL, stop).await;
+        risex_indexer::run::run(&paths, &options, items, source, &books, stop, hurry).await;
     close().await;
     let report = report?;
     println!("{}", serde_json::to_string_pretty(&report)?);
@@ -210,7 +247,7 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
         + 1;
     info!(start, "following");
 
-    let (items, stop, close) = live(args.ws, args.seconds);
+    let (items, stop, _, close) = live(args.ws, args.seconds)?;
     let report =
         risex_indexer::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
     close().await;
@@ -384,5 +421,51 @@ async fn main() -> eyre::Result<ExitCode> {
         Command::Tail(args) => tail(args).await,
         Command::Follow(args) => follow(args).await,
         Command::Run(args) => run(args).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn sigterm_to_self() {
+        let pid = std::process::id().to_string();
+        let status = std::process::Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    /// The handler `signals` installs replaces the default action, so the signal does not end the test.
+    #[tokio::test]
+    async fn sigterm_stops_and_a_second_one_hurries() {
+        let signals = signals(None).unwrap();
+        let (stop, hurry) = (counted(signals.clone(), 1), counted(signals, 2));
+        tokio::pin!(stop, hurry);
+        let soon = Duration::from_millis(50);
+        let patient = Duration::from_secs(5);
+        assert!(tokio::time::timeout(soon, &mut stop).await.is_err());
+        sigterm_to_self();
+        tokio::time::timeout(patient, &mut stop).await.unwrap();
+        assert!(tokio::time::timeout(soon, &mut hurry).await.is_err());
+        sigterm_to_self();
+        tokio::time::timeout(patient, &mut hurry).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_time_limit_stops_and_does_not_hurry() {
+        let signals = signals(Some(0)).unwrap();
+        let (stop, hurry) = (counted(signals.clone(), 1), counted(signals, 2));
+        tokio::time::timeout(Duration::from_secs(5), stop)
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), hurry)
+                .await
+                .is_err()
+        );
     }
 }

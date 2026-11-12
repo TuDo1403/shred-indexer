@@ -127,6 +127,15 @@ pub struct FollowReport {
     pub fetch_errors: u64,
     /// The longest one sealed block took to arrive after it was first asked for, seconds.
     pub stalled_seconds_max: u64,
+    /// The longest time without any shred, as seen when a sealed block arrived, seconds.
+    pub stream_silent_seconds_max: u64,
+    /// Whether the shred channel closed: the stream task ended.
+    pub stream_closed: bool,
+    /// Blocks applied from their receipts since the last one that sealed from shreds.
+    pub receipts_since_shreds: u64,
+    /// The blocks, first and last, that pending held and that had not sealed when the drain ended: the
+    /// timeout passed or a second signal came. `None` when everything sealed.
+    pub unsealed: Option<(u64, u64)>,
 }
 
 /// How long one request for a sealed block may take. An endpoint that accepts a request and never
@@ -219,21 +228,58 @@ pub async fn fetch<B: BlockSource>(
     }
 }
 
-/// The `p`-th percentile of `sorted`, 0 when it is empty.
-fn percentile(sorted: &[u64], p: usize) -> u64 {
-    sorted
-        .get((sorted.len() * p / 100).min(sorted.len().saturating_sub(1)))
-        .copied()
-        .unwrap_or(0)
+/// How long without any shred, while sealed blocks arrive, before the log says so; and how often after.
+const STREAM_SILENT: Duration = Duration::from_secs(10);
+const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
+
+/// Lead times in whole milliseconds, counted per value: a process that runs for weeks keeps the same
+/// 16 KiB. The last bucket also holds everything longer.
+struct LeadTimes {
+    counts: [u32; Self::BUCKETS],
+    total: u64,
+}
+
+impl Default for LeadTimes {
+    fn default() -> Self {
+        Self {
+            counts: [0; Self::BUCKETS],
+            total: 0,
+        }
+    }
+}
+
+impl LeadTimes {
+    const BUCKETS: usize = 4096;
+
+    fn record(&mut self, lead: Duration) {
+        let bucket = (lead.as_millis() as usize).min(Self::BUCKETS - 1);
+        self.counts[bucket] = self.counts[bucket].saturating_add(1);
+        self.total += 1;
+    }
+
+    /// The `p`-th percentile in milliseconds, 0 when nothing was recorded.
+    fn percentile(&self, p: u64) -> u64 {
+        // The rank a sorted list of the values would be read at.
+        let rank = (self.total * p / 100).min(self.total.saturating_sub(1));
+        let mut seen = 0;
+        for (ms, count) in self.counts.iter().enumerate() {
+            seen += u64::from(*count);
+            if seen > rank {
+                return ms as u64;
+            }
+        }
+        0
+    }
 }
 
 /// Follows the chain from block `start`: `shreds` feed pending, `sealed` is polled every `poll` for the next
 /// sealed block. Every step is handed to `on_item` in the order a [`Follower`] must apply it.
 ///
-/// Ends at once when `on_item` breaks. Otherwise runs until `stop` resolves, then keeps fetching sealed blocks until every block pending holds is sealed.
-/// While it waits for those it still takes the shreds of the block pending is in, and no later one, so a
-/// stop does not look like a block cut short. If they have not sealed [`DRAIN_TIMEOUT`] after the stop, the
-/// run fails: pending and sealed could not be compared.
+/// Ends at once when `on_item` breaks. Otherwise runs until `stop` resolves, then keeps fetching sealed
+/// blocks until every block pending holds is sealed. While it waits for those it still takes the shreds
+/// of the block pending is in, and no later one, so a stop does not look like a block cut short. If
+/// they have not sealed [`DRAIN_TIMEOUT`] after the stop, or `hurry` resolves first (a second signal),
+/// the run ends where the sealed side stands and the report names the blocks left unsealed.
 ///
 /// The digest fields of the report are left for the caller.
 pub async fn drive<B: BlockSource>(
@@ -242,6 +288,7 @@ pub async fn drive<B: BlockSource>(
     sealed: B,
     poll: Duration,
     stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
     mut on_item: impl AsyncFnMut(&Ordered) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
@@ -251,16 +298,19 @@ pub async fn drive<B: BlockSource>(
     let mut report = FollowReport::default();
     // When the latest shred of each unsealed block arrived.
     let mut last_shred: BTreeMap<u64, Instant> = BTreeMap::new();
-    let mut leads_ms = Vec::new();
+    let mut leads = LeadTimes::default();
     // After the stop, the last block whose shreds are still taken.
     let mut last_block = u64::MAX;
     let mut shreds_open = true;
+    // When any shred last arrived, and when its absence was last warned about.
+    let mut shred_seen = tokio::time::Instant::now();
+    let mut silence_warned = None::<tokio::time::Instant>;
 
     let fetch_stats = Arc::new(FetchStats::default());
     let fetching = fetch(sealed, start, poll, Arc::clone(&fetch_stats));
     // Armed at the stop.
     let give_up = tokio::time::sleep(DRAIN_TIMEOUT);
-    tokio::pin!(fetching, stop, give_up);
+    tokio::pin!(fetching, stop, hurry, give_up);
     let period = Duration::from_secs(60);
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 
@@ -270,10 +320,22 @@ pub async fn drive<B: BlockSource>(
             () = &mut stop, if last_block == u64::MAX => {
                 last_block = orderer.pending_tip();
                 give_up.as_mut().reset(tokio::time::Instant::now() + DRAIN_TIMEOUT);
+                info!(last_block, "stopping: waiting for the blocks pending holds to seal");
+            }
+            // The drain is over, whether or not it finished: a second signal, or the timeout.
+            () = async {
+                tokio::select! {
+                    () = &mut hurry => {}
+                    () = &mut give_up => {}
+                }
+            }, if last_block != u64::MAX => {
+                report.unsealed = Some((orderer.next_sealed(), orderer.pending_tip()));
+                break 'follow;
             }
             item = shreds.recv(), if shreds_open => match item {
                 Some(StreamItem::Shred { shred, recv }) => {
                     let block = shred.block_number;
+                    shred_seen = tokio::time::Instant::now();
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
                     if (orderer.next_sealed()..=last_block).contains(&block) {
                         last_shred.insert(block, recv);
@@ -292,7 +354,11 @@ pub async fn drive<B: BlockSource>(
                 }
                 Some(StreamItem::Connected) => info!("shred stream connected"),
                 Some(StreamItem::Disconnected) => warn!("shred stream disconnected"),
-                None => shreds_open = false,
+                None => {
+                    shreds_open = false;
+                    report.stream_closed = true;
+                    warn!("shred stream closed: every block is applied from its receipts from here");
+                }
             },
             (source, block) = &mut fetching => {
                 let fetched = Instant::now();
@@ -300,21 +366,38 @@ pub async fn drive<B: BlockSource>(
                 let before = orderer.stats().seals_from_shreds;
                 orderer.on_sealed(block, &mut out)?;
                 report.blocks += 1;
+                let from_shreds = orderer.stats().seals_from_shreds > before;
                 let recv = last_shred.remove(&number);
-                if let Some(recv) = recv.filter(|_| orderer.stats().seals_from_shreds > before) {
-                    leads_ms.push(fetched.saturating_duration_since(recv).as_millis() as u64);
+                if let Some(recv) = recv.filter(|_| from_shreds) {
+                    leads.record(fetched.saturating_duration_since(recv));
+                }
+                // Receive times of blocks that sealed without being asked for here do not pile up.
+                last_shred = last_shred.split_off(&orderer.next_sealed());
+                report.receipts_since_shreds =
+                    if from_shreds { 0 } else { report.receipts_since_shreds + 1 };
+                // Sealed blocks advance and shreds do not arrive: pending is no longer ahead.
+                let silent = shred_seen.elapsed();
+                report.stream_silent_seconds_max =
+                    report.stream_silent_seconds_max.max(silent.as_secs());
+                if silent >= STREAM_SILENT
+                    && silence_warned.is_none_or(|at| at.elapsed() >= STREAM_SILENT_WARN_EVERY)
+                {
+                    warn!(
+                        seconds = silent.as_secs(),
+                        sealed = number,
+                        "no shred arrived while sealed blocks advance"
+                    );
+                    silence_warned = Some(tokio::time::Instant::now());
                 }
                 fetching.set(fetch(source, number + 1, poll, Arc::clone(&fetch_stats)));
             }
-            () = &mut give_up, if last_block != u64::MAX => eyre::bail!(
-                "block {} did not seal within {DRAIN_TIMEOUT:?} of the stop; pending still holds it",
-                orderer.next_sealed()
-            ),
             _ = status.tick() => info!(
                 blocks = report.blocks,
                 pending_tip = orderer.pending_tip(),
                 stats = ?orderer.stats(),
                 stream_gaps = report.stream_gaps,
+                seconds_since_shred = shred_seen.elapsed().as_secs(),
+                receipts_since_shreds = report.receipts_since_shreds,
                 "following"
             ),
         }
@@ -337,10 +420,9 @@ pub async fn drive<B: BlockSource>(
         }
     }
 
-    leads_ms.sort_unstable();
     report.stats = *orderer.stats();
-    report.lead_ms_p50 = percentile(&leads_ms, 50);
-    report.lead_ms_p99 = percentile(&leads_ms, 99);
+    report.lead_ms_p50 = leads.percentile(50);
+    report.lead_ms_p99 = leads.percentile(99);
     report.fetch_timeouts = fetch_stats.timeouts.load(Ordering::Relaxed);
     report.fetch_errors = fetch_stats.errors.load(Ordering::Relaxed);
     report.stalled_seconds_max = fetch_stats.stalled_seconds_max.load(Ordering::Relaxed);
@@ -362,7 +444,14 @@ pub async fn run<B: BlockSource>(
         check.on(item, &mut follower);
         ControlFlow::Continue(())
     };
-    let mut report = drive(start, shreds, sealed, poll, stop, on_item).await?;
+    let hurry = std::future::pending();
+    let mut report = drive(start, shreds, sealed, poll, stop, hurry, on_item).await?;
+    // Pending and sealed could not be compared.
+    if let Some((first, _)) = report.unsealed {
+        eyre::bail!(
+            "block {first} did not seal within {DRAIN_TIMEOUT:?} of the stop; pending still holds it"
+        );
+    }
     report.seal_digest_mismatches = check.mismatches;
     report.digests_equal = follower.pending() == follower.sealed();
     info!(

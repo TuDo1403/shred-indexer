@@ -101,15 +101,35 @@ that is this machine's link or the stream itself was not separated.
 15:38 UTC and about 200 after. Until then the endpoint dropped the stream seven times, and each reconnect
 resumed 143 to 238 blocks further on: the stream this machine received was that many seconds behind the
 chain. In that half hour 118 of 2,936 blocks sealed from shreds; the rest came from receipts, correctly. The
-run's report still says ok, because it judges the stream only by the last blocks before the end. Nothing but
-the `following` counters says, while it happens, that pending is behind sealed.
+run's report still said ok, because it judged the stream only by the last blocks before the end (fixed, see
+below).
 
-**Found in the logs, not fixed** (the soak's binary is the branch head):
+**Found in the soak's logs, fixed after it** (commit `b5c4b99`; the soak itself ran the binary before it):
 
 - One WARN line per shred of a block that was already rolled back: 32,381 lines in run 1 and 63,255 in run
-  2, 6 and 12 MB of log per hour.
-- `snapshot written block=N` is logged when the next periodic write starts, one interval after the file was
-  written. The files themselves were on time.
+  2, 6 and 12 MB of log per hour. Now one line per block; the rest are counted in `shreds_after_rollback`,
+  in the `following` line and in the report.
+- `snapshot written block=N` was logged when the next periodic write started, one interval after the file
+  was written. Now it is logged when the write ends.
+- A run whose stream was starved for half an hour reported ok, and no line said a stall had ended. The
+  report now counts the blocks applied from receipts after catch-up (`receipts_after_catch_up`), and a run
+  where they are more than half of the blocks after catch-up is not ok: run 1 (2,010 of 3,381) would not
+  have been, run 2 (849 of 3,598) would. A warning says when 60 blocks in a row came from receipts, and
+  `sealed side advances again block=N seconds=S` says when a reported stall ends.
+
+How it was checked: each with a test that failed first (550 tests pass), and a 10-minute run on mainnet
+(20:32 to 20:42 UTC, 1,606 blocks, `--snapshot-every 120`, the forwarder holding requests for 40 s), which
+exited 0 with 0 reducer errors:
+
+- 34 rollbacks, 34 late-shred lines, 2,877 late shreds of those blocks counted.
+- 13 `snapshot written` lines, each for the block sealed at that moment (one came 34 s late, behind the
+  stall).
+- `sealed side stalled at block 26910109 seconds=31`, then `sealed side advances again block=26910109
+  seconds=40`; two single timeouts were each followed by the same line with `seconds=11`.
+- 139 of the 533 blocks after catch-up came from receipts; the report is ok.
+
+Not seen in that run, resting on its test: the 60-blocks-in-a-row warning. The report's
+`stalled_seconds_max` said 31 for the 40-second stall (a deferred minor of section 7).
 
 Not measured: apply time per transaction.
 

@@ -476,8 +476,8 @@ snapshot age, segment bytes written.
   event ABI was built from a local forge output and should be rebuilt from the deployed tag.
 - A peak window was met in plan 9: 1.4 to 2.5 MB of receipts per block (97 to 162 KB gzip, which the
   sealed fetch now asks for) and 3.4 MB/s of shreds, uncompressed. A consumer whose link cannot carry the
-  stream is dropped by the endpoint and follows on receipts; its report does not say so unless it ends that
-  way. Storage volume and compression at peak are still to be measured.
+  stream is dropped by the endpoint and follows on receipts; the report counts those blocks and is not ok when
+  they are more than half of the run after catch-up. Storage volume and compression at peak are still to be measured.
 - The 128-slot order bitmap is per user per market book (the order registry lives inside each market book).
 - Whether a missed shred can be refetched. The risk bot's stream client only reports the gap today.
 - Shreds were never replaced at seal time in plan 6's runs (1,194 blocks). The only rollbacks, 1 in 601

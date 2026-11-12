@@ -1,14 +1,25 @@
 //! RISEx perps local-state indexer.
 
-use std::{path::PathBuf, process::ExitCode, time::Instant};
+use std::{
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
+use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
 use risex_indexer::{
     config::Emitters,
     scan::{Report, scan_block},
 };
-use risex_source::{BlockSource, FileSource, RpcSource, SourceError, write_envelope};
+use risex_source::{
+    BlockSource, FileSource, RpcSource, SourceError,
+    shred::{StreamConfig, StreamStats, run_stream_with_stats},
+    write_envelope,
+};
+use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;
 
@@ -28,6 +39,97 @@ enum Command {
     /// Exits 1 if no shred arrived, a frame did not parse, the node reported an error, or a tracked contract
     /// emitted a log that does not decode.
     Tail(TailArgs),
+    /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
+    /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from
+    /// shreds, or from the sealed state at the end.
+    Follow(FollowArgs),
+}
+
+#[derive(Debug, Args)]
+struct FollowArgs {
+    /// Config file naming the chain the endpoints must serve.
+    #[arg(long)]
+    config: PathBuf,
+    /// WebSocket endpoint serving the `shreds` subscription.
+    #[arg(long)]
+    ws: Url,
+    /// JSON-RPC endpoint serving sealed blocks.
+    #[arg(long)]
+    rpc: Url,
+    /// Stop after this many seconds. Without it, runs until Ctrl-C.
+    #[arg(long)]
+    seconds: Option<u64>,
+    /// Also write the JSON report to this file.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+/// How often the next sealed block is asked for while the node does not have it yet.
+const SEALED_POLL: Duration = Duration::from_millis(200);
+
+async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
+    let emitters = Emitters::load(&args.config)?;
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
+    let chain_id = provider.get_chain_id().await.wrap_err("eth_chainId")?;
+    if chain_id != emitters.chain_id() {
+        bail!(
+            "{} serves chain {chain_id}, the config is for chain {}",
+            args.rpc,
+            emitters.chain_id()
+        );
+    }
+    // The block being built now is joined part-way, so it is applied from its receipts; shreds take over
+    // from the block after it.
+    let start = provider
+        .get_block_number()
+        .await
+        .wrap_err("eth_blockNumber")?
+        + 1;
+    info!(start, "following");
+
+    // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
+    let (items_tx, items) = mpsc::channel(4096);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let stats = Arc::new(StreamStats::default());
+    let stream = tokio::spawn(run_stream_with_stats(
+        StreamConfig::new(args.ws),
+        items_tx,
+        stop_rx,
+        Arc::clone(&stats),
+    ));
+    let stop = async {
+        // With no limit the deadline is far enough away to never fire.
+        let deadline =
+            tokio::time::sleep(Duration::from_secs(args.seconds.unwrap_or(u64::MAX / 4)));
+        tokio::select! {
+            () = deadline => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    };
+    let report =
+        risex_indexer::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
+    // Stopping is best effort: if the stream task already exited, the send has no receiver and that is fine.
+    let _ = stop_tx.send(true);
+    let _ = stream.await;
+    let report = report?;
+    info!(
+        malformed = stats.malformed.load(Ordering::Relaxed),
+        rpc_errors = stats.rpc_errors.load(Ordering::Relaxed),
+        "shred stream frames that were not shreds"
+    );
+
+    let json = serde_json::to_string_pretty(&report)?;
+    println!("{json}");
+    if let Some(path) = &args.out {
+        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
+    }
+    Ok(
+        if report.digests_equal && report.seal_digest_mismatches == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 #[derive(Debug, Args)]
@@ -183,5 +285,6 @@ async fn main() -> eyre::Result<ExitCode> {
     match Cli::parse().command {
         Command::Scan(args) => scan(args).await,
         Command::Tail(args) => tail(args).await,
+        Command::Follow(args) => follow(args).await,
     }
 }

@@ -3625,6 +3625,7 @@ dependencies = [
  "clap",
  "eyre",
  "risex-abi",
+ "risex-order",
  "risex-source",
  "serde",
  "serde_json",
@@ -3633,6 +3634,17 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "risex-order"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "proptest",
+ "risex-source",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

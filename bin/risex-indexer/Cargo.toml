@@ -9,10 +9,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-alloy = { workspace = true, features = ["std", "serde"] }
+alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http"] }
 clap = { version = "4", features = ["derive"] }
 eyre = "0.6"
 risex-abi.workspace = true
+risex-order.workspace = true
 risex-source.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,3 +22,6 @@ toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

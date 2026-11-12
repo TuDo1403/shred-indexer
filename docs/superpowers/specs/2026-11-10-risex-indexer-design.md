@@ -184,11 +184,24 @@ chunk), and per-segment funding and fee snapshots.
 ## 8. Ordering, versioning, rollback
 
 - Every delta carries `(block, tx_idx)`. State is defined after each tx, not only after each block.
-- Shreds are applied as they arrive. Each unsealed tx records inverse operations in an undo journal.
-- **Seal check (call):** when a block seals, the orderer compares the receipts root computed from the applied shreds
-  with the sealed header's `receiptsRoot`. On a match the journal for that block is dropped. On a mismatch the block
-  is undone and re-applied from `eth_getBlockReceipts`. The builder must confirm the OP receipt encoding makes this
-  comparison exact; the fallback is to compare against fetched receipts directly.
+- Shreds are applied as they arrive, to a pending state. Decided in plan 6
+  (`docs/audit/2026-11-live-ordering.md`), replacing the undo journal and the receipts-root comparison first
+  written here:
+  - **Two states, no undo journal.** The follower keeps a sealed copy and a pending copy of the state. A
+    rollback is `pending = sealed.clone()`. State memory doubles and every transaction is applied twice; no
+    mutation needs an inverse. Measured rollback rate on mainnet: 1 in 601 blocks, in each of two 600-second
+    runs.
+  - **The seal check compares with fetched receipts**, one `eth_getBlockReceipts` per block, which also feeds
+    the sealed state. No receipts root is recomputed.
+  - **A block matches when its log-bearing `(tx_hash, logs)` sequence and its timestamp match.** Transactions
+    without logs change no reducer state. Measured: shreds carry every transaction of the block, but the hash
+    they give the system deposit transaction at position 0 usually differs from the sealed one, so log-less
+    transactions cannot be part of the rule. On a match the block is sealed from shreds. Otherwise pending is
+    rolled back, when it holds anything at or after that block, and the block is applied from its receipts.
+  - Both rollbacks seen were a sealed block fetched before the block's last shreds arrived. No shred log and
+    no shred timestamp differed from the sealed block in 1,194 blocks.
+  - Shreds are buffered for at most 64 blocks past the sealed tip; a block further ahead is applied from its
+    receipts.
 - Snapshots are taken only at sealed blocks, so they never contain state that can roll back.
 - **Contract upgrades (call):** the reducer has versions keyed by activation block. If a proxy `Upgraded` event
   points at an implementation the binary does not know, the service marks state unverified and alerts.
@@ -363,8 +376,8 @@ snapshot age, segment bytes written.
   the book config, which emits nothing. Bootstrap or a storage read has to supply them.
 - Fee tiers are reduced but not yet compared with storage.
 - Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. The reducer
-  takes it per block (`State::begin_block`). Which timestamp a transaction inside an unsealed shred saw is
-  open. Owner: the shred-source plan.
+  takes it per block (`State::begin_block`). A transaction inside an unsealed shred is applied
+  with the shred's `blockTimestamp`, which equalled the sealed timestamp in all 1,194 blocks of plan 6's runs.
 - Events with no mainnet transaction since the v0.1.30 upgrade are unaudited: ADL, collateral transfer, market
   config and market fee-tier changes, market lock, failed batch items, and others listed in the audit.
 - Mainnet runs contracts v0.1.30 (active from block 26,616,862). Layouts and roots are built from that tag; the
@@ -372,7 +385,16 @@ snapshot age, segment bytes written.
 - Re-measure volume and compression on a peak-trading window.
 - The 128-slot order bitmap is per user per market book (the order registry lives inside each market book).
 - Whether a missed shred can be refetched. The risk bot's stream client only reports the gap today.
-- Confirm how often shreds are replaced at seal time on mainnet.
+- Shreds were never replaced at seal time in plan 6's runs (1,194 blocks). The only rollbacks, 1 in 601
+  blocks, were sealed receipts arriving before a block's last shreds.
+- Sealed-block reorgs are not handled: sealed blocks are treated as final, and `Block` carries no parent hash
+  to detect one.
+- The reducer state is not wired into the follower yet. A state can only be applied live from a full start
+  state, which the bootstrap plan provides; until then `risex-indexer follow` follows a digest.
+- The hash a shred gives the system deposit transaction (position 0, no logs) is usually the previous block's.
+  Nothing may key on the hash of a log-less shred transaction. Cause not found; a node-side question.
+- The live paths the runs did not contain rest on unit and property tests: a stream gap, a reconnect, a
+  sealed-side stall past the 64-block buffer cap.
 - Largest risk: porting the deferred-settlement queue and projection math exactly. Mitigated so far by chunk
   checkpoints and the mainnet replay of plan 4; differential fuzzing and shred storage diffs are still to come.
 - Second risk: gaps that make historical replay impossible without traces (section 11).

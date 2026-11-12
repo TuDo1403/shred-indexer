@@ -244,11 +244,16 @@ Consequences of having no log:
 Snapshots
 
 - Taken at sealed blocks every K blocks; K is left to the builder.
-- **Format (call):** a plain serialized format (bincode) compressed with zstd, not a zero-copy layout, so a snapshot
-  loads on a different CPU architecture.
-- Header: schema version, reducer version, block number and hash, last applied tx and log index, checksum, state
-  hash. The body includes the event-id registry.
-- A binary with a different reducer version refuses the snapshot and re-bootstraps.
+- **Format (call):** a plain serialized format (bincode), not a zero-copy layout, so a snapshot loads on a
+  different CPU architecture. Built in plan 7 (`crates/risex-store`): bincode 2 in serde mode, **not compressed
+  yet**. The mainnet state (24,948 users, 54 markets with their books) is 4.26 MB; zstd would make it 2.5 MB and
+  is added when a snapshot is large enough to matter.
+- Header as built: schema version, reducer version, chain id, block number, hash and timestamp, keccak of the
+  body. A snapshot is always as of the end of a block, so there is no transaction or log index. A state hash
+  that is equal across machines is not built: the body's bytes depend on hash-map order.
+- A binary with a different reducer version refuses the snapshot and re-bootstraps. The reducer version is the
+  `risex-state` crate version, the contracts tag and `STATE_REVISION`, a number bumped by hand when the state's
+  encoding or meaning changes; a test pins the encoding of a fixed state to it.
 - Moving machines: copy the snapshot, start the binary; it catches up from the chain.
 
 ## 11. Event-completeness audit and gap policy
@@ -287,8 +292,18 @@ resting gaps at placement. The audit also lists what it did not exercise.
 
 ## 11a. Bootstrap from a pinned block
 
-- `risex-bootstrap` reads the full perps state at one sealed block, pinned by block hash, and writes it as a
-  snapshot in the normal format. The reducer then starts from that snapshot like any other restart.
+- `risex-audit bootstrap` (plan 7; a command of the audit tool, not a binary of its own, because the storage
+  layout, the roots and the book importer live there) reads the full perps state at one sealed block and writes
+  it as a snapshot in the normal format. The reducer then starts from that snapshot like any other restart.
+  Reads are pinned by block number, not hash, on the standing assumption that sealed blocks are final; the
+  snapshot records the block's hash.
+- Measured on mainnet: 30,581 requests of 100 `eth_getStorageAt` each, 25 minutes with 32 requests in flight
+  (the archive node answers one in about two seconds whatever the load).
+- Positions are enumerated by reading the second position word of every (market, user), 1.35 million words:
+  leverage and margin mode outlive a flat position and live there. A position whose second word is zero is
+  found through the account's active-market bitmaps. The first word and the resting gaps are read only for
+  accounts found either way. Relayer fee tiers, keyed by address, are read for the relayers the subgraph's
+  event history names.
 - The reducer implements only the contract version live at that block. The builder must confirm which
   risex-contracts commit matches the deployed implementations at the pinned block, from chain state and not from
   checked-in artifacts.
@@ -353,6 +368,16 @@ snapshot age, segment bytes written.
     market with a book.
   - Margin is computed by pure functions (`risex_state::margin`). Folding an account from live state is the
     views plan.
+- After plan 7 (`docs/audit/2026-11-bootstrap-shadow.md`: the whole state imported at one block, 54 books
+  included, and carried by the reducer over 240 recorded blocks and then over 2,820 live blocks through 32
+  rollbacks; no reducer error, no inexact report, and no field differing from a fresh import at the end of
+  either window) this is closed:
+  - The reducer runs from a full start state end to end, not only per transaction, and live inside the
+    follower. `risex-indexer run` is that.
+  - Fee tiers are compared with storage.
+  - No market holds a legacy queue entry: all 54 books import.
+  - A market's step size and step price are read by the bootstrap; a book on another grid than its market's
+    config is not imported.
 - Still inexact or unproven, each detected and reported, never guessed:
   - A resting placement's gap write, and every later credit of that account, when the mark, the stored gaps
     or the book is missing, or when the account's own order was cancelled earlier in the same transaction
@@ -366,15 +391,23 @@ snapshot age, segment bytes written.
   - Paths the replayed window did not contain rest on unit tests: reduce-only adjustments, a settlement call
     stopped by its budget, liquidations in a mirrored market, compaction. The projection with pending chunks
     was compared with the views for one user only. Owner: the differential fuzz of section 12, not yet built.
-  - Legacy queue entries fail the book import by decision; none exists in the six books read. The other 48
-    markets were not read.
+  - Legacy queue entries fail the book import by decision, and the market is then imported without a book;
+    none exists in any of the 54 books, so that path rests on unit tests.
+  - Neither window of plan 7 produced an inexact position or a reducer error: what the comparison excludes
+    for an inexact report, and "record and continue" on the live path, rest on unit tests.
   - A book error cannot come from the chain: the contract reverts every case it names. It means the mirror
     diverged (missed or reordered input, a bad seed, or a contract path the model lacks). Decided 2026-11-12:
     the reducer keeps dropping that market's book without applying the failing event, and the consumer must
     stop, log the market and event, and re-seed that market from chain. Owner: the live pipeline plan.
 - A market that was never seeded cannot be built from `OpenMarket`: its stored step size and step price come from
   the book config, which emits nothing. Bootstrap or a storage read has to supply them.
-- Fee tiers are reduced but not yet compared with storage.
+- Relayer fee tiers are keyed by address: the bootstrap reads them for the relayers the subgraph's event
+  history names (13, none holding a tier now). A relayer missing there has no tier in the snapshot.
+- On a reducer error the live run records it and continues, which is right for verification only. Stopping
+  and re-seeding is still to be built, with periodic snapshots and a cross-machine state hash.
+- The live run rolled back 32 times in 1,648 blocks (1.9 %), all but one because sealed receipts arrived
+  before a block's last shreds; plan 6 saw 1 in 601. Each costs a clone of the whole state. Why the stream
+  ran late that often was not investigated.
 - Margin depends on state plus block timestamp, because a Stork feed can go stale with no event. The reducer
   takes it per block (`State::begin_block`). A transaction inside an unsealed shred is applied
   with the shred's `blockTimestamp`, which equalled the sealed timestamp in all 1,194 blocks of plan 6's runs.
@@ -389,8 +422,6 @@ snapshot age, segment bytes written.
   blocks, were sealed receipts arriving before a block's last shreds.
 - Sealed-block reorgs are not handled: sealed blocks are treated as final, and `Block` carries no parent hash
   to detect one.
-- The reducer state is not wired into the follower yet. A state can only be applied live from a full start
-  state, which the bootstrap plan provides; until then `risex-indexer follow` follows a digest.
 - The hash a shred gives the system deposit transaction (position 0, no logs) is usually the previous block's.
   Nothing may key on the hash of a log-less shred transaction. Cause not found; a node-side question.
 - The live paths the runs did not contain rest on unit and property tests: a stream gap, a reconnect, a

@@ -11,6 +11,9 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http", "reqwest-rustls-tls"] }
 futures-util = "0.3"
+# Not used directly: turns on gzip in the HTTP client alloy builds, which then asks for and decodes
+# compressed answers. A block's receipts are megabytes of JSON at peak and a fifteenth of that compressed.
+reqwest = { version = "0.13", default-features = false, features = ["gzip"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

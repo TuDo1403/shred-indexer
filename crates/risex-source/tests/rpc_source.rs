@@ -119,3 +119,65 @@ async fn live_block_matches_fixture() {
     let want = risex_source::parse_envelope(26_708_390, &std::fs::read(FIXTURE).unwrap()).unwrap();
     assert_eq!(b, want);
 }
+
+/// A block's receipts are megabytes of JSON at peak (2.5 MB measured, 160 KB compressed): the source must
+/// ask for a compressed answer, or a modest link cannot follow the chain.
+#[tokio::test]
+async fn requests_ask_for_a_compressed_answer() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (seen_tx, mut seen) = tokio::sync::mpsc::unbounded_channel::<String>();
+    // Answers every JSON-RPC request with a null result and reports the request's head.
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let seen = seen_tx.clone();
+            tokio::spawn(async move {
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    bytes.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&bytes).to_lowercase();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length: usize = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse().unwrap());
+                    if body.len() < length {
+                        continue;
+                    }
+                    let id = body.split("\"id\":").nth(1).unwrap();
+                    let id: String = id.chars().take_while(char::is_ascii_digit).collect();
+                    let answer = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":null}}");
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+                        answer.len()
+                    );
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                    let _ = seen.send(head.to_owned());
+                    bytes.clear();
+                }
+            });
+        }
+    });
+
+    let mut source = RpcSource::new(url.parse().unwrap());
+    assert!(matches!(
+        source.block(7).await,
+        Err(SourceError::NotYetAvailable(7))
+    ));
+    let head = seen.recv().await.unwrap();
+    let encodings = head
+        .lines()
+        .find_map(|line| line.strip_prefix("accept-encoding:"))
+        .unwrap_or_default();
+    assert!(encodings.contains("gzip"), "request head: {head}");
+}

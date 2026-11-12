@@ -266,6 +266,37 @@ impl State {
     pub fn balances(&self) -> impl Iterator<Item = ((Address, u32), I256)> + '_ {
         self.balances.iter().map(|(key, balance)| (*key, *balance))
     }
+
+    /// Every registered account, by user id, in no particular order.
+    pub fn accounts(&self) -> impl Iterator<Item = (u32, Address)> + '_ {
+        self.accounts
+            .iter()
+            .map(|(user, account)| (*user, *account))
+    }
+    /// Every order-book mirror held, by market, in no particular order.
+    pub fn books(&self) -> impl Iterator<Item = (u16, &Book)> {
+        self.books.iter().map(|(market, book)| (*market, book))
+    }
+    /// Every user fee tier held, in no particular order.
+    pub fn fee_tiers(&self) -> impl Iterator<Item = (u32, FeeTier)> + '_ {
+        self.fee_tiers.iter().map(|(user, tier)| (*user, *tier))
+    }
+    /// Every relayer fee tier held, in no particular order.
+    pub fn relayer_fee_tiers(&self) -> impl Iterator<Item = (Address, FeeTier)> + '_ {
+        self.relayer_fee_tiers
+            .iter()
+            .map(|(relayer, tier)| (*relayer, *tier))
+    }
+    /// Every market fee tier held, in no particular order.
+    pub fn market_fee_tiers(&self) -> impl Iterator<Item = (u16, FeeTier)> + '_ {
+        self.market_fee_tiers
+            .iter()
+            .map(|(market, tier)| (*market, *tier))
+    }
+    /// Everything known of the resting gaps.
+    pub const fn gap_book(&self) -> &GapBook {
+        &self.gaps
+    }
     /// Seeds a token's ERC-20 decimals, needed to scale deposit and withdrawal amounts.
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {
         self.token_decimals.insert(token, decimals);

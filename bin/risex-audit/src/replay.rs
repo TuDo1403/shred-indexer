@@ -151,16 +151,16 @@ pub fn diff_gaps(market: u16, mirrored: &GapBook, stored: &[(u32, Gaps)]) -> Vec
 
 /// One part of the mirrored oracle that differs from the oracle imported from storage.
 #[derive(Debug, Serialize)]
-struct OracleDiff {
+pub(crate) struct OracleDiff {
     /// `market 3` or `feed 0x…`.
-    what: String,
-    mirrored: String,
-    storage: String,
+    pub(crate) what: String,
+    pub(crate) mirrored: String,
+    pub(crate) storage: String,
 }
 
 /// Field differences between the mirrored oracle and the imported one, for markets `1..=markets` and the
 /// feeds storage binds them to.
-fn diff_oracle(mirrored: &Oracle, imported: &Oracle, markets: u16) -> Vec<OracleDiff> {
+pub(crate) fn diff_oracle(mirrored: &Oracle, imported: &Oracle, markets: u16) -> Vec<OracleDiff> {
     let mut out = Vec::new();
     let mut feeds = BTreeSet::new();
     for market in 1..=markets {
@@ -454,7 +454,7 @@ pub struct ReplayArgs {
     pub out: PathBuf,
 }
 
-fn write_jsonl<T: Serialize>(path: &Path, rows: &[T]) -> eyre::Result<()> {
+pub(crate) fn write_jsonl<T: Serialize>(path: &Path, rows: &[T]) -> eyre::Result<()> {
     let file =
         std::fs::File::create(path).wrap_err_with(|| format!("creating {}", path.display()))?;
     let mut out = std::io::BufWriter::new(file);

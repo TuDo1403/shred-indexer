@@ -7,6 +7,7 @@ use risex_audit::{
     import::{self, ImportArgs},
     replay::{self, ReplayArgs},
     report::{self, ReportArgs},
+    statediff::{self, DiffArgs},
     verify::{self, VerifyArgs},
 };
 
@@ -31,6 +32,8 @@ enum Command {
     ImportBook(ImportArgs),
     /// Import the whole state from storage at one block and write it as a snapshot.
     Bootstrap(BootstrapArgs),
+    /// Compare two snapshots of one block field by field; exits with 1 when they differ.
+    DiffSnapshots(DiffArgs),
     /// Replay recorded blocks against the order-book mirror and compare it with storage and the views.
     Replay(ReplayArgs),
 }
@@ -44,5 +47,11 @@ async fn main() -> eyre::Result<()> {
         Command::ImportBook(args) => import::run(&args),
         Command::Replay(args) => replay::run(args).await,
         Command::Bootstrap(args) => bootstrap::run(args).await,
+        Command::DiffSnapshots(args) => {
+            if !statediff::run(&args)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
     }
 }

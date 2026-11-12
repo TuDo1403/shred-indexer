@@ -11,5 +11,6 @@ pub mod locate;
 pub mod replay;
 pub mod report;
 pub mod resolve;
+pub mod statediff;
 pub mod trace;
 pub mod verify;

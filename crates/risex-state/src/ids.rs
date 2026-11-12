@@ -2,9 +2,10 @@
 
 use crate::math::{MathError, WAD};
 use alloy::primitives::U256;
+use serde::{Deserialize, Serialize};
 
 /// `IOrdersManager.OrderSide`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Side {
     /// Bid.
     Buy = 0,

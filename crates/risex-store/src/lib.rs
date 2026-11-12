@@ -1,0 +1,145 @@
+//! The snapshot file: one reducer [`State`] as of the end of one block.
+//!
+//! Layout: a `u32` little-endian header length, the bincode [`Header`], the bincode body (the state). The
+//! header carries the keccak of the body bytes. Not compressed: the mainnet state is small.
+//!
+//! File I/O and nothing else.
+
+use std::{
+    fs::{self, File},
+    io::Write,
+    path::Path,
+};
+
+use alloy::primitives::{B256, keccak256};
+use risex_state::state::State;
+use serde::{Deserialize, Serialize};
+
+/// Version of the file layout and of the state's encoding.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The contracts tag the reducer implements.
+const CONTRACTS_TAG: &str = "v0.1.30";
+
+/// What a snapshot holds and what wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Header {
+    /// [`SCHEMA_VERSION`] of the writer.
+    pub schema: u32,
+    /// [`reducer_version`] of the writer.
+    pub reducer: String,
+    /// Chain the state belongs to.
+    pub chain_id: u64,
+    /// The state is as of the end of this block.
+    pub block: u64,
+    /// Hash of that block.
+    pub block_hash: B256,
+    /// Timestamp of that block, seconds.
+    pub timestamp: u64,
+    /// Keccak of the body bytes.
+    pub checksum: B256,
+}
+
+/// Why a snapshot could not be written or read.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// The file could not be read, written or renamed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The state could not be encoded.
+    #[error(transparent)]
+    Encode(#[from] bincode::error::EncodeError),
+    /// The file is cut short, or its header or body is not what this schema encodes.
+    #[error("snapshot does not decode: {0}")]
+    Decode(String),
+    /// Written with another file layout.
+    #[error("snapshot schema {found}, this binary reads {SCHEMA_VERSION}")]
+    Schema {
+        /// The file's schema version.
+        found: u32,
+    },
+    /// Written by another reducer version: its state may mean something else. Re-bootstrap.
+    #[error("snapshot of reducer {found}, this binary is {}", reducer_version())]
+    Reducer {
+        /// The file's reducer version.
+        found: String,
+    },
+    /// The body is not the one the header was written for.
+    #[error("snapshot body does not match its checksum")]
+    Checksum,
+}
+
+impl From<bincode::error::DecodeError> for StoreError {
+    fn from(error: bincode::error::DecodeError) -> Self {
+        Self::Decode(error.to_string())
+    }
+}
+
+/// The reducer this binary links: the `risex-state` crate version and the contracts tag it implements.
+pub fn reducer_version() -> String {
+    format!("{}+contracts-{CONTRACTS_TAG}", risex_state::VERSION)
+}
+
+/// Writes `state` as the snapshot of `block`. The file appears at `path` whole or not at all: it is
+/// written to `path` + `.tmp` and renamed.
+pub fn write(
+    path: &Path,
+    chain_id: u64,
+    block: u64,
+    block_hash: B256,
+    timestamp: u64,
+    state: &State,
+) -> Result<Header, StoreError> {
+    let config = bincode::config::standard();
+    let body = bincode::serde::encode_to_vec(state, config)?;
+    let header = Header {
+        schema: SCHEMA_VERSION,
+        reducer: reducer_version(),
+        chain_id,
+        block,
+        block_hash,
+        timestamp,
+        checksum: keccak256(&body),
+    };
+    let encoded = bincode::serde::encode_to_vec(&header, config)?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let mut file = File::create(&tmp)?;
+    file.write_all(&(encoded.len() as u32).to_le_bytes())?;
+    file.write_all(&encoded)?;
+    file.write_all(&body)?;
+    file.sync_all()?;
+    fs::rename(&tmp, path)?;
+    Ok(header)
+}
+
+/// Reads a snapshot. Schema, reducer version and checksum are checked, in that order, before the body is
+/// decoded.
+pub fn read(path: &Path) -> Result<(Header, State), StoreError> {
+    let bytes = fs::read(path)?;
+    let config = bincode::config::standard();
+    let cut = || StoreError::Decode("file is cut short".to_owned());
+    let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(cut)?;
+    let (encoded, body) = rest
+        .split_at_checked(u32::from_le_bytes(*len) as usize)
+        .ok_or_else(cut)?;
+    let (header, _): (Header, usize) = bincode::serde::decode_from_slice(encoded, config)?;
+    if header.schema != SCHEMA_VERSION {
+        return Err(StoreError::Schema {
+            found: header.schema,
+        });
+    }
+    if header.reducer != reducer_version() {
+        return Err(StoreError::Reducer {
+            found: header.reducer,
+        });
+    }
+    if keccak256(body) != header.checksum {
+        return Err(StoreError::Checksum);
+    }
+    let (state, used): (State, usize) = bincode::serde::decode_from_slice(body, config)?;
+    if used != body.len() {
+        return Err(StoreError::Decode("bytes left after the state".to_owned()));
+    }
+    Ok((header, state))
+}

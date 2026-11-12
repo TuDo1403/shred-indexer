@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use alloy::primitives::{B256, I256, U256};
+use serde::{Deserialize, Serialize};
 
 /// The freshness limit of a feed whose `maxAgeSeconds` is 0 (`LibStorkFeed.sol:28`).
 pub const DEFAULT_MAX_AGE_SECS: u16 = 150;
@@ -16,7 +17,7 @@ pub const MAX_PRICE: U256 = U256::from_limbs([u64::MAX, (1 << 24) - 1, 0, 0]);
 const NS_PER_SEC: u128 = 1_000_000_000;
 
 /// One price feed: its Stork observation, the oracle's fallback observation, and the feed's policy.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Feed {
     /// Stork's `quantizedValue`, WAD.
     pub stork_value: I256,
@@ -65,7 +66,7 @@ impl Feed {
 }
 
 /// The oracle's per-market inputs of the mark.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct MarketOracle {
     /// Stored impact bid, WAD. 0 = empty side.
     pub impact_bid: U256,
@@ -98,7 +99,7 @@ pub struct Prices {
 /// a market is only *seeded* once its whole state is known: read from storage through [`Oracle::feed_mut`]
 /// / [`Oracle::market_mut`], or, for a feed, announced as new by `FeedRegistered`. Without that there is no
 /// mark: a price computed from a default age limit or default impact prices would be a guess.
-#[derive(Default, Clone, PartialEq, Eq, Debug)]
+#[derive(Default, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Oracle {
     feeds: HashMap<B256, Feed>,
     markets: HashMap<u16, MarketOracle>,

@@ -10,9 +10,10 @@ use crate::{
     position::Position,
 };
 use alloy::primitives::{I256, U256};
+use serde::{Deserialize, Serialize};
 
 /// One level of a taker placement as the events and the book give it.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct TakenLevel {
     /// The level's price, WAD.
     pub price: U256,

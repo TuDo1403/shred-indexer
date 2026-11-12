@@ -10,7 +10,8 @@ workspace = true
 
 [dependencies]
 risex-abi.workspace = true
-alloy = { workspace = true, features = ["std"] }
+alloy = { workspace = true, features = ["std", "serde"] }
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

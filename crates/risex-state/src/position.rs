@@ -5,12 +5,13 @@ use crate::{
     math::{MathError, WAD, div_wad, funding_payment, initial_margin, s_mul_wad},
 };
 use alloy::primitives::{I256, U256};
+use serde::{Deserialize, Serialize};
 
 /// `isolatedUsdcBalance` is a `uint112` on chain.
 const MAX_ISOLATED_BALANCE: u128 = (1 << 112) - 1;
 
 /// `IPerpsAccount.MarginMode`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum MarginMode {
     /// Margined by the account's whole collateral.
     #[default]
@@ -20,7 +21,7 @@ pub enum MarginMode {
 }
 
 /// One stored position, field for field as the contract keeps it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Position {
     /// Base size in WAD: positive long, negative short.
     pub size: i128,

@@ -20,9 +20,10 @@ use crate::{
 };
 use alloy::primitives::{Address, I256, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
+use serde::{Deserialize, Serialize};
 
 /// Why a position is not exact.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Inexact {
     /// A taker placement crossed the position through zero to the other side and was not applied: the
     /// position, its owner's collateral balance and the market's open interest are all stale (R§5.1). Also set,
@@ -164,7 +165,7 @@ macro_rules! fee_tier {
 }
 
 /// One taker placement's levels, summed until its `PlaceOrder` (the contract's transient accumulator, R§2.1).
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) struct TakerFill {
     market: u16,
     user: u32,

@@ -14,3 +14,6 @@ pub mod projection;
 pub mod reduce;
 pub mod state;
 pub mod taker;
+
+/// This crate's version. A snapshot records it: a state written by one reducer is not read by another.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

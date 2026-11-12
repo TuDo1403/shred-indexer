@@ -9,10 +9,11 @@ use crate::{
     reduce::{Inexact, TakerFill},
 };
 use alloy::primitives::{Address, I256, U256};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Contracts {
     /// Emits the fill hooks, OTC matches, leverage, margin and market-config events.
     pub perps_manager: Address,
@@ -33,7 +34,7 @@ pub struct Contracts {
 }
 
 /// One perps market: the config the formulas read, and its running totals.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Market {
     /// Base WAD per size step.
     pub step_size: u64,
@@ -52,7 +53,7 @@ pub struct Market {
 }
 
 /// A market's funding state. Values are plain WAD, not Q128.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Funding {
     /// Accumulated funding per unit of base.
     pub accumulated: i128,
@@ -63,7 +64,7 @@ pub struct Funding {
 }
 
 /// One side of a fee tier, as `IFeeManager.CustomFee` stores it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct CustomFee {
     /// Rate in parts per million; negative is a rebate.
     pub fee_ppm: i16,
@@ -72,7 +73,7 @@ pub struct CustomFee {
 }
 
 /// A fee tier: the maker and taker overrides of one account, relayer or market.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct FeeTier {
     /// Override for resting orders.
     pub maker: CustomFee,
@@ -81,7 +82,7 @@ pub struct FeeTier {
 }
 
 /// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct State {
     pub(crate) contracts: Contracts,
     pub(crate) markets: HashMap<u16, Market>,

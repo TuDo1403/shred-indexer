@@ -12,6 +12,7 @@ pub use query::ProjectedChunk;
 pub use settle::Chunk;
 
 use crate::ids::RestingOrderId;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The longest a level's entry array may grow before it is compacted (Q§2.1).
@@ -95,7 +96,7 @@ pub enum Cancelled {
 }
 
 /// One resting order's metadata (Q§1.5). `claimed` is the decoded value, not the stored plus-one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Order {
     /// Order size in steps.
     pub size_steps: u32,
@@ -121,7 +122,7 @@ impl Order {
 }
 
 /// The steps one taker took at a level in one visit (Q§1.4). It names no maker.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Segment {
     /// Steps taken.
     pub size_steps: u32,
@@ -134,7 +135,7 @@ pub struct Segment {
 }
 
 /// One tick (Q§1.3). `entries[i]` is the raw [`RestingOrderId`] with `seq_id == i + 1`; 0 is a tombstone.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Level {
     /// The FIFO, with tombstones.
     pub entries: Vec<u64>,
@@ -186,7 +187,7 @@ fn trim(orders: &HashMap<u64, Order>, level: &mut Level) {
 }
 
 /// One market's book.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Book {
     step_size: u64,
     step_price: u64,

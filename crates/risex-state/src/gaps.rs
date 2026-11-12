@@ -7,10 +7,11 @@ use crate::{
     position::{MarginMode, Position, to_uint112},
 };
 use alloy::primitives::U256;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `RestingGaps` of one trading account, WAD price per unit size.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Gaps {
     /// Gap of the resting buys.
     pub bid: u128,
@@ -30,7 +31,7 @@ impl Gaps {
 
 /// What is known of every account's resting gaps. A caller that reduces one transaction at a time carries
 /// it from one state to the next.
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct GapBook {
     /// Gaps by `(market, user)`, as last written or seeded.
     entries: BTreeMap<(u16, u32), Gaps>,

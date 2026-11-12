@@ -35,10 +35,14 @@ risex-abi = { path = "crates/risex-abi" }
 risex-order = { path = "crates/risex-order" }
 risex-source = { path = "crates/risex-source" }
 risex-state = { path = "crates/risex-state" }
+risex-store = { path = "crates/risex-store" }
 
 # Version 2 because the first consumer, the Rust risk bot, links alloy 2 and will link these crates in-process.
 alloy = { version = "2", default-features = false }
+# Snapshot encoding (serde mode).
+bincode = { version = "2", default-features = false, features = ["std", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }

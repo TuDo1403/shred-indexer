@@ -3,6 +3,8 @@
 //! A level that does not take the position through zero only adds to an accumulator, applied as one fill at
 //! the placement's end. A level that does is split in three runs around one maker order (Q§3) and each run
 //! is settled as a slice: the slice that crosses zero applies the accumulator and then itself.
+//!
+//! @sol-file src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol
 
 use crate::{
     ids::Side,
@@ -46,7 +48,9 @@ impl Accumulated {
         Ok(())
     }
 
-    /// `_settleAccumulated`: one fill of everything accumulated, if anything.
+    /// One fill of everything accumulated, if anything.
+    ///
+    /// @sol :359 `_settleAccumulated`
     fn settle(
         &mut self,
         position: &mut Position,
@@ -64,9 +68,12 @@ impl Accumulated {
     }
 }
 
-/// `_takerFlipState`: whether a fill of `size` takes the effective size (stored plus pending) through
+/// Whether a fill of `size` takes the effective size (stored plus pending) through
 /// zero, and that effective size. Zero counts as non-negative, so a short bought exactly to zero flips and
 /// a long sold exactly to zero does not.
+///
+/// @sol :462 `_takerFlipState`
+/// Diverges: a size above `type(int256).max` is an error where Solidity's cast wraps.
 fn flip_state(
     stored: i128,
     pending: U256,
@@ -90,8 +97,11 @@ fn flip_state(
 }
 
 /// The trigger step of a level that flips, 1-based within the level's segment, or `None` when it does not
-/// flip (`_loadFlipBoundary`). A short's closing step is rounded up; a long's is the step after its last
-/// closing one.
+/// flip. A short's closing step is rounded up; a long's is the step after its last closing one.
+///
+/// @sol :512 `_loadFlipBoundary`
+/// Diverges: a step above `type(uint32).max` saturates to it where Solidity reverts; such a step is
+/// outside every segment, so the caller finds no boundary there.
 pub fn trigger_step(
     stored_size: i128,
     pending: U256,
@@ -117,6 +127,12 @@ pub fn trigger_step(
 /// The non-empty runs of a flipping level as `(size, quote, fees)`. Each run is quoted on its own for the
 /// boundary maker's side; its trading fee is the difference of the cumulative fee of the quote so far, so
 /// the fees telescope to the level's. Whatever else the level charged goes to its last slice.
+///
+/// @sol :529 `_settleSlices`
+/// @sol :555 `_settleNextSlice`
+/// Diverges: each run's quote is recomputed where Solidity takes the three quotes of the fill boundary.
+/// Diverges: in a liquidation the level's surcharge goes on the last slice where Solidity charges each
+/// slice its share of the raw surcharge and refunds the excess at the flush (R§2.1).
 fn slices(
     level: &TakenLevel,
     runs: &[U256; 3],
@@ -145,6 +161,8 @@ fn slices(
 
 /// The trading fee the slices of a flipping level sum to, for the caller to check against the event's.
 /// `None` for a level with no runs.
+///
+/// @sol :555 `_settleNextSlice`
 pub(crate) fn sliced_taker_fee(
     level: &TakenLevel,
     taker_fee_ppm: i32,
@@ -163,6 +181,9 @@ pub(crate) fn sliced_taker_fee(
 
 /// The levels in order, up to but not including the final flush. Returns the profit realized so far and
 /// what is still accumulated.
+///
+/// @sol :77 onTakeLevel
+/// @sol :576 `_settleSlice`
 fn replay(
     position: &mut Position,
     levels: &[TakenLevel],
@@ -210,6 +231,8 @@ pub(crate) fn pending(
 /// `LibPerpsTradeSettlement` for one placement: accumulate, settle a flipping level as slices, flush.
 /// Returns the realized profit to credit to the taker. `taker_fee_ppm` is the taker's composite rate, which
 /// prices the slices. On error `position` may hold the fills applied before it: pass a copy.
+///
+/// @sol :263 flushPlacement
 pub fn settle_placement(
     position: &mut Position,
     levels: &[TakenLevel],

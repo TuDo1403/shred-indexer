@@ -353,9 +353,12 @@ impl Book {
         })
     }
 
-    /// A new resting order, appended to its level (Q§2.1, `LibPriceLevelQueue.add`): trailing tombstones are
-    /// trimmed first, and a full array is compacted. `filled_steps` are the steps the placement took before
-    /// it rested.
+    /// A new resting order, appended to its level (Q§2.1): trailing tombstones are trimmed first, and a
+    /// full array is compacted. `filled_steps` are the steps the placement took before it rested.
+    ///
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:550 add
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelCompaction.sol:37 tryMakeRoom
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelCompaction.sol:57 trimTrailingTombstonesViaTree
     pub fn rest(
         &mut self,
         id: RestingOrderId,
@@ -453,8 +456,10 @@ impl Book {
         Ok(())
     }
 
-    /// `LibOrderRemoval.remove` (Q§2.3): the open part is dropped, then the order is retained for its
-    /// unclaimed matched steps or removed.
+    /// A cancel (Q§2.3): the open part is dropped, then the order is retained for its unclaimed matched
+    /// steps or removed.
+    ///
+    /// @sol src/libraries/order-book/LibOrderRemoval.sol:34 remove
     pub fn cancel(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
         let Some(open) = self.open_steps(id) else {
             return Ok(Cancelled::Unknown);
@@ -495,8 +500,10 @@ impl Book {
         self.finalize_or_retain(id)
     }
 
-    /// `LibOrderRemoval.finalizeOrRetain`: an order with unclaimed matched steps stays; any other leaves the
-    /// FIFO now, and up to 16 fully claimed heads behind it are finalized with it.
+    /// An order with unclaimed matched steps stays; any other leaves the FIFO now, and up to 16 fully
+    /// claimed heads behind it are finalized with it.
+    ///
+    /// @sol src/libraries/order-book/LibOrderRemoval.sol:85 finalizeOrRetain
     fn finalize_or_retain(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
         let broken = BookError::Inconsistent("order has no entry in its level");
         let order = *self.orders.get(&id.0).ok_or(broken)?;

@@ -134,7 +134,9 @@ pub enum ReduceError {
     },
 }
 
-/// A fill size in steps. The contract only ever fills whole steps (`LibMatchingEngine.sol:339`).
+/// A fill size in steps. The contract only ever fills whole steps.
+///
+/// @sol src/libraries/order-book/LibMatchingEngine.sol:332 `_settleTakeLevel`
 fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
     let broken = BookError::Inconsistent("fill size is not a whole number of steps");
     if step_size == 0 {
@@ -451,6 +453,7 @@ impl State {
                     Side::Sell
                 };
                 // Floored for both parties, whatever their side: not the directional rounding of a book fill.
+                // @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:94 place
                 let quote = mulWad(e.size, e.price)?;
                 let funding = e.accumulatedFundingPayment;
                 self.fill(
@@ -495,6 +498,9 @@ impl State {
             Ev::UpdateLeverage(e) if *emitter == c.perps_manager => {
                 let user = self.user_or_err(&e.account)?;
                 // The event carries leverage in WAD; the position stores the whole number in a uint8.
+                // @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage
+                // Diverges: a fraction of a whole leverage is an error where the contract truncates it
+                // before the call; it then emits the stored whole number, so no event carries a fraction.
                 let (whole, fraction) = e.newLeverage.div_rem(U256::from(WAD));
                 let leverage = u8::try_from(whole)
                     .ok()

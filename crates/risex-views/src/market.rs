@@ -61,8 +61,10 @@ pub fn market_view(state: &State, market: u16) -> Option<MarketView> {
     })
 }
 
-/// Open size, WAD, on `side` at prices at least as good as `price`, the bound included: the contract's
-/// `getTotalSizeUntilPrice`. `None` when the market has no book.
+/// Open size, WAD, on `side` at prices at least as good as `price`, the bound included. `None` when the
+/// market has no book.
+///
+/// @sol src/protocols/order-book/extensions/OrderBookViews.sol:35 getTotalSizeUntilPrice
 pub fn size_until_price(state: &State, market: u16, side: Side, price: U256) -> Option<U256> {
     let book = state.book(market)?;
     let steps: u64 = open(book, side)

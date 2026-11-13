@@ -67,6 +67,13 @@ impl Position {
     /// `LibPerpsPosition.applyFill` (R§2.0), in the same order of operations. `size` and `quote` are the fill's
     /// unsigned base and quote, `fees` what the owner pays (negative for a rebate), `funding` the market's
     /// accumulated funding at the fill. On error the position is unchanged.
+    ///
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:29 leverageWad
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:101 applyFill
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:160 applyProjectedFill
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:252 `_effectiveLeverage`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:272 `_applyStorageTransition`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsMarket.sol:170 shiftOpenInterest
     pub fn apply_fill(
         &mut self,
         funding: i128,

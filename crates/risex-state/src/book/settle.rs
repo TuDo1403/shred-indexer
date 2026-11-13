@@ -90,7 +90,9 @@ impl Book {
         Ok(Operation::Chunk(chunk, segment.match_seq))
     }
 
-    /// `advanceSegment`: the head segment is dropped.
+    /// The head segment is dropped.
+    ///
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:448 advanceSegment
     fn advance_segment(&mut self, tick: u32) {
         // A finalization that emptied the level reset it, cursors included.
         if let Some(level) = self.levels.get_mut(&tick) {

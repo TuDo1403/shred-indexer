@@ -43,7 +43,9 @@ pub struct MarketInput {
     pub maintenance_margin_factor: U256,
 }
 
-/// The sums of the portfolio fold (`IPerpsAccount.sol:62-70`).
+/// The sums of the portfolio fold, the contract's `Totals`.
+///
+/// @sol src/interfaces/exchanges/perps/engine/extensions/IPerpsAccount.sol:62-70 Totals
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Facts {
     /// Realized by the pending chunks, all markets.
@@ -62,12 +64,21 @@ pub struct Facts {
     pub position_mm: U256,
 }
 
+/// The position's leverage in WAD.
+///
+/// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:39 leverageWad
 fn leverage_wad(position: &Position) -> U256 {
+    // A `u8` times 1e18 is below 2^68: the contract's checked multiplication cannot revert.
     U256::from(position.leverage) * U256::from(WAD)
 }
 
 /// What one market adds to the fold. A Cross market gives funding, unsettled and the three margins; an
 /// Isolated one gives usage; both give the pending realized profit.
+/// The reserve is computed for every market: with no resting size it is zero, which is the contract's
+/// shortcut in `_orderReserve`.
+///
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredPortfolioProjection.sol:142 addMarket
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredPortfolioProjection.sol:201 `_orderReserve`
 pub fn market_facts(m: &MarketInput) -> Result<Facts, MathError> {
     let reserve = executionLossReserve(m.gaps, m.buy, m.sell)?;
     let leverage = leverage_wad(&m.position);
@@ -122,7 +133,7 @@ pub fn balances(stored: I256, total: &Facts) -> Result<Balances, MathError> {
     })
 }
 
-/// One Isolated position's own numbers (`LibPerpsMarginMath.sol:202-258`). Its orders are not counted.
+/// One Isolated position's own numbers. Its orders are not counted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Isolated {
     /// `isolatedUsdcBalance + unrealized profit - funding owed`.

@@ -36,9 +36,11 @@ impl Book {
         })
     }
 
-    /// `getCurrentFillBoundary`: the three runs of the level's tail segment around the maker that holds
+    /// The three runs of the level's tail segment around the maker that holds
     /// `trigger_step` (1-based within the segment), as `(before, maker, after)` in steps, and that maker's
     /// side. Call right after the [`Book::take`] that appended the segment.
+    ///
+    /// @sol src/protocols/order-book/extensions/OrderBookViews.sol:58 getCurrentFillBoundary
     pub fn fill_boundary(
         &self,
         tick: u32,

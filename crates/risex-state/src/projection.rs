@@ -25,6 +25,9 @@ pub struct Projected {
 /// `LibDeferredMarketProjection`: each chunk is one `applyFill` on a copy of the stored position, with the
 /// chunk's own quote and the order's fee rate, followed for an Isolated position by the resting-gap credit
 /// from `gaps`, the account's stored gaps in the market (`None` = unknown).
+///
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:176 `_replay`
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:246 `_applyChunk`
 pub fn project(
     stored: Position,
     chunks: &[ProjectedChunk],

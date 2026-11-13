@@ -85,6 +85,9 @@ impl GapBook {
 /// The struct a resting placement stores (M§4.3). `has_buy` / `has_sell`: whether the account had resting
 /// size on that side before the order. A side without any restarts from zero, the order's own side is then
 /// raised to its adverse gap against the placement `mark`. Both sides are written.
+///
+/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:575 `_stage`
+/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:609 `_liveGaps`
 pub fn staged_gaps(
     stored: Gaps,
     has_buy: bool,
@@ -106,7 +109,10 @@ pub fn staged_gaps(
     Ok(staged)
 }
 
-/// Adds the credit of a maker chunk (M§4.8) to `position`, which already holds the chunk's fill. Nothing for a Cross position.
+/// Adds the credit of a maker chunk (M§4.8) to `position`, which already holds the chunk's fill. Nothing
+/// for a Cross position.
+///
+/// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:236 `_creditMakerFill`
 pub(crate) fn credit_maker_chunk(
     position: &mut Position,
     size_before: i128,

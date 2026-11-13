@@ -78,7 +78,7 @@ fn completion_starts_after_the_last_log_bearing_transaction_pending_holds() { //
 
 #[test]
 fn late_shreds_of_a_completed_block_are_dropped() {                       // Review Focus 4
-    // After the completion above, on_shred((N,2)) appends nothing and changes no counter but none.
+    // After the completion above, on_shred((N,2)) appends nothing and changes no counter.
 }
 
 #[test]

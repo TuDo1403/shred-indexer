@@ -811,7 +811,7 @@ impl State {
         tick: u32,
     ) -> Result<(), ReduceError> {
         let inputs = self.books.get(&market).and_then(|book| {
-            let has = |side| book.resting_steps(user, side) != 0;
+            let has = |side| book.has_resting(user, side);
             let mark = self.prices(market)?.mark;
             // `_liveGaps` reads the slot only when a side has resting size: an account with none stages
             // from zero whatever the slot holds, so gaps that were unknown are known again. Not after a

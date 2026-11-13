@@ -225,6 +225,33 @@ fn resting_steps_counts_reduce_only_and_ignores_other_users() {
 }
 
 #[test]
+fn has_resting_is_resting_steps_not_zero() {
+    let mut book = Book::new(STEP, STEP_PRICE, 0);
+    book.rest(RestingOrderId::new(Sell, 7, 0), 3, 0, 100, 0, false)
+        .unwrap();
+    book.rest(RestingOrderId::new(Sell, 7, 127), 2, 0, 101, 0, true)
+        .unwrap();
+    book.rest(RestingOrderId::new(Sell, 9, 0), 4, 0, 100, 0, false)
+        .unwrap();
+    for (user, side) in [(7, Sell), (7, Buy), (8, Sell), (9, Sell), (9, Buy)] {
+        assert_eq!(
+            book.has_resting(user, side),
+            book.resting_steps(user, side) != 0
+        );
+    }
+    // The user's first slot is taken in full, a later one is still open: found past the empty one.
+    book.take(100, 3, 0).unwrap();
+    assert_eq!(book.resting_steps(7, Sell), 2);
+    assert!(book.has_resting(7, Sell));
+    // Everything the user has is taken.
+    book.take(100, 4, 0).unwrap();
+    book.take(101, 2, 0).unwrap();
+    assert_eq!(book.resting_steps(7, Sell), 0);
+    assert!(!book.has_resting(7, Sell));
+    assert!(!book.has_resting(9, Sell));
+}
+
+#[test]
 fn binding_to_a_feed_known_only_from_stork_is_inexact() {
     // Feed X was never seeded: its age limit, halt and fallback-only flags are unknown, so a mark computed
     // from its Stork value alone would be a guess.

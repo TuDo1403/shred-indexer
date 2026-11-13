@@ -17,6 +17,15 @@ impl Book {
             .sum()
     }
 
+    /// Whether [`Self::resting_steps`] is not zero, without summing: stops at the first order with size
+    /// open. The reducer asks this for every resting placement.
+    pub fn has_resting(&self, user: u32, side: Side) -> bool {
+        (0..SLOTS).any(|slot| {
+            self.open_steps(RestingOrderId::new(side, user, slot))
+                .is_some_and(|steps| steps != 0)
+        })
+    }
+
     /// The user's resting orders, both sides: a lookup per slot, no scan of the book.
     pub fn user_orders(&self, user: u32) -> impl Iterator<Item = (RestingOrderId, &Order)> + '_ {
         [Side::Buy, Side::Sell].into_iter().flat_map(move |side| {

@@ -5,7 +5,7 @@
 
 use std::future::Future;
 
-use alloy::primitives::{B256, Log};
+use alloy::primitives::{Address, B256, Log};
 
 mod file;
 mod record;
@@ -23,6 +23,12 @@ pub struct TxLogs {
     pub tx_index: u32,
     /// Hash of the transaction.
     pub tx_hash: B256,
+    /// The transaction's sender. Zero when the source does not carry it.
+    pub from: Address,
+    /// The chain's `logIndex` of the first log, so that `logs[i]` has chain log index `first_log_index + i`
+    /// (a receipt's logs are consecutive). 0 when there are no logs or the source does not carry it. Not part
+    /// of what the orderer compares: shreds carry no log index.
+    pub first_log_index: u32,
     /// Logs in emission order. Empty for a transaction that emitted none.
     pub logs: Vec<Log>,
 }

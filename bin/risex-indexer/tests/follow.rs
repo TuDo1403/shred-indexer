@@ -33,6 +33,8 @@ fn tx(tx_index: u32, seed: u8) -> TxLogs {
     TxLogs {
         tx_index,
         tx_hash: B256::repeat_byte(seed),
+        from: Default::default(),
+        first_log_index: 0,
         logs: vec![Log::new_unchecked(
             Address::repeat_byte(seed),
             vec![B256::repeat_byte(seed)],
@@ -129,6 +131,8 @@ fn digest_ignores_logless_transactions() {
         &TxLogs {
             tx_index: 0,
             tx_hash: B256::repeat_byte(9),
+            from: Default::default(),
+            first_log_index: 0,
             logs: Vec::new(),
         },
     );
@@ -268,8 +272,11 @@ async fn a_block_that_never_seals_ends_the_run_with_an_error() {
     assert!(error.contains("100"), "{error}");
 }
 
-const fn seal(block: Block, from_shreds: bool) -> Ordered {
-    Ordered::Seal { block, from_shreds }
+fn seal(block: Block, from_shreds: bool) -> Ordered {
+    Ordered::Seal {
+        block: std::sync::Arc::new(block),
+        from_shreds,
+    }
 }
 
 const fn pending_tx(block: &Block, tx: TxLogs) -> Ordered {

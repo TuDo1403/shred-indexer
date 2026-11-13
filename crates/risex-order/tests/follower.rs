@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use alloy::primitives::{B256, Bytes, Log};
 use common::{sealed, shred, shred_of, tx_item};
 use proptest::{prelude::*, sample::Index};
@@ -49,7 +51,7 @@ fn seal_applies_every_transaction_to_sealed() {
     let mut f = Follower::new(Trace::default());
     let block = sealed(10, &[1, 2]);
     f.on(&Ordered::Seal {
-        block: block.clone(),
+        block: Arc::new(block.clone()),
         from_shreds: true,
     });
     assert_eq!(f.sealed(), &trace_of(&[block]));

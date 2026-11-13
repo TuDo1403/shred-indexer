@@ -24,11 +24,14 @@ struct Envelope {
 struct RpcReceipt {
     transaction_index: U64,
     transaction_hash: B256,
+    from: Address,
     logs: Vec<RpcLog>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RpcLog {
+    log_index: U64,
     address: Address,
     topics: Vec<B256>,
     data: Bytes,
@@ -51,6 +54,22 @@ pub(crate) fn txs_from_receipts(block: u64, receipts: &Value) -> Result<Vec<TxLo
         .map(|r| {
             let tx_index = u32::try_from(r.transaction_index.to::<u64>())
                 .map_err(|_| malformed(block, "transactionIndex does not fit in u32"))?;
+            let first = r.logs.first().map_or(0, |l| l.log_index.to::<u64>());
+            // The log index is the chain's own and is stored; a gap inside one receipt would make the
+            // stored position of every later log wrong.
+            if let Some(i) = r
+                .logs
+                .iter()
+                .zip(first..)
+                .position(|(l, want)| l.log_index.to::<u64>() != want)
+            {
+                return Err(malformed(
+                    block,
+                    format!("logIndex is not consecutive at log {i} of transaction {tx_index}"),
+                ));
+            }
+            let first_log_index = u32::try_from(first)
+                .map_err(|_| malformed(block, "logIndex does not fit in u32"))?;
             let logs = r
                 .logs
                 .into_iter()
@@ -59,6 +78,8 @@ pub(crate) fn txs_from_receipts(block: u64, receipts: &Value) -> Result<Vec<TxLo
             Ok(TxLogs {
                 tx_index,
                 tx_hash: r.transaction_hash,
+                from: r.from,
+                first_log_index,
                 logs,
             })
         })

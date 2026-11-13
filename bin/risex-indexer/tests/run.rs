@@ -62,6 +62,8 @@ fn deposit(seed: u8, receiver: Address) -> TxLogs {
     TxLogs {
         tx_index: 0,
         tx_hash: B256::repeat_byte(seed),
+        from: Default::default(),
+        first_log_index: 0,
         logs: vec![Log {
             address: CM,
             data: event.encode_log_data(),
@@ -105,7 +107,7 @@ fn reducer_applies_a_deposit_through_the_follower() {
     assert_eq!(balance(follower.pending()), tokens(5));
     assert_eq!(balance(follower.sealed()), tokens(0));
     follower.on(&Ordered::Seal {
-        block,
+        block: std::sync::Arc::new(block),
         from_shreds: true,
     });
     assert_eq!(balance(follower.pending()), tokens(5));
@@ -133,7 +135,7 @@ fn reducer_records_an_error_with_its_block_and_transaction() {
     block.txs = vec![deposit(7, Address::repeat_byte(0xbb))];
     let mut follower = Follower::new(Reducer::new(state()));
     follower.on(&Ordered::Seal {
-        block,
+        block: std::sync::Arc::new(block),
         from_shreds: false,
     });
     let sealed = follower.sealed();
@@ -155,6 +157,8 @@ fn logless_transaction_does_not_touch_the_reducer() {
     let logless = TxLogs {
         tx_index: 0,
         tx_hash: B256::repeat_byte(1),
+        from: Default::default(),
+        first_log_index: 0,
         logs: Vec::new(),
     };
     reducer.apply(START, 1_000, &logless);
@@ -429,6 +433,8 @@ fn unknown_event(emitter: Address) -> TxLogs {
     TxLogs {
         tx_index: 0,
         tx_hash: B256::repeat_byte(0x55),
+        from: Default::default(),
+        first_log_index: 0,
         logs: vec![Log::new_unchecked(
             emitter,
             vec![B256::repeat_byte(0x77)],
@@ -540,6 +546,8 @@ fn blocks_opening_a_market() -> Vec<Block> {
     blocks[1].txs = vec![TxLogs {
         tx_index: 0,
         tx_hash: B256::repeat_byte(0x44),
+        from: Default::default(),
+        first_log_index: 0,
         logs: vec![Log {
             address: PM,
             data: event.encode_log_data(),

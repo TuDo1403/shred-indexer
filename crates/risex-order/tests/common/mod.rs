@@ -48,6 +48,8 @@ pub fn tx(tx_index: u32, seed: u8) -> TxLogs {
     TxLogs {
         tx_index,
         tx_hash: B256::repeat_byte(seed),
+        from: Address::ZERO,
+        first_log_index: 0,
         logs: vec![Log::new_unchecked(
             Address::repeat_byte(seed),
             vec![B256::repeat_byte(seed)],
@@ -61,6 +63,8 @@ pub const fn logless(tx_index: u32, seed: u8) -> TxLogs {
     TxLogs {
         tx_index,
         tx_hash: B256::repeat_byte(seed),
+        from: Address::ZERO,
+        first_log_index: 0,
         logs: Vec::new(),
     }
 }

@@ -49,7 +49,8 @@ fn fixture(dir: &Path) -> ShadowArgs {
         let receipts = json!([{
             "transactionIndex": "0x0",
             "transactionHash": B256::repeat_byte(number as u8 + 100),
-            "logs": [{ "address": CM, "topics": deposit.topics(), "data": deposit.data }],
+            "from": Address::ZERO,
+            "logs": [{ "logIndex": "0x0", "address": CM, "topics": deposit.topics(), "data": deposit.data }],
         }]);
         std::fs::write(
             recordings.join(format!("{number}.json")),
@@ -165,6 +166,7 @@ async fn shadow_keeps_the_sixteen_slowest_transactions() {
         let receipts = json!([{
             "transactionIndex": "0x0",
             "transactionHash": B256::repeat_byte(number as u8 + 100),
+            "from": Address::ZERO,
             "logs": [],
         }]);
         let envelope = write_envelope(

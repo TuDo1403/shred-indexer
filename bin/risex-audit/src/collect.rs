@@ -319,6 +319,8 @@ pub async fn run(args: CollectArgs) -> eyre::Result<()> {
             &TxLogs {
                 tx_index: 0,
                 tx_hash: tx,
+                from: Default::default(),
+                first_log_index: 0,
                 logs,
             },
             &emitters,

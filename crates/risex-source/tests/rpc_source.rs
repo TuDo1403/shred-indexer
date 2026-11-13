@@ -181,3 +181,44 @@ async fn requests_ask_for_a_compressed_answer() {
         .unwrap_or_default();
     assert!(encodings.contains("gzip"), "request head: {head}");
 }
+
+/// Two transactions: the first with one log at index 0, the second with logs at `second`.
+fn two_receipts(second: [u64; 2]) -> (Value, Value) {
+    let hash = format!("0x{}", "ab".repeat(32));
+    let log = |index: u64| {
+        json!({ "logIndex": format!("0x{index:x}"), "address": format!("0x{}", "11".repeat(20)),
+                "topics": [], "data": "0x" })
+    };
+    let receipt = |index: u64, from: u8, logs: Vec<Value>| {
+        json!({ "transactionIndex": format!("0x{index:x}"), "transactionHash": format!("0x{}", "cd".repeat(32)),
+                "blockHash": hash, "from": format!("0x{}", format!("{from:02x}").repeat(20)), "logs": logs })
+    };
+    let receipts = json!([
+        receipt(0, 1, vec![log(0)]),
+        receipt(1, 2, vec![log(second[0]), log(second[1])]),
+    ]);
+    let header =
+        json!({ "hash": hash, "timestamp": "0x1", "number": "0x5", "transactions": hashes(2) });
+    (receipts, header)
+}
+
+#[test]
+fn receipts_give_the_sender_and_the_first_log_index() {
+    let (receipts, header) = two_receipts([3, 4]);
+    let b = block_from_rpc(5, &receipts, &header).unwrap();
+    assert_eq!(b.txs[0].from, alloy::primitives::Address::repeat_byte(1));
+    assert_eq!(
+        (b.txs[1].from, b.txs[1].first_log_index),
+        (alloy::primitives::Address::repeat_byte(2), 3)
+    );
+}
+
+#[test]
+fn a_receipt_whose_logs_are_not_consecutive_is_malformed() {
+    let (receipts, header) = two_receipts([3, 5]);
+    let r = block_from_rpc(5, &receipts, &header);
+    assert!(
+        matches!(r, Err(SourceError::Malformed { block: 5, .. })),
+        "{r:?}"
+    );
+}

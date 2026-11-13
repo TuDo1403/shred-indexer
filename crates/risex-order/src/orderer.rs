@@ -9,7 +9,10 @@
 //! is given the rest (a completion), or is rolled back and given the whole block. So a rollback means that
 //! pending held something the chain does not, or held it in the wrong block or at the wrong time.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    sync::Arc,
+};
 
 use alloy::primitives::{B256, Log};
 use risex_source::{
@@ -45,8 +48,8 @@ pub enum Ordered {
     },
     /// Apply to sealed. `from_shreds` is true when pending already held exactly this block.
     Seal {
-        /// The sealed block.
-        block: Block,
+        /// The sealed block, wrapped once so a consumer can share it without copying its logs.
+        block: Arc<Block>,
         /// Whether the shreds of this block matched it.
         from_shreds: bool,
     },
@@ -169,6 +172,8 @@ pub fn tx_logs(tx: &ShredTx, tx_index: u32) -> TxLogs {
     TxLogs {
         tx_index,
         tx_hash: tx.transaction.hash,
+        from: tx.transaction.from.unwrap_or_default(),
+        first_log_index: 0,
         logs,
     }
 }
@@ -257,6 +262,7 @@ impl Orderer {
                 got: n,
             });
         }
+        let block = Arc::new(block);
         let buf = self.bufs.remove(&n);
         // A block with no buffer was joined part-way, which is a block with shreds missing.
         let mismatch = buf

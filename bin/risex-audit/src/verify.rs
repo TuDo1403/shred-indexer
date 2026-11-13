@@ -1382,6 +1382,8 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
             &TxLogs {
                 tx_index: 0,
                 tx_hash: tx,
+                from: Default::default(),
+                first_log_index: 0,
                 logs: logs.clone(),
             },
             ctx.emitters,

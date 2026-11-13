@@ -3,8 +3,11 @@
 
 mod common;
 
+use alloy::primitives::Address;
 use common::{logless, sealed, sealed_of, shred, shred_of, shred_tx, tx, tx_item};
 use risex_order::{Cause, OrderError, Ordered, Orderer};
+use std::sync::Arc;
+
 use risex_source::{Block, shred::Shred};
 
 /// An orderer started at block 10 that has taken `shreds`; what they emitted is dropped.
@@ -24,16 +27,16 @@ fn seal(orderer: &mut Orderer, block: Block) -> Vec<Ordered> {
     out
 }
 
-const fn from_shreds(block: Block) -> Ordered {
+fn from_shreds(block: Block) -> Ordered {
     Ordered::Seal {
-        block,
+        block: Arc::new(block),
         from_shreds: true,
     }
 }
 
-const fn from_receipts(block: Block) -> Ordered {
+fn from_receipts(block: Block) -> Ordered {
     Ordered::Seal {
-        block,
+        block: Arc::new(block),
         from_shreds: false,
     }
 }
@@ -341,4 +344,14 @@ fn shred_arriving_after_pending_moved_on_rolls_back() {
             tx_item(11, 0, 3)
         ]
     );
+}
+
+#[test]
+fn a_block_seals_from_shreds_though_shreds_carry_no_log_index() {
+    let mut o = after(&[shred(10, 0, 1), shred(11, 0, 2)]);
+    let mut block = sealed(10, &[1]);
+    block.txs[0].first_log_index = 7;
+    block.txs[0].from = Address::repeat_byte(9);
+    assert_eq!(seal(&mut o, block.clone()), [from_shreds(block)]);
+    assert_eq!(o.stats().rollbacks, 0);
 }

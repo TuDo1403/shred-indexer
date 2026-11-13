@@ -195,6 +195,15 @@ impl Totals {
     }
 }
 
+/// The stream as `tail` reads it. Nothing corrects `tail` at the seal, so it keeps the hold that lets a
+/// later copy of a block's first shred replace the first; `run` and `follow` take the first at once.
+pub fn stream_config(ws: Url) -> StreamConfig {
+    StreamConfig {
+        dup_hold: Duration::from_millis(100),
+        ..StreamConfig::new(ws)
+    }
+}
+
 /// Follows the shred stream at `ws` until Ctrl-C or `seconds` elapse, printing a status line every five
 /// seconds and appending one JSON line per relevant shred to `audit`.
 pub async fn run(
@@ -218,7 +227,7 @@ pub async fn run(
     let (stop_tx, stop_rx) = watch::channel(false);
     let stats = Arc::new(StreamStats::default());
     let stream = tokio::spawn(run_stream_with_stats(
-        StreamConfig::new(ws),
+        stream_config(ws),
         items_tx,
         stop_rx,
         Arc::clone(&stats),

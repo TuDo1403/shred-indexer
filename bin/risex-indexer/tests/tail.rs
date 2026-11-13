@@ -177,3 +177,11 @@ mod health {
         );
     }
 }
+
+/// `tail` has no sealed block to correct it, so it keeps the hold that lets a later copy of a block's
+/// first shred replace the first.
+#[test]
+fn tail_holds_a_first_shred_for_its_later_copy() {
+    let config = risex_indexer::tail::stream_config("wss://example.invalid/ws".parse().unwrap());
+    assert_eq!(config.dup_hold, std::time::Duration::from_millis(100));
+}

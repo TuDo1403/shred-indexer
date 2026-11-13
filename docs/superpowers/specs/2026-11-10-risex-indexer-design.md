@@ -303,8 +303,8 @@ the parse is 8 µs at p50. The slowest shreds are now those that wait behind one
 The first version stored no event log (owner decision), and that decision is reversed: from plan 15 the live indexer
 also writes an append-only, compressed log of sealed blocks (`risex-indexer run --log <dir>`; format, size and
 proof in `docs/audit/2026-11-event-log.md`, design in `2026-11-13-history-design.md`). The log is written beside the
-snapshots and nothing in the follow loop waits for it. Disk therefore grows with chain activity: about 1.4 to 1.8
-GB a day at level 9 (the compression measurements in section 4 were of zlib and xz and are superseded by those).
+snapshots and nothing in the follow loop waits for it. Disk therefore grows with chain activity: about 1.1 to 2.3
+GB a day at level 9 (1.6 on average) (the compression measurements in section 4 were of zlib and xz and are superseded by those).
 Snapshots are unchanged and remain the restart point. The rest of this section describes the indexer without the
 log, which is what it still does until the state engine of the design's step 2 reads the log:
 

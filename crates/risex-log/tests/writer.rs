@@ -157,3 +157,20 @@ fn a_failed_disk_stops_the_writer_and_not_the_caller() {
     assert!(stats.failed);
     assert!(stats.dropped > 0);
 }
+
+#[test]
+fn a_damaged_old_segment_does_not_stop_the_writer_from_starting() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = spawn(config(dir.path(), 5, 600)).unwrap();
+    push_range(&first, 0, 12);
+    first.finish();
+    // Rot in the head of the oldest sealed segment: reading it is an error, writing past it is not.
+    let old = dir.path().join("segments/0-4.rxl");
+    let mut bytes = std::fs::read(&old).unwrap();
+    bytes[5] ^= 0xff;
+    std::fs::write(&old, bytes).unwrap();
+    let second = spawn(config(dir.path(), 5, 600)).unwrap();
+    push_range(&second, 12, 14);
+    let stats = second.finish();
+    assert_eq!((stats.written, stats.failed), (2, false));
+}

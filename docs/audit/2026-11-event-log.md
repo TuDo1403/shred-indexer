@@ -188,6 +188,10 @@ Not covered:
   and ends with pending equal to sealed (`a_stalled_log_does_not_delay_the_loop`), and a disk failing under the
   writer stops the writer and not the loop (`a_failed_disk_stops_the_writer_and_not_the_caller`). At the end of a
   run, `finish` waits for the writer to drain: a disk that never answers would hold the process's exit.
+- **A changed contracts label or tracked list on an existing log directory.** The open segment is refused (a
+  `Meta` error) and the indexer does not start with `--log`; a new label or list needs its own directory, or the
+  stale `open.rxl` removed by hand (its unsealed blocks, up to 999, are then a gap). Sealing it under the meta it
+  was written with belongs to the plan that adds contract versions.
 - **Backfill and gap filling.** A gap is counted and warned about; nothing fills it yet (plan 17).
 - **Reading while writing from another process.** `Reader` reads the open segment up to its last whole record and
   does not repair it; it was tested against files at rest only.

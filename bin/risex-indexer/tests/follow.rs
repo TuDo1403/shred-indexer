@@ -319,12 +319,37 @@ fn seal_from_shreds_of_a_block_pending_never_saw_is_counted() {
     assert_eq!(check.mismatches, 1);
 }
 
+/// A block applied from its receipts: pending was given its transactions before the seal.
 #[test]
-fn seal_from_receipts_is_never_a_mismatch() {
+fn seal_from_receipts_that_pending_was_given_is_not_a_mismatch() {
+    let block = blocks().remove(0);
     let mut follower = Follower::new(Digest::default());
     let mut check = SealCheck::default();
-    check.on(&seal(blocks().remove(0), false), &mut follower);
+    for tx in &block.txs {
+        check.on(&pending_tx(&block, tx.clone()), &mut follower);
+    }
+    check.on(&seal(block, false), &mut follower);
     assert_eq!(check.mismatches, 0);
+}
+
+/// A completion that left a transaction out: the seal is from receipts, and a later rollback hides the
+/// difference from a comparison at the end.
+#[test]
+fn seal_from_receipts_that_pending_did_not_hold_is_counted() {
+    let block = blocks().remove(0);
+    let mut follower = Follower::new(Digest::default());
+    let mut check = SealCheck::default();
+    check.on(&pending_tx(&block, block.txs[0].clone()), &mut follower);
+    check.on(&seal(block, false), &mut follower);
+    check.on(
+        &Ordered::Rollback {
+            block: START + 1,
+            cause: Cause::Broken,
+        },
+        &mut follower,
+    );
+    assert_eq!(follower.pending(), follower.sealed());
+    assert_eq!(check.mismatches, 1);
 }
 
 // The sealed fetch: bounded, backed off, and loud when it stalls.

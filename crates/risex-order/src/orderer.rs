@@ -278,7 +278,8 @@ impl Orderer {
             let rest = if let Some(held) = held {
                 self.stats.completed_blocks += 1;
                 // After the last log-bearing transaction pending holds: the log-less ones before it
-                // change no state, and their hashes need not be the shreds'.
+                // change no state, and their hashes need not be the shreds'. A log-less one after it that
+                // pending was already given is given again, which changes no state either.
                 held.checked_sub(1)
                     .and_then(|last| {
                         block

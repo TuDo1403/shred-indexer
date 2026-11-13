@@ -2,7 +2,7 @@
 //! its sealed receipts.
 //!
 //! The state here is a [`Digest`], a running hash of what was applied. It proves the ordering mechanism in
-//! two steps. At every seal from shreds, [`SealCheck`] compares what pending held at the end of that block
+//! two steps. At every seal, [`SealCheck`] compares what pending held at the end of that block
 //! with the sealed digest. At the end, once everything pending holds has sealed, the two digests must be
 //! equal. The second alone would prove little: a rollback copies sealed over pending and so hides any
 //! difference before it.
@@ -69,13 +69,14 @@ impl Apply for Digest {
     }
 }
 
-/// Drives a [`Follower`] and checks every seal from shreds: pending, at the end of the sealed block, must
-/// have been exactly the sealed state.
+/// Drives a [`Follower`] and checks every seal: pending, at the end of the sealed block, must have been
+/// exactly the sealed state. That holds for a block applied from its receipts too, and it is the only check
+/// of a completed block, whose pending transactions came partly from shreds and partly from receipts.
 #[derive(Debug, Default)]
 pub struct SealCheck {
     /// The pending digest after the last transaction emitted for each unsealed block.
     pending_at: BTreeMap<u64, Digest>,
-    /// Seals from shreds where pending had not held the sealed state.
+    /// Seals where pending had not held the sealed state.
     pub mismatches: u64,
 }
 
@@ -91,7 +92,7 @@ impl SealCheck {
                 follower.on(item);
                 self.pending_at.split_off(block);
             }
-            Ordered::Seal { block, from_shreds } => {
+            Ordered::Seal { block, .. } => {
                 // A block pending emitted nothing for left pending where the block before did, which is
                 // where sealed stands now.
                 let held = self
@@ -99,7 +100,7 @@ impl SealCheck {
                     .remove(&block.number)
                     .unwrap_or_else(|| follower.sealed().clone());
                 follower.on(item);
-                self.mismatches += u64::from(*from_shreds && held != *follower.sealed());
+                self.mismatches += u64::from(held != *follower.sealed());
             }
         }
     }
@@ -127,7 +128,7 @@ pub struct FollowReport {
     pub late_shreds: u64,
     /// Of those, the shreds of a block that had rolled back: pending lost the block for want of them.
     pub shreds_after_rollback: u64,
-    /// Seals from shreds where pending had not held exactly the sealed state. Must be 0.
+    /// Seals where pending had not held exactly the sealed state. Must be 0.
     pub seal_digest_mismatches: u64,
     /// Whether the pending digest equalled the sealed digest at the end.
     pub digests_equal: bool,

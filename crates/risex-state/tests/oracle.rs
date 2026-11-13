@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{B256, I256, U256};
-use risex_state::oracle::{Feed, MAX_PRICE, Oracle, median3};
+use risex_state::oracle::{Feed, MAX_PRICE, Oracle};
 
 const INDEX: B256 = B256::repeat_byte(1);
 const MARK: B256 = B256::repeat_byte(2);
@@ -154,13 +154,11 @@ fn impact_mid_is_floored() {
         .prices(1, NOW)
         .unwrap();
     assert_eq!(prices.mark, wei(10));
-    assert_eq!(median3(wei(10), wei(1), wei(10)), wei(10));
     // floor(1.5) = 1: a mid rounded up would give 2 and still a mark of 1, so pin the mid through bid/ask.
     let prices = oracle(wei(1), wei(1), 0, wei(1), wei(2))
         .prices(1, NOW)
         .unwrap();
     assert_eq!(prices.mark, wei(1));
-    assert_eq!(median3(wei(3), wei(1), wei(2)), wei(2));
 }
 
 #[test]

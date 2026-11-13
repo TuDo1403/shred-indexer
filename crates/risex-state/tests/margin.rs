@@ -4,11 +4,9 @@
 use alloy::primitives::{I256, U256};
 use risex_state::{
     gaps::Gaps,
-    margin::{
-        CLOSEOUT_MARGIN_FACTOR, Facts, Health, MarketInput, balances, health, isolated,
-        market_facts, reserve, skew,
-    },
+    margin::{Facts, Health, MarketInput, balances, health, isolated, market_facts},
     position::{MarginMode, Position},
+    sol::LibMarginTotals,
 };
 
 const E18: i128 = 1_000_000_000_000_000_000;
@@ -52,21 +50,6 @@ fn isolated_base() -> MarketInput {
     m.position.isolated_balance = 20 * E18 as u128;
     m.order_notional = u(400);
     m
-}
-
-#[test]
-fn skew_takes_the_worse_side() {
-    assert_eq!(skew(2 * E18, u(1), u(5)), Ok(u(3)));
-    assert_eq!(skew(-2 * E18, u(1), u(5)), Ok(u(7)));
-}
-
-#[test]
-fn reserve_rounds_each_side_up() {
-    let half = U256::from(E18 / 2);
-    assert_eq!(
-        reserve(Gaps { bid: 3, ask: 3 }, half, half),
-        Ok(U256::from(4))
-    );
 }
 
 #[test]
@@ -119,7 +102,7 @@ fn balances_follow_the_fold() {
     let mut total = Facts::default();
     let mut m = base();
     m.pnl = i(5);
-    total.add(&market_facts(&m).unwrap()).unwrap();
+    LibMarginTotals::add(&mut total, &market_facts(&m).unwrap()).unwrap();
     let b = balances(i(100), &total).unwrap();
     assert_eq!(b.collateral, i(99));
     assert_eq!(b.cross_balance, i(149));
@@ -129,8 +112,8 @@ fn balances_follow_the_fold() {
 #[test]
 fn facts_add_up_over_markets() {
     let mut total = Facts::default();
-    total.add(&market_facts(&base()).unwrap()).unwrap();
-    total.add(&market_facts(&isolated_base()).unwrap()).unwrap();
+    LibMarginTotals::add(&mut total, &market_facts(&base()).unwrap()).unwrap();
+    LibMarginTotals::add(&mut total, &market_facts(&isolated_base()).unwrap()).unwrap();
     assert_eq!((total.im, total.usage, total.funding), (u(31), u(61), i(6)));
 }
 
@@ -156,5 +139,4 @@ fn health_thresholds() {
     );
     assert_eq!(health(wei(-1), margin), Ok(Health::Closeout));
     assert_eq!(health(I256::ZERO, U256::ZERO), Ok(Health::Healthy));
-    assert_eq!(CLOSEOUT_MARGIN_FACTOR, 666_666_666_666_666_666);
 }

@@ -2,7 +2,11 @@
 
 use crate::{
     ids::Side,
-    math::{MathError, WAD, div_wad, funding_payment, initial_margin, s_mul_wad},
+    math::{MathError, WAD},
+    sol::{
+        FixedPointMathLib::{divWad, sMulWad},
+        LibPerpsMarginMath::{calculateFundingPayment, initialMargin},
+    },
 };
 use alloy::primitives::{I256, U256};
 use serde::{Deserialize, Serialize};
@@ -63,6 +67,14 @@ impl Position {
     /// `LibPerpsPosition.applyFill` (R§2.0), in the same order of operations. `size` and `quote` are the fill's
     /// unsigned base and quote, `fees` what the owner pays (negative for a rebate), `funding` the market's
     /// accumulated funding at the fill. On error the position is unchanged.
+    ///
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:29 leverageWad
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:101 applyFill
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:160 applyProjectedFill
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:252 `_effectiveLeverage`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:272 `_applyStorageTransition`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:302 `_applyProjectedTransition`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsMarket.sol:170 shiftOpenInterest
     pub fn apply_fill(
         &mut self,
         funding: i128,
@@ -78,7 +90,7 @@ impl Position {
         let fill_quote = I256::try_from(quote).map_err(|_| overflow())?;
 
         // Steps 1 and 3: owed funding and fees come out of the quote; the trade's cash flow goes in.
-        let owed_funding = funding_payment(self.size, self.last_funding, funding)?;
+        let owed_funding = calculateFundingPayment(self.size, self.last_funding, funding)?;
         let carried = I256::unchecked_from(self.quote)
             .checked_sub(owed_funding)
             .and_then(|q| q.checked_sub(fees))
@@ -103,6 +115,7 @@ impl Position {
         } else {
             self.leverage
         };
+        // A `u8` times 1e18 is below 2^68: it cannot wrap.
         let leverage_wad = U256::from(leverage) * U256::from(WAD);
         let isolated = self.margin_mode == MarginMode::Isolated;
 
@@ -114,15 +127,12 @@ impl Position {
             && !new_size.is_zero()
         {
             // Flip: the closed leg is realized at the fill's average price, the new leg re-opens at it.
-            let price = div_wad(quote, size)?;
-            let reopened = s_mul_wad(new_size, I256::try_from(price).map_err(|_| overflow())?)?;
+            let price = divWad(quote, size)?;
+            let reopened = sMulWad(new_size, I256::try_from(price).map_err(|_| overflow())?)?;
             pnl = new_quote.checked_add(reopened).ok_or_else(overflow)?;
             if isolated {
-                isolated_balance = to_uint112(initial_margin(
-                    new_size.unsigned_abs(),
-                    price,
-                    leverage_wad,
-                )?)?;
+                isolated_balance =
+                    to_uint112(initialMargin(new_size.unsigned_abs(), price, leverage_wad)?)?;
             }
         } else if new_size.is_zero() {
             pnl = new_quote;
@@ -130,7 +140,7 @@ impl Position {
                 isolated_balance = 0;
             }
         } else if isolated && old_size.unsigned_abs() < new_size.unsigned_abs() {
-            let added = to_uint112(initial_margin(size, div_wad(quote, size)?, leverage_wad)?)?;
+            let added = to_uint112(initialMargin(size, divWad(quote, size)?, leverage_wad)?)?;
             isolated_balance = to_uint112(U256::from(isolated_balance) + U256::from(added))?;
         }
 

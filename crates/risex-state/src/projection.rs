@@ -4,9 +4,9 @@
 use crate::{
     book::ProjectedChunk,
     gaps::{Gaps, credit_maker_chunk},
-    ids::tick_price,
-    math::{MathError, fill_quote, trading_fee},
+    math::MathError,
     position::{MarginMode, Position},
+    sol::{LibOrderBookQuote::quoteMakerFill, LibPerpsFee::tradingFee, LibTick::toPriceUnchecked},
 };
 use alloy::primitives::{I256, U256};
 
@@ -25,6 +25,10 @@ pub struct Projected {
 /// `LibDeferredMarketProjection`: each chunk is one `applyFill` on a copy of the stored position, with the
 /// chunk's own quote and the order's fee rate, followed for an Isolated position by the resting-gap credit
 /// from `gaps`, the account's stored gaps in the market (`None` = unknown).
+///
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:176 `_replay`
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:246 `_applyChunk`
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:237 `_isolatedGaps`
 pub fn project(
     stored: Position,
     chunks: &[ProjectedChunk],
@@ -40,9 +44,10 @@ pub fn project(
     }
     let mut pnl = I256::ZERO;
     for chunk in chunks {
+        // A `u32` times a `u64` is below 2^96: it cannot wrap.
         let size = U256::from(chunk.steps) * U256::from(step_size);
-        let quote = fill_quote(chunk.side, size, tick_price(chunk.tick, step_price))?;
-        let fees = trading_fee(quote, i32::from(chunk.fee_ppm))?;
+        let quote = quoteMakerFill(chunk.side, size, toPriceUnchecked(chunk.tick, step_price))?;
+        let fees = tradingFee(quote, i32::from(chunk.fee_ppm))?;
         let before = position.size;
         let outcome =
             position.apply_fill(chunk.funding, size, quote, fees, chunk.side, max_leverage)?;

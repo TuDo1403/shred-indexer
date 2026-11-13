@@ -11,7 +11,10 @@ mod settle;
 pub use query::ProjectedChunk;
 pub use settle::Chunk;
 
-use crate::ids::RestingOrderId;
+use crate::{
+    ids::RestingOrderId,
+    sol::LibStepMath::{intervalOverlap, saturatingSub},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -156,14 +159,8 @@ pub struct Level {
 impl Level {
     /// `L = sat(C - S)`: steps from the first live order that takers consumed and settlement has not retired.
     pub const fn live_frontier(&self) -> u64 {
-        self.claimable.saturating_sub(self.settled)
+        saturatingSub(self.claimable, self.settled)
     }
-}
-
-/// `overlap(frontier, before, width)` of `LibStepMath`.
-fn overlap(frontier: u64, before: u64, width: u32) -> u32 {
-    // Bounded by `width`, so the cast cannot truncate.
-    frontier.saturating_sub(before).min(u64::from(width)) as u32
 }
 
 /// The order's weight if it is live. A tombstone and an id the book does not hold weigh nothing.
@@ -326,7 +323,7 @@ impl Book {
     }
 
     fn claimable_of(&self, order: &Order) -> u32 {
-        overlap(
+        intervalOverlap(
             self.live_frontier(order.tick),
             self.prefix(order),
             order.queued(),
@@ -356,9 +353,12 @@ impl Book {
         })
     }
 
-    /// A new resting order, appended to its level (Q§2.1, `LibPriceLevelQueue.add`): trailing tombstones are
-    /// trimmed first, and a full array is compacted. `filled_steps` are the steps the placement took before
-    /// it rested.
+    /// A new resting order, appended to its level (Q§2.1): trailing tombstones are trimmed first, and a
+    /// full array is compacted. `filled_steps` are the steps the placement took before it rested.
+    ///
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:550 add
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelCompaction.sol:37 tryMakeRoom
+    /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelCompaction.sol:57 trimTrailingTombstonesViaTree
     pub fn rest(
         &mut self,
         id: RestingOrderId,
@@ -456,8 +456,10 @@ impl Book {
         Ok(())
     }
 
-    /// `LibOrderRemoval.remove` (Q§2.3): the open part is dropped, then the order is retained for its
-    /// unclaimed matched steps or removed.
+    /// A cancel (Q§2.3): the open part is dropped, then the order is retained for its unclaimed matched
+    /// steps or removed.
+    ///
+    /// @sol src/libraries/order-book/LibOrderRemoval.sol:34 remove
     pub fn cancel(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
         let Some(open) = self.open_steps(id) else {
             return Ok(Cancelled::Unknown);
@@ -498,8 +500,10 @@ impl Book {
         self.finalize_or_retain(id)
     }
 
-    /// `LibOrderRemoval.finalizeOrRetain`: an order with unclaimed matched steps stays; any other leaves the
-    /// FIFO now, and up to 16 fully claimed heads behind it are finalized with it.
+    /// An order with unclaimed matched steps stays; any other leaves the FIFO now, and up to 16 fully
+    /// claimed heads behind it are finalized with it.
+    ///
+    /// @sol src/libraries/order-book/LibOrderRemoval.sol:85 finalizeOrRetain
     fn finalize_or_retain(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
         let broken = BookError::Inconsistent("order has no entry in its level");
         let order = *self.orders.get(&id.0).ok_or(broken)?;

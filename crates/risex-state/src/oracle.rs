@@ -2,13 +2,20 @@
 //!
 //! Follows `docs/research/2026-11-mark-price-margin.md` (M§2). The only input no event carries is the block
 //! timestamp, which decides whether a feed observation is still fresh; it is a parameter here.
+//!
+//! @sol-file src/libraries/oracles/LibStorkFeed.sol
 
-use crate::{HashMap, HashSet};
+use crate::{
+    HashMap, HashSet,
+    sol::{FixedPointMathLib::avg, LibMarkPrice::median3},
+};
 
 use alloy::primitives::{B256, I256, U256};
 use serde::{Deserialize, Serialize};
 
-/// The freshness limit of a feed whose `maxAgeSeconds` is 0 (`LibStorkFeed.sol:28`).
+/// The freshness limit of a feed whose `maxAgeSeconds` is 0.
+///
+/// @sol :28 `DEFAULT_MAX_AGE_SECONDS`
 pub const DEFAULT_MAX_AGE_SECS: u16 = 150;
 
 /// The largest price a feed may serve: `type(uint88).max`.
@@ -38,8 +45,19 @@ pub struct Feed {
 impl Feed {
     /// The price the feed serves at block time `now` (seconds), `None` where the contract reverts (M§2.2).
     ///
-    /// Without the transaction pin: a Stork update logged after a transaction's first oracle read is seen
-    /// here and not by the contract. No recorded transaction carries both.
+    /// @sol :274 getPrice
+    /// @sol :282 getPrice
+    /// @sol :370 `_orFallback`
+    /// @sol :382 `_fallback`
+    /// @sol :400 `_offPrimary`
+    /// @sol :408 `_isFallbackOnly`
+    /// @sol :473 `_ageNs`
+    /// @sol :431 `_narrow`
+    /// @sol :452 `_validate`
+    /// @sol :466 resolveMaxAge
+    /// @sol :480 `_secondsToNs`
+    /// Diverges: the per-transaction pin is not modelled: a Stork update logged after a transaction's first
+    /// oracle read is seen here and not by the contract. No recorded transaction carries both.
     pub fn price(&self, now: u64) -> Option<U256> {
         if self.halted {
             return None;
@@ -166,6 +184,13 @@ impl Oracle {
 
     /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market is not
     /// seeded (see [`Oracle::is_seeded`]), or a feed has no price: the contract's views revert there.
+    ///
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:80 getPerpsPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:160 `_viewFeeds`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:171 `_prices`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:184 `_mark`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:196 `_median`
+    /// @sol src/libraries/oracles/LibMarkPrice.sol:82 impactPrices
     pub fn prices(&self, market: u16, now: u64) -> Option<Prices> {
         if !self.is_seeded(market) {
             return None;
@@ -182,8 +207,7 @@ impl Oracle {
         } else {
             p1.into_raw()
         };
-        // Solady `avg`: floor((bid + ask) / 2) without the sum.
-        let p2 = (bid & ask) + ((bid ^ ask) >> 1);
+        let p2 = avg(bid, ask);
         Some(Prices {
             index,
             mark: median3(p1, p2, external),
@@ -191,9 +215,4 @@ impl Oracle {
             ask,
         })
     }
-}
-
-/// `LibMarkPrice.median3`: `c` clamped between `a` and `b`.
-pub fn median3(a: U256, b: U256, c: U256) -> U256 {
-    c.clamp(a.min(b), a.max(b))
 }

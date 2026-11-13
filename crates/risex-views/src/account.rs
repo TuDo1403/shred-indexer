@@ -6,13 +6,14 @@ use alloy::primitives::{I256, U256};
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::Gaps,
-    ids::{Side, tick_price},
+    ids::Side,
     margin::{
         Balances, Facts, Health, Isolated, MarketInput, balances, health, isolated, market_facts,
     },
-    math::{MathError, mul_wad},
+    math::MathError,
     position::{MarginMode, Position},
     projection::project,
+    sol::{FixedPointMathLib::mulWad, LibMarginTotals, LibTick::toPriceUnchecked},
     state::State,
 };
 
@@ -130,7 +131,7 @@ pub(crate) fn fold_with(
         })
         .collect();
     let total = legs.iter().try_fold(Facts::default(), |mut total, leg| {
-        total.add(&leg.facts?).ok()?;
+        LibMarginTotals::add(&mut total, &leg.facts?).ok()?;
         Some(total)
     });
     let stored = stored(state, user);
@@ -149,10 +150,12 @@ pub(crate) fn fold_with(
     }
 }
 
-/// The account's stored collateral: the sum of its WAD balances over the tokens, at par, as
-/// `CollateralManager._storedTotalTokenBalanceInUSDCByUserId` adds them. The contract's loop is over its
-/// supported tokens, which the reducer does not track (`SupportedTokenUpdated`); this one is over every
-/// token with a balance. The two differ only for a balance left in a token whose support was removed.
+/// The account's stored collateral: the sum of its WAD balances over the tokens, at par.
+///
+/// @sol src/protocols/exchanges/perps/collateral/CollateralManager.sol:559 `_storedTotalTokenBalanceInUSDCByUserId`
+/// Diverges: sums every token with a balance where the contract walks its supported tokens, which the
+/// reducer does not track (`SupportedTokenUpdated`). The two differ only for a balance left in a token
+/// whose support was removed.
 fn stored(state: &State, user: u32) -> Option<I256> {
     state.balance_tokens().try_fold(I256::ZERO, |sum, token| {
         sum.checked_add(state.balance(token, user))
@@ -181,7 +184,9 @@ fn fill(
         if !order.reduce_only {
             let open = U256::from(book.open_steps(id).unwrap_or(0)) * step;
             let notional =
-                mul_wad(open, tick_price(order.tick, book.step_price())).map_err(math)?;
+                mulWad(open, toPriceUnchecked(order.tick, book.step_price())).map_err(math)?;
+            // Each notional is below 2^133 (a size below 2^96 times a price below 2^96, over 1e18) and
+            // an account has at most 128 orders a side in a book: the sum cannot wrap.
             leg.order_notional += notional;
         }
     }

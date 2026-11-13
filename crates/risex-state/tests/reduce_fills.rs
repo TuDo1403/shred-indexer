@@ -390,3 +390,13 @@ fn liquidation_levels_use_the_event_liquidation_fee() {
     s.apply(&OM, &place(PM, 7, Sell)).unwrap();
     assert_eq!(s.position(M, 7), long(W, -200 * W + W - 3));
 }
+
+#[test]
+fn a_taker_rate_that_exceeds_int16_with_its_builder_rate_is_an_error() {
+    // No book in this market: the rate reaches the settlement without passing the book's own check.
+    let mut s = state();
+    s.apply(&PM, &take(7, Buy, 100_000, W, 3, 0, 11)).unwrap();
+    let fees = (0, i16::MAX, 1);
+    let place = place_order(PM, ephemeral_wide(7, Buy), 0, 0, fees, false);
+    assert!(matches!(s.apply(&OM, &place), Err(ReduceError::Math(_))));
+}

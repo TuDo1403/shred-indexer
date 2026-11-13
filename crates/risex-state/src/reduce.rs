@@ -11,10 +11,14 @@
 use crate::{
     book::{Book, BookError, Cancelled, Chunk},
     gaps::{Gaps, credit_maker_chunk, staged_gaps},
-    ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
-    math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
+    ids::{RestingOrderId, Side, WideOrderId},
+    math::{MathError, WAD},
     oracle::Prices,
     position::{MarginMode, to_uint112},
+    sol::{
+        FixedPointMathLib::mulWad, LibMathHelper::toWad, LibOrderBookQuote::quoteMakerFill,
+        LibPerpsFee::tradingFee, LibTick::toPriceUnchecked,
+    },
     state::{CustomFee, FeeTier, Funding, Market, State},
     taker::{self, TakenLevel, settle_placement, trigger_step},
 };
@@ -130,7 +134,9 @@ pub enum ReduceError {
     },
 }
 
-/// A fill size in steps. The contract only ever fills whole steps (`LibMatchingEngine.sol:339`).
+/// A fill size in steps. The contract only ever fills whole steps.
+///
+/// @sol src/libraries/order-book/LibMatchingEngine.sol:332 `_settleTakeLevel`
 fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
     let broken = BookError::Inconsistent("fill size is not a whole number of steps");
     if step_size == 0 {
@@ -143,7 +149,10 @@ fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
     u32::try_from(steps).map_err(|_| broken)
 }
 
-/// A base rate plus the builder's, as the contract stores it in an `int16`.
+/// A base rate plus the builder's, as the contract stores it in an `int16`: above that it reverts.
+///
+/// @sol src/protocols/fee/FeeManager.sol:847 `_addBuilderFeeBps`
+/// @sol src/protocols/order-book/OrdersManager.sol:561 `_emitPlaceOrder`
 fn composite_rate(base: i16, builder: u16) -> Result<i16, BookError> {
     i16::try_from(i32::from(base) + i32::from(builder))
         .map_err(|_| BookError::Inconsistent("composite fee rate does not fit int16"))
@@ -320,7 +329,11 @@ impl State {
                     }
                     Ok(id.is_resting() || !segments.is_empty())
                 })?;
-                let taker_fee_ppm = i32::from(e.fee.takerFeeBps) + i32::from(e.fee.builderFeeBps);
+                // The rate the contract charged, which it formed under the same `int16` bound: the event
+                // carries the base rate. Checked here too, for a market without a book.
+                let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)
+                    .map(i32::from)
+                    .map_err(|_| MathError::Overflow)?;
                 let flushed = self.flush_taker(e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
                 Ok(if booked == Some(true) {
                     Applied::Changed
@@ -389,8 +402,9 @@ impl State {
             Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
                 let id = RestingOrderId(e.makerOrderId.to());
                 let (market, user, size) = (e.marketId, id.owner(), U256::from(e.claimSize));
-                let price = tick_price(e.tickLevel.to(), self.market_or_err(market)?.step_price);
-                let quote = fill_quote(id.side(), size, price)?;
+                let price =
+                    toPriceUnchecked(e.tickLevel.to(), self.market_or_err(market)?.step_price);
+                let quote = quoteMakerFill(id.side(), size, price)?;
                 // The chunk is a checkpoint: it must be the one the mirror predicted, at the order's rate.
                 let predicted = self.book_op(market, |book| {
                     book.settle_chunk(Chunk {
@@ -403,7 +417,7 @@ impl State {
                     })
                 })?;
                 if let Some(chunk) = predicted {
-                    let mirrored = trading_fee(quote, i32::from(chunk.fee_ppm))?;
+                    let mirrored = tradingFee(quote, i32::from(chunk.fee_ppm))?;
                     if mirrored != e.makerFee {
                         self.books.remove(&market);
                         return Err(ReduceError::ChunkFee {
@@ -446,7 +460,8 @@ impl State {
                     Side::Sell
                 };
                 // Floored for both parties, whatever their side: not the directional rounding of a book fill.
-                let quote = mul_wad(e.size, e.price)?;
+                // @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:94 place
+                let quote = mulWad(e.size, e.price)?;
                 let funding = e.accumulatedFundingPayment;
                 self.fill(
                     e.marketId,
@@ -490,6 +505,9 @@ impl State {
             Ev::UpdateLeverage(e) if *emitter == c.perps_manager => {
                 let user = self.user_or_err(&e.account)?;
                 // The event carries leverage in WAD; the position stores the whole number in a uint8.
+                // @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage
+                // Diverges: a fraction of a whole leverage is an error where the contract truncates it
+                // before the call; it then emits the stored whole number, so no event carries a fraction.
                 let (whole, fraction) = e.newLeverage.div_rem(U256::from(WAD));
                 let leverage = u8::try_from(whole)
                     .ok()
@@ -729,7 +747,7 @@ impl State {
             .token_decimals
             .get(&token)
             .ok_or(ReduceError::UnknownTokenDecimals(token))?;
-        let amount = I256::try_from(to_wad(raw, decimals)?).map_err(|_| MathError::Overflow)?;
+        let amount = I256::try_from(toWad(raw, decimals)?).map_err(|_| MathError::Overflow)?;
         self.credit(
             token,
             user,
@@ -827,7 +845,7 @@ impl State {
             let ambiguous = self.own_cancels.iter().any(|&(m, u, cancelled)| {
                 (m, u) == (market, user) && !has(cancelled) && stored.side(cancelled) != 0
             });
-            let price = tick_price(tick, book.step_price());
+            let price = toPriceUnchecked(tick, book.step_price());
             (!ambiguous).then(|| (stored, has(Side::Buy), has(Side::Sell), price, mark))
         });
         if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
@@ -876,9 +894,9 @@ impl State {
     ) -> Result<Applied, ReduceError> {
         let m = self.market_or_err(market)?;
         let (step_size, max_leverage) = (m.step_size, m.max_leverage);
-        let price = tick_price(tick, m.step_price);
+        let price = toPriceUnchecked(tick, m.step_price);
         // The level's resting side is the opposite of the taker's.
-        let quote = fill_quote(side.opposite(), size, price)?;
+        let quote = quoteMakerFill(side.opposite(), size, price)?;
         let fees = taker_fee
             .checked_add(liquidation_fee)
             .ok_or(MathError::Overflow)?;
@@ -929,6 +947,7 @@ impl State {
         if let Some((steps, match_seq, boundary)) = taken {
             acc.steps = acc.steps.checked_add(steps).ok_or(MathError::Overflow)?;
             acc.segments.push((tick, match_seq));
+            // A `u32` times a `u64` is below 2^96: it cannot wrap.
             let run = |steps: u32| U256::from(steps) * U256::from(step_size);
             acc.levels.push(TakenLevel {
                 price,

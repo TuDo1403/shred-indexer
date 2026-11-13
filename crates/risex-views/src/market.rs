@@ -3,8 +3,9 @@
 use alloy::primitives::U256;
 use risex_state::{
     book::Book,
-    ids::{Side, tick_price},
+    ids::Side,
     oracle::Prices,
+    sol::LibTick::toPriceUnchecked,
     state::{Funding, State},
 };
 
@@ -47,7 +48,7 @@ pub fn market_view(state: &State, market: u16) -> Option<MarketView> {
             Side::Buy => ticks.max(),
             Side::Sell => ticks.min(),
         };
-        Some(tick_price(tick?, book?.step_price()))
+        Some(toPriceUnchecked(tick?, book?.step_price()))
     };
     Some(MarketView {
         market,
@@ -60,13 +61,16 @@ pub fn market_view(state: &State, market: u16) -> Option<MarketView> {
     })
 }
 
-/// Open size, WAD, on `side` at prices at least as good as `price`, the bound included: the contract's
-/// `getTotalSizeUntilPrice`. `None` when the market has no book.
+/// Open size, WAD, on `side` at prices at least as good as `price`, the bound included. `None` when the
+/// market has no book.
+///
+/// @sol src/protocols/order-book/extensions/OrderBookViews.sol:35 getTotalSizeUntilPrice
+/// @sol src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:639 getTotalSizeUntilPrice
 pub fn size_until_price(state: &State, market: u16, side: Side, price: U256) -> Option<U256> {
     let book = state.book(market)?;
     let steps: u64 = open(book, side)
         .filter(|(tick, _)| {
-            let at = tick_price(*tick, book.step_price());
+            let at = toPriceUnchecked(*tick, book.step_price());
             match side {
                 Side::Buy => at >= price,
                 Side::Sell => at <= price,

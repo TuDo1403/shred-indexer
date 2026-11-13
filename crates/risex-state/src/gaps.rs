@@ -3,8 +3,9 @@
 
 use crate::{
     ids::Side,
-    math::{MathError, mul_wad_up},
+    math::MathError,
     position::{MarginMode, Position, to_uint112},
+    sol::LibPerpsMarginMath::{adverseGap, isolatedFillCredit},
 };
 use alloy::primitives::U256;
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,9 @@ impl GapBook {
 /// The struct a resting placement stores (M§4.3). `has_buy` / `has_sell`: whether the account had resting
 /// size on that side before the order. A side without any restarts from zero, the order's own side is then
 /// raised to its adverse gap against the placement `mark`. Both sides are written.
+///
+/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:575 `_stage`
+/// @sol src/libraries/exchanges/perps/engine/margin/LibPerpsMargin.sol:609 `_liveGaps`
 pub fn staged_gaps(
     stored: Gaps,
     has_buy: bool,
@@ -96,11 +100,8 @@ pub fn staged_gaps(
         bid: if has_buy { stored.bid } else { 0 },
         ask: if has_sell { stored.ask } else { 0 },
     };
-    let adverse = match side {
-        Side::Buy => price.saturating_sub(mark),
-        Side::Sell => mark.saturating_sub(price),
-    };
-    let adverse = u128::try_from(adverse).map_err(|_| MathError::Overflow)?;
+    let adverse = u128::try_from(adverseGap(side == Side::Buy, price, mark))
+        .map_err(|_| MathError::Overflow)?;
     match side {
         Side::Buy => staged.bid = staged.bid.max(adverse),
         Side::Sell => staged.ask = staged.ask.max(adverse),
@@ -108,28 +109,10 @@ pub fn staged_gaps(
     Ok(staged)
 }
 
-/// The quote a maker chunk adds to an Isolated position's margin balance (M§4.8):
-/// `ceil(gap * kept / 1e18)`, where `kept` is the new leg on a flip and the chunk's size otherwise. A
-/// close keeps nothing. `gap` is the stored gap of the maker's side.
-pub fn isolated_fill_credit(
-    size_before: i128,
-    size_after: i128,
-    claim_size: U256,
-    gap: u128,
-) -> Result<U256, MathError> {
-    if size_after == 0 || gap == 0 {
-        return Ok(U256::ZERO);
-    }
-    let flipped = size_before != 0 && (size_before < 0) != (size_after < 0);
-    let kept = if flipped {
-        U256::from(size_after.unsigned_abs())
-    } else {
-        claim_size
-    };
-    mul_wad_up(U256::from(gap), kept)
-}
-
-/// Adds that credit to `position`, which already holds the chunk's fill. Nothing for a Cross position.
+/// Adds the credit of a maker chunk (M§4.8) to `position`, which already holds the chunk's fill. Nothing
+/// for a Cross position.
+///
+/// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:236 `_creditMakerFill`
 pub(crate) fn credit_maker_chunk(
     position: &mut Position,
     size_before: i128,
@@ -140,7 +123,7 @@ pub(crate) fn credit_maker_chunk(
     if position.margin_mode != MarginMode::Isolated {
         return Ok(());
     }
-    let credit = isolated_fill_credit(
+    let credit = isolatedFillCredit(
         size_before,
         position.size,
         claim_size,

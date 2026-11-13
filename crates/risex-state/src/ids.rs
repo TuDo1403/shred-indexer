@@ -1,7 +1,5 @@
 //! Order sides, order-id bit layouts and unit conversions (R§1.2, R§1.4).
 
-use crate::math::{MathError, WAD};
-use alloy::primitives::U256;
 use serde::{Deserialize, Serialize};
 
 /// `IOrdersManager.OrderSide`.
@@ -71,20 +69,4 @@ impl RestingOrderId {
     pub const fn widen(self) -> WideOrderId {
         WideOrderId((self.0 << 1) | 1)
     }
-}
-
-/// Price of a tick in WAD: `tick * stepPrice`, exact.
-pub fn tick_price(tick: u32, step_price: u64) -> U256 {
-    U256::from(tick) * U256::from(step_price)
-}
-
-/// A token amount in its native decimals as WAD: `floor(raw * 1e18 / 10^decimals)`.
-pub fn to_wad(raw_amount: U256, decimals: u8) -> Result<U256, MathError> {
-    let scale = U256::from(10)
-        .checked_pow(U256::from(decimals))
-        .ok_or(MathError::Overflow)?;
-    Ok(raw_amount
-        .checked_mul(U256::from(WAD))
-        .ok_or(MathError::Overflow)?
-        / scale)
 }

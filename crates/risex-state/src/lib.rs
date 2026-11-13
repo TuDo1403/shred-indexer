@@ -14,6 +14,7 @@ pub mod oracle;
 pub mod position;
 pub mod projection;
 pub mod reduce;
+pub mod sol;
 pub mod state;
 pub mod taker;
 

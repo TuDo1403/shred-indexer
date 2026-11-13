@@ -402,6 +402,16 @@ resting gaps at placement. The audit also lists what it did not exercise.
   of another chain or of a block hash the endpoint does not have. What does not: an error on the pending copy,
   a rollback, a stream gap, a lost stream (logged, and the run is reported not ok), a failed periodic snapshot
   write (logged and counted), a failing or silent endpoint (retried for ever, logged as a stall).
+- **The contract mirror and its drift check (plan 14):** the formulas the reducer and the views reproduce are read against the
+  Solidity they came from. `risex_state::sol` has one module per Solidity library and one function per Solidity function, with
+  the Solidity name and argument order; functions that stay where they are cite what they cover. Every such item carries a
+  machine-readable line `@sol <file>:<line> <name>` (the line of the declaration at the pinned tag `v0.1.30`; a deliberate
+  difference is a `Diverges:` line). `risex-audit mirror --contracts <checkout>` extracts each cited item, fingerprints it
+  without comments and whitespace and compares it with `audit/mirror.lock`: at the pin it proves every citation points at what
+  it names; with `--rev` it lists what moved, changed or disappeared, with the Rust item to read again. Run it by hand before
+  and after every contract upgrade and after any change to a `@sol` line (there is no CI). It checks that the Solidity is what
+  the citation says, not that the Rust still computes it: the replay and the verifiers do that. See
+  `docs/audit/2026-11-contract-mirror.md`.
 - **Why not a local EVM for reads:** mirroring contract storage from shred diffs and running the contract's view
   bytecode in revm would be exact by construction, but each read is an interpreted call, orders of magnitude slower
   than a struct read. Storage diffs are used here for verification and gap patching only.

@@ -8,6 +8,7 @@ pub mod decode;
 pub mod import;
 pub mod layout;
 pub mod locate;
+pub mod mirror;
 pub mod replay;
 pub mod report;
 pub mod resolve;

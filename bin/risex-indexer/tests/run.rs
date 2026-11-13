@@ -21,6 +21,7 @@ use risex_indexer::{
     config::Emitters,
     run::{BookConfigs, OnError, Reducer, RunOptions, RunPaths, RunReport, run},
 };
+use risex_log::LogHandle;
 use risex_order::{Cause, Follower, Ordered};
 use risex_source::{Block, BlockSource, TxLogs, shred::StreamItem};
 use risex_state::state::{Contracts, State};
@@ -225,6 +226,21 @@ async fn run_from(
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
+    run_from_logged(dir, source, shreds, options, grids, stop, hurry, None).await
+}
+
+/// [`run_from`] that also writes the event log through `log`.
+#[allow(clippy::too_many_arguments)]
+async fn run_from_logged(
+    dir: &Path,
+    source: impl BlockSource + Send + 'static,
+    shreds: Vec<risex_source::shred::Shred>,
+    options: &RunOptions,
+    grids: &impl BookConfigs,
+    stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
+    log: Option<LogHandle>,
+) -> eyre::Result<RunReport> {
     let paths = paths(dir);
     risex_store::write(
         &paths.snapshot,
@@ -247,7 +263,7 @@ async fn run_from(
         .unwrap();
     }
     drop(tx);
-    run(&paths, options, rx, source, grids, stop, hurry).await
+    run(&paths, options, rx, source, grids, stop, hurry, log).await
 }
 
 /// `blocks` and, unless the test put its own there, the snapshot's block.
@@ -1077,4 +1093,91 @@ async fn a_periodic_snapshot_times_its_copy() {
     .await
     .unwrap();
     assert!(report.snapshot_copy.count >= 1);
+}
+
+fn log_config(dir: &Path) -> risex_log::WriterConfig {
+    risex_log::WriterConfig {
+        dir: dir.join("log"),
+        meta: risex_log::Meta {
+            chain_id: 4153,
+            contracts: "v0.1.30".into(),
+            tracked: vec![CM, PM],
+        },
+        segment_blocks: 1_000,
+        queue: 600,
+        level: 3,
+    }
+}
+
+/// [`run_over`] with the event log in `dir/log`.
+async fn run_over_logged(dir: &Path, blocks: Vec<Block>, log: LogHandle) -> RunReport {
+    let shreds = shreds(&blocks);
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks),
+        latency: POLL,
+    };
+    let grids = Grids::new(Err("no market was opened".to_owned()));
+    let stop = tokio::time::sleep(Duration::from_secs(5));
+    run_from_logged(
+        dir,
+        source,
+        shreds,
+        &options(),
+        &grids,
+        stop,
+        pending(),
+        Some(log),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_with_a_log_writes_every_sealed_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let report = run_over_logged(dir.path(), blocks(5), log).await;
+    let stats = report.log.unwrap();
+    assert_eq!((stats.written, stats.dropped, stats.failed), (5, 0, false));
+    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    assert_eq!(reader.coverage(), [(START, START + 4)]);
+    assert!(report.ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_restarted_from_its_snapshot_leaves_no_gap_and_no_duplicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = risex_log::spawn(log_config(dir.path())).unwrap();
+    run_over_logged(dir.path(), blocks(5), first).await;
+    // The second run starts from the same snapshot, at START, and goes three blocks further.
+    let second = risex_log::spawn(log_config(dir.path())).unwrap();
+    let report = run_over_logged(dir.path(), blocks(8), second).await;
+    let stats = report.log.unwrap();
+    assert_eq!((stats.written, stats.skipped_known, stats.gaps), (3, 5, 0));
+    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    assert_eq!(reader.coverage(), [(START, START + 7)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_log_does_not_delay_the_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let mut config = log_config(dir.path());
+    config.queue = 1;
+    let log = risex_log::spawn_with(config, move |_: &risex_log::LoggedBlock| {
+        let _ = gate.recv();
+        Ok(())
+    })
+    .unwrap();
+    // Let the writer go after the run has had its time; `finish` waits for it at the end.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        drop(release);
+    });
+    let report = run_over_logged(dir.path(), blocks(20), log).await;
+    let stats = report.log.unwrap();
+    assert!(stats.dropped > 0, "{stats:?}");
+    assert_eq!(report.blocks, 20);
+    assert!(report.states_equal);
+    assert!(report.ok());
 }

@@ -24,7 +24,7 @@ pub const SCHEMA_VERSION: u32 = 2;
 const MAX_HEADER_LEN: usize = 4096;
 
 /// The contracts tag the reducer implements.
-const CONTRACTS_TAG: &str = "v0.1.30";
+pub const CONTRACTS_TAG: &str = "v0.1.30";
 
 /// What a snapshot holds and what wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

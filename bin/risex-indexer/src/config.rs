@@ -75,6 +75,14 @@ impl Emitters {
         self.chain_id
     }
 
+    /// The tracked addresses in ascending order: the same list on every start, so that a log written for it
+    /// is recognised as the same.
+    pub fn addresses(&self) -> Vec<Address> {
+        let mut all: Vec<_> = self.names.keys().copied().collect();
+        all.sort_unstable();
+        all
+    }
+
     /// The address configured under `name`. A scan: the map is keyed for the per-log lookup, [`Self::name`].
     pub fn address(&self, name: &str) -> Option<Address> {
         self.names

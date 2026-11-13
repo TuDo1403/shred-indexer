@@ -93,6 +93,17 @@ struct RunArgs {
     /// that a process that dies leaves a recent snapshot. 0 writes it at the end only.
     #[arg(long, default_value_t = 600)]
     snapshot_every: u64,
+    /// Also keep the logs of the tracked contracts of every sealed block in an append-only event log in
+    /// this directory (created if missing; an existing one must be of the same chain and contracts). The
+    /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
+    #[arg(long)]
+    log: Option<PathBuf>,
+    /// Blocks in each sealed segment of the log.
+    #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
+    log_segment_blocks: u64,
+    /// Blocks the log writer's queue holds before the loop drops one instead of waiting.
+    #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
+    log_queue: u64,
 }
 
 #[derive(Debug, Args)]
@@ -231,6 +242,23 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         out_snapshot: args.out_snapshot,
         out: args.out,
     };
+    let log = args
+        .log
+        .map(|dir| {
+            risex_log::spawn(risex_log::WriterConfig {
+                dir,
+                meta: risex_log::Meta {
+                    chain_id: emitters.chain_id(),
+                    contracts: risex_store::CONTRACTS_TAG.to_owned(),
+                    tracked: emitters.addresses(),
+                },
+                segment_blocks: args.log_segment_blocks,
+                queue: usize::try_from(args.log_queue)?,
+                level: risex_log::DEFAULT_LEVEL,
+            })
+            .wrap_err("starting the event log")
+        })
+        .transpose()?;
     let options = RunOptions {
         chain_id: emitters.chain_id(),
         on_error: args.on_error,
@@ -242,7 +270,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
     let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report =
-        risex_indexer::run::run(&paths, &options, items, source, &books, stop, hurry).await;
+        risex_indexer::run::run(&paths, &options, items, source, &books, stop, hurry, log).await;
     close().await;
     let mut report = report?;
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);

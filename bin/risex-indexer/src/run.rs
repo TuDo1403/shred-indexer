@@ -12,11 +12,13 @@ use std::{
     future::Future,
     ops::ControlFlow,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
+use risex_log::{LogHandle, LogStats};
 use risex_order::{Apply, Follower, Ordered, Stats};
 use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::StreamItem};
 use risex_state::state::State;
@@ -360,6 +362,9 @@ pub struct RunReport {
     /// The blocks, first and last, that pending held and that had not sealed when the drain ended (its
     /// timeout, or a second signal). The snapshot is then of the sealed state before them.
     pub unsealed: Option<(u64, u64)>,
+    /// What the event log writer did, when the run had one. Not part of [`RunReport::ok`]: a log that
+    /// dropped blocks or failed leaves a gap for the backfill, and the indexer is as correct as before.
+    pub log: Option<LogStats>,
     /// Where the time of the live path went.
     pub latency: LatencyReport,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
@@ -500,6 +505,11 @@ async fn confirm_grid(
 /// writes the reports and no snapshot. While it runs, the sealed state is also written every
 /// `options.snapshot_every` sealed blocks, to the same path, so that a process that dies leaves a
 /// recent one. If the drain does not finish (see [`drive`]), the sealed state is written where it stands.
+///
+/// With `log`, every sealed block is handed to the event log writer; the loop never waits for it. The
+/// writer is finished, and its counters reported, after the last block and before the final snapshot.
+// Eight because the log joins what a run needs; a struct for them would only move the same fields.
+#[allow(clippy::too_many_arguments)]
 pub async fn run<B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
@@ -508,6 +518,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     books: &impl BookConfigs,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
+    log: Option<LogHandle>,
 ) -> eyre::Result<RunReport> {
     let (header, state) = risex_store::read(&paths.snapshot)
         .wrap_err_with(|| format!("reading {}", paths.snapshot.display()))?;
@@ -563,6 +574,11 @@ pub async fn run<B: BlockSource + Send + 'static>(
             Ordered::Rollback { .. } => return ControlFlow::Continue(()),
             Ordered::Seal { block, from_shreds } => (block, *from_shreds),
         };
+        // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
+        // writer and the backfill account for, and costs the loop one clone and one failed send.
+        if let Some(log) = &log {
+            log.push(Arc::clone(block));
+        }
         end = (block.number, block.hash, block.timestamp);
 
         // Everything in this block that makes the sealed state untrustworthy.
@@ -682,6 +698,14 @@ pub async fn run<B: BlockSource + Send + 'static>(
         ControlFlow::Continue(())
     };
     let followed = drive(start, shreds, sealed, options.poll, stop, hurry, on_item).await?;
+    // The last block is in the queue: wait for the writer to take what it holds. Off the runtime: it syncs.
+    if let Some(log) = log {
+        report.log = Some(
+            tokio::task::spawn_blocking(move || log.finish())
+                .await
+                .wrap_err("the event log writer")?,
+        );
+    }
     // Before the last write: the two would share the temporary file.
     if let Some(write) = writing {
         reap(write, &mut report).await;

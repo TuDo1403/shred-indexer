@@ -14,11 +14,15 @@ mod open;
 mod reader;
 mod record;
 mod segment;
+mod writer;
 
 pub use open::OpenSegment;
 pub use reader::{Blocks, Reader};
 pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
 pub use segment::Meta;
+#[doc(hidden)]
+pub use writer::spawn_with;
+pub use writer::{DEFAULT_LEVEL, LogHandle, LogStats, WriterConfig, spawn};
 
 /// Why the log could not be read or written.
 #[derive(Debug, thiserror::Error)]

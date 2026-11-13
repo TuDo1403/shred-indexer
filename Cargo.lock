@@ -3723,6 +3723,7 @@ dependencies = [
  "eyre",
  "mimalloc",
  "risex-abi",
+ "risex-log",
  "risex-order",
  "risex-source",
  "risex-state",
@@ -3746,6 +3747,7 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror",
+ "tokio",
  "tracing",
  "zstd",
 ]

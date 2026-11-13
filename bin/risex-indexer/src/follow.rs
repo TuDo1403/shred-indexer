@@ -17,7 +17,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use alloy::primitives::{B256, Keccak256};
@@ -187,6 +187,70 @@ pub struct LatencyReport {
     pub shreds_untimed: u64,
     /// The slowest `shred_to_applied` samples, slowest first, at most 16.
     pub slowest: Vec<SlowShred>,
+    /// The slowest consumer calls for a pending transaction, slowest first, at most 16.
+    pub slowest_tx: Vec<SlowCall>,
+    /// The slowest consumer calls for a sealed block, slowest first, at most 8.
+    pub slowest_seal: Vec<SlowCall>,
+    /// For blocks applied from their receipts after catch-up: from the end of the sealed fetch to the
+    /// arrival of each shred of that block that came afterwards. How far the receipts beat the stream.
+    pub tail_shred_late: Summary,
+}
+
+/// One of the slowest consumer calls of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SlowCall {
+    /// Block of the transaction, or the sealed block.
+    pub block: u64,
+    /// The transaction's index and hash; `None` for a seal.
+    pub tx_index: Option<u32>,
+    /// See `tx_index`.
+    pub tx_hash: Option<B256>,
+    /// Logs of the transaction, or transactions of the sealed block.
+    pub items: u32,
+    /// How long the call took.
+    pub micros: u64,
+    /// Wall clock at the start of the call, milliseconds since the Unix epoch: to find the log lines
+    /// around it.
+    pub at_unix_ms: u64,
+}
+
+/// Puts the consumer call for `item`, which began at `began` and took `took`, into `slowest` if it is
+/// among the `keep` slowest so far. The wall clock is read only then, not per call.
+fn keep_slowest(
+    slowest: &mut Vec<SlowCall>,
+    keep: usize,
+    item: &Ordered,
+    began: Instant,
+    took: Duration,
+) {
+    let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+    let at = slowest.partition_point(|s| s.micros >= micros);
+    if at >= keep {
+        return;
+    }
+    let (block, tx_index, tx_hash, items) = match item {
+        Ordered::Tx { block, tx, .. } => {
+            (*block, Some(tx.tx_index), Some(tx.tx_hash), tx.logs.len())
+        }
+        Ordered::Seal { block, .. } => (block.number, None, None, block.txs.len()),
+        Ordered::Rollback { .. } => return,
+    };
+    let started = SystemTime::now().checked_sub(began.elapsed());
+    let at_unix_ms = started
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    slowest.truncate(keep - 1);
+    slowest.insert(
+        at,
+        SlowCall {
+            block,
+            tx_index,
+            tx_hash,
+            items: u32::try_from(items).unwrap_or(u32::MAX),
+            micros,
+            at_unix_ms,
+        },
+    );
 }
 
 /// One of the slowest shreds of a run.
@@ -217,10 +281,14 @@ struct Stages {
     on_rollback: Histogram,
     shreds_untimed: u64,
     slowest: Vec<SlowShred>,
+    slowest_tx: Vec<SlowCall>,
+    slowest_seal: Vec<SlowCall>,
+    tail_shred_late: Histogram,
 }
 
 impl Stages {
     const SLOWEST: usize = 16;
+    const SLOWEST_SEALS: usize = 8;
 
     /// Records a shred whose transactions pending now holds.
     fn applied(&mut self, total: Duration, mut shred: SlowShred) {
@@ -249,6 +317,9 @@ impl Stages {
             on_rollback: self.on_rollback.summary(),
             shreds_untimed: self.shreds_untimed,
             slowest: self.slowest,
+            slowest_tx: self.slowest_tx,
+            slowest_seal: self.slowest_seal,
+            tail_shred_late: self.tail_shred_late.summary(),
         }
     }
 }
@@ -459,6 +530,8 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     // and whether a late shred of it was already logged: one line per block, the rest are counted.
     let mut rolled_back = None;
     let mut late_logged = false;
+    // The last block applied from its receipts after catch-up, and when its fetch ended.
+    let mut from_receipts = None::<(u64, Instant)>;
     let mut out = Vec::new();
     let mut report = FollowReport::default();
     // When the latest shred of each unsealed block arrived.
@@ -539,6 +612,9 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                         orderer.on_shred(&shred, &mut out);
                     } else if block < orderer.next_sealed() {
                         report.late_shreds += 1;
+                        if let Some((_, fetched)) = from_receipts.filter(|(n, _)| *n == block) {
+                            stages.tail_shred_late.record(recv.saturating_duration_since(fetched));
+                        }
                         if rolled_back == Some(block) {
                             report.shreds_after_rollback += 1;
                             if !late_logged {
@@ -581,6 +657,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 // Before the first seal from shreds the run is catching up, which is not a stream fault.
                 if !from_shreds && orderer.stats().seals_from_shreds != 0 {
                     report.receipts_after_catch_up += 1;
+                    from_receipts = Some((number, fetched));
                     if report.receipts_since_shreds == STREAM_LOST_AFTER {
                         warn!(
                             sealed = number,
@@ -635,11 +712,21 @@ pub async fn drive<B: BlockSource + Send + 'static>(
             match item {
                 Ordered::Tx { .. } => {
                     stages.on_tx.record(took);
+                    keep_slowest(&mut stages.slowest_tx, Stages::SLOWEST, &item, began, took);
                     if let Some((_, shred)) = &mut timed {
                         shred.txs += 1;
                     }
                 }
-                Ordered::Seal { .. } => stages.on_seal.record(took),
+                Ordered::Seal { .. } => {
+                    stages.on_seal.record(took);
+                    keep_slowest(
+                        &mut stages.slowest_seal,
+                        Stages::SLOWEST_SEALS,
+                        &item,
+                        began,
+                        took,
+                    );
+                }
                 Ordered::Rollback { .. } => stages.on_rollback.record(took),
             }
             // The consumer ends the run: nothing it was given can be taken further.

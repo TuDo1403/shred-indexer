@@ -539,6 +539,16 @@ async fn report_carries_the_fetch_counters() {
 /// one transaction and one shred without any, each sealed from shreds before the next one's shreds arrive.
 /// So catch-up ends at the seal of the first of the three. `on_tx` runs at every pending transaction.
 async fn follow_live(mut on_tx: impl FnMut()) -> FollowReport {
+    follow_live_items(|item| {
+        if matches!(item, Ordered::Tx { .. }) {
+            on_tx();
+        }
+    })
+    .await
+}
+
+/// [`follow_live`], with `on` run at every item.
+async fn follow_live_items(mut on: impl FnMut(&Ordered)) -> FollowReport {
     let mut blocks = blocks();
     for block in &mut blocks {
         block.number += 1;
@@ -577,9 +587,7 @@ async fn follow_live(mut on_tx: impl FnMut()) -> FollowReport {
         tokio::time::sleep(Duration::from_secs(3600)).await;
     });
     let on_item = async |item: &Ordered| {
-        if matches!(item, Ordered::Tx { .. }) {
-            on_tx();
-        }
+        on(item);
         ControlFlow::Continue(())
     };
     let stop = tokio::time::sleep(Duration::from_secs(1));
@@ -734,4 +742,117 @@ async fn a_panic_in_the_sealed_source_is_an_error_not_a_hang() {
     let run = drive(START, rx, Panics, POLL, pending(), pending(), on_item);
     let result = tokio::time::timeout(Duration::from_secs(60), run).await;
     assert!(result.unwrap().is_err());
+}
+
+// The slowest consumer calls, and the shreds that follow their block's receipts.
+
+#[tokio::test(start_paused = true)]
+async fn the_slowest_calls_are_named() {
+    // The first transaction of the second live block, and that block's seal.
+    let slow_tx = B256::repeat_byte(3);
+    let report = follow_live_items(|item| {
+        let slow = match item {
+            Ordered::Tx { tx, .. } => tx.tx_hash == slow_tx,
+            Ordered::Seal { block, .. } => block.number == START + 2,
+            Ordered::Rollback { .. } => false,
+        };
+        if slow {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    })
+    .await;
+    let l = &report.latency;
+    let first = &l.slowest_tx[0];
+    assert_eq!(
+        (first.block, first.tx_index, first.tx_hash, first.items),
+        (START + 2, Some(0), Some(slow_tx), 1)
+    );
+    assert!(first.micros >= 5_000 && first.at_unix_ms > 1_700_000_000_000);
+    let seal = &l.slowest_seal[0];
+    assert_eq!(
+        (seal.block, seal.tx_index, seal.tx_hash, seal.items),
+        (START + 2, None, None, 2)
+    );
+    assert!(seal.micros >= 5_000);
+    // Six pending transactions and four seals in the script.
+    assert_eq!((l.slowest_tx.len(), l.slowest_seal.len()), (6, 4));
+    assert!(l.slowest_tx.windows(2).all(|w| w[0].micros >= w[1].micros));
+    assert!(
+        l.slowest_seal
+            .windows(2)
+            .all(|w| w[0].micros >= w[1].micros)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_slowest_calls_are_kept() {
+    let blocks: Vec<Block> = (START..START + 20)
+        .map(|number| Block {
+            number,
+            hash: B256::ZERO,
+            timestamp: number,
+            txs: vec![tx(0, 1), tx(1, 2)],
+        })
+        .collect();
+    let (_tx, rx) = mpsc::channel(64);
+    let source = VecSource {
+        blocks,
+        latency: POLL,
+    };
+    let on_item = async |_: &Ordered| ControlFlow::Continue(());
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    let report = drive(START, rx, source, POLL, stop, pending(), on_item)
+        .await
+        .unwrap();
+    let l = &report.latency;
+    assert_eq!((l.on_tx.count, l.on_seal.count), (40, 20));
+    assert_eq!((l.slowest_tx.len(), l.slowest_seal.len()), (16, 8));
+    assert_eq!(l.slowest_tx[0].micros, l.on_tx.max_us);
+    assert_eq!(l.slowest_seal[0].micros, l.on_seal.max_us);
+}
+
+/// Block 100 seals from its shreds, which ends catch-up. Block 101 seals from its receipts with its second
+/// shred missing; that shred arrives next. A repeated shred of block 100 is late too, and is not timed:
+/// its block did not come from receipts.
+#[tokio::test(start_paused = true)]
+async fn shreds_after_a_block_sealed_from_receipts_are_timed() {
+    let shreds = shreds(&blocks());
+    let open = Arc::new(AtomicU64::new(0));
+    let source = GatedSource {
+        blocks: blocks(),
+        open: Arc::clone(&open),
+    };
+    let (tx, rx) = mpsc::channel(64);
+    let script = tokio::spawn(async move {
+        let step = Duration::from_millis(100);
+        for shred in &shreds[..2] {
+            tx.send(item(shred.clone())).await.unwrap();
+        }
+        tokio::time::sleep(step).await;
+        open.store(START, Ordering::Relaxed);
+        tokio::time::sleep(step).await;
+        tx.send(item(shreds[2].clone())).await.unwrap();
+        tokio::time::sleep(step).await;
+        open.store(START + 1, Ordering::Relaxed);
+        tokio::time::sleep(step).await;
+        tx.send(item(shreds[1].clone())).await.unwrap();
+        tx.send(item(shreds[3].clone())).await.unwrap();
+        // Keep the channel open past the end of the run.
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    });
+    let on_item = async |_: &Ordered| ControlFlow::Continue(());
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    let report = drive(START, rx, source, POLL, stop, pending(), on_item)
+        .await
+        .unwrap();
+    script.abort();
+    assert_eq!(
+        (
+            report.stats.seals_from_shreds,
+            report.stats.completed_blocks
+        ),
+        (1, 1)
+    );
+    assert_eq!(report.late_shreds, 2);
+    assert_eq!(report.latency.tail_shred_late.count, 1);
 }

@@ -22,8 +22,9 @@ Goals
   documented gap workaround in section 11.
 - State is exact per transaction index, and matches the contract's **projected** views (stored position plus
   matched-but-unsettled maker fills), not only settled state.
-- No event log is kept. Persistent storage is snapshots only. A reducer change re-bootstraps from chain state
-  (section 11a) instead of replaying a stored log.
+- Reversed by `2026-11-13-history-design.md` (plan 15): an event log of sealed blocks is kept. Snapshots stay
+  the restart point; a reducer change still re-bootstraps from chain state (section 11a) until a later plan
+  replays the log.
 - Read speed is a primary goal: consumers read native Rust structs, not results of a local EVM call.
 - A snapshot can be copied to another machine, including another CPU architecture, and continued from there.
 - Sized for 1,000+ markets and 100,000+ users on one machine.
@@ -45,6 +46,9 @@ Anti-goals
 
 - Language and libraries: Rust, alloy, with foundry/anvil for backtesting.
 - Projected state is required (not settled-only).
+- No event log is kept: **reversed**. The owner approved `2026-11-13-history-design.md`, which keeps an append-only
+  log of every sealed block's logs of the tracked contracts (built in plan 15, `docs/audit/2026-11-event-log.md`).
+  The rest of this document was written under the first decision and says so where it matters.
 - Deployed contracts are fixed. Gaps are reported with a suggested contract fix (section 10).
 - No `eth_call` at runtime.
 - Replay starts from a state read at a pinned recent block, with a reducer for the current contract version only.
@@ -296,11 +300,15 @@ the parse is 8 µs at p50. The slowest shreds are now those that wait behind one
 
 ## 10. Storage and snapshots
 
-No event log is stored (owner decision). Disk holds the last few snapshots and nothing else, so storage does not
-grow with chain activity; it tracks state size (section 9). The compression measurements in section 4 are kept as a
-record in case an audit or backtest archive is wanted later; nothing in this design depends on them.
+The first version stored no event log (owner decision), and that decision is reversed: from plan 15 the live indexer
+also writes an append-only, compressed log of sealed blocks (`risex-indexer run --log <dir>`; format, size and
+proof in `docs/audit/2026-11-event-log.md`, design in `2026-11-13-history-design.md`). The log is written beside the
+snapshots and nothing in the follow loop waits for it. Disk therefore grows with chain activity: about 1.4 to 1.8
+GB a day at level 9 (the compression measurements in section 4 were of zlib and xz and are superseded by those).
+Snapshots are unchanged and remain the restart point. The rest of this section describes the indexer without the
+log, which is what it still does until the state engine of the design's step 2 reads the log:
 
-Consequences of having no log:
+Consequences of not reading the log yet:
 
 - Restart and new machines: load the latest snapshot, then catch up from `eth_getBlockReceipts`, one call per block
   since the snapshot. Snapshot age therefore sets catch-up time.

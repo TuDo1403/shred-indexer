@@ -11,6 +11,7 @@ use risex_audit::{
     bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
     import::{self, ImportArgs},
+    log::{self, LogCommand},
     mirror::{self, MirrorArgs},
     replay::{self, ReplayArgs},
     report::{self, ReportArgs},
@@ -60,6 +61,9 @@ enum Command {
     /// Check the `@sol` citations against a contracts checkout: at the pinned revision every citation
     /// must equal the lock; at another revision exits with 1 when a cited item changed or is gone.
     Mirror(MirrorArgs),
+    /// Event log commands: pack recorded blocks into a log, report what a log holds.
+    #[command(subcommand)]
+    Log(LogCommand),
 }
 
 #[tokio::main]
@@ -81,6 +85,14 @@ async fn main() -> eyre::Result<()> {
         Command::Views(args) => views::run(args).await,
         Command::Stats(args) => stats::run(&args).map(|()| true),
         Command::Mirror(args) => mirror::run(&args),
+        Command::Log(command) => {
+            let json = match command {
+                LogCommand::Pack(args) => serde_json::to_string_pretty(&log::pack(args).await?),
+                LogCommand::Stat(args) => serde_json::to_string_pretty(&log::stat(&args)?),
+            };
+            println!("{}", json?);
+            Ok(true)
+        }
     }?;
     if !passed {
         std::process::exit(1);

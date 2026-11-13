@@ -11,9 +11,10 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use eyre::{WrapErr, ensure};
+use eyre::{WrapErr, bail, ensure};
 use risex_indexer::run::{ErrorRow, InexactRow};
-use risex_source::{BlockSource, FileSource};
+use risex_log::Reader;
+use risex_source::{Block, BlockSource, FileSource};
 use serde::Serialize;
 
 use crate::replay::write_jsonl;
@@ -66,9 +67,13 @@ pub struct ShadowArgs {
     /// The snapshot to start from, as of block `from - 1`.
     #[arg(long)]
     pub snapshot: PathBuf,
-    /// Directory of recorded blocks (`<number>.json`).
+    /// Directory of recorded blocks (`<number>.json`). Give this or `--log`.
+    #[arg(long, conflicts_with = "log", required_unless_present = "log")]
+    pub dir: Option<PathBuf>,
+    /// An event log directory (see the `log` command) to read the blocks from instead. The log holds only
+    /// the transactions that have a log of a tracked contract, so `txs` in the report counts those.
     #[arg(long)]
-    pub dir: PathBuf,
+    pub log: Option<PathBuf>,
     /// First block applied.
     #[arg(long)]
     pub from: u64,
@@ -83,6 +88,25 @@ pub struct ShadowArgs {
     pub out: PathBuf,
 }
 
+/// Where the blocks come from.
+enum Blocks<'a> {
+    Files(FileSource),
+    Log(risex_log::Blocks<'a>),
+}
+
+impl Blocks<'_> {
+    /// Block `number`, which for a log must be the next one of the range it was opened for.
+    async fn next(&mut self, number: u64) -> eyre::Result<Block> {
+        match self {
+            Self::Files(source) => Ok(source.block(number).await?),
+            Self::Log(blocks) => Ok(blocks
+                .next()
+                .ok_or_else(|| eyre::eyre!("the log ended before block {number}"))??
+                .to_block()),
+        }
+    }
+}
+
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (header, mut state) = risex_store::read(&args.snapshot)
@@ -94,14 +118,24 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         header.block + 1,
         args.from
     );
-    let mut source = FileSource::new(&args.dir);
+    // The reader outlives the iterator that borrows it.
+    let reader;
+    let mut blocks = match (&args.dir, &args.log) {
+        (Some(dir), None) => Blocks::Files(FileSource::new(dir)),
+        (None, Some(log)) => {
+            reader =
+                Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
+            Blocks::Log(reader.blocks(args.from, args.to))
+        }
+        _ => bail!("give --dir or --log, not both"),
+    };
     let mut report = ShadowReport::default();
     let (mut errors, mut inexact) = (Vec::new(), Vec::new());
     let mut end = (header.block_hash, header.timestamp);
     let mut applying = Duration::ZERO;
     for number in args.from..=args.to {
-        let block = source
-            .block(number)
+        let block = blocks
+            .next(number)
             .await
             .wrap_err_with(|| format!("recorded block {number}"))?;
         state.begin_block(block.timestamp);

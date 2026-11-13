@@ -3702,6 +3702,7 @@ dependencies = [
  "mimalloc",
  "risex-abi",
  "risex-indexer",
+ "risex-log",
  "risex-source",
  "risex-state",
  "risex-store",

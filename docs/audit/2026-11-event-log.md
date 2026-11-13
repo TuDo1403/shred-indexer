@@ -83,8 +83,8 @@ repeated, so it was run down before anything else:
 - The branch at its first commit (`TxLogs` grown by two fields, nothing else): 97,840 against 99,127 (-1.3 %) and
   96,507 against 97,001 (-0.5 %).
 - The branch's head with `main`'s `shadow.rs`: 96,554 against 97,096 (-0.6 %) and 97,999 against 97,018 (+1.0 %).
-- 60 pairs, alternating which goes first, on the head, at a load average that had risen to 10: medians 109,860
-  against 110,058, means of the fastest 80 % 104,710 against 105,069.
+- 60 pairs, alternating which goes first, on the head, with the machine visibly noisier (a maximum of 310,723
+  µs): medians 109,860 against 110,058, means of the fastest 80 % 104,710 against 105,069.
 
 No cause was found and none is claimed: the reducer's code is the same in both binaries, the difference
 reproduced in two sets and did not in four others, and run-to-run the replay moves by 5 % to 9 % between its
@@ -145,8 +145,8 @@ Runs 2 and 3, `shred_to_applied`: 23 / 79 / 319 / 1,663 / 2,443 and 35 / 103 / 3
 afternoon on the same link, is as high or higher (39 and 383), and so are runs 2 and 3. So the difference from the
 last run is the machine and the hour, not the log: stages the writer cannot touch (`shred_queue`, `shred_parse`)
 moved by the same amount. `on_seal`, the one stage that now includes the push of the block to the writer's queue,
-is lower in run 1 than in the control at the median and at p99 (287 and 1,279 against 383 and 1,151: higher at
-p99 by none, lower at the median by 96 µs); it is not shown to differ. These runs cannot show a few microseconds:
+is lower in run 1 than in the control at the median (287 against 383) and higher at p99 (1,279 against 1,151);
+it is not shown to differ. These runs cannot show a few microseconds:
 each stage's figure is a bucket bound, the samples are a seventh of the last run's, and the machine's state
 differs between any two of them by more than that.
 

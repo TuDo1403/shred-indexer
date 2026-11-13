@@ -234,7 +234,13 @@ async fn run_from(
     let (tx, rx) = mpsc::channel(256);
     for shred in shreds {
         let recv = Instant::now();
-        tx.send(StreamItem::Shred { shred, recv }).await.unwrap();
+        tx.send(StreamItem::Shred {
+            shred,
+            recv,
+            parsed: recv,
+        })
+        .await
+        .unwrap();
     }
     drop(tx);
     run(&paths, options, rx, source, grids, stop, hurry).await

@@ -439,7 +439,7 @@ pub async fn drive<B: BlockSource>(
                 break 'follow;
             }
             item = shreds.recv(), if shreds_open => match item {
-                Some(StreamItem::Shred { shred, recv }) => {
+                Some(StreamItem::Shred { shred, recv, .. }) => {
                     let block = shred.block_number;
                     shred_seen = tokio::time::Instant::now();
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
@@ -474,7 +474,7 @@ pub async fn drive<B: BlockSource>(
                     warn!(?after, ?next, ?reason, "shred stream gap");
                 }
                 Some(StreamItem::Connected) => info!("shred stream connected"),
-                Some(StreamItem::Disconnected) => warn!("shred stream disconnected"),
+                Some(StreamItem::Disconnected { bytes, seconds }) => warn!(bytes, seconds, "shred stream disconnected"),
                 None => {
                     shreds_open = false;
                     report.stream_closed = true;

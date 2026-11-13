@@ -29,7 +29,7 @@ fn quantity_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error
     Ok(as_u64(&Value::deserialize(d)?))
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shred {
     #[serde(deserialize_with = "quantity")]
@@ -44,13 +44,13 @@ pub struct Shred {
     pub state_changes: BTreeMap<Address, AccountChange>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ShredTx {
     pub transaction: Tx,
     pub receipt: Receipt,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Tx {
     /// The sender, when the stream carries it.
     #[serde(default)]
@@ -62,7 +62,7 @@ pub struct Tx {
     pub hash: B256,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Receipt {
     #[serde(deserialize_with = "quantity_opt")]
     pub status: Option<u64>,
@@ -70,7 +70,7 @@ pub struct Receipt {
     pub logs: Vec<Log>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Log {
     pub address: Address,
     pub topics: Vec<B256>,
@@ -78,7 +78,7 @@ pub struct Log {
 }
 
 /// Post-shred storage words of one account.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct AccountChange {
     #[serde(default)]
     pub storage: HashMap<U256, U256>,

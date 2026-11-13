@@ -236,7 +236,7 @@ pub async fn run(
             item = items.recv() => match item {
                 Some(StreamItem::Connected) => eprintln!("connected"),
                 // The stream reconnects by itself and reports what was missed as a `Gap` afterwards.
-                Some(StreamItem::Disconnected) => eprintln!("disconnected"),
+                Some(StreamItem::Disconnected { bytes, seconds }) => eprintln!("disconnected after {bytes} bytes in {seconds} s"),
                 Some(StreamItem::Gap { after, next, reason }) => {
                     counter.poison();
                     totals.gaps[match reason {

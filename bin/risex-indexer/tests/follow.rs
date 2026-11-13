@@ -56,7 +56,13 @@ async fn follow(shreds: Vec<Shred>, latency: Duration, stop_after: Duration) -> 
     let (tx, rx) = mpsc::channel(64);
     for shred in shreds {
         let recv = Instant::now();
-        tx.send(StreamItem::Shred { shred, recv }).await.unwrap();
+        tx.send(StreamItem::Shred {
+            shred,
+            recv,
+            parsed: recv,
+        })
+        .await
+        .unwrap();
     }
     drop(tx);
     let source = VecSource {
@@ -155,9 +161,11 @@ fn report_serializes_flat() {
 }
 
 fn item(shred: Shred) -> StreamItem {
+    let recv = Instant::now();
     StreamItem::Shred {
         shred,
-        recv: Instant::now(),
+        recv,
+        parsed: recv,
     }
 }
 

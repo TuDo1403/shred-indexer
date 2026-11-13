@@ -11,6 +11,7 @@ use risex_audit::{
     bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
     import::{self, ImportArgs},
+    mirror::{self, MirrorArgs},
     replay::{self, ReplayArgs},
     report::{self, ReportArgs},
     shadow::{self, ShadowArgs},
@@ -56,6 +57,9 @@ enum Command {
     Views(ViewsArgs),
     /// Print how large a snapshot's order books are: levels, entries, leading tombstones, segments.
     Stats(StatsArgs),
+    /// Check the `@sol` citations against a contracts checkout: at the pinned revision every citation
+    /// must equal the lock; at another revision exits with 1 when a cited item changed or is gone.
+    Mirror(MirrorArgs),
 }
 
 #[tokio::main]
@@ -76,6 +80,7 @@ async fn main() -> eyre::Result<()> {
         Command::DiffSnapshots(args) => statediff::run(&args),
         Command::Views(args) => views::run(args).await,
         Command::Stats(args) => stats::run(&args).map(|()| true),
+        Command::Mirror(args) => mirror::run(&args),
     }?;
     if !passed {
         std::process::exit(1);

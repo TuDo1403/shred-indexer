@@ -2,12 +2,16 @@
 //! node's `shreds` feed, reconnects with capped exponential backoff, and tells
 //! the consumer where the sequence is no longer contiguous so it can resync.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde::{
+    Deserialize, Deserializer,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
@@ -16,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use url::Url;
 
-use super::wire::Shred;
+use super::wire::{Shred, ShredTx, quantity};
 
 /// `true` asks for state changes and receipts with every shred.
 const SUBSCRIBE: &str =
@@ -33,6 +37,9 @@ pub struct StreamConfig {
     /// `Duration::ZERO` disables the hold: idx 0 is delivered immediately and
     /// the first copy wins.
     pub dup_hold: Duration,
+    /// Deliver shreds without their `state_changes` (an empty map), for a consumer that does not read
+    /// them: they are half of the stream's bytes and more than half of the parse.
+    pub skip_state_changes: bool,
 }
 
 impl StreamConfig {
@@ -43,6 +50,7 @@ impl StreamConfig {
             backoff_min: Duration::from_millis(250),
             backoff_max: Duration::from_secs(10),
             dup_hold: Duration::from_millis(100),
+            skip_state_changes: false,
         }
     }
 }
@@ -121,7 +129,7 @@ pub async fn run_stream_with_stats(
 }
 
 async fn reconnect_loop(cfg: &StreamConfig, out: &mpsc::Sender<StreamItem>, stats: &StreamStats) {
-    let mut feed = Feed::new(out, cfg.dup_hold);
+    let mut feed = Feed::new(out, cfg.dup_hold, cfg.skip_state_changes);
     let mut backoff = cfg.backoff_min;
     loop {
         let seen_before = feed.seen;
@@ -155,24 +163,62 @@ struct Feed<'a> {
     /// Shreds delivered so far, to tell whether a connection made progress.
     seen: u64,
     dup_hold: Duration,
+    skip_state: bool,
 }
 
 fn key(s: &Shred) -> (u64, u32) {
     (s.block_number, s.shred_idx)
 }
 
-/// A frame that holds a shred, read in one pass. Any other frame fails to parse as this or has `error`
-/// set, and [`two_pass`] classifies it.
+/// A frame that holds a shred (read as `S`), in one pass. Any other frame fails to parse as this or has
+/// `error` set, and [`two_pass`] classifies it.
 #[derive(Deserialize)]
-struct Frame {
+struct Frame<S> {
     #[serde(default, deserialize_with = "present")]
     error: bool,
-    params: Params,
+    params: Params<S>,
 }
 
 #[derive(Deserialize)]
-struct Params {
-    result: Shred,
+struct Params<S> {
+    result: S,
+}
+
+/// A [`Shred`] whose `state_changes` are passed over, not built.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShredNoState {
+    #[serde(deserialize_with = "quantity")]
+    block_number: u64,
+    #[serde(deserialize_with = "quantity")]
+    block_timestamp: u64,
+    #[serde(deserialize_with = "quantity")]
+    shred_idx: u32,
+    #[serde(default)]
+    transactions: Vec<ShredTx>,
+}
+
+impl From<ShredNoState> for Shred {
+    fn from(s: ShredNoState) -> Self {
+        Self {
+            block_number: s.block_number,
+            block_timestamp: s.block_timestamp,
+            shred_idx: s.shred_idx,
+            transactions: s.transactions,
+            state_changes: BTreeMap::new(),
+        }
+    }
+}
+
+/// The shred of a frame that holds one and no `error`.
+fn one_pass<S: DeserializeOwned + Into<Shred>>(text: &str) -> Option<Shred> {
+    match serde_json::from_str::<Frame<S>>(text) {
+        Ok(Frame {
+            error: false,
+            params,
+        }) => Some(params.result.into()),
+        _ => None,
+    }
 }
 
 /// `true` for a member that is there, whatever its value (`null` included).
@@ -212,7 +258,7 @@ fn classify(last: (u64, u32), next: (u64, u32)) -> Option<GapReason> {
 }
 
 impl<'a> Feed<'a> {
-    const fn new(out: &'a mpsc::Sender<StreamItem>, dup_hold: Duration) -> Self {
+    const fn new(out: &'a mpsc::Sender<StreamItem>, dup_hold: Duration, skip_state: bool) -> Self {
         Self {
             out,
             last: None,
@@ -221,6 +267,7 @@ impl<'a> Feed<'a> {
             first: None,
             seen: 0,
             dup_hold,
+            skip_state,
         }
     }
 
@@ -276,14 +323,21 @@ impl<'a> Feed<'a> {
         stats
             .connection_bytes
             .fetch_add(text.len() as u64, Ordering::Relaxed);
-        let shred = match serde_json::from_str::<Frame>(text) {
-            Ok(Frame {
-                error: false,
-                params,
-            }) => params.result,
+        let shred = if self.skip_state {
+            one_pass::<ShredNoState>(text)
+        } else {
+            one_pass::<Shred>(text)
+        };
+        let shred = match shred {
+            Some(shred) => shred,
             // One frame per connection (the subscribe ack) and faults: the two passes say which.
-            _ => match two_pass(text, stats) {
-                Some(shred) => shred,
+            None => match two_pass(text, stats) {
+                Some(mut shred) => {
+                    if self.skip_state {
+                        shred.state_changes.clear();
+                    }
+                    shred
+                }
                 None => return Some(()),
             },
         };
@@ -382,7 +436,7 @@ mod tests {
     async fn feed(dup_hold: Duration, frames: &[String]) -> (Vec<StreamItem>, StreamStats) {
         let (tx, mut rx) = mpsc::channel(64);
         let stats = StreamStats::default();
-        let mut feed = Feed::new(&tx, dup_hold);
+        let mut feed = Feed::new(&tx, dup_hold, false);
         for frame in frames {
             feed.on_text(frame, Instant::now(), &stats).await.unwrap();
         }
@@ -536,6 +590,21 @@ mod tests {
             panic!("not one shred: {items:?}");
         };
         assert_eq!(*shred, expected);
+    }
+
+    #[tokio::test]
+    async fn state_changes_are_skipped_when_asked() {
+        let (frame, mut expected) = recorded();
+        assert!(!expected.state_changes.is_empty());
+        expected.state_changes.clear();
+        let (tx, mut rx) = mpsc::channel(4);
+        let stats = StreamStats::default();
+        let mut feed = Feed::new(&tx, Duration::ZERO, true);
+        feed.on_text(&frame, Instant::now(), &stats).await.unwrap();
+        let Some(StreamItem::Shred { shred, .. }) = rx.recv().await else {
+            panic!("no shred");
+        };
+        assert_eq!(shred, expected);
     }
 
     #[tokio::test]

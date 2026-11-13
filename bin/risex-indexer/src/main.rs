@@ -178,8 +178,13 @@ fn live(
     // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
     let (items_tx, items) = mpsc::channel(4096);
     let (stop_tx, stop_rx) = watch::channel(false);
+    // `run` and `follow` read a shred's transactions only.
+    let config = StreamConfig {
+        skip_state_changes: true,
+        ..StreamConfig::new(ws)
+    };
     let stream = tokio::spawn(run_stream_with_stats(
-        StreamConfig::new(ws),
+        config,
         items_tx,
         stop_rx,
         Arc::clone(&stats),

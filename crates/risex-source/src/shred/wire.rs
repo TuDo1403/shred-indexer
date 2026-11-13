@@ -17,7 +17,7 @@ fn as_u64(v: &Value) -> Option<u64> {
     }
 }
 
-fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
+pub(super) fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
     let v = Value::deserialize(d)?;
     as_u64(&v)
         .and_then(|n| T::try_from(n).ok())

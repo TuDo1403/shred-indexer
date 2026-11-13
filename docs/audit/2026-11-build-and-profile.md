@@ -234,7 +234,7 @@ none of these is a CPU problem today):
 
 1. **Three settings just under the bar, probably additive:** thin LTO, one codegen unit and `mimalloc` each gain 9 % to 18 % on the replay, with the
    same sign in every run and no memory cost, and together they were never measured. The 20.7 % bar comes from a noise of 10.4 % that
-   two outlier runs set; with the head's 14,451 µs spread (11 % of its median) the bar would be about the same. A later plan can measure the three
+   the baseline's slowest and fastest run set; with the head's 14,451 µs spread (11 % of its median) the bar would be about the same. A later plan can measure the three
    together against the head, ten runs each, and decide with its own bar.
 2. **The sealed fetch is 25.3 % of the live process:** HTTP, TLS decryption (3.8 %), gzip inflation (6 %) and parsing the JSON-RPC answer into a
    `serde_json::Value` first (`try_deserialize_ok`, 9 %). It runs once per block, off the shred path.
@@ -243,10 +243,10 @@ none of these is a CPU problem today):
    which the plan puts out of scope) is the only large gain left in the parse; no change under 30 lines exists without a new dependency.
 4. **Allocation and freeing are 13.2 % of the live process and 23.4 % of the replay**, almost all in `serde_json::Value` trees. The replay's reader
    (`parse_envelope`) parses every recorded block into a `Value` and reads it out again: 77 % of the replay's wall time, and only `risex-audit`
-   uses it. Reading the recorded block straight into its type would make the offline tools several times faster and does not touch the live path.
+   uses it. Reading the recorded block straight into its type would shrink the largest part of the offline tools' time and does not touch the live path.
 5. **The rest of the reducer:** event decoding about 12 % of it (the generated `RisexEventsEvents::decode_raw_log`, and the `alloy_sol_types::Error` dropped
-   after a failed decode, 3.6 %), `Oracle::prices` 7.1 %, `Book::finalize_or_retain` 6.2 %, `Oracle::is_seeded` 5.7 %, `claimable_of` still the
-   largest self time after the change (not re-profiled).
+   after a failed decode, 3.6 %), `Oracle::prices` 7.1 %, `Book::finalize_or_retain` 6.2 %, `Oracle::is_seeded` 5.7 % (shares before the change; the reducer was not
+   re-profiled after it).
 6. **`state_clone` and the snapshot copy:** 0.32 to 0.37 ms for the clone in the bench; the copy while running was 2.3 ms at the median (run C 4.6 ms), taken
    five times in the run. Nothing to do at this size.
 7. **The orderer's clone (0.6 %) and the second decode at a seal (0.1 %):** not worth their diff at the live load; they stay unless the load grows by an

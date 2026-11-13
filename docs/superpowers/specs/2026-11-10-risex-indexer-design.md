@@ -217,12 +217,15 @@ chunk), and per-segment funding and fee snapshots.
   with one `getBookConfig` call at the sealing block's hash and stops if it differs.
 - **The sealed fetch** gives a request up after 10 s, backs off from 200 ms to 5 s on failures, logs a block that
   has not arrived for 30 s, and returns to 16 fetches at once whenever shreds show the chain 8 blocks ahead.
-  It runs on its own task (plan 11), which the follow loop aborts when it ends; a panic in the source ends
-  the run with an error.
+  It runs on its own task (plan 11), which the follow loop aborts when it ends. A panic on that task ends
+  the run with an error: that covers `follow`'s source. `run`'s source reads ahead on tasks of its own,
+  turns a panic there into a transport error and retries, and its requests in flight live up to 10 s past
+  the run; neither was changed.
 - **The shred stream** (plan 11, `docs/audit/2026-11-first-shred-and-queue.md`) parses a frame in one pass,
   and for `run` and `follow` without its `stateChanges`, which they do not read. It delivers a block's
   first shred at once: the hold that waited up to 100 ms for a second copy of it is off by default
-  (`StreamConfig::dup_hold`), because no copy came in 4,550 mainnet blocks. If a differing copy ever
+  (`StreamConfig::dup_hold`), because no copy came in 4,550 mainnet blocks. `tail` keeps the hold: no
+  sealed block corrects it. If a differing copy ever
   comes, pending applied the first one and the seal check rolls it back. The stream counts such copies.
 - **No reorg handling.** Sealed blocks are treated as final (section 15).
 - **Contract upgrades (call):** the reducer has versions keyed by activation block. If a proxy `Upgraded` event

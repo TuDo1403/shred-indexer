@@ -38,7 +38,8 @@ pub struct StreamConfig {
     /// the first copy wins.
     pub dup_hold: Duration,
     /// Deliver shreds without their `state_changes` (an empty map), for a consumer that does not read
-    /// them: they are half of the stream's bytes and more than half of the parse.
+    /// them: they are half of the stream's bytes and more than half of the parse. They are then not
+    /// looked at, so a shred whose `stateChanges` is not well formed is delivered, not counted malformed.
     pub skip_state_changes: bool,
 }
 
@@ -175,7 +176,9 @@ fn key(s: &Shred) -> (u64, u32) {
 }
 
 /// A frame that holds a shred (read as `S`), in one pass. Any other frame fails to parse as this or has
-/// `error` set, and [`two_pass`] classifies it.
+/// `error` set, and [`two_pass`] classifies it. One shape is taken here that the two passes ignored:
+/// `params` as a one-element array holding the shred (serde reads a struct from a sequence too). The
+/// node does not send it, and it is a shred.
 #[derive(Deserialize)]
 struct Frame<S> {
     #[serde(default, deserialize_with = "present")]
@@ -592,6 +595,12 @@ mod tests {
             assert!(items.is_empty(), "{frame}");
             assert_eq!(counts(&stats), (rpc_errors, malformed), "{frame}");
         }
+
+        // The one shape the single pass takes and the two passes ignored: positional `params`.
+        let positional = r#"{"params":[{"blockNumber":7,"blockTimestamp":1,"shredIdx":0}]}"#;
+        let (items, stats) = feed(Duration::ZERO, &[positional.to_owned()]).await;
+        assert_eq!(seen(&items), ["7.0/0"]);
+        assert_eq!(counts(&stats), (0, 0));
 
         let (frame, expected) = recorded();
         let (items, stats) = feed(Duration::ZERO, &[frame]).await;

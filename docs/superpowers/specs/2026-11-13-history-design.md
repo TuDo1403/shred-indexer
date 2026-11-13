@@ -151,7 +151,16 @@ it.
 
 ### 6.3 Indexes and derived tables
 
-- An embedded key-value store in one file. No server.
+- The event log itself is plain files (6.1) and uses no database engine: it is written once, in order, and never
+  updated.
+- Indexes and derived tables live in an embedded key-value store, in process, with no server. **Decision:
+  RocksDB.** It is the one candidate that compresses its data (index entries are repetitive: one account, rising
+  positions), an account's timeline is one prefix scan, a transaction hash is one filtered lookup, and a backfill
+  of 18 million blocks can be sorted offline and ingested as files. Against it: a C++ dependency and longer
+  builds. MDBX reads faster and stores two to three times as much; redb is pure Rust and simplest, and stores
+  more and loads slower. None of this is measured on this data yet: the index plan first loads a few hundred
+  thousand blocks into RocksDB and redb and compares size and query time, and if RocksDB's advantage is small,
+  redb's simplicity wins.
 - Three indexes to begin with: account to the positions of the events that name it; event kind to positions;
   transaction hash to position.
 - The account index is keyed by the contracts' user id, with a derived table from address to user id beside it.
@@ -250,7 +259,7 @@ a day for hourly snapshots before compression, and the transaction-hash index as
 
 - The byte layout of a segment and the compressor and level, chosen by measuring size against read speed on
   recorded blocks. The figures in section 3 are zlib and xz, not the final choice.
-- The embedded key-value store, and how positions are encoded in an index.
+- How positions are encoded in an index, and the store's tuning.
 - Segment length, snapshot spacing, queue length and cache size: the defaults above are starting points to be
   confirmed by measurement.
 - How the backfill job paces itself against the archive node, and the size of its fetch ranges.

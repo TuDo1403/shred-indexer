@@ -6,14 +6,17 @@ mod common;
 use common::*;
 use risex_state::{
     book::{Book, Level, ProjectedChunk, Segment},
-    gaps::{Gaps, isolated_fill_credit},
+    gaps::Gaps,
     ids::{
         RestingOrderId,
         Side::{self, Sell},
     },
-    math::{fill_quote, trading_fee},
     position::{MarginMode, Position},
     projection::project,
+    sol::{
+        LibOrderBookQuote::quoteMakerFill, LibPerpsFee::tradingFee,
+        LibPerpsMarginMath::isolatedFillCredit,
+    },
 };
 
 const STEP: u64 = 1_000_000_000_000_000;
@@ -118,13 +121,13 @@ fn projected_position_applies_each_chunk_as_a_fill() {
     let mut pnl = alloy::primitives::I256::ZERO;
     for c in chunks {
         let size = u(i128::from(c.steps) * i128::from(STEP));
-        let quote = fill_quote(
+        let quote = quoteMakerFill(
             Side::Sell,
             size,
             u(i128::from(TICK) * i128::from(STEP_PRICE)),
         )
         .unwrap();
-        let fees = trading_fee(quote, i32::from(c.fee_ppm)).unwrap();
+        let fees = tradingFee(quote, i32::from(c.fee_ppm)).unwrap();
         pnl += expected
             .apply_fill(c.funding, size, quote, fees, Sell, 20)
             .unwrap()
@@ -196,12 +199,12 @@ fn projection_adds_the_credit_per_chunk() {
     for c in chunks {
         let size = u(i128::from(c.steps) * i128::from(STEP));
         let price = u(i128::from(TICK) * i128::from(STEP_PRICE));
-        let quote = fill_quote(Side::Sell, size, price).unwrap();
+        let quote = quoteMakerFill(Side::Sell, size, price).unwrap();
         let before = expected.size;
         expected
             .apply_fill(c.funding, size, quote, i(0), Sell, 20)
             .unwrap();
-        let credit: u128 = isolated_fill_credit(before, expected.size, size, gaps.ask)
+        let credit: u128 = isolatedFillCredit(before, expected.size, size, gaps.ask)
             .unwrap()
             .to();
         expected.isolated_balance += credit;

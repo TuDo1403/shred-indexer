@@ -11,10 +11,14 @@
 use crate::{
     book::{Book, BookError, Cancelled, Chunk},
     gaps::{Gaps, credit_maker_chunk, staged_gaps},
-    ids::{RestingOrderId, Side, WideOrderId, tick_price, to_wad},
-    math::{MathError, WAD, fill_quote, mul_wad, trading_fee},
+    ids::{RestingOrderId, Side, WideOrderId},
+    math::{MathError, WAD},
     oracle::Prices,
     position::{MarginMode, to_uint112},
+    sol::{
+        FixedPointMathLib::mulWad, LibMathHelper::toWad, LibOrderBookQuote::quoteMakerFill,
+        LibPerpsFee::tradingFee, LibTick::toPriceUnchecked,
+    },
     state::{CustomFee, FeeTier, Funding, Market, State},
     taker::{self, TakenLevel, settle_placement, trigger_step},
 };
@@ -389,8 +393,9 @@ impl State {
             Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
                 let id = RestingOrderId(e.makerOrderId.to());
                 let (market, user, size) = (e.marketId, id.owner(), U256::from(e.claimSize));
-                let price = tick_price(e.tickLevel.to(), self.market_or_err(market)?.step_price);
-                let quote = fill_quote(id.side(), size, price)?;
+                let price =
+                    toPriceUnchecked(e.tickLevel.to(), self.market_or_err(market)?.step_price);
+                let quote = quoteMakerFill(id.side(), size, price)?;
                 // The chunk is a checkpoint: it must be the one the mirror predicted, at the order's rate.
                 let predicted = self.book_op(market, |book| {
                     book.settle_chunk(Chunk {
@@ -403,7 +408,7 @@ impl State {
                     })
                 })?;
                 if let Some(chunk) = predicted {
-                    let mirrored = trading_fee(quote, i32::from(chunk.fee_ppm))?;
+                    let mirrored = tradingFee(quote, i32::from(chunk.fee_ppm))?;
                     if mirrored != e.makerFee {
                         self.books.remove(&market);
                         return Err(ReduceError::ChunkFee {
@@ -446,7 +451,7 @@ impl State {
                     Side::Sell
                 };
                 // Floored for both parties, whatever their side: not the directional rounding of a book fill.
-                let quote = mul_wad(e.size, e.price)?;
+                let quote = mulWad(e.size, e.price)?;
                 let funding = e.accumulatedFundingPayment;
                 self.fill(
                     e.marketId,
@@ -729,7 +734,7 @@ impl State {
             .token_decimals
             .get(&token)
             .ok_or(ReduceError::UnknownTokenDecimals(token))?;
-        let amount = I256::try_from(to_wad(raw, decimals)?).map_err(|_| MathError::Overflow)?;
+        let amount = I256::try_from(toWad(raw, decimals)?).map_err(|_| MathError::Overflow)?;
         self.credit(
             token,
             user,
@@ -827,7 +832,7 @@ impl State {
             let ambiguous = self.own_cancels.iter().any(|&(m, u, cancelled)| {
                 (m, u) == (market, user) && !has(cancelled) && stored.side(cancelled) != 0
             });
-            let price = tick_price(tick, book.step_price());
+            let price = toPriceUnchecked(tick, book.step_price());
             (!ambiguous).then(|| (stored, has(Side::Buy), has(Side::Sell), price, mark))
         });
         if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
@@ -876,9 +881,9 @@ impl State {
     ) -> Result<Applied, ReduceError> {
         let m = self.market_or_err(market)?;
         let (step_size, max_leverage) = (m.step_size, m.max_leverage);
-        let price = tick_price(tick, m.step_price);
+        let price = toPriceUnchecked(tick, m.step_price);
         // The level's resting side is the opposite of the taker's.
-        let quote = fill_quote(side.opposite(), size, price)?;
+        let quote = quoteMakerFill(side.opposite(), size, price)?;
         let fees = taker_fee
             .checked_add(liquidation_fee)
             .ok_or(MathError::Overflow)?;

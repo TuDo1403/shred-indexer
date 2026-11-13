@@ -1,7 +1,7 @@
 //! Order-id bit layouts and unit conversions, with one check against a recorded mainnet transaction.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use alloy::primitives::{U256, b256};
+use alloy::primitives::b256;
 use risex_abi::{Event, RisexEventsEvents, decode};
 use risex_source::{BlockSource, FileSource};
 use risex_state::ids::*;
@@ -39,29 +39,6 @@ fn opposite_side() {
         (Side::Buy.opposite(), Side::Sell.opposite()),
         (Side::Sell, Side::Buy)
     );
-}
-#[test]
-fn tick_price_is_exact() {
-    assert_eq!(
-        tick_price(208_490, 10_000_000_000_000),
-        U256::from(2_084_900_000_000_000_000u128)
-    );
-}
-#[test]
-fn usdc_to_wad() {
-    assert_eq!(
-        to_wad(U256::from(1_500_000), 6).unwrap(),
-        U256::from(1_500_000_000_000_000_000u128)
-    );
-}
-#[test]
-fn to_wad_floors_above_18_decimals() {
-    assert_eq!(to_wad(U256::from(19), 19).unwrap(), U256::from(1));
-}
-#[test]
-fn to_wad_errs_when_the_scale_overflows() {
-    assert!(to_wad(U256::MAX, 6).is_err());
-    assert!(to_wad(U256::from(1), 78).is_err()); // 10^78 does not fit 256 bits
 }
 
 #[tokio::test]

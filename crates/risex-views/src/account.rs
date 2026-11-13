@@ -6,13 +6,14 @@ use alloy::primitives::{I256, U256};
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::Gaps,
-    ids::{Side, tick_price},
+    ids::Side,
     margin::{
         Balances, Facts, Health, Isolated, MarketInput, balances, health, isolated, market_facts,
     },
-    math::{MathError, mul_wad},
+    math::MathError,
     position::{MarginMode, Position},
     projection::project,
+    sol::{FixedPointMathLib::mulWad, LibMarginTotals, LibTick::toPriceUnchecked},
     state::State,
 };
 
@@ -130,7 +131,7 @@ pub(crate) fn fold_with(
         })
         .collect();
     let total = legs.iter().try_fold(Facts::default(), |mut total, leg| {
-        total.add(&leg.facts?).ok()?;
+        LibMarginTotals::add(&mut total, &leg.facts?).ok()?;
         Some(total)
     });
     let stored = stored(state, user);
@@ -181,7 +182,7 @@ fn fill(
         if !order.reduce_only {
             let open = U256::from(book.open_steps(id).unwrap_or(0)) * step;
             let notional =
-                mul_wad(open, tick_price(order.tick, book.step_price())).map_err(math)?;
+                mulWad(open, toPriceUnchecked(order.tick, book.step_price())).map_err(math)?;
             leg.order_notional += notional;
         }
     }

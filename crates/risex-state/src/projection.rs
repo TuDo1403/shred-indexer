@@ -4,9 +4,9 @@
 use crate::{
     book::ProjectedChunk,
     gaps::{Gaps, credit_maker_chunk},
-    ids::tick_price,
-    math::{MathError, fill_quote, trading_fee},
+    math::MathError,
     position::{MarginMode, Position},
+    sol::{LibOrderBookQuote::quoteMakerFill, LibPerpsFee::tradingFee, LibTick::toPriceUnchecked},
 };
 use alloy::primitives::{I256, U256};
 
@@ -41,8 +41,8 @@ pub fn project(
     let mut pnl = I256::ZERO;
     for chunk in chunks {
         let size = U256::from(chunk.steps) * U256::from(step_size);
-        let quote = fill_quote(chunk.side, size, tick_price(chunk.tick, step_price))?;
-        let fees = trading_fee(quote, i32::from(chunk.fee_ppm))?;
+        let quote = quoteMakerFill(chunk.side, size, toPriceUnchecked(chunk.tick, step_price))?;
+        let fees = tradingFee(quote, i32::from(chunk.fee_ppm))?;
         let before = position.size;
         let outcome =
             position.apply_fill(chunk.funding, size, quote, fees, chunk.side, max_leverage)?;

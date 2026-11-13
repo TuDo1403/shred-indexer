@@ -6,15 +6,19 @@
 
 use crate::{
     gaps::Gaps,
-    math::{
-        MathError, WAD, div_wad, full_mul_div_up, funding_payment, mul_wad, mul_wad_up, s_mul_wad,
-    },
+    math::{MathError, WAD},
     position::{MarginMode, Position},
+    sol::{
+        FixedPointMathLib::divWad,
+        LibMarginTotals,
+        LibPerpsMarginMath::{
+            calculateFundingPayment, executionLossReserve, initialMargin, isolatedMarginBalance,
+            maintenanceMargin, skewSize, unsettledUsdc,
+        },
+        LibPerpsRiskResolution::{isInCloseout, isUnhealthy},
+    },
 };
 use alloy::primitives::{I256, U256};
-
-/// `CLOSEOUT_MARGIN_FACTOR` (`LibConstant.sol:58`): not exactly two thirds.
-pub const CLOSEOUT_MARGIN_FACTOR: u128 = 666_666_666_666_666_666;
 
 /// One market of an account, as the portfolio fold loads it (M§5.1).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,64 +62,18 @@ pub struct Facts {
     pub position_mm: U256,
 }
 
-fn signed(x: U256) -> Result<I256, MathError> {
-    I256::try_from(x).map_err(|_| MathError::Overflow)
-}
-
-fn add(a: U256, b: U256) -> Result<U256, MathError> {
-    a.checked_add(b).ok_or(MathError::Overflow)
-}
-
-fn s_add(a: I256, b: I256) -> Result<I256, MathError> {
-    a.checked_add(b).ok_or(MathError::Overflow)
-}
-
-fn s_sub(a: I256, b: I256) -> Result<I256, MathError> {
-    a.checked_sub(b).ok_or(MathError::Overflow)
-}
-
-/// `skewSize`: `max(|size + buy|, |size - sell|)`, the larger exposure if one side's orders all fill.
-pub fn skew(size: i128, buy: U256, sell: U256) -> Result<U256, MathError> {
-    let size = I256::unchecked_from(size);
-    let long = s_add(size, signed(buy)?)?.unsigned_abs();
-    let short = s_sub(size, signed(sell)?)?.unsigned_abs();
-    Ok(long.max(short))
-}
-
-/// The execution-loss reserve: `ceil(gap.bid * buy / 1e18) + ceil(gap.ask * sell / 1e18)`.
-pub fn reserve(gaps: Gaps, buy: U256, sell: U256) -> Result<U256, MathError> {
-    add(
-        mul_wad_up(U256::from(gaps.bid), buy)?,
-        mul_wad_up(U256::from(gaps.ask), sell)?,
-    )
-}
-
 fn leverage_wad(position: &Position) -> U256 {
     U256::from(position.leverage) * U256::from(WAD)
-}
-
-fn unsettled(m: &MarketInput) -> Result<I256, MathError> {
-    s_add(
-        s_mul_wad(I256::unchecked_from(m.position.size), signed(m.mark)?)?,
-        I256::unchecked_from(m.position.quote),
-    )
-}
-
-fn funding(m: &MarketInput) -> Result<I256, MathError> {
-    funding_payment(
-        m.position.size,
-        m.position.last_funding,
-        m.accumulated_funding,
-    )
 }
 
 /// What one market adds to the fold. A Cross market gives funding, unsettled and the three margins; an
 /// Isolated one gives usage; both give the pending realized profit.
 pub fn market_facts(m: &MarketInput) -> Result<Facts, MathError> {
-    let reserve = reserve(m.gaps, m.buy, m.sell)?;
+    let reserve = executionLossReserve(m.gaps, m.buy, m.sell)?;
     let leverage = leverage_wad(&m.position);
+    let add = |a: U256, b: U256| a.checked_add(b).ok_or(MathError::Overflow);
     if m.position.margin_mode == MarginMode::Isolated {
-        let orders = div_wad(m.order_notional, leverage)?;
+        let orders = divWad(m.order_notional, leverage)?;
         return Ok(Facts {
             pnl: m.pnl,
             usage: add(
@@ -125,33 +83,21 @@ pub fn market_facts(m: &MarketInput) -> Result<Facts, MathError> {
             ..Facts::default()
         });
     }
-    let skew = skew(m.position.size, m.buy, m.sell)?;
+    let skew = skewSize(m.position.size, m.buy, m.sell)?;
     let size = U256::from(m.position.size.unsigned_abs());
     Ok(Facts {
         pnl: m.pnl,
-        funding: funding(m)?,
-        unsettled: unsettled(m)?,
+        funding: calculateFundingPayment(
+            m.position.size,
+            m.position.last_funding,
+            m.accumulated_funding,
+        )?,
+        unsettled: unsettledUsdc(&m.position, m.mark)?,
         usage: U256::ZERO,
-        im: add(full_mul_div_up(skew, m.mark, leverage)?, reserve)?,
-        mm: full_mul_div_up(skew, m.mark, m.maintenance_margin_factor)?,
-        position_mm: full_mul_div_up(size, m.mark, m.maintenance_margin_factor)?,
+        im: add(initialMargin(skew, m.mark, leverage)?, reserve)?,
+        mm: maintenanceMargin(skew, m.mark, m.maintenance_margin_factor)?,
+        position_mm: maintenanceMargin(size, m.mark, m.maintenance_margin_factor)?,
     })
-}
-
-impl Facts {
-    /// Adds another market's facts.
-    pub fn add(&mut self, other: &Self) -> Result<(), MathError> {
-        *self = Self {
-            pnl: s_add(self.pnl, other.pnl)?,
-            funding: s_add(self.funding, other.funding)?,
-            unsettled: s_add(self.unsettled, other.unsettled)?,
-            usage: add(self.usage, other.usage)?,
-            im: add(self.im, other.im)?,
-            mm: add(self.mm, other.mm)?,
-            position_mm: add(self.position_mm, other.position_mm)?,
-        };
-        Ok(())
-    }
 }
 
 /// An account's balances (`LibMarginTotals`, M§5.2).
@@ -168,17 +114,11 @@ pub struct Balances {
 /// The balances of an account from its stored collateral (the sum of its token balances, WAD) and the
 /// facts of all its active markets.
 pub fn balances(stored: I256, total: &Facts) -> Result<Balances, MathError> {
-    let collateral = s_sub(s_add(stored, total.pnl)?, total.funding)?;
-    let cross_balance = s_sub(s_add(collateral, total.unsettled)?, signed(total.usage)?)?;
-    let free = s_sub(cross_balance, signed(total.im)?)?;
+    let cross_balance = LibMarginTotals::crossBalance(total, stored)?;
     Ok(Balances {
-        collateral,
+        collateral: LibMarginTotals::collateral(total, stored)?,
         cross_balance,
-        free_cross: if free.is_negative() {
-            U256::ZERO
-        } else {
-            free.into_raw()
-        },
+        free_cross: LibMarginTotals::freeBalance(total, cross_balance)?,
     })
 }
 
@@ -196,14 +136,10 @@ pub struct Isolated {
 /// The balance and margins of the position of `m`, read as an Isolated one.
 pub fn isolated(m: &MarketInput) -> Result<Isolated, MathError> {
     let size = U256::from(m.position.size.unsigned_abs());
-    let balance = s_add(
-        I256::unchecked_from(m.position.isolated_balance),
-        unsettled(m)?,
-    )?;
     Ok(Isolated {
-        balance: s_sub(balance, funding(m)?)?,
-        mm: full_mul_div_up(size, m.mark, m.maintenance_margin_factor)?,
-        im: full_mul_div_up(size, m.mark, leverage_wad(&m.position))?,
+        balance: isolatedMarginBalance(&m.position, m.mark, m.accumulated_funding)?,
+        mm: maintenanceMargin(size, m.mark, m.maintenance_margin_factor)?,
+        im: initialMargin(size, m.mark, leverage_wad(&m.position))?,
     })
 }
 
@@ -221,11 +157,9 @@ pub enum Health {
 /// The liquidation predicate. For a Cross position: the account's Cross balance against its `mm`. For an
 /// Isolated one: that position's balance against its own `mm`.
 pub fn health(balance: I256, margin: U256) -> Result<Health, MathError> {
-    if balance >= signed(margin)? {
-        return Ok(Health::Healthy);
-    }
-    let closeout = signed(mul_wad(margin, U256::from(CLOSEOUT_MARGIN_FACTOR))?)?;
-    Ok(if balance <= closeout {
+    Ok(if !isUnhealthy(balance, margin)? {
+        Health::Healthy
+    } else if isInCloseout(balance, margin)? {
         Health::Closeout
     } else {
         Health::Liquidatable

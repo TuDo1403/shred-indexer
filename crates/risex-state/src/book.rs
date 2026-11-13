@@ -11,7 +11,10 @@ mod settle;
 pub use query::ProjectedChunk;
 pub use settle::Chunk;
 
-use crate::ids::RestingOrderId;
+use crate::{
+    ids::RestingOrderId,
+    sol::LibStepMath::{intervalOverlap, saturatingSub},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -156,14 +159,8 @@ pub struct Level {
 impl Level {
     /// `L = sat(C - S)`: steps from the first live order that takers consumed and settlement has not retired.
     pub const fn live_frontier(&self) -> u64 {
-        self.claimable.saturating_sub(self.settled)
+        saturatingSub(self.claimable, self.settled)
     }
-}
-
-/// `overlap(frontier, before, width)` of `LibStepMath`.
-fn overlap(frontier: u64, before: u64, width: u32) -> u32 {
-    // Bounded by `width`, so the cast cannot truncate.
-    frontier.saturating_sub(before).min(u64::from(width)) as u32
 }
 
 /// The order's weight if it is live. A tombstone and an id the book does not hold weigh nothing.
@@ -326,7 +323,7 @@ impl Book {
     }
 
     fn claimable_of(&self, order: &Order) -> u32 {
-        overlap(
+        intervalOverlap(
             self.live_frontier(order.tick),
             self.prefix(order),
             order.queued(),

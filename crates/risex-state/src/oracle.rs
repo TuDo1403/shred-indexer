@@ -3,7 +3,10 @@
 //! Follows `docs/research/2026-11-mark-price-margin.md` (M§2). The only input no event carries is the block
 //! timestamp, which decides whether a feed observation is still fresh; it is a parameter here.
 
-use crate::{HashMap, HashSet};
+use crate::{
+    HashMap, HashSet,
+    sol::{FixedPointMathLib::avg, LibMarkPrice::median3},
+};
 
 use alloy::primitives::{B256, I256, U256};
 use serde::{Deserialize, Serialize};
@@ -182,8 +185,7 @@ impl Oracle {
         } else {
             p1.into_raw()
         };
-        // Solady `avg`: floor((bid + ask) / 2) without the sum.
-        let p2 = (bid & ask) + ((bid ^ ask) >> 1);
+        let p2 = avg(bid, ask);
         Some(Prices {
             index,
             mark: median3(p1, p2, external),
@@ -191,9 +193,4 @@ impl Oracle {
             ask,
         })
     }
-}
-
-/// `LibMarkPrice.median3`: `c` clamped between `a` and `b`.
-pub fn median3(a: U256, b: U256, c: U256) -> U256 {
-    c.clamp(a.min(b), a.max(b))
 }

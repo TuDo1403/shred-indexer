@@ -6,8 +6,9 @@
 
 use crate::{
     ids::Side,
-    math::{MathError, fill_quote, trading_fee},
+    math::MathError,
     position::Position,
+    sol::{LibOrderBookQuote::quoteMakerFill, LibPerpsFee::tradingFee},
 };
 use alloy::primitives::{I256, U256};
 use serde::{Deserialize, Serialize};
@@ -125,9 +126,9 @@ fn slices(
     let mut out = Vec::with_capacity(3);
     let (mut quote_so_far, mut fee_so_far) = (U256::ZERO, I256::ZERO);
     for run in runs.iter().filter(|run| !run.is_zero()) {
-        let quote = fill_quote(level.maker_side, *run, level.price)?;
+        let quote = quoteMakerFill(level.maker_side, *run, level.price)?;
         quote_so_far = quote_so_far.checked_add(quote).ok_or_else(overflow)?;
-        let fee_after = trading_fee(quote_so_far, taker_fee_ppm)?;
+        let fee_after = tradingFee(quote_so_far, taker_fee_ppm)?;
         out.push((*run, quote, fee_after - fee_so_far));
         fee_so_far = fee_after;
     }
@@ -154,10 +155,10 @@ pub(crate) fn sliced_taker_fee(
     let mut quote = U256::ZERO;
     for run in runs.iter().filter(|run| !run.is_zero()) {
         quote = quote
-            .checked_add(fill_quote(level.maker_side, *run, level.price)?)
+            .checked_add(quoteMakerFill(level.maker_side, *run, level.price)?)
             .ok_or(MathError::Overflow)?;
     }
-    trading_fee(quote, taker_fee_ppm).map(Some)
+    tradingFee(quote, taker_fee_ppm).map(Some)
 }
 
 /// The levels in order, up to but not including the final flush. Returns the profit realized so far and

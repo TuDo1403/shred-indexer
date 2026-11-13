@@ -2,7 +2,11 @@
 
 use crate::{
     ids::Side,
-    math::{MathError, WAD, div_wad, funding_payment, initial_margin, s_mul_wad},
+    math::{MathError, WAD},
+    sol::{
+        FixedPointMathLib::{divWad, sMulWad},
+        LibPerpsMarginMath::{calculateFundingPayment, initialMargin},
+    },
 };
 use alloy::primitives::{I256, U256};
 use serde::{Deserialize, Serialize};
@@ -78,7 +82,7 @@ impl Position {
         let fill_quote = I256::try_from(quote).map_err(|_| overflow())?;
 
         // Steps 1 and 3: owed funding and fees come out of the quote; the trade's cash flow goes in.
-        let owed_funding = funding_payment(self.size, self.last_funding, funding)?;
+        let owed_funding = calculateFundingPayment(self.size, self.last_funding, funding)?;
         let carried = I256::unchecked_from(self.quote)
             .checked_sub(owed_funding)
             .and_then(|q| q.checked_sub(fees))
@@ -114,15 +118,12 @@ impl Position {
             && !new_size.is_zero()
         {
             // Flip: the closed leg is realized at the fill's average price, the new leg re-opens at it.
-            let price = div_wad(quote, size)?;
-            let reopened = s_mul_wad(new_size, I256::try_from(price).map_err(|_| overflow())?)?;
+            let price = divWad(quote, size)?;
+            let reopened = sMulWad(new_size, I256::try_from(price).map_err(|_| overflow())?)?;
             pnl = new_quote.checked_add(reopened).ok_or_else(overflow)?;
             if isolated {
-                isolated_balance = to_uint112(initial_margin(
-                    new_size.unsigned_abs(),
-                    price,
-                    leverage_wad,
-                )?)?;
+                isolated_balance =
+                    to_uint112(initialMargin(new_size.unsigned_abs(), price, leverage_wad)?)?;
             }
         } else if new_size.is_zero() {
             pnl = new_quote;
@@ -130,7 +131,7 @@ impl Position {
                 isolated_balance = 0;
             }
         } else if isolated && old_size.unsigned_abs() < new_size.unsigned_abs() {
-            let added = to_uint112(initial_margin(size, div_wad(quote, size)?, leverage_wad)?)?;
+            let added = to_uint112(initialMargin(size, divWad(quote, size)?, leverage_wad)?)?;
             isolated_balance = to_uint112(U256::from(isolated_balance) + U256::from(added))?;
         }
 

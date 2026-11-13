@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{logless, sealed, sealed_of, shred, tx, tx_item};
+use common::{logless, sealed, sealed_of, shred, shred_of, shred_tx, tx, tx_item};
 use risex_order::{Cause, OrderError, Ordered, Orderer};
 use risex_source::{Block, shred::Shred};
 
@@ -93,17 +93,116 @@ fn different_logs_roll_back() {
 }
 
 #[test]
-fn incomplete_block_rolls_back() {
-    let mut o = after(&[shred(10, 0, 1)]);
+fn an_incomplete_block_is_completed_without_a_rollback() {
+    let mut o = after(&[shred(10, 0, 1), shred(10, 1, 2)]);
+    assert_eq!(
+        seal(&mut o, sealed(10, &[1, 2, 3, 4])),
+        [
+            tx_item(10, 2, 3),
+            tx_item(10, 3, 4),
+            from_receipts(sealed(10, &[1, 2, 3, 4]))
+        ]
+    );
+    let stats = o.stats();
+    assert_eq!(
+        (
+            stats.rollbacks,
+            stats.completed_blocks,
+            stats.seals_from_receipts
+        ),
+        (0, 1, 1)
+    );
+    assert_eq!(o.pending_tip(), 11);
+    assert!(!o.pending_ahead());
+}
+
+/// Pending already applied a transaction of block 11: the rest of block 10 cannot be appended after it.
+#[test]
+fn an_incomplete_block_rolls_back_when_pending_is_in_a_later_block() {
+    let mut o = after(&[shred(10, 0, 1), shred(11, 0, 9)]);
     assert_eq!(
         seal(&mut o, sealed(10, &[1, 2])),
         [
             rollback(10, Cause::Incomplete),
             tx_item(10, 0, 1),
             tx_item(10, 1, 2),
-            from_receipts(sealed(10, &[1, 2]))
+            from_receipts(sealed(10, &[1, 2])),
+            tx_item(11, 0, 9)
         ]
     );
+    assert_eq!((o.stats().rollbacks, o.stats().completed_blocks), (1, 0));
+}
+
+/// Pending applied the prefix at the first shred's timestamp, which is not the block's.
+#[test]
+fn an_incomplete_block_rolls_back_when_the_timestamp_differs() {
+    let mut o = after(&[shred(10, 0, 1)]);
+    let mut block = sealed(10, &[1, 2]);
+    block.timestamp += 1;
+    let at_seal = |tx| Ordered::Tx {
+        block: 10,
+        timestamp: block.timestamp,
+        tx,
+    };
+    assert_eq!(
+        seal(&mut o, block.clone()),
+        [
+            rollback(10, Cause::Incomplete),
+            at_seal(tx(0, 1)),
+            at_seal(tx(1, 2)),
+            from_receipts(block.clone())
+        ]
+    );
+    assert_eq!((o.stats().rollbacks, o.stats().completed_blocks), (1, 0));
+}
+
+#[test]
+fn completion_starts_after_the_last_log_bearing_transaction_pending_holds() {
+    // The shreds carry a log-less first transaction whose hash is not the sealed one's.
+    let mut deposit = shred_tx(8);
+    deposit.receipt.logs.clear();
+    let mut o = after(&[shred_of(10, 0, vec![deposit, shred_tx(1)])]);
+    let block = sealed_of(10, vec![logless(0, 7), tx(1, 1), logless(2, 5), tx(3, 2)]);
+    let at = |tx| Ordered::Tx {
+        block: 10,
+        timestamp: 100,
+        tx,
+    };
+    assert_eq!(
+        seal(&mut o, block.clone()),
+        [at(logless(2, 5)), at(tx(3, 2)), from_receipts(block)]
+    );
+    assert_eq!((o.stats().rollbacks, o.stats().completed_blocks), (0, 1));
+}
+
+/// A block of which pending holds nothing is applied from its receipts as before: no rollback was avoided.
+#[test]
+fn a_block_with_nothing_emitted_is_not_counted_as_completed() {
+    let mut o = after(&[shred_of(10, 0, Vec::new())]);
+    assert_eq!(
+        seal(&mut o, sealed(10, &[1])),
+        [tx_item(10, 0, 1), from_receipts(sealed(10, &[1]))]
+    );
+    assert_eq!((o.stats().rollbacks, o.stats().completed_blocks), (0, 0));
+}
+
+#[test]
+fn late_shreds_of_a_completed_block_are_dropped() {
+    let mut o = after(&[shred(10, 0, 1), shred(10, 1, 2)]);
+    seal(&mut o, sealed(10, &[1, 2, 3, 4]));
+    let stats = *o.stats();
+    let mut out = Vec::new();
+    o.on_shred(&shred(10, 2, 3), &mut out);
+    assert!(out.is_empty());
+    assert_eq!(o.stats(), &stats);
+}
+
+#[test]
+fn a_block_missing_only_logless_transactions_still_seals_from_shreds() {
+    let mut o = after(&[shred(10, 0, 1)]);
+    let block = sealed_of(10, vec![tx(0, 1), logless(1, 5)]);
+    assert_eq!(seal(&mut o, block.clone()), [from_shreds(block)]);
+    assert_eq!(o.stats().completed_blocks, 0);
 }
 
 #[test]

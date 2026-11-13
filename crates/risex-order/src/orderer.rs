@@ -4,6 +4,10 @@
 //! `pending_tip` is the block the pending state is in: every earlier block has been emitted in full, and
 //! `pending_tip >= next_sealed` always. Shreds are buffered per block from `next_sealed` on, and a block's
 //! buffer lives until that block seals, because the seal check compares the buffer with the receipts.
+//!
+//! When a block seals, pending either holds it already (a seal from shreds), holds a clean prefix of it and
+//! is given the rest (a completion), or is rolled back and given the whole block. So a rollback means that
+//! pending held something the chain does not, or held it in the wrong block or at the wrong time.
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -85,6 +89,9 @@ pub struct Stats {
     pub seals_from_receipts: u64,
     /// Blocks whose pending transactions had to be undone.
     pub rollbacks: u64,
+    /// Blocks whose sealed receipts came before their last shreds while pending held a clean prefix of
+    /// them: pending was given the rest and nothing was undone. Counted in `seals_from_receipts` too.
+    pub completed_blocks: u64,
     /// Blocks whose shred sequence was not contiguous.
     pub broken_blocks: u64,
     /// Blocks whose shreds matched in logs and differed in timestamp.
@@ -178,6 +185,7 @@ impl Orderer {
                 seals_from_shreds: 0,
                 seals_from_receipts: 0,
                 rollbacks: 0,
+                completed_blocks: 0,
                 broken_blocks: 0,
                 timestamp_mismatches: 0,
                 logless_differences: 0,
@@ -256,17 +264,45 @@ impl Orderer {
             .map_or(Some(Cause::Broken), |b| b.mismatch(&block));
         self.stats.timestamp_mismatches += u64::from(mismatch == Some(Cause::Timestamp));
         if let Some(cause) = mismatch {
-            // Pending holds something the chain may not: a transaction of this block, or, when it is in a
-            // later block, everything it emitted after this one. Without that there is nothing to undo, and
-            // catching up from receipts alone never costs a rollback.
-            if self.pending_tip > n || buf.is_some_and(|b| b.emitted > 0) {
-                out.push(Ordered::Rollback { block: n, cause });
-                self.stats.rollbacks += 1;
-                for later in self.bufs.values_mut() {
-                    later.emitted = 0;
+            // The receipts came before the block's last shreds. Pending, still in this block and at its
+            // timestamp, holds a clean prefix of it, so it is given the rest instead of being undone.
+            let held = buf
+                .as_ref()
+                .filter(|b| {
+                    cause == Cause::Incomplete
+                        && self.pending_tip == n
+                        && b.emitted > 0
+                        && b.timestamp == block.timestamp
+                })
+                .map(|b| log_bearing(&b.txs).count());
+            let rest = if let Some(held) = held {
+                self.stats.completed_blocks += 1;
+                // After the last log-bearing transaction pending holds: the log-less ones before it
+                // change no state, and their hashes need not be the shreds'.
+                held.checked_sub(1)
+                    .and_then(|last| {
+                        block
+                            .txs
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, tx)| !tx.logs.is_empty())
+                            .nth(last)
+                    })
+                    .map_or(0, |(i, _)| i + 1)
+            } else {
+                // Pending holds something the chain may not: a transaction of this block, or, when it is
+                // in a later block, everything it emitted after this one. Without that there is nothing to
+                // undo, and catching up from receipts alone never costs a rollback.
+                if self.pending_tip > n || buf.is_some_and(|b| b.emitted > 0) {
+                    out.push(Ordered::Rollback { block: n, cause });
+                    self.stats.rollbacks += 1;
+                    for later in self.bufs.values_mut() {
+                        later.emitted = 0;
+                    }
                 }
-            }
-            out.extend(block.txs.iter().map(|tx| Ordered::Tx {
+                0
+            };
+            out.extend(block.txs[rest..].iter().map(|tx| Ordered::Tx {
                 block: n,
                 timestamp: block.timestamp,
                 tx: tx.clone(),

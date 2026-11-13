@@ -56,6 +56,23 @@ fn seal_applies_every_transaction_to_sealed() {
     assert_eq!(f.pending(), &Trace::default());
 }
 
+#[test]
+fn pending_equals_sealed_after_a_completion() {
+    let block = sealed(START, &[1, 2, 3, 4]);
+    let (orderer, follower) = run(&[
+        Ev::Shred(shred(START, 0, 1)),
+        Ev::Shred(shred(START, 1, 2)),
+        Ev::Sealed(block.clone()),
+    ]);
+    assert_eq!(
+        (orderer.stats().rollbacks, orderer.stats().completed_blocks),
+        (0, 1)
+    );
+    // Each transaction once, in the block's order, in both copies.
+    assert_eq!(follower.pending(), &trace_of(&[block]));
+    assert_eq!(follower.pending(), follower.sealed());
+}
+
 #[derive(Debug, Clone)]
 enum Ev {
     Shred(Shred),

@@ -469,11 +469,13 @@ mod fetching {
     }
 }
 
-/// Block 100 seals with one of its two shreds missing and rolls back; three shreds of it arrive after.
-#[tokio::test(start_paused = true)]
-async fn late_shreds_of_a_rolled_back_block_are_logged_once_and_counted() {
-    let (captured, _guard) = capture();
-    let shreds = shreds(&blocks());
+/// Block 100 as its first shred alone, sealed before its second shred, which then arrives three times.
+/// `corrupt` changes a log of the first shred, so pending holds something the block does not.
+async fn follow_with_late_shreds(corrupt: bool) -> FollowReport {
+    let mut shreds = shreds(&blocks());
+    if corrupt {
+        shreds[0].transactions[0].receipt.logs[0].data = Bytes::from_static(b"corrupted");
+    }
     let (tx, rx) = mpsc::channel(64);
     tx.send(item(shreds[0].clone())).await.unwrap();
     let late = shreds[1].clone();
@@ -487,20 +489,35 @@ async fn late_shreds_of_a_rolled_back_block_are_logged_once_and_counted() {
         blocks: blocks(),
         latency: POLL,
     };
-    let report = run(
-        START,
-        rx,
-        source,
-        POLL,
-        tokio::time::sleep(Duration::from_secs(1)),
-    )
-    .await
-    .unwrap();
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    run(START, rx, source, POLL, stop).await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_shreds_of_a_rolled_back_block_are_logged_once_and_counted() {
+    let (captured, _guard) = capture();
+    let report = follow_with_late_shreds(true).await;
     assert_eq!(report.stats.rollbacks, 1);
     assert_eq!(report.late_shreds, 3);
     assert_eq!(report.shreds_after_rollback, 3);
     let log = captured.log();
     assert_eq!(log.matches("arrived after its seal").count(), 1, "{log}");
+}
+
+/// The block was completed from its receipts, not rolled back: its late shreds are late and no more.
+#[tokio::test(start_paused = true)]
+async fn late_shreds_of_a_completed_block_are_not_of_a_rolled_back_block() {
+    let (captured, _guard) = capture();
+    let report = follow_with_late_shreds(false).await;
+    assert_eq!(
+        (report.stats.rollbacks, report.stats.completed_blocks),
+        (0, 1)
+    );
+    assert_eq!((report.late_shreds, report.shreds_after_rollback), (3, 0));
+    assert!(report.digests_equal);
+    let log = captured.log();
+    assert!(!log.contains("arrived after its seal"), "{log}");
+    assert!(!log.contains("rollback"), "{log}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -595,7 +612,7 @@ async fn stages_are_sampled_once_per_item_after_catch_up() {
     assert!(l.slowest.windows(2).all(|w| w[0].total_us >= w[1].total_us));
 }
 
-/// The block's second shred never arrives: it seals from its receipts with a rollback, and the run stops
+/// The block's second shred never arrives: pending is completed from the receipts, and the run stops
 /// before any block seals from shreds.
 #[tokio::test(start_paused = true)]
 async fn shreds_taken_during_catch_up_are_not_sampled() {
@@ -610,8 +627,11 @@ async fn shreds_taken_during_catch_up_are_not_sampled() {
     };
     let stop = tokio::time::sleep(Duration::from_secs(1));
     let report = run(START, rx, source, POLL, stop).await.unwrap();
-    assert_eq!(report.stats.rollbacks, 1);
-    assert_eq!(report.latency.on_rollback.count, 1);
+    assert_eq!(
+        (report.stats.rollbacks, report.stats.completed_blocks),
+        (0, 1)
+    );
+    assert_eq!(report.latency.on_tx.count, 2);
     assert_eq!(report.latency.shred_to_applied, Summary::default());
     assert_eq!(report.latency.shred_queue, Summary::default());
     assert_eq!(report.latency.shreds_untimed, 0);

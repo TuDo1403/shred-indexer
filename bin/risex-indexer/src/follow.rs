@@ -21,10 +21,14 @@ use std::{
 };
 
 use alloy::primitives::{B256, Keccak256};
+use eyre::WrapErr;
 use risex_order::{Apply, Follower, Ordered, Orderer, Stats};
 use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::StreamItem};
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::{
+    sync::mpsc,
+    task::{JoinError, JoinHandle},
+};
 use tracing::{info, warn};
 
 use crate::latency::{Histogram, Summary};
@@ -174,7 +178,8 @@ pub struct LatencyReport {
     pub on_seal: Summary,
     /// One consumer call for a rollback: the copy of the sealed state over the pending one.
     pub on_rollback: Summary,
-    /// One poll of the sealed fetch by the loop: for that long the loop took no shred. Whole run.
+    /// One poll of the sealed fetch by the loop: for that long the loop took no shred. The fetch runs on
+    /// its own task, so this is the poll of its handle. Whole run.
     pub fetch_poll: Summary,
     /// The sum of those polls.
     pub fetch_poll_total_us: u64,
@@ -305,6 +310,23 @@ impl<F: Future> Future for Timed<F> {
     }
 }
 
+/// A spawned task as a future, aborted when dropped: it does not outlive whoever awaits it.
+struct Task<T>(JoinHandle<T>);
+
+impl<T> Drop for Task<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl<T> Future for Task<T> {
+    type Output = Result<T, JoinError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.0).poll(cx)
+    }
+}
+
 /// Fetches sealed block `number`, for as long as it takes.
 ///
 /// While the node does not have the block yet it is asked again every `poll`. A request that fails or
@@ -423,7 +445,7 @@ impl LeadTimes {
 /// the run ends where the sealed side stands and the report names the blocks left unsealed.
 ///
 /// The digest fields of the report are left for the caller.
-pub async fn drive<B: BlockSource>(
+pub async fn drive<B: BlockSource + Send + 'static>(
     start: u64,
     mut shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
@@ -451,8 +473,17 @@ pub async fn drive<B: BlockSource>(
     let mut silence_warned = None::<tokio::time::Instant>;
 
     let fetch_stats = Arc::new(FetchStats::default());
+    // On its own task: decoding a block's receipts must not keep the loop from taking shreds.
+    let fetch_task = |source, number| {
+        Task(tokio::spawn(fetch(
+            source,
+            number,
+            poll,
+            Arc::clone(&fetch_stats),
+        )))
+    };
     let mut fetching = Timed {
-        inner: Box::pin(fetch(sealed, start, poll, Arc::clone(&fetch_stats))),
+        inner: Box::pin(fetch_task(sealed, start)),
         polls: Histogram::default(),
         total: Duration::ZERO,
     };
@@ -530,7 +561,9 @@ pub async fn drive<B: BlockSource>(
                     warn!("shred stream closed: every block is applied from its receipts from here");
                 }
             },
-            (source, block) = &mut fetching => {
+            fetched = &mut fetching => {
+                // The loop never aborts the task while it runs: this is a panic in the source.
+                let (source, block) = fetched.wrap_err("the sealed fetch task failed")?;
                 let fetched = Instant::now();
                 let number = block.number;
                 let before = orderer.stats().seals_from_shreds;
@@ -570,7 +603,7 @@ pub async fn drive<B: BlockSource>(
                     );
                     silence_warned = Some(tokio::time::Instant::now());
                 }
-                fetching.inner.set(fetch(source, number + 1, poll, Arc::clone(&fetch_stats)));
+                fetching.inner.set(fetch_task(source, number + 1));
             }
             _ = status.tick() => info!(
                 blocks = report.blocks,
@@ -636,7 +669,7 @@ pub async fn drive<B: BlockSource>(
 
 /// Follows the chain with a [`Digest`] as the state and checks the ordering: see the module documentation
 /// and [`drive`].
-pub async fn run<B: BlockSource>(
+pub async fn run<B: BlockSource + Send + 'static>(
     start: u64,
     shreds: mpsc::Receiver<StreamItem>,
     sealed: B,

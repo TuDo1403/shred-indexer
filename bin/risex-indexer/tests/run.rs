@@ -214,7 +214,7 @@ fn paths(dir: &Path) -> RunPaths {
 /// [`SNAPSHOT_HASH`]. `shreds` are all delivered up front and the channel is then closed.
 async fn run_from(
     dir: &Path,
-    source: impl BlockSource,
+    source: impl BlockSource + Send + 'static,
     shreds: Vec<risex_source::shred::Shred>,
     options: &RunOptions,
     grids: &impl BookConfigs,
@@ -403,6 +403,23 @@ async fn pending_only_error_does_not_stop() {
     assert_eq!(report.pending_errors, 1);
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
+    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(state.balance(TOKEN, 9), tokens(10));
+}
+
+/// With no hold in the stream, the first copy of a block's first shred is the one pending applies. When
+/// the sealed block holds another transaction in its place, the seal rolls pending back.
+#[tokio::test(start_paused = true)]
+async fn a_first_shred_replaced_by_a_differing_copy_rolls_back_and_ends_equal() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks(2);
+    let mut first_copy = blocks.clone();
+    first_copy[0].txs = vec![deposit(9, ALICE)];
+    let report = run_over(dir.path(), blocks, shreds(&first_copy)).await;
+    assert_eq!(report.stats.rollbacks, 1);
+    assert!(report.states_equal);
+    assert_eq!(report.reducer_errors, 0);
+    assert_eq!(report.pending_errors, 0);
     let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
     assert_eq!(state.balance(TOKEN, 9), tokens(10));
 }

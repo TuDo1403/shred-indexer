@@ -6,7 +6,10 @@ mod common;
 use std::{
     future::pending,
     ops::ControlFlow,
-    sync::{Arc, atomic::AtomicU64, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -644,8 +647,10 @@ impl BlockSource for BusySource {
     }
 }
 
+/// The fetch runs on its own task, so a source that keeps its thread does not keep the loop: the loop's
+/// polls are of the task's handle.
 #[tokio::test(start_paused = true)]
-async fn a_slow_sealed_source_shows_in_fetch_poll() {
+async fn a_slow_sealed_source_does_not_keep_the_loop() {
     let (tx, rx) = mpsc::channel(64);
     drop(tx);
     let source = BusySource(VecSource {
@@ -655,6 +660,58 @@ async fn a_slow_sealed_source_shows_in_fetch_poll() {
     let stop = tokio::time::sleep(Duration::from_secs(1));
     let report = run(START, rx, source, POLL, stop).await.unwrap();
     assert_eq!(report.blocks, 3);
-    assert!(report.latency.fetch_poll.max_us >= 5_000);
-    assert!(report.latency.fetch_poll_total_us >= 5_000 * report.blocks);
+    assert!(report.latency.fetch_poll.count >= 3);
+    assert!(report.latency.fetch_poll.max_us < 5_000);
+}
+
+/// Never answers, and says when it is dropped.
+struct Never(Arc<AtomicBool>);
+
+impl Drop for Never {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl BlockSource for Never {
+    async fn block(&mut self, _: u64) -> Result<Block, SourceError> {
+        pending().await
+    }
+}
+
+/// Pending holds a block that never seals; a stop and then a second signal end the run. The fetch task
+/// must not outlive it.
+#[tokio::test(start_paused = true)]
+async fn the_fetch_task_ends_with_the_run() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel(64);
+    tx.send(item(shreds(&blocks())[0].clone())).await.unwrap();
+    let on_item = async |_: &Ordered| ControlFlow::Continue(());
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    let hurry = tokio::time::sleep(Duration::from_secs(2));
+    let source = Never(Arc::clone(&dropped));
+    let report = drive(START, rx, source, POLL, stop, hurry, on_item)
+        .await
+        .unwrap();
+    assert_eq!(report.unsealed, Some((START, START)));
+    // The aborted task is dropped the next time the runtime turns to it.
+    tokio::task::yield_now().await;
+    assert!(dropped.load(Ordering::Relaxed));
+}
+
+struct Panics;
+
+impl BlockSource for Panics {
+    async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+        panic!("the sealed source broke at block {number}")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panic_in_the_sealed_source_is_an_error_not_a_hang() {
+    let (_tx, rx) = mpsc::channel(64);
+    let on_item = async |_: &Ordered| ControlFlow::Continue(());
+    let run = drive(START, rx, Panics, POLL, pending(), pending(), on_item);
+    let result = tokio::time::timeout(Duration::from_secs(60), run).await;
+    assert!(result.unwrap().is_err());
 }

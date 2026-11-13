@@ -500,7 +500,7 @@ async fn confirm_grid(
 /// writes the reports and no snapshot. While it runs, the sealed state is also written every
 /// `options.snapshot_every` sealed blocks, to the same path, so that a process that dies leaves a
 /// recent one. If the drain does not finish (see [`drive`]), the sealed state is written where it stands.
-pub async fn run<B: BlockSource>(
+pub async fn run<B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
     shreds: mpsc::Receiver<StreamItem>,

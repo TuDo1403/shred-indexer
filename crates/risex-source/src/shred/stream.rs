@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
@@ -161,6 +161,45 @@ fn key(s: &Shred) -> (u64, u32) {
     (s.block_number, s.shred_idx)
 }
 
+/// A frame that holds a shred, read in one pass. Any other frame fails to parse as this or has `error`
+/// set, and [`two_pass`] classifies it.
+#[derive(Deserialize)]
+struct Frame {
+    #[serde(default, deserialize_with = "present")]
+    error: bool,
+    params: Params,
+}
+
+#[derive(Deserialize)]
+struct Params {
+    result: Shred,
+}
+
+/// `true` for a member that is there, whatever its value (`null` included).
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    IgnoredAny::deserialize(d).map(|_| true)
+}
+
+/// The frame as a JSON value first and a shred second: slower, and it tells an error from a frame
+/// without a payload from a payload that is not a shred. `None` when the frame holds no shred.
+fn two_pass(text: &str, stats: &StreamStats) -> Option<Shred> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        stats.malformed.fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    if v.get("error").is_some() {
+        stats.rpc_errors.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    // The subscribe ack and anything else without a notification payload.
+    let result = v.pointer("/params/result")?;
+    let shred = Shred::deserialize(result);
+    if shred.is_err() {
+        stats.malformed.fetch_add(1, Ordering::Relaxed);
+    }
+    shred.ok()
+}
+
 /// Why `next` does not follow `last` (a repeat of `last` never gets here).
 fn classify(last: (u64, u32), next: (u64, u32)) -> Option<GapReason> {
     if next.0 == last.0 {
@@ -237,21 +276,16 @@ impl<'a> Feed<'a> {
         stats
             .connection_bytes
             .fetch_add(text.len() as u64, Ordering::Relaxed);
-        let Ok(v) = serde_json::from_str::<Value>(text) else {
-            stats.malformed.fetch_add(1, Ordering::Relaxed);
-            return Some(());
-        };
-        if v.get("error").is_some() {
-            stats.rpc_errors.fetch_add(1, Ordering::Relaxed);
-            return Some(());
-        }
-        // The subscribe ack and anything else without a notification payload.
-        let Some(result) = v.pointer("/params/result") else {
-            return Some(());
-        };
-        let Ok(shred) = Shred::deserialize(result) else {
-            stats.malformed.fetch_add(1, Ordering::Relaxed);
-            return Some(());
+        let shred = match serde_json::from_str::<Frame>(text) {
+            Ok(Frame {
+                error: false,
+                params,
+            }) => params.result,
+            // One frame per connection (the subscribe ack) and faults: the two passes say which.
+            _ => match two_pass(text, stats) {
+                Some(shred) => shred,
+                None => return Some(()),
+            },
         };
         let parsed = Instant::now();
         let new = key(&shred);
@@ -438,6 +472,70 @@ mod tests {
             assert_eq!(seen(&items), ["7.0/1", "7.1/0", "gap ShredIdx", "7.0/1"]);
             assert_eq!(copies(&stats), (0, 0));
         }
+    }
+
+    /// The first recorded mainnet frame, parsed the way the stream did before the single pass.
+    fn recorded() -> (String, Shred) {
+        let text = include_str!("../../benches/frames/frames.jsonl");
+        let frame = text.lines().next().unwrap().to_owned();
+        let v: Value = serde_json::from_str(&frame).unwrap();
+        let shred = Shred::deserialize(v.pointer("/params/result").unwrap()).unwrap();
+        (frame, shred)
+    }
+
+    #[tokio::test]
+    async fn frames_are_classified_as_before_the_single_pass() {
+        let counts = |stats: &StreamStats| {
+            (
+                stats.rpc_errors.load(Ordering::Relaxed),
+                stats.malformed.load(Ordering::Relaxed),
+            )
+        };
+        // (frame, rpc_errors, malformed): none of them is delivered.
+        let cases = [
+            // Ignored: the subscribe acknowledgement, and notifications without a payload.
+            (r#"{"jsonrpc":"2.0","id":1,"result":"0x1"}"#, 0, 0),
+            (
+                r#"{"jsonrpc":"2.0","method":"eth_subscription","params":{"subscription":"0x1"}}"#,
+                0,
+                0,
+            ),
+            (r#"{"jsonrpc":"2.0","params":null}"#, 0, 0),
+            (r#"{"jsonrpc":"2.0","params":7}"#, 0, 0),
+            // An error, whatever else the frame holds.
+            (
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"x"}}"#,
+                1,
+                0,
+            ),
+            (r#"{"error":null}"#, 1, 0),
+            (
+                r#"{"error":{"code":1},"params":{"result":{"blockNumber":"zz"}}}"#,
+                1,
+                0,
+            ),
+            // A payload that is not a shred, and a text that is not JSON.
+            (
+                r#"{"jsonrpc":"2.0","method":"eth_subscription","params":{"result":{"blockNumber":"zz"}}}"#,
+                0,
+                1,
+            ),
+            (r#"{"params":{"result":null}}"#, 0, 1),
+            ("not json", 0, 1),
+        ];
+        for (frame, rpc_errors, malformed) in cases {
+            let (items, stats) = feed(Duration::ZERO, &[frame.to_owned()]).await;
+            assert!(items.is_empty(), "{frame}");
+            assert_eq!(counts(&stats), (rpc_errors, malformed), "{frame}");
+        }
+
+        let (frame, expected) = recorded();
+        let (items, stats) = feed(Duration::ZERO, &[frame]).await;
+        assert_eq!(counts(&stats), (0, 0));
+        let [StreamItem::Shred { shred, .. }] = items.as_slice() else {
+            panic!("not one shred: {items:?}");
+        };
+        assert_eq!(*shred, expected);
     }
 
     #[tokio::test]

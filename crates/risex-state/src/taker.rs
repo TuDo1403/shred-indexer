@@ -186,6 +186,7 @@ pub(crate) fn sliced_taker_fee(
 /// what is still accumulated.
 ///
 /// @sol :77 onTakeLevel
+/// @sol :488 `_replayFlip`
 /// @sol :576 `_settleSlice`
 fn replay(
     position: &mut Position,

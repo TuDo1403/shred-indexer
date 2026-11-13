@@ -300,3 +300,86 @@ fn the_command_reports_drift_at_another_revision() {
         "{out}"
     );
 }
+
+#[test]
+fn a_range_must_end_where_the_item_ends() {
+    // `f` at line 6 ends at line 8: a range that stops short would leave the rest of it unchecked.
+    assert!(extract(LIB, (6, 8), "f").is_ok());
+    assert!(extract(LIB, (6, 7), "f").is_err());
+    assert!(extract(LIB, (6, 9), "f").is_err());
+}
+
+#[test]
+fn a_misplaced_or_malformed_citation_is_an_error() {
+    for (rust, why) in [
+        (
+            "//! @sol-file src/L.sol\n/// @sol :6 f\npub fn a() {}\n// @sol :10 f\npub fn b() {}\n",
+            "plain comment above an item",
+        ),
+        (
+            "//! @sol-file src/L.sol\n///  @sol :6 f\npub fn a() {}\n",
+            "two spaces",
+        ),
+        (
+            "//! @sol-file src/L.sol\n///@sol :6 f\npub fn a() {}\n",
+            "no space",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("crates/risex-state/src");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("l.rs"), rust).unwrap();
+        assert!(citations(root.path()).is_err(), "{why}");
+    }
+}
+
+#[test]
+fn a_dependency_that_the_remappings_dropped_is_missing_at_another_revision() {
+    let (contracts, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dep = contracts.path().join("dependencies/dep-1/src");
+    fs::create_dir_all(&dep).unwrap();
+    // Untracked, as Solady is: git has no such file, the working tree does.
+    fs::write(dep.join("D.sol"), LIB).unwrap();
+    git(contracts.path(), &["init", "-q"]);
+    fs::write(contracts.path().join(".gitignore"), "dependencies/\n").unwrap();
+    fs::write(
+        contracts.path().join("remappings.txt"),
+        "dep/=dependencies/dep-1/\n",
+    )
+    .unwrap();
+    git(contracts.path(), &["add", "."]);
+    git(contracts.path(), &["commit", "-q", "-m", "one"]);
+    let pin = git(contracts.path(), &["rev-parse", "HEAD"]);
+    let src = root.path().join("crates/risex-state/src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("l.rs"),
+        "//! @sol-file dependencies/dep-1/src/D.sol\n\n/// @sol :6 f\npub fn one() {}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.path().join("audit")).unwrap();
+    fs::write(
+        root.path().join("audit/mirror.lock"),
+        format!("# risex-contracts v0 {pin}\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        mirror(contracts.path(), root.path(), &["--write"]).0,
+        Some(0)
+    );
+    assert_eq!(
+        mirror(contracts.path(), root.path(), &["--rev", "HEAD"]).0,
+        Some(0)
+    );
+
+    // The next revision moves to another dependency directory; the old one is still on disk.
+    fs::write(
+        contracts.path().join("remappings.txt"),
+        "dep/=dependencies/dep-2/\n",
+    )
+    .unwrap();
+    git(contracts.path(), &["commit", "-q", "-am", "two"]);
+    let (code, out) = mirror(contracts.path(), root.path(), &["--rev", "HEAD"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.starts_with("missing"), "{out}");
+}

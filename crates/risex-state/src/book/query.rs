@@ -41,6 +41,8 @@ impl Book {
     /// side. Call right after the [`Book::take`] that appended the segment.
     ///
     /// @sol src/protocols/order-book/extensions/OrderBookViews.sol:58 getCurrentFillBoundary
+    /// @sol src/protocols/order-book/extensions/OrderBookViews.sol:78 `_computeCurrentFillBoundary`
+    /// @sol src/protocols/order-book/extensions/OrderBookViews.sol:119 `_quoteCurrentFillBoundary`
     pub fn fill_boundary(
         &self,
         tick: u32,

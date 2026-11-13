@@ -28,6 +28,7 @@ pub struct Projected {
 ///
 /// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:176 `_replay`
 /// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:246 `_applyChunk`
+/// @sol src/libraries/exchanges/perps/engine/projection/LibDeferredMarketProjection.sol:237 `_isolatedGaps`
 pub fn project(
     stored: Position,
     chunks: &[ProjectedChunk],

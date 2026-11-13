@@ -49,7 +49,9 @@ impl Feed {
     /// @sol :282 getPrice
     /// @sol :370 `_orFallback`
     /// @sol :382 `_fallback`
+    /// @sol :400 `_offPrimary`
     /// @sol :408 `_isFallbackOnly`
+    /// @sol :473 `_ageNs`
     /// @sol :431 `_narrow`
     /// @sol :452 `_validate`
     /// @sol :466 resolveMaxAge
@@ -184,6 +186,7 @@ impl Oracle {
     /// seeded (see [`Oracle::is_seeded`]), or a feed has no price: the contract's views revert there.
     ///
     /// @sol src/protocols/oracles/extensions/OraclePerps.sol:80 getPerpsPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:160 `_viewFeeds`
     /// @sol src/protocols/oracles/extensions/OraclePerps.sol:171 `_prices`
     /// @sol src/protocols/oracles/extensions/OraclePerps.sol:184 `_mark`
     /// @sol src/protocols/oracles/extensions/OraclePerps.sol:196 `_median`

@@ -73,6 +73,7 @@ impl Position {
     /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:160 applyProjectedFill
     /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:252 `_effectiveLeverage`
     /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:272 `_applyStorageTransition`
+    /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:302 `_applyProjectedTransition`
     /// @sol src/libraries/exchanges/perps/engine/record/LibPerpsMarket.sol:170 shiftOpenInterest
     pub fn apply_fill(
         &mut self,

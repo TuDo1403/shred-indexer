@@ -33,7 +33,7 @@ with whitespace collapsed) and compares it with `audit/mirror.lock`.
 
 ## 2. Inventory
 
-- **83 citations**, naming **82 distinct Solidity items** in **28 Solidity files**, on **58 Rust items**.
+- **93 citations**, naming **92 distinct Solidity items** in **29 Solidity files**, on **58 Rust items**.
 - **31 mirror items** in 11 modules of `risex_state::sol`: `FixedPointMathLib` (`mulWad` 64, `sMulWad` 79, `mulWadUp` 109, `divWad` 133, `fullMulDivUp` 548, `zeroFloorSub` 657,
   `avg` 1073), `LibConstant` (`BPS_DENOMINATOR` 49, `CLOSEOUT_MARGIN_FACTOR` 58), `LibPerpsFee` (`tradingFee` 21), `LibOrderBookQuote` (`quoteMakerFill` 24),
   `LibPerpsMarginMath` (`adverseGap` 47, `executionLossReserve` 59, `isolatedFillCredit` 73, `unsettledUsdc` 114, `calculateFundingPayment` 130, `initialMargin` 145,
@@ -84,14 +84,14 @@ reading the pin and added: `tradingFee`'s quote bound, `skewSize`'s size bound, 
 
 ## 4. Proof
 
-- **The check at the pin:** exit 0, "83 citations … 0 do not hold".
+- **The check at the pin:** exit 0, "93 citations … 0 do not hold".
 - **Control:** a scratch copy of the Rust tree (outside the contracts checkout and outside the repository) with `skewSize` cited at `:174` instead of `:173`: exit 1, `line 174 does not
   declare skewSize in crates/risex-state/src/sol/LibPerpsMarginMath.rs::skewSize`. The same two rows would be reported for any off-by-one.
-  The twelve tests of `bin/risex-audit/tests/mirror.rs` cover Review Focus 1 to 4 (overloads, comment-only changes, moved functions, a wrong line); the argument-order tests in
+  The fifteen tests of `bin/risex-audit/tests/mirror.rs` (twelve for the plan, three added after the review: a range must end where the item ends, a misplaced or malformed `@sol` line is an error, a dependency whose directory `remappings.txt` no longer names is `missing` at another revision, so a Solady bump cannot read the old copy from disk) cover Review Focus 1 to 4 (overloads, comment-only changes, moved functions, a wrong line); the argument-order tests in
   `crates/risex-state/tests/sol.rs` cover Review Focus 5 (each asymmetric function has a value that differs if two arguments are swapped).
 - **Results unchanged:** the 1,000-block replay (`recordings/replay-26946853`, blocks 26946853 to 26947852) ends in the same state as `main`'s binary at `f5fa11f`:
   `diff-snapshots` reports `"different": {}` after Task 2, after Task 4 and with the final binary (93,441 positions, 13,860 balances, 25,100 registry entries compared).
-- **Tests:** 619 pass (586 before), clippy with `-D warnings` is clean.
+- **Tests:** 622 pass (586 before; 619 before the review's fixes), clippy with `-D warnings` is clean. The review's fixes changed the checking tool and doc comments only, no reducer code: the end state of the replay was compared again (`"different": {}`), the speed was not measured again.
 
 ### Speed
 
@@ -127,7 +127,7 @@ The parse bench does not run the reducer; the views are within noise (the `main`
 
 ## 5. The drift report against the contracts' HEAD (`63c114efe`)
 
-`risex-audit mirror --contracts … --rev 63c114efe`: **1 changed, 7 moved**, exit 1.
+`risex-audit mirror --contracts … --rev 63c114efe`: **1 changed, 8 moved**, exit 1.
 
 ```
 moved    LibPerpsMarket.sol:170 shiftOpenInterest -> :182   read position.rs::Position::apply_fill
@@ -135,6 +135,7 @@ moved    LibPerpsOtc.sol:94 place -> :97                    read reduce.rs::Stat
 moved    LibMarkPrice.sol:82 impactPrices -> :84            read oracle.rs::Oracle::prices
 moved    LibMarkPrice.sol:119 median3 -> :121               read sol/LibMarkPrice.rs::median3
 changed  OraclePerps.sol:80 getPerpsPrices                  read oracle.rs::Oracle::prices
+moved    OraclePerps.sol:160 _viewFeeds -> :170              read oracle.rs::Oracle::prices
 moved    OraclePerps.sol:171 _prices -> :217                read oracle.rs::Oracle::prices
 moved    OraclePerps.sol:184 _mark -> :230                  read oracle.rs::Oracle::prices
 moved    OraclePerps.sol:196 _median -> :242                read oracle.rs::Oracle::prices
@@ -158,6 +159,10 @@ No Rust was changed for it: HEAD is not deployed.
 - Formulas that have no single Solidity function: the views' order notional (`account.rs`, the sum over the open orders of `mulWad(open, price)`: a loop the contract does
   elsewhere), the `Health` enum (the indexer's three-way split of `isUnhealthy` and `isInCloseout`), the `Balances` struct, and the shape of `MarketInput`.
 - A citation checks that the Solidity item exists and says what it said. It does not check that the Rust still computes it: that is the replay and the verifiers' job.
+- A citation covers the cited function's own text, not its callees: a thin wrapper cited alone would hide a change in the body it calls. The review of this branch found eight such
+  wrappers (the fill-boundary, `getTotalSizeUntilPrice`, Stork `_offPrimary` and `_ageNs`, `_viewFeeds`, `_replayFlip`, `_applyProjectedTransition`, `_isolatedGaps`, `_emitPlaceOrder`) and their
+  bodies are now cited too; a function the Rust reproduces through a callee not listed in section 2 can still be missed.
+- A run at another revision trusts the lock for what is cited: a citation added after the last `--write` is not in its report. Run the pin check first.
 - The mirror's tests check the arithmetic against worked values and long-hand formulas, not against the compiled bytecode (not in this plan).
 
 ## 7. What the contract could take from the Rust
@@ -170,13 +175,13 @@ measurement: none of this was run on the EVM.
 |---|---|---|---|---|---|
 | `LibDeferredPortfolioProjection.addMarket` `:142`, lines 187 and 195 | reads `marketById[marketId].config.maintenanceMarginFactor` from storage twice in one call (once for `mm`, once for `positionMm`) | reads the field once into the input | yes: `addMarket` is `view`, nothing writes between the two reads | one warm `SLOAD` (100 gas) and one mapping-slot hash per market in the fold, when both `MM` and `POSITION_MM` are needed | **proven**, small |
 | `LibPerpsMarginMath.skewSize` `:173` | branches on the sign of `pos`, then `posSize + buy` and `dist(posSize, sell)` (or the mirror) | `max(abs(pos + buy), abs(pos - sell))` with signed arithmetic | yes for every input (`pos >= 0`: `\|pos+buy\| = pos+buy`, `\|pos-sell\| = dist`; `pos < 0` symmetric): property test over `i128` and `u128` | none: the signed form needs `toInt256` on `buy` and `sell` (two checks) and two `abs`, about what the branch costs | **not an improvement after all** |
-| `LibPerpsTradeSettlement._settleNextSlice` `:555` (liquidation surcharge) | charges `liquidationFee(quoteAfter) - liquidationFee(quoteBefore)` per slice, so the slices sum to `liquidationFee(total quote)` | puts the level's whole surcharge on the last slice | the **sums** are equal (the cumulative form telescopes), but the per-slice allocation is not: each slice's fee changes the realized `pnl` of the flip slice and the quote carried. The Rust differs here and is reported inexact | none: a single charge on the total would change the allocation | **not an improvement after all** |
+| `LibPerpsTradeSettlement._settleNextSlice` `:555` (liquidation surcharge) | charges `liquidationFee(quoteAfter) - liquidationFee(quoteBefore)` per slice, so the slices sum to `liquidationFee(level quote)`, which `_settleSlices` `:546` requires | puts the event's allocation of the surcharge, which is capped, on the last slice | no: the Solidity's slices sum to the raw surcharge and the Rust's to the capped one, equal only when the cap does not bind; and the per-slice split also moves the flip slice's realized `pnl` and the quote carried. The Rust differs here and the level is reported inexact | none: a single charge on the total would change the allocation | **not an improvement after all** |
 | `LibMathHelper.toWad` `:20` | calls `ERC20(token).decimals()` on every conversion: deposit, withdraw, fee and payout transfers and the collateral-limit TVL (7 call sites; not the margin fold) | the decimals are a seeded map | yes while a token's decimals never change | one external call per conversion (the token is already warm from the transfer, so about 1k to 2k gas through a proxy). Caching in storage would cost a cold `SLOAD` of about the same; only an `immutable` or a decimals field set when the token is added would save it | **suspected**, saving unmeasured |
 | `LibPerpsMarginMath.isolatedMarginBalance` `:202` | `position.isolatedUsdcBalance.toInt256()` | `I256::unchecked_from(u128)` | yes: the balance is a `uint112`, below 2^255, so the `SafeCast` range check can never revert | one comparison and a revert branch per call (tens of gas) | **proven**, trivial |
 | `LibMarginTotals.freeBalance` `:63` | `max(balance - im.toInt256(), 0).toUint256()` | `if free < 0 { 0 } else { free }` | yes: after `max(.., 0)` the value is non-negative, so `toUint256` cannot revert | one dead range check (tens of gas) | **proven**, trivial |
 | `LibPerpsRiskResolution.isInCloseout` `:72` | `maintenanceMargin.toInt256().sMulWad(CLOSEOUT_MARGIN_FACTOR)` | the old Rust used unsigned `mulWad(mm, factor)` (now the same as Solidity) | equal for every `mm` below 2^255 / 0.67e18 (about 8.6e58): there both are the same floor; above it `sMulWad` reverts, unsigned would not | the unsigned form skips the `sdiv` and the sign checks, tens of gas per check; and `mm` cannot approach 8.6e58 | **suspected**, trivial |
 | `OrdersManager` fill boundary (`OrderBookViews._computeCurrentFillBoundary`, `LibOrderBookQuote.quoteMakerRange`) and `_settleSlices` `:529` | the order book computes the three run quotes and returns them in the boundary; `_settleSlices` requires their sum to equal the level's quote | recomputes each run's quote from the run's size and the price | yes: `quoteMakerRange(from, to, …)` is `quoteMakerFill((to - from) * stepSize, price)` | returning three `uint128` fewer words, if the hook computed them itself. The `require` exists because the rounded parts need not sum to the rounded whole, so it is a real constraint, not waste | **not an improvement after all** |
-| `LibPerpsFee.tradingFee` `:21` and `liquidationFee` `:34` | `int256(quote)` with the lint disabled | `signed(quote)` returns an error above `int256` max | yes for every quote that fits `uint128`, which is all that `quoteMakerFill` and the book produce | a revert that cannot be reached today but would wrap silently if a caller ever passed a larger quote | **proven** (unreachable now), fragility only |
+| `LibPerpsFee.tradingFee` `:21` | `int256(quote)` with the lint disabled | `signed(quote)` returns an error above `int256` max | yes for every quote that fits `uint128`, which is all that `quoteMakerFill` and the book produce (`liquidationFee` `:34` has no such risk: its cast is on `mulDiv(quote, 1e4, 1e6)`, below 2^255 for any `uint256`) | a revert that cannot be reached today but would wrap silently if a caller ever passed a quote above `int256` max | **proven** (unreachable now), fragility only |
 
 Nothing here is a bug in the contracts. The two I would raise first are the double `maintenanceMarginFactor` read (it is on the hot margin-fold path of every account check) and the
 `toWad` decimals call, which needs a decision about whether a token's decimals may change.

@@ -81,6 +81,15 @@ pub enum ExtractError {
         /// The cited name.
         name: String,
     },
+    /// A cited range `a-b` does not end where the item that starts at `a` ends.
+    EndsAt {
+        /// The first cited line.
+        line: u32,
+        /// The cited name.
+        name: String,
+        /// The line the item ends at.
+        end: u32,
+    },
     /// The item that starts at the cited line never ends.
     Unterminated {
         /// The first cited line.
@@ -92,6 +101,12 @@ impl fmt::Display for ExtractError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAt { line, name } => write!(f, "line {line} does not declare `{name}`"),
+            Self::EndsAt { line, name, end } => {
+                write!(
+                    f,
+                    "`{name}` at line {line} ends at line {end}, not where the range says"
+                )
+            }
             Self::Unterminated { line } => write!(f, "the item at line {line} does not end"),
         }
     }
@@ -213,18 +228,32 @@ pub fn extract(source: &str, lines: (u32, u32), name: &str) -> Result<String, Ex
     if lines.1 < lines.0 || !declares(&code[start..first_end], name) {
         return Err(not_at());
     }
-    if lines.1 > lines.0 {
-        let end = line_start(lines.1 + 1).unwrap_or(code.len());
-        return Ok(source[start..end].trim().to_owned());
-    }
     let mut depth = 0u32;
     for (i, b) in code.bytes().enumerate().skip(start) {
-        match b {
-            b'{' => depth += 1,
-            b'}' if depth <= 1 => return Ok(source[start..=i].trim().to_owned()),
-            b'}' => depth -= 1,
-            b';' if depth == 0 => return Ok(source[start..=i].trim().to_owned()),
-            _ => {}
+        let ends = match b {
+            b'{' => {
+                depth += 1;
+                false
+            }
+            b'}' if depth <= 1 => true,
+            b'}' => {
+                depth -= 1;
+                false
+            }
+            b';' => depth == 0,
+            _ => false,
+        };
+        if ends {
+            // A range `a-b` states where the item ends too, so a change below `b` cannot hide.
+            let end_line = code[..=i].matches('\n').count() + 1;
+            if lines.1 != lines.0 && end_line != lines.1 as usize {
+                return Err(ExtractError::EndsAt {
+                    line: lines.0,
+                    name: name.to_owned(),
+                    end: u32::try_from(end_line).unwrap_or(u32::MAX),
+                });
+            }
+            return Ok(source[start..=i].trim().to_owned());
         }
     }
     Err(ExtractError::Unterminated { line: lines.0 })
@@ -359,6 +388,12 @@ pub fn citations(root: &Path) -> eyre::Result<Vec<Citation>> {
                 };
                 if trimmed.starts_with("///") {
                     pending.push(citation);
+                } else if !indented {
+                    // Above an item it would silently belong to the item before it.
+                    bail!(
+                        "{}: `// @sol` is for inside a body; above an item write `/// @sol`",
+                        at()
+                    );
                 } else {
                     let rust_item = current
                         .clone()
@@ -368,6 +403,16 @@ pub fn citations(root: &Path) -> eyre::Result<Vec<Citation>> {
                         ..citation
                     });
                 }
+            } else if trimmed.starts_with("//")
+                && trimmed
+                    .trim_start_matches(['/', '!'])
+                    .trim_start()
+                    .starts_with("@sol")
+            {
+                bail!(
+                    "{}: not a citation (`/// @sol <file>:<line> <name>`, one space)",
+                    at()
+                );
             } else if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("#[") {
             } else if let Some(name) = item_name(trimmed) {
                 let item = match impl_of {
@@ -471,13 +516,25 @@ struct Sources<'a> {
 }
 
 impl Sources<'_> {
-    /// `git show <rev>:<file>`; a dependency git does not track is read from disk.
+    /// `git show <rev>:<file>`; a dependency git does not track is read from disk, but only while the
+    /// revision's `remappings.txt` still names its directory: after a bump the old copy is still on disk.
     fn get(&mut self, file: &str) -> Option<&str> {
         self.files
             .entry(file.to_owned())
             .or_insert_with(|| {
                 git(self.contracts, &["show", &format!("{}:{file}", self.rev)]).or_else(|| {
-                    file.starts_with("dependencies/")
+                    let dir = file.strip_prefix("dependencies/")?.split('/').next()?;
+                    let remappings = git(
+                        self.contracts,
+                        &["show", &format!("{}:remappings.txt", self.rev)],
+                    )?;
+                    remappings
+                        .lines()
+                        .any(|line| {
+                            line.split('=')
+                                .nth(1)
+                                .is_some_and(|to| to.starts_with(&format!("dependencies/{dir}/")))
+                        })
                         .then(|| std::fs::read_to_string(self.contracts.join(file)).ok())
                         .flatten()
                 })

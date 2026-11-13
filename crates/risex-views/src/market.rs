@@ -65,6 +65,7 @@ pub fn market_view(state: &State, market: u16) -> Option<MarketView> {
 /// market has no book.
 ///
 /// @sol src/protocols/order-book/extensions/OrderBookViews.sol:35 getTotalSizeUntilPrice
+/// @sol src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:639 getTotalSizeUntilPrice
 pub fn size_until_price(state: &State, market: u16, side: Side, price: U256) -> Option<U256> {
     let book = state.book(market)?;
     let steps: u64 = open(book, side)

@@ -243,6 +243,20 @@ Memory estimate for 1,000 markets and 100,000 users:
 
 The assumptions (markets per user, live orders, levels per market) are guesses to be replaced with mainnet counts.
 
+As built and measured (plan 10, `docs/audit/2026-11-latency.md`). `run` times the live path all the time and
+puts the figures in its report, as count, p50, p90, p99, p99.9 and maximum in microseconds. Under `latency`,
+for shreds taken after catch-up: `shred_queue` (socket read to the loop taking the shred: parse, the hold of
+a block's first shred, the channel), `shred_queue_first` (the same for index-0 shreds), `shred_to_applied`
+(socket read to the pending state holding the shred's transactions), `shreds_untimed` (shreds that released
+no transaction) and `slowest` (the 16 slowest shreds). For the whole run: `on_tx`, `on_seal` and
+`on_rollback` (one consumer call each). Beside it, `snapshot_copy` (the copy of the sealed state for a
+periodic snapshot). The `following` line carries the p50 and p99 of `shred_to_applied` so far.
+
+One half hour on mainnet at 257 transactions per second: `shred_to_applied` 47 µs at p50 and 639 µs at p99;
+a block's first shred waits 9.2 ms at p50 and 100 ms at p99 in the stream's hold; one transaction applies
+in 2 µs at p50, a seal in 0.7 ms, a rollback in 3.3 ms. A full sweep of the views is 43 ms. The replay
+benchmark in CI and the per-event targets above are still not built.
+
 ## 10. Storage and snapshots
 
 No event log is stored (owner decision). Disk holds the last few snapshots and nothing else, so storage does not

@@ -183,6 +183,9 @@ impl Oracle {
     /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market is not
     /// seeded (see [`Oracle::is_seeded`]), or a feed has no price: the contract's views revert there.
     ///
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:80 getPerpsPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:171 `_prices`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:184 `_mark`
     /// @sol src/protocols/oracles/extensions/OraclePerps.sol:196 `_median`
     /// @sol src/libraries/oracles/LibMarkPrice.sol:82 impactPrices
     pub fn prices(&self, market: u16, now: u64) -> Option<Prices> {

@@ -76,6 +76,9 @@ src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:550 add 73aff9
 src/libraries/order-book/price-level-queue/LibTick.sol:38 toPriceUnchecked 2e05a1d2722aefdd crates/risex-state/src/sol/LibTick.rs::toPriceUnchecked
 src/protocols/exchanges/perps/collateral/CollateralManager.sol:559 _storedTotalTokenBalanceInUSDCByUserId ee0aebbb757d0b8c crates/risex-views/src/account.rs::stored
 src/protocols/fee/FeeManager.sol:847 _addBuilderFeeBps 444646ee3467c382 crates/risex-state/src/reduce.rs::composite_rate
+src/protocols/oracles/extensions/OraclePerps.sol:80 getPerpsPrices a60e18ff8aa0f88d crates/risex-state/src/oracle.rs::Oracle::prices
+src/protocols/oracles/extensions/OraclePerps.sol:171 _prices d60f165ccc5c1d59 crates/risex-state/src/oracle.rs::Oracle::prices
+src/protocols/oracles/extensions/OraclePerps.sol:184 _mark 6be7f59e00aa1d3c crates/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:196 _median ea8dfe74158c6266 crates/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/order-book/extensions/OrderBookViews.sol:35 getTotalSizeUntilPrice 612a657f772d8fe8 crates/risex-views/src/market.rs::size_until_price
 src/protocols/order-book/extensions/OrderBookViews.sol:58 getCurrentFillBoundary 2d8a05afb6c9d06e crates/risex-state/src/book/query.rs::Book::fill_boundary

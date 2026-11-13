@@ -364,6 +364,10 @@ pub struct RunReport {
     pub latency: LatencyReport,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
+    /// `(block, 0)` frames the stream saw again: `StreamStats::first_copies`. Left for the caller.
+    pub first_copies: u64,
+    /// Of those, the ones that differed from the copy they repeat. Left for the caller.
+    pub first_copies_differing: u64,
 }
 
 impl RunReport {

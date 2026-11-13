@@ -18,7 +18,7 @@ use risex_indexer::{
 };
 use risex_order::{Apply, Cause, Follower, Ordered};
 use risex_source::{
-    Block, TxLogs,
+    Block, BlockSource, SourceError, TxLogs,
     shred::{GapReason, Shred, StreamItem},
 };
 use tokio::sync::mpsc;
@@ -621,4 +621,40 @@ async fn a_slow_consumer_shows_in_the_shred_time() {
     assert!(l.on_tx.p50_us >= 5_000);
     assert!(l.shred_to_applied.p50_us >= 5_000);
     assert!(l.slowest[0].total_us >= l.slowest[0].queue_us);
+}
+
+// The queue stage split, and the sealed fetch's share of the loop.
+
+#[tokio::test(start_paused = true)]
+async fn parse_and_handover_are_sampled_after_catch_up() {
+    let report = follow_live(|| ()).await;
+    let l = &report.latency;
+    assert_eq!(l.shred_parse.count, 6); // every shred taken after catch-up
+    assert_eq!(l.shred_handover.count, 4); // those with an index other than 0
+}
+
+/// Answers like a [`VecSource`], after keeping its thread for 5 ms: a decode that does not yield.
+struct BusySource(VecSource);
+
+impl BlockSource for BusySource {
+    async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+        let block = self.0.block(number).await?;
+        std::thread::sleep(Duration::from_millis(5));
+        Ok(block)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_sealed_source_shows_in_fetch_poll() {
+    let (tx, rx) = mpsc::channel(64);
+    drop(tx);
+    let source = BusySource(VecSource {
+        blocks: blocks(),
+        latency: POLL,
+    });
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    let report = run(START, rx, source, POLL, stop).await.unwrap();
+    assert_eq!(report.blocks, 3);
+    assert!(report.latency.fetch_poll.max_us >= 5_000);
+    assert!(report.latency.fetch_poll_total_us >= 5_000 * report.blocks);
 }

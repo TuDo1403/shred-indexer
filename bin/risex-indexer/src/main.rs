@@ -162,7 +162,8 @@ async fn counted(mut signals: watch::Receiver<u32>, n: u32) {
 }
 
 /// Starts the shred stream and builds the stop signals (see [`signals`]): the first future asks the run
-/// to stop, the second to stop waiting. The returned closure stops the stream and logs what it dropped.
+/// to stop, the second to stop waiting. The returned closure stops the stream, logs what it dropped and
+/// returns how many first shreds came again and how many of those differed.
 fn live(
     ws: Url,
     seconds: Option<u64>,
@@ -170,7 +171,7 @@ fn live(
     mpsc::Receiver<risex_source::shred::StreamItem>,
     impl Future<Output = ()>,
     impl Future<Output = ()>,
-    impl AsyncFnOnce(),
+    impl AsyncFnOnce() -> [u64; 2],
 )> {
     let signals = signals(seconds)?;
     // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
@@ -193,6 +194,10 @@ fn live(
             rpc_errors = stats.rpc_errors.load(Ordering::Relaxed),
             "shred stream frames that were not shreds"
         );
+        [
+            stats.first_copies.load(Ordering::Relaxed),
+            stats.first_copies_differing.load(Ordering::Relaxed),
+        ]
     };
     Ok((
         items,
@@ -230,8 +235,9 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report =
         risex_indexer::run::run(&paths, &options, items, source, &books, stop, hurry).await;
-    close().await;
-    let report = report?;
+    let copies = close().await;
+    let mut report = report?;
+    [report.first_copies, report.first_copies_differing] = copies;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(ExitCode::from(report.exit_code()))
 }
@@ -250,8 +256,9 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     let (items, stop, _, close) = live(args.ws, args.seconds)?;
     let report =
         risex_indexer::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
-    close().await;
-    let report = report?;
+    let copies = close().await;
+    let mut report = report?;
+    [report.first_copies, report.first_copies_differing] = copies;
     let json = serde_json::to_string_pretty(&report)?;
     println!("{json}");
     if let Some(path) = &args.out {

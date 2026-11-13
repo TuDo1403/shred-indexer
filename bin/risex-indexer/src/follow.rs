@@ -11,10 +11,12 @@ use std::{
     collections::BTreeMap,
     future::Future,
     ops::ControlFlow,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
@@ -145,6 +147,10 @@ pub struct FollowReport {
     pub unsealed: Option<(u64, u64)>,
     /// Where the time of the live path went.
     pub latency: LatencyReport,
+    /// `(block, 0)` frames the stream saw again: `StreamStats::first_copies`. Left for the caller.
+    pub first_copies: u64,
+    /// Of those, the ones that differed from the copy they repeat. Left for the caller.
+    pub first_copies_differing: u64,
 }
 
 /// Where the time of the live path went. Microseconds; only shreds taken after catch-up are sampled.
@@ -154,6 +160,11 @@ pub struct LatencyReport {
     pub shred_queue: Summary,
     /// The same, for shreds with index 0 only: they are the ones the stream may hold back.
     pub shred_queue_first: Summary,
+    /// The part of `shred_queue` before the frame had become a shred: the parse.
+    pub shred_parse: Summary,
+    /// The part of `shred_queue` after the parse: the channel and the wake of the loop. Shreds with an
+    /// index other than 0 only: a first shred's is its hold, already in `shred_queue_first`.
+    pub shred_handover: Summary,
     /// Socket read to the pending state holding every transaction the shred released. Transactions a
     /// later shred releases (the orderer held them) are timed against that later shred.
     pub shred_to_applied: Summary,
@@ -163,6 +174,10 @@ pub struct LatencyReport {
     pub on_seal: Summary,
     /// One consumer call for a rollback: the copy of the sealed state over the pending one.
     pub on_rollback: Summary,
+    /// One poll of the sealed fetch by the loop: for that long the loop took no shred. Whole run.
+    pub fetch_poll: Summary,
+    /// The sum of those polls.
+    pub fetch_poll_total_us: u64,
     /// Shreds taken after catch-up that released no transaction in their turn, so were not timed.
     pub shreds_untimed: u64,
     /// The slowest `shred_to_applied` samples, slowest first, at most 16.
@@ -189,6 +204,8 @@ pub struct SlowShred {
 struct Stages {
     shred_queue: Histogram,
     shred_queue_first: Histogram,
+    shred_parse: Histogram,
+    shred_handover: Histogram,
     shred_to_applied: Histogram,
     on_tx: Histogram,
     on_seal: Histogram,
@@ -213,10 +230,14 @@ impl Stages {
         }
     }
 
-    fn report(self) -> LatencyReport {
+    fn report<F>(self, fetching: &Timed<F>) -> LatencyReport {
         LatencyReport {
             shred_queue: self.shred_queue.summary(),
             shred_queue_first: self.shred_queue_first.summary(),
+            shred_parse: self.shred_parse.summary(),
+            shred_handover: self.shred_handover.summary(),
+            fetch_poll: fetching.polls.summary(),
+            fetch_poll_total_us: u64::try_from(fetching.total.as_micros()).unwrap_or(u64::MAX),
             shred_to_applied: self.shred_to_applied.summary(),
             on_tx: self.on_tx.summary(),
             on_seal: self.on_seal.summary(),
@@ -262,6 +283,26 @@ pub async fn block_in_time<B: BlockSource>(
             block: number,
             seconds: FETCH_TIMEOUT.as_secs(),
         }))
+}
+
+/// A future that times each of its polls: how long it kept the task that polls it.
+struct Timed<F> {
+    inner: Pin<Box<F>>,
+    polls: Histogram,
+    total: Duration,
+}
+
+impl<F: Future> Future for Timed<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let began = Instant::now();
+        let polled = self.inner.as_mut().poll(cx);
+        let took = began.elapsed();
+        self.polls.record(took);
+        self.total += took;
+        polled
+    }
 }
 
 /// Fetches sealed block `number`, for as long as it takes.
@@ -410,10 +451,14 @@ pub async fn drive<B: BlockSource>(
     let mut silence_warned = None::<tokio::time::Instant>;
 
     let fetch_stats = Arc::new(FetchStats::default());
-    let fetching = fetch(sealed, start, poll, Arc::clone(&fetch_stats));
+    let mut fetching = Timed {
+        inner: Box::pin(fetch(sealed, start, poll, Arc::clone(&fetch_stats))),
+        polls: Histogram::default(),
+        total: Duration::ZERO,
+    };
     // Armed at the stop.
     let give_up = tokio::time::sleep(DRAIN_TIMEOUT);
-    tokio::pin!(fetching, stop, hurry, give_up);
+    tokio::pin!(stop, hurry, give_up);
     let period = Duration::from_secs(60);
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 
@@ -439,7 +484,7 @@ pub async fn drive<B: BlockSource>(
                 break 'follow;
             }
             item = shreds.recv(), if shreds_open => match item {
-                Some(StreamItem::Shred { shred, recv, .. }) => {
+                Some(StreamItem::Shred { shred, recv, parsed }) => {
                     let block = shred.block_number;
                     shred_seen = tokio::time::Instant::now();
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
@@ -447,10 +492,14 @@ pub async fn drive<B: BlockSource>(
                         last_shred.insert(block, recv);
                         // Before the first seal from shreds they wait behind receipts by design.
                         if orderer.stats().seals_from_shreds != 0 {
-                            let queue = recv.elapsed();
+                            let taken = Instant::now();
+                            let queue = taken.saturating_duration_since(recv);
                             stages.shred_queue.record(queue);
+                            stages.shred_parse.record(parsed.saturating_duration_since(recv));
                             if shred.shred_idx == 0 {
                                 stages.shred_queue_first.record(queue);
+                            } else {
+                                stages.shred_handover.record(taken.saturating_duration_since(parsed));
                             }
                             let queue_us = u64::try_from(queue.as_micros()).unwrap_or(u64::MAX);
                             let shred_idx = shred.shred_idx;
@@ -521,7 +570,7 @@ pub async fn drive<B: BlockSource>(
                     );
                     silence_warned = Some(tokio::time::Instant::now());
                 }
-                fetching.set(fetch(source, number + 1, poll, Arc::clone(&fetch_stats)));
+                fetching.inner.set(fetch(source, number + 1, poll, Arc::clone(&fetch_stats)));
             }
             _ = status.tick() => info!(
                 blocks = report.blocks,
@@ -576,7 +625,7 @@ pub async fn drive<B: BlockSource>(
     }
 
     report.stats = *orderer.stats();
-    report.latency = stages.report();
+    report.latency = stages.report(&fetching);
     report.lead_ms_p50 = leads.percentile(50);
     report.lead_ms_p99 = leads.percentile(99);
     report.fetch_timeouts = fetch_stats.timeouts.load(Ordering::Relaxed);

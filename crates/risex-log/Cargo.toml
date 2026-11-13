@@ -1,0 +1,20 @@
+[package]
+name = "risex-log"
+description = "The append-only event log of sealed blocks"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+risex-source.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing = "0.1"
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

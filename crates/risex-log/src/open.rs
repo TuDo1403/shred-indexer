@@ -1,0 +1,202 @@
+//! The open segment: `<dir>/open.rxl`, the file the writer appends to.
+//!
+//! The segment header (see `segment.rs`), then records, each `len u32`, `check [4]` (the first four bytes of
+//! the keccak256 of the record), the record. A record is whole when its length fits the file and its check
+//! matches: a crash can leave only the last one torn, so what is cut off on opening is the tail from the
+//! first record that is not whole.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    ops::Range,
+    path::{Path, PathBuf},
+};
+
+use alloy::primitives::keccak256;
+
+use crate::{
+    LogError, damaged,
+    record::{LoggedBlock, Src, encode},
+    segment::{Meta, OPEN_MAGIC, sealed_name, sync_dir, write_sealed},
+};
+
+const FILE: &str = "open.rxl";
+/// A record's length and check.
+const FRAME: usize = 8;
+
+/// The whole records of an open segment's bytes.
+pub(crate) struct Scan {
+    /// Where the whole records end; anything after is a torn or damaged tail.
+    pub(crate) end: usize,
+    /// Each whole record's block number and the span of its record (without length and check).
+    pub(crate) records: Vec<(u64, Range<usize>)>,
+}
+
+impl Scan {
+    pub(crate) fn range(&self) -> Option<(u64, u64)> {
+        Some((self.records.first()?.0, self.records.last()?.0))
+    }
+}
+
+/// Reads the header and the whole records of `bytes`, which are the content of an open segment.
+pub(crate) fn scan(bytes: &[u8]) -> Result<(Meta, Scan), LogError> {
+    let mut src = Src::new(bytes);
+    let meta = Meta::parse(OPEN_MAGIC, &mut src)?;
+    let mut pos = bytes.len() - src.remaining();
+    let mut records: Vec<(u64, Range<usize>)> = Vec::new();
+    while let Some(frame) = bytes.get(pos..pos + FRAME) {
+        let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+        let Some(record) = bytes.get(pos + FRAME..pos + FRAME + len) else {
+            break;
+        };
+        if keccak256(record)[..4] != frame[4..] {
+            break;
+        }
+        // A record whose check matches was written whole, so what is wrong with it is not a torn write.
+        let number = record
+            .get(..8)
+            .map(|n| u64::from_le_bytes([n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]]))
+            .ok_or_else(|| damaged("a record is shorter than a block number"))?;
+        if let Some((last, _)) = records.last()
+            && number != last + 1
+        {
+            return Err(damaged(format!("block {number} follows block {last}")));
+        }
+        records.push((number, pos + FRAME..pos + FRAME + len));
+        pos += FRAME + len;
+    }
+    Ok((meta, Scan { end: pos, records }))
+}
+
+/// The open segment of a log directory.
+#[derive(Debug)]
+pub struct OpenSegment {
+    file: File,
+    dir: PathBuf,
+    meta: Meta,
+    range: Option<(u64, u64)>,
+    buf: Vec<u8>,
+}
+
+impl OpenSegment {
+    /// Opens or creates it. Whole records are kept; a torn or damaged tail is cut off. A file written for
+    /// another chain, contracts label or tracked list is refused.
+    pub fn open(dir: &Path, meta: &Meta) -> Result<Self, LogError> {
+        meta.check().map_err(|why| LogError::Meta {
+            path: dir.to_path_buf(),
+            why,
+        })?;
+        fs::create_dir_all(dir.join("segments"))?;
+        let path = dir.join(FILE);
+        let header = meta.header(OPEN_MAGIC);
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+
+        let range = if header.starts_with(&bytes) && bytes.len() < header.len() {
+            // New, or cut short while it was being created: there are no records to keep.
+            file.set_len(0)?;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&header)?;
+            file.sync_all()?;
+            sync_dir(dir)?;
+            None
+        } else {
+            let (found, scan) = scan(&bytes).map_err(|e| e.at(&path))?;
+            if found != *meta {
+                return Err(LogError::Meta {
+                    path,
+                    why: format!("written for {found:?}, this run is {meta:?}"),
+                });
+            }
+            let range = scan.range();
+            // A seal that crashed after the rename and before the removal left both: the sealed segment
+            // holds exactly these records, so the open file is stale and starting over loses nothing.
+            if let Some((first, last)) = range
+                && dir.join("segments").join(sealed_name(first, last)).exists()
+            {
+                drop(file);
+                fs::remove_file(&path)?;
+                sync_dir(dir)?;
+                return Self::open(dir, meta);
+            }
+            if scan.end < bytes.len() {
+                file.set_len(scan.end as u64)?;
+                file.sync_all()?;
+            }
+            file.seek(SeekFrom::Start(scan.end as u64))?;
+            range
+        };
+        Ok(Self {
+            file,
+            dir: dir.to_path_buf(),
+            meta: meta.clone(),
+            range,
+            buf: Vec::new(),
+        })
+    }
+
+    /// The first and last block held, if any.
+    pub const fn range(&self) -> Option<(u64, u64)> {
+        self.range
+    }
+
+    /// Appends `block`, which must be `last + 1` (or anything when empty), and syncs the data to disk.
+    pub fn append(&mut self, block: &LoggedBlock) -> Result<(), LogError> {
+        if let Some((_, last)) = self.range
+            && block.number != last + 1
+        {
+            return Err(LogError::OutOfOrder {
+                expected: last + 1,
+                got: block.number,
+            });
+        }
+        self.buf.clear();
+        self.buf.extend_from_slice(&[0; FRAME]);
+        encode(block, &self.meta.tracked, &mut self.buf)?;
+        let len = u32::try_from(self.buf.len() - FRAME)
+            .map_err(|_| LogError::Unencodable("a block of more than 4 GiB".into()))?;
+        let check = keccak256(&self.buf[FRAME..]);
+        self.buf[..4].copy_from_slice(&len.to_le_bytes());
+        self.buf[4..FRAME].copy_from_slice(&check[..4]);
+        self.file.write_all(&self.buf)?;
+        self.file.sync_data()?;
+        self.range = Some((
+            self.range.map_or(block.number, |(first, _)| first),
+            block.number,
+        ));
+        Ok(())
+    }
+
+    /// Writes `<dir>/segments/<first>-<last>.rxl` from the records, compressed at `level`, and removes the
+    /// open file.
+    pub fn seal(mut self, level: i32) -> Result<PathBuf, LogError> {
+        let Some(range) = self.range else {
+            return Err(
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "nothing to seal").into(),
+            );
+        };
+        let mut bytes = Vec::new();
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.read_to_end(&mut bytes)?;
+        let (_, scan) = scan(&bytes)?;
+        let raw_len: usize = scan.records.iter().map(|(_, r)| r.len()).sum();
+
+        let mut encoder = zstd::Encoder::new(Vec::new(), level)?;
+        encoder.set_pledged_src_size(Some(raw_len as u64))?;
+        for (_, record) in &scan.records {
+            encoder.write_all(&bytes[record.clone()])?;
+        }
+        let body = encoder.finish()?;
+
+        let path = write_sealed(&self.dir, &self.meta, range, raw_len as u64, &body)?;
+        fs::remove_file(self.dir.join(FILE))?;
+        sync_dir(&self.dir)?;
+        Ok(path)
+    }
+}

@@ -1,0 +1,83 @@
+//! The event log: every sealed block's logs of the tracked contracts, append-only, on disk.
+//!
+//! Layout of a log directory:
+//!
+//! - `open.rxl` — the open segment. The writer appends one checksummed record per block and syncs it.
+//! - `segments/<first>-<last>.rxl` — sealed segments: the same records as one zstd frame with a checksum of
+//!   the whole file. Written under a temporary name and renamed into place, never modified afterwards.
+//!
+//! Logs are stored as the chain gave them. Nothing here decodes an event.
+
+use std::path::PathBuf;
+
+mod open;
+mod reader;
+mod record;
+mod segment;
+
+pub use open::OpenSegment;
+pub use reader::{Blocks, Reader};
+pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
+pub use segment::Meta;
+
+/// Why the log could not be read or written.
+#[derive(Debug, thiserror::Error)]
+pub enum LogError {
+    /// The disk failed.
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    /// The log holds no segment covering this block.
+    #[error("block {block} is not in the log")]
+    Gap {
+        /// The first block asked for that no segment holds.
+        block: u64,
+    },
+    /// An append that does not continue the open segment.
+    #[error("block {got} cannot be appended, {expected} is next")]
+    OutOfOrder {
+        /// The block the open segment is waiting for.
+        expected: u64,
+        /// The block it was given.
+        got: u64,
+    },
+    /// Bytes that do not parse or do not match their checksum. Never returned as shorter or empty data.
+    #[error("{}: damaged: {why}", path.display())]
+    Damaged {
+        /// The file; empty when the bytes did not come from a file.
+        path: PathBuf,
+        /// What was wrong.
+        why: String,
+    },
+    /// A file written for another chain, another tracked list, or a header that cannot be used.
+    #[error("{}: {why}", path.display())]
+    Meta {
+        /// The file or directory.
+        path: PathBuf,
+        /// What did not match.
+        why: String,
+    },
+    /// A block the layout cannot hold.
+    #[error("block cannot be encoded: {0}")]
+    Unencodable(String),
+}
+
+impl LogError {
+    /// Names the file a bare [`LogError::Damaged`] came from.
+    fn at(self, file: &std::path::Path) -> Self {
+        match self {
+            Self::Damaged { path, why } if path.as_os_str().is_empty() => Self::Damaged {
+                path: file.to_path_buf(),
+                why,
+            },
+            other => other,
+        }
+    }
+}
+
+/// A [`LogError::Damaged`] with no file yet.
+fn damaged(why: impl Into<String>) -> LogError {
+    LogError::Damaged {
+        path: PathBuf::new(),
+        why: why.into(),
+    }
+}

@@ -38,6 +38,7 @@ use_self = "warn"
 [workspace.dependencies]
 # internal
 risex-abi = { path = "crates/risex-abi" }
+risex-log = { path = "crates/risex-log" }
 risex-order = { path = "crates/risex-order" }
 risex-source = { path = "crates/risex-source" }
 risex-state = { path = "crates/risex-state" }
@@ -53,3 +54,5 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+# The event log's compression: one frame per sealed segment.
+zstd = "0.13"

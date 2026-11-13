@@ -264,3 +264,34 @@ none of these is a CPU problem today):
 **Not verified:** the split of the reducer's live time into pending and sealed (inlined; both apply the same transactions); the live shares rest on 862
 samples, good to about one point at 10 %; no setting was measured on top of `has_resting`; the cause of the stream disconnect and the 10 s fetch timeout of
 the 20-minute run; whether the lower latency in 4 comes from the change or from a quieter machine.
+
+## 6. The three settings together, measured again and kept
+
+Section 2 reverted thin LTO, one codegen unit and `mimalloc` because none cleared a bar of twice the replay's
+noise (20.7 %). That bar was too strict for settings whose every run beat the baseline's best, and the three
+had never been measured together. They were measured again against the head of section 4, with the runs
+interleaved so that a drift of the machine falls on all three alike: 15 replays each of the head, the head
+with `lto = "thin"` and `codegen-units = 1`, and that with `mimalloc` in the two binaries.
+
+| Binary | Apply, median µs (min to max) | Wall, median s | Peak memory, MB |
+|---|---|---|---|
+| head (section 4) | 142,646 (136,421 to 158,412) | 1.47 | 46 to 50 |
+| thin LTO, one codegen unit | 122,130 (117,573 to 127,475), **−14.4 %** | 1.34, −9 % | 46 to 50 |
+| the same with `mimalloc` | 117,937 (113,713 to 122,006), **−17.3 %** | 1.09, **−26 %** | 40 to 41 |
+
+The slowest run with the two build settings (127,475 µs) is faster than the head's fastest (136,421 µs), and
+the slowest with all three (122,006 µs) is faster still. The end state of the replay equals the head's for
+both (`diff-snapshots`: `"different": {}`). The suite (586) and clippy pass. The parse bench, which links the
+system allocator, gives `one_pass_no_state` 670.6 µs per 200 frames against 660.1 µs at the head: no change.
+
+**Kept, all three.** The rule used here, set before measuring: the build settings stay if the median apply
+time improves by 5 % or more and wall time is not worse; `mimalloc` stays on top if it improves apply or wall
+time by 3 % or more and peak memory does not rise by more than 25 %. `mimalloc` adds 3.4 % on the reducer and
+19 % on wall time, where reading the recorded blocks allocates, and lowers peak memory by about 8 MB.
+
+Against section 1's baseline the replay's apply time is now 117,937 µs against 195,144 µs, **−40 %**
+(0.49 µs per transaction against 0.82). The two figures are from different sittings, and the head's own
+median moved from 131,742 µs in section 4 to 142,646 µs here, so the −40 % is good to a few points.
+
+Not measured: the live process with these settings (no mainnet run was made after this change), and the
+clean build time with thin LTO and one codegen unit together (section 2 has 45 s and 57 s for each alone).

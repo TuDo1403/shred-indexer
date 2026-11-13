@@ -1,5 +1,11 @@
 //! RISEx perps local-state indexer.
 
+/// Parsing blocks and frames allocates heavily; mimalloc is faster at it than the system allocator and
+/// uses less memory (`docs/audit/2026-11-build-and-profile.md`). Set here and not in a library crate, so
+/// a consumer of the libraries keeps its own.
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::{
     path::PathBuf,
     process::ExitCode,

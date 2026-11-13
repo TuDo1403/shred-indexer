@@ -59,3 +59,16 @@ without line tables and 15.42 and 16.22 ms with them, widest view 235.9 and 213.
 here are indications, and the M3 figure of a setting is not read as a loss or a gain.
 `target-cpu=native` on top of P5 gains 8.7 % on M1 (inside the noise), 2.3 % on M2: it would add little,
 and it is not committed.
+
+### Allocator
+
+`mimalloc` 0.1 as the global allocator of the two binaries, on top of P5. M1 on `risex-audit`, ten runs
+(µs): 172,801 173,698 174,942 175,591 175,640 178,532 191,392 192,853 200,908 205,060; median 177,086
+(spread 32,259), **−9.3 %** against the baseline's 195,144 (−12.2 % against P5's 201,691). Median wall time
+1.18 s against 1.50 s. **Peak memory 47 MB against 54 MB** (−13 %; the 25 % limit is on an increase). M2 in a
+bench binary linked with it (a temporary edit, not committed): `one_pass_no_state` 654.1 µs against 683.4 µs,
+**−4.3 %**. The replay's end state equals `baseline.snap`. Clean build 54 s, as the baseline.
+
+Neither M1 (−9.3 %) nor M2 (−4.3 %) reaches the 20.7 % bar, so the allocator is **not kept**: the diff is
+reverted, nothing about it is in the code. The direction is the same as thin LTO's and the two probably add up,
+and memory does not rise; a later plan that lowers the bar has a ready candidate in a three-line change.

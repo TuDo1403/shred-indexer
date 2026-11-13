@@ -49,7 +49,11 @@ impl StreamConfig {
             heartbeat_timeout: Duration::from_secs(5),
             backoff_min: Duration::from_millis(250),
             backoff_max: Duration::from_secs(10),
-            dup_hold: Duration::from_millis(100),
+            // No hold: in a mainnet run of 2,228 blocks (2026-11-13, plan 11's run A) no first shred came
+            // twice, and the hold cost each block's first transaction 11 ms at the median and 100 ms at
+            // p99. A consumer that meets differing copies (`StreamStats::first_copies_differing`) and
+            // cannot correct itself at the seal sets a hold again.
+            dup_hold: Duration::ZERO,
             skip_state_changes: false,
         }
     }
@@ -496,6 +500,12 @@ mod tests {
         let frames = lines.split_once('\n').unwrap().1;
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/benches/frames/frames.jsonl");
         std::fs::write(path, frames).unwrap();
+    }
+
+    #[test]
+    fn a_first_shred_is_not_held_by_default() {
+        let config = StreamConfig::new("wss://example.invalid/ws".parse().unwrap());
+        assert!(config.dup_hold.is_zero());
     }
 
     #[tokio::test]

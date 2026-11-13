@@ -24,8 +24,9 @@ use tracing::{error, info, warn};
 
 use crate::{LogError, LoggedBlock, Meta, OpenSegment, Reader};
 
-/// The zstd level of sealed segments unless told otherwise.
-pub const DEFAULT_LEVEL: i32 = 3;
+/// The zstd level of sealed segments unless told otherwise: the highest that seals 1,000 blocks in under two
+/// seconds on one core (`docs/audit/2026-11-event-log.md`, section 1).
+pub const DEFAULT_LEVEL: i32 = 9;
 
 /// How the writer is set up.
 #[derive(Debug, Clone)]

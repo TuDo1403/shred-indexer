@@ -3,7 +3,7 @@
 //! Follows `docs/research/2026-11-mark-price-margin.md` (M§2). The only input no event carries is the block
 //! timestamp, which decides whether a feed observation is still fresh; it is a parameter here.
 
-use std::collections::{HashMap, HashSet};
+use crate::{HashMap, HashSet};
 
 use alloy::primitives::{B256, I256, U256};
 use serde::{Deserialize, Serialize};

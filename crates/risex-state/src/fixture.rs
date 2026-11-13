@@ -7,7 +7,9 @@
 //! The hash containers hold one entry each, because their iteration order, and with it the encoding,
 //! differs from run to run with more.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+
+use crate::HashMap;
 
 use alloy::primitives::{Address, B256, I256, U256};
 
@@ -105,7 +107,7 @@ pub fn sample() -> State {
             oracle: Address::repeat_byte(7),
             stork: Address::repeat_byte(8),
         },
-        markets: HashMap::from([(
+        markets: HashMap::from_iter([(
             market,
             Market {
                 step_size: 1_000,
@@ -121,7 +123,7 @@ pub fn sample() -> State {
                 },
             },
         )]),
-        positions: HashMap::from([(
+        positions: HashMap::from_iter([(
             (market, user),
             Position {
                 size: -4,
@@ -132,17 +134,17 @@ pub fn sample() -> State {
                 isolated_balance: 12,
             },
         )]),
-        balances: HashMap::from([((token, user), I256::unchecked_from(-123))]),
+        balances: HashMap::from_iter([((token, user), I256::unchecked_from(-123))]),
         balance_tokens: BTreeSet::from([token, Address::repeat_byte(0x71)]),
-        user_ids: HashMap::from([(account, user)]),
-        accounts: HashMap::from([(user, account)]),
-        fee_tiers: HashMap::from([(user, tier(15, 310))]),
-        relayer_fee_tiers: HashMap::from([(Address::repeat_byte(0xbb), tier(-25, 120))]),
-        market_fee_tiers: HashMap::from([(market, tier(35, -45))]),
+        user_ids: HashMap::from_iter([(account, user)]),
+        accounts: HashMap::from_iter([(user, account)]),
+        fee_tiers: HashMap::from_iter([(user, tier(15, 310))]),
+        relayer_fee_tiers: HashMap::from_iter([(Address::repeat_byte(0xbb), tier(-25, 120))]),
+        market_fee_tiers: HashMap::from_iter([(market, tier(35, -45))]),
         default_maker_fee: -20,
         default_taker_fee: 450,
-        token_decimals: HashMap::from([(token, 6)]),
-        books: HashMap::from([(market, book)]),
+        token_decimals: HashMap::from_iter([(token, 6)]),
+        books: HashMap::from_iter([(market, book)]),
         inexact: vec![(market, user, Inexact::RestingGap)],
         oracle,
         now: 1_700_000_123,

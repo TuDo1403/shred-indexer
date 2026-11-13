@@ -10,7 +10,9 @@ use crate::{
 };
 use alloy::primitives::{Address, I256, U256};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+
+use crate::HashMap;
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -138,19 +140,19 @@ impl State {
     pub fn new(contracts: Contracts) -> Self {
         Self {
             contracts,
-            markets: HashMap::new(),
-            positions: HashMap::new(),
-            balances: HashMap::new(),
+            markets: HashMap::default(),
+            positions: HashMap::default(),
+            balances: HashMap::default(),
             balance_tokens: BTreeSet::new(),
-            user_ids: HashMap::new(),
-            accounts: HashMap::new(),
-            fee_tiers: HashMap::new(),
-            relayer_fee_tiers: HashMap::new(),
-            market_fee_tiers: HashMap::new(),
+            user_ids: HashMap::default(),
+            accounts: HashMap::default(),
+            fee_tiers: HashMap::default(),
+            relayer_fee_tiers: HashMap::default(),
+            market_fee_tiers: HashMap::default(),
             default_maker_fee: 0,
             default_taker_fee: 0,
-            token_decimals: HashMap::new(),
-            books: HashMap::new(),
+            token_decimals: HashMap::default(),
+            books: HashMap::default(),
             inexact: Vec::new(),
             oracle: Oracle::default(),
             now: 0,

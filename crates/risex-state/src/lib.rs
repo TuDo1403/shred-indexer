@@ -17,6 +17,12 @@ pub mod reduce;
 pub mod state;
 pub mod taker;
 
+/// The state's hash maps. Their keys are ids and addresses, looked up several times per transaction, and
+/// `foldhash` is three to four times faster on them than the default `SipHash`. It is still seeded at random.
+pub(crate) type HashMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::RandomState>;
+/// See [`HashMap`].
+pub(crate) type HashSet<T> = std::collections::HashSet<T, foldhash::fast::RandomState>;
+
 /// This crate's version. A snapshot records it: a state written by one reducer is not read by another.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -13,7 +13,9 @@ pub use settle::Chunk;
 
 use crate::ids::RestingOrderId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+
+use crate::HashMap;
 
 /// The longest a level's entry array may grow before it is compacted (Q§2.1).
 pub const MAX_SEQ_ID: usize = 32_768;
@@ -208,7 +210,7 @@ impl Book {
             step_price,
             next_match_seq,
             levels: BTreeMap::new(),
-            orders: HashMap::new(),
+            orders: HashMap::default(),
             call_finalized: 0,
             call_completed: 0,
         }

@@ -11,6 +11,8 @@ workspace = true
 [dependencies]
 risex-abi.workspace = true
 alloy = { workspace = true, features = ["std", "serde"] }
+# Already in the tree through alloy: the hasher of the state's maps.
+foldhash = "0.1"
 serde.workspace = true
 thiserror.workspace = true
 

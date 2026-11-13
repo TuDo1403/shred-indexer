@@ -7,7 +7,7 @@ edition = "2024"
 rust-version = "1.96.0"
 version = "0.1.0"
 
-# Line tables only: the CPU profile needs function and line names, and they cost no speed (docs/audit/2026-11-build-and-profile.md).
+# Line tables only: the CPU profile needs function and line names, and no speed cost was measured (docs/audit/2026-11-build-and-profile.md).
 [profile.release]
 debug = "line-tables-only"
 

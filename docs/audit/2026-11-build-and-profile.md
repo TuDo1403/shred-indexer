@@ -46,17 +46,19 @@ twice the baseline's noise, 20.7 %, and at least 3 %; a loss is worse than the n
 | P4 native, on P5 | 178,071 (46,972), −8.7 % | 667.9, −2.3 % | 15.81, −9.2 % | 217.2, −0.6 % | 333.3, +3.2 % | 46 | never committed |
 
 **Result.** No setting clears the threshold, so P1, P2 and P3 are reverted and there is nothing to combine.
-Thin LTO comes closest on M1 (−17.7 %, a median 2.9 points short of the bar) and also gains 12 % to 13 % on
+Thin LTO comes closest on M1 (−17.7 %, a median 3.0 points short of the bar) and also gains 12 % to 13 % on
 the view sweep and the widest account view; one codegen unit gains 14 % on M1 and 18.5 % on the sweep.
 Both are consistent across runs (the slowest thin-LTO run, 175,723 µs, and the slowest one-codegen-unit run,
 172,412 µs, are faster than the fastest baseline run, 187,786 µs), but the plan's rule is the plan's rule and neither crosses it. They are
 the first two candidates if a later plan sets a lower bar. Fat LTO is worse than thin on every figure and
-costs 22 s more to build. P5 changes no generated code, and its M1 (+3.4 %) is inside the noise, so it is
+costs 13 s more to build than the baseline and 22 s more than thin LTO. P5 should change no generated code (not checked), and its M1 (+3.4 %) is inside the noise, so it is
 kept as the plan says. Its M3 figures look worse (sweep +14.4 %), but M3 moves by that much without any
 change of code: the same two configurations measured alternately, twice, give sweep 17.63 and 16.17 ms
 without line tables and 15.42 and 16.22 ms with them, widest view 235.9 and 213.3 against 212.1 and
-221.1 µs, clone 358.3 and 370.5 against 341.7 and 364.5 µs. M3 differs run to run by up to 15 %; its figures
-here are indications, and the M3 figure of a setting is not read as a loss or a gain.
+221.1 µs, clone 358.3 and 370.5 against 341.7 and 364.5 µs. M3 differs run to run by up to 15 %; the M3 columns are shown, but
+no keep or revert call rests on them. Percentages are computed from the unrounded figures, so a last digit can differ from the rounded cells.
+Median wall time of the replay and highest peak memory over ten runs, in s and MB: baseline 1.51 and 55, thin LTO 1.31 and 54, one codegen unit 1.35 and 53,
+fat LTO 1.29 and 54, P5 1.52 and 56, native 1.43 and 55; no setting changes peak memory by more than the 3 MB the baseline itself spans (52 to 55).
 `target-cpu=native` on top of P5 gains 8.7 % on M1 (inside the noise), 2.3 % on M2: it would add little,
 and it is not committed.
 
@@ -70,8 +72,14 @@ bench binary linked with it (a temporary edit, not committed): `one_pass_no_stat
 **−4.3 %**. The replay's end state equals `baseline.snap`. Clean build 54 s, as the baseline.
 
 Neither M1 (−9.3 %) nor M2 (−4.3 %) reaches the 20.7 % bar, so the allocator is **not kept**: the diff is
-reverted, nothing about it is in the code. The direction is the same as thin LTO's and the two probably add up,
-and memory does not rise; a later plan that lowers the bar has a ready candidate in a three-line change.
+reverted, nothing about it is in the code. Its largest effect is not one the rule judges: the replay's wall time fell from 1.51 s to 1.18 s (−21 %),
+because reading the recorded blocks is 84 % of it and allocates heavily; the plan asks for wall time as a figure, not as the gain. Memory does not rise.
+The direction is the same as thin LTO's and the two probably add up; a later plan that lowers the bar has a ready candidate in a three-line change.
+
+**One reading the results turn on.** The plan defines one noise, M1's 10.4 %, and one gain rule; it is applied as written to the parse bench as well.
+Judged against the parse bench's own interval (0.6 %), thin LTO (−3.1 %), one codegen unit (−3.8 %) and `mimalloc` (−4.3 %) each gain 3 % or more, and
+thin LTO and one codegen unit show no loss beyond the noise elsewhere, so under that reading they would be kept. That reading was not taken (ledger: Ruling);
+the three were measured together never, and the owner of the plan may want to decide it.
 
 ## 3. Where the CPU goes
 
@@ -85,7 +93,7 @@ from their caller, which limits what can be separated below.
 ### 3.1 The reducer: the replay
 
 36 runs of the 1,000-block replay in a shell loop, each sampled for 1 s starting 0.15 s after launch (1 ms interval, so the
-process start and the snapshot write at the end are outside the window): 26,239 non-idle samples, 26 s. The
+process start and the snapshot write at the end are outside the window): 26,239 non-idle samples (36 s sampled, 26 s of them non-idle; the plan asked for at least 30 s of samples). The
 replay is one thread. Reading and decoding the recorded files is reported apart from the reducer.
 
 | | share |
@@ -174,14 +182,15 @@ binaries.
 The end state of the replay equals `baseline.snap` (`diff-snapshots`: `"different": {}`). M1's ten runs at the head:
 126,997 127,081 128,513 130,837 131,029 132,455 133,543 133,932 139,544 141,448 µs. The whole gain is `has_resting`, as
 section 5 shows: M2 and M3 run code the change does not touch, and their differences from the baseline are the
-run-to-run variation of section 2 (the same code measured as 313 to 370 µs for `state_clone` and 14 to 20 ms for `sweep`).
+run-to-run variation of section 2 (the same code measured as 323 to 371 µs for `state_clone` and 15.4 to 19.9 ms for `sweep`). The head's `sweep` of 13.85 ms is below every figure of that range: the
+−20.4 % is not shown to be variation and is not explained here; `state_clone` at 367 µs is inside the range.
 
 **Mainnet, 20 minutes after `caught up`** on the head's binary, from the snapshot of 3.3 (block 26,967,997, so
 a longer catch-up than that run's): started 20:20:30, caught up 20:21:22 (2,325 blocks in 49 s), stopped with SIGTERM at 20:41:23.
 **Exit 0. 0 reducer errors, 0 pending errors, pending equal to sealed, 0 rollbacks, 0 undecodable logs, 0 unconfirmed grids,
 0 broken blocks, 0 timestamp mismatches, 0 copies of a first shred differing, 5 snapshots written, 0 failed.**
 3,528 blocks (26,967,998 to 26,971,525), 976 sealed from shreds and 2,552 from receipts (2,325 of them catch-up), 19 completed blocks,
-373,871 transactions from shreds (about 340 per second, twice run C's activity of 168). The process used 38.7 s of CPU in the last
+373,871 transactions from shreds (about 311 per second over the 1,201 s after catch-up, 1.85 times run C's 168). The process used 38.7 s of CPU in the last
 1,196 s, **3.2 % of one core**. Two things that were not about the build: the public RPC gave no answer
 within 10 s once (one fetch timeout, retried after 200 ms) and the shred stream disconnected once, after 1,156 s and 2.29 GB, and
 reconnected with a gap (26,971,283 to 26,971,432; `stream_gaps` 1). Before the disconnect pending was not ahead for 60 blocks (they all came from
@@ -204,10 +213,10 @@ Microseconds, p50 / p90 / p99 / p99.9 / max, as in `2026-11-tail.md` (histogram 
 
 Counts here: 373,374 shreds timed, 881,927 pending transactions, 3,528 seals, 255,577 fetch polls summing to 107,103 µs.
 
-**What one run can show.** Every stage is lower, the median of `shred_to_applied` by 30 µs and its p99 by 176 µs. That is
+**What one run can show.** Every stage but `tail_shred_late` is lower (that one, how late a shred is against its block's seal, rose at the median from 262,143 to 589,823 µs and at p99 from 983,039 to 1,235,276 µs, with 7,173 shreds against 4,074; it is not a stage the indexer's CPU acts on and this document does not explain it), the median of `shred_to_applied` by 30 µs and its p99 by 176 µs. That is
 more than plan 11's run-to-run difference at the median (47 and 35 µs), but this run cannot say why. Run C was taken with the
 laptop at a load average of 7.8 from a browser, a container runtime and other applications; nothing is recorded of the load of this one
-except that nothing was built or tested during it. The code in between is the line tables (no effect on speed) and `has_resting`,
+except that nothing was built or tested during it. The code in between is the line tables (no effect on speed was measured) and `has_resting`,
 which runs inside `on_tx` and `on_seal` and which the replay says is 30 % of the reducer's apply time; the reducer is 7 % of the live process.
 So a part of the lower `on_tx` and `on_seal` may be the change, and the stream stages (`shred_queue`, `shred_parse`), which it does not touch, are
 lower too, by the same order. One run cannot separate the two, and it cannot show a few microseconds.
@@ -232,8 +241,8 @@ setting was measured on top of `has_resting`. It is a build for one CPU family a
 **What the profile shows that was not changed, ranked** (a share of what it names; the live process uses 3 % of a core, so
 none of these is a CPU problem today):
 
-1. **Three settings just under the bar, probably additive:** thin LTO, one codegen unit and `mimalloc` each gain 9 % to 18 % on the replay, with the
-   same sign in every run and no memory cost, and together they were never measured. The 20.7 % bar comes from a noise of 10.4 % that
+1. **Three settings just under the bar, probably additive:** thin LTO, one codegen unit and `mimalloc` each gain 9 % to 18 % on the replay (every run of thin LTO and of one codegen unit is faster than the baseline's fastest;
+   the two slowest `mimalloc` runs, 200,908 and 205,060 µs, are inside the baseline's range), with no memory increase (`mimalloc` lowers it), and together they were never measured. The 20.7 % bar comes from a noise of 10.4 % that
    the baseline's slowest and fastest run set; with the head's 14,451 µs spread (11 % of its median) the bar would be about the same. A later plan can measure the three
    together against the head, ten runs each, and decide with its own bar.
 2. **The sealed fetch is 25.3 % of the live process:** HTTP, TLS decryption (3.8 %), gzip inflation (6 %) and parsing the JSON-RPC answer into a
@@ -242,7 +251,7 @@ none of these is a CPU problem today):
    parser does not use (`ignore_str` 26.7 %, string scanning 35.3 %). A parser that does not scan the text it skips (a SIMD JSON parser,
    which the plan puts out of scope) is the only large gain left in the parse; no change under 30 lines exists without a new dependency.
 4. **Allocation and freeing are 13.2 % of the live process and 23.4 % of the replay**, almost all in `serde_json::Value` trees. The replay's reader
-   (`parse_envelope`) parses every recorded block into a `Value` and reads it out again: 77 % of the replay's wall time, and only `risex-audit`
+   (`parse_envelope`) parses every recorded block into a `Value` and reads it out again: 77 % of the sampled CPU time of the replay, and only `risex-audit`
    uses it. Reading the recorded block straight into its type would shrink the largest part of the offline tools' time and does not touch the live path.
 5. **The rest of the reducer:** event decoding about 12 % of it (the generated `RisexEventsEvents::decode_raw_log`, and the `alloy_sol_types::Error` dropped
    after a failed decode, 3.6 %), `Oracle::prices` 7.1 %, `Book::finalize_or_retain` 6.2 %, `Oracle::is_seeded` 5.7 % (shares before the change; the reducer was not

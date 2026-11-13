@@ -149,7 +149,9 @@ fn whole_steps(size: U256, step_size: u64) -> Result<u32, BookError> {
     u32::try_from(steps).map_err(|_| broken)
 }
 
-/// A base rate plus the builder's, as the contract stores it in an `int16`.
+/// A base rate plus the builder's, as the contract stores it in an `int16`: above that it reverts.
+///
+/// @sol src/protocols/fee/FeeManager.sol:847 `_addBuilderFeeBps`
 fn composite_rate(base: i16, builder: u16) -> Result<i16, BookError> {
     i16::try_from(i32::from(base) + i32::from(builder))
         .map_err(|_| BookError::Inconsistent("composite fee rate does not fit int16"))
@@ -326,7 +328,11 @@ impl State {
                     }
                     Ok(id.is_resting() || !segments.is_empty())
                 })?;
-                let taker_fee_ppm = i32::from(e.fee.takerFeeBps) + i32::from(e.fee.builderFeeBps);
+                // The rate the contract charged, which it formed under the same `int16` bound: the event
+                // carries the base rate. Checked here too, for a market without a book.
+                let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)
+                    .map(i32::from)
+                    .map_err(|_| MathError::Overflow)?;
                 let flushed = self.flush_taker(e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
                 Ok(if booked == Some(true) {
                     Applied::Changed
@@ -940,6 +946,7 @@ impl State {
         if let Some((steps, match_seq, boundary)) = taken {
             acc.steps = acc.steps.checked_add(steps).ok_or(MathError::Overflow)?;
             acc.segments.push((tick, match_seq));
+            // A `u32` times a `u64` is below 2^96: it cannot wrap.
             let run = |steps: u32| U256::from(steps) * U256::from(step_size);
             acc.levels.push(TakenLevel {
                 price,

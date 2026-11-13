@@ -115,6 +115,7 @@ pub fn trigger_step(
     }
     let step = U256::from(step_size);
     let close = effective.unsigned_abs();
+    // `close` is at most 2^255 and `step` below 2^64: neither sum can wrap.
     let trigger = if effective.is_negative() {
         (close + step - U256::ONE).checked_div(step)?
     } else {
@@ -145,6 +146,8 @@ fn slices(
         let quote = quoteMakerFill(level.maker_side, *run, level.price)?;
         quote_so_far = quote_so_far.checked_add(quote).ok_or_else(overflow)?;
         let fee_after = tradingFee(quote_so_far, taker_fee_ppm)?;
+        // A trading fee is a signed 256-bit product divided by 1e6, so below 2^236 in magnitude: the
+        // difference of two cannot wrap.
         out.push((*run, quote, fee_after - fee_so_far));
         fee_so_far = fee_after;
     }

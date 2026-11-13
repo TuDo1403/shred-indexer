@@ -185,6 +185,8 @@ fn fill(
             let open = U256::from(book.open_steps(id).unwrap_or(0)) * step;
             let notional =
                 mulWad(open, toPriceUnchecked(order.tick, book.step_price())).map_err(math)?;
+            // Each notional is below 2^133 (a size below 2^96 times a price below 2^96, over 1e18) and
+            // an account has at most 128 orders a side in a book: the sum cannot wrap.
             leg.order_notional += notional;
         }
     }

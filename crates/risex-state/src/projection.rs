@@ -43,6 +43,7 @@ pub fn project(
     }
     let mut pnl = I256::ZERO;
     for chunk in chunks {
+        // A `u32` times a `u64` is below 2^96: it cannot wrap.
         let size = U256::from(chunk.steps) * U256::from(step_size);
         let quote = quoteMakerFill(chunk.side, size, toPriceUnchecked(chunk.tick, step_price))?;
         let fees = tradingFee(quote, i32::from(chunk.fee_ppm))?;

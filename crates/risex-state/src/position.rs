@@ -114,6 +114,7 @@ impl Position {
         } else {
             self.leverage
         };
+        // A `u8` times 1e18 is below 2^68: it cannot wrap.
         let leverage_wad = U256::from(leverage) * U256::from(WAD);
         let isolated = self.margin_mode == MarginMode::Isolated;
 

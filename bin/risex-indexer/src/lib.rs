@@ -3,6 +3,7 @@
 pub mod books;
 pub mod config;
 pub mod follow;
+pub mod latency;
 pub mod run;
 pub mod scan;
 pub mod tail;

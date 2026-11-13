@@ -198,6 +198,14 @@ chunk), and per-segment funding and fee snapshots.
     they give the system deposit transaction at position 0 usually differs from the sealed one, so log-less
     transactions cannot be part of the rule. On a match the block is sealed from shreds. Otherwise pending is
     rolled back, when it holds anything at or after that block, and the block is applied from its receipts.
+  - **An incomplete block is completed, not rolled back** (plan 12, `docs/audit/2026-11-tail.md`). When the
+    receipts arrive before the block's last shreds, and pending is still in that block, at the block's
+    timestamp, holding a clean prefix of its log-bearing transactions, pending is given the block's
+    transactions after the last log-bearing one it holds, and nothing is undone. The block counts as applied
+    from its receipts and in `completed_blocks`; its later shreds are dropped as late. Pending in a later
+    block, or a prefix applied at another timestamp, still rolls back. So a rollback means pending held
+    something the chain does not, or held it in the wrong block or at the wrong time. One half hour on
+    mainnet: 55 completions, no rollback (42 rollbacks in the run before, all of this kind).
   - Both rollbacks seen were a sealed block fetched before the block's last shreds arrived. No shred log and
     no shred timestamp differed from the sealed block in 1,194 blocks.
   - Shreds are buffered for at most 64 blocks past the sealed tip; a block further ahead is applied from its
@@ -271,6 +279,15 @@ One half hour on mainnet at 257 transactions per second: `shred_to_applied` 47 �
 a block's first shred waits 9.2 ms at p50 and 100 ms at p99 in the stream's hold; one transaction applies
 in 2 µs at p50, a seal in 0.7 ms, a rollback in 3.3 ms. A full sweep of the views is 43 ms. The replay
 benchmark in CI and the per-event targets above are still not built.
+
+Plan 12 added, under `latency`: `slowest_tx` and `slowest_seal` (the 16 and 8 slowest consumer calls, each
+with its block, transaction, size, time and wall-clock start) and `tail_shred_late` (for a block applied
+from its receipts after catch-up, from the end of its fetch to each shred of it that came afterwards); and
+`completed_blocks` among the orderer's counters. `risex-audit shadow` reports `apply_micros_total` and
+`slowest_txs`, so a call that was slow live can be replayed offline. Measured (`docs/audit/2026-11-tail.md`):
+the receipts beat those shreds by 262 ms at the median and 1.2 s at most; the three slowest live calls (9 to
+16 ms) each take under 28 µs offline, so the loop's rare stalls of 50 to 70 ms are the thread not running,
+not the transactions.
 
 After plan 11 (one half hour at 222 transactions per second): `shred_to_applied` 39 µs at p50, 383 µs at
 p99 and 1.7 ms at p99.9 (it was 29 to 37 ms); a block's first shred waits 35 µs at p50 and 255 µs at p99;

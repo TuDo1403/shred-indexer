@@ -3773,8 +3773,10 @@ name = "risex-views"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "criterion",
  "risex-abi",
  "risex-state",
+ "risex-store",
 ]
 
 [[package]]

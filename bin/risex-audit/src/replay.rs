@@ -29,12 +29,15 @@ use risex_source::{BlockSource, FileSource, TxLogs};
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::{GapBook, Gaps},
-    ids::{RestingOrderId, Side, tick_price},
+    ids::{RestingOrderId, Side},
     margin::{Facts, MarketInput, balances, health, market_facts},
-    math::{fill_quote, mul_wad},
     oracle::Oracle,
     position::{MarginMode, Position},
     projection::project,
+    sol::{
+        FixedPointMathLib::mulWad, LibMarginTotals, LibOrderBookQuote::quoteMakerFill,
+        LibTick::toPriceUnchecked,
+    },
     state::Contracts,
 };
 use serde::Serialize;
@@ -595,10 +598,10 @@ fn mirrored_chunk(
     step_price: u64,
 ) -> eyre::Result<ChunkKey> {
     let size = U256::from(chunk.steps) * U256::from(step_size);
-    let price = tick_price(chunk.tick, step_price);
+    let price = toPriceUnchecked(chunk.tick, step_price);
     Ok((
         size,
-        fill_quote(chunk.side, size, price)?,
+        quoteMakerFill(chunk.side, size, price)?,
         price,
         chunk.funding,
         chunk.fee_ppm,
@@ -862,7 +865,7 @@ async fn margin_row(
         for (id, order) in book.orders() {
             if id.owner() == user && !order.reduce_only {
                 let open = U256::from(book.open_steps(id).unwrap_or(0)) * step;
-                order_notional += mul_wad(open, tick_price(order.tick, book.step_price()))?;
+                order_notional += mulWad(open, toPriceUnchecked(order.tick, book.step_price()))?;
             }
         }
         let input = MarketInput {
@@ -888,7 +891,7 @@ async fn margin_row(
             accumulated_funding,
             maintenance_margin_factor,
         };
-        total.add(&market_facts(&input)?)?;
+        LibMarginTotals::add(&mut total, &market_facts(&input)?)?;
     }
 
     let (pm, cm) = (c.perps_manager, c.collateral_manager);

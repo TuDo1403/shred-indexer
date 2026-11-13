@@ -354,7 +354,8 @@ pub fn citations(root: &Path) -> eyre::Result<Vec<Citation>> {
                     sol_file,
                     lines: parse_lines(lines)
                         .ok_or_else(|| eyre!("{}: bad lines `{lines}`", at()))?,
-                    name: name.trim().to_owned(),
+                    // Backticks keep rustdoc lints quiet about a name such as `BPS_DENOMINATOR`.
+                    name: name.trim().trim_matches('`').to_owned(),
                 };
                 if trimmed.starts_with("///") {
                     pending.push(citation);

@@ -134,7 +134,7 @@ fn a_removed_function_is_missing() {
 
 const RUST: &str = "//! Mirror of `L`.\n//!\n//! @sol-file src/L.sol\n\n\
 /// The first overload.\n///\n/// @sol :6 f\n#[inline]\npub fn f(a: u64) -> u64 {\n    a + 1\n}\n\n\
-/// @sol src/L.sol:10 f\n/// @sol src/M.sol:3-9 Facts\npub const fn g() {}\n\n\
+/// @sol src/L.sol:10 f\n/// @sol src/M.sol:3-9 `Facts`\npub const fn g() {}\n\n\
 impl Position {\n    /// @sol :3 K\n    pub fn apply(&mut self) {\n        // @sol :10 f\n        let _ = 1;\n    }\n}\n";
 
 /// A source tree with one cited file, where the command looks for it.

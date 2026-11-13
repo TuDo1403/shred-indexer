@@ -217,6 +217,13 @@ chunk), and per-segment funding and fee snapshots.
   with one `getBookConfig` call at the sealing block's hash and stops if it differs.
 - **The sealed fetch** gives a request up after 10 s, backs off from 200 ms to 5 s on failures, logs a block that
   has not arrived for 30 s, and returns to 16 fetches at once whenever shreds show the chain 8 blocks ahead.
+  It runs on its own task (plan 11), which the follow loop aborts when it ends; a panic in the source ends
+  the run with an error.
+- **The shred stream** (plan 11, `docs/audit/2026-11-first-shred-and-queue.md`) parses a frame in one pass,
+  and for `run` and `follow` without its `stateChanges`, which they do not read. It delivers a block's
+  first shred at once: the hold that waited up to 100 ms for a second copy of it is off by default
+  (`StreamConfig::dup_hold`), because no copy came in 4,550 mainnet blocks. If a differing copy ever
+  comes, pending applied the first one and the seal check rolls it back. The stream counts such copies.
 - **No reorg handling.** Sealed blocks are treated as final (section 15).
 - **Contract upgrades (call):** the reducer has versions keyed by activation block. If a proxy `Upgraded` event
   points at an implementation the binary does not know, the service marks state unverified and alerts.
@@ -250,12 +257,21 @@ a block's first shred, the channel), `shred_queue_first` (the same for index-0 s
 (socket read to the pending state holding the shred's transactions), `shreds_untimed` (shreds that released
 no transaction) and `slowest` (the 16 slowest shreds). For the whole run: `on_tx`, `on_seal` and
 `on_rollback` (one consumer call each). Beside it, `snapshot_copy` (the copy of the sealed state for a
-periodic snapshot). The `following` line carries the p50 and p99 of `shred_to_applied` so far.
+periodic snapshot). The `following` line carries the p50 and p99 of `shred_to_applied` so far. Plan 11
+added, under `latency`: `shred_parse` (socket read to the frame being a shred), `shred_handover` (from
+there to the loop taking it, shreds with an index other than 0), `fetch_poll` and `fetch_poll_total_us`
+(each poll of the sealed fetch by the loop, and their sum); and beside it `first_copies` and
+`first_copies_differing` (a block's first shred seen again, and seen again with other content). A stream
+disconnect is logged with the bytes and seconds of the connection that ended.
 
 One half hour on mainnet at 257 transactions per second: `shred_to_applied` 47 µs at p50 and 639 µs at p99;
 a block's first shred waits 9.2 ms at p50 and 100 ms at p99 in the stream's hold; one transaction applies
 in 2 µs at p50, a seal in 0.7 ms, a rollback in 3.3 ms. A full sweep of the views is 43 ms. The replay
 benchmark in CI and the per-event targets above are still not built.
+
+After plan 11 (one half hour at 222 transactions per second): `shred_to_applied` 39 µs at p50, 383 µs at
+p99 and 1.7 ms at p99.9 (it was 29 to 37 ms); a block's first shred waits 35 µs at p50 and 255 µs at p99;
+the parse is 8 µs at p50. The slowest shreds are now those that wait behind one slow apply in the loop.
 
 ## 10. Storage and snapshots
 

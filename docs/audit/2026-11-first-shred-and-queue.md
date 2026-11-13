@@ -94,3 +94,133 @@ move any quantile in `run`. It matters for `follow`, whose source decodes in the
 The plan's last check: is `shred_queue` at p99 (383 µs) explained? `shred_parse` at p99 is 175 µs (46 %)
 and `shred_handover` 95 µs (25 %); both are a quarter or more, so yes, and the wake is not the only
 candidate left.
+
+## 3. Run B: after the changes
+
+The same command from run A's end snapshot (block 26,946,852) with the binary at commit `37a73d5`: R1 to R4
+made. Stopped with SIGTERM 30 minutes after `caught up`. Exit code 0.
+
+| | Plan 10 | Run A | Run B |
+|---|---|---|---|
+| Code | plan 10 | plan 10 and counters | R1, R2, R3, R4 |
+| Time, UTC | 05:21:46 to 05:52:12 | 06:29:49 to 06:50:10 | 06:57:20 to 07:28:52 |
+| Sealed blocks applied | 2,836 | 2,228 | 2,322 (26,946,853 to 26,949,174) |
+| Catch-up | 1,033 blocks in 25 s | 1,025 in 19 s | 519 in 90 s |
+| Blocks after catch-up | 1,803 | 1,203 | 1,803 |
+| Of those, from receipts | 56 (3.1 %) | 16 (1.3 %) | 48 (2.7 %) |
+| Rollbacks | 44 (2.4 %), all `Incomplete` | 16 (1.3 %), all `Incomplete` | 42 (2.3 %), all `Incomplete` |
+| Reducer errors, sealed and pending | 0, 0 | 0, 0 | 0, 0 |
+| Pending equal to sealed at the end | yes | yes | yes |
+| Transactions per second, from shreds | 257 | 235 | 222 (06:58:20 to 07:28:20) |
+| Shred stream, MB/s, mean and range by minute | 1.62, 1.32 to 1.91 | 1.46, 1.16 to 1.99 | 1.44, 1.06 to 2.16 |
+| Stream gaps, disconnects | 1, 1 | 0, 0 | 0, 0 |
+| Late shreds; of a rolled-back block | 7,422; 5,565 | 917; 917 | 4,280; 3,500 |
+| Copies of a first shred; differing | not counted | 0; 0 | 0; 0 |
+| Fetch errors, timeouts | 0, 0 | 0, 0 | 51, 0 |
+| Link before the run, MB/s | 27 to 36 | 20 to 35 | 24 to 37 |
+
+The three runs saw about the same activity (222 to 257 transactions per second, 1.4 to 1.6 MB/s), on the
+same host and link, within two and a half hours. None was starved. Run B's 51 fetch errors are HTTP 503 and
+502 answers of the public endpoint: 19 warnings during catch-up (06:58:00 to 06:58:43, which is why catch-up
+took 90 s) and 6 between 07:03:34 and 07:03:49; the fetch backed off and went on. With R2 the copies of a
+first shred are compared without their state changes in run B.
+
+**Correctness.** A fresh `risex-audit bootstrap` at run B's end block 26,949,174 (982 s, 30,757 requests)
+and `risex-audit diff-snapshots` against run B's end snapshot: 0 different in 135,248 compared values
+(13,860 balances, 54 books, 405 fees, 2,271 gaps, 54 markets, 54 oracles, 93,450 positions, 25,100
+registry entries), nothing excluded as inexact. The sealed state did not notice the changes.
+
+Microseconds, as in section 1: p50 / p90 / p99 / p99.9 / max.
+
+| Stage | Plan 10 | Run A | Run B |
+|---|---|---|---|
+| `shred_queue` | 39 / 119 / 575 / 28,671 / 102,718 | 27 / 95 / 383 / 36,863 / 102,681 | 25 / 71 / 287 / 1,407 / 69,442 |
+| `shred_queue_first` | 9,215 / 53,247 / 102,718 / 102,718 / 102,718 | 11,263 / 53,247 / 102,681 / 102,681 / 102,681 | 35 / 79 / 255 / 1,791 / 2,918 |
+| `shred_parse` | not measured | 17 / 63 / 175 / 703 / 12,506 | 8 / 29 / 119 / 383 / 5,003 |
+| `shred_handover` | not measured | 8 / 21 / 95 / 895 / 9,664 | 14 / 43 / 191 / 1,151 / 69,439 |
+| `shred_to_applied` | 47 / 159 / 639 / 28,671 / 102,724 | 35 / 111 / 447 / 36,863 / 102,686 | 39 / 111 / 383 / 1,663 / 71,826 |
+| `on_tx` | 2 / 19 / 59 / 207 / 5,357 | 2 / 12 / 43 / 143 / 5,659 | 3 / 27 / 79 / 239 / 52,929 |
+| `on_seal` | 703 / 1,535 / 2,559 / 7,679 / 17,848 | 511 / 1,279 / 2,559 / 3,839 / 6,592 | 767 / 1,791 / 3,071 / 4,607 / 37,445 |
+| `on_rollback` | 3,327 / 5,119 / 9,733 / 9,733 / 9,733 | 3,071 / 3,839 / 6,377 / 6,377 / 6,377 | 3,071 / 5,631 / 8,191 / 8,191 / 8,191 |
+| `fetch_poll` | not measured | 0 / 1 / 7 / 25 / 1,718 | 0 / 1 / 2 / 21 / 2,312 |
+
+Counts in run B: 406,809 shreds timed (1,795 first shreds), 526,622 pending transactions, 2,322 seals, 42
+rollbacks, 276,758 fetch polls summing to 187,269 µs (0.010 % of 1,892 s). No shred untimed.
+
+**Result.** The first transaction of a block now waits what every other one does: 35 µs at the median and
+255 µs at p99 before the loop takes its shred, against 11 ms and 103 ms. The tail above p99.9 fell from
+37 ms to 1.7 ms. The median to pending did not move (35 and 39 µs are neighbouring histogram buckets), and
+p99 fell from 447 to 383 µs. Plan 10's code and run A's are the same on the live path, and their medians
+(47 and 35 µs) differ by more than run A and run B do: one run each is not enough to see a change of a few
+microseconds.
+
+## 4. Each rule, before and after
+
+**R1 and R2, the parse.** `shred_parse` went from 17 to 8 µs at the median, 63 to 29 at p90, 175 to 119 at
+p99, 703 to 383 at p99.9. The bench promised a factor of four on its 200 frames (13.7 to 3.4 µs); the live
+median improved by two. The two rules were made together and run B does not tell their shares apart; the
+bench puts 6.0 µs per frame on R1 and 4.3 on R2.
+
+**R3, the fetch on its own task.** `fetch_poll` at p99 went from 7 to 2 µs and its sum from 0.013 % to
+0.010 % of the run. Its maximum did not fall (1,718 and 2,312 µs): a poll of a task's handle does no work,
+so a poll of 2 ms is the loop's thread not running. As section 2 expected, nothing in `run` changed; the
+fetch was never what p99 waited for.
+
+**R4, the first shred at once.** `shred_queue_first`: 11,263 to 35 µs at p50, 53,247 to 79 at p90, 102,681
+to 255 at p99, maximum 102,681 to 2,918. Rollbacks per block sealed after catch-up: 1.3 % in run A, 2.3 %
+in run B, 2.4 % in plan 10's run with the hold. All 42 of run B have the cause `Incomplete`: the sealed
+block was fetched before the block's last shreds arrived, as in every run so far. None is a first shred
+that a later copy would have replaced: the stream saw no copy in run B either (`first_copies` 0 over 2,322
+blocks). So the rate is not R4's doing. Why it was half as high in run A is not known.
+
+**What got slower.** `shred_handover` doubled: 8 to 14 µs at p50, 95 to 191 at p99. So did `on_tx` at p90
+and p99 (12 to 27, 43 to 79 µs). A shred waits in the channel while the loop applies the one before, so a
+slower `on_tx` shows in the hand-over; and a faster parse moves waiting from before the receive time, where
+it is in no figure, to after it. Whether `on_tx` was slower because of what the transactions were, because
+of the host, or because the fetch task now competes with the loop was not separated.
+
+## 5. Disconnects and 2^31 bytes
+
+Neither run had a disconnect, so the stream's new line (`shred stream disconnected bytes=… seconds=…`) was
+never written. Run A's connection ended at about 1.8 GB. Run B's connection passed 2^31 bytes (2,147,483,648)
+between 07:21:11 (2,119,538,639 bytes received) and 07:22:17 (2,210,028,202) and went on to 2,705,547,034
+at 07:28:47, without a gap. These are `nettop`'s inbound bytes for the connection, TLS and framing included,
+the same measure that put plan 10's disconnect within 8 MB of 2^31. One connection that crossed it stands
+against one that ended near it: the endpoint does not close every connection there. Plan 10's disconnect
+has no known cause. Observation only; nothing was changed.
+
+## 6. Not explained, not measured, and what is next
+
+Not explained:
+
+- **One transaction that took 52.9 ms to apply.** All 16 slowest shreds of run B are shreds 19 to 35 of
+  block 26,948,760. Shred 19 waited 11.6 ms and was in pending 71.8 ms after its receipt; the 15 after it
+  waited 65 to 69 ms in the channel behind it. `on_tx`'s maximum in that run is 52,929 µs, ten times the
+  maximum of the two earlier runs. The log has no line for that block: no snapshot, no rollback, no
+  warning. A transaction that is that costly, or a thread that was not scheduled: the report carries no
+  transaction and no clock time for it.
+- The hand-over and `on_tx` being slower in run B (section 4).
+- The rollback rate: 1.3 % in run A, 2.3 to 2.4 % in the other two.
+- The shares of R1 and R2 in the live parse.
+- A seal of 37 ms in run B (`on_seal` maximum; 6.6 and 17.8 ms before).
+
+Not measured, as before: the time from the sequencer to this machine; the wait before the stream task takes
+a frame; peak activity (plan 9 met 3.4 MB/s, these runs 1.4 to 1.6); another host or link; more than one
+run of each kind; `follow`, whose source decodes in what was the loop's task and is the command R3 helps.
+A differing copy of a first shred was never seen, so the path that corrects one at the seal is proven by
+its test (`a_first_shred_replaced_by_a_differing_copy_rolls_back_and_ends_equal`) and not on mainnet.
+
+Next, ranked:
+
+1. **The loop's own stalls.** With the hold gone the tail is the loop: one 53 ms apply made the 16 slowest
+   shreds. Name the slowest `on_tx` calls (block, transaction, clock time) as `slowest` names shreds, then
+   see whether they are transactions or scheduling.
+2. **`Incomplete` rollbacks.** One block in 40 to 75 seals before its last shreds arrive; each costs a
+   3 ms copy and pending is not ahead for that block. `late_shreds` says the shreds do come. Measure by
+   how much the receipts beat them before choosing between waiting for the tail and nothing.
+3. **The hand-over.** 14 µs at the median and 191 µs at p99 is now the larger half of the queue stage.
+   It is the wake of the loop's task and the loop being busy; item 1's timestamps separate the two.
+4. **The parse: nothing more.** 8 µs at the median. What is left is hex decoding of the transactions.
+5. Plan 10's items 4 to 8 (views per shred, the rollback copy, the seal, applying a transaction, the
+   snapshot copy) stand as they were.
+

@@ -4,8 +4,13 @@
 //! recorded and the run continues: stopping and re-seeding is the production policy, and a verification
 //! run has to see everything that goes wrong.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
+use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
 use risex_indexer::run::{ErrorRow, InexactRow};
 use risex_source::{BlockSource, FileSource};
@@ -24,7 +29,28 @@ pub struct ShadowReport {
     pub errors: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
+    /// Time in the reducer's apply of every transaction, summed. Reading and decoding are not in it.
+    pub apply_micros_total: u64,
+    /// The transactions whose apply took longest, slowest first, at most 16.
+    pub slowest_txs: Vec<SlowTx>,
 }
+
+/// One of the slowest transactions of a shadow run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SlowTx {
+    /// Block of the transaction.
+    pub block: u64,
+    /// Its index in that block.
+    pub tx_index: u32,
+    /// Its hash.
+    pub tx_hash: B256,
+    /// Logs it emitted.
+    pub logs: u32,
+    /// How long the reducer took to apply it.
+    pub micros: u64,
+}
+
+const SLOWEST: usize = 16;
 
 impl ShadowReport {
     /// Whether the command exits non-zero: the reducer reported an error, so the state written is not
@@ -72,6 +98,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let mut report = ShadowReport::default();
     let (mut errors, mut inexact) = (Vec::new(), Vec::new());
     let mut end = (header.block_hash, header.timestamp);
+    let mut applying = Duration::ZERO;
     for number in args.from..=args.to {
         let block = source
             .block(number)
@@ -79,7 +106,26 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
             .wrap_err_with(|| format!("recorded block {number}"))?;
         state.begin_block(block.timestamp);
         for tx in &block.txs {
-            errors.extend(state.apply_tx(&tx.logs).into_iter().map(|error| ErrorRow {
+            let began = Instant::now();
+            let failed = state.apply_tx(&tx.logs);
+            let took = began.elapsed();
+            applying += took;
+            let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+            let at = report.slowest_txs.partition_point(|t| t.micros >= micros);
+            if at < SLOWEST {
+                report.slowest_txs.truncate(SLOWEST - 1);
+                report.slowest_txs.insert(
+                    at,
+                    SlowTx {
+                        block: number,
+                        tx_index: tx.tx_index,
+                        tx_hash: tx.tx_hash,
+                        logs: u32::try_from(tx.logs.len()).unwrap_or(u32::MAX),
+                        micros,
+                    },
+                );
+            }
+            errors.extend(failed.into_iter().map(|error| ErrorRow {
                 block: number,
                 tx_index: tx.tx_index,
                 tx: tx.tx_hash,
@@ -102,6 +148,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         end = (block.hash, block.timestamp);
     }
     report.errors = errors.len() as u64;
+    report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;

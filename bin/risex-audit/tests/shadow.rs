@@ -89,6 +89,23 @@ async fn shadow_writes_the_snapshot_at_the_end_block() {
     let dir = tempfile::tempdir().unwrap();
     let report = run(fixture(dir.path())).await.unwrap();
     assert_eq!((report.blocks, report.txs, report.errors), (2, 2, 1));
+    // Both transactions are timed, slowest first, and each is named.
+    let slowest = &report.slowest_txs;
+    assert_eq!(slowest.len(), 2);
+    assert!(slowest[0].micros >= slowest[1].micros);
+    let mut named: Vec<_> = slowest
+        .iter()
+        .map(|t| (t.block, t.tx_index, t.tx_hash, t.logs))
+        .collect();
+    named.sort_unstable();
+    assert_eq!(
+        named,
+        [
+            (101, 0, B256::repeat_byte(201), 1),
+            (102, 0, B256::repeat_byte(202), 1)
+        ]
+    );
+    assert!(report.apply_micros_total >= slowest[0].micros);
 
     let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
     assert_eq!(
@@ -137,4 +154,32 @@ fn shadow_fails_on_a_reducer_error_and_passes_without() {
     };
     assert!(!clean.failed());
     assert!(ShadowReport { errors: 1, ..clean }.failed());
+}
+
+/// Twenty recorded blocks of one transaction each: only the sixteen slowest are kept.
+#[tokio::test]
+async fn shadow_keeps_the_sixteen_slowest_transactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    for number in 103u64..=120 {
+        let receipts = json!([{
+            "transactionIndex": "0x0",
+            "transactionHash": B256::repeat_byte(number as u8 + 100),
+            "logs": [],
+        }]);
+        let envelope = write_envelope(
+            number,
+            B256::repeat_byte(number as u8),
+            1_000 + number,
+            &receipts,
+        );
+        std::fs::write(args.dir.join(format!("{number}.json")), envelope).unwrap();
+    }
+    let report = run(ShadowArgs { to: 120, ..args }).await.unwrap();
+    assert_eq!(report.txs, 20);
+    let slowest = &report.slowest_txs;
+    assert_eq!(slowest.len(), 16);
+    assert!(slowest.windows(2).all(|w| w[0].micros >= w[1].micros));
+    assert!(slowest.iter().all(|t| (101..=120).contains(&t.block)));
+    assert!(report.apply_micros_total >= slowest[0].micros);
 }

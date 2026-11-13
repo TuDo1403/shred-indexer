@@ -60,12 +60,12 @@ the transactions that changed nothing. The two end snapshots are the same state:
 over 26,947,852 compared 13,860 balances, 93,441 positions, 25,100 accounts and 54 markets, books, oracles and
 fee tiers, and 0 differ.
 
-## 3. The replay is not slower, and the live path on mainnet
+## 3. The replay is not slower
 
-**Replay.** `risex-audit shadow --dir` over the same 1,000 blocks, `main` (`d084fcd`, built from a clean export into
-its own target directory) against the branch, interleaved, 15 runs each, medians of `apply_micros_total` with
-their minimum and maximum, in microseconds. The code measured is the final code (`adda29d`); the laptop's load
-average was 4.7 to 5.0.
+`risex-audit shadow --dir` over the same 1,000 blocks, `main` (`d084fcd`, built from a clean export into its own
+target directory) against the branch, interleaved, 15 runs each, medians of `apply_micros_total` with their minimum
+and maximum, in microseconds. The code measured is the final code (`adda29d`); the laptop's load average was 4.7
+to 5.0.
 
 | Set | `main` | Branch |
 |---|---|---|
@@ -74,7 +74,7 @@ average was 4.7 to 5.0.
 
 The branch's median is below `main`'s in both sets, by 2.9 % and 1.5 %.
 
-This is the second time it was measured, and the first did not look like this. Two sets taken an hour earlier on
+That was the second time it was measured, and the first did not look like this. Two sets taken an hour earlier on
 the same code, with the load average at 7 to 9, gave branch medians **above** `main`'s: 96,458 against 95,483
 (+1.0 %) and 96,278 against 95,391 (+0.9 %); a permutation test over the 30 runs of each gives p = 0.095. That
 repeated, so it was run down before anything else:
@@ -87,101 +87,99 @@ repeated, so it was run down before anything else:
   µs): medians 109,860 against 110,058, means of the fastest 80 % 104,710 against 105,069.
 
 No cause was found and none is claimed: the reducer's code is the same in both binaries, the difference
-reproduced in two sets and did not in four others, and run-to-run the replay moves by 5 % to 9 % between its
+reproduced in two sets and did not in four others, and run to run the replay moves by 5 % to 9 % between its
 minimum and maximum. `/usr/bin/sample` cannot show a 1 % difference in a function that did not change. What the
 measurements do say is that a difference of 1 % to 3 % in either direction between two sets taken an hour apart is
 what this laptop produces, and that the final code is not slower by more than that.
 
-**Mainnet.** `risex-audit bootstrap` at block 26,979,916 (1,075 s, 30,822 requests; 25,114 users, 54 markets, 54
-books), then `risex-indexer run --snapshot-every 600 --log <dir>` from it, at commit `adda29d`, stopped with
-SIGTERM 20 minutes after the `caught up` line (16:29:52 to 16:49:52 UTC on 2026-11-13). Two more runs were made
-the same afternoon, each from the end snapshot of the one before and with a log of its own, and a fourth with
-`main`'s binary and no log, as a control.
+## 4. Mainnet: the live path with the log on
 
-**The link was not the link of the earlier runs.** Before the first run, three 30 MB downloads from a neutral host
-gave 0.7, 1.1 and 28.7 MB/s; later ones 0.5 to 5 MB/s, nearly always under 4. The earlier runs of this series had
-20 to 37 MB/s, and the stream needs about 1.1 MB/s. What it did to the run, and to the control:
+**Runs.** `risex-audit bootstrap` at block 26,979,916 (1,075 s, 30,822 requests; 25,114 users, 54 markets, 54
+books). Then five runs of `risex-indexer run --snapshot-every 600 --log <dir>` at commit `adda29d` and a control
+of `main`'s binary with no log, all on 2026-11-13:
 
-| | Run 1 | Run 2 | Run 3 | Control (`main`, no log) |
-|---|---|---|---|---|
-| Blocks applied | 2,914 | 2,962 | 1,542 | 853 |
-| Catch-up | 1,715 blocks in 402 s | 1,757 in 292 s | 341 in 322 s | 16 in 2 s |
-| Sealed from shreds / from receipts | 139 / 2,775 | 68 / 2,894 | 79 / 1,463 | 50 / 803 |
-| Of the blocks after catch-up, from receipts | 1,060 of 1,199 (88 %) | 1,137 of 1,205 | 1,122 of 1,201 | 787 of 837 (94 %) |
-| Shred stream disconnects | 3 | 4 | 4 | 1 |
-| Transactions from shreds | 51,296 | 16,923 | 17,640 | 12,258 |
-| Reducer errors; pending errors | 0; 0 | 0; 0 | 0; 0 | 0; 0 |
-| Pending equal to sealed at the end | yes | yes | yes | yes |
-| Rollbacks; undecodable; unconfirmed grids | 0; 0; 0 | 0; 0; 0 | 0; 0; 0 | 0; 0; 0 |
-| Exit code | **1** | **1** | **1** | not recorded; `ok()` is false |
+| | Start snapshot | Link | Result |
+|---|---|---|---|
+| Run 1 | the bootstrap | 0.5 to 5 MB/s | exit 1, section 6 |
+| Runs 2, 3 | the end of the run before | the same | exit 1, section 6 |
+| Control A (`main`) | end of run 3 | the same | `ok()` false, section 6 |
+| **Run 5** | the end of control A | **18 to 30 MB/s** | **exit 0** |
+| **Control B (`main`)** | the end of run 5 | **good** | exit 0 |
 
-**None of the three runs with the log exited 0, and the control would not have either.** `RunReport::ok` asks that
-at least half of the blocks after catch-up be sealed from shreds. The public RPC answered at about 4 blocks a
-second where it had answered at 50 or more, so each catch-up took five to seven minutes, the stream task could not
-be drained meanwhile, and the node dropped it (a disconnect at 286 to 397 s, 94 to 234 MB behind); a reconnect
-then left a gap which receipts filled. The log is not part of `ok()` and every one of these runs had `log.dropped
-0` and `log.failed false`; the criterion that the run exit 0 was not met on this link and is not claimed.
+The first runs met a degraded link (section 6), and the plan's run was repeated when it recovered. Runs after the
+first started from the end snapshot of the run before, not from a fresh bootstrap (a bootstrap is 18 minutes, and
+the replay proof of section 5 needs no import: it compares the log's replay with the run's own end state, and the
+end state of run 1, which did start from a fresh import, was confirmed that way). Each run had a log of its own.
+
+**Run 5**, link measured just before: 30.0 and 25.7 MB/s (20 MB downloads), then 19.5 and 18.3 MB/s (30 MB); the
+stream needs about 1.1 MB/s. Started 18:27:46 UTC, `caught up` at 18:27:55 (529 blocks in 9 s), stopped with
+SIGTERM at 18:47:56, 20 minutes after. **Exit 0. 0 reducer errors, 0 pending errors, pending equal to sealed, 0
+rollbacks, 0 undecodable logs, 0 unconfirmed grids, 0 broken blocks, 0 timestamp mismatches, 0 copies of a first
+shred differing, 2 snapshots written, 0 failed; `log.written` 1,731, `log.dropped` 0, `log.skipped_known` 0,
+`log.gaps` 0, `log.failed` false.** 1,731 blocks (26,988,188 to 26,989,918): 1,169 sealed from shreds and 562 from
+receipts (529 of them catch-up; 33 of the 1,202 after it, 2.7 %), 15 completed blocks, 216,674 transactions from
+shreds (about 180 a second, the last run of the series had 311). One shred stream disconnect, after 358 s and 441
+MB, with a reconnect gap (26,989,061 to 26,989,073) that receipts filled; one fetch timeout, retried after 200 ms.
 
 Microseconds, p50 / p90 / p99 / p99.9 / max, histogram upper bounds, shreds after catch-up. "Last run" is section 4
-of `2026-11-build-and-profile.md` (373,374 shreds timed, 311 transactions a second, nothing else on the laptop
-that was recorded); run 1 timed 50,845 shreds and 1,138,935 pending transactions; the control timed 11,939 shreds.
+of `2026-11-build-and-profile.md` (373,374 shreds timed, 311 transactions a second). "Control" is `main`'s
+binary, no log, started at 18:49 on the same link a minute after run 5 ended (157,377 shreds timed, 926 blocks
+from shreds, exit 0). Run 5 timed 216,648 shreds.
 
-| Stage | Last run | Run 1 (log) | Control (`main`, same link) |
+| Stage | Last run | Run 5 (log) | Control (`main`, same hour) |
 |---|---|---|---|
-| `shred_queue` | 17 / 51 / 175 / 767 / 6,904 | 27 / 71 / 287 / 1,023 / 4,776 | 31 / 79 / 287 / 831 / 1,046 |
-| `shred_queue_first` | 27 / 59 / 175 / 652 / 652 | 39 / 79 / 319 / 562 / 562 | 43 / 79 / 482 / 482 / 482 |
-| `shred_parse` | 5 / 19 / 71 / 239 / 2,452 | 7 / 19 / 95 / 287 / 3,598 | 11 / 27 / 127 / 287 / 776 |
-| `shred_handover` | 9 / 29 / 119 / 703 / 6,890 | 17 / 51 / 223 / 895 / 4,744 | 17 / 51 / 207 / 831 / 1,006 |
-| `shred_to_applied` | 21 / 71 / 239 / 831 / 12,634 | 35 / 87 / 351 / 1,151 / 4,789 | 39 / 103 / 383 / 831 / 1,063 |
-| `on_tx` | 0 / 6 / 25 / 87 / 1,894 | 0 / 1 / 12 / 39 / 1,825 | 0 / 4 / 35 / 95 / 1,313 |
-| `on_seal` | 207 / 639 / 1,535 / 2,559 / 4,380 | 287 / 703 / 1,279 / 2,815 / 7,999 | 383 / 703 / 1,151 / 4,502 / 4,502 |
-| `snapshot_copy` | 2,303 / 3,413 / 3,413 / 3,413 / 3,413 | 2,559 / 7,873 / 7,873 / 7,873 / 7,873 (4) | 4,256 (1) |
-| `tail_shred_late` | 589,823 / 917,503 / 1,235,276 / 1,235,276 / 1,235,276 | 393,215 / 1,048,575 / 1,106,673 / 1,106,673 / 1,106,673 | 458,751 / 1,179,647 / 1,835,007 / 2,084,729 / 2,084,729 |
+| `shred_queue` | 17 / 51 / 175 / 767 / 6,904 | 35 / 79 / 255 / 703 / 18,999 | 39 / 79 / 255 / 703 / 20,533 |
+| `shred_queue_first` | 27 / 59 / 175 / 652 / 652 | 51 / 79 / 143 / 255 / 273 | 55 / 79 / 223 / 4,306 / 4,306 |
+| `shred_parse` | 5 / 19 / 71 / 239 / 2,452 | 12 / 27 / 143 / 351 / 16,643 | 13 / 29 / 175 / 319 / 19,036 |
+| `shred_handover` | 9 / 29 / 119 / 703 / 6,890 | 21 / 51 / 175 / 639 / 13,982 | 25 / 51 / 175 / 575 / 3,788 |
+| `shred_to_applied` | 21 / 71 / 239 / 831 / 12,634 | 47 / 103 / 351 / 831 / 19,021 | 47 / 103 / 383 / 895 / 20,609 |
+| `on_tx` | 0 / 6 / 25 / 87 / 1,894 | 1 / 14 / 47 / 127 / 4,553 | 2 / 13 / 59 / 143 / 1,941 |
+| `on_seal` | 207 / 639 / 1,535 / 2,559 / 4,380 | 447 / 831 / 1,279 / 4,095 / 10,945 | 479 / 767 / 1,151 / 4,607 / 5,582 |
+| `snapshot_copy` | 2,303 / 3,413 / 3,413 / 3,413 / 3,413 | 2,815 / 3,561 / 3,561 / 3,561 / 3,561 (2) | 3,839 / 5,162 / 5,162 / 5,162 / 5,162 (2) |
+| `tail_shred_late` | 589,823 / 917,503 / 1,235,276 / 1,235,276 / 1,235,276 | 425,983 / 851,967 / 1,048,575 / 1,048,575 / 1,052,469 | 458,751 / 1,048,575 / 1,703,935 / 1,741,969 / 1,741,969 |
 
-Runs 2 and 3, `shred_to_applied`: 23 / 79 / 319 / 1,663 / 2,443 and 35 / 103 / 351 / 1,023 / 1,803.
+**What one run can show.** Run 5 and the control are the same at the median and the 90th percentile of every stage
+that the log could touch (`shred_to_applied` 47 and 103 in both; `on_seal` 447 and 831 against 479 and 767) and
+run 5 is lower at p99 (351 against 383) and p99.9 (831 against 895). Both are slower than the last run (the median
+`shred_to_applied` 47 µs against 21), and so is the control, and so are the stages the writer cannot touch
+(`shred_queue`, `shred_parse`): the difference from the last run is the laptop and the hour (the replay of section
+3 also ran 13 % slower at this hour than at the earlier one), not the log. `on_seal`, the one stage that now holds
+the push of the block to the writer's queue, shows nothing: its median is below the control's. What this cannot
+show is a few microseconds: each figure is a bucket bound, a stage's p99 of two runs an hour apart on this
+laptop differs by more than that, and the maxima (19,021 and 20,609 µs) are stalls both have.
 
-**What one run can show.** Against the last run, every stream stage and `shred_to_applied` are higher in run 1
-(the median 35 µs against 21, p99 351 against 239). The control, `main`'s binary with no log, run the same
-afternoon on the same link, is as high or higher (39 and 383), and so are runs 2 and 3. So the difference from the
-last run is the machine and the hour, not the log: stages the writer cannot touch (`shred_queue`, `shred_parse`)
-moved by the same amount. `on_seal`, the one stage that now includes the push of the block to the writer's queue,
-is lower in run 1 than in the control at the median (287 against 383) and higher at p99 (1,279 against 1,151);
-it is not shown to differ. These runs cannot show a few microseconds:
-each stage's figure is a bucket bound, the samples are a seventh of the last run's, and the machine's state
-differs between any two of them by more than that.
+## 5. The log is complete, its size, and the replay proof
 
-## 4. The log is complete, its size, and the replay proof
+`risex-audit log stat` over run 5's log before anything else touched it: coverage `[26988188, 26989918]`, **one
+range, no gap**, 1,731 blocks (one sealed segment and an open one of 731), 249,757 stored transactions and
+1,174,743 stored logs; `written` 1,731 in the run's report. Reading and verifying all of it took 167 ms.
 
-`risex-audit log stat` over run 1's log, taken before the restarts of section 5: coverage `[26979917, 26982830]`,
-one range, no gap, 2,914 blocks (2 sealed segments and an open one of 914), 871,125 stored transactions and
-3,073,029 stored logs, `written` 2,914 in the run's report, `dropped` 0, `skipped_known` 0, `gaps` 0, `failed`
-false. Reading and verifying all of it took 504 ms.
+`risex-audit shadow --snapshot <start snapshot> --log <dir> --from 26988188 --to 26989918` ended in the run's end
+snapshot: `diff-snapshots` over block 26,989,918 compared 13,876 balances, 93,708 positions, 25,120 accounts, 54
+markets, books and oracle entries, 406 fee tiers and 2,480 gap entries, and **0 differ** (128,788 µs in the
+reducer, 0 errors). The same held for the three runs on the degraded link, each against its own log: run 1 (2,914
+blocks, 871,125 transactions), run 2 (2,962; 645,000) and run 3 (1,542; 264,086), 0 differ each, though 88 % to 95 %
+of their blocks were sealed from receipts: the log holds the sealed block either way.
 
-`risex-audit shadow --snapshot <start snapshot> --log <dir> --from 26979917 --to 26982830` ended in the run's end
-snapshot: `diff-snapshots` over block 26,982,830 compared 13,875 balances, 93,676 positions, 25,117 accounts, 54
-markets, books and oracle entries, 406 fee tiers and 2,266 gap entries, and **0 differ** (432,078 µs in the
-reducer, 0 errors). The same for runs 2 and 3, each against its own log and its own start and end snapshot: 2,962
-blocks, 645,000 transactions, 0 differ; and 1,542 blocks, 264,086 transactions, 0 differ. Every block of those
-logs was sealed from receipts or from shreds; the log holds the sealed block either way.
+**Size at this activity.** The ten sealed segments of the five logs (level 9, 1,000 blocks each) are 26,994,
+23,439, 20,464, 19,401, 19,457, 18,489, 15,537, 13,975, 12,619 and 12,398 KB: 12.4 to 27.0 KB a block, mean 18.3 KB,
+which is **1.07 to 2.33 GB a day, 1.58 on average** at one block a second. The activity varies by a factor of two
+within a day (run 1 stored 299 transactions and 1,055 logs a block; run 5, 144 and 679; section 1's recording, 189
+and 765). The open segment is not compressed: 132 to 177 KB a block, at most 177 MB.
 
-**Size at this activity.** The seven sealed segments of the three logs (level 9, 1,000 blocks each) are 26,994,
-23,439, 20,464, 19,401, 19,457, 18,489 and 15,537 KB: 15.5 to 27.0 KB a block, mean 20.5 KB, which is **1.34 to
-2.33 GB a day, 1.78 on average** at one block a second. Run 1 stored 299 transactions and 1,055 logs a block
-(section 1's recording: 189 and 765). The open segment is not compressed: 167 to 170 KB a block, at most 170 MB.
+**Restarts**, run 5's log, each for two minutes (`--seconds 120`), both exit 0 with 0 reducer errors and pending
+equal to sealed:
 
-## 5. Restarts, and what is not covered
-
-After run 1, with its log (same `--log`), each for two minutes (`--seconds 120`):
-
-| Restart | From | Blocks re-applied | Written | `skipped_known` | `gaps` | `log stat` |
+| Restart | From | Blocks re-applied | Written | `skipped_known` | `gaps` | `log stat` afterwards |
 |---|---|---|---|---|---|---|
-| 1 | run 1's end snapshot (26,982,830) | 1,091 (26,982,831 to 26,983,921) | 1,091 | 0 | 0 | one range, 26,979,917 to 26,983,921, no gap |
-| 2 | run 1's **start** snapshot (26,979,916) | 1,093 (26,979,917 to 26,981,009) | 0 | 1,093 | 0 | the same range, no gap, 4,005 blocks |
+| A | run 5's end snapshot (26,989,918) | 1,412 (26,989,919 to 26,991,330) | 1,412 | 0 | 0 | one range, 26,988,188 to 26,991,330, no gap |
+| B | run 5's **start** snapshot (26,988,187) | 3,265 (26,988,188 to 26,991,452) | 122 | 3,143 | 0 | one range, 26,988,188 to 26,991,452, 3,265 blocks, no gap |
 
-Both exited 1 (they were stopped before catching up on this link) with 0 reducer errors and pending equal to
-sealed. The second run re-applied blocks the log held and wrote none of them: no duplicate, and no gap, since the
-log's end did not move. The first continued the log exactly where it stood. `skipped_known` equals the blocks
-re-applied, 1,093 of 1,093.
+A continued the log exactly where it stood. B re-applied 3,143 blocks the log held and wrote none of them, then
+wrote the 122 it did not hold: 3,143 + 122 = 3,265, no duplicate and no gap. A replay of the whole log
+(3,265 blocks, 450,632 transactions) from the start snapshot ended in B's end snapshot: 0 differ. The same two
+restarts on run 1's log, made while the link was bad, gave the same counts (written 1,091 and 0; skipped 0 and
+1,093; no gap).
 
 Not covered:
 
@@ -193,9 +191,32 @@ Not covered:
 - **Backfill and gap filling.** A gap is counted and warned about; nothing fills it yet (plan 17).
 - **Reading while writing from another process.** `Reader` reads the open segment up to its last whole record and
   does not repair it; it was tested against files at rest only.
-- A run on a good link: all three runs and the control were on the link of section 3, and none exited 0.
 
-## 6. Reproduce
+## 6. The degraded link
+
+The earlier runs of this series had 20 to 37 MB/s. Before run 1, three 30 MB downloads from a neutral host gave
+0.7, 1.1 and 28.7 MB/s, and for the next hours 0.3 to 8 MB/s, mostly under 4. The stream needs about 1.1 MB/s.
+Runs 1 to 3 and control A had it:
+
+| | Run 1 | Run 2 | Run 3 | Control A (`main`) |
+|---|---|---|---|---|
+| Blocks applied | 2,914 | 2,962 | 1,542 | 853 |
+| Catch-up | 1,715 blocks in 402 s | 1,757 in 292 s | 341 in 322 s | 16 in 2 s |
+| Sealed from shreds / from receipts | 139 / 2,775 | 68 / 2,894 | 79 / 1,463 | 50 / 803 |
+| Of the blocks after catch-up, from receipts | 1,060 of 1,199 (88 %) | 1,137 of 1,205 | 1,122 of 1,201 | 787 of 837 (94 %) |
+| Shred stream disconnects | 3 | 4 | 4 | 1 |
+| Reducer errors; pending errors; rollbacks | 0; 0; 0 | 0; 0; 0 | 0; 0; 0 | 0; 0; 0 |
+| `log.written` / `dropped` / `gaps` / `failed` | 2,914 / 0 / 0 / no | 2,962 / 0 / 0 / no | 1,542 / 0 / 0 / no | no log |
+| Exit code | 1 | 1 | 1 | `ok()` false |
+
+`RunReport::ok` asks that at least half of the blocks after catch-up be sealed from shreds. On this link the
+public RPC answered at about 4 blocks a second where it had answered at 50 or more, so a catch-up took five to
+seven minutes; the stream task could not be drained meanwhile and the node dropped it (a disconnect at 286 to 397 s,
+94 to 234 MB behind), and a reconnect left a gap that receipts filled. `main`'s binary with no log did the same on
+that link (94 % of its blocks from receipts), so it is the link and not the writer. The log is not part of `ok()`,
+and these four runs show the writer unaffected: 0 dropped, 0 failed. Their latency figures are not used above.
+
+## 7. Reproduce
 
 ```bash
 cargo run --release -p risex-audit -- log pack --config config/mainnet.toml --dir recordings/replay-26946853/blocks --from 26946853 --to 26947852 --log log9 --level 9

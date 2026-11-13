@@ -385,6 +385,31 @@ mod tests {
         )
     }
 
+    /// Writes the 200 text frames that follow the subscribe acknowledgement to the parse bench's input.
+    /// `cargo test -p risex-source record_frames -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs the mainnet stream"]
+    async fn record_frames() {
+        let (mut ws, _) = tokio_tungstenite::connect_async("wss://rpc.risechain.com/ws")
+            .await
+            .unwrap();
+        ws.send(Message::text(SUBSCRIBE)).await.unwrap();
+        let mut lines = String::new();
+        for _ in 0..=200 {
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Message::Text(text) = msg {
+                    lines.push_str(&text);
+                    lines.push('\n');
+                    break;
+                }
+            }
+        }
+        // The first frame is the acknowledgement.
+        let frames = lines.split_once('\n').unwrap().1;
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/benches/frames/frames.jsonl");
+        std::fs::write(path, frames).unwrap();
+    }
+
     #[tokio::test]
     async fn a_repeated_first_shred_is_counted_and_dropped() {
         let frames = [frame(7, 0, 1), frame(7, 0, 1), frame(7, 1, 0)];

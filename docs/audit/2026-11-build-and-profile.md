@@ -154,3 +154,104 @@ Allocation and freeing, wherever they occur (the sample's top frame is in the al
 `__bzero`. The frees of the clone's allocations are in the loop and are not separable; allocation of the clone is inside its 0.6 %.
 Even doubled, the clone and its frees stay under 3 %. The reducer's own part of the live process, 7.2 %, is 0.2 % of one core.
 Of it `risex_abi::decode` is 2.3 % of the process (1.7 % of it under the reducer's apply), `rest_gap` 2.8 %, `resting_steps` 1.6 %.
+
+## 4. The result
+
+Branch head (release profile with line tables, `has_resting`), against section 1. Clean build: a fresh target directory, both
+binaries.
+
+| | Baseline | Head | Change |
+|---|---|---|---|
+| M1 replay, median `apply_micros_total` (ten runs, spread) | 195,144 µs (20,201) | **131,742 µs (14,451)** | **−32.5 %** |
+| M1 per transaction | 0.82 µs | 0.55 µs | |
+| M1 wall time, median of ten; peak memory | 1.50 s; 54 MB | 1.41 s; 54 MB | −6 %; none |
+| M2 `one_pass_no_state` per 200 frames (per frame) | 683.4 µs (3.42 µs) | 660.1 µs (3.30 µs) | −3.4 %, not a target |
+| M3 `sweep` | 17.40 ms | 13.85 ms | −20.4 %, see below |
+| M3 `account_view_widest` | 218.6 µs | 205.3 µs | −6.1 % |
+| M3 `state_clone` | 323.0 µs | 367.1 µs | +13.6 %, see below |
+| Clean release build | 54 s | 47 s | |
+
+The end state of the replay equals `baseline.snap` (`diff-snapshots`: `"different": {}`). M1's ten runs at the head:
+126,997 127,081 128,513 130,837 131,029 132,455 133,543 133,932 139,544 141,448 µs. The whole gain is `has_resting`, as
+section 5 shows: M2 and M3 run code the change does not touch, and their differences from the baseline are the
+run-to-run variation of section 2 (the same code measured as 313 to 370 µs for `state_clone` and 14 to 20 ms for `sweep`).
+
+**Mainnet, 20 minutes after `caught up`** on the head's binary, from the snapshot of 3.3 (block 26,967,997, so
+a longer catch-up than that run's): started 20:20:30, caught up 20:21:22 (2,325 blocks in 49 s), stopped with SIGTERM at 20:41:23.
+**Exit 0. 0 reducer errors, 0 pending errors, pending equal to sealed, 0 rollbacks, 0 undecodable logs, 0 unconfirmed grids,
+0 broken blocks, 0 timestamp mismatches, 0 copies of a first shred differing, 5 snapshots written, 0 failed.**
+3,528 blocks (26,967,998 to 26,971,525), 976 sealed from shreds and 2,552 from receipts (2,325 of them catch-up), 19 completed blocks,
+373,871 transactions from shreds (about 340 per second, twice run C's activity of 168). The process used 38.7 s of CPU in the last
+1,196 s, **3.2 % of one core**. Two things that were not about the build: the public RPC gave no answer
+within 10 s once (one fetch timeout, retried after 200 ms) and the shred stream disconnected once, after 1,156 s and 2.29 GB, and
+reconnected with a gap (26,971,283 to 26,971,432; `stream_gaps` 1). Before the disconnect pending was not ahead for 60 blocks (they all came from
+receipts), so 227 of the 1,203 blocks after catch-up were sealed from receipts (19 %, run C 3.3 %). The cause is not established;
+the link was not measured during this run.
+
+Microseconds, p50 / p90 / p99 / p99.9 / max, as in `2026-11-tail.md` (histogram upper bounds, shreds after catch-up):
+
+| Stage | Run C (plan 12) | This run |
+|---|---|---|
+| `shred_queue` | 39 / 87 / 319 / 1,407 / 67,065 | 17 / 51 / 175 / 767 / 6,904 |
+| `shred_queue_first` | 51 / 87 / 239 / 959 / 1,124 | 27 / 59 / 175 / 652 / 652 |
+| `shred_parse` | 13 / 35 / 175 / 383 / 16,563 | 5 / 19 / 71 / 239 / 2,452 |
+| `shred_handover` | 21 / 51 / 207 / 1,279 / 67,062 | 9 / 29 / 119 / 703 / 6,890 |
+| `shred_to_applied` | 51 / 127 / 415 / 1,535 / 67,102 | 21 / 71 / 239 / 831 / 12,634 |
+| `on_tx` | 3 / 23 / 79 / 223 / 15,846 | 0 / 6 / 25 / 87 / 1,894 |
+| `on_seal` | 511 / 1,151 / 1,791 / 6,143 / 8,965 | 207 / 639 / 1,535 / 2,559 / 4,380 |
+| `snapshot_copy` | 4,607 / 8,497 / 8,497 / 8,497 / 8,497 | 2,303 / 3,413 / 3,413 / 3,413 / 3,413 |
+| `tail_shred_late` | 262,143 / 786,431 / 983,039 / 1,179,647 / 1,183,288 | 589,823 / 917,503 / 1,235,276 / 1,235,276 / 1,235,276 |
+
+Counts here: 373,374 shreds timed, 881,927 pending transactions, 3,528 seals, 255,577 fetch polls summing to 107,103 µs.
+
+**What one run can show.** Every stage is lower, the median of `shred_to_applied` by 30 µs and its p99 by 176 µs. That is
+more than plan 11's run-to-run difference at the median (47 and 35 µs), but this run cannot say why. Run C was taken with the
+laptop at a load average of 7.8 from a browser, a container runtime and other applications; nothing is recorded of the load of this one
+except that nothing was built or tested during it. The code in between is the line tables (no effect on speed) and `has_resting`,
+which runs inside `on_tx` and `on_seal` and which the replay says is 30 % of the reducer's apply time; the reducer is 7 % of the live process.
+So a part of the lower `on_tx` and `on_seal` may be the change, and the stream stages (`shred_queue`, `shred_parse`), which it does not touch, are
+lower too, by the same order. One run cannot separate the two, and it cannot show a few microseconds.
+
+## 5. What was kept, what was not, and what is next
+
+| Change | Number | Rule | Outcome |
+|---|---|---|---|
+| P5 `debug = "line-tables-only"` | replay +3.4 % (noise 10.4 %) | always | **kept** |
+| P1 `lto = "thin"` | replay −17.7 %, parse −3.1 %, sweep −12.5 % | gain over 20.7 % | reverted |
+| P3 `codegen-units = 1` | replay −14.2 %, parse −3.8 %, sweep −18.5 % | gain over 20.7 % | reverted |
+| P2 `lto = "fat"` | replay −7.8 %, build +22 s over the baseline | 3 % over P1 | reverted |
+| P4 `target-cpu=native` | replay −8.7 %, parse −2.3 % (on P5, before the fix below) | never committed | not committed |
+| `mimalloc` in the two binaries | replay −9.3 %, parse −4.3 %, peak memory 54 → 47 MB | gain over 20.7 % | reverted |
+| F1 orderer shares a transaction | clone 0.6 % of the live process (3 % needed) | 3 % | not made |
+| F2 a sealed log is decoded once | the decode at a seal 0.1 % (3 % needed) | 3 % | not made |
+| F3 `Book::has_resting` for `rest_gap` | replay **−30.5 %** alone (195,144 → 135,633 µs), reducer share of the path 48.8 % | 10 % of the reducer, under 30 lines | **kept** |
+
+`target-cpu=native` would add about 9 % to the replay (inside its noise) and 2 % to the parse. It was measured on P5 alone; no
+setting was measured on top of `has_resting`. It is a build for one CPU family and is not committed, as the plan says.
+
+**What the profile shows that was not changed, ranked** (a share of what it names; the live process uses 3 % of a core, so
+none of these is a CPU problem today):
+
+1. **Three settings just under the bar, probably additive:** thin LTO, one codegen unit and `mimalloc` each gain 9 % to 18 % on the replay, with the
+   same sign in every run and no memory cost, and together they were never measured. The 20.7 % bar comes from a noise of 10.4 % that
+   two outlier runs set; with the head's 14,451 µs spread (11 % of its median) the bar would be about the same. A later plan can measure the three
+   together against the head, ten runs each, and decide with its own bar.
+2. **The sealed fetch is 25.3 % of the live process:** HTTP, TLS decryption (3.8 %), gzip inflation (6 %) and parsing the JSON-RPC answer into a
+   `serde_json::Value` first (`try_deserialize_ok`, 9 %). It runs once per block, off the shred path.
+3. **The stream task is 27.7 % (socket, TLS, WebSocket frames) plus 12.9 % (parse):** in the parse bench 55 % of the time is skipping fields the
+   parser does not use (`ignore_str` 26.7 %, string scanning 35.3 %). A parser that does not scan the text it skips (a SIMD JSON parser,
+   which the plan puts out of scope) is the only large gain left in the parse; no change under 30 lines exists without a new dependency.
+4. **Allocation and freeing are 13.2 % of the live process and 23.4 % of the replay**, almost all in `serde_json::Value` trees. The replay's reader
+   (`parse_envelope`) parses every recorded block into a `Value` and reads it out again: 77 % of the replay's wall time, and only `risex-audit`
+   uses it. Reading the recorded block straight into its type would make the offline tools several times faster and does not touch the live path.
+5. **The rest of the reducer:** event decoding about 12 % of it (the generated `RisexEventsEvents::decode_raw_log`, and the `alloy_sol_types::Error` dropped
+   after a failed decode, 3.6 %), `Oracle::prices` 7.1 %, `Book::finalize_or_retain` 6.2 %, `Oracle::is_seeded` 5.7 %, `claimable_of` still the
+   largest self time after the change (not re-profiled).
+6. **`state_clone` and the snapshot copy:** 0.32 to 0.37 ms for the clone in the bench; the copy while running was 2.3 ms at the median (run C 4.6 ms), taken
+   five times in the run. Nothing to do at this size.
+7. **The orderer's clone (0.6 %) and the second decode at a seal (0.1 %):** not worth their diff at the live load; they stay unless the load grows by an
+   order of magnitude.
+
+**Not verified:** the split of the reducer's live time into pending and sealed (inlined; both apply the same transactions); the live shares rest on 862
+samples, good to about one point at 10 %; no setting was measured on top of `has_resting`; the cause of the stream disconnect and the 10 s fetch timeout of
+the 20-minute run; whether the lower latency in 4 comes from the change or from a quieter machine.

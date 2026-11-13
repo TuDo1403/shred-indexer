@@ -1017,3 +1017,33 @@ async fn ahead_asks_once_per_poll_for_a_block_the_endpoint_lacks() {
     }
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed) - before, 5);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_timed_nothing_still_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_after_the_stream_closed(dir.path(), 1, 0).await;
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["latency"]["shred_to_applied"]["count"], 0);
+    assert_eq!(json["latency"]["shred_to_applied"]["max_us"], 0);
+    assert_eq!(json["latency"]["on_seal"]["count"], 1);
+    assert_eq!(json["snapshot_copy"]["count"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_periodic_snapshot_times_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        snapshot_every: 1,
+        ..options()
+    };
+    let report = run_with(
+        dir.path(),
+        blocks(3),
+        shreds(&blocks(3)),
+        &options,
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert!(report.snapshot_copy.count >= 1);
+}

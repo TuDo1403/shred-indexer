@@ -25,6 +25,8 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
+use crate::latency::{Histogram, Summary};
+
 /// A running hash of the log-bearing transactions applied: keccak(prev ‖ block ‖ timestamp ‖ tx hash ‖ logs).
 ///
 /// Transactions without logs are skipped because the seal check does not compare them.
@@ -141,6 +143,88 @@ pub struct FollowReport {
     /// The blocks, first and last, that pending held and that had not sealed when the drain ended: the
     /// timeout passed or a second signal came. `None` when everything sealed.
     pub unsealed: Option<(u64, u64)>,
+    /// Where the time of the live path went.
+    pub latency: LatencyReport,
+}
+
+/// Where the time of the live path went. Microseconds; only shreds taken after catch-up are sampled.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct LatencyReport {
+    /// Socket read to the loop taking the shred: parse, the `(block, 0)` hold, the channel.
+    pub shred_queue: Summary,
+    /// The same, for shreds with index 0 only: they are the ones the stream may hold back.
+    pub shred_queue_first: Summary,
+    /// Socket read to the pending state holding every transaction the shred released. Transactions a
+    /// later shred releases (the orderer held them) are timed against that later shred.
+    pub shred_to_applied: Summary,
+    /// One consumer call for a pending transaction.
+    pub on_tx: Summary,
+    /// One consumer call for a sealed block: the sealed apply and everything the consumer does at a seal.
+    pub on_seal: Summary,
+    /// One consumer call for a rollback: the copy of the sealed state over the pending one.
+    pub on_rollback: Summary,
+    /// Shreds taken after catch-up that released no transaction in their turn, so were not timed.
+    pub shreds_untimed: u64,
+    /// The slowest `shred_to_applied` samples, slowest first, at most 16.
+    pub slowest: Vec<SlowShred>,
+}
+
+/// One of the slowest shreds of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SlowShred {
+    /// Block of the shred.
+    pub block: u64,
+    /// Its index in that block.
+    pub shred_idx: u32,
+    /// Transactions handed to the consumer in the shred's turn.
+    pub txs: u32,
+    /// Socket read to the loop taking the shred.
+    pub queue_us: u64,
+    /// Socket read to the pending state holding those transactions.
+    pub total_us: u64,
+}
+
+/// The histograms behind a [`LatencyReport`].
+#[derive(Debug, Default)]
+struct Stages {
+    shred_queue: Histogram,
+    shred_queue_first: Histogram,
+    shred_to_applied: Histogram,
+    on_tx: Histogram,
+    on_seal: Histogram,
+    on_rollback: Histogram,
+    shreds_untimed: u64,
+    slowest: Vec<SlowShred>,
+}
+
+impl Stages {
+    const SLOWEST: usize = 16;
+
+    /// Records a shred whose transactions pending now holds.
+    fn applied(&mut self, total: Duration, mut shred: SlowShred) {
+        self.shred_to_applied.record(total);
+        shred.total_us = u64::try_from(total.as_micros()).unwrap_or(u64::MAX);
+        let at = self
+            .slowest
+            .partition_point(|s| s.total_us >= shred.total_us);
+        if at < Self::SLOWEST {
+            self.slowest.truncate(Self::SLOWEST - 1);
+            self.slowest.insert(at, shred);
+        }
+    }
+
+    fn report(self) -> LatencyReport {
+        LatencyReport {
+            shred_queue: self.shred_queue.summary(),
+            shred_queue_first: self.shred_queue_first.summary(),
+            shred_to_applied: self.shred_to_applied.summary(),
+            on_tx: self.on_tx.summary(),
+            on_seal: self.on_seal.summary(),
+            on_rollback: self.on_rollback.summary(),
+            shreds_untimed: self.shreds_untimed,
+            slowest: self.slowest,
+        }
+    }
 }
 
 /// How long one request for a sealed block may take. An endpoint that accepts a request and never
@@ -317,6 +401,7 @@ pub async fn drive<B: BlockSource>(
     // When the latest shred of each unsealed block arrived.
     let mut last_shred: BTreeMap<u64, Instant> = BTreeMap::new();
     let mut leads = LeadTimes::default();
+    let mut stages = Stages::default();
     // After the stop, the last block whose shreds are still taken.
     let mut last_block = u64::MAX;
     let mut shreds_open = true;
@@ -333,6 +418,9 @@ pub async fn drive<B: BlockSource>(
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 
     'follow: loop {
+        // The shred this turn took, if it is one to time: when it was read from the socket, and what
+        // is known of it so far. Reset every turn, so a seal or a tick never times an earlier shred.
+        let mut timed = None::<(Instant, SlowShred)>;
         tokio::select! {
             biased;
             () = &mut stop, if last_block == u64::MAX => {
@@ -357,6 +445,17 @@ pub async fn drive<B: BlockSource>(
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
                     if (orderer.next_sealed()..=last_block).contains(&block) {
                         last_shred.insert(block, recv);
+                        // Before the first seal from shreds they wait behind receipts by design.
+                        if orderer.stats().seals_from_shreds != 0 {
+                            let queue = recv.elapsed();
+                            stages.shred_queue.record(queue);
+                            if shred.shred_idx == 0 {
+                                stages.shred_queue_first.record(queue);
+                            }
+                            let queue_us = u64::try_from(queue.as_micros()).unwrap_or(u64::MAX);
+                            let shred_idx = shred.shred_idx;
+                            timed = Some((recv, SlowShred { block, shred_idx, txs: 0, queue_us, total_us: 0 }));
+                        }
                         orderer.on_shred(&shred, &mut out);
                     } else if block < orderer.next_sealed() {
                         report.late_shreds += 1;
@@ -433,6 +532,8 @@ pub async fn drive<B: BlockSource>(
                 receipts_since_shreds = report.receipts_since_shreds,
                 receipts_after_catch_up = report.receipts_after_catch_up,
                 shreds_after_rollback = report.shreds_after_rollback,
+                applied_p50_us = stages.shred_to_applied.quantile_us(500),
+                applied_p99_us = stages.shred_to_applied.quantile_us(990),
                 "following"
             ),
         }
@@ -446,10 +547,28 @@ pub async fn drive<B: BlockSource>(
                     "rollback: pending did not match the sealed block"
                 );
             }
+            let began = Instant::now();
+            let flow = on_item(&item).await;
+            let took = began.elapsed();
+            match item {
+                Ordered::Tx { .. } => {
+                    stages.on_tx.record(took);
+                    if let Some((_, shred)) = &mut timed {
+                        shred.txs += 1;
+                    }
+                }
+                Ordered::Seal { .. } => stages.on_seal.record(took),
+                Ordered::Rollback { .. } => stages.on_rollback.record(took),
+            }
             // The consumer ends the run: nothing it was given can be taken further.
-            if on_item(&item).await.is_break() {
+            if flow.is_break() {
                 break 'follow;
             }
+        }
+        match timed {
+            Some((_, SlowShred { txs: 0, .. })) => stages.shreds_untimed += 1,
+            Some((recv, shred)) => stages.applied(recv.elapsed(), shred),
+            None => {}
         }
         if last_block != u64::MAX && !orderer.pending_ahead() {
             break;
@@ -457,6 +576,7 @@ pub async fn drive<B: BlockSource>(
     }
 
     report.stats = *orderer.stats();
+    report.latency = stages.report();
     report.lead_ms_p50 = leads.percentile(50);
     report.lead_ms_p99 = leads.percentile(99);
     report.fetch_timeouts = fetch_stats.timeouts.load(Ordering::Relaxed);

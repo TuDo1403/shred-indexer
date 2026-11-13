@@ -2,7 +2,10 @@
 #![allow(clippy::unwrap_used, missing_docs, dead_code, unreachable_pub)]
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -64,6 +67,21 @@ impl BlockSource for VecSource {
     }
 }
 
+/// Serves the blocks up to the number in `open` at once, and `NotYetAvailable` past it.
+pub struct GatedSource {
+    pub blocks: Vec<Block>,
+    pub open: Arc<AtomicU64>,
+}
+
+impl BlockSource for GatedSource {
+    async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
+        self.blocks
+            .iter()
+            .find(|b| b.number == number && number <= self.open.load(Ordering::Relaxed))
+            .cloned()
+            .ok_or(SourceError::NotYetAvailable(number))
+    }
+}
 
 /// Collects what the tracing subscriber writes.
 #[derive(Clone, Default)]

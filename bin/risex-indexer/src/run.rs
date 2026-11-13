@@ -26,7 +26,8 @@ use tracing::{debug, error, info, warn};
 
 use crate::{
     config::Emitters,
-    follow::{FETCH_TIMEOUT, STREAM_LOST_AFTER, block_in_time, drive},
+    follow::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
+    latency::{Histogram, Summary},
 };
 
 /// One reducer error.
@@ -359,6 +360,10 @@ pub struct RunReport {
     /// The blocks, first and last, that pending held and that had not sealed when the drain ended (its
     /// timeout, or a second signal). The snapshot is then of the sealed state before them.
     pub unsealed: Option<(u64, u64)>,
+    /// Where the time of the live path went.
+    pub latency: LatencyReport,
+    /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
+    pub snapshot_copy: Summary,
 }
 
 impl RunReport {
@@ -535,6 +540,7 @@ pub async fn run<B: BlockSource>(
     // The snapshot write in flight, and the sealed blocks since the last one started.
     let mut writing: Option<JoinHandle<bool>> = None;
     let mut since_snapshot = 0;
+    let mut snapshot_copy = Histogram::default();
     let on_item = async |item: &Ordered| {
         let reported = follower.sealed().errors;
         let pending_errors = follower.pending().errors;
@@ -659,11 +665,14 @@ pub async fn run<B: BlockSource>(
             }
             since_snapshot = 0;
             // The copy is the price of not holding the reducer while the file is written.
+            let began = Instant::now();
+            let copy = follower.sealed().state.clone();
+            snapshot_copy.record(began.elapsed());
             writing = Some(write_snapshot(
                 paths.out_snapshot.clone(),
                 header.chain_id,
                 (block.number, block.hash, block.timestamp),
-                follower.sealed().state.clone(),
+                copy,
             ));
         }
         ControlFlow::Continue(())
@@ -689,6 +698,8 @@ pub async fn run<B: BlockSource>(
     report.receipts_after_catch_up = followed.receipts_after_catch_up;
     report.shreds_after_rollback = followed.shreds_after_rollback;
     report.unsealed = followed.unsealed;
+    report.latency = followed.latency;
+    report.snapshot_copy = snapshot_copy.summary();
     report.reducer_errors = sealed.errors;
     report.inexact.clone_from(&sealed.inexact_counts);
     report.states_equal = follower.pending().state == sealed.state;

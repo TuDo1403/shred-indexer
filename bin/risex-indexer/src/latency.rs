@@ -19,7 +19,11 @@ pub struct Histogram {
 
 impl Default for Histogram {
     fn default() -> Self {
-        Self { counts: [0; BUCKETS], count: 0, max_us: 0 }
+        Self {
+            counts: [0; BUCKETS],
+            count: 0,
+            max_us: 0,
+        }
     }
 }
 
@@ -75,7 +79,11 @@ impl Histogram {
         for (i, n) in self.counts.iter().enumerate() {
             seen += n;
             if seen >= rank {
-                return if i == BUCKETS - 1 { self.max_us } else { upper_bound(i).min(self.max_us) };
+                return if i == BUCKETS - 1 {
+                    self.max_us
+                } else {
+                    upper_bound(i).min(self.max_us)
+                };
             }
         }
         0
@@ -109,7 +117,10 @@ mod tests {
         for us in [0, 1, 7] {
             h.record(Duration::from_micros(us));
         }
-        assert_eq!((h.quantile_us(1), h.quantile_us(500), h.quantile_us(1000)), (0, 1, 7));
+        assert_eq!(
+            (h.quantile_us(1), h.quantile_us(500), h.quantile_us(1000)),
+            (0, 1, 7)
+        );
     }
 
     #[test]
@@ -131,6 +142,9 @@ mod tests {
         let mut h = Histogram::default();
         h.record(Duration::from_secs(48 * 3600));
         let s = h.summary();
-        assert_eq!((s.count, s.max_us, s.p50_us), (1, 48 * 3600 * 1_000_000, 48 * 3600 * 1_000_000));
+        assert_eq!(
+            (s.count, s.max_us, s.p50_us),
+            (1, 48 * 3600 * 1_000_000, 48 * 3600 * 1_000_000)
+        );
     }
 }

@@ -3,11 +3,19 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
+use std::{
+    future::pending,
+    ops::ControlFlow,
+    sync::{Arc, atomic::AtomicU64, atomic::Ordering},
+    time::{Duration, Instant},
+};
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use common::{VecSource, capture, shreds};
-use risex_indexer::follow::{Digest, FollowReport, SealCheck, run};
+use common::{GatedSource, VecSource, capture, shreds};
+use risex_indexer::{
+    follow::{Digest, FollowReport, SealCheck, drive, run},
+    latency::Summary,
+};
 use risex_order::{Apply, Cause, Follower, Ordered};
 use risex_source::{
     Block, TxLogs,
@@ -495,4 +503,114 @@ async fn report_carries_the_fetch_counters() {
         ),
         (0, 0, 0)
     );
+}
+
+// Where the time of the live path went.
+
+/// Block `START` without transactions, from its receipts alone; then three blocks, each as two shreds with
+/// one transaction and one shred without any, each sealed from shreds before the next one's shreds arrive.
+/// So catch-up ends at the seal of the first of the three. `on_tx` runs at every pending transaction.
+async fn follow_live(mut on_tx: impl FnMut()) -> FollowReport {
+    let mut blocks = blocks();
+    for block in &mut blocks {
+        block.number += 1;
+    }
+    blocks.insert(
+        0,
+        Block {
+            number: START,
+            hash: B256::repeat_byte(0xaf),
+            timestamp: 999,
+            txs: Vec::new(),
+        },
+    );
+    let open = Arc::new(AtomicU64::new(0));
+    let source = GatedSource {
+        blocks: blocks.clone(),
+        open: Arc::clone(&open),
+    };
+    let (tx, rx) = mpsc::channel(64);
+    let script = tokio::spawn(async move {
+        for block in &blocks {
+            let mut shreds = shreds(std::slice::from_ref(block));
+            if let Some(mut empty) = shreds.last().cloned() {
+                empty.shred_idx += 1;
+                empty.transactions.clear();
+                shreds.push(empty);
+            }
+            for shred in shreds {
+                tx.send(item(shred)).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            open.store(block.number, Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Keep the channel open past the end of the run.
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    });
+    let on_item = async |item: &Ordered| {
+        if matches!(item, Ordered::Tx { .. }) {
+            on_tx();
+        }
+        ControlFlow::Continue(())
+    };
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    let report = drive(START, rx, source, POLL, stop, pending(), on_item)
+        .await
+        .unwrap();
+    script.abort();
+    assert_eq!(
+        (
+            report.stats.seals_from_receipts,
+            report.stats.seals_from_shreds
+        ),
+        (1, 3)
+    );
+    report
+}
+
+#[tokio::test(start_paused = true)]
+async fn stages_are_sampled_once_per_item_after_catch_up() {
+    let report = follow_live(|| ()).await;
+    let l = &report.latency;
+    assert_eq!(l.shred_to_applied.count, 4); // the four sampled shreds that released a transaction
+    assert_eq!(l.shred_queue.count, 6); // every shred taken after catch-up
+    assert_eq!(l.shred_queue_first.count, 2); // one index-0 shred per sampled block
+    assert_eq!(l.shreds_untimed, 2); // the two empty shreds
+    assert_eq!(l.on_tx.count, 6); // every pending transaction, the first live block's included
+    assert_eq!(l.on_seal.count, 4); // every sealed block, catch-up included
+    assert_eq!(l.on_rollback.count, report.stats.rollbacks);
+    assert_eq!(l.slowest.len(), 4);
+    assert!(l.slowest.windows(2).all(|w| w[0].total_us >= w[1].total_us));
+}
+
+/// The block's second shred never arrives: it seals from its receipts with a rollback, and the run stops
+/// before any block seals from shreds.
+#[tokio::test(start_paused = true)]
+async fn shreds_taken_during_catch_up_are_not_sampled() {
+    let mut blocks = blocks();
+    blocks.truncate(1);
+    let (tx, rx) = mpsc::channel(64);
+    tx.send(item(shreds(&blocks)[0].clone())).await.unwrap();
+    drop(tx);
+    let source = VecSource {
+        blocks,
+        latency: POLL,
+    };
+    let stop = tokio::time::sleep(Duration::from_secs(1));
+    let report = run(START, rx, source, POLL, stop).await.unwrap();
+    assert_eq!(report.stats.rollbacks, 1);
+    assert_eq!(report.latency.on_rollback.count, 1);
+    assert_eq!(report.latency.shred_to_applied, Summary::default());
+    assert_eq!(report.latency.shred_queue, Summary::default());
+    assert_eq!(report.latency.shreds_untimed, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_consumer_shows_in_the_shred_time() {
+    let report = follow_live(|| std::thread::sleep(Duration::from_millis(5))).await;
+    let l = &report.latency;
+    assert!(l.on_tx.p50_us >= 5_000);
+    assert!(l.shred_to_applied.p50_us >= 5_000);
+    assert!(l.slowest[0].total_us >= l.slowest[0].queue_us);
 }

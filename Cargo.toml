@@ -39,6 +39,7 @@ use_self = "warn"
 # internal
 risex-abi = { path = "crates/risex-abi" }
 risex-history = { path = "crates/risex-history" }
+risex-index = { path = "crates/risex-index" }
 risex-log = { path = "crates/risex-log" }
 risex-order = { path = "crates/risex-order" }
 risex-source = { path = "crates/risex-source" }
@@ -55,5 +56,7 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+# The index store: zstd-compressed, one embedded store in process (docs/audit/2026-11-index-store.md section 1).
+rocksdb = { version = "0.24", default-features = false, features = ["zstd"] }
 # The event log's compression: one frame per sealed segment.
 zstd = "0.13"

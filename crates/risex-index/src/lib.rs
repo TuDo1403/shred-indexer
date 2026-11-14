@@ -1,0 +1,38 @@
+//! Indexes over the event log: where in it to find an account's transactions, a transaction by its hash, and
+//! the blocks that hold an event kind. Everything here is derived from the log and can be deleted and rebuilt.
+//!
+//! The tables live in one embedded store (`RocksDB`). A query is answered only inside the block ranges the
+//! table's coverage lists, and a range that is not wholly covered is [`IndexError::NotCovered`], never a short
+//! answer. Numbers in keys are big-endian, so byte order is numeric order.
+
+pub mod keys;
+mod names;
+mod store;
+
+pub use names::{Named, named, registers};
+pub use store::{Batch, Index, IndexError, InexactMark, Table};
+
+/// The version of the code that fills the tables. A table written by another version is dropped and rebuilt.
+pub const BUILDER_VERSION: u32 = 1;
+
+/// A transaction's position in the log: its block and its index in the block.
+///
+/// `u32` holds block numbers for 136 years at one a second; a block with more than 65,535 transactions that
+/// have tracked logs is an error where positions are made, not a truncation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pos {
+    /// Block number.
+    pub block: u32,
+    /// Transaction index in the block.
+    pub tx: u16,
+}
+
+impl Pos {
+    /// The smallest position.
+    pub const MIN: Self = Self { block: 0, tx: 0 };
+    /// The largest position.
+    pub const MAX: Self = Self {
+        block: u32::MAX,
+        tx: u16::MAX,
+    };
+}

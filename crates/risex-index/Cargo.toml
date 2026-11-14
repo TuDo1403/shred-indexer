@@ -1,0 +1,19 @@
+[package]
+name = "risex-index"
+description = "Indexes over the event log: an account's transactions, a transaction by hash, the blocks of an event kind"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+risex-abi.workspace = true
+risex-state.workspace = true
+rocksdb.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

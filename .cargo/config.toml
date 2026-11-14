@@ -1,0 +1,5 @@
+# librocksdb-sys runs bindgen, whose libclang binding is linked to @rpath/libclang.dylib. On macOS that library
+# lives in the Command Line Tools and is on no default path, so without an rpath its build script aborts with
+# "Library not loaded: @rpath/libclang.dylib". The directory is harmless where it does not exist.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-Wl,-rpath,/Library/Developer/CommandLineTools/usr/lib"]

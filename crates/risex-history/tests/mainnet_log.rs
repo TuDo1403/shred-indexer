@@ -27,18 +27,27 @@ fn a_state_after_a_transaction_plus_the_rest_of_the_block_is_the_state_after_the
             .unwrap()
             .unwrap()
             .to_block();
-        assert!(block.txs.len() >= 2, "block {number} has one stored transaction");
+        assert!(
+            block.txs.len() >= 2,
+            "block {number} has one stored transaction"
+        );
         let middle = block.txs[block.txs.len() / 2 - 1].tx_index;
         let whole = history.state_at(number, None).unwrap();
         let part = history.state_at(number, Some(middle)).unwrap();
-        assert_ne!(part.state, whole.state, "block {number}: the part equals the whole");
+        assert_ne!(
+            part.state, whole.state,
+            "block {number}: the part equals the whole"
+        );
         let mut rest = part.state;
         for tx in block.txs.iter().filter(|tx| tx.tx_index > middle) {
             rest.apply_tx(&tx.logs);
             rest.opened_markets();
             rest.take_inexact();
         }
-        assert_eq!(rest, whole.state, "block {number}, after transaction {middle}");
+        assert_eq!(
+            rest, whole.state,
+            "block {number}, after transaction {middle}"
+        );
         println!(
             "block {number}: {} stored transactions, split after {middle}: equal",
             block.txs.len()

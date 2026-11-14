@@ -62,6 +62,9 @@ pub enum IndexError {
     /// The event log could not be read.
     #[error("log: {0}")]
     Log(#[from] risex_log::LogError),
+    /// The state engine could not give a state to replay from.
+    #[error("history: {0}")]
+    History(#[from] risex_history::HistoryError),
     /// A number that does not fit its key: the builder stops instead of truncating it.
     #[error("too many {0}")]
     Overflow(&'static str),
@@ -264,19 +267,33 @@ impl Index {
     /// Drops the tables that a builder of another version wrote, with their coverage, in one write; until a
     /// build returns their coverage, queries on them are [`IndexError::NotCovered`]. Returns whether it dropped.
     pub fn drop_stale(&self) -> Result<bool, IndexError> {
-        let mut stale = false;
-        for table in [Table::Acct, Table::Txh, Table::Kind] {
-            stale |= self
+        let differs = |table| -> Result<bool, IndexError> {
+            Ok(self
                 .stored_version(table)?
-                .is_some_and(|v| v != self.version);
-        }
+                .is_some_and(|v| v != self.version))
+        };
+        // The pass tables are written together; `inex` has its own pass and its own coverage.
+        let pass = differs(Table::Acct)? || differs(Table::Txh)? || differs(Table::Kind)?;
+        let inex = differs(Table::Inex)?;
+        let stale = pass || inex;
         if stale {
             let mut wb = WriteBatch::default();
             // Every key is shorter than 32 bytes and starts with a number: this range holds them all.
-            for name in [ACCT, ADDR, TXH, KIND, PEND] {
+            let (tables, covers): (&[&str], &[Table]) = match (pass, inex) {
+                (true, true) => (
+                    &[ACCT, ADDR, TXH, KIND, PEND, INEX],
+                    &[Table::Acct, Table::Txh, Table::Kind, Table::Inex],
+                ),
+                (true, false) => (
+                    &[ACCT, ADDR, TXH, KIND, PEND],
+                    &[Table::Acct, Table::Txh, Table::Kind],
+                ),
+                _ => (&[INEX], &[Table::Inex]),
+            };
+            for name in tables {
                 wb.delete_range_cf(self.cf(name), &[0u8][..], &[0xff; 32][..]);
             }
-            for table in [Table::Acct, Table::Txh, Table::Kind] {
+            for table in covers {
                 wb.delete_cf(self.cf(COV), [table.id()]);
             }
             self.db.write(wb)?;
@@ -477,6 +494,7 @@ impl Index {
                 tx: 0,
             },
             0,
+            0,
         );
         let mut out = Vec::new();
         for item in self.db.iterator_cf_opt(
@@ -484,7 +502,7 @@ impl Index {
             ro,
             IteratorMode::From(&start, Direction::Forward),
         ) {
-            let (k, v) = item?;
+            let (k, _) = item?;
             let pos = Pos {
                 block: u32::from_be_bytes([k[4], k[5], k[6], k[7]]),
                 tx: u16::from_be_bytes([k[8], k[9]]),
@@ -496,7 +514,7 @@ impl Index {
                 user,
                 pos,
                 market: u16::from_be_bytes([k[10], k[11]]),
-                reason: *v.first().ok_or(IndexError::Corrupt("inex"))?,
+                reason: k[12],
             });
         }
         Ok(out)
@@ -546,6 +564,15 @@ impl Batch<'_> {
     pub fn acct(&mut self, user: u32, pos: Pos, logs: u8) {
         self.wb
             .put_cf(self.index.cf(ACCT), keys::acct(user, pos), [logs]);
+    }
+
+    /// A position the reducer could not make exact.
+    pub fn inex(&mut self, mark: InexactMark) {
+        self.wb.put_cf(
+            self.index.cf(INEX),
+            keys::inex(mark.user, mark.pos, mark.market, mark.reason),
+            [],
+        );
     }
 
     /// A transaction that names an address whose user id is not known yet. `value` lists, for each log that

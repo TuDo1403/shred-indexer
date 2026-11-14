@@ -5,7 +5,7 @@
 //! | `acct` | user `u32`, block `u32`, tx `u16` |
 //! | `txh` | first 8 bytes of the transaction hash, block `u32`, tx `u16` |
 //! | `kind` | first 4 bytes of topic0, block `u32` |
-//! | `inex` | user `u32`, block `u32`, tx `u16`, market `u16` |
+//! | `inex` | user `u32`, block `u32`, tx `u16`, market `u16`, reason `u8` |
 //! | `pend` | address (20 bytes), block `u32`, tx `u16` |
 //!
 //! A transaction hash is looked up by prefix: the position is part of the key, so two hashes that share their
@@ -81,11 +81,13 @@ pub fn pend_pos(key: &[u8]) -> Pos {
     tail_pos(key)
 }
 
-/// Key in `inex`.
-pub fn inex(user: u32, pos: Pos, market: u16) -> [u8; 12] {
-    let mut k = [0; 12];
+/// Key in `inex`. The reason is part of the key: one transaction can make the same position inexact for two
+/// reasons, and neither is lost.
+pub fn inex(user: u32, pos: Pos, market: u16, reason: u8) -> [u8; 13] {
+    let mut k = [0; 13];
     k[..4].copy_from_slice(&user.to_be_bytes());
     put_pos(&mut k[4..], pos);
-    k[10..].copy_from_slice(&market.to_be_bytes());
+    k[10..12].copy_from_slice(&market.to_be_bytes());
+    k[12] = reason;
     k
 }

@@ -23,7 +23,7 @@ mod coverage;
 mod engine;
 mod files;
 
-pub use apply::{apply_block, apply_block_with};
+pub use apply::{BlockReport, InexactAt, apply_block, apply_block_reporting, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
 pub use engine::{FillReport, History, StateAt};
 pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};

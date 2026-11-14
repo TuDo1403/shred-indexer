@@ -1,0 +1,258 @@
+//! The positions the reducer could not make exact, indexed from the replay of the log.
+
+use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+
+use alloy::{
+    primitives::{Address, B256, Log, U256, Uint, address},
+    sol_types::SolEvent,
+};
+use risex_abi::RisexEvents::PlaceOrder;
+use risex_history::{add_anchor, record_stop};
+use risex_index::{
+    Index, IndexError, InexactMark, Pos, Table,
+    build::{BuildReport, build},
+};
+use risex_log::{LoggedBlock, Meta, OpenSegment};
+use risex_source::{Block, TxLogs};
+use risex_state::{
+    book::Book,
+    state::{Contracts, Funding, Market, State},
+};
+
+const PM: Address = address!("00000000000000000000000000000000000000a1");
+const OM: Address = address!("00000000000000000000000000000000000000a2");
+const USDC: Address = address!("00000000000000000000000000000000000000c0");
+const M: u16 = 1;
+/// The reducer's code for a resting placement whose gaps are unknown.
+const RESTING_GAP: u8 = 3;
+
+fn meta() -> Meta {
+    Meta {
+        chain_id: 4153,
+        contracts: "v0.1.30".into(),
+        tracked: vec![OM],
+    }
+}
+
+/// One market with a book and no oracle, users 7 and 9: a resting placement is reported inexact.
+fn state() -> State {
+    let mut s = State::new(Contracts {
+        perps_manager: PM,
+        orders_manager: OM,
+        collateral_manager: address!("00000000000000000000000000000000000000a3"),
+        fee_manager: address!("00000000000000000000000000000000000000a4"),
+        funding: address!("00000000000000000000000000000000000000a5"),
+        account_registry: address!("00000000000000000000000000000000000000a6"),
+        oracle: address!("00000000000000000000000000000000000000a7"),
+        stork: address!("00000000000000000000000000000000000000a8"),
+    });
+    s.set_market(
+        M,
+        Market {
+            step_size: 1_000_000_000_000_000,
+            step_price: 10_000_000_000_000,
+            max_leverage: 20,
+            maintenance_margin_factor: U256::ZERO,
+            quote_token: USDC,
+            open_interest: 0,
+            funding: Funding::default(),
+        },
+    );
+    s.set_book(M, Book::new(1_000_000_000_000_000, 10_000_000_000_000, 0));
+    s.register(Address::repeat_byte(7), 7);
+    s.register(Address::repeat_byte(9), 9);
+    s.set_token_decimals(USDC, 6);
+    s
+}
+
+fn place(owner: u32) -> Log {
+    let id = (u64::from(owner) << 2) | 1;
+    let mut e = PlaceOrder {
+        protocol: PM,
+        marketId: M,
+        orderId: Uint::from(id),
+        ..Default::default()
+    };
+    e.orderParams.sizeSteps = 2;
+    e.orderParams.priceTicks = Uint::from(103 * 100_000u32);
+    Log {
+        address: OM,
+        data: e.encode_log_data(),
+    }
+}
+
+/// Block `number`; a resting placement of `owner` in its transaction 4 when given.
+fn block(number: u64, owner: Option<u32>) -> Block {
+    Block {
+        number,
+        hash: B256::repeat_byte(number as u8),
+        timestamp: 1_000 + number,
+        txs: owner
+            .map(|o| TxLogs {
+                tx_index: 4,
+                tx_hash: B256::repeat_byte(0x40),
+                from: Address::repeat_byte(1),
+                first_log_index: 0,
+                logs: vec![place(o)],
+            })
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Seals blocks `first..=last` as one segment; the placements are those of `owners`.
+fn segment(dir: &Path, first: u64, last: u64, owners: &[(u64, u32)]) {
+    let mut open = OpenSegment::open(dir, &meta()).expect("open segment");
+    for n in first..=last {
+        let owner = owners.iter().find(|o| o.0 == n).map(|o| o.1);
+        open.append(&LoggedBlock::from_block(&block(n, owner), &meta().tracked))
+            .expect("append");
+    }
+    open.seal(3).expect("seal");
+}
+
+fn anchor(dir: &Path, at: u64) {
+    let path = dir.join(format!("start-{at}.snap"));
+    let b = block(at, None);
+    risex_store::write(&path, 4153, at, b.hash, b.timestamp, &state()).expect("snapshot");
+    add_anchor(dir, &path).expect("anchor");
+}
+
+fn run(dir: &Path) -> BuildReport {
+    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).expect("build")
+}
+
+fn reader(dir: &Path) -> Index {
+    Index::open_read_only(&dir.join("index")).expect("reader")
+}
+
+const fn mark(user: u32, block: u32) -> InexactMark {
+    InexactMark {
+        user,
+        pos: Pos { block, tx: 4 },
+        market: M,
+        reason: RESTING_GAP,
+    }
+}
+
+#[test]
+fn inex_is_written_only_inside_state_ranges() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Blocks 90 to 100 have events and no state; the anchor is block 100.
+    segment(dir.path(), 90, 100, &[(95, 7)]);
+    segment(dir.path(), 101, 110, &[(103, 7), (107, 9)]);
+    anchor(dir.path(), 100);
+    let report = run(dir.path());
+    assert_eq!((report.inexact_blocks, report.inexact), (10, 2));
+
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(101, 110)]
+    );
+    assert_eq!(
+        index.inexact(7, 101, 110).expect("user 7"),
+        vec![mark(7, 103)]
+    );
+    assert_eq!(
+        index.inexact(9, 101, 110).expect("user 9"),
+        vec![mark(9, 107)]
+    );
+    // The placement of block 95 is before the anchor: nothing is said about it.
+    assert!(matches!(
+        index.inexact(7, 90, 110),
+        Err(IndexError::NotCovered {
+            table: Table::Inex,
+            block: 90
+        })
+    ));
+}
+
+#[test]
+fn inex_coverage_stops_at_a_stop() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 110, &[(103, 7), (107, 9)]);
+    anchor(dir.path(), 100);
+    // State ended at block 106: a replay of the log would stop there.
+    record_stop(dir.path(), 106, "a reducer error").expect("stop");
+    run(dir.path());
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(101, 105)]
+    );
+    assert_eq!(
+        index.inexact(7, 101, 105).expect("user 7"),
+        vec![mark(7, 103)]
+    );
+    assert!(matches!(
+        index.inexact(9, 101, 110),
+        Err(IndexError::NotCovered { block: 106, .. })
+    ));
+}
+
+#[test]
+fn inex_resumes_after_what_it_covered_and_a_second_run_does_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 105, &[(103, 7)]);
+    anchor(dir.path(), 100);
+    assert_eq!(run(dir.path()).inexact_blocks, 5);
+    assert_eq!(
+        run(dir.path()).inexact_blocks,
+        0,
+        "nothing new: nothing replayed"
+    );
+
+    segment(dir.path(), 106, 110, &[(107, 9)]);
+    let report = run(dir.path());
+    assert_eq!(
+        (report.inexact_blocks, report.inexact),
+        (5, 1),
+        "only the blocks past the coverage are replayed"
+    );
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(101, 110)]
+    );
+    assert_eq!(
+        index.inexact(9, 101, 110).expect("user 9"),
+        vec![mark(9, 107)]
+    );
+}
+
+#[test]
+fn a_log_without_an_anchor_has_no_inex_and_builds_the_rest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 105, &[(103, 7)]);
+    let report = run(dir.path());
+    assert_eq!(report.blocks, 5);
+    assert!(
+        reader(dir.path())
+            .coverage(Table::Inex)
+            .expect("coverage")
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_new_builder_version_drops_the_inexact_marks_too() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 105, &[(103, 7)]);
+    anchor(dir.path(), 100);
+    run(dir.path());
+    let reader = reader(dir.path());
+    assert_eq!(reader.inexact(7, 101, 105).expect("marks").len(), 1);
+
+    let newer = Index::open_versioned(&dir.path().join("index"), risex_index::BUILDER_VERSION + 1)
+        .expect("open");
+    assert!(newer.drop_stale().expect("drop"));
+    reader.refresh().expect("refresh");
+    assert!(matches!(
+        reader.inexact(7, 101, 105),
+        Err(IndexError::NotCovered {
+            table: Table::Inex,
+            ..
+        })
+    ));
+}

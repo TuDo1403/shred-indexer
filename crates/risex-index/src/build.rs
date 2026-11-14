@@ -16,10 +16,12 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use risex_abi::decode_raw;
+use risex_history::{History, apply_block_reporting};
 use risex_log::Reader;
+use risex_state::reduce::Inexact;
 use serde::Serialize;
 
-use crate::{Index, IndexError, Named, Pos, Table, named, registers};
+use crate::{Index, IndexError, InexactMark, Named, Pos, Table, named, registers};
 
 /// What a build did.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -41,6 +43,11 @@ pub struct BuildReport {
     pub txh: u64,
     /// Entries written to `kind`.
     pub kind: u64,
+    /// Blocks replayed to find inexact positions (the replay that brings the reducer's state to where it
+    /// starts is not counted).
+    pub inexact_blocks: u64,
+    /// Inexact positions written.
+    pub inexact: u64,
     /// Seconds the build took.
     pub seconds: u64,
     /// Blocks of sealed segments that the index still lacks when the build returns.
@@ -84,6 +91,7 @@ pub fn build_index(
                 index_range(index, log, from, to, &mut report)?;
             }
         }
+        index_inexact(index, log, stop, &sealed, &mut report)?;
         if once || stop.load(Ordering::Relaxed) {
             return Ok(finish(index, &sealed, report, started));
         }
@@ -105,19 +113,25 @@ fn finish(
     report.seconds = started.elapsed().as_secs();
     let covered = index.coverage(Table::Acct).unwrap_or_default();
     // Overlapping segments would count a block twice: merge them first.
-    let mut merged: Vec<(u64, u64)> = Vec::new();
-    for &(a, b) in sealed {
-        match merged.last_mut() {
-            Some((_, end)) if a <= end.saturating_add(1) => *end = (*end).max(b),
-            _ => merged.push((a, b)),
-        }
-    }
+    let merged = merge(sealed);
     report.remaining_blocks = merged
         .iter()
         .flat_map(|&r| uncovered(r, &covered))
         .map(|(a, b)| b - a + 1)
         .sum();
     report
+}
+
+/// Ranges that overlap or touch, merged, ascending.
+fn merge(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for &(a, b) in ranges {
+        match merged.last_mut() {
+            Some((_, end)) if a <= end.saturating_add(1) => *end = (*end).max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    merged
 }
 
 fn sealed_segments(log: &Path) -> Result<Vec<(u64, u64)>, IndexError> {
@@ -336,4 +350,111 @@ fn records(mut value: &[u8]) -> Result<Vec<Vec<u32>>, IndexError> {
         value = &rest[end..];
     }
     Ok(out)
+}
+
+/// The reducer's reason as the code `inex` stores: 1 `TakerFlip`, 2 `IsolatedMakerCredit`, 3 `RestingGap`.
+const fn reason_code(why: Inexact) -> u8 {
+    match why {
+        Inexact::TakerFlip => 1,
+        Inexact::IsolatedMakerCredit => 2,
+        Inexact::RestingGap => 3,
+    }
+}
+
+/// Replays the log inside its state ranges, the sealed part of them, and indexes what the reducer could not
+/// make exact. It starts from the state at the block before what `inex` lacks (a history snapshot or the
+/// anchor, then a replay: the state engine's own), makes no chain call, and covers only blocks a checked
+/// run already made state for.
+fn index_inexact(
+    index: &Index,
+    log: &Path,
+    stop: &AtomicBool,
+    sealed: &[(u64, u64)],
+    report: &mut BuildReport,
+) -> Result<(), IndexError> {
+    if sealed.is_empty() || !risex_history::anchors_dir(log).is_dir() {
+        return Ok(());
+    }
+    let history = History::open(log)?;
+    let sealed = merge(sealed);
+    for range in history.state_ranges() {
+        // The anchor's block holds the imported state: its marks, if any, are not in the log.
+        let lo = range.anchor + 1;
+        for &(a, b) in &sealed {
+            let piece = (a.max(lo), b.min(range.last));
+            if piece.0 > piece.1 {
+                continue;
+            }
+            for (from, to) in uncovered(piece, &index.coverage(Table::Inex)?) {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                replay_inexact(index, log, &history, (from, to), report)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Blocks of `inex` coverage written at once.
+const INEX_BATCH: u64 = 1_000;
+
+fn replay_inexact(
+    index: &Index,
+    log: &Path,
+    history: &History,
+    (from, to): (u64, u64),
+    report: &mut BuildReport,
+) -> Result<(), IndexError> {
+    let started = Instant::now();
+    let mut state = history.state_at(from - 1, None)?.state;
+    let reader = Reader::open(log)?;
+    let (mut batch, mut chunk_from, mut marks) = (index.batch(), from, 0u64);
+    for logged in reader.blocks(from, to) {
+        let logged = logged?;
+        let block = logged.to_block();
+        let reported = apply_block_reporting(&mut state, &block, None);
+        if let Some((tx_index, error)) = reported.errors.first() {
+            // A checked run stops state at the first such error, so this is a log the state ranges and the
+            // replay disagree on: cover nothing past the last good block and say so.
+            tracing::warn!(
+                block = block.number,
+                tx_index,
+                error,
+                "a reducer error ends the inexact index here"
+            );
+            if block.number > chunk_from {
+                index.write(batch, &[(Table::Inex, chunk_from, block.number - 1)])?;
+            }
+            return Ok(());
+        }
+        let number =
+            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        for at in &reported.inexact {
+            let tx = u16::try_from(at.tx_index)
+                .map_err(|_| IndexError::Overflow("transactions in a block"))?;
+            batch.inex(InexactMark {
+                user: at.user,
+                pos: Pos { block: number, tx },
+                market: at.market,
+                reason: reason_code(at.why),
+            });
+            marks += 1;
+        }
+        report.inexact_blocks += 1;
+        if block.number + 1 - chunk_from >= INEX_BATCH && block.number < to {
+            index.write(batch, &[(Table::Inex, chunk_from, block.number)])?;
+            (batch, chunk_from) = (index.batch(), block.number + 1);
+        }
+    }
+    index.write(batch, &[(Table::Inex, chunk_from, to)])?;
+    report.inexact += marks;
+    tracing::info!(
+        from,
+        to,
+        marks,
+        millis = started.elapsed().as_millis() as u64,
+        "indexed inexact positions"
+    );
+    Ok(())
 }

@@ -271,7 +271,7 @@ fn a_new_builder_version_rebuilds_and_is_not_covered_meanwhile() {
     run(dir.path());
     let stop = AtomicBool::new(false);
 
-    let reader = open(dir.path());
+    let mut reader = open(dir.path());
     assert_eq!(
         reader.coverage(Table::Kind).expect("coverage"),
         vec![(10, 12)]
@@ -332,4 +332,21 @@ fn the_open_segment_is_not_indexed() {
         open(dir.path()).coverage(Table::Acct).expect("coverage"),
         vec![(10, 12)]
     );
+}
+
+#[test]
+fn a_finished_build_leaves_every_table_in_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seal(dir.path(), &older());
+    seal(dir.path(), &newer());
+    run(dir.path());
+    // A reader sees files and not the writer's memtables only after they were flushed: nothing is left to
+    // replay from the write-ahead log when the builder stops.
+    let index = open(dir.path());
+    for table in ["acct", "txh", "kind", "pend", "cov"] {
+        assert!(
+            index.disk_bytes(table).expect("bytes") > 0,
+            "{table} is not in a file"
+        );
+    }
 }

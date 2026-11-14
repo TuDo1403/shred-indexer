@@ -110,6 +110,10 @@ fn finish(
     mut report: BuildReport,
     started: Instant,
 ) -> BuildReport {
+    // A flush that fails loses nothing: the write-ahead log holds it, and the next open replays it.
+    if let Err(e) = index.flush() {
+        tracing::warn!(error = %e, "flushing the index");
+    }
     report.seconds = started.elapsed().as_secs();
     let covered = index.coverage(Table::Acct).unwrap_or_default();
     // Overlapping segments would count a block twice: merge them first.

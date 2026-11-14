@@ -241,7 +241,7 @@ fn a_new_builder_version_drops_the_inexact_marks_too() {
     segment(dir.path(), 101, 105, &[(103, 7)]);
     anchor(dir.path(), 100);
     run(dir.path());
-    let reader = reader(dir.path());
+    let mut reader = reader(dir.path());
     assert_eq!(reader.inexact(7, 101, 105).expect("marks").len(), 1);
 
     let newer = Index::open_versioned(&dir.path().join("index"), risex_index::BUILDER_VERSION + 1)

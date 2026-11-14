@@ -172,7 +172,7 @@ fn an_address_resolves_to_its_user() {
 fn a_reader_in_another_handle_sees_a_later_batch_after_refresh() {
     let dir = tempfile::tempdir().expect("tempdir");
     let writer = Index::open(dir.path()).expect("open");
-    let reader = Index::open_read_only(dir.path()).expect("open read only");
+    let mut reader = Index::open_read_only(dir.path()).expect("open read only");
     assert!(reader.coverage(Table::Acct).expect("coverage").is_empty());
     let mut b = writer.batch();
     b.acct(1, p(1, 0), 1);

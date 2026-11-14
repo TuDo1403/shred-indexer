@@ -1,0 +1,218 @@
+//! The `history` commands: an anchor, snapshots, the state at a block, and what the directory covers.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use alloy::primitives::{Address, B256, I256, U256};
+use alloy::sol_types::SolEvent;
+use common::{ALICE, CM, TOKEN, shadow_fixture};
+use risex_abi::RisexEvents::DepositedCollateral;
+use risex_audit::{
+    history::{
+        AnchorArgs, SnapshotsArgs, StateAtArgs, StatusArgs, anchor, snapshots, state_at, status,
+    },
+    log::{PackArgs, pack},
+    shadow::{ShadowArgs, run},
+    statediff::diff_states,
+};
+use risex_source::write_envelope;
+use serde_json::json;
+
+/// The shadow fixture with a second block that deposits for the registered account too, packed into a log.
+async fn packed(dir: &std::path::Path) -> (ShadowArgs, std::path::PathBuf) {
+    let fixture = shadow_fixture(dir);
+    let recordings = fixture.dir.clone().unwrap();
+    let (number, tx_hashes) = (102u64, [202u8, 203]);
+    let deposits: Vec<_> = tx_hashes
+        .iter()
+        .enumerate()
+        .map(|(index, hash)| {
+            let deposit = DepositedCollateral {
+                payer: ALICE,
+                receiver: ALICE,
+                token: TOKEN,
+                amount: U256::from(5_000_000),
+            }
+            .encode_log_data();
+            json!({
+                "transactionIndex": format!("{index:#x}"),
+                "transactionHash": B256::repeat_byte(*hash),
+                "from": Address::ZERO,
+                "logs": [{ "logIndex": format!("{index:#x}"), "address": CM, "topics": deposit.topics(), "data": deposit.data }],
+            })
+        })
+        .collect();
+    std::fs::write(
+        recordings.join(format!("{number}.json")),
+        write_envelope(
+            number,
+            B256::repeat_byte(number as u8),
+            1_000 + number,
+            &json!(deposits),
+        ),
+    )
+    .unwrap();
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        format!("chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\n"),
+    )
+    .unwrap();
+    let log = dir.join("log");
+    pack(PackArgs {
+        config,
+        dir: recordings,
+        from: 101,
+        to: 102,
+        log: log.clone(),
+        level: 3,
+        segment_blocks: 1_000,
+    })
+    .await
+    .unwrap();
+    (fixture, log)
+}
+
+#[tokio::test]
+async fn the_state_at_the_last_block_equals_a_shadow_replay_of_the_same_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fixture, log) = packed(dir.path()).await;
+    assert_eq!(
+        anchor(&AnchorArgs {
+            log: log.clone(),
+            snapshot: fixture.snapshot.clone()
+        })
+        .unwrap()
+        .block,
+        100
+    );
+    // Block 102 is the only multiple of 2 after the anchor.
+    let written = snapshots(&SnapshotsArgs {
+        log: log.clone(),
+        every: 2,
+    })
+    .unwrap();
+    assert_eq!(written.written, 1);
+    assert_eq!(
+        snapshots(&SnapshotsArgs {
+            log: log.clone(),
+            every: 2
+        })
+        .unwrap()
+        .written,
+        0
+    );
+
+    let at = state_at(&StateAtArgs {
+        log: log.clone(),
+        block: 102,
+        tx: None,
+        out_snapshot: dir.path().join("at.snap"),
+    })
+    .unwrap();
+    // The snapshot of 102 is the start.
+    assert_eq!(
+        (at.block, at.from, at.replayed, at.tx_index),
+        (102, 102, 0, None)
+    );
+
+    run(ShadowArgs {
+        snapshot: fixture.snapshot.clone(),
+        dir: None,
+        log: Some(log),
+        from: 101,
+        to: 102,
+        out_snapshot: dir.path().join("shadow.snap"),
+        out: dir.path().join("shadow"),
+    })
+    .await
+    .unwrap();
+    let (_, left) = risex_store::read(&dir.path().join("at.snap")).unwrap();
+    let (header, right) = risex_store::read(&dir.path().join("shadow.snap")).unwrap();
+    assert_eq!(header.block, 102);
+    let (diffs, _) = diff_states(&left, &right, &[]);
+    assert!(diffs.is_empty(), "{diffs:?}");
+    assert_eq!(left, right);
+    assert_eq!(
+        left.balance(TOKEN, 9),
+        I256::try_from(15_000_000_000_000_000_000u64).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn the_state_after_a_transaction_is_written_as_a_snapshot_of_its_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fixture, log) = packed(dir.path()).await;
+    anchor(&AnchorArgs {
+        log: log.clone(),
+        snapshot: fixture.snapshot,
+    })
+    .unwrap();
+    let at = state_at(&StateAtArgs {
+        log,
+        block: 102,
+        tx: Some(0),
+        out_snapshot: dir.path().join("tx.snap"),
+    })
+    .unwrap();
+    assert_eq!(
+        (at.block, at.tx_index, at.from, at.replayed),
+        (102, Some(0), 100, 2)
+    );
+    let (header, state) = risex_store::read(&dir.path().join("tx.snap")).unwrap();
+    assert_eq!(
+        (header.block, header.block_hash),
+        (102, B256::repeat_byte(102))
+    );
+    // Block 101's deposit and the first of block 102's two.
+    assert_eq!(
+        state.balance(TOKEN, 9),
+        I256::try_from(10_000_000_000_000_000_000u64).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_block_with_no_state_is_an_error_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, log) = packed(dir.path()).await;
+    let out = dir.path().join("none.snap");
+    let error = state_at(&StateAtArgs {
+        log,
+        block: 102,
+        tx: None,
+        out_snapshot: out.clone(),
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("no anchor"), "{error}");
+    assert!(!out.exists());
+}
+
+#[tokio::test]
+async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fixture, log) = packed(dir.path()).await;
+    anchor(&AnchorArgs {
+        log: log.clone(),
+        snapshot: fixture.snapshot,
+    })
+    .unwrap();
+    snapshots(&SnapshotsArgs {
+        log: log.clone(),
+        every: 1,
+    })
+    .unwrap();
+    risex_history::record_stop(&log, 103, "a market whose grid was not confirmed").unwrap();
+    let report = status(&StatusArgs { log }).unwrap();
+    assert_eq!(report.anchors, [100]);
+    assert_eq!(report.state_ranges.len(), 1);
+    assert_eq!(
+        (report.state_ranges[0].anchor, report.state_ranges[0].last),
+        (100, 102)
+    );
+    assert_eq!(report.log_coverage, [(101, 102)]);
+    assert!(report.log_gaps.is_empty());
+    assert_eq!(report.stops.len(), 1);
+    assert_eq!((report.stops[0].block, report.snapshots), (103, 2));
+    assert!(report.snapshot_bytes > 0);
+}

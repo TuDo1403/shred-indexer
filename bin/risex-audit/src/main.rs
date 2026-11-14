@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use risex_audit::{
     bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
+    history::{self, HistoryCommand},
     import::{self, ImportArgs},
     log::{self, LogCommand},
     mirror::{self, MirrorArgs},
@@ -64,6 +65,10 @@ enum Command {
     /// Event log commands: pack recorded blocks into a log, report what a log holds.
     #[command(subcommand)]
     Log(LogCommand),
+    /// History commands: keep an anchor, write history snapshots, ask for the state at a block or after a
+    /// transaction, report what a log directory covers.
+    #[command(subcommand)]
+    History(HistoryCommand),
 }
 
 #[tokio::main]
@@ -89,6 +94,24 @@ async fn main() -> eyre::Result<()> {
             let json = match command {
                 LogCommand::Pack(args) => serde_json::to_string_pretty(&log::pack(args).await?),
                 LogCommand::Stat(args) => serde_json::to_string_pretty(&log::stat(&args)?),
+            };
+            println!("{}", json?);
+            Ok(true)
+        }
+        Command::History(command) => {
+            let json = match command {
+                HistoryCommand::Anchor(args) => {
+                    serde_json::to_string_pretty(&history::anchor(&args)?)
+                }
+                HistoryCommand::Snapshots(args) => {
+                    serde_json::to_string_pretty(&history::snapshots(&args)?)
+                }
+                HistoryCommand::StateAt(args) => {
+                    serde_json::to_string_pretty(&history::state_at(&args)?)
+                }
+                HistoryCommand::Status(args) => {
+                    serde_json::to_string_pretty(&history::status(&args)?)
+                }
             };
             println!("{}", json?);
             Ok(true)

@@ -5,6 +5,7 @@
 pub mod bootstrap;
 pub mod collect;
 pub mod decode;
+pub mod history;
 pub mod import;
 pub mod layout;
 pub mod locate;

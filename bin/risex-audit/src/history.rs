@@ -1,0 +1,209 @@
+//! The `history` commands: keep an anchor, write the history snapshots a log directory lacks, ask for the
+//! state at a block or after a transaction, and report what the directory covers.
+
+use std::{path::PathBuf, time::Instant};
+
+use alloy::primitives::B256;
+use eyre::WrapErr;
+use risex_history::{Coverage, History, Stop, snapshots_dir};
+use risex_log::Reader;
+use serde::Serialize;
+
+/// The `history` subcommands.
+#[derive(Debug, clap::Subcommand)]
+pub enum HistoryCommand {
+    /// Keep a snapshot imported from the chain (`bootstrap`) as the anchor of its block.
+    Anchor(AnchorArgs),
+    /// Write the history snapshots each state range lacks, by one replay from the range's anchor.
+    Snapshots(SnapshotsArgs),
+    /// Write the state at a block, or after a transaction of it, as a snapshot that `diff-snapshots` reads.
+    StateAt(StateAtArgs),
+    /// Print the anchors, the stops, the state ranges, what the log holds and its gaps, and the history
+    /// snapshots.
+    Status(StatusArgs),
+}
+
+/// Arguments of `history anchor`.
+#[derive(Debug, clap::Args)]
+pub struct AnchorArgs {
+    /// The log directory.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// The snapshot to keep, as `bootstrap` wrote it.
+    #[arg(long)]
+    pub snapshot: PathBuf,
+}
+
+/// What `history anchor` kept.
+#[derive(Debug, Serialize)]
+pub struct AnchorReport {
+    /// The block the anchor is of.
+    pub block: u64,
+}
+
+/// Runs `history anchor`.
+pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
+    Ok(AnchorReport {
+        block: risex_history::add_anchor(&args.log, &args.snapshot)?,
+    })
+}
+
+/// Arguments of `history snapshots`.
+#[derive(Debug, clap::Args)]
+pub struct SnapshotsArgs {
+    /// The log directory.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// A snapshot at every block whose number is a multiple of this.
+    #[arg(long, default_value_t = 3_600, value_parser = clap::value_parser!(u64).range(1..))]
+    pub every: u64,
+}
+
+/// What `history snapshots` wrote.
+#[derive(Debug, Serialize)]
+pub struct SnapshotsReport {
+    /// Snapshots written; those already there are kept.
+    pub written: u64,
+    /// How long the replay took, milliseconds.
+    pub millis: u64,
+}
+
+/// Runs `history snapshots`.
+pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
+    let began = Instant::now();
+    let written = History::open(&args.log)?.fill_snapshots(args.every)?;
+    Ok(SnapshotsReport {
+        written,
+        millis: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+    })
+}
+
+/// Arguments of `history state-at`.
+#[derive(Debug, clap::Args)]
+pub struct StateAtArgs {
+    /// The log directory.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// The block.
+    #[arg(long)]
+    pub block: u64,
+    /// The state after this transaction of the block; without it, after the whole block.
+    #[arg(long)]
+    pub tx: Option<u32>,
+    /// Where the state is written, in the format `diff-snapshots` reads.
+    #[arg(long)]
+    pub out_snapshot: PathBuf,
+}
+
+/// Where a `state-at` answer came from.
+#[derive(Debug, Serialize)]
+pub struct StateAtReport {
+    /// The block.
+    pub block: u64,
+    /// Its hash.
+    pub hash: B256,
+    /// The transaction index asked for, if any.
+    pub tx_index: Option<u32>,
+    /// The block the replay started from.
+    pub from: u64,
+    /// Blocks applied from there.
+    pub replayed: u64,
+    /// Time to find and replay the state, milliseconds, not counting the write.
+    pub millis: u64,
+}
+
+/// Runs `history state-at`.
+pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
+    let history = History::open(&args.log)?;
+    let began = Instant::now();
+    let at = history.state_at(args.block, args.tx)?;
+    let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+    risex_store::write(
+        &args.out_snapshot,
+        at.chain_id,
+        at.block,
+        at.hash,
+        at.timestamp,
+        &at.state,
+    )
+    .wrap_err_with(|| format!("writing {}", args.out_snapshot.display()))?;
+    Ok(StateAtReport {
+        block: at.block,
+        hash: at.hash,
+        tx_index: at.tx_index,
+        from: at.from,
+        replayed: at.replayed,
+        millis,
+    })
+}
+
+/// Arguments of `history status`.
+#[derive(Debug, clap::Args)]
+pub struct StatusArgs {
+    /// The log directory.
+    #[arg(long)]
+    pub log: PathBuf,
+}
+
+/// A range of blocks that have state.
+#[derive(Debug, Serialize)]
+pub struct RangeRow {
+    /// The anchor's block.
+    pub anchor: u64,
+    /// The last block with state.
+    pub last: u64,
+}
+
+/// What `history status` found.
+#[derive(Debug, Serialize)]
+pub struct StatusReport {
+    /// Blocks of the anchors.
+    pub anchors: Vec<u64>,
+    /// Where state stopped.
+    pub stops: Vec<Stop>,
+    /// The ranges that have state.
+    pub state_ranges: Vec<RangeRow>,
+    /// Inclusive ranges the log holds.
+    pub log_coverage: Vec<(u64, u64)>,
+    /// Ranges missing between the first and the last block the log holds.
+    pub log_gaps: Vec<(u64, u64)>,
+    /// History snapshot files.
+    pub snapshots: u64,
+    /// Their size on disk.
+    pub snapshot_bytes: u64,
+}
+
+/// Runs `history status`.
+pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
+    let log_coverage = Reader::open(&args.log)?.coverage();
+    let coverage = Coverage::load(&args.log)?;
+    let (mut snapshots, mut snapshot_bytes) = (0, 0);
+    if let Ok(entries) = std::fs::read_dir(snapshots_dir(&args.log)) {
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().ends_with(".snap.zst") {
+                snapshots += 1;
+                snapshot_bytes += entry.metadata()?.len();
+            }
+        }
+    }
+    Ok(StatusReport {
+        anchors: coverage.anchors().to_vec(),
+        stops: coverage.stops().to_vec(),
+        state_ranges: coverage
+            .state_ranges(&log_coverage)
+            .into_iter()
+            .map(|r| RangeRow {
+                anchor: r.anchor,
+                last: r.last,
+            })
+            .collect(),
+        log_gaps: log_coverage
+            .windows(2)
+            .map(|w| (w[0].1 + 1, w[1].0 - 1))
+            .collect(),
+        log_coverage,
+        snapshots,
+        snapshot_bytes,
+    })
+}

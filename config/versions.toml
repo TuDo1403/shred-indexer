@@ -1,5 +1,17 @@
 # Which contracts version applies from which block, oldest first. An entry holds from its `from` to the block
 # before the next entry's `from`. A range with no entry is not fetched by `risex-indexer backfill`.
+# The research behind it is docs/audit/2026-11-backfill.md, section 2.
+
+# The first deployment: the tracked proxies get code at blocks 7,345,352 (authorization) to 7,345,376
+# (router). Their implementations were upgraded many times before v0.1.30, and none of the upgrades changed
+# which addresses emit, so one entry holds them all: the log stores raw logs, so a boundary is needed only
+# where the tracked list changes or a reducer could exist. The label is `pre-v0.1.30`: no deployment record
+# in risex-contracts names the earlier implementations.
+[[version]]
+from = 7345352
+contracts = "pre-v0.1.30"
+reducer = false
+
 [[version]]
 from = 26616862          # the block of the v0.1.30 upgrade
 contracts = "v0.1.30"    # the label stored in every segment's Meta; equals risex_store::CONTRACTS_TAG

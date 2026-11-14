@@ -283,5 +283,11 @@ Each is a plan of its own and leaves something usable.
   or days.
 - Whether the events of older contract versions decode with today's ABI is not known. The log stores them either
   way; reading them as a timeline may need the older ABIs.
-- Replay speed including reading and decompressing segments has not been measured. It decides how short a
-  start-up from the log and a historical read really are.
+- ~~Replay speed including reading and decompressing segments has not been measured.~~ Measured in plan 16
+  (`docs/audit/2026-11-state-engine.md`, section 2): a replay of 1,000 mainnet blocks (188,880 stored
+  transactions) from the anchor takes 190 ms inside the process (10 ms to load the anchor, about 90 ms of
+  reducer, about 90 ms to read and decode the segment) and 226 ms with the process; with a history snapshot
+  100 blocks behind it takes 91 to 97 ms, nearly all of it the segment's decompression, because a segment is
+  one zstd frame and any read of it decompresses all 1,000 blocks. A start-up from the log or a historical read
+  is therefore a fraction of a second, not seconds, and the segment frame, not the reducer, is what a shorter
+  read would have to cut.

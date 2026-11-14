@@ -305,14 +305,19 @@ also writes an append-only, compressed log of sealed blocks (`risex-indexer run 
 proof in `docs/audit/2026-11-event-log.md`, design in `2026-11-13-history-design.md`). The log is written beside the
 snapshots and nothing in the follow loop waits for it. Disk therefore grows with chain activity: about 1.1 to 2.3
 GB a day at level 9 (1.6 on average) (the compression measurements in section 4 were of zlib and xz and are superseded by those).
-Snapshots are unchanged and remain the restart point. The rest of this section describes the indexer without the
-log, which is what it still does until the state engine of the design's step 2 reads the log:
+Snapshots remain the restart point, and from plan 16 the log is a second one: with `--log`, `risex-indexer run`
+may start without `--snapshot` (or with one older than the log's reach) from the newest state `risex-history` can
+give, the nearest anchor or history snapshot with the log replayed to its end, and `--history-every` (3,600
+blocks by default) writes a history snapshot of the sealed state into the log directory off the loop
+(`docs/audit/2026-11-state-engine.md`). What that changes below:
 
-Consequences of not reading the log yet:
-
-- Restart and new machines: load the latest snapshot, then catch up from `eth_getBlockReceipts`, one call per block
-  since the snapshot. Snapshot age therefore sets catch-up time.
-- Reducer bug fix or version change: re-bootstrap from chain state (section 11a). There is no local replay.
+- Restart and new machines: the indexer's own snapshot or the log, whichever reaches the later block, then catch
+  up from `eth_getBlockReceipts`, one call per block since. The log's reach is what the writer kept; a block the
+  indexer was down for is fetched from the chain either way.
+- Reducer bug fix or version change: a history snapshot written by another reducer build is not read; the engine
+  replays from an older snapshot or the anchor, so a release that keeps `STATE_REVISION` needs no import. A
+  release that changes it still re-bootstraps from chain state (section 11a), and the new import is registered
+  as an anchor.
 - Test fixtures: `risex-source`'s file replay reads receipt recordings captured on demand, not a permanent log.
 
 Snapshots

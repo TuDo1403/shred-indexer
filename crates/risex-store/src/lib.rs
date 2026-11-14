@@ -135,11 +135,33 @@ pub fn write(
     Ok(header)
 }
 
-/// Reads a snapshot. Schema, reducer version and checksum are checked, in that order, before the body is
-/// decoded. Nothing of the file is trusted before the checksum, so the header is decoded within a size
-/// limit: a corrupt length inside it is an error, not an allocation.
+/// Reads a snapshot written by this exact build. Schema, reducer version and checksum are checked, in that
+/// order, before the body is decoded. Nothing of the file is trusted before the checksum, so the header is
+/// decoded within a size limit: a corrupt length inside it is an error, not an allocation.
 pub fn read(path: &Path) -> Result<(Header, State), StoreError> {
-    let bytes = fs::read(path)?;
+    decode_checked(&fs::read(path)?, false)
+}
+
+/// [`read`] over bytes already in memory: a snapshot file that was kept compressed and has been
+/// decompressed.
+pub fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
+    decode_checked(bytes, false)
+}
+
+/// Reads a snapshot written by any build of the same contracts tag and state revision: the crate version
+/// in front of the reducer string may differ, since it changes with releases that leave the encoding and
+/// the meaning of the state alone. Everything else is checked as [`read`] does, and the header is returned
+/// as written (its `reducer` names the writer).
+pub fn read_compatible(path: &Path) -> Result<(Header, State), StoreError> {
+    decode_checked(&fs::read(path)?, true)
+}
+
+/// What a reducer string says after the crate version: the contracts tag and the state revision.
+fn encoding(reducer: &str) -> Option<&str> {
+    reducer.split_once('+').map(|(_, rest)| rest)
+}
+
+fn decode_checked(bytes: &[u8], compatible: bool) -> Result<(Header, State), StoreError> {
     let config = bincode::config::standard();
     let cut = || StoreError::Decode("file is cut short".to_owned());
     let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(cut)?;
@@ -157,7 +179,13 @@ pub fn read(path: &Path) -> Result<(Header, State), StoreError> {
             found: header.schema,
         });
     }
-    if header.reducer != reducer_version() {
+    let current = reducer_version();
+    let same = if compatible {
+        encoding(&header.reducer) == encoding(&current)
+    } else {
+        header.reducer == current
+    };
+    if !same {
         return Err(StoreError::Reducer {
             found: header.reducer,
         });

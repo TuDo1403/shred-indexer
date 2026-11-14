@@ -1,0 +1,122 @@
+//! Coverage: which blocks have state, given the anchors, the stops and what the log holds.
+#![allow(missing_docs, clippy::unwrap_used)]
+
+use std::{fs, path::Path};
+
+use risex_history::{Coverage, StateRange, record_stop};
+
+/// A log directory with empty files standing for the anchors: only their names are read.
+fn dir_with_anchors(anchors: &[u64]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("anchors")).unwrap();
+    for block in anchors {
+        fs::write(dir.path().join(format!("anchors/{block}.snap")), b"").unwrap();
+    }
+    dir
+}
+
+fn ranges(dir: &Path, log: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    Coverage::load(dir)
+        .unwrap()
+        .state_ranges(log)
+        .into_iter()
+        .map(|StateRange { anchor, last }| (anchor, last))
+        .collect()
+}
+
+#[test]
+fn a_range_runs_from_its_anchor_to_the_end_of_contiguous_log() {
+    let dir = dir_with_anchors(&[99]);
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 250)]);
+}
+
+#[test]
+fn a_gap_in_the_log_ends_the_range() {
+    let dir = dir_with_anchors(&[99]);
+    assert_eq!(ranges(dir.path(), &[(100, 150), (200, 250)]), [(99, 150)]);
+}
+
+#[test]
+fn a_stop_ends_the_range_at_the_block_before() {
+    let dir = dir_with_anchors(&[99]);
+    record_stop(dir.path(), 180, "a reducer error").unwrap();
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 179)]);
+}
+
+#[test]
+fn a_second_anchor_starts_a_second_range() {
+    let dir = dir_with_anchors(&[99, 199]);
+    record_stop(dir.path(), 180, "a reducer error").unwrap();
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 179), (199, 250)]);
+}
+
+#[test]
+fn an_anchor_the_log_does_not_follow_is_a_range_of_one_block() {
+    let dir = dir_with_anchors(&[99]);
+    assert_eq!(ranges(dir.path(), &[(200, 250)]), [(99, 99)]);
+    assert_eq!(ranges(dir.path(), &[]), [(99, 99)]);
+}
+
+#[test]
+fn the_next_anchor_cuts_a_range_that_has_no_stop() {
+    let dir = dir_with_anchors(&[99, 199]);
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 198), (199, 250)]);
+}
+
+#[test]
+fn a_stop_right_after_the_anchor_leaves_the_anchor_alone() {
+    let dir = dir_with_anchors(&[99]);
+    record_stop(dir.path(), 100, "the first block fails").unwrap();
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 99)]);
+}
+
+#[test]
+fn a_stop_before_an_anchor_does_not_touch_it() {
+    let dir = dir_with_anchors(&[99, 199]);
+    record_stop(dir.path(), 150, "x").unwrap();
+    // The stop cuts the first range; the second anchor starts anew and the stop is behind it.
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 149), (199, 250)]);
+}
+
+#[test]
+fn a_missing_coverage_file_is_rebuilt_from_the_anchors_with_no_stops() {
+    let dir = dir_with_anchors(&[99, 199]);
+    assert!(!dir.path().join("coverage.json").exists());
+    let coverage = Coverage::load(dir.path()).unwrap();
+    assert_eq!(coverage.anchors(), [99, 199]);
+    assert!(coverage.stops().is_empty());
+}
+
+#[test]
+fn a_directory_without_anchors_has_no_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let coverage = Coverage::load(dir.path()).unwrap();
+    assert!(coverage.state_ranges(&[(1, 10)]).is_empty());
+}
+
+#[test]
+fn a_damaged_coverage_file_is_an_error_and_is_left_alone() {
+    let dir = dir_with_anchors(&[99]);
+    fs::write(dir.path().join("coverage.json"), b"{ not json").unwrap();
+    assert!(Coverage::load(dir.path()).is_err());
+    assert!(record_stop(dir.path(), 180, "x").is_err());
+    assert_eq!(
+        fs::read(dir.path().join("coverage.json")).unwrap(),
+        b"{ not json"
+    );
+}
+
+#[test]
+fn stops_are_kept_across_loads_in_order_and_once_per_block() {
+    let dir = dir_with_anchors(&[99]);
+    record_stop(dir.path(), 180, "first cause").unwrap();
+    record_stop(dir.path(), 150, "earlier block").unwrap();
+    record_stop(dir.path(), 180, "same block again").unwrap();
+    let coverage = Coverage::load(dir.path()).unwrap();
+    let stops: Vec<_> = coverage
+        .stops()
+        .iter()
+        .map(|s| (s.block, s.cause.as_str()))
+        .collect();
+    assert_eq!(stops, [(150, "earlier block"), (180, "first cause")]);
+}

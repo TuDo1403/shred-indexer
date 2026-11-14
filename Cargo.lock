@@ -3701,6 +3701,7 @@ dependencies = [
  "futures-util",
  "mimalloc",
  "risex-abi",
+ "risex-history",
  "risex-indexer",
  "risex-log",
  "risex-source",
@@ -3713,6 +3714,25 @@ dependencies = [
  "tokio",
  "toml",
  "url",
+]
+
+[[package]]
+name = "risex-history"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "bincode",
+ "risex-abi",
+ "risex-log",
+ "risex-source",
+ "risex-state",
+ "risex-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "zstd",
 ]
 
 [[package]]

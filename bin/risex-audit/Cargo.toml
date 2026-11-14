@@ -15,6 +15,7 @@ eyre = "0.6"
 mimalloc = { version = "0.1", default-features = false }
 futures-util = "0.3"
 risex-abi.workspace = true
+risex-history.workspace = true
 risex-indexer = { path = "../risex-indexer" }
 risex-log.workspace = true
 risex-source.workspace = true

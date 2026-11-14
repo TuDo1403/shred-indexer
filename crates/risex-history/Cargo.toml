@@ -1,0 +1,27 @@
+[package]
+name = "risex-history"
+description = "The state of the RISEx perps contracts at any past block or transaction, from the event log"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+risex-log.workspace = true
+risex-source.workspace = true
+risex-state.workspace = true
+risex-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing = "0.1"
+zstd.workspace = true
+
+[dev-dependencies]
+bincode.workspace = true
+risex-abi.workspace = true
+risex-state = { workspace = true, features = ["fixture"] }
+tempfile.workspace = true

@@ -38,6 +38,7 @@ use_self = "warn"
 [workspace.dependencies]
 # internal
 risex-abi = { path = "crates/risex-abi" }
+risex-history = { path = "crates/risex-history" }
 risex-log = { path = "crates/risex-log" }
 risex-order = { path = "crates/risex-order" }
 risex-source = { path = "crates/risex-source" }

@@ -1,0 +1,159 @@
+//! Where state exists: the anchors, the stops, and the log, put together.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{HistoryError, files::anchors_dir};
+
+/// A point where state ended: the sealed state could not be carried through `block`, so state ends at
+/// `block - 1`. A replay of the log would stop at the same block, and nothing replays through it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop {
+    /// The block the state could not be carried through.
+    pub block: u64,
+    /// What went wrong there.
+    pub cause: String,
+}
+
+/// An inclusive run of blocks that have state: `anchor` is the block the imported state is of, `last` the
+/// last block a replay can reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateRange {
+    /// The anchor's block.
+    pub anchor: u64,
+    /// The last block with state.
+    pub last: u64,
+}
+
+/// What the file `coverage.json` holds.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct File {
+    stops: Vec<Stop>,
+}
+
+/// The anchors kept in a log directory and the stops recorded for it.
+#[derive(Debug, Clone, Default)]
+pub struct Coverage {
+    /// Blocks of the anchors, ascending. Read from `anchors/`: the files are the truth, so a coverage file
+    /// cannot disagree with them.
+    anchors: Vec<u64>,
+    /// Ascending by block, one per block.
+    stops: Vec<Stop>,
+}
+
+pub(crate) fn coverage_path(dir: &Path) -> PathBuf {
+    dir.join("coverage.json")
+}
+
+/// Writes the stops where `coverage.json` is read from, whole or not at all.
+pub(crate) fn write_stops(dir: &Path, stops: &[Stop]) -> Result<(), HistoryError> {
+    fs::create_dir_all(dir)?;
+    let text = serde_json::to_vec_pretty(&File {
+        stops: stops.to_vec(),
+    })
+    .map_err(|error| HistoryError::Coverage {
+        path: coverage_path(dir),
+        why: error.to_string(),
+    })?;
+    let tmp = dir.join("coverage.json.tmp");
+    let file = fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut &file, &text)?;
+    file.sync_all()?;
+    fs::rename(&tmp, coverage_path(dir))?;
+    Ok(())
+}
+
+impl Coverage {
+    /// Reads the anchors of `dir` and its stops. No `coverage.json` is no stops; one that does not parse is
+    /// an error, because a stop it held cannot be guessed and a state replayed through one is not exact.
+    pub fn load(dir: &Path) -> Result<Self, HistoryError> {
+        let mut anchors = Vec::new();
+        match fs::read_dir(anchors_dir(dir)) {
+            Ok(entries) => {
+                for entry in entries {
+                    let name = entry?.file_name();
+                    // Temporary files and anything else foreign are not anchors.
+                    if let Some(block) = name
+                        .to_str()
+                        .and_then(|n| n.strip_suffix(".snap"))
+                        .and_then(|n| n.parse::<u64>().ok())
+                    {
+                        anchors.push(block);
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        anchors.sort_unstable();
+        let path = coverage_path(dir);
+        let stops = match fs::read(&path) {
+            Ok(bytes) => {
+                let file: File =
+                    serde_json::from_slice(&bytes).map_err(|error| HistoryError::Coverage {
+                        path,
+                        why: error.to_string(),
+                    })?;
+                file.stops
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self { anchors, stops })
+    }
+
+    /// Blocks of the anchors, ascending.
+    pub fn anchors(&self) -> &[u64] {
+        &self.anchors
+    }
+
+    /// The stops, ascending by block.
+    pub fn stops(&self) -> &[Stop] {
+        &self.stops
+    }
+
+    /// Whether `block` is already a stop.
+    pub(crate) fn has_stop(&self, block: u64) -> bool {
+        self.stops.iter().any(|s| s.block == block)
+    }
+
+    /// The stops with `stop` added, in order.
+    pub(crate) fn with_stop(&self, stop: Stop) -> Vec<Stop> {
+        let mut stops = self.stops.clone();
+        stops.push(stop);
+        stops.sort_by_key(|s| s.block);
+        stops
+    }
+
+    /// The inclusive ranges that have state, ascending by anchor, given the ranges the log holds (ascending,
+    /// merged where they touch, as `risex_log::Reader::coverage` gives them).
+    ///
+    /// A range starts at an anchor and runs through the log's run of consecutive blocks that begins at or
+    /// before the block after it, so a gap ends it. It is cut at the block before the first stop after the
+    /// anchor, and at the block before the next anchor. An anchor the log does not follow is a range of one
+    /// block.
+    pub fn state_ranges(&self, log: &[(u64, u64)]) -> Vec<StateRange> {
+        self.anchors
+            .iter()
+            .enumerate()
+            .map(|(i, &anchor)| {
+                let next = anchor.saturating_add(1);
+                let mut last = log
+                    .iter()
+                    .find(|&&(first, end)| first <= next && next <= end)
+                    .map_or(anchor, |&(_, end)| end);
+                if let Some(stop) = self.stops.iter().find(|s| s.block > anchor) {
+                    last = last.min(stop.block - 1);
+                }
+                if let Some(&following) = self.anchors.get(i + 1) {
+                    last = last.min(following - 1);
+                }
+                StateRange { anchor, last }
+            })
+            .collect()
+    }
+}

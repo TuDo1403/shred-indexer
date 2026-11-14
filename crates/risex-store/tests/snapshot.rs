@@ -6,7 +6,9 @@ use std::{fs, path::Path};
 
 use alloy::primitives::B256;
 use risex_state::state::State;
-use risex_store::{Header, SCHEMA_VERSION, StoreError, read, reducer_version, write};
+use risex_store::{
+    Header, SCHEMA_VERSION, StoreError, decode, read, read_compatible, reducer_version, write,
+};
 
 const HASH: B256 = B256::repeat_byte(0xb1);
 
@@ -55,6 +57,18 @@ fn round_trip_preserves_the_state() {
     assert_eq!(header.reducer, reducer_version());
 }
 
+/// `decode` is `read` over bytes already in memory, such as a decompressed file.
+#[test]
+fn decode_returns_what_read_returns_and_refuses_what_read_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    let mut bytes = fs::read(&path).unwrap();
+    assert_eq!(decode(&bytes).unwrap(), read(&path).unwrap());
+    *bytes.last_mut().unwrap() ^= 1;
+    assert!(matches!(decode(&bytes), Err(StoreError::Checksum)));
+    assert!(matches!(decode(&bytes[..2]), Err(StoreError::Decode(_))));
+}
+
 #[test]
 fn flipped_body_byte_fails_the_checksum() {
     let dir = tempfile::tempdir().unwrap();
@@ -74,6 +88,74 @@ fn other_reducer_version_is_refused() {
     header.reducer = "0.0.0+other".to_owned();
     fs::write(&path, join(&header, body)).unwrap();
     assert!(matches!(read(&path), Err(StoreError::Reducer { found }) if found == "0.0.0+other"));
+}
+
+/// The snapshot at `path` as another reducer build would have written it: `reducer` in the header and the
+/// checksum made over that header, as `write` makes it.
+fn rewritten_by(path: &Path, reducer: &str) {
+    let bytes = fs::read(path).unwrap();
+    let (mut header, body) = split(&bytes);
+    header.reducer = reducer.to_owned();
+    header.checksum = B256::ZERO;
+    let mut hashed = bincode::serde::encode_to_vec(&header, bincode::config::standard()).unwrap();
+    hashed.extend(body);
+    header.checksum = alloy::primitives::keccak256(&hashed);
+    fs::write(path, join(&header, body)).unwrap();
+}
+
+/// The reducer string of this build with another crate version in front.
+fn other_crate_version() -> String {
+    let current = reducer_version();
+    let (_, encoding) = current.split_once('+').unwrap();
+    format!("9.9.9+{encoding}")
+}
+
+#[test]
+fn read_compatible_accepts_another_crate_version_of_the_same_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    rewritten_by(&path, &other_crate_version());
+    // The exact reader still refuses it; the compatible one returns the state and the header as written.
+    assert!(matches!(read(&path), Err(StoreError::Reducer { .. })));
+    let (header, state) = read_compatible(&path).unwrap();
+    assert_eq!(state, self::state());
+    assert_eq!(header.reducer, other_crate_version());
+    assert_eq!(header.block, 100);
+}
+
+#[test]
+fn read_compatible_refuses_another_state_revision_naming_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    let older = "0.1.0+contracts-v0.1.30+state-3".to_owned();
+    rewritten_by(&path, &older);
+    let error = read_compatible(&path).unwrap_err();
+    assert!(
+        matches!(&error, StoreError::Reducer { found } if *found == older),
+        "{error}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("state-3") && message.contains("state-4"),
+        "{message}"
+    );
+    // Another contracts tag is as foreign as another revision.
+    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-4");
+    assert!(matches!(
+        read_compatible(&path),
+        Err(StoreError::Reducer { .. })
+    ));
+}
+
+#[test]
+fn read_compatible_still_checks_the_checksum() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = written(dir.path());
+    rewritten_by(&path, &other_crate_version());
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, bytes).unwrap();
+    assert!(matches!(read_compatible(&path), Err(StoreError::Checksum)));
 }
 
 #[test]

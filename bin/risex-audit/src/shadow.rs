@@ -12,6 +12,7 @@ use std::{
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
+use risex_history::apply_block_with;
 use risex_indexer::run::{ErrorRow, InexactRow};
 use risex_log::Reader;
 use risex_source::{Block, BlockSource, FileSource};
@@ -138,8 +139,9 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
             .next(number)
             .await
             .wrap_err_with(|| format!("recorded block {number}"))?;
-        state.begin_block(block.timestamp);
-        for tx in &block.txs {
+        // The order of block time and transactions is `risex-history`'s, shared with the state engine; what
+        // is done around each transaction is this command's.
+        apply_block_with(&mut state, &block, None, |state, tx| {
             let began = Instant::now();
             let failed = state.apply_tx(&tx.logs);
             let took = began.elapsed();
@@ -176,7 +178,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
                     reason,
                 });
             }
-        }
+        });
         report.blocks += 1;
         report.txs += block.txs.len() as u64;
         end = (block.hash, block.timestamp);

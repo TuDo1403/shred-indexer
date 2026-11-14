@@ -306,3 +306,51 @@ async fn an_empty_log_without_a_ceiling_is_an_error() {
             .is_err()
     );
 }
+
+/// A standing backfill is busy for days on the old range. A gap the live writer leaves meanwhile (the
+/// indexer was stopped) is the newest one, and must not wait for the old range to be done: the log is
+/// listed again after every segment.
+#[tokio::test(start_paused = true)]
+async fn a_standing_run_fills_a_new_gap_before_the_old_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = versions(ONE);
+    let meta = v.meta(v.at(100).unwrap(), 4153);
+    let live = |first: u64, last: u64| {
+        let blocks: Vec<_> = (first..=last)
+            .map(|n| LoggedBlock::from_block(&fake(n), &[TRACKED]))
+            .collect();
+        risex_log::write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+    };
+    live(150, 159);
+    let mut c = config(dir.path(), v, 100, 0);
+    c.ceiling = None;
+    c.once = false;
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&order);
+    let path = dir.path().to_path_buf();
+    let meta2 = meta.clone();
+    let stop = tokio::time::sleep(Duration::from_secs(30));
+    run(
+        &c,
+        move |n| {
+            seen.lock().unwrap().push(n);
+            // While the first piece (140 to 149) is being fetched, the live writer lands 180 to 189,
+            // leaving 160 to 179 as a new gap above everything the backfill has still to do.
+            if n == 140 {
+                let blocks: Vec<_> = (180..=189)
+                    .map(|n| LoggedBlock::from_block(&fake(n), &[TRACKED]))
+                    .collect();
+                risex_log::write_segment(&path, &meta2, &blocks, 3).unwrap();
+            }
+            async move { Ok(fake(n)) }
+        },
+        stop,
+    )
+    .await
+    .unwrap();
+    let order = order.lock().unwrap();
+    let first_new = order.iter().position(|&n| n >= 160).unwrap();
+    let first_old = order.iter().position(|&n| n < 140).unwrap();
+    assert!(first_new < first_old, "{order:?}");
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 189)]);
+}

@@ -5,7 +5,8 @@
 //! one sealed segment. It never opens `open.rxl`, which belongs to the live writer: a segment is written
 //! whole (temporary file, sync, rename), so stopping or killing the process at any moment leaves no partial
 //! segment and loses at most the piece in progress. A piece with any block that could not be fetched is not
-//! written at all and stays listed as missing; the next pass tries it again.
+//! written at all and stays listed as missing; the next pass tries it again. A standing run lists the log
+//! again after every segment, so that the newest gap is always the next one.
 
 use std::{
     future::Future,
@@ -273,6 +274,12 @@ where
                 remaining = left,
                 "segment written"
             );
+            // A standing run can be busy for days on the old range, and the newest gap is the one to fill
+            // first: a gap the live writer left while the indexer was stopped would otherwise wait for
+            // the whole old range. A piece that failed is tried again too, once per segment written.
+            if !config.once {
+                continue 'passes;
+            }
         }
         if config.once {
             break;

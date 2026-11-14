@@ -256,3 +256,53 @@ fn a_new_builder_version_drops_the_inexact_marks_too() {
         })
     ));
 }
+
+#[test]
+fn inex_coverage_is_dropped_when_an_anchor_arrives_inside_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 110, &[(103, 7), (107, 9)]);
+    anchor(dir.path(), 100);
+    run(dir.path());
+    assert_eq!(
+        reader(dir.path()).coverage(Table::Inex).expect("coverage"),
+        vec![(101, 110)]
+    );
+
+    // An anchor at block 105: blocks 106 on now start from the imported state, not from block 100's.
+    anchor(dir.path(), 105);
+    let report = run(dir.path());
+    assert_eq!(
+        report.inexact_blocks, 9,
+        "everything is replayed from the anchors that stand now"
+    );
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(101, 104), (106, 110)]
+    );
+    assert_eq!(
+        index.inexact(7, 101, 104).expect("user 7"),
+        vec![mark(7, 103)]
+    );
+}
+
+#[test]
+fn an_unreadable_anchor_does_not_stop_the_other_tables() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    segment(dir.path(), 101, 105, &[(103, 7)]);
+    std::fs::create_dir_all(dir.path().join("anchors")).expect("anchors");
+    std::fs::write(
+        dir.path().join("anchors").join("100.snap"),
+        b"not a snapshot",
+    )
+    .expect("write");
+    let report = build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false))
+        .expect("the build goes on");
+    assert_eq!(report.blocks, 5);
+    let index = reader(dir.path());
+    assert_eq!(
+        index.coverage(Table::Acct).expect("coverage"),
+        vec![(101, 105)]
+    );
+    assert!(index.coverage(Table::Inex).expect("coverage").is_empty());
+}

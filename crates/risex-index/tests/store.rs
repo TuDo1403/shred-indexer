@@ -187,3 +187,48 @@ fn a_reader_in_another_handle_sees_a_later_batch_after_refresh() {
         vec![(p(1, 0), 1)]
     );
 }
+
+#[test]
+fn a_reader_does_not_trust_coverage_written_by_another_builder_version() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let writer = Index::open_versioned(dir.path(), risex_index::BUILDER_VERSION + 1).expect("open");
+    writer
+        .write(writer.batch(), &[(Table::Kind, 0, 9)])
+        .expect("write");
+    let reader = Index::open_read_only(dir.path()).expect("open read only");
+    assert!(reader.coverage(Table::Kind).expect("coverage").is_empty());
+    assert!(matches!(
+        reader.blocks_with(B256::repeat_byte(1), 0, 9, 1),
+        Err(IndexError::NotCovered {
+            table: Table::Kind,
+            block: 0
+        })
+    ));
+}
+
+#[test]
+fn a_reader_follows_a_store_that_was_deleted_and_built_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("index");
+    let writer = Index::open(&path).expect("open");
+    writer
+        .write(writer.batch(), &[(Table::Acct, 0, 9)])
+        .expect("write");
+    let mut reader = Index::open_read_only(&path).expect("open read only");
+    assert_eq!(
+        reader.coverage(Table::Acct).expect("coverage"),
+        vec![(0, 9)]
+    );
+    drop(writer);
+
+    std::fs::remove_dir_all(&path).expect("delete");
+    let again = Index::open(&path).expect("open again");
+    again
+        .write(again.batch(), &[(Table::Acct, 20, 29)])
+        .expect("write");
+    reader.refresh().expect("refresh");
+    assert_eq!(
+        reader.coverage(Table::Acct).expect("coverage"),
+        vec![(20, 29)]
+    );
+}

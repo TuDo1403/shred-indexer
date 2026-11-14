@@ -120,6 +120,8 @@ struct Follower {
     own: PathBuf,
     /// The writer's table files as of the last open: when the set changes, the writer flushed or compacted.
     files: Vec<std::ffi::OsString>,
+    /// `RocksDB`'s `IDENTITY` of the store as of the last open: a store deleted and built again has another.
+    identity: Vec<u8>,
 }
 
 /// A directory of its own for a reader's bookkeeping, inside the writer's.
@@ -211,7 +213,7 @@ impl Index {
     /// exist. Call [`Self::refresh`] to see what the writer has written since.
     pub fn open_read_only(dir: &Path) -> Result<Self, IndexError> {
         let own = secondary_dir(dir);
-        let files = table_files(dir)?;
+        let (files, identity) = (table_files(dir)?, std::fs::read(dir.join("IDENTITY"))?);
         let db = open_secondary(dir, &own)?;
         Ok(Self {
             db,
@@ -220,6 +222,7 @@ impl Index {
                 primary: dir.to_path_buf(),
                 own,
                 files,
+                identity,
             }),
         })
     }
@@ -228,14 +231,15 @@ impl Index {
     ///
     /// A reader keeps what it replayed from the writer's log in its own memory, and a value there hides a
     /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
-    /// would read as it was. So when the writer's set of files has changed the reader opens the store again
-    /// (about 40 ms), and otherwise only reads the log.
+    /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
+    /// again, the reader opens the store again (about 40 ms), and otherwise only reads the log.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
         let Some(follower) = &mut self.secondary else {
             return Ok(());
         };
         let files = table_files(&follower.primary)?;
-        if files == follower.files {
+        let identity = std::fs::read(follower.primary.join("IDENTITY"))?;
+        if files == follower.files && identity == follower.identity {
             self.db.try_catch_up_with_primary()?;
             return Ok(());
         }
@@ -243,6 +247,7 @@ impl Index {
         let db = open_secondary(&follower.primary, &own)?;
         let old = std::mem::replace(&mut follower.own, own);
         follower.files = files;
+        follower.identity = identity;
         self.db = db;
         // Best effort: a leftover directory is only the bookkeeping of a reader that is gone.
         let _ = std::fs::remove_dir_all(old);
@@ -298,6 +303,11 @@ impl Index {
         let Some(v) = self.db.get_cf(self.cf(COV), [table.id()])? else {
             return Ok(Vec::new());
         };
+        // What another builder version wrote is not trusted: the table is not covered until its own builder
+        // has dropped it and built it again.
+        if v.get(..4) != Some(&self.version.to_be_bytes()[..]) {
+            return Ok(Vec::new());
+        }
         let body = v.get(4..).ok_or(IndexError::Corrupt("coverage"))?;
         if body.len() % 16 != 0 {
             return Err(IndexError::Corrupt("coverage"));
@@ -385,6 +395,16 @@ impl Index {
         for name in TABLES {
             self.db.flush_cf(self.cf(name))?;
         }
+        Ok(())
+    }
+
+    /// Drops `inex` and its coverage in one write; the builder does this when an anchor has made what it holds
+    /// stale, and builds it again.
+    pub fn drop_inex(&self) -> Result<(), IndexError> {
+        let mut wb = WriteBatch::default();
+        wb.delete_range_cf(self.cf(INEX), &[0u8][..], &[0xff; 32][..]);
+        wb.delete_cf(self.cf(COV), [Table::Inex.id()]);
+        self.db.write(wb)?;
         Ok(())
     }
 

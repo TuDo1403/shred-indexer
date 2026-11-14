@@ -91,7 +91,13 @@ pub fn build_index(
                 index_range(index, log, from, to, &mut report)?;
             }
         }
-        index_inexact(index, log, stop, &sealed, &mut report)?;
+        // A failure here (an unreadable anchor, a reducer error on the way to a block) must not stop the other
+        // tables from following the log: the pass is tried again at the next one.
+        match index_inexact(index, log, stop, &sealed, &mut report) {
+            Err(e @ IndexError::Engine(_)) => return Err(e),
+            Err(e) => tracing::warn!(error = %e, "the inexact pass failed; the other tables go on"),
+            Ok(()) => {}
+        }
         if once || stop.load(Ordering::Relaxed) {
             return Ok(finish(index, &sealed, report, started));
         }
@@ -381,6 +387,19 @@ fn index_inexact(
     }
     let history = History::open(log)?;
     let sealed = merge(sealed);
+    // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (the live indexer
+    // registers its own snapshot as one at every start) means the state engine now answers from an imported
+    // state there, so the marks are replayed from the anchors that stand now.
+    let allowed: Vec<(u64, u64)> = history
+        .state_ranges()
+        .iter()
+        .map(|r| (r.anchor + 1, r.last))
+        .collect();
+    let inside = |&(a, b): &(u64, u64)| allowed.iter().any(|&(lo, hi)| lo <= a && b <= hi);
+    if !index.coverage(Table::Inex)?.iter().all(inside) {
+        tracing::warn!("the anchors changed under the inexact index; it is built again");
+        index.drop_inex()?;
+    }
     for range in history.state_ranges() {
         // The anchor's block holds the imported state: its marks, if any, are not in the log.
         let lo = range.anchor + 1;

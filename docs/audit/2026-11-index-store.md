@@ -218,6 +218,14 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
   changed (about 40 ms, rare) and otherwise only reads the log. `a_new_builder_version_rebuilds_and_is_not_covered_meanwhile` caught it.
   The cost for plan 19: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
 
+## 10b. What the whole-branch review added
+
+A fresh reviewer read the branch (no Critical finding). Fixed, each with a test that failed first: a reader no longer trusts coverage written by another
+builder version; `refresh` also reopens when the store was deleted and built again (`IDENTITY` changed); `inex` is dropped and rebuilt when an anchor arrives
+inside what it covers (the live indexer registers its own snapshot as an anchor at every start); a failure of the inexact pass (an unreadable anchor) is a warning
+and no longer stops the other tables. Not fixed, on purpose: `index check` does not look at `inex` (it would need a second replay, and `inex` has no
+real data to check, section 8), and a change of the reducer, the ABI or `named` needs `BUILDER_VERSION` raised by hand (now said at the constant).
+
 ## 11. Not slower
 
 `risex-audit shadow --snapshot recordings/replay-26946853/start.snap --dir .../blocks --from 26946853 --to 26947852`, the 1,000

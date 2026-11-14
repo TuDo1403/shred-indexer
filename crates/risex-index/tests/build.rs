@@ -297,13 +297,16 @@ fn a_new_builder_version_rebuilds_and_is_not_covered_meanwhile() {
 
     build_index(&newer_builder, dir.path(), true, Duration::ZERO, &stop).expect("rebuild");
     reader.refresh().expect("refresh");
-    assert_eq!(
-        reader.coverage(Table::Kind).expect("coverage"),
-        vec![(10, 12)]
-    );
+    // The rebuilt tables are the newer version's: a reader of the old version does not trust them, and the
+    // newer one does.
     assert_eq!(
         reader.stored_version(Table::Kind).expect("version"),
         Some(BUILDER_VERSION + 1)
+    );
+    assert!(reader.coverage(Table::Kind).expect("coverage").is_empty());
+    assert_eq!(
+        newer_builder.coverage(Table::Kind).expect("coverage"),
+        vec![(10, 12)]
     );
 }
 

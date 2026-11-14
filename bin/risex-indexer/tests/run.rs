@@ -20,6 +20,7 @@ use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_indexer::{
     config::Emitters,
     run::{BookConfigs, OnError, Reducer, RunOptions, RunPaths, RunReport, run},
+    start::{Start, choose_start},
 };
 use risex_log::LogHandle;
 use risex_order::{Cause, Follower, Ordered};
@@ -199,6 +200,7 @@ fn options() -> RunOptions {
         chain_id: 4153,
         on_error: OnError::Stop,
         snapshot_every: 0,
+        history_every: 0,
         poll: POLL,
         tracked: Emitters::parse(&format!(
             "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
@@ -209,10 +211,15 @@ fn options() -> RunOptions {
 
 fn paths(dir: &Path) -> RunPaths {
     RunPaths {
-        snapshot: dir.join("in.snap"),
         out_snapshot: dir.join("out.snap"),
         out: dir.join("run"),
+        log: None,
     }
+}
+
+/// The snapshot the run starts from, unless a test starts it another way.
+fn own_snapshot(dir: &Path) -> std::path::PathBuf {
+    dir.join("in.snap")
 }
 
 /// Runs from a snapshot at `START - 1` over what `source` serves, which must include that block with
@@ -241,16 +248,37 @@ async fn run_from_logged(
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
 ) -> eyre::Result<RunReport> {
-    let paths = paths(dir);
-    risex_store::write(
-        &paths.snapshot,
-        4153,
-        START - 1,
-        SNAPSHOT_HASH,
-        999,
-        &state(),
+    let snapshot = own_snapshot(dir);
+    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    let start = choose_start(Some(&snapshot), None)?;
+    run_started(
+        &paths(dir),
+        start,
+        source,
+        shreds,
+        options,
+        grids,
+        stop,
+        hurry,
+        log,
     )
-    .unwrap();
+    .await
+}
+
+/// Runs from `start` over what `source` serves, with `shreds` all delivered up front and the channel then
+/// closed.
+#[allow(clippy::too_many_arguments)]
+async fn run_started(
+    paths: &RunPaths,
+    start: Start,
+    source: impl BlockSource + Send + 'static,
+    shreds: Vec<risex_source::shred::Shred>,
+    options: &RunOptions,
+    grids: &impl BookConfigs,
+    stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
+    log: Option<LogHandle>,
+) -> eyre::Result<RunReport> {
     let (tx, rx) = mpsc::channel(256);
     for shred in shreds {
         let recv = Instant::now();
@@ -263,7 +291,7 @@ async fn run_from_logged(
         .unwrap();
     }
     drop(tx);
-    run(&paths, options, rx, source, grids, stop, hurry, log).await
+    run(paths, options, start, rx, source, grids, stop, hurry, log).await
 }
 
 /// `blocks` and, unless the test put its own there, the snapshot's block.
@@ -1180,4 +1208,193 @@ async fn a_stalled_log_does_not_delay_the_loop() {
     assert_eq!(report.blocks, 20);
     assert!(report.states_equal);
     assert!(report.ok());
+}
+
+// History: snapshots written while the run goes on, the stop recorded when it ends itself, and a run that
+// starts from the log.
+
+/// The log directory `log_config` writes to.
+fn log_dir(dir: &Path) -> std::path::PathBuf {
+    dir.join("log")
+}
+
+/// A run over `blocks` from `start`, with the event log in `dir/log` and history snapshots every
+/// `history_every` blocks. The shreds seal every block; the snapshot's block is `start`'s.
+async fn run_with_history(
+    dir: &Path,
+    start: Start,
+    blocks: Vec<Block>,
+    history_every: u64,
+) -> eyre::Result<RunReport> {
+    let shreds = shreds(&blocks);
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks),
+        latency: POLL,
+    };
+    let options = RunOptions {
+        history_every,
+        ..options()
+    };
+    let log = risex_log::spawn(log_config(dir)).unwrap();
+    let paths = RunPaths {
+        log: Some(log_dir(dir)),
+        ..paths(dir)
+    };
+    let stop = tokio::time::sleep(Duration::from_secs(5));
+    let grids = Grids::new(Err("no market was opened".to_owned()));
+    run_started(
+        &paths,
+        start,
+        source,
+        shreds,
+        &options,
+        &grids,
+        stop,
+        pending(),
+        Some(log),
+    )
+    .await
+}
+
+/// The start the indexer would choose from its own snapshot at `START - 1`, registering it as an anchor.
+fn own_start_with_log(dir: &Path) -> Start {
+    let snapshot = own_snapshot(dir);
+    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    choose_start(Some(&snapshot), Some(&log_dir(dir))).unwrap()
+}
+
+/// The state in the history snapshot `file` of a log directory.
+fn state_in(file: &Path) -> State {
+    let raw = zstd::decode_all(&std::fs::read(file).unwrap()[..]).unwrap();
+    risex_store::decode(&raw).unwrap().1
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_writes_a_history_snapshot_at_each_multiple() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    let report = run_with_history(dir.path(), start, blocks(6), 2)
+        .await
+        .unwrap();
+    // Blocks 100 to 105: the multiples of 2 are 100, 102 and 104.
+    assert_eq!(report.history_snapshots_written, 3);
+    assert_eq!(report.history_snapshot_failures, 0);
+    assert!(report.ok());
+    let snapshots = risex_history::snapshots_dir(&log_dir(dir.path()));
+    let mut names: Vec<_> = std::fs::read_dir(&snapshots)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["100.snap.zst", "102.snap.zst", "104.snap.zst"]);
+    // Each is the state the log gives at its block: read them, then ask with no snapshot to start from.
+    let held: Vec<_> = [100, 102, 104]
+        .map(|n| state_in(&snapshots.join(format!("{n}.snap.zst"))))
+        .into();
+    std::fs::remove_dir_all(&snapshots).unwrap();
+    let history = risex_history::History::open(&log_dir(dir.path())).unwrap();
+    // With the snapshots gone the first replay starts from the anchor.
+    assert_eq!(history.state_at(100, None).unwrap().from, START - 1);
+    for (block, held) in [100, 102, 104].into_iter().zip(held) {
+        let at = history.state_at(block, None).unwrap();
+        assert_eq!(at.state, held, "block {block}");
+    }
+    assert_eq!(held_balance(&history, 104), tokens(25));
+}
+
+fn held_balance(history: &risex_history::History, block: u64) -> I256 {
+    history
+        .state_at(block, None)
+        .unwrap()
+        .state
+        .balance(TOKEN, 9)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_writes_no_history_snapshot_when_told_not_to_or_with_no_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    let report = run_with_history(dir.path(), start, blocks(6), 0)
+        .await
+        .unwrap();
+    assert_eq!(report.history_snapshots_written, 0);
+    assert!(!risex_history::snapshots_dir(&log_dir(dir.path())).exists());
+    // A history interval with no log directory is nothing to write to.
+    let other = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        history_every: 1,
+        ..options()
+    };
+    let report = run_with(
+        other.path(),
+        blocks(3),
+        shreds(&blocks(3)),
+        &options,
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.history_snapshots_written, 0);
+    assert!(!other.path().join("snapshots").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_stops_itself_records_the_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    let report = run_with_history(dir.path(), start, blocks_with_an_error(), 0)
+        .await
+        .unwrap();
+    let stopped = report.stopped_on.unwrap();
+    assert_eq!(stopped.block, START + 1);
+    let coverage = risex_history::Coverage::load(&log_dir(dir.path())).unwrap();
+    let stops: Vec<_> = coverage
+        .stops()
+        .iter()
+        .map(|s| (s.block, s.cause.clone()))
+        .collect();
+    assert_eq!(stops, [(START + 1, stopped.cause)]);
+    // The block that stopped the run is in the log, and state ends before it.
+    let history = risex_history::History::open(&log_dir(dir.path())).unwrap();
+    assert_eq!(history.latest().unwrap().block, START);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_does_not_stop_records_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    run_with_history(dir.path(), start, blocks(3), 0)
+        .await
+        .unwrap();
+    assert!(!log_dir(dir.path()).join("coverage.json").exists());
+}
+
+/// What a run over the six blocks from `START` ends in, started from the snapshot before them.
+async fn end_state_from_the_snapshot(dir: &Path) -> State {
+    run_over(dir, blocks(6), shreds(&blocks(6))).await;
+    risex_store::read(&dir.join("out.snap")).unwrap().1
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_started_from_history_ends_equal_to_one_started_from_its_own_snapshot() {
+    let reference = tempfile::tempdir().unwrap();
+    let expected = end_state_from_the_snapshot(reference.path()).await;
+
+    // Three blocks with a log, then a second process with no snapshot of its own: it starts from the log.
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    run_with_history(dir.path(), start, blocks(3), 0)
+        .await
+        .unwrap();
+    let from_log = choose_start(None, Some(&log_dir(dir.path()))).unwrap();
+    assert_eq!((from_log.header.block, from_log.replayed), (START + 2, 3));
+    assert_eq!(from_log.header.block_hash, B256::repeat_byte(3));
+    let report = run_with_history(dir.path(), from_log, blocks(6), 0)
+        .await
+        .unwrap();
+    assert_eq!(report.start_block, START + 3);
+    assert_eq!(report.end_block, START + 5);
+    assert!(report.ok());
+    let ended = risex_store::read(&dir.path().join("out.snap")).unwrap().1;
+    assert_eq!(ended, expected);
 }

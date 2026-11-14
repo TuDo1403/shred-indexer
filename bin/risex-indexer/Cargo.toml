@@ -14,6 +14,7 @@ clap = { version = "4", features = ["derive"] }
 eyre = "0.6"
 mimalloc = { version = "0.1", default-features = false }
 risex-abi.workspace = true
+risex-history.workspace = true
 risex-log.workspace = true
 risex-order.workspace = true
 risex-source.workspace = true
@@ -29,4 +30,5 @@ url = "2"
 
 [dev-dependencies]
 tempfile.workspace = true
+zstd.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

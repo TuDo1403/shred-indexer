@@ -6,4 +6,5 @@ pub mod follow;
 pub mod latency;
 pub mod run;
 pub mod scan;
+pub mod start;
 pub mod tail;

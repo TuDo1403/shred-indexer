@@ -21,6 +21,7 @@ use risex_indexer::{
     config::Emitters,
     run::{OnError, RunOptions},
     scan::{Report, scan_block},
+    start::choose_start,
 };
 use risex_source::{
     BlockSource, FileSource, RpcSource, SourceError,
@@ -66,9 +67,10 @@ struct RunArgs {
     /// Config file naming the chain the endpoints must serve.
     #[arg(long)]
     config: PathBuf,
-    /// The snapshot to start from.
-    #[arg(long)]
-    snapshot: PathBuf,
+    /// The indexer's own snapshot to start from. Without it, `--log` must be given and the run starts
+    /// from the newest state the event log can reach. With both, the newer of the two is taken.
+    #[arg(long, required_unless_present = "log")]
+    snapshot: Option<PathBuf>,
     /// WebSocket endpoint serving the `shreds` subscription.
     #[arg(long)]
     ws: Url,
@@ -93,6 +95,10 @@ struct RunArgs {
     /// that a process that dies leaves a recent snapshot. 0 writes it at the end only.
     #[arg(long, default_value_t = 600)]
     snapshot_every: u64,
+    /// With `--log`, also write the sealed state as a history snapshot into the log directory every this
+    /// many sealed blocks (at every block whose number is a multiple of it). 0 writes none.
+    #[arg(long, default_value_t = 3_600)]
+    history_every: u64,
     /// Also keep the logs of the tracked contracts of every sealed block in an append-only event log in
     /// this directory (created if missing; an existing one must be of the same chain and contracts). The
     /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
@@ -237,10 +243,17 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         orders_manager: address("orders_manager")?,
         perps_manager: address("perps_manager")?,
     };
+    // Reads and replays on a blocking thread, before the shred stream starts: an hour of log is a second.
+    let start = {
+        let (own, dir) = (args.snapshot, args.log.clone());
+        tokio::task::spawn_blocking(move || choose_start(own.as_deref(), dir.as_deref()))
+            .await
+            .wrap_err("choosing the starting state")??
+    };
     let paths = risex_indexer::run::RunPaths {
-        snapshot: args.snapshot,
         out_snapshot: args.out_snapshot,
         out: args.out,
+        log: args.log.clone(),
     };
     let log = args
         .log
@@ -263,14 +276,17 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         chain_id: emitters.chain_id(),
         on_error: args.on_error,
         snapshot_every: args.snapshot_every,
+        history_every: args.history_every,
         poll: SEALED_POLL,
         tracked: emitters,
     };
     let stats = Arc::new(StreamStats::default());
     let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
     let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
-    let report =
-        risex_indexer::run::run(&paths, &options, items, source, &books, stop, hurry, log).await;
+    let report = risex_indexer::run::run(
+        &paths, &options, start, items, source, &books, stop, hurry, log,
+    )
+    .await;
     close().await;
     let mut report = report?;
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);

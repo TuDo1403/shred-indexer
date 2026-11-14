@@ -30,6 +30,8 @@ struct End {
 pub struct StateAt {
     /// The state.
     pub state: State,
+    /// The chain it belongs to.
+    pub chain_id: u64,
     /// The block it is in.
     pub block: u64,
     /// That block's hash.
@@ -65,6 +67,26 @@ impl History {
             coverage: Coverage::load(dir)?,
             cache: Mutex::new(VecDeque::new()),
         })
+    }
+
+    /// Hands the engine a state it did not derive: `state` as of the end of the block in `header`, such as the
+    /// indexer's own snapshot. A later query inside a range whose point is after that block replays from
+    /// it, which is shorter than from the anchor. The caller vouches that the state is the one the log gives;
+    /// a state outside every range is never used, so there is nothing to check here.
+    pub fn offer(&self, header: &risex_store::Header, state: &State) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        if cache.len() == CACHE {
+            cache.pop_front();
+        }
+        cache.push_back(End {
+            chain_id: header.chain_id,
+            block: header.block,
+            hash: header.block_hash,
+            timestamp: header.timestamp,
+            state: state.clone(),
+        });
     }
 
     /// The ranges that have state, given what the log holds.
@@ -250,6 +272,7 @@ impl History {
             let (end, from) = self.reach(range, block)?;
             return Ok(StateAt {
                 state: end.state,
+                chain_id: end.chain_id,
                 block: end.block,
                 hash: end.hash,
                 timestamp: end.timestamp,
@@ -283,6 +306,7 @@ impl History {
         }
         Ok(StateAt {
             state: end.state,
+            chain_id: end.chain_id,
             block,
             hash: logged.hash,
             timestamp: logged.timestamp,

@@ -3744,6 +3744,7 @@ dependencies = [
  "eyre",
  "mimalloc",
  "risex-abi",
+ "risex-history",
  "risex-log",
  "risex-order",
  "risex-source",
@@ -3757,6 +3758,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "zstd",
 ]
 
 [[package]]

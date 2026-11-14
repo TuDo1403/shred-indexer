@@ -30,6 +30,7 @@ use crate::{
     config::Emitters,
     follow::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
     latency::{Histogram, Summary},
+    start::Start,
 };
 
 /// One reducer error.
@@ -244,12 +245,13 @@ impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
 /// Where a run reads and writes.
 #[derive(Debug, Clone)]
 pub struct RunPaths {
-    /// The snapshot to start from.
-    pub snapshot: PathBuf,
     /// Where the sealed state is written as a snapshot at the end.
     pub out_snapshot: PathBuf,
     /// Directory for `errors.jsonl` and `inexact.jsonl` of the sealed side.
     pub out: PathBuf,
+    /// The event log directory, when the run keeps one: history snapshots are written there, and the stop
+    /// when the run ends itself.
+    pub log: Option<PathBuf>,
 }
 
 /// What a run does when the sealed state can no longer be trusted.
@@ -272,6 +274,9 @@ pub struct RunOptions {
     /// Sealed blocks between two writes of the sealed state to `RunPaths::out_snapshot` while the run
     /// goes on. 0 writes it at the end only.
     pub snapshot_every: u64,
+    /// Sealed blocks between two history snapshots, written at every block whose number is a multiple of
+    /// it, to the event log directory. 0, or no log directory, writes none.
+    pub history_every: u64,
     /// How often the next sealed block is asked for while the node does not have it yet.
     pub poll: Duration,
     /// The tracked contracts: a log of one of them that does not decode is an error.
@@ -359,6 +364,10 @@ pub struct RunReport {
     pub snapshots_written: u64,
     /// Snapshot writes during the run that failed.
     pub snapshot_failures: u64,
+    /// History snapshots written while the run went on.
+    pub history_snapshots_written: u64,
+    /// History snapshot writes that failed.
+    pub history_snapshot_failures: u64,
     /// The blocks, first and last, that pending held and that had not sealed when the drain ended (its
     /// timeout, or a second signal). The snapshot is then of the sealed state before them.
     pub unsealed: Option<(u64, u64)>,
@@ -448,6 +457,36 @@ fn write_snapshot(
     })
 }
 
+/// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`, on a
+/// blocking thread, and logs the outcome. Whether it was written.
+fn write_history_snapshot(
+    dir: PathBuf,
+    chain_id: u64,
+    point: (u64, B256, u64),
+    state: State,
+) -> JoinHandle<bool> {
+    tokio::spawn(async move {
+        let block = point.0;
+        let write = tokio::task::spawn_blocking(move || {
+            risex_history::write_snapshot(&dir, chain_id, point, &state)
+        });
+        match write.await {
+            Ok(Ok(_)) => {
+                info!(block, "history snapshot written");
+                true
+            }
+            Ok(Err(error)) => {
+                error!(block, %error, "history snapshot write failed");
+                false
+            }
+            Err(error) => {
+                error!(block, %error, "history snapshot write failed");
+                false
+            }
+        }
+    })
+}
+
 /// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
 /// the snapshot before it stays, and the next interval tries again.
 async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
@@ -496,7 +535,7 @@ async fn confirm_grid(
     ))
 }
 
-/// Follows the chain from the snapshot at `paths.snapshot` until `stop` resolves and the blocks pending
+/// Follows the chain from `start` until `stop` resolves and the blocks pending
 /// holds have sealed (see [`drive`]), then writes the sealed state as a snapshot at its last block, with
 /// that block's hash and timestamp, and the sealed side's errors and inexact reports.
 ///
@@ -506,13 +545,18 @@ async fn confirm_grid(
 /// `options.snapshot_every` sealed blocks, to the same path, so that a process that dies leaves a
 /// recent one. If the drain does not finish (see [`drive`]), the sealed state is written where it stands.
 ///
+/// With `paths.log`, a history snapshot of the sealed state is also written every `options.history_every`
+/// sealed blocks, on a blocking task, and a stop the run ends itself with is recorded in the log
+/// directory's coverage so that state is not claimed through it.
+///
 /// With `log`, every sealed block is handed to the event log writer; the loop never waits for it. The
 /// writer is finished, and its counters reported, after the last block and before the final snapshot.
-// Eight because the log joins what a run needs; a struct for them would only move the same fields.
+// Nine because the start and the log join what a run needs; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
 pub async fn run<B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
+    start: Start,
     shreds: mpsc::Receiver<StreamItem>,
     mut sealed: B,
     books: &impl BookConfigs,
@@ -520,8 +564,12 @@ pub async fn run<B: BlockSource + Send + 'static>(
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
 ) -> eyre::Result<RunReport> {
-    let (header, state) = risex_store::read(&paths.snapshot)
-        .wrap_err_with(|| format!("reading {}", paths.snapshot.display()))?;
+    let Start {
+        header,
+        state,
+        from: _,
+        replayed: _,
+    } = start;
     ensure!(
         header.chain_id == options.chain_id,
         "the snapshot is of chain {}, the endpoint serves chain {}",
@@ -552,6 +600,8 @@ pub async fn run<B: BlockSource + Send + 'static>(
     };
     // Markets of `Reducer::opened` already confirmed.
     let mut confirmed = 0;
+    // History snapshot writes in flight: they are one an hour, and each has its own temporary file.
+    let mut history_writing: Vec<JoinHandle<bool>> = Vec::new();
     // The snapshot write in flight, and the sealed blocks since the last one started.
     let mut writing: Option<JoinHandle<bool>> = None;
     let mut since_snapshot = 0;
@@ -673,6 +723,19 @@ pub async fn run<B: BlockSource + Send + 'static>(
             report.catch_up_seconds = Some(seconds);
         }
 
+        if let Some(log_dir) = &paths.log
+            && options.history_every != 0
+            && block.number.is_multiple_of(options.history_every)
+        {
+            // The copy is the loop's only cost of history, once per interval.
+            history_writing.push(write_history_snapshot(
+                log_dir.clone(),
+                header.chain_id,
+                (block.number, block.hash, block.timestamp),
+                follower.sealed().state.clone(),
+            ));
+        }
+
         since_snapshot += 1;
         if options.snapshot_every != 0 && since_snapshot >= options.snapshot_every {
             // One write at a time: they share the temporary file. A write still running is not waited
@@ -710,6 +773,13 @@ pub async fn run<B: BlockSource + Send + 'static>(
     if let Some(write) = writing {
         reap(write, &mut report).await;
     }
+    for write in history_writing {
+        if write.await.unwrap_or(false) {
+            report.history_snapshots_written += 1;
+        } else {
+            report.history_snapshot_failures += 1;
+        }
+    }
 
     let sealed = follower.sealed();
     report.end_block = end.0;
@@ -744,6 +814,11 @@ pub async fn run<B: BlockSource + Send + 'static>(
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
     write_jsonl(&paths.out.join("errors.jsonl"), &sealed.error_rows)?;
     write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
+    // State ends before the block that stopped the run, whatever replays the log later.
+    if let (Some(stopped), Some(log_dir)) = (&report.stopped_on, &paths.log) {
+        risex_history::record_stop(log_dir, stopped.block, &stopped.cause)
+            .wrap_err("recording the stop in the event log directory")?;
+    }
     // A state that ended the run is not one to start from: the last good snapshot stays.
     if report.stopped_on.is_none() {
         risex_store::write(

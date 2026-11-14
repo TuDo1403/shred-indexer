@@ -16,7 +16,7 @@ mod record;
 mod segment;
 mod writer;
 
-pub use open::OpenSegment;
+pub use open::{OpenSegment, write_segment};
 pub use reader::{Blocks, Reader};
 pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
 pub use segment::Meta;

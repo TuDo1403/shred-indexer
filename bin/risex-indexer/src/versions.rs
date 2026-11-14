@@ -1,0 +1,119 @@
+//! Which contracts version applies from which block, and which addresses are tracked in it.
+//!
+//! The event log stores raw logs, so a boundary is needed only where the tracked list changes or a reducer
+//! could exist. The backfill never fetches a block no entry covers, and never lets a segment cross a boundary.
+
+use std::path::Path;
+
+use alloy::primitives::Address;
+use eyre::{WrapErr, bail};
+use risex_log::Meta;
+use serde::Deserialize;
+
+use crate::config::Emitters;
+
+#[derive(Deserialize)]
+struct File {
+    #[serde(default)]
+    version: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    from: u64,
+    contracts: String,
+    reducer: bool,
+    tracked: Option<Vec<Address>>,
+}
+
+/// One entry: it holds from `from` to the block before the next entry's `from`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    /// The first block it applies to.
+    pub from: u64,
+    /// The label stored in every segment's header.
+    pub contracts: String,
+    /// Whether a reducer exists for it, so that state does.
+    pub reducer: bool,
+    /// The addresses whose logs a segment of this range holds, ascending.
+    pub tracked: Vec<Address>,
+}
+
+/// The entries of a versions file, oldest first.
+#[derive(Debug, Clone)]
+pub struct Versions(Vec<Version>);
+
+impl Versions {
+    /// Reads a versions file. An omitted `tracked` is the addresses of `emitters`.
+    pub fn load(path: &Path, emitters: &Emitters) -> eyre::Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .wrap_err_with(|| format!("reading {}", path.display()))?;
+        Self::parse(&text, emitters).wrap_err_with(|| format!("parsing {}", path.display()))
+    }
+
+    /// Parses the text of a versions file. Entries must ascend strictly by `from`: an overlap would make
+    /// the version of a block depend on the order.
+    pub fn parse(text: &str, emitters: &Emitters) -> eyre::Result<Self> {
+        let file: File = toml::from_str(text)?;
+        if file.version.is_empty() {
+            bail!("no [[version]] entry");
+        }
+        let mut out: Vec<Version> = Vec::with_capacity(file.version.len());
+        for entry in file.version {
+            if let Some(last) = out.last()
+                && entry.from <= last.from
+            {
+                bail!(
+                    "entry from {} does not follow the one from {}",
+                    entry.from,
+                    last.from
+                );
+            }
+            let mut tracked = entry.tracked.unwrap_or_else(|| emitters.addresses());
+            // The list is part of a segment's identity, so one order only.
+            tracked.sort_unstable();
+            tracked.dedup();
+            out.push(Version {
+                from: entry.from,
+                contracts: entry.contracts,
+                reducer: entry.reducer,
+                tracked,
+            });
+        }
+        Ok(Self(out))
+    }
+
+    /// The entries, oldest first.
+    pub fn iter(&self) -> std::slice::Iter<'_, Version> {
+        self.0.iter()
+    }
+
+    /// The version `block` belongs to; `None` before the first entry.
+    pub fn at(&self, block: u64) -> Option<&Version> {
+        self.0.iter().rev().find(|v| v.from <= block)
+    }
+
+    /// `from..=to` cut at the boundaries, each part with its version. A part before the first entry is
+    /// left out.
+    pub fn split(&self, from: u64, to: u64) -> Vec<(u64, u64, &Version)> {
+        let mut out = Vec::new();
+        for (i, v) in self.0.iter().enumerate() {
+            let end = self.0.get(i + 1).map_or(u64::MAX, |next| next.from - 1);
+            let (a, b) = (from.max(v.from), to.min(end));
+            if a <= b {
+                out.push((a, b, v));
+            }
+        }
+        out
+    }
+
+    /// The segment header for a range of `version`.
+    pub fn meta(&self, version: &Version, chain_id: u64) -> Meta {
+        Meta {
+            chain_id,
+            contracts: version.contracts.clone(),
+            tracked: version.tracked.clone(),
+        }
+    }
+}

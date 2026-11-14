@@ -24,6 +24,7 @@ async fn a_replay_from_a_packed_log_ends_in_the_state_of_a_replay_from_the_recor
     let log = dir.path().join("log");
     let packed = pack(PackArgs {
         config,
+        versions: "../../config/versions.toml".into(),
         dir: from_files.dir.clone().unwrap(),
         from: 101,
         to: 102,

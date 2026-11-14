@@ -6,8 +6,8 @@ use std::{
 };
 
 use eyre::WrapErr;
-use risex_indexer::config::Emitters;
-use risex_log::{DEFAULT_LEVEL, LoggedBlock, Meta, OpenSegment, Reader, encode};
+use risex_indexer::{config::Emitters, versions::Versions};
+use risex_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode};
 use risex_source::{BlockSource, FileSource};
 use serde::Serialize;
 
@@ -27,6 +27,9 @@ pub struct PackArgs {
     /// Config file naming the chain and the tracked contracts.
     #[arg(long)]
     pub config: PathBuf,
+    /// The contract versions file; the log's header comes from its newest entry.
+    #[arg(long, default_value = "config/versions.toml")]
+    pub versions: PathBuf,
     /// Directory of recorded blocks (`<number>.json`).
     #[arg(long)]
     pub dir: PathBuf,
@@ -67,11 +70,9 @@ pub struct PackReport {
 /// Runs `log pack`.
 pub async fn pack(args: PackArgs) -> eyre::Result<PackReport> {
     let emitters = Emitters::load(&args.config)?;
-    let meta = Meta {
-        chain_id: emitters.chain_id(),
-        contracts: risex_store::CONTRACTS_TAG.to_owned(),
-        tracked: emitters.addresses(),
-    };
+    let versions = Versions::load(&args.versions, &emitters)?;
+    let newest = versions.at(u64::MAX).expect("a versions file has an entry");
+    let meta = versions.meta(newest, emitters.chain_id());
     let mut source = FileSource::new(&args.dir);
     let mut open = OpenSegment::open(&args.log, &meta)?;
     let mut report = PackReport::default();

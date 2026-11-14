@@ -61,6 +61,7 @@ async fn packed(dir: &std::path::Path) -> (ShadowArgs, std::path::PathBuf) {
     let log = dir.join("log");
     pack(PackArgs {
         config,
+        versions: "../../config/versions.toml".into(),
         dir: recordings,
         from: 101,
         to: 102,

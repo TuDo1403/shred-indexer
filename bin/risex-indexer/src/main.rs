@@ -22,6 +22,7 @@ use risex_indexer::{
     run::{OnError, RunOptions},
     scan::{Report, scan_block},
     start::choose_start,
+    versions::Versions,
 };
 use risex_source::{
     BlockSource, FileSource, RpcSource, SourceError,
@@ -104,6 +105,9 @@ struct RunArgs {
     /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
     #[arg(long)]
     log: Option<PathBuf>,
+    /// The contract versions file; the log's header comes from its newest entry.
+    #[arg(long, default_value = "config/versions.toml")]
+    versions: PathBuf,
     /// Blocks in each sealed segment of the log.
     #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
     log_segment_blocks: u64,
@@ -258,13 +262,11 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let log = args
         .log
         .map(|dir| {
+            let versions = Versions::load(&args.versions, &emitters)?;
+            let newest = versions.at(u64::MAX).expect("a versions file has an entry");
             risex_log::spawn(risex_log::WriterConfig {
                 dir,
-                meta: risex_log::Meta {
-                    chain_id: emitters.chain_id(),
-                    contracts: risex_store::CONTRACTS_TAG.to_owned(),
-                    tracked: emitters.addresses(),
-                },
+                meta: versions.meta(newest, emitters.chain_id()),
                 segment_blocks: args.log_segment_blocks,
                 queue: usize::try_from(args.log_queue)?,
                 level: risex_log::DEFAULT_LEVEL,

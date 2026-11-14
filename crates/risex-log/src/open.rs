@@ -187,16 +187,72 @@ impl OpenSegment {
         let (_, scan) = scan(&bytes)?;
         let raw_len: usize = scan.records.iter().map(|(_, r)| r.len()).sum();
 
-        let mut encoder = zstd::Encoder::new(Vec::new(), level)?;
-        encoder.set_pledged_src_size(Some(raw_len as u64))?;
-        for (_, record) in &scan.records {
-            encoder.write_all(&bytes[record.clone()])?;
-        }
-        let body = encoder.finish()?;
+        let body = compress(
+            scan.records.iter().map(|(_, r)| &bytes[r.clone()]),
+            raw_len,
+            level,
+        )?;
 
         let path = write_sealed(&self.dir, &self.meta, range, raw_len as u64, &body)?;
         fs::remove_file(self.dir.join(FILE))?;
         sync_dir(&self.dir)?;
         Ok(path)
     }
+}
+
+/// The body of a sealed segment: the records as one zstd frame. `seal` and [`write_segment`] share it, so a
+/// segment holds the same bytes whichever wrote it.
+fn compress<'a>(
+    records: impl Iterator<Item = &'a [u8]>,
+    raw_len: usize,
+    level: i32,
+) -> Result<Vec<u8>, LogError> {
+    let mut encoder = zstd::Encoder::new(Vec::new(), level)?;
+    encoder.set_pledged_src_size(Some(raw_len as u64))?;
+    for record in records {
+        encoder.write_all(record)?;
+    }
+    Ok(encoder.finish()?)
+}
+
+/// Writes `blocks` (consecutive, in order, not empty) as one sealed segment, the way
+/// [`OpenSegment::seal`] does, without an open file. Nothing is written if they are not consecutive.
+pub fn write_segment(
+    dir: &Path,
+    meta: &Meta,
+    blocks: &[LoggedBlock],
+    level: i32,
+) -> Result<PathBuf, LogError> {
+    meta.check().map_err(|why| LogError::Meta {
+        path: dir.to_path_buf(),
+        why,
+    })?;
+    let (Some(first), Some(last)) = (blocks.first(), blocks.last()) else {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no blocks").into());
+    };
+    for pair in blocks.windows(2) {
+        if pair[1].number != pair[0].number + 1 {
+            return Err(LogError::OutOfOrder {
+                expected: pair[0].number + 1,
+                got: pair[1].number,
+            });
+        }
+    }
+    let records = blocks
+        .iter()
+        .map(|b| {
+            let mut record = Vec::new();
+            encode(b, &meta.tracked, &mut record).map(|()| record)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let raw_len: usize = records.iter().map(Vec::len).sum();
+    let body = compress(records.iter().map(Vec::as_slice), raw_len, level)?;
+    fs::create_dir_all(dir.join("segments"))?;
+    write_sealed(
+        dir,
+        meta,
+        (first.number, last.number),
+        raw_len as u64,
+        &body,
+    )
 }

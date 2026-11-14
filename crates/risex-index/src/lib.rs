@@ -5,12 +5,13 @@
 //! table's coverage lists, and a range that is not wholly covered is [`IndexError::NotCovered`], never a short
 //! answer. Numbers in keys are big-endian, so byte order is numeric order.
 
+pub mod build;
 pub mod keys;
 mod names;
 mod store;
 
 pub use names::{Named, named, registers};
-pub use store::{Batch, Index, IndexError, InexactMark, Table};
+pub use store::{Batch, Entry, Index, IndexError, InexactMark, TABLES, Table};
 
 /// The version of the code that fills the tables. A table written by another version is dropped and rebuilt.
 pub const BUILDER_VERSION: u32 = 1;
@@ -19,7 +20,7 @@ pub const BUILDER_VERSION: u32 = 1;
 ///
 /// `u32` holds block numbers for 136 years at one a second; a block with more than 65,535 transactions that
 /// have tracked logs is an error where positions are made, not a truncation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Pos {
     /// Block number.
     pub block: u32,

@@ -1,0 +1,230 @@
+//! `risex-audit index`: stat, an account, a transaction, and the comparison with a scan.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+
+use alloy::{
+    primitives::{Address, B256, Bytes, aliases::U56},
+    sol_types::SolEvent,
+};
+use risex_abi::RisexEvents as E;
+use risex_audit::index::{AccountArgs, CheckArgs, StatArgs, TxArgs, account, check, stat, tx};
+use risex_index::{Index, Pos, build::build};
+use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
+
+const fn tracked() -> Address {
+    Address::repeat_byte(0xee)
+}
+
+fn meta() -> Meta {
+    Meta {
+        chain_id: 4153,
+        contracts: "test".into(),
+        tracked: vec![tracked()],
+    }
+}
+
+fn log_of<T: SolEvent>(event: &T, log_index: u32) -> LoggedLog {
+    let data = event.encode_log_data();
+    LoggedLog {
+        log_index,
+        address: tracked(),
+        topics: data.topics().to_vec(),
+        data: data.data.clone(),
+    }
+}
+
+const fn tx_of(tx_index: u32, hash_byte: u8, logs: Vec<LoggedLog>) -> LoggedTx {
+    LoggedTx {
+        tx_index,
+        tx_hash: B256::repeat_byte(hash_byte),
+        from: Address::repeat_byte(1),
+        logs,
+    }
+}
+
+const fn block(number: u64, txs: Vec<LoggedTx>) -> LoggedBlock {
+    LoggedBlock {
+        number,
+        hash: B256::repeat_byte(number as u8),
+        timestamp: 1_000 + number,
+        txs,
+    }
+}
+
+fn withdrawn(a: u8, log_index: u32) -> LoggedLog {
+    log_of(
+        &E::Withdrawn {
+            account: Address::repeat_byte(a),
+            ..Default::default()
+        },
+        log_index,
+    )
+}
+
+/// Blocks 10 to 15. The registration of `0x05` as user 5 is in the first; `0x06` never registers; one log has an
+/// unknown topic; one names the same account by address and inside an order id.
+fn blocks() -> Vec<LoggedBlock> {
+    let registered = log_of(
+        &E::AccountRegistered {
+            account: Address::repeat_byte(5),
+            userId: 5,
+        },
+        0,
+    );
+    let ordered = log_of(
+        &E::OrderWithBuilder {
+            account: Address::repeat_byte(5),
+            orderId: U56::from((5u64 << 2) | 1),
+            ..Default::default()
+        },
+        2,
+    );
+    let unknown = LoggedLog {
+        log_index: 0,
+        address: tracked(),
+        topics: vec![B256::repeat_byte(0x77)],
+        data: Bytes::new(),
+    };
+    vec![
+        block(10, vec![tx_of(0, 1, vec![registered])]),
+        block(11, vec![tx_of(0, 2, vec![withdrawn(5, 0)])]),
+        block(12, vec![tx_of(0, 3, vec![unknown])]),
+        block(
+            13,
+            vec![tx_of(0, 4, vec![withdrawn(5, 0), withdrawn(5, 1), ordered])],
+        ),
+        block(
+            14,
+            vec![
+                tx_of(0, 5, vec![withdrawn(6, 0)]),
+                tx_of(1, 6, vec![withdrawn(5, 0)]),
+            ],
+        ),
+        block(15, vec![]),
+    ]
+}
+
+fn built(dir: &Path) {
+    write_segment(dir, &meta(), &blocks(), 3).unwrap();
+    build(dir, true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+}
+
+#[test]
+fn stat_reports_coverage_and_entries_per_table() {
+    let dir = tempfile::tempdir().unwrap();
+    built(dir.path());
+    let report = stat(&StatArgs {
+        log: dir.path().into(),
+    })
+    .unwrap();
+    assert_eq!(report.covered_blocks, 6);
+    let table = |name: &str| {
+        report
+            .tables
+            .iter()
+            .find(|t| t.table == name)
+            .unwrap()
+            .entries
+    };
+    assert_eq!(
+        (table("txh"), table("acct"), table("addr"), table("pend")),
+        (6, 4, 1, 1)
+    );
+    assert!(
+        report
+            .coverage
+            .iter()
+            .any(|c| c.table == "acct" && c.ranges == [(10, 15)])
+    );
+}
+
+#[test]
+fn an_account_lists_its_transactions_newest_first_and_reads_them_from_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    built(dir.path());
+    let report = account(&AccountArgs {
+        log: dir.path().into(),
+        address: Some(Address::repeat_byte(5)),
+        user: None,
+        limit: 2,
+        with_txs: true,
+    })
+    .unwrap();
+    assert_eq!(report.user, Some(5));
+    let at: Vec<(u32, u16, u8)> = report.txs.iter().map(|t| (t.block, t.tx, t.logs)).collect();
+    assert_eq!(at, [(14, 1, 1), (13, 0, 3)]);
+    assert_eq!(report.txs[1].hash, Some(B256::repeat_byte(4)));
+
+    // An address that never registered has no user; its entries wait.
+    let report = account(&AccountArgs {
+        log: dir.path().into(),
+        address: Some(Address::repeat_byte(6)),
+        user: None,
+        limit: 10,
+        with_txs: false,
+    })
+    .unwrap();
+    assert_eq!((report.user, report.pending), (None, 1));
+}
+
+#[test]
+fn a_transaction_is_found_by_its_full_hash_and_an_absent_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    built(dir.path());
+    let found = tx(&TxArgs {
+        log: dir.path().into(),
+        hash: B256::repeat_byte(6),
+    })
+    .unwrap();
+    let at = found.found.unwrap();
+    assert_eq!((at.block, at.tx, at.logs), (14, 1, 1));
+    let none = tx(&TxArgs {
+        log: dir.path().into(),
+        hash: B256::repeat_byte(0x42),
+    })
+    .unwrap();
+    assert!(none.found.is_none());
+    // A hash that shares its first 8 bytes with a stored one is a candidate and not a match.
+    let mut near = B256::repeat_byte(6);
+    near.0[31] = 0;
+    let near = tx(&TxArgs {
+        log: dir.path().into(),
+        hash: near,
+    })
+    .unwrap();
+    assert_eq!((near.candidates, near.found.is_none()), (1, true));
+}
+
+#[test]
+fn check_finds_no_difference_in_an_index_built_from_the_log_and_finds_a_changed_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    built(dir.path());
+    let args = CheckArgs {
+        log: dir.path().into(),
+        accounts: 10,
+        hashes: 10,
+        misses: 5,
+        seed: 1,
+    };
+    let report = check(&args).unwrap();
+    assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+    assert_eq!(
+        (
+            report.expected.acct,
+            report.expected.txh,
+            report.expected.pend
+        ),
+        (4, 6, 1)
+    );
+    assert!(report.accounts_checked >= 1 && report.hashes_checked == 6);
+
+    // Change the logs counted for user 5 in block 13, as a bug in the builder would.
+    let index = Index::open(&dir.path().join("index")).unwrap();
+    let mut batch = index.batch();
+    batch.acct(5, Pos { block: 13, tx: 0 }, 2);
+    index.write(batch, &[]).unwrap();
+    drop(index);
+    let report = check(&args).unwrap();
+    assert!(report.difference_count >= 1);
+}

@@ -9,7 +9,10 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use std::{
     path::PathBuf,
     process::ExitCode,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -64,6 +67,27 @@ enum Command {
     /// Fill the event log from an archive node, newest gap first, as whole sealed segments. Never touches
     /// `open.rxl`. Prints a JSON report. Exits 1 if a segment could not be fetched.
     Backfill(BackfillArgs),
+    /// Keep the index store under `<log>/index` up to date with the log's sealed segments: an account's
+    /// transactions, transactions by hash, the blocks of each event kind. Never writes the log. Prints a
+    /// JSON report. Exits 1 if it could not read the log or write the store.
+    Index(IndexArgs),
+}
+
+#[derive(Debug, Args)]
+struct IndexArgs {
+    /// The log directory.
+    #[arg(long)]
+    log: PathBuf,
+    /// One pass over what the index lacks, then exit. Otherwise the log is listed again `--idle` seconds
+    /// after a pass, until SIGTERM.
+    #[arg(long)]
+    once: bool,
+    /// Seconds a standing builder waits between passes.
+    #[arg(long, default_value_t = 60)]
+    idle: u64,
+    /// Also write the JSON report to this file.
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -603,6 +627,27 @@ async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
     })
 }
 
+async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
+    // The build is blocking work: it runs on its own thread and looks at this flag between segments.
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let signals = signals(None)?;
+    tokio::spawn(async move {
+        counted(signals, 1).await;
+        flag.store(true, Ordering::Relaxed);
+    });
+    let (log, once, idle) = (args.log, args.once, Duration::from_secs(args.idle));
+    let report =
+        tokio::task::spawn_blocking(move || risex_index::build::build(&log, once, idle, &stop))
+            .await??;
+    let json = serde_json::to_string_pretty(&report)?;
+    println!("{json}");
+    if let Some(path) = &args.out {
+        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 #[tokio::main]
 async fn main() -> eyre::Result<ExitCode> {
     tracing_subscriber::fmt()
@@ -617,6 +662,7 @@ async fn main() -> eyre::Result<ExitCode> {
         Command::Follow(args) => follow(args).await,
         Command::Run(args) => run(args).await,
         Command::Backfill(args) => backfill(args).await,
+        Command::Index(args) => index(args).await,
     }
 }
 

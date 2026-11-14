@@ -1,0 +1,339 @@
+//! The builder: reads the sealed segments of a log and writes what the index lacks.
+//!
+//! One segment's blocks are decoded once and written in one atomic batch together with their coverage, so the
+//! store always answers exactly for what its coverage says. Segments are indexed oldest first, but any order
+//! gives the same store: an address whose registration lies in a segment not indexed yet waits among the
+//! pending entries, and moves to the account's timeline in the batch that registers it.
+//!
+//! The open segment is not indexed: the index trails the head by up to one segment.
+
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+use alloy::primitives::{Address, B256};
+use risex_abi::decode_raw;
+use risex_log::Reader;
+use serde::Serialize;
+
+use crate::{Index, IndexError, Named, Pos, Table, named, registers};
+
+/// What a build did.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct BuildReport {
+    /// Blocks indexed.
+    pub blocks: u64,
+    /// Transactions indexed.
+    pub txs: u64,
+    /// Logs read.
+    pub logs: u64,
+    /// Logs that do not decode (an event of a version no longer deployed, or a malformed one): they count
+    /// under their topic in `kind` and nowhere else.
+    pub undecodable: u64,
+    /// Logs that name an address with no user id known yet. Their entries wait under the address.
+    pub unattributed: u64,
+    /// Entries written to `acct`, pending ones that moved included.
+    pub acct: u64,
+    /// Entries written to `txh`.
+    pub txh: u64,
+    /// Entries written to `kind`.
+    pub kind: u64,
+    /// Seconds the build took.
+    pub seconds: u64,
+    /// Blocks of sealed segments that the index still lacks when the build returns.
+    pub remaining_blocks: u64,
+}
+
+/// Indexes what the store in `<log>/index` lacks of the log's sealed segments. With `once` it returns when
+/// that is done; otherwise it waits `idle` and looks again until `stop` is set.
+pub fn build(
+    log: &Path,
+    once: bool,
+    idle: Duration,
+    stop: &AtomicBool,
+) -> Result<BuildReport, IndexError> {
+    let index = Index::open(&log.join("index"))?;
+    build_index(&index, log, once, idle, stop)
+}
+
+/// [`build`] on a store already open.
+pub fn build_index(
+    index: &Index,
+    log: &Path,
+    once: bool,
+    idle: Duration,
+    stop: &AtomicBool,
+) -> Result<BuildReport, IndexError> {
+    let started = Instant::now();
+    let mut report = BuildReport::default();
+    if index.drop_stale()? {
+        tracing::warn!(
+            "dropped the tables of another builder version; they are rebuilt from the log"
+        );
+    }
+    loop {
+        let sealed = sealed_segments(log)?;
+        for &(first, last) in &sealed {
+            for (from, to) in uncovered((first, last), &index.coverage(Table::Acct)?) {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(finish(index, &sealed, report, started));
+                }
+                index_range(index, log, from, to, &mut report)?;
+            }
+        }
+        if once || stop.load(Ordering::Relaxed) {
+            return Ok(finish(index, &sealed, report, started));
+        }
+        let mut waited = Duration::ZERO;
+        while waited < idle && !stop.load(Ordering::Relaxed) {
+            let step = (idle - waited).min(Duration::from_millis(100));
+            std::thread::sleep(step);
+            waited += step;
+        }
+    }
+}
+
+fn finish(
+    index: &Index,
+    sealed: &[(u64, u64)],
+    mut report: BuildReport,
+    started: Instant,
+) -> BuildReport {
+    report.seconds = started.elapsed().as_secs();
+    let covered = index.coverage(Table::Acct).unwrap_or_default();
+    // Overlapping segments would count a block twice: merge them first.
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for &(a, b) in sealed {
+        match merged.last_mut() {
+            Some((_, end)) if a <= end.saturating_add(1) => *end = (*end).max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    report.remaining_blocks = merged
+        .iter()
+        .flat_map(|&r| uncovered(r, &covered))
+        .map(|(a, b)| b - a + 1)
+        .sum();
+    report
+}
+
+fn sealed_segments(log: &Path) -> Result<Vec<(u64, u64)>, IndexError> {
+    // A log whose first segment is not sealed yet has no `segments` directory.
+    if !log.join("segments").is_dir() {
+        return Ok(Vec::new());
+    }
+    Ok(Reader::open(log)?.sealed())
+}
+
+/// The parts of `range` that `covered` (ascending, disjoint) lacks.
+fn uncovered(range: (u64, u64), covered: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let (mut next, last) = range;
+    let mut out = Vec::new();
+    for &(a, b) in covered {
+        if b < next {
+            continue;
+        }
+        if a > last {
+            break;
+        }
+        if a > next {
+            out.push((next, a - 1));
+        }
+        next = b.saturating_add(1);
+        if next > last {
+            return out;
+        }
+    }
+    if next <= last {
+        out.push((next, last));
+    }
+    out
+}
+
+/// What one transaction names, log by log, before any address is resolved.
+struct TxNames {
+    pos: Pos,
+    hash: B256,
+    logs: Vec<Vec<Named>>,
+}
+
+fn index_range(
+    index: &Index,
+    log: &Path,
+    from: u64,
+    to: u64,
+    report: &mut BuildReport,
+) -> Result<(), IndexError> {
+    let started = Instant::now();
+    let (txs_before, unattributed_before) = (report.txs, report.unattributed);
+    let reader = Reader::open(log)?;
+    let mut txs: Vec<TxNames> = Vec::new();
+    let mut registrations: Vec<(Address, u32)> = Vec::new();
+    // Per block and 4-byte topic prefix (the key's width): the first topic0 seen and how many logs.
+    let mut kinds: HashMap<([u8; 4], u32), (B256, u32)> = HashMap::new();
+    let mut blocks = 0;
+    for block in reader.blocks(from, to) {
+        let block = block?;
+        blocks += 1;
+        let number =
+            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        for tx in &block.txs {
+            let pos = Pos {
+                block: number,
+                tx: u16::try_from(tx.tx_index)
+                    .map_err(|_| IndexError::Overflow("transactions in a block"))?,
+            };
+            let mut logs = Vec::with_capacity(tx.logs.len());
+            for l in &tx.logs {
+                let mut names = Vec::new();
+                match decode_raw(&l.topics, &l.data) {
+                    Ok(event) => {
+                        named(&event, &mut names);
+                        registrations.extend(registers(&event));
+                    }
+                    Err(_) => report.undecodable += 1,
+                }
+                if let Some(topic0) = l.topics.first() {
+                    let prefix = [topic0[0], topic0[1], topic0[2], topic0[3]];
+                    kinds.entry((prefix, number)).or_insert((*topic0, 0)).1 += 1;
+                }
+                logs.push(names);
+            }
+            report.logs += tx.logs.len() as u64;
+            txs.push(TxNames {
+                pos,
+                hash: tx.tx_hash,
+                logs,
+            });
+        }
+    }
+    report.blocks += blocks;
+    report.txs += txs.len() as u64;
+
+    let mut batch = index.batch();
+    // Addresses registered in this range; a later registration of the same address is the registry's conflict
+    // and the reducer's to report, so the first one stands.
+    let mut known: HashMap<Address, Option<u32>> = HashMap::new();
+    for &(address, user) in &registrations {
+        if resolve(index, &mut known, address)?.is_none() {
+            known.insert(address, Some(user));
+            batch.addr(address, user);
+            // Everything indexed earlier that named this address now belongs to the user.
+            for (pos, value) in index.pending(address)? {
+                let extra = records(&value)?
+                    .iter()
+                    .filter(|users| !users.contains(&user))
+                    .count();
+                if extra > 0 {
+                    let now = usize::from(index.acct_count(user, pos)?) + extra;
+                    batch.acct(user, pos, u8::try_from(now).unwrap_or(u8::MAX));
+                    report.acct += 1;
+                }
+                batch.delete_pend(address, pos);
+            }
+        }
+    }
+    for tx in &txs {
+        batch.txh(&tx.hash, tx.pos);
+        report.txh += 1;
+        let mut counts: HashMap<u32, u16> = HashMap::new();
+        let mut pending: HashMap<Address, Vec<u8>> = HashMap::new();
+        for names in &tx.logs {
+            let (mut users, mut addresses) = (Vec::new(), Vec::new());
+            for name in names {
+                match *name {
+                    Named::User(user) => users.push(user),
+                    Named::Address(a) => match resolve(index, &mut known, a)? {
+                        Some(user) => users.push(user),
+                        None => addresses.push(a),
+                    },
+                }
+            }
+            // A log that names one account twice, by address and inside an order id, counts once.
+            users.sort_unstable();
+            users.dedup();
+            addresses.sort_unstable();
+            addresses.dedup();
+            for &user in &users {
+                *counts.entry(user).or_default() += 1;
+            }
+            if !addresses.is_empty() {
+                report.unattributed += 1;
+                let n = u8::try_from(users.len())
+                    .map_err(|_| IndexError::Overflow("accounts in one log"))?;
+                for a in addresses {
+                    let v = pending.entry(a).or_default();
+                    v.push(n);
+                    v.extend(users.iter().flat_map(|u| u.to_be_bytes()));
+                }
+            }
+        }
+        for (user, count) in counts {
+            batch.acct(user, tx.pos, u8::try_from(count).unwrap_or(u8::MAX));
+            report.acct += 1;
+        }
+        for (address, value) in pending {
+            batch.pend(address, tx.pos, &value);
+        }
+    }
+    for (&(_, block), &(topic0, count)) in &kinds {
+        batch.kind(
+            &topic0,
+            block,
+            u16::try_from(count)
+                .map_err(|_| IndexError::Overflow("logs of one kind in a block"))?,
+        );
+        report.kind += 1;
+    }
+    index.write(
+        batch,
+        &[
+            (Table::Acct, from, to),
+            (Table::Txh, from, to),
+            (Table::Kind, from, to),
+        ],
+    )?;
+    tracing::info!(
+        from,
+        to,
+        txs = report.txs - txs_before,
+        unattributed = report.unattributed - unattributed_before,
+        millis = started.elapsed().as_millis() as u64,
+        "indexed"
+    );
+    Ok(())
+}
+
+/// The user of an address: registered in this range, or earlier.
+fn resolve(
+    index: &Index,
+    known: &mut HashMap<Address, Option<u32>>,
+    address: Address,
+) -> Result<Option<u32>, IndexError> {
+    if let Some(user) = known.get(&address) {
+        return Ok(*user);
+    }
+    let user = index.user_of(address)?;
+    known.insert(address, user);
+    Ok(user)
+}
+
+/// Parses the value of a pending entry: per log, the users it named otherwise.
+fn records(mut value: &[u8]) -> Result<Vec<Vec<u32>>, IndexError> {
+    let mut out = Vec::new();
+    while let Some((&n, rest)) = value.split_first() {
+        let end = usize::from(n) * 4;
+        let users = rest.get(..end).ok_or(IndexError::Corrupt("pend"))?;
+        out.push(
+            users
+                .chunks_exact(4)
+                .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+        );
+        value = &rest[end..];
+    }
+    Ok(out)
+}

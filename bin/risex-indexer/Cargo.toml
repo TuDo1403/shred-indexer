@@ -16,6 +16,7 @@ futures-util = "0.3"
 mimalloc = { version = "0.1", default-features = false }
 risex-abi.workspace = true
 risex-history.workspace = true
+risex-index.workspace = true
 risex-log.workspace = true
 risex-order.workspace = true
 risex-source.workspace = true

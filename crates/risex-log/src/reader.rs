@@ -95,6 +95,17 @@ impl Reader {
         out
     }
 
+    /// Inclusive ranges of the sealed segments, ascending by first block. Unlike [`Self::coverage`] they are not
+    /// merged and may overlap: a backfill writes the segments of a gap newest first, and a range can be written
+    /// twice. The open segment is not among them.
+    pub fn sealed(&self) -> Vec<(u64, u64)> {
+        self.segs
+            .iter()
+            .filter(|s| s.kind == Kind::Sealed)
+            .map(|s| (s.first, s.last))
+            .collect()
+    }
+
     /// The blocks of `from..=to` in order. A block the log lacks is [`LogError::Gap`], and the iterator
     /// ends there; so does it after any other error.
     pub const fn blocks(&self, from: u64, to: u64) -> Blocks<'_> {

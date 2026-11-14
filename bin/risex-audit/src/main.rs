@@ -12,6 +12,7 @@ use risex_audit::{
     collect::{self, CollectArgs},
     history::{self, HistoryCommand},
     import::{self, ImportArgs},
+    index::{self, IndexCommand},
     log::{self, LogCommand},
     mirror::{self, MirrorArgs},
     replay::{self, ReplayArgs},
@@ -69,6 +70,10 @@ enum Command {
     /// transaction, report what a log directory covers.
     #[command(subcommand)]
     History(HistoryCommand),
+    /// Index commands: what the index store holds, an account or a transaction through it, and its
+    /// comparison with a scan of the log (exits with 1 on any difference).
+    #[command(subcommand)]
+    Index(IndexCommand),
 }
 
 #[tokio::main]
@@ -116,6 +121,25 @@ async fn main() -> eyre::Result<()> {
             println!("{}", json?);
             Ok(true)
         }
+        Command::Index(command) => match command {
+            IndexCommand::Stat(args) => {
+                println!("{}", serde_json::to_string_pretty(&index::stat(&args)?)?);
+                Ok(true)
+            }
+            IndexCommand::Account(args) => {
+                println!("{}", serde_json::to_string_pretty(&index::account(&args)?)?);
+                Ok(true)
+            }
+            IndexCommand::Tx(args) => {
+                println!("{}", serde_json::to_string_pretty(&index::tx(&args)?)?);
+                Ok(true)
+            }
+            IndexCommand::Check(args) => {
+                let report = index::check(&args)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                Ok(report.difference_count == 0)
+            }
+        },
     }?;
     if !passed {
         std::process::exit(1);

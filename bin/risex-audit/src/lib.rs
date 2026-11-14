@@ -7,6 +7,7 @@ pub mod collect;
 pub mod decode;
 pub mod history;
 pub mod import;
+pub mod index;
 pub mod layout;
 pub mod locate;
 pub mod log;

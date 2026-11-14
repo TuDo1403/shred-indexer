@@ -11,9 +11,13 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
 risex-abi.workspace = true
+risex-log.workspace = true
 risex-state.workspace = true
 rocksdb.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+tracing = "0.1"
 
 [dev-dependencies]
+alloy = { workspace = true, features = ["std", "sol-types"] }
 tempfile.workspace = true

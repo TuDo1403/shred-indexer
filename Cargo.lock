@@ -3790,6 +3790,7 @@ dependencies = [
  "mimalloc",
  "risex-abi",
  "risex-history",
+ "risex-index",
  "risex-indexer",
  "risex-log",
  "risex-source",
@@ -3829,10 +3830,13 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "risex-abi",
+ "risex-log",
  "risex-state",
  "rocksdb",
+ "serde",
  "tempfile",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -3846,6 +3850,7 @@ dependencies = [
  "mimalloc",
  "risex-abi",
  "risex-history",
+ "risex-index",
  "risex-log",
  "risex-order",
  "risex-source",

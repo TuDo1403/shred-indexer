@@ -59,6 +59,12 @@ pub enum IndexError {
     /// A stored value that does not parse.
     #[error("corrupt {0}")]
     Corrupt(&'static str),
+    /// The event log could not be read.
+    #[error("log: {0}")]
+    Log(#[from] risex_log::LogError),
+    /// A number that does not fit its key: the builder stops instead of truncating it.
+    #[error("too many {0}")]
+    Overflow(&'static str),
 }
 
 /// A position the reducer could not make exact, and why.
@@ -74,6 +80,13 @@ pub struct InexactMark {
     pub reason: u8,
 }
 
+/// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `kind`, `inex`, `pend` and the
+/// coverage, `cov`.
+pub const TABLES: [&str; 7] = ["acct", "addr", "txh", "kind", "inex", "pend", "cov"];
+
+/// A table's name, a key and a value, as [`Index::dump`] lists them.
+pub type Entry = (&'static str, Box<[u8]>, Box<[u8]>);
+
 const ACCT: &str = "acct";
 const ADDR: &str = "addr";
 const TXH: &str = "txh";
@@ -86,6 +99,8 @@ const COV: &str = "cov";
 #[derive(Debug)]
 pub struct Index {
     db: DB,
+    /// The builder version this handle stamps on what it writes.
+    version: u32,
     /// The reader's own directory, removed on drop.
     secondary: Option<PathBuf>,
 }
@@ -128,11 +143,17 @@ fn block32(block: u64) -> u32 {
 impl Index {
     /// Opens the store in `dir`, creating it, as the one writer.
     pub fn open(dir: &Path) -> Result<Self, IndexError> {
+        Self::open_versioned(dir, BUILDER_VERSION)
+    }
+
+    /// [`Self::open`] for a builder of another version; what it writes carries that version.
+    pub fn open_versioned(dir: &Path, version: u32) -> Result<Self, IndexError> {
         let mut o = Options::default();
         o.create_if_missing(true);
         o.create_missing_column_families(true);
         Ok(Self {
             db: DB::open_cf_descriptors(&o, dir, descriptors())?,
+            version,
             secondary: None,
         })
     }
@@ -152,6 +173,7 @@ impl Index {
         let db = DB::open_cf_descriptors_as_secondary(&o, dir, &own, descriptors())?;
         Ok(Self {
             db,
+            version: BUILDER_VERSION,
             secondary: Some(own),
         })
     }
@@ -192,7 +214,7 @@ impl Index {
         }
         let cov = self.cf(COV);
         for (table, ranges) in merged {
-            let mut v = BUILDER_VERSION.to_be_bytes().to_vec();
+            let mut v = self.version.to_be_bytes().to_vec();
             for (from, to) in ranges {
                 v.extend_from_slice(&from.to_be_bytes());
                 v.extend_from_slice(&to.to_be_bytes());
@@ -225,6 +247,107 @@ impl Index {
                 (word(&c[..8]), word(&c[8..]))
             })
             .collect())
+    }
+
+    /// The builder version that wrote the table's coverage, if it has any.
+    pub fn stored_version(&self, table: Table) -> Result<Option<u32>, IndexError> {
+        let Some(v) = self.db.get_cf(self.cf(COV), [table.id()])? else {
+            return Ok(None);
+        };
+        let b: [u8; 4] = v
+            .get(..4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or(IndexError::Corrupt("coverage"))?;
+        Ok(Some(u32::from_be_bytes(b)))
+    }
+
+    /// Drops the tables that a builder of another version wrote, with their coverage, in one write; until a
+    /// build returns their coverage, queries on them are [`IndexError::NotCovered`]. Returns whether it dropped.
+    pub fn drop_stale(&self) -> Result<bool, IndexError> {
+        let mut stale = false;
+        for table in [Table::Acct, Table::Txh, Table::Kind] {
+            stale |= self
+                .stored_version(table)?
+                .is_some_and(|v| v != self.version);
+        }
+        if stale {
+            let mut wb = WriteBatch::default();
+            // Every key is shorter than 32 bytes and starts with a number: this range holds them all.
+            for name in [ACCT, ADDR, TXH, KIND, PEND] {
+                wb.delete_range_cf(self.cf(name), &[0u8][..], &[0xff; 32][..]);
+            }
+            for table in [Table::Acct, Table::Txh, Table::Kind] {
+                wb.delete_cf(self.cf(COV), [table.id()]);
+            }
+            self.db.write(wb)?;
+        }
+        Ok(stale)
+    }
+
+    /// Calls `f` with every key and value of the table `name`, in key order. The names are those of
+    /// [`TABLES`].
+    pub fn visit(&self, name: &str, mut f: impl FnMut(&[u8], &[u8])) -> Result<(), IndexError> {
+        for item in self.db.iterator_cf(self.cf(name), IteratorMode::Start) {
+            let (k, v) = item?;
+            f(&k, &v);
+        }
+        Ok(())
+    }
+
+    /// The bytes of the table's files on disk (what compaction has written; a memtable not yet flushed is not
+    /// in it, see [`Self::flush`]).
+    pub fn disk_bytes(&self, name: &str) -> Result<u64, IndexError> {
+        Ok(self
+            .db
+            .property_int_value_cf(self.cf(name), "rocksdb.total-sst-files-size")?
+            .unwrap_or(0))
+    }
+
+    /// Writes the memtables to files, so that a restart reads files and not the write-ahead log.
+    pub fn flush(&self) -> Result<(), IndexError> {
+        for name in TABLES {
+            self.db.flush_cf(self.cf(name))?;
+        }
+        Ok(())
+    }
+
+    /// Every entry of every table, in key order, for comparing two stores.
+    pub fn dump(&self) -> Result<Vec<Entry>, IndexError> {
+        let mut out = Vec::new();
+        for name in TABLES {
+            self.visit(name, |k, v| out.push((name, k.into(), v.into())))?;
+        }
+        Ok(out)
+    }
+
+    /// The pending entries of an address: its transactions, and for each the users the same logs named, as
+    /// the builder stored them.
+    pub fn pending(&self, address: Address) -> Result<Vec<(Pos, Vec<u8>)>, IndexError> {
+        let mut ro = ReadOptions::default();
+        ro.set_prefix_same_as_start(true);
+        let from = keys::pend(&address, Pos::MIN);
+        let mut out = Vec::new();
+        for item in self.db.iterator_cf_opt(
+            self.cf(PEND),
+            ro,
+            IteratorMode::From(&from, Direction::Forward),
+        ) {
+            let (k, v) = item?;
+            if k[..20] != *address.as_slice() {
+                break;
+            }
+            out.push((keys::pend_pos(&k), v.into_vec()));
+        }
+        Ok(out)
+    }
+
+    /// The number of logs the store holds for the account in the transaction; 0 when it has no entry.
+    pub fn acct_count(&self, user: u32, pos: Pos) -> Result<u8, IndexError> {
+        Ok(self
+            .db
+            .get_cf(self.cf(ACCT), keys::acct(user, pos))?
+            .and_then(|v| v.first().copied())
+            .unwrap_or(0))
     }
 
     /// `Ok` when `from..=to` lies inside one covered range, else the first block outside it.
@@ -423,6 +546,19 @@ impl Batch<'_> {
     pub fn acct(&mut self, user: u32, pos: Pos, logs: u8) {
         self.wb
             .put_cf(self.index.cf(ACCT), keys::acct(user, pos), [logs]);
+    }
+
+    /// A transaction that names an address whose user id is not known yet. `value` lists, for each log that
+    /// names it, the users the same log named otherwise.
+    pub fn pend(&mut self, address: Address, pos: Pos, value: &[u8]) {
+        self.wb
+            .put_cf(self.index.cf(PEND), keys::pend(&address, pos), value);
+    }
+
+    /// Removes a pending entry: its address has a user now.
+    pub fn delete_pend(&mut self, address: Address, pos: Pos) {
+        self.wb
+            .delete_cf(self.index.cf(PEND), keys::pend(&address, pos));
     }
 
     /// The registration of an address.

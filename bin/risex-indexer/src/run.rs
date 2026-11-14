@@ -600,6 +600,10 @@ pub async fn run<B: BlockSource + Send + 'static>(
     };
     // Markets of `Reducer::opened` already confirmed.
     let mut confirmed = 0;
+    // Set when a cause was seen and recorded in the log directory: no history snapshot is written after it.
+    let mut history_stopped = false;
+    // Why the stop could not be recorded: the run ends, since history would claim state through the cause.
+    let mut stop_error: Option<eyre::Report> = None;
     // History snapshot writes in flight: they are one an hour, and each has its own temporary file.
     let mut history_writing: Vec<JoinHandle<bool>> = Vec::new();
     // The snapshot write in flight, and the sealed blocks since the last one started.
@@ -687,6 +691,24 @@ pub async fn run<B: BlockSource + Send + 'static>(
         }
         confirmed = sealed.opened.len();
 
+        // Durable before anything else can fail, and whatever `on_error` says: a replay of the log cannot see
+        // an unconfirmed grid or a log that does not decode, so state in history must end before the cause.
+        if let (Some(log_dir), Some(first), false) = (
+            &paths.log,
+            causes.iter().min_by_key(|c| c.tx_index),
+            history_stopped,
+        ) {
+            history_stopped = true;
+            if let Err(error) = risex_history::record_stop(log_dir, first.block, &first.cause) {
+                error!(block = first.block, %error, "the stop could not be recorded: ending the run");
+                stop_error = Some(
+                    eyre::Report::new(error)
+                        .wrap_err("recording the stop in the event log directory"),
+                );
+                return ControlFlow::Break(());
+            }
+        }
+
         let stop = options.on_error == OnError::Stop;
         for cause in &causes {
             let Stopped {
@@ -725,6 +747,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
 
         if let Some(log_dir) = &paths.log
             && options.history_every != 0
+            && !history_stopped
             && block.number.is_multiple_of(options.history_every)
         {
             // The copy is the loop's only cost of history, once per interval.
@@ -780,6 +803,9 @@ pub async fn run<B: BlockSource + Send + 'static>(
             report.history_snapshot_failures += 1;
         }
     }
+    if let Some(error) = stop_error {
+        return Err(error);
+    }
 
     let sealed = follower.sealed();
     report.end_block = end.0;
@@ -814,11 +840,6 @@ pub async fn run<B: BlockSource + Send + 'static>(
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
     write_jsonl(&paths.out.join("errors.jsonl"), &sealed.error_rows)?;
     write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
-    // State ends before the block that stopped the run, whatever replays the log later.
-    if let (Some(stopped), Some(log_dir)) = (&report.stopped_on, &paths.log) {
-        risex_history::record_stop(log_dir, stopped.block, &stopped.cause)
-            .wrap_err("recording the stop in the event log directory")?;
-    }
     // A state that ended the run is not one to start from: the last good snapshot stays.
     if report.stopped_on.is_none() {
         risex_store::write(

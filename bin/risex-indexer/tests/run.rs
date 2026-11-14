@@ -1226,18 +1226,30 @@ async fn run_with_history(
     blocks: Vec<Block>,
     history_every: u64,
 ) -> eyre::Result<RunReport> {
+    let options = RunOptions {
+        history_every,
+        ..options()
+    };
+    run_with_history_as(dir, start, blocks, options, dir.join("run")).await
+}
+
+/// [`run_with_history`] with its options and the directory its reports go to given.
+async fn run_with_history_as(
+    dir: &Path,
+    start: Start,
+    blocks: Vec<Block>,
+    options: RunOptions,
+    out: std::path::PathBuf,
+) -> eyre::Result<RunReport> {
     let shreds = shreds(&blocks);
     let source = VecSource {
         blocks: with_snapshot_block(blocks),
         latency: POLL,
     };
-    let options = RunOptions {
-        history_every,
-        ..options()
-    };
     let log = risex_log::spawn(log_config(dir)).unwrap();
     let paths = RunPaths {
         log: Some(log_dir(dir)),
+        out,
         ..paths(dir)
     };
     let stop = tokio::time::sleep(Duration::from_secs(5));
@@ -1397,4 +1409,58 @@ async fn a_run_started_from_history_ends_equal_to_one_started_from_its_own_snaps
     assert!(report.ok());
     let ended = risex_store::read(&dir.path().join("out.snap")).unwrap().1;
     assert_eq!(ended, expected);
+}
+
+/// With `--on-error continue` the run goes on past a cause, but state in history must end before it: the
+/// replay of the log cannot see an unconfirmed grid or a log that does not decode.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_continues_past_an_error_still_records_the_stop_and_writes_no_history_after_it()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    let options = RunOptions {
+        history_every: 1,
+        on_error: OnError::Continue,
+        ..options()
+    };
+    // Block 100 is fine, block 101 has the error, and 102 and 103 follow it.
+    let mut blocks = blocks_with_an_error();
+    blocks.extend(self::blocks(4).split_off(2).into_iter());
+    let report = run_with_history_as(dir.path(), start, blocks, options, dir.path().join("run"))
+        .await
+        .unwrap();
+    assert!(report.stopped_on.is_none());
+    assert_eq!(report.blocks, 4);
+    let coverage = risex_history::Coverage::load(&log_dir(dir.path())).unwrap();
+    let stops: Vec<_> = coverage.stops().iter().map(|s| s.block).collect();
+    assert_eq!(stops, [START + 1]);
+    let snapshots = risex_history::snapshots_dir(&log_dir(dir.path()));
+    let names: Vec<_> = std::fs::read_dir(&snapshots)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["100.snap.zst"]);
+    assert_eq!(report.history_snapshots_written, 1);
+}
+
+/// The stop is durable as soon as it is seen: a run that cannot write its reports afterwards still left it.
+#[tokio::test(start_paused = true)]
+async fn the_stop_is_recorded_before_the_reports_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = own_start_with_log(dir.path());
+    // `out` is a file, so creating it as a directory fails at the end of the run.
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, b"").unwrap();
+    let result = run_with_history_as(
+        dir.path(),
+        start,
+        blocks_with_an_error(),
+        options(),
+        blocker.join("out"),
+    )
+    .await;
+    assert!(result.is_err());
+    let coverage = risex_history::Coverage::load(&log_dir(dir.path())).unwrap();
+    let stops: Vec<_> = coverage.stops().iter().map(|s| s.block).collect();
+    assert_eq!(stops, [START + 1]);
 }

@@ -16,8 +16,10 @@ anchor|snapshots|state-at|status` drive it. `risex_store::read_compatible` reads
 crate version of the same contracts tag and state revision.
 
 All figures are from the same laptop as the earlier plans (Apple M4 Max, 14 cores, macOS 27.2), with other
-applications running (load average 3 to 6 during the offline measurements). The code measured is the final code
-of this branch (`3cc97ae`, plus this document).
+applications running (load average 3 to 6 during the offline measurements). The code measured is that of `3cc97ae`. The review
+of the branch then found that a stop must be recorded at the moment it is seen, and also with `--on-error continue`;
+that commit changes the run only when a cause is found, and not the path of an ordinary block, so the runs were not
+repeated.
 
 ## 1. Offline, on the recorded blocks
 
@@ -212,7 +214,10 @@ block; the open segment is not yet compressed), so 3,600 blocks are 35 MB, and o
 - States before an anchor: block 27,029,166 is the first. Backfill and the anchor at the v0.1.30 upgrade are plan 17.
 - A stop on mainnet. `coverage.json` and a state range cut by a stop are proven by tests only (the range is cut at
   the block before; `state_at` past it is an error naming the stop; start-up does not carry a state across it; a
-  run that ends itself writes its stop). No mainnet run stopped itself.
+  run records its stop when it sees the cause, whatever `--on-error` says, and writes no history snapshot after it).
+  No mainnet run met a cause.
+- A process killed between a block's push to the log and the end of the grid check of a market it opened: the block is
+  in the log with no stop, and the next start from the log replays through it without confirming the grid.
 - A reducer release with history snapshots to rewrite: a snapshot of another build is skipped and rewritten by
   `fill_snapshots`, proven by tests only, with a snapshot whose header names another reducer string.
 - An anchor of another crate version of the same state revision, and one of another state revision: both proven

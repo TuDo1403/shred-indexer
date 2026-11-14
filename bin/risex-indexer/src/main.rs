@@ -196,6 +196,9 @@ struct FollowArgs {
 /// Sealed blocks fetched at once while a run catches up from its snapshot.
 const CATCH_UP_FETCHES: usize = 16;
 
+/// How long the backfill waits for one block from the archive node before it counts as a failed try.
+const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// How often the next sealed block is asked for while the node does not have it yet.
 const SEALED_POLL: Duration = Duration::from_millis(200);
 
@@ -400,7 +403,16 @@ async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     let source = RpcSource::new(args.rpc);
     let fetch = move |number| {
         let mut source = source.clone();
-        async move { source.block(number).await }
+        // A request the node accepts and never answers would hold its segment for ever. The limit is
+        // longer than the live loop's: a loaded archive node took up to 15 s for a page of logs.
+        async move {
+            tokio::time::timeout(ARCHIVE_TIMEOUT, source.block(number))
+                .await
+                .unwrap_or(Err(SourceError::Timeout {
+                    block: number,
+                    seconds: ARCHIVE_TIMEOUT.as_secs(),
+                }))
+        }
     };
     let stop = counted(signals(None)?, 1);
     let report = risex_indexer::backfill::run(&config, fetch, stop).await?;

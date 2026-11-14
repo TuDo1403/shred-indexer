@@ -146,8 +146,8 @@ it.
   against the chain (the backfill has the archive endpoint). The API process makes no chain call: it replays only
   inside ranges the coverage file lists, which one of those two already checked.
 - **Inexact marks.** The reducer reports positions it could not make exact. Those reports are not part of the
-  state. Whoever replays a range (live or backfill) writes them to a derived table, and an answer about such a
-  position says so.
+  state. They go to a derived table, `inex`: the index builder (plan 18) replays the sealed part of each state range from its
+  anchor or the nearest history snapshot and writes them, and an answer about such a position says so.
 
 ### 6.3 Indexes and derived tables
 
@@ -158,17 +158,24 @@ it.
   positions), an account's timeline is one prefix scan, a transaction hash is one filtered lookup, and a backfill
   of 18 million blocks can be sorted offline and ingested as files. Against it: a C++ dependency and longer
   builds. MDBX reads faster and stores two to three times as much; redb is pure Rust and simplest, and stores
-  more and loads slower. None of this is measured on this data yet: the index plan first loads a few hundred
-  thousand blocks into RocksDB and redb and compares size and query time, and if RocksDB's advantage is small,
-  redb's simplicity wins.
-- Three indexes to begin with: account to the positions of the events that name it; event kind to positions;
-  transaction hash to position.
-- The account index is keyed by the contracts' user id, with a derived table from address to user id beside it.
-  It is built by decoding alone, so it works wherever the ABI decodes, before v0.1.30 too. It lists an event
-  under every account the event names, by address, by user id or inside an order id. It does not list a maker
-  under the taker's fill, because that event names no maker; the maker's own settlement event does. Attributing
-  the fill to the maker at the moment of the take needs the reducer and is the first candidate for a derived
-  table, not part of this index. (My call.)
+  more and loads slower. Measured on 68,369
+  blocks of the v0.1.30 range (`docs/audit/2026-11-index-store.md` section 1): RocksDB's tables are 4.5 times smaller than redb's after
+  compaction (197 MB against 891 MB), and redb answers faster, though every query of both takes under a millisecond. redb 4.6 can be followed by a
+  second process too, but its reader cannot open the file after the writer was killed until the writer has repaired it.
+- The tables (plan 18; numbers are big-endian, a position is block `u32` and transaction index `u16`): `acct` (user, position) with the number
+  of the account's logs in that transaction, one entry per account per transaction and not per log; `addr` (address to user id); `txh` (the first
+  8 bytes of the hash and the position; the log holds the full hash and the reader compares it); `kind` (the first 4 bytes of topic0 and the block)
+  with the number of logs, so events of a version no longer deployed are found too; `inex` (user, position, market, reason); and `pend`
+  (address, position) for what names an address whose user id is not known yet. Per block and per transaction, not per log: a cursor that is a
+  position in the log is what the API needs, and per-log entries for events that occur in every block would outweigh the log. Sealed segments only:
+  the index trails the head by up to one segment, and the API reads the open segment's tail from the log.
+- The account index is keyed by the contracts' user id, with `addr` beside it. It is built by decoding alone, so it works wherever the ABI decodes,
+  before v0.1.30 too. It lists an event under every account the event names, by address, by user id or inside an order id (one exhaustive `match`
+  over the ABI's events decides, so a new event does not compile until someone decides). It does not list a maker under the taker's fill, because
+  that event names no maker; the maker's own settlement event does. Attributing the fill to the maker at the moment of the take needs the
+  reducer and is the first candidate for a derived table, not part of this index. A segment indexed before the one that registers an account
+  (the backfill writes newest first) leaves its address-only entries in `pend`, and they move to the account in the batch that registers it, so
+  the finished index equals one built oldest first. (My call.)
 - Each index and table records the log range it covers and the version of the code that built it. A builder
   process extends them as segments appear and rebuilds one from scratch on a version change.
 - A derived table is how any later analysis is added. It may be filled by the live indexer where the value is
@@ -292,6 +299,13 @@ Each is a plan of its own and leaves something usable.
 - ~~Whether the events of older contract versions decode with today's ABI is not known.~~ On 1,000 blocks at 9,000,000
   (plan 17, section 8): 72.9 % of the tracked logs decode, 27.1 % are one orders-manager event of a version no longer
   deployed (`0xf7b18698…`, and 177 of `0x52a57fd6…`). The log stores them all; the share at other places is not known.
+- ~~Which embedded store, and how large the indexes are.~~ Measured in plan 18 (`docs/audit/2026-11-index-store.md`): RocksDB, 3,089 bytes a
+  block (267 MB a day) against the log's 13,465, built in 30 s for 68,369 blocks, equal to a scan of the log with 0 differences, queries in
+  microseconds.
+- **Addresses without a user id.** The log of the v0.1.30 range holds 36 of the registry's events, so 4.6 million `pend` entries wait; 99.87 % are
+  transactions the user has anyway, and 2,653 (deposits, withdrawals, margin changes) are not in any timeline. The anchors' registry knows 2,620 of the
+  2,629 addresses: seed `addr` from an anchor before the API serves timelines.
+- **Inexact marks on real data.** None were found in 37,367 replayed blocks; the table is proven on fixtures only.
 - ~~Replay speed including reading and decompressing segments has not been measured.~~ Measured in plan 16
   (`docs/audit/2026-11-state-engine.md`, section 2): a replay of 1,000 mainnet blocks (188,880 stored
   transactions) from the anchor takes 190 ms inside the process (10 ms to load the anchor, about 90 ms of

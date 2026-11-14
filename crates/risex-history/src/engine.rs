@@ -1,0 +1,359 @@
+//! `state_at`: load the newest state that is certain, replay the log to the point asked for.
+
+use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
+
+use alloy::primitives::B256;
+use risex_log::{LogError, Reader};
+use risex_state::state::State;
+use tracing::warn;
+
+use crate::{
+    Coverage, HistoryError, StateRange, apply_block,
+    files::{anchors_dir, record_stop, snapshots_dir, write_snapshot},
+};
+
+/// How many end-of-block states the engine keeps for the next query. A state is about 34 MB.
+const CACHE: usize = 8;
+
+/// A state as of the end of a block.
+#[derive(Debug, Clone)]
+struct End {
+    chain_id: u64,
+    block: u64,
+    hash: B256,
+    timestamp: u64,
+    state: State,
+}
+
+/// The state at a point, and how it was reached.
+#[derive(Debug, Clone)]
+pub struct StateAt {
+    /// The state.
+    pub state: State,
+    /// The block it is in.
+    pub block: u64,
+    /// That block's hash.
+    pub hash: B256,
+    /// That block's timestamp, seconds.
+    pub timestamp: u64,
+    /// The transaction index asked for: the stored transactions up to it are applied, and the block's time is
+    /// the block's. `None` when the whole block was asked for.
+    pub tx_index: Option<u32>,
+    /// The block of the state the replay started from: an anchor, a history snapshot or a cached state.
+    pub from: u64,
+    /// How many blocks it applied from there; a block applied in part counts as one.
+    pub replayed: u64,
+}
+
+/// The state of the contracts at any block or transaction a log directory has state for.
+#[derive(Debug)]
+pub struct History {
+    dir: PathBuf,
+    reader: Reader,
+    coverage: Coverage,
+    /// The most recent end-of-block states the engine replayed to, oldest first.
+    cache: Mutex<VecDeque<End>>,
+}
+
+impl History {
+    /// Opens the log directory `dir`: its segments, anchors and stops as they are now. A log that grows
+    /// afterwards is seen by opening again.
+    pub fn open(dir: &std::path::Path) -> Result<Self, HistoryError> {
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            reader: Reader::open(dir)?,
+            coverage: Coverage::load(dir)?,
+            cache: Mutex::new(VecDeque::new()),
+        })
+    }
+
+    /// The ranges that have state, given what the log holds.
+    pub fn state_ranges(&self) -> Vec<StateRange> {
+        self.coverage.state_ranges(&self.reader.coverage())
+    }
+
+    /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks.
+    fn range_of(&self, block: u64) -> Result<StateRange, HistoryError> {
+        let ranges = self.state_ranges();
+        let Some(&range) = ranges.iter().rev().find(|r| r.anchor <= block) else {
+            let why = ranges.first().map_or_else(
+                || "the log directory has no anchor".to_owned(),
+                |first| format!("the first anchor is block {}", first.anchor),
+            );
+            return Err(HistoryError::NoState { block, why });
+        };
+        if block <= range.last {
+            return Ok(range);
+        }
+        // The range ended before the block: a stop ended it, or the log lacks the next block.
+        match self
+            .coverage
+            .stops()
+            .iter()
+            .find(|s| s.block == range.last + 1)
+        {
+            Some(stop) => Err(HistoryError::NoState {
+                block,
+                why: format!(
+                    "state ends at block {}: stopped at block {}: {}",
+                    range.last, stop.block, stop.cause
+                ),
+            }),
+            None => Err(LogError::Gap {
+                block: range.last + 1,
+            }
+            .into()),
+        }
+    }
+
+    /// Reads the history snapshot of `block`, or says why it is not used and returns `None`: it is
+    /// missing, or damaged, or another reducer build wrote it, or its header is of another block.
+    fn read_snapshot(&self, block: u64) -> Option<End> {
+        let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
+        let skipped = |why: &dyn std::fmt::Display| {
+            warn!(path = %path.display(), %why, "history snapshot skipped");
+        };
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                skipped(&error);
+                return None;
+            }
+        };
+        let raw = zstd::decode_all(&bytes[..])
+            .map_err(|error| skipped(&error))
+            .ok()?;
+        let (header, state) = risex_store::decode(&raw)
+            .map_err(|error| skipped(&error))
+            .ok()?;
+        if header.block != block {
+            skipped(&format!("its header is of block {}", header.block));
+            return None;
+        }
+        Some(End {
+            chain_id: header.chain_id,
+            block,
+            hash: header.block_hash,
+            timestamp: header.timestamp,
+            state,
+        })
+    }
+
+    /// The blocks that have a history snapshot file, ascending.
+    fn snapshot_blocks(&self) -> Vec<u64> {
+        let Ok(entries) = fs::read_dir(snapshots_dir(&self.dir)) else {
+            return Vec::new();
+        };
+        let mut blocks: Vec<u64> = entries
+            .filter_map(|entry| {
+                entry
+                    .ok()?
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".snap.zst")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        blocks.sort_unstable();
+        blocks
+    }
+
+    /// The newest state at or before the end of `target` that is certain, inside `range`: a cached state, a
+    /// history snapshot this build reads, or the anchor.
+    fn start_for(&self, range: StateRange, target: u64) -> Result<End, HistoryError> {
+        let cached = self
+            .cache
+            .lock()
+            .map_err(|_| std::io::Error::other("the cache lock is poisoned"))?
+            .iter()
+            .rev()
+            .find(|e| range.anchor <= e.block && e.block <= target)
+            .cloned();
+        let floor = cached.as_ref().map_or(range.anchor, |e| e.block);
+        let snapshots = self.snapshot_blocks();
+        for &block in snapshots.iter().rev() {
+            if block <= floor {
+                break;
+            }
+            if block <= target
+                && let Some(end) = self.read_snapshot(block)
+            {
+                return Ok(end);
+            }
+        }
+        if let Some(end) = cached {
+            return Ok(end);
+        }
+        let path = anchors_dir(&self.dir).join(format!("{}.snap", range.anchor));
+        let (header, state) =
+            risex_store::read_compatible(&path).map_err(|error| HistoryError::Anchor {
+                path: path.clone(),
+                why: error.to_string(),
+            })?;
+        Ok(End {
+            chain_id: header.chain_id,
+            block: header.block,
+            hash: header.block_hash,
+            timestamp: header.timestamp,
+            state,
+        })
+    }
+
+    /// The state at the end of `target`, replayed from the best start inside `range`, and the block it
+    /// started from.
+    fn reach(&self, range: StateRange, target: u64) -> Result<(End, u64), HistoryError> {
+        let mut end = self.start_for(range, target)?;
+        let from = end.block;
+        if target > from {
+            for logged in self.reader.blocks(from + 1, target) {
+                let block = logged?.to_block();
+                if let Some((tx_index, error)) =
+                    apply_block(&mut end.state, &block, None).into_iter().next()
+                {
+                    return Err(HistoryError::Reducer {
+                        block: block.number,
+                        tx_index,
+                        error,
+                    });
+                }
+                end.block = block.number;
+                end.hash = block.hash;
+                end.timestamp = block.timestamp;
+            }
+            let mut cache = self
+                .cache
+                .lock()
+                .map_err(|_| std::io::Error::other("the cache lock is poisoned"))?;
+            if cache.len() == CACHE {
+                cache.pop_front();
+            }
+            cache.push_back(end.clone());
+        }
+        Ok((end, from))
+    }
+
+    /// The state after transaction `tx_index` of `block`, or after the whole block when it is `None`.
+    ///
+    /// With an index, the block's time is set once and the stored transactions up to and including that
+    /// index are applied: an index past the block's last transaction is the whole block, and one that names
+    /// a transaction the log does not store gives the state after the last stored one before it. The
+    /// state before a block that is itself an anchor does not exist, so no part of an anchor block can be
+    /// asked for.
+    ///
+    /// An error names why: no anchor at or before the block, a stop ended the state, the log lacks a block
+    /// between the state it would start from and this one, or the reducer failed inside the range.
+    pub fn state_at(&self, block: u64, tx_index: Option<u32>) -> Result<StateAt, HistoryError> {
+        let range = self.range_of(block)?;
+        let Some(upto) = tx_index else {
+            let (end, from) = self.reach(range, block)?;
+            return Ok(StateAt {
+                state: end.state,
+                block: end.block,
+                hash: end.hash,
+                timestamp: end.timestamp,
+                tx_index: None,
+                from,
+                replayed: block - from,
+            });
+        };
+        if block == range.anchor {
+            return Err(HistoryError::NoState {
+                block,
+                why: "it is an anchor: only the state at its end exists".to_owned(),
+            });
+        }
+        let (mut end, from) = self.reach(range, block - 1)?;
+        let logged = self
+            .reader
+            .blocks(block, block)
+            .next()
+            .ok_or(LogError::Gap { block })??;
+        let logged = logged.to_block();
+        if let Some((tx_index, error)) = apply_block(&mut end.state, &logged, Some(upto))
+            .into_iter()
+            .next()
+        {
+            return Err(HistoryError::Reducer {
+                block,
+                tx_index,
+                error,
+            });
+        }
+        Ok(StateAt {
+            state: end.state,
+            block,
+            hash: logged.hash,
+            timestamp: logged.timestamp,
+            tx_index: Some(upto),
+            from,
+            replayed: block - from,
+        })
+    }
+
+    /// The newest state history can reach: the end of the last state range.
+    pub fn latest(&self) -> Result<StateAt, HistoryError> {
+        let last = self
+            .state_ranges()
+            .last()
+            .map(|range| range.last)
+            .ok_or_else(|| HistoryError::NoState {
+                block: 0,
+                why: "the log directory has no anchor".to_owned(),
+            })?;
+        self.state_at(last, None)
+    }
+
+    /// Writes the history snapshots each state range lacks, one at every multiple of `every` blocks that is
+    /// past the range's anchor, by one replay from the newest state that is certain. A snapshot that exists
+    /// and that this build reads is kept; one that does not is written again. Returns how many it wrote.
+    ///
+    /// A reducer error inside a range ends the replay there and records a stop at its block, since the
+    /// range claimed state it does not have, and is returned. The snapshots before it stay. 0 writes none.
+    pub fn fill_snapshots(&self, every: u64) -> Result<u64, HistoryError> {
+        if every == 0 {
+            return Ok(0);
+        }
+        let mut written = 0;
+        for range in self.state_ranges() {
+            let first = (range.anchor / every + 1) * every;
+            let Ok(step) = usize::try_from(every) else {
+                continue;
+            };
+            let missing: Vec<u64> = (first..=range.last)
+                .step_by(step)
+                .filter(|&block| self.read_snapshot(block).is_none())
+                .collect();
+            let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
+                continue;
+            };
+            let mut end = self.start_for(range, first - 1)?;
+            let mut next = 0;
+            for logged in self.reader.blocks(end.block + 1, last) {
+                let block = logged?.to_block();
+                if let Some((tx_index, error)) =
+                    apply_block(&mut end.state, &block, None).into_iter().next()
+                {
+                    record_stop(&self.dir, block.number, &error)?;
+                    return Err(HistoryError::Reducer {
+                        block: block.number,
+                        tx_index,
+                        error,
+                    });
+                }
+                if missing[next] == block.number {
+                    write_snapshot(
+                        &self.dir,
+                        end.chain_id,
+                        (block.number, block.hash, block.timestamp),
+                        &end.state,
+                    )?;
+                    written += 1;
+                    next += 1;
+                }
+            }
+        }
+        Ok(written)
+    }
+}

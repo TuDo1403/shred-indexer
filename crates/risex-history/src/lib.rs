@@ -20,10 +20,12 @@ use risex_store::StoreError;
 
 mod apply;
 mod coverage;
+mod engine;
 mod files;
 
 pub use apply::{apply_block, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
+pub use engine::{History, StateAt};
 pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};
 
 /// Why a state could not be given, a file could not be kept, or the history could not be read.

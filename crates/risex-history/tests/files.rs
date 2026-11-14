@@ -5,8 +5,7 @@ mod common;
 
 use std::fs;
 
-use alloy::primitives::B256;
-use common::{block, snapshot, start};
+use common::{block, rewritten_by, snapshot, start};
 use risex_history::{HistoryError, add_anchor, anchors_dir, snapshots_dir, write_snapshot};
 
 #[test]
@@ -40,28 +39,6 @@ fn a_second_anchor_at_the_same_block_with_other_content_is_refused() {
         fs::read(anchors_dir(&log).join("100.snap")).unwrap(),
         fs::read(&first).unwrap()
     );
-}
-
-/// The snapshot at `path` as another reducer build would have written it: `reducer` in the header and the
-/// checksum made over that header, as the store makes it.
-fn rewritten_by(path: &std::path::Path, reducer: &str) {
-    let config = bincode::config::standard();
-    let bytes = fs::read(path).unwrap();
-    let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-    let (mut header, _): (risex_store::Header, usize) =
-        bincode::serde::decode_from_slice(&bytes[4..4 + len], config).unwrap();
-    let body = &bytes[4 + len..];
-    header.reducer = reducer.to_owned();
-    header.checksum = B256::ZERO;
-    let mut hashed = bincode::serde::encode_to_vec(&header, config).unwrap();
-    hashed.extend(body);
-    header.checksum = alloy::primitives::keccak256(&hashed);
-    let header = bincode::serde::encode_to_vec(&header, config).unwrap();
-    fs::write(
-        path,
-        [&(header.len() as u32).to_le_bytes(), &header[..], body].concat(),
-    )
-    .unwrap();
 }
 
 #[test]

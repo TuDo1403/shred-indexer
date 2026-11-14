@@ -124,3 +124,45 @@ pub fn snapshot(path: &Path, number: u64, state: &State) {
     let b = block(number, &[]);
     risex_store::write(path, 4153, number, b.hash, b.timestamp, state).unwrap();
 }
+
+/// The snapshot at `path` as another reducer build would have written it: `reducer` in the header and the
+/// checksum made over that header, as the store makes it.
+pub fn rewritten_by(path: &Path, reducer: &str) {
+    let config = bincode::config::standard();
+    let bytes = std::fs::read(path).unwrap();
+    let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+    let (mut header, _): (risex_store::Header, usize) =
+        bincode::serde::decode_from_slice(&bytes[4..4 + len], config).unwrap();
+    let body = &bytes[4 + len..];
+    header.reducer = reducer.to_owned();
+    header.checksum = B256::ZERO;
+    let mut hashed = bincode::serde::encode_to_vec(&header, config).unwrap();
+    hashed.extend(body);
+    header.checksum = alloy::primitives::keccak256(&hashed);
+    let header = bincode::serde::encode_to_vec(&header, config).unwrap();
+    std::fs::write(
+        path,
+        [&(header.len() as u32).to_le_bytes(), &header[..], body].concat(),
+    )
+    .unwrap();
+}
+
+/// Writes `blocks`, which must be consecutive, to the log of `dir` as one sealed segment.
+pub fn log_these(dir: &Path, blocks: &[Block]) {
+    let mut open = OpenSegment::open(dir, &meta()).unwrap();
+    for block in blocks {
+        open.append(&LoggedBlock::from_block(block, &meta().tracked))
+            .unwrap();
+    }
+    open.seal(3).unwrap();
+}
+
+/// A log directory of `first..=last` that has the anchor of block `first - 1`: the state [`start`] as of it.
+pub fn history(first: u64, last: u64) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    log_blocks(dir.path(), first, last);
+    let anchor = dir.path().join("start.snap");
+    snapshot(&anchor, first - 1, &start());
+    risex_history::add_anchor(dir.path(), &anchor).unwrap();
+    dir
+}

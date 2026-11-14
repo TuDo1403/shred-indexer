@@ -1,0 +1,308 @@
+//! The fetch pass of the backfill, against a fake node.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use alloy::primitives::{Address, B256, Bytes, Log};
+use risex_indexer::{
+    backfill::{BackfillConfig, missing, run},
+    config::Emitters,
+    versions::Versions,
+};
+use risex_log::{LoggedBlock, OpenSegment, Reader};
+use risex_source::{Block, SourceError, TxLogs};
+
+const TRACKED: Address = Address::repeat_byte(0xa1);
+
+fn versions(text: &str) -> Versions {
+    Versions::parse(text, &Emitters::empty()).unwrap()
+}
+
+const ONE: &str = r#"
+[[version]]
+from = 100
+contracts = "v"
+reducer = false
+tracked = ["0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"]
+"#;
+
+const TWO: &str = r#"
+[[version]]
+from = 100
+contracts = "old"
+reducer = false
+tracked = ["0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"]
+
+[[version]]
+from = 200
+contracts = "new"
+reducer = true
+tracked = ["0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"]
+"#;
+
+fn fake(n: u64) -> Block {
+    Block {
+        number: n,
+        hash: B256::repeat_byte(n as u8),
+        timestamp: 1_000 + n,
+        txs: vec![TxLogs {
+            tx_index: 0,
+            tx_hash: B256::repeat_byte(0x50),
+            from: Address::ZERO,
+            first_log_index: 0,
+            logs: vec![Log::new_unchecked(
+                TRACKED,
+                vec![B256::repeat_byte(1)],
+                Bytes::from(vec![n as u8; 4]),
+            )],
+        }],
+    }
+}
+
+fn config(dir: &Path, v: Versions, floor: u64, ceiling: u64) -> BackfillConfig {
+    BackfillConfig {
+        log: dir.to_path_buf(),
+        chain_id: 4153,
+        versions: v,
+        floor: Some(floor),
+        ceiling: Some(ceiling),
+        concurrency: 4,
+        segment_blocks: 10,
+        level: 3,
+        once: true,
+        idle: Duration::from_secs(60),
+        attempts: 3,
+    }
+}
+
+fn never() -> std::future::Pending<()> {
+    std::future::pending()
+}
+
+fn ranges(m: Vec<(u64, u64, &risex_indexer::versions::Version)>) -> Vec<(u64, u64)> {
+    m.into_iter().map(|(a, b, _)| (a, b)).collect()
+}
+
+#[test]
+fn missing_lists_newest_first_and_splits() {
+    let v = versions(ONE);
+    let got = missing(&[(500, 599), (800, 899)], 100, 899, &v, 150);
+    assert_eq!(
+        ranges(got),
+        [(650, 799), (600, 649), (350, 499), (200, 349), (100, 199)]
+    );
+    // Nothing is missing in a log that holds the whole span.
+    assert!(missing(&[(100, 899)], 100, 899, &v, 150).is_empty());
+    // The floor cuts a gap's low end.
+    assert_eq!(
+        ranges(missing(&[(150, 160)], 120, 160, &v, 100)),
+        [(120, 149)]
+    );
+}
+
+/// Review focus 4.
+#[test]
+fn missing_splits_at_a_version_boundary() {
+    let v = versions(TWO);
+    let got = missing(&[], 150, 250, &v, 1_000);
+    let got: Vec<_> = got
+        .into_iter()
+        .map(|(a, b, v)| (a, b, v.contracts.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [(200, 250, "new".to_owned()), (150, 199, "old".to_owned())]
+    );
+    // Before the first entry nothing is fetched.
+    assert!(missing(&[], 10, 99, &v, 1_000).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pass_fills_every_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 139);
+    let report = run(&c, |n| async move { Ok(fake(n)) }, never())
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.segments, report.blocks, report.failed_segments),
+        (4, 40, 0)
+    );
+    assert_eq!(report.remaining_blocks, 0);
+    let reader = Reader::open(dir.path()).unwrap();
+    assert_eq!(reader.coverage(), [(100, 139)]);
+    let tracked = [TRACKED];
+    for block in reader.blocks(100, 139) {
+        let block = block.unwrap();
+        assert_eq!(
+            block,
+            LoggedBlock::from_block(&fake(block.number), &tracked)
+        );
+    }
+}
+
+/// Review focus 2.
+#[tokio::test(start_paused = true)]
+async fn a_failing_block_leaves_its_segment_unwritten_and_the_rest_filled() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 139);
+    let report = run(
+        &c,
+        |n| async move {
+            if n == 115 {
+                Err(SourceError::Transport("down".into()))
+            } else {
+                Ok(fake(n))
+            }
+        },
+        never(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((report.segments, report.failed_segments), (3, 1));
+    assert_eq!(report.remaining_blocks, 10);
+    assert_eq!(
+        Reader::open(dir.path()).unwrap().coverage(),
+        [(100, 109), (120, 139)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_block_that_fails_twice_then_answers_is_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 109);
+    let tries = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&tries);
+    let report = run(
+        &c,
+        move |n| {
+            let seen = Arc::clone(&seen);
+            async move {
+                if n == 104 && seen.fetch_add(1, Ordering::SeqCst) < 2 {
+                    return Err(SourceError::NotYetAvailable(n));
+                }
+                Ok(fake(n))
+            }
+        },
+        never(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (report.segments, report.retries, report.failed_segments),
+        (1, 2, 0)
+    );
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 109)]);
+}
+
+/// Review focus 3, one level up: a block that answers for another number is refused.
+#[tokio::test(start_paused = true)]
+async fn a_block_of_another_number_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 109);
+    let report = run(
+        &c,
+        |n| async move { Ok(fake(if n == 103 { 7 } else { n })) },
+        never(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((report.segments, report.failed_segments), (0, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_run_fetches_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 139);
+    let calls = Arc::new(AtomicU64::new(0));
+    for expected in [40, 0] {
+        calls.store(0, Ordering::SeqCst);
+        let seen = Arc::clone(&calls);
+        run(
+            &c,
+            move |n| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                async move { Ok(fake(n)) }
+            },
+            never(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), expected);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn open_rxl_is_not_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = versions(ONE);
+    let meta = v.meta(v.at(100).unwrap(), 4153);
+    let mut open = OpenSegment::open(dir.path(), &meta).unwrap();
+    for n in 120..=125 {
+        open.append(&LoggedBlock::from_block(&fake(n), &[TRACKED]))
+            .unwrap();
+    }
+    drop(open);
+    let path = dir.path().join("open.rxl");
+    let before = (
+        std::fs::read(&path).unwrap(),
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+    );
+    let c = config(dir.path(), v, 100, 125);
+    let report = run(&c, |n| async move { Ok(fake(n)) }, never())
+        .await
+        .unwrap();
+    assert_eq!(report.blocks, 20);
+    let after = (
+        std::fs::read(&path).unwrap(),
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+    );
+    assert_eq!(before, after);
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 125)]);
+}
+
+/// Killing the process, or asking it to stop, in the middle of a segment leaves no file of it.
+#[tokio::test(start_paused = true)]
+async fn stop_mid_segment_leaves_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 119);
+    let stop = tokio::time::sleep(Duration::from_secs(5));
+    // Newest piece first: 110..=119 hangs on its last block, so the stop lands inside it.
+    let report = run(
+        &c,
+        |n| async move {
+            if n == 119 {
+                std::future::pending::<()>().await;
+            }
+            Ok(fake(n))
+        },
+        stop,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.segments, 0);
+    let names: Vec<_> = std::fs::read_dir(dir.path().join("segments"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_log_without_a_ceiling_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = config(dir.path(), versions(ONE), 100, 139);
+    c.ceiling = None;
+    assert!(
+        run(&c, |n| async move { Ok(fake(n)) }, never())
+            .await
+            .is_err()
+    );
+}

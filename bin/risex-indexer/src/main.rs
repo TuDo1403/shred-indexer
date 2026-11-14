@@ -61,6 +61,48 @@ enum Command {
     /// recorded, pending differed from the sealed state at the end, the run stopped before a block
     /// sealed from shreds, or the shred stream was lost.
     Run(RunArgs),
+    /// Fill the event log from an archive node, newest gap first, as whole sealed segments. Never touches
+    /// `open.rxl`. Prints a JSON report. Exits 1 if a segment could not be fetched.
+    Backfill(BackfillArgs),
+}
+
+#[derive(Debug, Args)]
+struct BackfillArgs {
+    /// Config file naming the chain and the tracked contracts.
+    #[arg(long)]
+    config: PathBuf,
+    /// The contract versions file: from which block which tracked list applies. A block it does not cover
+    /// is not fetched.
+    #[arg(long, default_value = "config/versions.toml")]
+    versions: PathBuf,
+    /// The log directory, created if missing.
+    #[arg(long)]
+    log: PathBuf,
+    /// The archive node's JSON-RPC endpoint.
+    #[arg(long)]
+    rpc: Url,
+    /// The lowest block fetched. Default: the first entry of the versions file.
+    #[arg(long)]
+    floor: Option<u64>,
+    /// The highest block fetched. Default: the last block the log holds; an empty log needs it.
+    #[arg(long)]
+    ceiling: Option<u64>,
+    /// Blocks fetched at once within a segment.
+    #[arg(long, default_value_t = 32)]
+    concurrency: usize,
+    /// The most blocks in a segment.
+    #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
+    segment_blocks: u64,
+    /// One pass over what is missing, then exit. Otherwise the log is listed again `--idle` seconds after a
+    /// pass that wrote nothing, until SIGTERM.
+    #[arg(long)]
+    once: bool,
+    /// Seconds a standing backfill waits after a pass that wrote nothing.
+    #[arg(long, default_value_t = 60)]
+    idle: u64,
+    /// Also write the JSON report to this file.
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -297,6 +339,41 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     Ok(ExitCode::from(report.exit_code()))
 }
 
+async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
+    // Checks that the endpoint serves the chain the config is for, once.
+    let (_, emitters) = provider_of(&args.config, &args.rpc).await?;
+    let config = risex_indexer::backfill::BackfillConfig {
+        log: args.log,
+        chain_id: emitters.chain_id(),
+        versions: Versions::load(&args.versions, &emitters)?,
+        floor: args.floor,
+        ceiling: args.ceiling,
+        concurrency: args.concurrency,
+        segment_blocks: args.segment_blocks,
+        level: risex_log::DEFAULT_LEVEL,
+        once: args.once,
+        idle: Duration::from_secs(args.idle),
+        attempts: 5,
+    };
+    let source = RpcSource::new(args.rpc);
+    let fetch = move |number| {
+        let mut source = source.clone();
+        async move { source.block(number).await }
+    };
+    let stop = counted(signals(None)?, 1);
+    let report = risex_indexer::backfill::run(&config, fetch, stop).await?;
+    let json = serde_json::to_string_pretty(&report)?;
+    println!("{json}");
+    if let Some(path) = &args.out {
+        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
+    }
+    Ok(if report.failed_segments == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     let (provider, _) = provider_of(&args.config, &args.rpc).await?;
     // The block being built now is joined part-way, so it is applied from its receipts; shreds take over
@@ -485,6 +562,7 @@ async fn main() -> eyre::Result<ExitCode> {
         Command::Tail(args) => tail(args).await,
         Command::Follow(args) => follow(args).await,
         Command::Run(args) => run(args).await,
+        Command::Backfill(args) => backfill(args).await,
     }
 }
 

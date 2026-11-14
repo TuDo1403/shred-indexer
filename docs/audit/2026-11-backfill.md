@@ -86,7 +86,7 @@ nothing.
 
 ## 3. What this run proves, and what it does not
 
-**The owner's decision, 2026-11-14:** the full fetch of the v0.1.30 range (section 8: about 435,000 blocks, 330 GB
+**The owner's decision, 2026-11-14:** the full fetch of the v0.1.30 range (section 7: about 435,000 blocks, 330 GB
 over the link) was not run. In its place this plan proved the chain of steps on a bounded range: an anchor
 imported from the archive node at block **27,032,810** (20,000 blocks before the start of the live log,
 27,052,811), the plain fetch of 27,032,811 to 27,052,810, and the replay. **The anchor is therefore not at the upgrade
@@ -137,7 +137,7 @@ blocks, 2,298,022 stored transactions, 12,959,275 logs, 22 segments, read and ch
 
 The rate was 14 to 16 blocks a second in this hour, five times what the plan-time measurements of section 1 gave
 at concurrency 32 (3.1 to 4.0). Section 1 was taken while other sessions loaded the machine and the node; the
-node's rate varies by hour by a factor of several, and the projections of section 8 give both.
+node's rate varies by hour by a factor of several, and the projections of section 7 give both.
 
 ## 6. Step 5: replay, and the proof
 
@@ -218,7 +218,7 @@ the two ranges:
 | First deployment 7,345,352 to 26,616,861 | 19,271,510 | 24 blocks/s (1,000 blocks at 9.0M, 42 s) to 5 | 9 days to 45 days | about 8 TB (averaging the three sizes: 0.45 MB a block) | about 135 GB (7 KB a block; 8.7 KB at 9.0M, which decodes to 339 logs a block) |
 
 The older range is the owner's decision (section 3); the sample of 1,000 blocks at 9.0M it is projected from is
-section 9.
+section 8.
 
 **Could the stored bytes be identical?** Yes for what is stored: a block's number, hash and timestamp (block header),
 each transaction with a tracked log: index, hash, sender (full block), and its logs' chain index, address, topics and
@@ -246,3 +246,156 @@ at 9,000,000** (a pre-v0.1.30 block; entry `pre-v0.1.30` of `versions.toml`).
   of the orders manager that today's contracts no longer emit, which would need the older ABI.** The log stores
   every log either way (raw, with the topic, as the design says). One sample at one place: the share at other
   places is not known.
+
+## 9. Beside the live indexer
+
+`risex-indexer run --log data/mainnet` (20 minutes, `--snapshot-every 600`) with a standing `risex-indexer backfill`
+(no `--once`, `--floor 26996811`, default concurrency 32, `--idle 60`) running beside it on the same machine and link,
+against a control: the same indexer and log, no backfill, started from the end of the run before it. 2026-11-14, 14:31 to
+16:00 UTC.
+
+**This is not a clean hour, and the comparison is weaker than the plan asked for.** The link was measured with a
+20 MB download before and after: 0.85 MB/s (during the old-range scan), 4.6 MB/s (quiet), then 1.9 and 0.36 MB/s
+with the backfill running (its own traffic shares the link, so these two do not say how the link was by itself);
+plan 16's good link was 12 to 33 MB/s and its degraded one 0.4 to 1.8. The machine's load average was 11 to 34 from other
+sessions. Every run met stream gaps (3 to 4) and one fetch timeout. The first attempt at run A (below) is not used.
+
+Microseconds, p50 / p90 / p99 / p99.9 / max, histogram upper bounds, shreds after catch-up, with the number of
+samples in parentheses:
+
+| Stage | Run A2 (backfill beside) | Control C (no backfill) |
+|---|---|---|
+| `shred_queue` | 11 / 27 / 223 / 767 / 1,087 (14,628) | 12 / 27 / 143 / 3,583 / 14,758 (20,809) |
+| `shred_queue_first` | 10 / 51 / 212 / 212 / 212 (38) | 15 / 31 / 374 / 374 / 374 (93) |
+| `shred_parse` | 3 / 9 / 31 / 71 / 246 (14,628) | 3 / 10 / 35 / 79 / 4,097 (20,809) |
+| `shred_handover` | 7 / 15 / 207 / 703 / 1,069 (14,590) | 8 / 17 / 111 / 2,815 / 14,753 (20,716) |
+| `shred_to_applied` | 13 / 35 / 87 / 223 / 1,242 (10,415) | 15 / 39 / 159 / 3,583 / 14,773 (19,868) |
+| `on_tx` | 0 / 1 / 8 / 17 / 3,105 (556,348) | 0 / 1 / 10 / 27 / 3,752 (317,207) |
+| `on_seal` | 255 / 479 / 831 / 3,071 / 4,378 (1,387) | 191 / 351 / 767 / 4,095 / 14,350 (1,258) |
+| `tail_shred_late` | 524,287 / 1,441,791 / 1,956,103 / 1,956,103 / 1,956,103 (573) | 589,823 / 1,179,647 / 1,966,079 / 2,136,372 / 2,136,372 (1,900) |
+
+Both runs: exit state `states_equal` true, 0 reducer errors, 0 pending errors, 0 rollbacks, 0 gaps and 0 dropped in the log.
+The backfill beside A2 wrote 20 segments (19,386 blocks, 2,654,609 transactions, 12,753,702 logs, 247.8 MB, 0
+retries, 0 failed) in 2,213 s, 8.8 blocks/s with its idle waits (13 to 16 while fetching).
+
+**What it shows.** The stages a shred passes through are the same with the backfill beside the indexer as without: the
+median of `shred_to_applied` is 13 and 15 µs, the 90th percentile 35 and 39, the 99th 87 and 159 (the control is the
+higher), and the 99.9th is lower beside the backfill (223 against 3,583, which is the control's hour). Plan 16's two
+controls differed by 0 at the median and the 99th percentile (39 / 39, 447 / 447) and by 640 µs at the 99.9th; this pair
+differs in the other direction. **The backfill at concurrency 32 did not move the live p50 or p99, so the default stays 32.**
+
+**What it does show is the catch-up.** The blocks an indexer has to fetch from receipts before it can follow shreds
+arrive from the public node over the same link the backfill fills:
+
+| Run | Blocks of catch-up | Seconds | Blocks/s |
+|---|---|---|---|
+| Plan 16, run 2 (no backfill) | 1,137 | 24 | 47 |
+| Control C (no backfill) | 64 | 4 | 16 |
+| Run A, first attempt (backfill beside) | 5,994 | 583 | 10 |
+| Run A2 (backfill beside) | 432 | 242 | 1.8 |
+
+Run A (the first attempt, not in the table: it started 7,000 blocks behind the tip) had 3,568 shreds after catch-up
+and sealed 606 of its 616 later blocks from receipts: it never got to follow shreds. **With the backfill beside it, an
+indexer that restarts behind the tip takes five to ten times as long to catch up, and until it has, it is not following
+shreds.** This is the link, not the code: it needs a rate limit or a pause while an indexer catches up. Not done here (a
+lower `--concurrency` is the existing lever; not measured at another value, so no figure is claimed for it).
+
+**A gap in the log is filled by the standing backfill.** To leave a gap, an indexer ran for 5 minutes without `--log`
+(run E, 27,064,794 to 27,065,179), and was then started with `--log` from its own end snapshot (run D, 10 minutes,
+exit state `states_equal` true, 0 reducer errors): the writer reported `event log gap: these blocks are not in the log
+from=27064794 to=27065179` at 15:42:38 UTC, and **the standing backfill wrote that segment at 15:43:53, 75 s later**
+(it had finished its floor at 15:37 and was idling at its 60 s list interval). Afterwards `log stat`: one range, **26,996,811 to
+27,065,797, no gaps**, 69 segments; `history status`: anchors 27,032,810, 27,052,810 and 27,065,179 (the last is run D's
+own snapshot, registered by the start-up), 3 state ranges, **no stops**, 16 history snapshots (42 MB). The stop was
+simulated by a run without the log, because a stopped indexer's own snapshot is already the log's end and its
+catch-up writes the blocks it missed.
+
+**That test found a defect, fixed in this plan.** The first version of the standing mode listed the log once per
+pass, so a gap the live writer left while the backfill was busy on the old range would have waited for the whole
+pass (9 to 45 days for the older range). `a_standing_run_fills_a_new_gap_before_the_old_ones` failed (the old range
+first, the new gap last) and passes now: a standing run lists the log again after every segment it writes (a piece
+that failed is then tried again once per segment, 5 tries each).
+
+## 10. The replay is not slower
+
+`risex-audit shadow --snapshot recordings/replay-26946853/start.snap --dir recordings/replay-26946853/blocks --from
+26946853 --to 26947852` (1,000 blocks, 238,778 transactions), `main` (`cbb1a21`, a clean export built into its own target
+directory) against this branch, 15 runs each, interleaved with the order alternated each pair, microseconds of
+`apply_micros_total`:
+
+| | Median | Minimum | Maximum |
+|---|---|---|---|
+| `main` | 116,994 | 111,269 | 125,006 |
+| Branch | 115,264 | 105,993 | 119,934 |
+
+The branch is 1.5 % below `main`, inside the spread of either set; load average 10 to 14 from other sessions. The
+change to the code the replay runs is nil: `git diff main` over `crates/risex-state` and `bin/risex-indexer/src/follow.rs`
+is empty, and `run.rs` differs by one word (`pub(crate)` on `confirm_grid`). The live writer's header comes from
+`versions.toml` once at start-up.
+
+## 11. Rulings, deferred minors, what was not covered
+
+Rulings:
+
+- **Task 3's hash check was already there.** `block_from_rpc` refuses receipts of another block hash, with the test
+  `receipts_from_another_block_hash_are_malformed`; `rpc.rs` is unchanged. A block the node answers for another number
+  is refused one level up, in the fetch (`a_block_of_another_number_is_not_stored`).
+- **Concurrency default 32** (section 1), and measurements on 300 blocks a cell, not 2,000, and none by JSON-RPC batch.
+- **A bounded proof in place of Task 5's steps 3 to 5** (the owner's decision, section 3): anchor 27,032,810 and not the upgrade.
+- **Two entries in `versions.toml`**, `pre-v0.1.30` from the first deployment (7,345,352) and `v0.1.30` from 26,616,862;
+  the earlier implementations were not matched to tags, and no upgrade changed the tracked list, so no further boundary.
+  `Versions` sorts and de-duplicates each `tracked` list: the list is part of a segment's identity.
+- **`confirm_grid` is `pub(crate)` in `run.rs`, not moved**: the plan said it moves; making it visible is the smaller diff and
+  changes no behaviour.
+- **The check finds opened markets by decoding the block's `OpenMarket` logs of the perps manager**, since `apply_block` drains
+  `opened_markets` (plan 16). It checks every such event, including one for a market the state already held; the grid it
+  compares is the state's, as the live loop does.
+- **`backfill --replay` is a separate run, not an automatic second pass**, and `BackfillConfig` has a `ceiling` the plan's
+  struct lacks (an empty log needs one).
+- **`fill_snapshots` does not end at the first reducer error any more**: it records the stop, goes on to the other ranges and
+  returns the first error (the plan's text for the check version says "goes on to the next range"); a single range behaves as before.
+- **The marker `snapshots/checked.json` names the last snapshot a checked fill wrote**, per anchor; a snapshot of another origin
+  never starts a checked fill, and a marker that does not parse means "start from the anchor".
+- **The backfill's block request times out after 60 s** (`ARCHIVE_TIMEOUT`), not the live loop's 10 s: a loaded archive node took up to
+  15 s for a page of logs.
+- **A standing run lists the log after every segment** (section 9).
+
+Deferred minors:
+
+- The replay does not stop on a tracked log that does not decode, as the live loop does (an old-version log in a replayed
+  range would be applied as ignored); only reducer errors and unconfirmed grids stop it.
+- Each list of the log reads every sealed segment's head; at 19,000 segments (the older range) and one list per segment
+  written, that cost is not measured.
+- `FillReport.blocks_replayed` counts the block whose reducer error stopped a range.
+- A checked fill that stopped is not retried on its own: `coverage.json` holds the stop until it is removed by hand.
+- The fetch has no throttle against the archive node beyond `--concurrency` (section 9, the catch-up).
+- The inexact marks (design 6.2) are not counted by the replay report; they are plan 18's.
+
+Not covered:
+
+- The v0.1.30 range from its upgrade block (26,616,862) to 27,032,810, and the range before it: not fetched, no anchor there.
+  The fetch is projected (section 7), not run.
+- The replay across an upgrade boundary and a market opened in a replayed range on mainnet: no block of this range opened one,
+  so `confirm_grid` was not called by the replay on mainnet (tests only).
+- A stop on mainnet (tests only), the checked fill's resume (tests only), and a rate limit for the backfill.
+- A clean-link latency comparison (section 9).
+- The order of the standing backfill when the live writer's open segment is near a gap (its segments overlap by design and `Reader` gives each
+  block once; tested with two sealed segments, not with the writer sealing while the backfill writes).
+
+## 12. Reproduce
+
+```bash
+cargo build --release -p risex-audit -p risex-indexer
+D=data/mainnet
+cargo run --release -p risex-audit -- bootstrap --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json --rpc https://archive.rpc.risechain.com --block 27052810 --out $D/boot-live.snap
+cargo run --release -p risex-indexer -- run --config config/mainnet.toml --snapshot $D/boot-live.snap --ws wss://rpc.risechain.com/ws --rpc https://rpc.risechain.com --history-every 300 --log $D --out-snapshot $D/end.snap --out $D/run --seconds 600
+cargo run --release -p risex-audit -- bootstrap --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json --rpc https://archive.rpc.risechain.com --block 27032810 --out $D/anchor-27032810.snap
+cargo run --release -p risex-audit -- history anchor --log $D --snapshot $D/anchor-27032810.snap
+cargo run --release -p risex-indexer -- backfill --config config/mainnet.toml --versions config/versions.toml --log $D --rpc https://archive.rpc.risechain.com --floor 27032811 --once --out $D/fetch.json
+cargo run --release -p risex-indexer -- backfill --replay --config config/mainnet.toml --versions config/versions.toml --log $D --rpc https://archive.rpc.risechain.com --history-every 3600
+# the state at the live start from the anchor alone: a directory with the segments and only that anchor
+mkdir -p data/proof/anchors && ln -s $PWD/$D/segments data/proof/segments && cp $D/anchors/27032810.snap data/proof/anchors/
+cargo run --release -p risex-audit -- history state-at --log data/proof --block 27052810 --out-snapshot at.snap
+cargo run --release -p risex-audit -- diff-snapshots at.snap $D/boot-live.snap --out diff.jsonl
+cargo run --release -p risex-audit -- shadow --snapshot recordings/replay-26946853/start.snap --dir recordings/replay-26946853/blocks --from 26946853 --to 26947852 --out-snapshot shadow.snap --out shadow.out
+```

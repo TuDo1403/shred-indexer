@@ -278,11 +278,20 @@ Each is a plan of its own and leaves something usable.
 
 ## 12. Open items
 
-- The block of the first deployment and the list of contract versions since are not known yet.
-- How long fetching logs by range from the archive node takes has not been measured; the backfill may take hours
-  or days.
-- Whether the events of older contract versions decode with today's ABI is not known. The log stores them either
-  way; reading them as a timeline may need the older ABIs.
+- ~~The block of the first deployment and the list of contract versions since are not known yet.~~ Found in plan 17
+  (`docs/audit/2026-11-backfill.md`, section 2): the first deployment is block 7,345,352 (the authorization proxy; the
+  last tracked proxy, the router, 7,345,376), and the v0.1.30 upgrade is block 26,616,862 for all three proxies it changed.
+  The proxies were upgraded many times before (the perps manager at least 12), none of them changing which address
+  emits, so `config/versions.toml` has two entries, `pre-v0.1.30` and `v0.1.30`.
+- ~~How long fetching logs by range from the archive node takes has not been measured.~~ Measured in plan 17 (section 1, 7):
+  the node answers a block's receipts in 1.5 to 3.5 s and a thousand blocks of the v0.1.30 range took 62 s at concurrency 32
+  in a good hour (16 blocks/s) and 5 to 10 times that in a bad one; receipts are 0.3 to 1.0 MB a block. The v0.1.30
+  range (about 436,000 blocks) is 7.6 to 36 hours and about 330 GB; the older range (19.3 million blocks) is 9 to 45 days and
+  about 8 TB. `eth_getLogs` plus the full block is not cheaper (10 to 30 % more data), and every block holds a
+  tracked log, so skipping empty blocks saves nothing. Whether to fetch the older range is the owner's decision.
+- ~~Whether the events of older contract versions decode with today's ABI is not known.~~ On 1,000 blocks at 9,000,000
+  (plan 17, section 8): 72.9 % of the tracked logs decode, 27.1 % are one orders-manager event of a version no longer
+  deployed (`0xf7b18698…`, and 177 of `0x52a57fd6…`). The log stores them all; the share at other places is not known.
 - ~~Replay speed including reading and decompressing segments has not been measured.~~ Measured in plan 16
   (`docs/audit/2026-11-state-engine.md`, section 2): a replay of 1,000 mainnet blocks (188,880 stored
   transactions) from the anchor takes 190 ms inside the process (10 ms to load the anchor, about 90 ms of

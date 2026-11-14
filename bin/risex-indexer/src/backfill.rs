@@ -9,18 +9,24 @@
 
 use std::{
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
+use alloy::primitives::Address;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
+use risex_abi::{Event, RisexEvents::RisexEventsEvents};
+use risex_history::{History, Stop};
 use risex_log::{LoggedBlock, Reader, write_segment};
 use risex_source::{Block, SourceError};
 use serde::Serialize;
 use tracing::{info, warn};
 
-use crate::versions::{Version, Versions};
+use crate::{
+    run::{BookConfigs, confirm_grid},
+    versions::{Version, Versions},
+};
 
 /// What the fetch pass is told.
 #[derive(Debug, Clone)]
@@ -281,4 +287,77 @@ where
     report.remaining_blocks = count(&list(config)?);
     report.seconds = began.elapsed().as_secs();
     Ok(report)
+}
+
+/// What the replay pass did.
+#[derive(Debug, Serialize)]
+pub struct ReplayReport {
+    /// History snapshots written.
+    pub written: u64,
+    /// Blocks applied from the log.
+    pub blocks_replayed: u64,
+    /// Markets opened in the replayed blocks whose grid the order book confirmed.
+    pub markets_confirmed: u64,
+    /// Where state ended in a range: a reducer error, or a grid the order book does not confirm. Each is
+    /// recorded in `coverage.json`; nothing was written past it in its range.
+    pub stops: Vec<Stop>,
+    /// Wall time.
+    pub seconds: u64,
+}
+
+/// Replays every state range of the log in `log`, writing a history snapshot every `every` blocks, and
+/// confirms the grid of each market a replayed block opens against the order book at that block's hash
+/// (the live indexer makes the same check, `confirm_grid`). Every block of a range is checked, not those
+/// after the last snapshot only: see `History::fill_snapshots_with`.
+///
+/// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected.
+pub async fn replay<B>(
+    log: &Path,
+    every: u64,
+    perps_manager: Address,
+    books: B,
+) -> eyre::Result<ReplayReport>
+where
+    B: BookConfigs + Send + 'static,
+{
+    let began = Instant::now();
+    let handle = tokio::runtime::Handle::current();
+    let log = log.to_path_buf();
+    // The replay is blocking work that waits on the node now and then, so it runs off the async threads.
+    let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
+        let mut confirmed = 0u64;
+        let mut check = |state: &risex_state::state::State, block: &Block| -> Result<(), String> {
+            for log in block.txs.iter().flat_map(|tx| &tx.logs) {
+                if log.address != perps_manager {
+                    continue;
+                }
+                let Ok(Event::Risex(RisexEventsEvents::OpenMarket_0(opened))) =
+                    risex_abi::decode(log)
+                else {
+                    continue;
+                };
+                // As the live loop does: the grid the state holds, which is what a reducer that saw
+                // the event keeps, against what the order book stores.
+                let Some(market) = state.market(opened.marketId) else {
+                    continue;
+                };
+                let grid = (market.step_size, market.step_price);
+                handle.block_on(confirm_grid(&books, opened.marketId, grid, block.hash))?;
+                confirmed += 1;
+            }
+            Ok(())
+        };
+        History::open(&log)
+            .and_then(|history| history.fill_snapshots_with(every, &mut check))
+            .map(|filled| (filled, confirmed))
+    })
+    .await
+    .wrap_err("the replay task")??;
+    Ok(ReplayReport {
+        written: filled.written,
+        blocks_replayed: filled.blocks_replayed,
+        markets_confirmed,
+        stops: filled.stops,
+        seconds: began.elapsed().as_secs(),
+    })
 }

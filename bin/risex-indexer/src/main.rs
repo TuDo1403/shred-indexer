@@ -103,6 +103,14 @@ struct BackfillArgs {
     /// Also write the JSON report to this file.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Instead of fetching, replay the log from its anchors, write a history snapshot every
+    /// `--history-every` blocks and confirm the grid of every market a block opens against the node at that
+    /// block. Exits 1 if a range stopped.
+    #[arg(long)]
+    replay: bool,
+    /// Blocks between the history snapshots of `--replay`.
+    #[arg(long, default_value_t = 3_600)]
+    history_every: u64,
 }
 
 #[derive(Debug, Args)]
@@ -175,6 +183,14 @@ struct FollowArgs {
     /// Also write the JSON report to this file.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Instead of fetching, replay the log from its anchors, write a history snapshot every
+    /// `--history-every` blocks and confirm the grid of every market a block opens against the node at that
+    /// block. Exits 1 if a range stopped.
+    #[arg(long)]
+    replay: bool,
+    /// Blocks between the history snapshots of `--replay`.
+    #[arg(long, default_value_t = 3_600)]
+    history_every: u64,
 }
 
 /// Sealed blocks fetched at once while a run catches up from its snapshot.
@@ -341,7 +357,33 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
 
 async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     // Checks that the endpoint serves the chain the config is for, once.
-    let (_, emitters) = provider_of(&args.config, &args.rpc).await?;
+    let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
+    if args.replay {
+        let address = |name: &str| {
+            emitters
+                .address(name)
+                .ok_or_else(|| eyre::eyre!("the config names no `{name}`"))
+        };
+        let perps_manager = address("perps_manager")?;
+        let books = OrderBook {
+            provider,
+            orders_manager: address("orders_manager")?,
+            perps_manager,
+        };
+        let report =
+            risex_indexer::backfill::replay(&args.log, args.history_every, perps_manager, books)
+                .await?;
+        let json = serde_json::to_string_pretty(&report)?;
+        println!("{json}");
+        if let Some(path) = &args.out {
+            std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
+        }
+        return Ok(if report.stops.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
     let config = risex_indexer::backfill::BackfillConfig {
         log: args.log,
         chain_id: emitters.chain_id(),

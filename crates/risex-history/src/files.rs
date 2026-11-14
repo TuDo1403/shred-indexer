@@ -1,6 +1,7 @@
 //! The files beside the log: anchors, history snapshots and the stops in `coverage.json`.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -103,4 +104,26 @@ pub fn record_stop(dir: &Path, block: u64, cause: &str) -> Result<(), HistoryErr
             cause: cause.to_owned(),
         }),
     )
+}
+
+/// The marker a checked fill leaves: for each anchor, the block of the last snapshot it wrote. It is
+/// read to say where a checked fill may resume; a marker that is missing or does not parse gives none, and
+/// the fill starts again from the anchor, which is slower and never skips a block that was not checked.
+pub(crate) fn read_checked(dir: &Path) -> BTreeMap<u64, u64> {
+    fs::read(snapshots_dir(dir).join("checked.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Sets the marker of `anchor` to `block`, keeping the others.
+pub(crate) fn write_checked(dir: &Path, anchor: u64, block: u64) -> Result<(), HistoryError> {
+    let mut marks = read_checked(dir);
+    marks.insert(anchor, block);
+    let bytes = serde_json::to_vec_pretty(&marks).map_err(|error| HistoryError::Coverage {
+        path: snapshots_dir(dir).join("checked.json"),
+        why: error.to_string(),
+    })?;
+    fs::create_dir_all(snapshots_dir(dir))?;
+    write_whole(&snapshots_dir(dir).join("checked.json"), &bytes)
 }

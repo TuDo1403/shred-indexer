@@ -4,12 +4,13 @@ use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
 
 use alloy::primitives::B256;
 use risex_log::{LogError, Reader};
+use risex_source::Block;
 use risex_state::state::State;
 use tracing::warn;
 
 use crate::{
-    Coverage, HistoryError, StateRange, apply_block,
-    files::{anchors_dir, record_stop, snapshots_dir, write_snapshot},
+    Coverage, HistoryError, StateRange, Stop, apply_block,
+    files::{anchors_dir, read_checked, record_stop, snapshots_dir, write_checked, write_snapshot},
 };
 
 /// How many end-of-block states the engine keeps for the next query. A state is about 34 MB.
@@ -45,6 +46,20 @@ pub struct StateAt {
     pub from: u64,
     /// How many blocks it applied from there; a block applied in part counts as one.
     pub replayed: u64,
+}
+
+/// The check of a checked fill: called with the state after a block and the block.
+type Check<'a> = dyn FnMut(&State, &Block) -> Result<(), String> + 'a;
+
+/// What a fill did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FillReport {
+    /// Snapshots written.
+    pub written: u64,
+    /// Blocks applied from the log, one that stopped a range included.
+    pub blocks_replayed: u64,
+    /// Stops recorded by this fill, in the order they were met.
+    pub stops: Vec<Stop>,
 }
 
 /// The state of the contracts at any block or transaction a log directory has state for.
@@ -208,6 +223,11 @@ impl History {
         if let Some(end) = cached {
             return Ok(end);
         }
+        self.anchor_end(range)
+    }
+
+    /// The state of `range`'s anchor.
+    fn anchor_end(&self, range: StateRange) -> Result<End, HistoryError> {
         let path = anchors_dir(&self.dir).join(format!("{}.snap", range.anchor));
         let (header, state) =
             risex_store::read_compatible(&path).map_err(|error| HistoryError::Anchor {
@@ -221,6 +241,18 @@ impl History {
             timestamp: header.timestamp,
             state,
         })
+    }
+
+    /// Where a checked fill of `range` starts: the snapshot a checked fill wrote last, which the marker
+    /// names, or else the anchor. A snapshot written by anything else says nothing about the blocks
+    /// before it having been checked.
+    fn checked_start(&self, range: StateRange) -> Result<End, HistoryError> {
+        let marked = read_checked(&self.dir)
+            .get(&range.anchor)
+            .copied()
+            .filter(|&block| range.anchor < block && block <= range.last)
+            .and_then(|block| self.read_snapshot(block));
+        marked.map_or_else(|| self.anchor_end(range), Ok)
     }
 
     /// The state at the end of `target`, replayed from the best start inside `range`, and the block it
@@ -333,13 +365,42 @@ impl History {
     /// past the range's anchor, by one replay from the newest state that is certain. A snapshot that exists
     /// and that this build reads is kept; one that does not is written again. Returns how many it wrote.
     ///
-    /// A reducer error inside a range ends the replay there and records a stop at its block, since the
-    /// range claimed state it does not have, and is returned. The snapshots before it stay. 0 writes none.
+    /// A reducer error inside a range ends the replay of that range there and records a stop at its block,
+    /// since the range claimed state it does not have; the other ranges are still filled, and the first
+    /// error is returned. The snapshots before it stay. 0 writes none.
     pub fn fill_snapshots(&self, every: u64) -> Result<u64, HistoryError> {
+        let (report, errors) = self.fill(every, None)?;
+        errors.into_iter().next().map_or(Ok(report.written), Err)
+    }
+
+    /// Like [`Self::fill_snapshots`], and calls `check` with the state after each block applied from the log,
+    /// the whole of every range and never a block skipped because a snapshot covers it. A reducer error, or
+    /// `Err(cause)` from `check`, records a stop at that block, writes nothing at or past it in that range
+    /// and goes on to the next range; the stops are in the report.
+    ///
+    /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
+    /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been
+    /// checked. It replays to the range's end, not to the last snapshot, so every block is checked.
+    pub fn fill_snapshots_with(
+        &self,
+        every: u64,
+        check: &mut Check<'_>,
+    ) -> Result<FillReport, HistoryError> {
+        self.fill(every, Some(check)).map(|(report, _)| report)
+    }
+
+    /// The one replay loop of both fills. The second value holds the reducer errors, for the one that
+    /// returns the first of them.
+    fn fill(
+        &self,
+        every: u64,
+        mut check: Option<&mut Check<'_>>,
+    ) -> Result<(FillReport, Vec<HistoryError>), HistoryError> {
+        let mut report = FillReport::default();
+        let mut errors = Vec::new();
         if every == 0 {
-            return Ok(0);
+            return Ok((report, errors));
         }
-        let mut written = 0;
         for range in self.state_ranges() {
             let first = (range.anchor / every + 1) * every;
             let Ok(step) = usize::try_from(every) else {
@@ -349,35 +410,58 @@ impl History {
                 .step_by(step)
                 .filter(|&block| self.read_snapshot(block).is_none())
                 .collect();
-            let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
-                continue;
+            let (mut end, last) = if check.is_some() {
+                (self.checked_start(range)?, range.last)
+            } else {
+                let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
+                    continue;
+                };
+                (self.start_for(range, first - 1)?, last)
             };
-            let mut end = self.start_for(range, first - 1)?;
-            let mut next = 0;
+            let mut next = missing.partition_point(|&block| block <= end.block);
+            if end.block >= last {
+                continue;
+            }
             for logged in self.reader.blocks(end.block + 1, last) {
                 let block = logged?.to_block();
-                if let Some((tx_index, error)) =
+                report.blocks_replayed += 1;
+                let stop = if let Some((tx_index, error)) =
                     apply_block(&mut end.state, &block, None).into_iter().next()
                 {
-                    record_stop(&self.dir, block.number, &error)?;
-                    return Err(HistoryError::Reducer {
+                    errors.push(HistoryError::Reducer {
                         block: block.number,
                         tx_index,
-                        error,
+                        error: error.clone(),
                     });
+                    Some(error)
+                } else {
+                    check
+                        .as_mut()
+                        .and_then(|check| check(&end.state, &block).err())
+                };
+                if let Some(cause) = stop {
+                    record_stop(&self.dir, block.number, &cause)?;
+                    report.stops.push(Stop {
+                        block: block.number,
+                        cause,
+                    });
+                    break;
                 }
-                if missing[next] == block.number {
+                if missing.get(next) == Some(&block.number) {
                     write_snapshot(
                         &self.dir,
                         end.chain_id,
                         (block.number, block.hash, block.timestamp),
                         &end.state,
                     )?;
-                    written += 1;
+                    report.written += 1;
                     next += 1;
+                    if check.is_some() {
+                        write_checked(&self.dir, range.anchor, block.number)?;
+                    }
                 }
             }
         }
-        Ok(written)
+        Ok((report, errors))
     }
 }

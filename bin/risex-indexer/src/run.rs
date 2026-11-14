@@ -502,7 +502,7 @@ const GRID_ATTEMPTS: u32 = 5;
 
 /// Confirms that the order book stores `grid` for `market` at the block with hash `block`: an
 /// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3).
-async fn confirm_grid(
+pub(crate) async fn confirm_grid(
     books: &impl BookConfigs,
     market: u16,
     grid: (u64, u64),

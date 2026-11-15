@@ -19,7 +19,7 @@ use std::{
 use alloy::primitives::Address;
 use risex_source::Block;
 use serde::Serialize;
-use tokio::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use tracing::{error, info, warn};
 
 use crate::{LogError, LoggedBlock, Meta, OpenSegment, segment::parse_sealed_name};
@@ -74,7 +74,7 @@ struct Shared {
 /// The loop's end of the writer: one loop, one handle.
 #[derive(Debug)]
 pub struct LogHandle {
-    tx: Option<Sender<Arc<Block>>>,
+    tx: Option<SyncSender<Arc<Block>>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     dropped: AtomicU64,
@@ -161,7 +161,11 @@ fn start(
     shared: Arc<Shared>,
     sink: impl FnMut(&LoggedBlock) -> Result<(), LogError> + Send + 'static,
 ) -> Result<LogHandle, LogError> {
-    let (tx, rx) = mpsc::channel(config.queue);
+    assert!(
+        config.queue > 0,
+        "the log queue must hold at least one block"
+    );
+    let (tx, rx) = mpsc::sync_channel(config.queue);
     let tracked = config.meta.tracked.clone();
     let thread = std::thread::Builder::new()
         .name("event-log".into())
@@ -182,12 +186,12 @@ fn start(
 /// The writer thread: takes blocks until the queue ends or the sink fails. After a failure the receiver
 /// is dropped, so every later `push` finds the queue closed and returns `false`.
 fn drain(
-    mut rx: Receiver<Arc<Block>>,
+    rx: Receiver<Arc<Block>>,
     tracked: &[Address],
     mut sink: impl FnMut(&LoggedBlock) -> Result<(), LogError>,
     shared: &Shared,
 ) {
-    while let Some(block) = rx.blocking_recv() {
+    while let Ok(block) = rx.recv() {
         let logged = LoggedBlock::from_block(&block, tracked);
         drop(block);
         if let Err(error) = sink(&logged) {

@@ -14,7 +14,6 @@ alloy = { workspace = true, features = ["std"] }
 risex-source.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 tracing = "0.1"
 zstd.workspace = true
 

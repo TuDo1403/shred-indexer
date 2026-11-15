@@ -6,6 +6,7 @@ pub mod bootstrap;
 pub mod collect;
 pub mod ctx;
 pub mod decode;
+pub mod diff;
 pub mod history;
 pub mod import;
 pub mod index;

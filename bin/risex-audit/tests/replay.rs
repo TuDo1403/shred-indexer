@@ -15,8 +15,9 @@ use risex_abi::{RisexEvents as E, ValueUpdate};
 use risex_audit::{
     collect::PrestateDiff,
     ctx::VerifyCtx,
+    diff::{BookDiff, GapDiff, diff_books, diff_gaps},
     layout::Layout,
-    replay::{BookDiff, GapDiff, ReplayTotals, diff_books, diff_gaps},
+    replay::ReplayTotals,
     resolve::Roots,
     verify::{Carried, PreState, TxVerdict, verify_tx},
 };

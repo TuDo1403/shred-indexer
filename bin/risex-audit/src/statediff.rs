@@ -19,7 +19,10 @@ use risex_state::{
 };
 use serde::Serialize;
 
-use crate::replay::{diff_books, diff_gaps, diff_oracle, write_jsonl};
+use crate::{
+    diff::{diff_books, diff_gaps, diff_oracle},
+    replay::write_jsonl,
+};
 
 /// One field on which two states disagree.
 #[derive(Debug, Serialize, PartialEq, Eq)]

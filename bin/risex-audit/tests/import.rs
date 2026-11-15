@@ -597,8 +597,7 @@ async fn mainnet_oracle_and_gaps_import_agree_with_the_views() {
     let url = std::env::var("RISEX_RPC")
         .unwrap_or_else(|_| "https://archive.rpc.risechain.com".to_owned());
     let url: url::Url = url.parse().unwrap();
-    let emitters =
-        risex_indexer::config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
+    let emitters = risex_config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
     let address = |name| emitters.address(name).unwrap();
     let (oracle, stork) = (address("oracle"), address("stork"));
     let f = Fixture::new();

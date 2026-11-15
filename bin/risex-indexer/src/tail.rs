@@ -22,7 +22,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 use url::Url;
 
-use crate::config::Emitters;
+use risex_config::Emitters;
 
 /// Assigns each transaction its index within the block.
 ///

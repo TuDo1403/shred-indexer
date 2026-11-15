@@ -17,7 +17,7 @@ use alloy::{
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
 use risex_abi::{decode, event_name};
-use risex_indexer::config::Emitters;
+use risex_config::Emitters;
 use risex_source::{BlockSource, FileSource, SourceError, TxLogs};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

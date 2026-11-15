@@ -24,7 +24,7 @@ use alloy::{
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_indexer::config::{Emitters, load_tokens};
+use risex_config::{Emitters, load_tokens};
 use risex_source::{BlockSource, FileSource, TxLogs};
 use risex_state::{
     book::{Book, ProjectedChunk},

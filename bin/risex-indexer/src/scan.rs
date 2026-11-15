@@ -10,7 +10,7 @@ use alloy::primitives::{Address, B256};
 use risex_abi::{decode, event_name};
 use risex_source::Block;
 
-use crate::config::Emitters;
+use risex_config::Emitters;
 
 /// A log from a tracked contract that did not decode.
 #[derive(Debug, Clone, PartialEq, Eq)]

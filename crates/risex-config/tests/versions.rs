@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use alloy::primitives::Address;
-use risex_indexer::{config::Emitters, versions::Versions};
+use risex_config::{Emitters, Versions};
 
 fn emitters() -> Emitters {
     Emitters::load(Path::new("../../config/mainnet.toml")).unwrap()

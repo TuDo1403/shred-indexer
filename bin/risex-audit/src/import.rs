@@ -19,7 +19,7 @@ use alloy::{
 };
 use eyre::{WrapErr, bail, ensure, eyre};
 use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
-use risex_indexer::config::Emitters;
+use risex_config::Emitters;
 use risex_state::{
     book::{Book, Level, Order, Segment},
     gaps::Gaps,

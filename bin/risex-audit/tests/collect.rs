@@ -15,7 +15,7 @@ use risex_audit::{
     resolve::Roots,
     trace::Preimages,
 };
-use risex_indexer::config::Emitters;
+use risex_config::Emitters;
 use risex_source::{BlockSource, FileSource};
 
 const TX: B256 = b256!("675357510d13e83dd318d99cb64f53e032abca33d1b993587b582b8ebd7c6540");

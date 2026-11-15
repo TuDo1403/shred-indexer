@@ -24,10 +24,9 @@ use risex_source::{Block, SourceError};
 use serde::Serialize;
 use tracing::{info, warn};
 
-use crate::{
-    run::{BookConfigs, confirm_grid},
-    versions::{Version, Versions},
-};
+use risex_config::{Version, Versions};
+
+use crate::run::{BookConfigs, confirm_grid};
 
 /// What the fetch pass is told.
 #[derive(Debug, Clone)]

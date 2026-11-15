@@ -19,13 +19,12 @@ use std::{
 use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
+use risex_config::{Emitters, Versions};
 use risex_indexer::{
     books::OrderBook,
-    config::Emitters,
     run::{OnError, RunOptions},
     scan::{Report, scan_block},
     start::choose_start,
-    versions::Versions,
 };
 use risex_source::{
     BlockSource, FileSource, RpcSource, SourceError,

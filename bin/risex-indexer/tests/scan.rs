@@ -4,10 +4,8 @@
 use std::path::Path;
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use risex_indexer::{
-    config::Emitters,
-    scan::{Report, scan_block},
-};
+use risex_config::Emitters;
+use risex_indexer::scan::{Report, scan_block};
 use risex_source::{Block, BlockSource, FileSource};
 
 const MAINNET_TOML: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");

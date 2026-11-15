@@ -3789,6 +3789,7 @@ dependencies = [
  "futures-util",
  "mimalloc",
  "risex-abi",
+ "risex-config",
  "risex-history",
  "risex-index",
  "risex-indexer",
@@ -3803,6 +3804,18 @@ dependencies = [
  "tokio",
  "toml",
  "url",
+]
+
+[[package]]
+name = "risex-config"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "eyre",
+ "risex-log",
+ "risex-store",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -3852,6 +3865,7 @@ dependencies = [
  "futures-util",
  "mimalloc",
  "risex-abi",
+ "risex-config",
  "risex-history",
  "risex-index",
  "risex-log",
@@ -3863,7 +3877,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "toml",
  "tracing",
  "tracing-subscriber",
  "url",

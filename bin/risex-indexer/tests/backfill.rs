@@ -11,11 +11,8 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use risex_indexer::{
-    backfill::{BackfillConfig, missing, run},
-    config::Emitters,
-    versions::Versions,
-};
+use risex_config::{Emitters, Versions};
+use risex_indexer::backfill::{BackfillConfig, missing, run};
 use risex_log::{LoggedBlock, OpenSegment, Reader};
 use risex_source::{Block, SourceError, TxLogs};
 
@@ -86,7 +83,7 @@ fn never() -> std::future::Pending<()> {
     std::future::pending()
 }
 
-fn ranges(m: Vec<(u64, u64, &risex_indexer::versions::Version)>) -> Vec<(u64, u64)> {
+fn ranges(m: Vec<(u64, u64, &risex_config::Version)>) -> Vec<(u64, u64)> {
     m.into_iter().map(|(a, b, _)| (a, b)).collect()
 }
 

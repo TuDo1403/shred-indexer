@@ -552,8 +552,7 @@ async fn mainnet_zero_second_slot_means_no_position_and_no_gap() {
     const BLOCK: u64 = 26_708_333;
     let url = std::env::var("RISEX_RPC")
         .unwrap_or_else(|_| "https://archive.rpc.risechain.com".to_owned());
-    let emitters =
-        risex_indexer::config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
+    let emitters = risex_config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
     let address = |name| emitters.address(name).unwrap();
     let (pm, registry, oracle) = (
         address("perps_manager"),
@@ -702,8 +701,7 @@ async fn mainnet_every_zero_second_slot_has_no_position_and_no_gap() {
     let started = std::time::Instant::now();
     let url = std::env::var("RISEX_RPC")
         .unwrap_or_else(|_| "https://archive.rpc.risechain.com".to_owned());
-    let emitters =
-        risex_indexer::config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
+    let emitters = risex_config::Emitters::load(FsPath::new(common::MAINNET_TOML)).unwrap();
     let address = |name| emitters.address(name).unwrap();
     let pm = address("perps_manager");
     let f = Fixture::new();

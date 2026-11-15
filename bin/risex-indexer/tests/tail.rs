@@ -1,10 +1,8 @@
 //! Per-shred bookkeeping for the live tail: transaction indexes and audit rows.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use risex_indexer::{
-    config::Emitters,
-    tail::{TxCounter, audit_row},
-};
+use risex_config::Emitters;
+use risex_indexer::tail::{TxCounter, audit_row};
 use risex_source::shred::Shred;
 use serde_json::json;
 

@@ -10,7 +10,7 @@ use eyre::{WrapErr, bail};
 use risex_log::Meta;
 use serde::Deserialize;
 
-use crate::config::Emitters;
+use crate::emitters::Emitters;
 
 #[derive(Deserialize)]
 struct File {

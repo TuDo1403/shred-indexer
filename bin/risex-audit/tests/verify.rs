@@ -15,7 +15,7 @@ use risex_audit::{
     resolve::Roots,
     verify::{Carried, PreState, TxVerdict, VerifyCtx, VerifyTotals, verify_tx},
 };
-use risex_indexer::config::{Emitters, load_tokens};
+use risex_config::{Emitters, load_tokens};
 use risex_state::{book::Book, ids::WideOrderId};
 use serde::Deserialize;
 use serde_json::Value;

@@ -17,8 +17,8 @@ use alloy::{
 };
 use common::{VecSource, capture, shreds};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
+use risex_config::Emitters;
 use risex_indexer::{
-    config::Emitters,
     run::{BookConfigs, OnError, Reducer, RunOptions, RunPaths, RunReport, run},
     start::{Start, choose_start},
 };

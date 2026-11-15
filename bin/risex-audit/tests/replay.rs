@@ -19,7 +19,7 @@ use risex_audit::{
     resolve::Roots,
     verify::{Carried, PreState, TxVerdict, VerifyCtx, verify_tx},
 };
-use risex_indexer::config::{Emitters, load_tokens};
+use risex_config::{Emitters, load_tokens};
 use risex_state::{
     book::{Book, Level, Order, Segment},
     gaps::Gaps,

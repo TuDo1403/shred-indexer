@@ -11,7 +11,7 @@ use std::{
 
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure, eyre};
-use risex_indexer::config::{Emitters, load_tokens};
+use risex_config::{Emitters, load_tokens};
 use risex_source::{BlockSource, RpcSource};
 use risex_state::{
     position::Position,

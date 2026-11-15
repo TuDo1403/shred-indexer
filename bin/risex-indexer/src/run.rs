@@ -26,8 +26,9 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, error, info, warn};
 
+use risex_config::Emitters;
+
 use crate::{
-    config::Emitters,
     follow::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
     latency::{Histogram, Summary},
     start::Start,

@@ -6,7 +6,7 @@ use std::{
 };
 
 use eyre::WrapErr;
-use risex_indexer::{config::Emitters, versions::Versions};
+use risex_config::{Emitters, Versions};
 use risex_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode};
 use risex_source::{BlockSource, FileSource};
 use serde::Serialize;

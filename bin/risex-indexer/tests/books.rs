@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::providers::{Provider, RootProvider};
-use risex_indexer::{books::OrderBook, config::Emitters, run::BookConfigs};
+use risex_config::Emitters;
+use risex_indexer::{books::OrderBook, run::BookConfigs};
 
 /// Market 1's stored grid, read at a recent block's hash. Needs the network: run with `--ignored`.
 #[tokio::test]

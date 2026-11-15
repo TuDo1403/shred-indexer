@@ -163,6 +163,12 @@ impl Publisher {
         self.markets_since_seal.clear();
     }
 
+    /// The doubt about the pending state is over: the sealed block agreed with it.
+    pub fn settled(&mut self, emit: Emit<'_>) {
+        emit(None, Update::Settled);
+        emit(None, Update::Commit);
+    }
+
     /// Pending was replaced by sealed. Publishes again, from the restored state, what was published since the
     /// last seal, then tells the shards the doubt is over.
     pub fn rolled_back(&mut self, state: &State, emit: Emit<'_>) {

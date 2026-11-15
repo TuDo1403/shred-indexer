@@ -246,6 +246,7 @@ fn options() -> RunOptions {
             "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
         ))
         .unwrap(),
+        monitor: None,
     }
 }
 

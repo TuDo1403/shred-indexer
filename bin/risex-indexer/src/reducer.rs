@@ -68,7 +68,7 @@ fn push_capped<T>(rows: &mut VecDeque<T>, row: T) {
 /// The reducer state as a followed state. Errors and inexact reports are counted and the most recent
 /// are kept with their block and transaction. They are copied with the state: a rollback also takes
 /// back what pending reported.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Reducer {
     /// The reducer state.
     pub state: State,
@@ -105,6 +105,36 @@ impl Reducer {
             undecodable_rows: VecDeque::new(),
             opened: Vec::new(),
         }
+    }
+}
+
+impl Clone for Reducer {
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            errors: self.errors,
+            last_block: self.last_block,
+            error_rows: self.error_rows.clone(),
+            inexact: self.inexact.clone(),
+            inexact_counts: self.inexact_counts.clone(),
+            undecodable: self.undecodable,
+            undecodable_rows: self.undecodable_rows.clone(),
+            opened: self.opened.clone(),
+        }
+    }
+
+    /// The copy of the sealed state over the pending one after a rollback: pending keeps reporting what
+    /// it touches if it did, which a plain copy would turn off.
+    fn clone_from(&mut self, source: &Self) {
+        self.state.restore_from(&source.state);
+        self.errors = source.errors;
+        self.last_block = source.last_block;
+        self.error_rows.clone_from(&source.error_rows);
+        self.inexact.clone_from(&source.inexact);
+        self.inexact_counts.clone_from(&source.inexact_counts);
+        self.undecodable = source.undecodable;
+        self.undecodable_rows.clone_from(&source.undecodable_rows);
+        self.opened.clone_from(&source.opened);
     }
 }
 

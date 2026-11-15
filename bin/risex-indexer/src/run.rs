@@ -22,6 +22,7 @@ use risex_log::{LogHandle, LogStats};
 use risex_order::{Follower, Ordered, Stats};
 use risex_source::{BlockSource, shred::StreamItem};
 use risex_state::state::State;
+use risex_views::At;
 use serde::Serialize;
 use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, error, info, warn};
@@ -31,6 +32,7 @@ use risex_config::Emitters;
 use crate::{
     drive::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
     latency::{Histogram, Summary},
+    monitor::{Monitor, MonitorOptions, MonitorReport},
     reducer::Reducer,
     start::Start,
     write_jsonl,
@@ -75,6 +77,8 @@ pub struct RunOptions {
     pub poll: Duration,
     /// The tracked contracts: a log of one of them that does not decode is an error.
     pub tracked: Emitters,
+    /// Keeps the set of liquidatable accounts current on the pending state, when given.
+    pub monitor: Option<MonitorOptions>,
 }
 
 /// The one chain read a run makes besides blocks.
@@ -170,6 +174,8 @@ pub struct RunReport {
     pub log: Option<LogStats>,
     /// Where the time of the live path went.
     pub latency: LatencyReport,
+    /// What the liquidatable monitor did, when the run had one.
+    pub monitor: Option<MonitorReport>,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
     /// `(block, 0)` frames the stream saw again: `StreamStats::first_copies`. Left for the caller.
@@ -400,6 +406,11 @@ pub async fn run<B: BlockSource + Send + 'static>(
         start, "running from the snapshot"
     );
     let mut follower = Follower::new(Reducer::new(state));
+    let mut monitor = options
+        .monitor
+        .as_ref()
+        .map(|monitor| Monitor::start(monitor, &mut follower.pending_mut().state))
+        .transpose()?;
     let mut end = (header.block, header.block_hash, header.timestamp);
     let started = Instant::now();
     let mut report = RunReport {
@@ -418,11 +429,38 @@ pub async fn run<B: BlockSource + Send + 'static>(
     let mut writing: Option<JoinHandle<bool>> = None;
     let mut since_snapshot = 0;
     let mut snapshot_copy = Histogram::default();
-    let on_item = async |item: &Ordered| {
+    let on_item = async |item: &Ordered, received: Option<Instant>| {
         let reported = follower.sealed().errors;
         let undecodable_before = follower.sealed().undecodable;
         let pending_errors = follower.pending().errors;
         follower.on(item);
+        if let Some(monitor) = monitor.as_mut() {
+            match item {
+                Ordered::Tx { block, tx, .. } => {
+                    let errors = follower.pending().errors > pending_errors;
+                    let at = At {
+                        block: *block,
+                        tx: tx.tx_index,
+                    };
+                    monitor.after_tx(&mut follower.pending_mut().state, errors, at, received);
+                }
+                Ordered::Rollback { block, .. } => {
+                    let at = At {
+                        block: *block,
+                        tx: 0,
+                    };
+                    monitor.rolled_back(&follower.pending().state, at);
+                }
+                Ordered::Seal { block, .. } => {
+                    let at = At {
+                        block: block.number,
+                        tx: 0,
+                    };
+                    monitor.time_moved(&follower.pending().state, at);
+                    monitor.sealed(block.number);
+                }
+            }
+        }
         let (block, from_shreds) = match item {
             Ordered::Tx { block, tx, .. } => {
                 // Pending applies what a rollback may take back: only the sealed side's errors are the
@@ -666,6 +704,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     report.unsealed = followed.unsealed;
     report.latency = followed.latency;
     report.snapshot_copy = snapshot_copy.summary();
+    report.monitor = monitor.map(Monitor::finish);
     report.reducer_errors = sealed.errors;
     report.inexact.clone_from(&sealed.inexact_counts);
     report.states_equal = follower.pending().state == sealed.state;

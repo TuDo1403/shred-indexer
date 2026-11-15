@@ -3875,6 +3875,7 @@ dependencies = [
  "risex-source",
  "risex-state",
  "risex-store",
+ "risex-views",
  "serde",
  "serde_json",
  "tempfile",

@@ -22,6 +22,7 @@ use eyre::{WrapErr, bail};
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
     books::OrderBook,
+    monitor::MonitorOptions,
     run::{OnError, RunOptions},
     scan::{ScanArgs, scan},
     start::choose_start,
@@ -183,6 +184,19 @@ struct RunArgs {
     /// allocated whole at the start.
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     log_queue: u64,
+    /// Keep the set of liquidatable accounts current on the pending state and tell a consumer that logs
+    /// what changes. The loop never waits for it.
+    #[arg(long)]
+    monitor: bool,
+    /// With `--monitor`, how many shards the accounts are split into.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
+    shards: u64,
+    /// With `--monitor`, how many messages the consumer's queue holds before the loop drops one.
+    #[arg(long, default_value_t = 1_024, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
+    monitor_queue: u64,
+    /// With `--monitor`, where the consumer writes the changes, one JSON line each.
+    #[arg(long)]
+    monitor_out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -348,6 +362,12 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         history_every: args.history_every,
         poll: SEALED_POLL,
         tracked: emitters,
+        monitor: args.monitor.then(|| MonitorOptions {
+            shards: usize::try_from(args.shards).unwrap_or(1),
+            queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
+            out: args.monitor_out.clone(),
+            hold: None,
+        }),
     };
     let stats = Arc::new(StreamStats::default());
     let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;

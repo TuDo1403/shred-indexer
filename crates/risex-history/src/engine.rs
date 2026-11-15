@@ -108,16 +108,23 @@ impl History {
     /// The ranges that have state, given what the log holds.
     ///
     /// Only segments labelled with the contracts version the reducer implements carry state: a range ends at
-    /// the block before a segment of another label, and an anchor inside one starts no range.
+    /// the block before a segment of another label, and an anchor inside one starts no range (unless the block
+    /// after it is the reducer's).
     pub fn state_ranges(&self) -> Vec<StateRange> {
-        let other = self.reader.coverage_except(CONTRACTS_TAG);
+        let (ours, other) = (
+            self.reader.coverage_of(CONTRACTS_TAG),
+            self.reader.coverage_except(CONTRACTS_TAG),
+        );
+        let holds = |ranges: &[(u64, u64)], block: u64| {
+            ranges.iter().any(|&(a, b)| a <= block && block <= b)
+        };
         self.coverage
-            .state_ranges(&self.reader.coverage_of(CONTRACTS_TAG))
+            .state_ranges(&ours)
             .into_iter()
+            // An anchor inside another label whose next block is not the reducer's has nothing to replay.
+            // One on the last block of another label is the start of a range into the next segment.
             .filter(|range| {
-                !other
-                    .iter()
-                    .any(|&(a, b)| a <= range.anchor && range.anchor <= b)
+                !holds(&other, range.anchor) || holds(&ours, range.anchor.saturating_add(1))
             })
             .collect()
     }

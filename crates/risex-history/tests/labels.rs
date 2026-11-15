@@ -79,3 +79,27 @@ fn an_anchor_inside_another_label_starts_no_range() {
         }]
     );
 }
+
+#[test]
+fn an_anchor_on_the_last_block_of_another_label_starts_a_range_into_the_next() {
+    let dir = history(101, 130);
+    log_labelled(dir.path(), OTHER, 131, 140);
+    log_labelled(dir.path(), CONTRACTS_TAG, 141, 150);
+    let boundary = dir.path().join("boundary.snap");
+    snapshot(&boundary, 140, &start());
+    add_anchor(dir.path(), &boundary).unwrap();
+    let history = History::open(dir.path()).unwrap();
+    assert_eq!(
+        history.state_ranges(),
+        [
+            StateRange {
+                anchor: 100,
+                last: 130
+            },
+            StateRange {
+                anchor: 140,
+                last: 150
+            }
+        ]
+    );
+}

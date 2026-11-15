@@ -201,14 +201,6 @@ struct FollowArgs {
     /// Also write the JSON report to this file.
     #[arg(long)]
     out: Option<PathBuf>,
-    /// Instead of fetching, replay the log from its anchors, write a history snapshot every
-    /// `--history-every` blocks and confirm the grid of every market a block opens against the node at that
-    /// block. Exits 1 if a range stopped.
-    #[arg(long)]
-    replay: bool,
-    /// Blocks between the history snapshots of `--replay`.
-    #[arg(long, default_value_t = 3_600)]
-    history_every: u64,
 }
 
 /// Sealed blocks fetched at once while a run catches up from its snapshot.

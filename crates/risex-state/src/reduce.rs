@@ -335,86 +335,10 @@ impl State {
                 )
             }
             Ev::PlaceOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
-                let id = WideOrderId(e.orderId.to());
-                let key = (e.marketId, id.owner(), id.side());
-                let (filled, segments) = self
-                    .taker_fills
-                    .iter_mut()
-                    .find(|f| (f.market, f.user, f.side) == key)
-                    .map_or((0, Vec::new()), |f| {
-                        (f.steps, std::mem::take(&mut f.segments))
-                    });
-                if id.is_resting() {
-                    // Before the order enters the book: the rule reads the sizes it was admitted with.
-                    self.rest_gap(
-                        e.marketId,
-                        id.owner(),
-                        id.side(),
-                        e.orderParams.priceTicks.to(),
-                    )?;
-                }
-                let booked = self.book_op(e.marketId, |book| {
-                    for (tick, match_seq) in &segments {
-                        let rate = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)?;
-                        book.set_taker_fee(*tick, *match_seq, rate)?;
-                    }
-                    if id.is_resting() {
-                        // The event's size is the request; what the placement took first is not queued (Q§2.1).
-                        book.rest(
-                            RestingOrderId(id.0 >> 1),
-                            e.orderParams.sizeSteps,
-                            filled,
-                            e.orderParams.priceTicks.to(),
-                            composite_rate(e.fee.makerFeeBps, e.fee.builderFeeBps)?,
-                            e.orderParams.reduceOnly,
-                        )?;
-                    }
-                    Ok(id.is_resting() || !segments.is_empty())
-                })?;
-                // The rate the contract charged, which it formed under the same `int16` bound: the event
-                // carries the base rate. Checked here too, for a market without a book.
-                let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)
-                    .map(i32::from)
-                    .map_err(|_| MathError::Overflow)?;
-                let flushed = self.flush_taker(e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
-                Ok(if booked == Some(true) {
-                    Applied::Changed
-                } else {
-                    flushed
-                })
+                self.place_order(e)
             }
             Ev::CancelOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
-                let id = WideOrderId(e.orderId.to());
-                // An ephemeral id is a dropped remainder: nothing was on the book (Q§2.3).
-                if !id.is_resting() {
-                    return Ok(Applied::Ignored);
-                }
-                let order = RestingOrderId(id.0 >> 1);
-                let removed_by_adjust = self
-                    .adjust_removed
-                    .iter()
-                    .position(|removed| *removed == (e.marketId, order.0));
-                let cancelled =
-                    self.book_op(e.marketId, |book| match book.cancel_open(order)? {
-                        (Cancelled::Unknown, _) if removed_by_adjust.is_none() => {
-                            Err(BookError::UnknownCancel { id: order })
-                        }
-                        outcome => Ok(outcome),
-                    })?;
-                if cancelled.is_some_and(|(_, open)| open != 0) {
-                    self.own_cancels
-                        .push((e.marketId, order.owner(), order.side()));
-                }
-                let cancelled = cancelled.map(|(outcome, _)| outcome);
-                Ok(match (cancelled, removed_by_adjust) {
-                    // The cancel the reduce-only site emits after its own removal: nothing left to do.
-                    (Some(Cancelled::Unknown), Some(at)) => {
-                        self.adjust_removed.swap_remove(at);
-                        Applied::Ignored
-                    }
-                    (Some(_), _) => Applied::Changed,
-                    (None, _) => Applied::Ignored,
-                })
+                self.cancel_order(e)
             }
             Ev::ReduceOnlyOrderAdjusted(e)
                 if *emitter == c.orders_manager && e.protocol == c.perps_manager =>
@@ -440,56 +364,7 @@ impl State {
                 Ok(reconciled.map_or(Applied::Ignored, |()| Applied::Changed))
             }
             Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
-                let id = RestingOrderId(e.makerOrderId.to());
-                let (market, user, size) = (e.marketId, id.owner(), U256::from(e.claimSize));
-                let price =
-                    toPriceUnchecked(e.tickLevel.to(), self.market_or_err(market)?.step_price);
-                let quote = quoteMakerFill(id.side(), size, price)?;
-                // The chunk is a checkpoint: it must be the one the mirror predicted, at the order's rate.
-                let predicted = self.book_op(market, |book| {
-                    book.settle_chunk(Chunk {
-                        maker: id,
-                        tick: e.tickLevel.to(),
-                        steps: whole_steps(size, book.step_size())?,
-                        funding: e.accumulatedFundingPayment,
-                        fee_ppm: 0,
-                        fully_claimed: e.makerFullyClaimed,
-                    })
-                })?;
-                if let Some(chunk) = predicted {
-                    let mirrored = tradingFee(quote, i32::from(chunk.fee_ppm))?;
-                    if mirrored != e.makerFee {
-                        self.books.remove(&market);
-                        return Err(ReduceError::ChunkFee {
-                            market,
-                            maker: id,
-                            mirrored,
-                            event: e.makerFee,
-                        });
-                    }
-                }
-                let before = self.position(market, user).size;
-                self.fill(
-                    market,
-                    user,
-                    e.accumulatedFundingPayment,
-                    size,
-                    quote,
-                    e.makerFee,
-                    id.side(),
-                )?;
-                // The resting-gap credit of an Isolated maker (M§4.8): from the stored gap, read now.
-                let mut position = self.position(market, user);
-                if position.margin_mode == MarginMode::Isolated && position.size != 0 {
-                    if let Some(gaps) = self.gaps(market, user) {
-                        credit_maker_chunk(&mut position, before, size, id.side(), gaps)?;
-                        self.positions.insert((market, user), position);
-                    } else {
-                        self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
-                        self.isolated_unknown.insert((market, user));
-                    }
-                }
-                Ok(Applied::Changed)
+                self.settle_maker_chunk(e)
             }
             Ev::MatchOtcOrder(e) if *emitter == c.perps_manager => {
                 let maker = self.user_or_err(&e.maker)?;
@@ -684,41 +559,7 @@ impl State {
             }
             // A market the state holds keeps its grid: the stored step size and step price come from the
             // book config, which emits nothing (R§5.3), so the event's are not taken over a seeded pair.
-            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => {
-                if self.markets.contains_key(&e.marketId) {
-                    return self.set_market_config(
-                        e.marketId,
-                        e.perpsConfig.maxLeverage,
-                        e.perpsConfig.quote,
-                        e.perpsConfig.maintenanceMarginFactor.to(),
-                    );
-                }
-                // A market opened after the seed. Its grid is the event's, which equals the book config
-                // only if the caller passed the same numbers: whoever drives the reducer confirms it
-                // (`State::opened_markets`). Nothing of the market can exist before this event: its book
-                // is empty, no account has a gap, and its oracle words (impact prices, premium EMA) are
-                // zero, because only orders and funding of an open market write them. Its feeds are known
-                // only from a `PerpsFeedsConfigured` the reducer saw; until then it has no mark.
-                let (step_size, step_price) = (e.perpsConfig.stepSize, e.perpsConfig.stepPrice);
-                self.markets.insert(
-                    e.marketId,
-                    Market {
-                        step_size,
-                        step_price,
-                        max_leverage: e.perpsConfig.maxLeverage,
-                        maintenance_margin_factor: e.perpsConfig.maintenanceMarginFactor.to(),
-                        quote_token: e.perpsConfig.quote,
-                        open_interest: 0,
-                        funding: Funding::default(),
-                    },
-                );
-                self.books
-                    .insert(e.marketId, Book::new(step_size, step_price, 0));
-                self.gaps.set_complete(e.marketId);
-                self.oracle.market_mut(e.marketId);
-                self.opened_markets.push(e.marketId);
-                Ok(Applied::Changed)
-            }
+            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => self.open_market(e),
             Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => self.set_market_config(
                 e.marketId,
                 e.newConfig.maxLeverage,
@@ -743,6 +584,193 @@ impl State {
             // SetInterestRate, SetFundingDampener, SetFundingClamp.
             _ => Ok(Applied::Ignored),
         }
+    }
+
+    /// A placement (Q§2.1): the taker fills the event closes, the resting gap, the book step and the taker fee.
+    fn place_order(
+        &mut self,
+        e: &risex_abi::RisexEvents::PlaceOrder,
+    ) -> Result<Applied, ReduceError> {
+        let id = WideOrderId(e.orderId.to());
+        let key = (e.marketId, id.owner(), id.side());
+        let (filled, segments) = self
+            .taker_fills
+            .iter_mut()
+            .find(|f| (f.market, f.user, f.side) == key)
+            .map_or((0, Vec::new()), |f| {
+                (f.steps, std::mem::take(&mut f.segments))
+            });
+        if id.is_resting() {
+            // Before the order enters the book: the rule reads the sizes it was admitted with.
+            self.rest_gap(
+                e.marketId,
+                id.owner(),
+                id.side(),
+                e.orderParams.priceTicks.to(),
+            )?;
+        }
+        let booked = self.book_op(e.marketId, |book| {
+            for (tick, match_seq) in &segments {
+                let rate = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)?;
+                book.set_taker_fee(*tick, *match_seq, rate)?;
+            }
+            if id.is_resting() {
+                // The event's size is the request; what the placement took first is not queued (Q§2.1).
+                book.rest(
+                    RestingOrderId(id.0 >> 1),
+                    e.orderParams.sizeSteps,
+                    filled,
+                    e.orderParams.priceTicks.to(),
+                    composite_rate(e.fee.makerFeeBps, e.fee.builderFeeBps)?,
+                    e.orderParams.reduceOnly,
+                )?;
+            }
+            Ok(id.is_resting() || !segments.is_empty())
+        })?;
+        // The rate the contract charged, which it formed under the same `int16` bound: the event
+        // carries the base rate. Checked here too, for a market without a book.
+        let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)
+            .map(i32::from)
+            .map_err(|_| MathError::Overflow)?;
+        let flushed = self.flush_taker(e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
+        Ok(if booked == Some(true) {
+            Applied::Changed
+        } else {
+            flushed
+        })
+    }
+
+    /// A cancel (Q§2.3).
+    fn cancel_order(
+        &mut self,
+        e: &risex_abi::RisexEvents::CancelOrder,
+    ) -> Result<Applied, ReduceError> {
+        let id = WideOrderId(e.orderId.to());
+        // An ephemeral id is a dropped remainder: nothing was on the book (Q§2.3).
+        if !id.is_resting() {
+            return Ok(Applied::Ignored);
+        }
+        let order = RestingOrderId(id.0 >> 1);
+        let removed_by_adjust = self
+            .adjust_removed
+            .iter()
+            .position(|removed| *removed == (e.marketId, order.0));
+        let cancelled = self.book_op(e.marketId, |book| match book.cancel_open(order)? {
+            (Cancelled::Unknown, _) if removed_by_adjust.is_none() => {
+                Err(BookError::UnknownCancel { id: order })
+            }
+            outcome => Ok(outcome),
+        })?;
+        if cancelled.is_some_and(|(_, open)| open != 0) {
+            self.own_cancels
+                .push((e.marketId, order.owner(), order.side()));
+        }
+        let cancelled = cancelled.map(|(outcome, _)| outcome);
+        Ok(match (cancelled, removed_by_adjust) {
+            // The cancel the reduce-only site emits after its own removal: nothing left to do.
+            (Some(Cancelled::Unknown), Some(at)) => {
+                self.adjust_removed.swap_remove(at);
+                Applied::Ignored
+            }
+            (Some(_), _) => Applied::Changed,
+            (None, _) => Applied::Ignored,
+        })
+    }
+
+    /// A maker chunk of a settlement call.
+    fn settle_maker_chunk(
+        &mut self,
+        e: &risex_abi::RisexEvents::OnSettleMakerChunk_1,
+    ) -> Result<Applied, ReduceError> {
+        let id = RestingOrderId(e.makerOrderId.to());
+        let (market, user, size) = (e.marketId, id.owner(), U256::from(e.claimSize));
+        let price = toPriceUnchecked(e.tickLevel.to(), self.market_or_err(market)?.step_price);
+        let quote = quoteMakerFill(id.side(), size, price)?;
+        // The chunk is a checkpoint: it must be the one the mirror predicted, at the order's rate.
+        let predicted = self.book_op(market, |book| {
+            book.settle_chunk(Chunk {
+                maker: id,
+                tick: e.tickLevel.to(),
+                steps: whole_steps(size, book.step_size())?,
+                funding: e.accumulatedFundingPayment,
+                fee_ppm: 0,
+                fully_claimed: e.makerFullyClaimed,
+            })
+        })?;
+        if let Some(chunk) = predicted {
+            let mirrored = tradingFee(quote, i32::from(chunk.fee_ppm))?;
+            if mirrored != e.makerFee {
+                self.books.remove(&market);
+                return Err(ReduceError::ChunkFee {
+                    market,
+                    maker: id,
+                    mirrored,
+                    event: e.makerFee,
+                });
+            }
+        }
+        let before = self.position(market, user).size;
+        self.fill(
+            market,
+            user,
+            e.accumulatedFundingPayment,
+            size,
+            quote,
+            e.makerFee,
+            id.side(),
+        )?;
+        // The resting-gap credit of an Isolated maker (M§4.8): from the stored gap, read now.
+        let mut position = self.position(market, user);
+        if position.margin_mode == MarginMode::Isolated && position.size != 0 {
+            if let Some(gaps) = self.gaps(market, user) {
+                credit_maker_chunk(&mut position, before, size, id.side(), gaps)?;
+                self.positions.insert((market, user), position);
+            } else {
+                self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
+                self.isolated_unknown.insert((market, user));
+            }
+        }
+        Ok(Applied::Changed)
+    }
+
+    /// A market opened: its config, its book on the grid the event names, and its feeds.
+    fn open_market(
+        &mut self,
+        e: &risex_abi::RisexEvents::OpenMarket_0,
+    ) -> Result<Applied, ReduceError> {
+        if self.markets.contains_key(&e.marketId) {
+            return self.set_market_config(
+                e.marketId,
+                e.perpsConfig.maxLeverage,
+                e.perpsConfig.quote,
+                e.perpsConfig.maintenanceMarginFactor.to(),
+            );
+        }
+        // A market opened after the seed. Its grid is the event's, which equals the book config
+        // only if the caller passed the same numbers: whoever drives the reducer confirms it
+        // (`State::opened_markets`). Nothing of the market can exist before this event: its book
+        // is empty, no account has a gap, and its oracle words (impact prices, premium EMA) are
+        // zero, because only orders and funding of an open market write them. Its feeds are known
+        // only from a `PerpsFeedsConfigured` the reducer saw; until then it has no mark.
+        let (step_size, step_price) = (e.perpsConfig.stepSize, e.perpsConfig.stepPrice);
+        self.markets.insert(
+            e.marketId,
+            Market {
+                step_size,
+                step_price,
+                max_leverage: e.perpsConfig.maxLeverage,
+                maintenance_margin_factor: e.perpsConfig.maintenanceMarginFactor.to(),
+                quote_token: e.perpsConfig.quote,
+                open_interest: 0,
+                funding: Funding::default(),
+            },
+        );
+        self.books
+            .insert(e.marketId, Book::new(step_size, step_price, 0));
+        self.gaps.set_complete(e.marketId);
+        self.oracle.market_mut(e.marketId);
+        self.opened_markets.push(e.marketId);
+        Ok(Applied::Changed)
     }
 
     fn market_mut_or_err(&mut self, id: u16) -> Result<&mut Market, ReduceError> {

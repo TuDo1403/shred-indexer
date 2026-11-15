@@ -21,9 +21,9 @@ use risex_config::Emitters;
 use risex_source::{BlockSource, FileSource, SourceError, TxLogs};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use url::Url;
 
 use crate::{
+    ctx::ChainArgs,
     layout::{Layout, changed_members, name},
     resolve::{Roots, resolve},
     trace::{Preimages, Step},
@@ -149,18 +149,9 @@ impl Attributor<'_> {
 /// Arguments of the `collect` command.
 #[derive(Debug, clap::Args)]
 pub struct CollectArgs {
-    /// Config file listing the tracked contracts.
-    #[arg(long)]
-    pub config: PathBuf,
-    /// Storage roots file (`audit/roots.toml`).
-    #[arg(long)]
-    pub roots: PathBuf,
-    /// Storage layout file (`audit/layout/layout.json`).
-    #[arg(long)]
-    pub layout: PathBuf,
-    /// JSON-RPC endpoint with `debug_traceTransaction`.
-    #[arg(long)]
-    pub rpc: Url,
+    /// The tracked contracts, the storage files and the node to read from.
+    #[command(flatten)]
+    pub chain: ChainArgs,
     /// Directory of recorded blocks to sample from.
     #[arg(long)]
     pub dir: PathBuf,
@@ -302,10 +293,8 @@ pub(crate) async fn receipt_logs(
 
 /// Runs the `collect` command.
 pub async fn run(args: CollectArgs) -> eyre::Result<()> {
-    let emitters = Emitters::load(&args.config)?;
-    let roots = Roots::load(&args.roots)?;
-    let layout = Layout::load(&args.layout)?;
-    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
+    let (emitters, roots, layout) = args.chain.load()?;
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
 
     let mut samples = sample_recorded(&args, &emitters).await?;
     let classes = samples

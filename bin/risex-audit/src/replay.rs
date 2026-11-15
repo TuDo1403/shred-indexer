@@ -21,7 +21,7 @@ use alloy::{
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_config::{Emitters, load_tokens};
+use risex_config::load_tokens;
 use risex_indexer::write_jsonl;
 use risex_source::{BlockSource, FileSource, TxLogs};
 use risex_state::{
@@ -44,7 +44,7 @@ use url::Url;
 use crate::{
     chain::{retry, view, view_or_revert},
     collect::class_of,
-    ctx::{FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, key, signed},
+    ctx::{ChainArgs, FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, key, signed},
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
     import::{
         ImportCtx, RpcStorage, Storage, import_addresses, import_book, import_gaps, import_oracle,
@@ -210,18 +210,9 @@ impl ReplayTotals {
 /// Arguments of the `replay` command.
 #[derive(Debug, clap::Args)]
 pub struct ReplayArgs {
-    /// Config file listing the tracked contracts and token decimals.
-    #[arg(long)]
-    pub config: PathBuf,
-    /// Storage roots file (`audit/roots.toml`).
-    #[arg(long)]
-    pub roots: PathBuf,
-    /// Storage layout file (`audit/layout/layout.json`).
-    #[arg(long)]
-    pub layout: PathBuf,
-    /// JSON-RPC endpoint with historical state and `debug_traceTransaction`.
-    #[arg(long)]
-    pub rpc: Url,
+    /// The tracked contracts, the storage files and the node to read from.
+    #[command(flatten)]
+    pub chain: ChainArgs,
     /// Directory of recorded blocks, `<number>.json`.
     #[arg(long)]
     pub dir: PathBuf,
@@ -743,9 +734,12 @@ async fn compare_margin(
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
 )]
 pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
-    let emitters = Emitters::load(&args.config)?;
-    let tokens = load_tokens(&args.config)?;
-    let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
+    let (emitters, _roots, _layout) = args.chain.load()?;
+    let tokens = load_tokens(&args.chain.config)?;
+    let (roots, layout) = (
+        Roots::load(&args.chain.roots)?,
+        Layout::load(&args.chain.layout)?,
+    );
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
     let (orders_manager, perps_manager, account_registry) = import_addresses(&emitters)?;
@@ -756,11 +750,11 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         perps_manager,
         account_registry,
     };
-    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let import = |block: u64| {
-        let mut storage = RpcStorage::new(args.rpc.clone(), block);
+        let mut storage = RpcStorage::new(args.chain.rpc.clone(), block);
         args.markets
             .iter()
             .map(|market| Ok((*market, import_book(&mut storage, &import_ctx, *market)?)))
@@ -775,7 +769,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
 
     // The start state: books and gaps of the listed markets, the oracle of every market.
     let start = args.from - 1;
-    let mut storage = RpcStorage::new(args.rpc.clone(), start);
+    let mut storage = RpcStorage::new(args.chain.rpc.clone(), start);
     let oracle_markets = oracle_market_count(&mut storage, &import_ctx, c.oracle)?;
     let mut carried = Carried {
         books: import(start)?,
@@ -799,7 +793,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     for (market, book) in &carried.books {
         let rows = compare_projection(
             &provider,
-            &args.rpc,
+            &args.chain.rpc,
             &ctx,
             account_registry,
             *market,
@@ -953,7 +947,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         projections.extend(
             compare_projection(
                 &provider,
-                &args.rpc,
+                &args.chain.rpc,
                 &ctx,
                 account_registry,
                 *market,
@@ -968,7 +962,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     write_jsonl(&args.out.join("projection.jsonl"), &projections)?;
 
     // The end state of the gaps and the oracle, against a second import.
-    let mut storage = RpcStorage::new(args.rpc.clone(), args.to);
+    let mut storage = RpcStorage::new(args.chain.rpc.clone(), args.to);
     let stored_gaps = import_gaps_of(&mut storage)?;
     let gap_diffs: Vec<GapDiff> = stored_gaps
         .iter()
@@ -1022,7 +1016,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
 
     let margin = compare_margin(
         &provider,
-        &args.rpc,
+        &args.chain.rpc,
         &ctx,
         account_registry,
         &carried,

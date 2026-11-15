@@ -11,19 +11,18 @@ use std::{
 
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure, eyre};
-use risex_config::{Emitters, load_tokens};
+use risex_config::load_tokens;
 use risex_source::{BlockSource, RpcSource};
 use risex_state::{
     position::Position,
     state::{Contracts, FeeTier, State},
 };
 use serde::Serialize;
-use url::Url;
 
 use crate::{
     ctx::{
-        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO, TOKEN,
-        TRADING_ACCOUNT, VerifyCtx, key, signed,
+        ACCOUNT_REGISTRY, ChainArgs, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO,
+        TOKEN, TRADING_ACCOUNT, VerifyCtx, key, signed,
     },
     decode::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
@@ -482,18 +481,9 @@ impl Storage for Patient {
 /// Arguments of the `bootstrap` command.
 #[derive(Debug, clap::Args)]
 pub struct BootstrapArgs {
-    /// Config file listing the tracked contracts and the collateral tokens.
-    #[arg(long)]
-    pub config: PathBuf,
-    /// Storage roots file (`audit/roots.toml`).
-    #[arg(long)]
-    pub roots: PathBuf,
-    /// Storage layout file (`audit/layout/layout.json`).
-    #[arg(long)]
-    pub layout: PathBuf,
-    /// JSON-RPC endpoint with historical state.
-    #[arg(long)]
-    pub rpc: Url,
+    /// The tracked contracts, the storage files and the node to read from.
+    #[command(flatten)]
+    pub chain: ChainArgs,
     /// Block whose end state is read.
     #[arg(long)]
     pub block: u64,
@@ -508,9 +498,12 @@ pub struct BootstrapArgs {
 /// Runs the `bootstrap` command: imports the state at one block, writes it as a snapshot and prints the
 /// [`ImportReport`] as JSON. `Ok(false)` when the report [`ImportReport::failed`].
 pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
-    let emitters = Emitters::load(&args.config)?;
-    let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
-    let token_decimals = load_tokens(&args.config)?;
+    let (emitters, _roots, _layout) = args.chain.load()?;
+    let (roots, layout) = (
+        Roots::load(&args.chain.roots)?,
+        Layout::load(&args.chain.layout)?,
+    );
+    let token_decimals = load_tokens(&args.chain.config)?;
     let contracts = VerifyCtx::new(&roots, &layout, &emitters, &token_decimals)?.contracts;
     let tokens: Vec<(Address, u8)> = token_decimals.iter().map(|(t, d)| (*t, *d)).collect();
     let relayers = match &args.relayers {
@@ -523,14 +516,14 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
             .collect::<eyre::Result<Vec<Address>>>()?,
         None => Vec::new(),
     };
-    let header = RpcSource::new(args.rpc.clone())
+    let header = RpcSource::new(args.chain.rpc.clone())
         .block(args.block)
         .await
         .wrap_err_with(|| format!("header of block {}", args.block))?;
 
     let started = Instant::now();
     let mut storage = Patient {
-        inner: RpcStorage::new(args.rpc, args.block),
+        inner: RpcStorage::new(args.chain.rpc, args.block),
         words: 0,
         started,
     };

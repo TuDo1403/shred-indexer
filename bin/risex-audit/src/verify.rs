@@ -22,7 +22,7 @@ use alloy::{
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, stream};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_config::{Emitters, load_tokens};
+use risex_config::load_tokens;
 use risex_source::TxLogs;
 use risex_state::{
     book::Book,
@@ -35,14 +35,11 @@ use risex_state::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use url::Url;
 
 use crate::{
     collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
-    ctx::VerifyCtx,
-    layout::Layout,
+    ctx::{ChainArgs, VerifyCtx},
     locate::extract,
-    resolve::Roots,
 };
 
 mod seed;
@@ -490,18 +487,9 @@ fn in_scope(row: &SlotRow) -> bool {
 /// Arguments of the `verify` command.
 #[derive(Debug, clap::Args)]
 pub struct VerifyArgs {
-    /// Config file listing the tracked contracts and token decimals.
-    #[arg(long)]
-    pub config: PathBuf,
-    /// Storage roots file (`audit/roots.toml`).
-    #[arg(long)]
-    pub roots: PathBuf,
-    /// Storage layout file (`audit/layout/layout.json`).
-    #[arg(long)]
-    pub layout: PathBuf,
-    /// JSON-RPC endpoint with `debug_traceTransaction`.
-    #[arg(long)]
-    pub rpc: Url,
+    /// The tracked contracts, the storage files and the node to read from.
+    #[command(flatten)]
+    pub chain: ChainArgs,
     /// Transactions to verify.
     #[arg(long = "tx")]
     pub txs: Vec<B256>,
@@ -558,12 +546,10 @@ pub(crate) async fn fetch_states(
 
 /// Runs the `verify` command. `Ok(false)` when its totals [`VerifyTotals::failed`].
 pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
-    let emitters = Emitters::load(&args.config)?;
-    let tokens = load_tokens(&args.config)?;
-    let roots = Roots::load(&args.roots)?;
-    let layout = Layout::load(&args.layout)?;
+    let (emitters, roots, layout) = args.chain.load()?;
+    let tokens = load_tokens(&args.chain.config)?;
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
-    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.rpc.clone());
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
 
     // Distinct transactions in first-seen order: the rows file lists one per written slot.
     let mut txs = args.txs.clone();
@@ -649,6 +635,7 @@ mod tests {
 
     use std::path::Path;
 
+    use risex_config::Emitters;
     use risex_state::position::Position;
 
     use super::*;
@@ -656,7 +643,9 @@ mod tests {
         bootstrap::{BootstrapCtx, import_state},
         ctx::{ACCOUNT_REGISTRY, PERPS_MARKET, TRADING_ACCOUNT, key},
         import::{ImportCtx, MapStorage},
+        layout::Layout,
         locate::{Step, locate},
+        resolve::Roots,
     };
 
     const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");

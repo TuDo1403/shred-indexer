@@ -58,3 +58,32 @@ pub(crate) fn signed(raw: U256, bytes: u32) -> i128 {
 pub(crate) fn key(n: u64) -> Step<'static> {
     Step::Key(B256::from(U256::from(n)))
 }
+
+/// The arguments the commands that read the contracts' storage share: what is tracked, where its fields
+/// live, and the node to read them from.
+#[derive(Debug, clap::Args)]
+pub struct ChainArgs {
+    /// Config file listing the tracked contracts and the collateral tokens' decimals.
+    #[arg(long)]
+    pub config: std::path::PathBuf,
+    /// Storage roots file (`audit/roots.toml`).
+    #[arg(long)]
+    pub roots: std::path::PathBuf,
+    /// Storage layout file (`audit/layout/layout.json`).
+    #[arg(long)]
+    pub layout: std::path::PathBuf,
+    /// JSON-RPC endpoint: historical state, and `debug_traceTransaction` where the command traces.
+    #[arg(long)]
+    pub rpc: url::Url,
+}
+
+impl ChainArgs {
+    /// The tracked emitters, the storage roots and the layout the files name.
+    pub fn load(&self) -> eyre::Result<(Emitters, Roots, Layout)> {
+        Ok((
+            Emitters::load(&self.config)?,
+            Roots::load(&self.roots)?,
+            Layout::load(&self.layout)?,
+        ))
+    }
+}

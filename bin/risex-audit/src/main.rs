@@ -11,7 +11,6 @@ use risex_audit::{
     bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
     history::{self, HistoryCommand},
-    import::{self, ImportArgs},
     index::{self, IndexCommand},
     log::{self, LogCommand},
     mirror::{self, MirrorArgs},
@@ -38,8 +37,6 @@ enum Command {
     /// Run the reducer over transactions and compare its state with the storage each one wrote; exits
     /// with 1 on a mismatch, an error or an uncovered write.
     Verify(VerifyArgs),
-    /// Import order books from storage at one block and print what they hold.
-    ImportBook(ImportArgs),
     /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
     /// book failed to import.
     Bootstrap(BootstrapArgs),
@@ -83,7 +80,6 @@ async fn main() -> eyre::Result<()> {
     let passed = match Cli::parse().command {
         Command::Collect(args) => collect::run(args).await.map(|()| true),
         Command::Verify(args) => verify::run(args).await,
-        Command::ImportBook(args) => import::run(&args).map(|()| true),
         Command::Replay(args) => replay::run(args).await,
         Command::Bootstrap(args) => bootstrap::run(args).await,
         Command::Shadow(args) => {

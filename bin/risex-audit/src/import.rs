@@ -5,11 +5,7 @@
 //! bitmaps, so an entry no bitmap names is still read. What the mirror does not port fails the import:
 //! an entry without metadata (a legacy entry) and the sentinel claimed counter.
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
-    time::Instant,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use alloy::{
     eips::BlockNumberOrTag,
@@ -652,29 +648,6 @@ pub fn import_gaps(
         .collect())
 }
 
-/// Arguments of the `import-book` command.
-#[derive(Debug, clap::Args)]
-pub struct ImportArgs {
-    /// Config file listing the tracked contracts.
-    #[arg(long)]
-    pub config: PathBuf,
-    /// Storage roots file (`audit/roots.toml`).
-    #[arg(long)]
-    pub roots: PathBuf,
-    /// Storage layout file (`audit/layout/layout.json`).
-    #[arg(long)]
-    pub layout: PathBuf,
-    /// JSON-RPC endpoint with historical state.
-    #[arg(long)]
-    pub rpc: Url,
-    /// Block whose end state is read.
-    #[arg(long)]
-    pub block: u64,
-    /// Markets to import.
-    #[arg(long = "market", required = true)]
-    pub markets: Vec<u16>,
-}
-
 /// The three addresses an import reads from, by their names in the config.
 pub fn import_addresses(emitters: &Emitters) -> eyre::Result<(Address, Address, Address)> {
     let contracts = emitters.contracts()?;
@@ -683,38 +656,4 @@ pub fn import_addresses(emitters: &Emitters) -> eyre::Result<(Address, Address, 
         contracts.perps_manager,
         contracts.account_registry,
     ))
-}
-
-/// Runs the `import-book` command: imports each market and prints what it holds.
-pub fn run(args: &ImportArgs) -> eyre::Result<()> {
-    let emitters = Emitters::load(&args.config)?;
-    let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
-    let (orders_manager, perps_manager, account_registry) = import_addresses(&emitters)?;
-    let ctx = ImportCtx {
-        roots: &roots,
-        layout: &layout,
-        orders_manager,
-        perps_manager,
-        account_registry,
-    };
-    for market in &args.markets {
-        let started = Instant::now();
-        let mut storage = RpcStorage::new(args.rpc.clone(), args.block);
-        let book = import_book(&mut storage, &ctx, *market)?;
-        let (levels, entries, segments) = book.levels().fold((0, 0, 0), |(l, e, s), (_, level)| {
-            (l + 1, e + level.entries.len(), s + level.segments.len())
-        });
-        println!(
-            "market {market} block {}: step size {} step price {} levels {levels} entries {entries} orders {} \
-             pending segments {segments} next match seq {} requests {} in {:.1?}",
-            args.block,
-            book.step_size(),
-            book.step_price(),
-            book.orders().count(),
-            book.next_match_seq(),
-            storage.requests(),
-            started.elapsed()
-        );
-    }
-    Ok(())
 }

@@ -27,6 +27,8 @@ struct Seg {
     last: u64,
     path: PathBuf,
     kind: Kind,
+    /// The contracts label of the segment's header.
+    contracts: String,
 }
 
 /// The segments of a log directory. Readers never write: the open segment is read up to its last whole
@@ -34,6 +36,18 @@ struct Seg {
 #[derive(Debug)]
 pub struct Reader {
     segs: Vec<Seg>,
+}
+
+/// Inclusive ranges of `segs`, merged where they touch, ascending.
+fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for s in segs {
+        match out.last_mut() {
+            Some((_, end)) if s.first <= end.saturating_add(1) => *end = (*end).max(s.last),
+            _ => out.push((s.first, s.last)),
+        }
+    }
+    out
 }
 
 impl Reader {
@@ -64,17 +78,19 @@ impl Reader {
                 last: head.last,
                 path,
                 kind: Kind::Sealed,
+                contracts: head.meta.contracts,
             });
         }
         let open = dir.join("open.rxl");
         if open.exists() {
-            let (_, found) = scan(&fs::read(&open)?).map_err(|e| e.at(&open))?;
+            let (meta, found) = scan(&fs::read(&open)?).map_err(|e| e.at(&open))?;
             if let Some((first, last)) = found.range() {
                 segs.push(Seg {
                     first,
                     last,
                     path: open,
                     kind: Kind::Open,
+                    contracts: meta.contracts,
                 });
             }
         }
@@ -85,14 +101,22 @@ impl Reader {
     /// Inclusive ranges the log holds, merged where they touch, ascending. The open segment counts up to
     /// its last whole record.
     pub fn coverage(&self) -> Vec<(u64, u64)> {
-        let mut out: Vec<(u64, u64)> = Vec::new();
-        for s in &self.segs {
-            match out.last_mut() {
-                Some((_, end)) if s.first <= end.saturating_add(1) => *end = (*end).max(s.last),
-                _ => out.push((s.first, s.last)),
-            }
-        }
-        out
+        merged(self.segs.iter())
+    }
+
+    /// [`Self::coverage`] of the segments labelled `label` in their header.
+    pub fn coverage_of(&self, label: &str) -> Vec<(u64, u64)> {
+        merged(self.segs.iter().filter(|s| s.contracts == label))
+    }
+
+    /// [`Self::coverage`] of the segments labelled anything but `label`.
+    pub fn coverage_except(&self, label: &str) -> Vec<(u64, u64)> {
+        merged(self.segs.iter().filter(|s| s.contracts != label))
+    }
+
+    /// The contracts label of a segment that holds `block`; `None` when the log holds none.
+    pub fn label_at(&self, block: u64) -> Option<&str> {
+        self.locate(block).map(|s| s.contracts.as_str())
     }
 
     /// Inclusive ranges of the sealed segments, ascending by first block. Unlike [`Self::coverage`] they are not

@@ -1,6 +1,8 @@
 //! Shreds and sealed blocks built from one-byte seeds, so a test reads as a sequence of `(block, index)`.
 #![allow(dead_code, missing_docs, unreachable_pub)]
 
+use std::sync::Arc;
+
 use alloy::primitives::{Address, B256, Bytes, Log};
 use risex_order::Ordered;
 use risex_source::{
@@ -95,6 +97,6 @@ pub fn tx_item(block: u64, tx_index: u32, seed: u8) -> Ordered {
     Ordered::Tx {
         block,
         timestamp: block * 10,
-        tx: tx(tx_index, seed),
+        tx: Arc::new(tx(tx_index, seed)),
     }
 }

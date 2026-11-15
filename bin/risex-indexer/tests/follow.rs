@@ -280,11 +280,11 @@ fn seal(block: Block, from_shreds: bool) -> Ordered {
     }
 }
 
-const fn pending_tx(block: &Block, tx: TxLogs) -> Ordered {
+fn pending_tx(block: &Block, tx: TxLogs) -> Ordered {
     Ordered::Tx {
         block: block.number,
         timestamp: block.timestamp,
-        tx,
+        tx: std::sync::Arc::new(tx),
     }
 }
 

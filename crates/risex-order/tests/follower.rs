@@ -197,7 +197,7 @@ fn run(events: &[Ev]) -> (Orderer, Follower<Trace>) {
     for ev in events {
         out.clear();
         match ev {
-            Ev::Shred(s) => orderer.on_shred(s, &mut out),
+            Ev::Shred(s) => orderer.on_shred(s.clone(), &mut out),
             Ev::Gap => orderer.on_gap(),
             Ev::Sealed(b) => orderer.on_sealed(b.clone(), &mut out).unwrap(),
         }

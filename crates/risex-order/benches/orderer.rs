@@ -78,7 +78,7 @@ fn orderer(c: &mut Criterion) {
                 let mut orderer = Orderer::new(FIRST);
                 let mut out = Vec::new();
                 for (shreds, block) in blocks {
-                    for shred in &shreds {
+                    for shred in shreds {
                         orderer.on_shred(shred, &mut out);
                     }
                     orderer.on_sealed(block, &mut out).unwrap();

@@ -98,7 +98,7 @@ fn pending_tx(block: &Block) -> Ordered {
     Ordered::Tx {
         block: block.number,
         timestamp: block.timestamp,
-        tx: block.txs[0].clone(),
+        tx: std::sync::Arc::new(block.txs[0].clone()),
     }
 }
 

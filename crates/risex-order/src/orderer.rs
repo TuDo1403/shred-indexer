@@ -35,8 +35,8 @@ pub enum Ordered {
         block: u64,
         /// Timestamp of that block.
         timestamp: u64,
-        /// The transaction and its logs.
-        tx: TxLogs,
+        /// The transaction and its logs, shared with the buffer that holds them until the block seals.
+        tx: Arc<TxLogs>,
     },
     /// Pending no longer matches the chain from this block on: reset pending to sealed, which is at
     /// `block - 1`.
@@ -109,7 +109,7 @@ struct Buf {
     /// Block timestamp, as the block's first shred gave it.
     timestamp: u64,
     /// Transactions in shred order; their `tx_index` is their position here.
-    txs: Vec<TxLogs>,
+    txs: Vec<Arc<TxLogs>>,
     /// The shred index that continues the block.
     next_idx: u32,
     /// How many of `txs` pending already holds.
@@ -120,15 +120,17 @@ struct Buf {
 
 /// The transactions that emitted logs, as the seal check compares them. Transactions without logs change no
 /// reducer state, and shreds are not required to carry them.
-fn log_bearing(txs: &[TxLogs]) -> impl Iterator<Item = (B256, &[Log])> {
-    txs.iter()
+fn log_bearing<'a>(
+    txs: impl IntoIterator<Item = &'a TxLogs>,
+) -> impl Iterator<Item = (B256, &'a [Log])> {
+    txs.into_iter()
         .filter(|tx| !tx.logs.is_empty())
         .map(|tx| (tx.tx_hash, tx.logs.as_slice()))
 }
 
 /// Every transaction's position and hash: where shreds and receipts can differ without the logs differing.
-fn ids(txs: &[TxLogs]) -> impl Iterator<Item = (u32, B256)> {
-    txs.iter().map(|tx| (tx.tx_index, tx.tx_hash))
+fn ids<'a>(txs: impl IntoIterator<Item = &'a TxLogs>) -> impl Iterator<Item = (u32, B256)> {
+    txs.into_iter().map(|tx| (tx.tx_index, tx.tx_hash))
 }
 
 impl Buf {
@@ -140,7 +142,8 @@ impl Buf {
             return Some(Cause::Broken);
         }
         let mut sealed = log_bearing(&block.txs);
-        let is_prefix = log_bearing(&self.txs).all(|tx| sealed.next() == Some(tx));
+        let is_prefix =
+            log_bearing(self.txs.iter().map(|tx| &**tx)).all(|tx| sealed.next() == Some(tx));
         match (is_prefix, sealed.next()) {
             (false, _) => Some(Cause::Logs),
             (true, Some(_)) => Some(Cause::Incomplete),
@@ -160,11 +163,16 @@ pub struct Orderer {
 
 /// The transaction of a shred as a source transaction; a failed transaction has no logs.
 pub fn tx_logs(tx: &ShredTx, tx_index: u32) -> TxLogs {
+    owned_tx_logs(tx.clone(), tx_index)
+}
+
+/// [`tx_logs`] of a shred transaction that is given up: its topics and data are moved, not copied.
+fn owned_tx_logs(tx: ShredTx, tx_index: u32) -> TxLogs {
     let logs = if tx.ok() {
         tx.receipt
             .logs
-            .iter()
-            .map(|l| Log::new_unchecked(l.address, l.topics.clone(), l.data.clone()))
+            .into_iter()
+            .map(|l| Log::new_unchecked(l.address, l.topics, l.data))
             .collect()
     } else {
         Vec::new()
@@ -199,7 +207,7 @@ impl Orderer {
     }
 
     /// Takes the next shred of the stream and appends what pending can now apply to `out`.
-    pub fn on_shred(&mut self, shred: &Shred, out: &mut Vec<Ordered>) {
+    pub fn on_shred(&mut self, shred: Shred, out: &mut Vec<Ordered>) {
         if shred.block_number < self.next_sealed {
             return;
         }
@@ -230,14 +238,14 @@ impl Orderer {
         }
         buf.next_idx += 1;
         let first = buf.txs.len() as u32;
+        self.stats.shred_txs += shred.transactions.len() as u64;
         buf.txs.extend(
             shred
                 .transactions
-                .iter()
+                .into_iter()
                 .zip(first..)
-                .map(|(tx, index)| tx_logs(tx, index)),
+                .map(|(tx, index)| Arc::new(owned_tx_logs(tx, index))),
         );
-        self.stats.shred_txs += shred.transactions.len() as u64;
         self.drain(out);
     }
 
@@ -280,7 +288,7 @@ impl Orderer {
                         && b.emitted > 0
                         && b.timestamp == block.timestamp
                 })
-                .map(|b| log_bearing(&b.txs).count());
+                .map(|b| log_bearing(b.txs.iter().map(|tx| &**tx)).count());
             let rest = if let Some(held) = held {
                 self.stats.completed_blocks += 1;
                 // After the last log-bearing transaction pending holds: the log-less ones before it
@@ -312,7 +320,7 @@ impl Orderer {
             out.extend(block.txs[rest..].iter().map(|tx| Ordered::Tx {
                 block: n,
                 timestamp: block.timestamp,
-                tx: tx.clone(),
+                tx: Arc::new(tx.clone()),
             }));
             self.stats.seals_from_receipts += 1;
             self.pending_tip = n + 1;
@@ -321,7 +329,8 @@ impl Orderer {
                 from_shreds: false,
             });
         } else {
-            let same_txs = buf.is_some_and(|b| ids(&b.txs).eq(ids(&block.txs)));
+            let same_txs =
+                buf.is_some_and(|b| ids(b.txs.iter().map(|tx| &**tx)).eq(ids(&block.txs)));
             self.stats.logless_differences += u64::from(!same_txs);
             self.stats.seals_from_shreds += 1;
             self.pending_tip = self.pending_tip.max(n + 1);
@@ -364,7 +373,7 @@ impl Orderer {
             out.extend(buf.txs[buf.emitted..].iter().map(|tx| Ordered::Tx {
                 block: self.pending_tip,
                 timestamp: buf.timestamp,
-                tx: tx.clone(),
+                tx: Arc::clone(tx),
             }));
             buf.emitted = buf.txs.len();
             // The block is over only once the next one has started.

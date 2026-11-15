@@ -15,7 +15,7 @@ fn after(shreds: &[Shred]) -> Orderer {
     let mut orderer = Orderer::new(10);
     let mut out = Vec::new();
     for s in shreds {
-        orderer.on_shred(s, &mut out);
+        orderer.on_shred(s.clone(), &mut out);
     }
     orderer
 }
@@ -145,7 +145,7 @@ fn an_incomplete_block_rolls_back_when_the_timestamp_differs() {
     let at_seal = |tx| Ordered::Tx {
         block: 10,
         timestamp: block.timestamp,
-        tx,
+        tx: Arc::new(tx),
     };
     assert_eq!(
         seal(&mut o, block.clone()),
@@ -169,7 +169,7 @@ fn completion_starts_after_the_last_log_bearing_transaction_pending_holds() {
     let at = |tx| Ordered::Tx {
         block: 10,
         timestamp: 100,
-        tx,
+        tx: Arc::new(tx),
     };
     assert_eq!(
         seal(&mut o, block.clone()),
@@ -195,7 +195,7 @@ fn late_shreds_of_a_completed_block_are_dropped() {
     seal(&mut o, sealed(10, &[1, 2, 3, 4]));
     let stats = *o.stats();
     let mut out = Vec::new();
-    o.on_shred(&shred(10, 2, 3), &mut out);
+    o.on_shred(shred(10, 2, 3), &mut out);
     assert!(out.is_empty());
     assert_eq!(o.stats(), &stats);
 }
@@ -239,7 +239,7 @@ fn timestamp_difference_rolls_back() {
     let tx_at_seal = Ordered::Tx {
         block: 10,
         timestamp: block.timestamp,
-        tx: tx(0, 1),
+        tx: Arc::new(tx(0, 1)),
     };
     assert_eq!(
         seal(&mut o, block.clone()),
@@ -318,7 +318,7 @@ fn shreds_of_a_sealed_block_are_ignored_afterwards() {
     let mut o = Orderer::new(10);
     seal(&mut o, sealed(10, &[1]));
     let mut out = Vec::new();
-    o.on_shred(&shred(10, 0, 1), &mut out);
+    o.on_shred(shred(10, 0, 1), &mut out);
     assert!(out.is_empty());
 }
 

@@ -78,6 +78,13 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
+    // The libraries' warnings (a log that does not decode, a segment that could not be read) go to stderr.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
     // Each command has written its files and printed its summary by the time it says it did not pass.
     let passed = match Cli::parse().command {
         Command::Collect(args) => collect::run(args).await.map(|()| true),

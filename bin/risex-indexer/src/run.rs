@@ -285,6 +285,12 @@ async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
 /// Attempts of the `getBookConfig` call before a grid counts as unconfirmed.
 const GRID_ATTEMPTS: u32 = 5;
 
+/// The most the confirmation of one grid holds the loop, all attempts together: the shreds queue up behind it.
+const GRID_TOTAL: Duration = Duration::from_secs(10);
+
+/// A confirmation that took longer than this is logged.
+const GRID_SLOW: Duration = Duration::from_secs(1);
+
 /// Confirms that the order book stores `grid` for `market` at the block with hash `block`: an
 /// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3).
 pub(crate) async fn confirm_grid(
@@ -293,31 +299,52 @@ pub(crate) async fn confirm_grid(
     grid: (u64, u64),
     block: B256,
 ) -> Result<(), String> {
+    let started = tokio::time::Instant::now();
+    let deadline = started + GRID_TOTAL;
     let mut delay = Duration::from_millis(200);
     let mut last = String::new();
+    let mut outcome = None;
     for attempt in 0..GRID_ATTEMPTS {
         if attempt != 0 {
-            tokio::time::sleep(delay).await;
+            tokio::time::sleep(
+                delay.min(deadline.saturating_duration_since(tokio::time::Instant::now())),
+            )
+            .await;
             delay *= 2;
         }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
         // The follow loop waits for this: a call that is never answered must not hold it for ever.
-        let answer = tokio::time::timeout(FETCH_TIMEOUT, books.book_config(market, block))
+        let limit = FETCH_TIMEOUT.min(left);
+        let answer = tokio::time::timeout(limit, books.book_config(market, block))
             .await
-            .unwrap_or_else(|_| Err(eyre::eyre!("no answer within {FETCH_TIMEOUT:?}")));
+            .unwrap_or_else(|_| Err(eyre::eyre!("no answer within {limit:?}")));
         match answer {
-            Ok(stored) if stored == grid => return Ok(()),
+            Ok(stored) if stored == grid => {
+                outcome = Some(Ok(()));
+                break;
+            }
             Ok(stored) => {
-                return Err(format!(
+                outcome = Some(Err(format!(
                     "market {market} was opened on the grid {grid:?} (step size, step price), the order \
                      book stores {stored:?}"
-                ));
+                )));
+                break;
             }
             Err(error) => last = format!("{error:#}"),
         }
     }
-    Err(format!(
-        "the order book's grid of market {market} could not be read: {last}"
-    ))
+    let held = started.elapsed();
+    if held > GRID_SLOW {
+        warn!(market, ?held, "confirming a market's grid held the loop");
+    }
+    outcome.unwrap_or_else(|| {
+        Err(format!(
+            "the order book's grid of market {market} could not be read: {last}"
+        ))
+    })
 }
 
 /// Follows the chain from `start` until `stop` resolves and the blocks pending

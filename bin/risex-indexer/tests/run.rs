@@ -1062,6 +1062,32 @@ async fn opened_market_whose_grid_call_is_never_answered_stops_the_run() {
     );
 }
 
+/// The confirmation has ten seconds in all, however many attempts they hold: the loop does not wait for
+/// five unanswered calls one after another.
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_grid_call_holds_the_loop_for_ten_seconds_at_most() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: POLL,
+    };
+    let began = tokio::time::Instant::now();
+    run_from(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options(),
+        &SilentBook,
+        tokio::time::sleep(Duration::from_secs(5)),
+        pending(),
+    )
+    .await
+    .unwrap();
+    let held = began.elapsed();
+    assert!(held <= Duration::from_secs(20), "{held:?}");
+}
+
 /// The endpoint answers but does not advance while shreds run on: the block it lacks is asked for once
 /// per poll, not sixteen at a time.
 #[tokio::test(start_paused = true)]

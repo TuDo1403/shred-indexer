@@ -3773,6 +3773,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "criterion",
+ "foldhash",
  "risex-source",
  "serde_json",
  "thiserror",

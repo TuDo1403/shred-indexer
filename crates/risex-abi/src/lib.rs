@@ -10,6 +10,8 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
+use foldhash::fast::RandomState;
+
 use alloy::{
     json_abi::Event as AbiEvent,
     primitives::{B256, Log},
@@ -74,12 +76,12 @@ pub enum DecodeError {
 }
 
 /// Event name by topic0 for everything [`decode`] accepts.
-static NAMES: LazyLock<HashMap<B256, String>> = LazyLock::new(|| {
+static NAMES: LazyLock<HashMap<B256, String, RandomState>> = LazyLock::new(|| {
     // The file is embedded at compile time and the generated bindings above were built from the same bytes,
     // so a parse failure here is a build defect, not a runtime condition.
     let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
         .expect("embedded risex_events.json is a list of ABI events");
-    let mut names: HashMap<B256, String> =
+    let mut names: HashMap<B256, String, RandomState> =
         events.into_iter().map(|e| (e.selector(), e.name)).collect();
     names.insert(ValueUpdate::SIGNATURE_HASH, "ValueUpdate".to_owned());
     names

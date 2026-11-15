@@ -10,6 +10,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+# Already in the tree through alloy: the hasher of the topic0 table, which every log looks up.
+foldhash = "0.2"
 alloy = { workspace = true, features = ["std", "sol-types", "json", "json-abi"] }
 serde_json.workspace = true
 thiserror.workspace = true

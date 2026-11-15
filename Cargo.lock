@@ -3875,6 +3875,7 @@ name = "risex-log"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "criterion",
  "risex-source",
  "serde",
  "tempfile",
@@ -3889,7 +3890,9 @@ name = "risex-order"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "criterion",
  "proptest",
+ "risex-log",
  "risex-source",
  "serde",
  "thiserror",
@@ -3916,10 +3919,13 @@ name = "risex-state"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "criterion",
  "foldhash",
  "proptest",
  "risex-abi",
+ "risex-log",
  "risex-source",
+ "risex-store",
  "serde",
  "thiserror",
  "tokio",

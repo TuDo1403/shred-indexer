@@ -16,4 +16,10 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+criterion = "0.7"
 proptest = "1"
+risex-log.workspace = true
+
+[[bench]]
+name = "orderer"
+harness = false

@@ -26,12 +26,15 @@ use super::wire::{Shred, ShredTx, quantity};
 const SUBSCRIBE: &str =
     r#"{"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["shreds",true]}"#;
 
+/// How long a connection may stay silent, or take to open, before it is dropped and opened again.
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The pause before the first reconnect, and after a connection that delivered; it doubles up to the maximum.
+const BACKOFF_MIN: Duration = Duration::from_millis(250);
+const BACKOFF_MAX: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
     pub ws_url: Url,
-    pub heartbeat_timeout: Duration,
-    pub backoff_min: Duration,
-    pub backoff_max: Duration,
     /// Deliver shreds without their `state_changes` (an empty map), for a consumer that does not read
     /// them: they are half of the stream's bytes and more than half of the parse. They are then not
     /// looked at, so a shred whose `stateChanges` is not well formed is delivered, not counted malformed.
@@ -42,9 +45,6 @@ impl StreamConfig {
     pub fn new(ws_url: Url) -> Self {
         Self {
             ws_url,
-            heartbeat_timeout: Duration::from_secs(5),
-            backoff_min: Duration::from_millis(250),
-            backoff_max: Duration::from_secs(10),
             skip_state_changes: false,
         }
     }
@@ -97,17 +97,9 @@ pub struct StreamStats {
     pub connection_bytes: AtomicU64,
 }
 
-/// See `run_stream_with_stats`. Under consumer backpressure (`out` full) the
-/// task waits on the send, so `recv` of later shreds is taken late: size the
-/// production channel generously.
-pub async fn run_stream(
-    cfg: StreamConfig,
-    out: mpsc::Sender<StreamItem>,
-    stop: watch::Receiver<bool>,
-) {
-    run_stream_with_stats(cfg, out, stop, Arc::default()).await
-}
-
+/// Under consumer backpressure (`out` full) the task waits on the send, so `recv` of later shreds is taken
+/// late: size the production channel generously.
+///
 /// Runs until `stop` turns true (or its sender is dropped, or the consumer
 /// drops `out`). Stopping cancels whatever is in flight: connecting, reading,
 /// backing off, or awaiting a full `out`.
@@ -125,21 +117,21 @@ pub async fn run_stream_with_stats(
 
 async fn reconnect_loop(cfg: &StreamConfig, out: &mpsc::Sender<StreamItem>, stats: &StreamStats) {
     let mut feed = Feed::new(out, cfg.skip_state_changes);
-    let mut backoff = cfg.backoff_min;
+    let mut backoff = BACKOFF_MIN;
     loop {
         let seen_before = feed.seen;
         // A peer that accepts but stalls the TLS/HTTP upgrade is a failed connect.
         let connect = tokio_tungstenite::connect_async(cfg.ws_url.as_str());
-        if let Ok(Ok((ws, _))) = tokio::time::timeout(cfg.heartbeat_timeout, connect).await {
-            if feed.session(ws, cfg, stats).await.is_none() {
+        if let Ok(Ok((ws, _))) = tokio::time::timeout(HEARTBEAT_TIMEOUT, connect).await {
+            if feed.session(ws, stats).await.is_none() {
                 return;
             }
         }
         if feed.seen != seen_before {
-            backoff = cfg.backoff_min;
+            backoff = BACKOFF_MIN;
         }
         sleep(backoff).await;
-        backoff = (backoff * 2).min(cfg.backoff_max);
+        backoff = (backoff * 2).min(BACKOFF_MAX);
     }
 }
 
@@ -265,7 +257,7 @@ impl<'a> Feed<'a> {
 
     /// One connection, until it closes, errors or goes silent. `None` when the
     /// consumer is gone (the whole client then ends).
-    async fn session(&mut self, mut ws: Ws, cfg: &StreamConfig, stats: &StreamStats) -> Option<()> {
+    async fn session(&mut self, mut ws: Ws, stats: &StreamStats) -> Option<()> {
         if ws.send(Message::text(SUBSCRIBE)).await.is_err() {
             return Some(());
         }
@@ -273,12 +265,12 @@ impl<'a> Feed<'a> {
         stats.connection_bytes.store(0, Ordering::Relaxed);
         let connected = Instant::now();
         self.send(StreamItem::Connected).await?;
-        let mut hb_deadline = tokio::time::Instant::now() + cfg.heartbeat_timeout;
+        let mut hb_deadline = tokio::time::Instant::now() + HEARTBEAT_TIMEOUT;
         loop {
             match timeout_at(hb_deadline, ws.next()).await {
                 Ok(Some(Ok(msg))) => {
                     let recv = Instant::now();
-                    hb_deadline = tokio::time::Instant::now() + cfg.heartbeat_timeout;
+                    hb_deadline = tokio::time::Instant::now() + HEARTBEAT_TIMEOUT;
                     match msg {
                         Message::Text(text) => self.on_text(&text, recv, stats).await?,
                         Message::Close(_) => break,

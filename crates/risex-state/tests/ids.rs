@@ -16,11 +16,9 @@ fn wide_id_fields() {
     );
 }
 #[test]
-fn resting_id_fields_and_widen() {
+fn resting_id_fields() {
     let r = RestingOrderId((5u64 << 33) | (0x883u64 << 1) | 1);
     assert_eq!((r.owner(), r.side(), r.slot()), (0x883, Side::Sell, 5));
-    assert_eq!(r.widen().0, (r.0 << 1) | 1);
-    assert_eq!((r.widen().owner(), r.widen().side()), (0x883, Side::Sell));
 }
 #[test]
 fn ephemeral_wide_id_is_not_resting() {

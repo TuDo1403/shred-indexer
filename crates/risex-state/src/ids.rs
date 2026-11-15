@@ -65,8 +65,4 @@ impl RestingOrderId {
     pub const fn slot(self) -> u8 {
         ((self.0 >> 33) & 0x7f) as u8
     }
-    /// The same order as a wide id: shifted up one bit with the resting flag set.
-    pub const fn widen(self) -> WideOrderId {
-        WideOrderId((self.0 << 1) | 1)
-    }
 }

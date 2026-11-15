@@ -50,6 +50,9 @@ jobs:
         run: cargo machete
       - name: Format
         run: cargo fmt --all --check
+      # librocksdb-sys runs bindgen, which loads libclang; the hosted image does not ship it.
+      - name: libclang for the RocksDB build
+        run: sudo apt-get update -q && sudo apt-get install -y -q libclang-dev
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Each library alone

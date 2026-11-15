@@ -39,6 +39,10 @@ const fn tier(maker: i16, taker: i16) -> FeeTier {
 
 /// The fixture state. The struct literal names every field of [`State`]: one added to the state does not
 /// compile until it is given a value here.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn sample() -> State {
     let token = Address::repeat_byte(0x70);
     let account = Address::repeat_byte(0xaa);

@@ -240,6 +240,10 @@ pub(crate) struct TakerFill {
 impl State {
     /// Applies one decoded log. `emitter` is the log's address: an event is acted on only when it comes from the
     /// contract that owns it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+    )]
     pub fn apply(&mut self, emitter: &Address, event: &Event) -> Result<Applied, ReduceError> {
         let c = self.contracts;
         let event = match event {

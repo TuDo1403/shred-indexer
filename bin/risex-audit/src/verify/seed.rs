@@ -518,6 +518,10 @@ pub(super) struct Entities {
 
 impl Entities {
     /// Mirrors the emitter checks of `State::apply`: an event the reducer would ignore names nothing.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+    )]
     pub(super) fn collect(c: &Contracts, events: &[(Address, Event)]) -> Self {
         let mut e = Self::default();
         for (emitter, event) in events {

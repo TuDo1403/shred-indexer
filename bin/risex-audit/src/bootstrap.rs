@@ -164,6 +164,10 @@ fn fee_tiers(
 /// outlive a flat position, and both live there. A position whose second word is zero (opened before the
 /// market's first funding settlement, with no leverage set) is found through the account's active-market
 /// bitmaps instead. The first word and the gaps are read only for the accounts found either way.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn import_state(
     storage: &mut impl Storage,
     ctx: &BootstrapCtx<'_>,

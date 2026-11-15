@@ -388,6 +388,10 @@ impl LeadTimes {
 /// the run ends where the sealed side stands and the report names the blocks left unsealed.
 ///
 /// The digest fields of the report are left for the caller.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub async fn drive<B: BlockSource + Send + 'static>(
     start: u64,
     mut shreds: mpsc::Receiver<StreamItem>,

@@ -200,6 +200,10 @@ struct TxNames {
     logs: Vec<Vec<Named>>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 fn index_range(
     index: &Index,
     log: &Path,

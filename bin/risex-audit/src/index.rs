@@ -540,6 +540,10 @@ fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
 }
 
 /// `index check`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     let index = open(&args.log)?;
     let mut diffs = Diffs {

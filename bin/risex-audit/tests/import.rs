@@ -74,6 +74,10 @@ impl Fixture {
     }
 
     /// Writes `book` as market `M` the way the contract stores it, with user ids up to `users`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+    )]
     fn write(&self, book: &Book, users: u32) -> MapStorage {
         let mut map = MapStorage(BTreeMap::new());
         let registry = locate(

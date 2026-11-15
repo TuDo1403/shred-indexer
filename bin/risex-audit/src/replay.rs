@@ -361,6 +361,10 @@ fn stored_position(
 
 /// Compares the projection of every user holding an order in `book` with the contract's views at `block`.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 async fn compare_projection(
     provider: &RootProvider,
     rpc: &Url,
@@ -496,6 +500,10 @@ pub(crate) fn active_markets(bitmaps: &[U256]) -> Vec<u16> {
 /// position of each market (compared on its own by the projection check), the stored collateral and the
 /// pending realized profit.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 async fn margin_row(
     provider: &RootProvider,
     c: &Contracts,
@@ -730,6 +738,10 @@ async fn compare_margin(
 }
 
 /// Runs the `replay` command. `Ok(false)` when its totals [`ReplayTotals::failed`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let tokens = load_tokens(&args.config)?;

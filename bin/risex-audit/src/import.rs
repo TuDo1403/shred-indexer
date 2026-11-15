@@ -248,6 +248,10 @@ impl<S: Storage> Reader<'_, S> {
 }
 
 /// The book of one market as storage holds it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn import_book(
     storage: &mut impl Storage,
     ctx: &ImportCtx<'_>,

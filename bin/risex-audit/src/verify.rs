@@ -233,6 +233,10 @@ pub fn names_settled_state(logs: &[Log], ctx: &VerifyCtx<'_>) -> bool {
 /// A failed `OracleData` checkpoint does not stop the transaction: it is recorded and the remaining events
 /// are applied, so one wrong mark is one finding.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn verify_tx(
     tx: B256,
     class: &str,
@@ -660,6 +664,10 @@ mod tests {
     /// The verifier's seeder and the bootstrap read a position through one decoder: the same two words
     /// give the same position either way.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+    )]
     fn seeder_and_import_decode_a_position_identically() {
         let roots = Roots::load(Path::new(&format!("{MANIFEST}/../../audit/roots.toml"))).unwrap();
         let layout = Layout::load(Path::new(&format!(

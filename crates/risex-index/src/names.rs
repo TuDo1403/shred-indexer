@@ -24,6 +24,10 @@ pub enum Named {
 
 /// Appends to `out` every account `event` names, in field order, with repeats. The caller owns the list so
 /// that one allocation serves a whole segment.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn named(event: &Event, out: &mut Vec<Named>) {
     let e = match event {
         Event::Risex(e) => e,

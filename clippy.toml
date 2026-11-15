@@ -1,2 +1,5 @@
 # Product names that clippy would otherwise want in backticks.
 doc-valid-idents = ["RISEx", ".."]
+
+# Functions longer than this are split, or carry an `#[expect]` with the reason (Task 7 of plan 19).
+too-many-lines-threshold = 100

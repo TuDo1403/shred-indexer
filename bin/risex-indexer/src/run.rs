@@ -365,6 +365,10 @@ pub(crate) async fn confirm_grid(
 /// writer is finished, and its counters reported, after the last block and before the final snapshot.
 // Nine because the start and the log join what a run needs; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub async fn run<B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,

@@ -66,6 +66,10 @@ fn tier(tier: FeeTier) -> [(&'static str, String); 4] {
 /// the left state does not know is excluded and counted the same way, reported or not. A key only one
 /// side holds is compared with the default the other side reads for it, so a position that is all zero
 /// on the side that has it is no difference.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn diff_states(
     left: &State,
     right: &State,

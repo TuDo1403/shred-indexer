@@ -556,6 +556,10 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// Runs the check and prints one row per finding; `false` when it did not pass.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn run(args: &MirrorArgs) -> eyre::Result<bool> {
     let lock_path = args.root.join(LOCK);
     let mut lock = Lock::read(&lock_path)?;

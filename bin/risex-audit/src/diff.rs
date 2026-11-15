@@ -108,6 +108,10 @@ pub struct BookDiff {
 
 /// Field-by-field differences of two books of one market; empty when equal. The book's own fields come
 /// first, then the levels by tick, then the orders by id.
+#[expect(
+    clippy::too_many_lines,
+    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+)]
 pub fn diff_books(market: u16, mirrored: &Book, imported: &Book) -> Vec<BookDiff> {
     let mut out = Vec::new();
     let mut field = |tick, order: Option<String>, field, mirrored: String, storage: String| {

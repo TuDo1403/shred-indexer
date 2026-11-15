@@ -123,7 +123,7 @@ impl Pair {
         assert_eq!(self.c.units(), want, "step C, {at}");
     }
 
-    fn woken(&self) -> (u64, u64) {
+    const fn woken(&self) -> (u64, u64) {
         (self.b.rechecks(), self.c.rechecks())
     }
 }
@@ -134,7 +134,7 @@ fn near_the_line(slack: i128) -> RiskRecord {
     let margin = (10 * W * 100 + 75 - 1) / 75;
     record(
         1,
-        margin + slack - 0,
+        margin + slack,
         vec![leg(1, 10 * W, 100 * W, MarginMode::Cross, (0, 0))],
     )
 }
@@ -297,14 +297,14 @@ fn rounding_matters_for_a_dust_position() {
 struct Rng(u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    const fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    fn below(&mut self, n: u64) -> u64 {
+    const fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 

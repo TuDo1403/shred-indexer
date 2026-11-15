@@ -148,6 +148,10 @@ impl Rig {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one benchmark group, scenario after scenario"
+)]
 fn scenario(c: &mut Criterion, size: &str, base: &State) {
     let held = by_holders(base);
     let pick = |name: &str, market: u16| (name.to_string(), vec![market]);
@@ -175,10 +179,10 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
                                 scale_mark(&mut rig.state, market, num, den);
                             }
                             let (published, shard) = rig.publish();
-                            spent += if part != "loop" {
-                                published + shard
-                            } else {
+                            spent += if part == "loop" {
                                 published
+                            } else {
+                                published + shard
                             };
                         }
                     }

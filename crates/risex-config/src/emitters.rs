@@ -6,8 +6,10 @@ use std::{
 };
 
 use alloy::primitives::Address;
-use eyre::{WrapErr, bail};
+use risex_state::state::Contracts;
 use serde::Deserialize;
+
+use crate::ConfigError;
 
 #[derive(Deserialize)]
 struct File {
@@ -23,12 +25,26 @@ struct TokensFile {
 
 /// Reads the `[tokens]` table (`"0x…" = decimals`) of a config file: each collateral token's ERC-20 decimals.
 /// Empty when the file has no such table.
-pub fn load_tokens(path: &Path) -> eyre::Result<HashMap<Address, u8>> {
-    let text =
-        std::fs::read_to_string(path).wrap_err_with(|| format!("reading {}", path.display()))?;
-    let file: TokensFile =
-        toml::from_str(&text).wrap_err_with(|| format!("parsing {}", path.display()))?;
+pub fn load_tokens(path: &Path) -> Result<HashMap<Address, u8>, ConfigError> {
+    let text = read(path)?;
+    let file: TokensFile = toml::from_str(&text).map_err(|e| in_file(path, e.into()))?;
     Ok(file.tokens)
+}
+
+/// The text of the file at `path`.
+pub(crate) fn read(path: &Path) -> Result<String, ConfigError> {
+    std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// `error`, said to have been found in the file at `path`.
+pub(crate) fn in_file(path: &Path, error: ConfigError) -> ConfigError {
+    ConfigError::File {
+        path: path.to_path_buf(),
+        source: Box::new(error),
+    }
 }
 
 /// The contracts whose logs and storage writes the indexer attributes, by address.
@@ -48,20 +64,22 @@ impl Emitters {
     }
 
     /// Reads the `chain_id` and `[emitters]` table (`name = "0x…"`) from a TOML file.
-    pub fn load(path: &Path) -> eyre::Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .wrap_err_with(|| format!("reading {}", path.display()))?;
-        Self::parse(&text).wrap_err_with(|| format!("parsing {}", path.display()))
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        Self::parse(&read(path)?).map_err(|e| in_file(path, e))
     }
 
     /// Parses the TOML text of a config file. Two names for one address are rejected: a log could then be
     /// attributed to either.
-    pub fn parse(text: &str) -> eyre::Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let file: File = toml::from_str(text)?;
         let mut names = HashMap::with_capacity(file.emitters.len());
         for (name, address) in file.emitters {
-            if let Some(other) = names.insert(address, name.clone()) {
-                bail!("{address} is listed twice, as `{other}` and `{name}`");
+            if let Some(first) = names.insert(address, name.clone()) {
+                return Err(ConfigError::DuplicateAddress {
+                    address,
+                    first,
+                    second: name,
+                });
             }
         }
         Ok(Self {
@@ -89,6 +107,23 @@ impl Emitters {
             .iter()
             .find(|(_, n)| *n == name)
             .map(|(address, _)| *address)
+    }
+
+    /// The eight contracts the reducer listens to, by their names in the config. The one lookup by name the
+    /// callers share: a config that lacks one is an error naming it.
+    pub fn contracts(&self) -> Result<Contracts, ConfigError> {
+        let address =
+            |name: &'static str| self.address(name).ok_or(ConfigError::MissingEmitter(name));
+        Ok(Contracts {
+            perps_manager: address("perps_manager")?,
+            orders_manager: address("orders_manager")?,
+            collateral_manager: address("collateral_manager")?,
+            fee_manager: address("fee_manager")?,
+            funding: address("funding")?,
+            account_registry: address("account_registry")?,
+            oracle: address("oracle")?,
+            stork: address("stork")?,
+        })
     }
 
     /// The configured name of `address`, if it is one of ours.

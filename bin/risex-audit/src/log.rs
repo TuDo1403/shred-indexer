@@ -71,8 +71,7 @@ pub struct PackReport {
 pub async fn pack(args: PackArgs) -> eyre::Result<PackReport> {
     let emitters = Emitters::load(&args.config)?;
     let versions = Versions::load(&args.versions, &emitters)?;
-    let newest = versions.at(u64::MAX).expect("a versions file has an entry");
-    let meta = versions.meta(newest, emitters.chain_id());
+    let meta = versions.meta(versions.newest(), emitters.chain_id());
     let mut source = FileSource::new(&args.dir);
     let mut open = OpenSegment::open(&args.log, &meta)?;
     let mut report = PackReport::default();

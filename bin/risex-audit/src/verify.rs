@@ -180,26 +180,11 @@ impl<'a> VerifyCtx<'a> {
         emitters: &'a Emitters,
         tokens: &'a HashMap<Address, u8>,
     ) -> eyre::Result<Self> {
-        let address = |name: &str| {
-            emitters
-                .address(name)
-                .ok_or_else(|| eyre!("config has no `{name}` emitter"))
-        };
-        let contracts = Contracts {
-            perps_manager: address("perps_manager")?,
-            orders_manager: address("orders_manager")?,
-            collateral_manager: address("collateral_manager")?,
-            fee_manager: address("fee_manager")?,
-            funding: address("funding")?,
-            account_registry: address("account_registry")?,
-            oracle: address("oracle")?,
-            stork: address("stork")?,
-        };
         Ok(Self {
             roots,
             layout,
             emitters,
-            contracts,
+            contracts: emitters.contracts()?,
             tokens,
         })
     }

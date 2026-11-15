@@ -14,7 +14,7 @@ use alloy::{
     sol,
     sol_types::SolCall,
 };
-use eyre::{WrapErr, ensure, eyre};
+use eyre::{WrapErr, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_config::Emitters;
 use risex_state::{ids::Side, margin::Health, state::State};
@@ -572,13 +572,9 @@ async fn compare_markets(
     state: &State,
     report: &mut ViewsReport,
 ) -> eyre::Result<Vec<ViewRow>> {
-    let address = |name: &str| {
-        emitters
-            .address(name)
-            .ok_or_else(|| eyre!("config has no `{name}` emitter"))
-    };
-    let (perps, orders) = (address("perps_manager")?, address("orders_manager")?);
-    let (oracle, funding) = (address("oracle")?, address("funding")?);
+    let contracts = emitters.contracts()?;
+    let (perps, orders) = (contracts.perps_manager, contracts.orders_manager);
+    let (oracle, funding) = (contracts.oracle, contracts.funding);
     let mut ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     ids.sort_unstable();
     let views: Vec<MarketView> = ids
@@ -665,12 +661,8 @@ async fn compare_markets(
 /// Runs the `views` command. `Ok(false)` when the report [`ViewsReport::failed`].
 pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
-    let address = |name: &str| {
-        emitters
-            .address(name)
-            .ok_or_else(|| eyre!("config has no `{name}` emitter"))
-    };
-    let contracts = (address("perps_manager")?, address("collateral_manager")?);
+    let all = emitters.contracts()?;
+    let contracts = (all.perps_manager, all.collateral_manager);
     let (header, mut state) = risex_store::read(&args.snapshot)
         .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     // The views are those of the snapshot's block: feed freshness is judged at its timestamp. An imported

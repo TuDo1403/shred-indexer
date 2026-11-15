@@ -6,11 +6,13 @@
 use std::path::Path;
 
 use alloy::primitives::Address;
-use eyre::{WrapErr, bail};
 use risex_log::Meta;
 use serde::Deserialize;
 
-use crate::emitters::Emitters;
+use crate::{
+    ConfigError,
+    emitters::{Emitters, in_file, read},
+};
 
 #[derive(Deserialize)]
 struct File {
@@ -46,29 +48,26 @@ pub struct Versions(Vec<Version>);
 
 impl Versions {
     /// Reads a versions file. An omitted `tracked` is the addresses of `emitters`.
-    pub fn load(path: &Path, emitters: &Emitters) -> eyre::Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .wrap_err_with(|| format!("reading {}", path.display()))?;
-        Self::parse(&text, emitters).wrap_err_with(|| format!("parsing {}", path.display()))
+    pub fn load(path: &Path, emitters: &Emitters) -> Result<Self, ConfigError> {
+        Self::parse(&read(path)?, emitters).map_err(|e| in_file(path, e))
     }
 
     /// Parses the text of a versions file. Entries must ascend strictly by `from`: an overlap would make
     /// the version of a block depend on the order.
-    pub fn parse(text: &str, emitters: &Emitters) -> eyre::Result<Self> {
+    pub fn parse(text: &str, emitters: &Emitters) -> Result<Self, ConfigError> {
         let file: File = toml::from_str(text)?;
         if file.version.is_empty() {
-            bail!("no [[version]] entry");
+            return Err(ConfigError::NoVersion);
         }
         let mut out: Vec<Version> = Vec::with_capacity(file.version.len());
         for entry in file.version {
             if let Some(last) = out.last()
                 && entry.from <= last.from
             {
-                bail!(
-                    "entry from {} does not follow the one from {}",
-                    entry.from,
-                    last.from
-                );
+                return Err(ConfigError::VersionOrder {
+                    from: entry.from,
+                    after: last.from,
+                });
             }
             let mut tracked = entry.tracked.unwrap_or_else(|| emitters.addresses());
             // The list is part of a segment's identity, so one order only.
@@ -92,6 +91,11 @@ impl Versions {
     /// The version `block` belongs to; `None` before the first entry.
     pub fn at(&self, block: u64) -> Option<&Version> {
         self.0.iter().rev().find(|v| v.from <= block)
+    }
+
+    /// The newest entry. A file has at least one: `parse` refuses an empty one.
+    pub fn newest(&self) -> &Version {
+        self.0.last().expect("parse refuses a file with no entry")
     }
 
     /// `from..=to` cut at the boundaries, each part with its version. A part before the first entry is

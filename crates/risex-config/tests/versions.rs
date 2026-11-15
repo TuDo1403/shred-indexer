@@ -10,7 +10,7 @@ fn emitters() -> Emitters {
     Emitters::load(Path::new("../../config/mainnet.toml")).unwrap()
 }
 
-fn two(text: &str) -> eyre::Result<Versions> {
+fn two(text: &str) -> Result<Versions, risex_config::ConfigError> {
     Versions::parse(text, &emitters())
 }
 
@@ -89,4 +89,28 @@ fn the_live_meta_is_unchanged() {
     assert_eq!(meta.chain_id, emitters.chain_id());
     assert_eq!(meta.contracts, risex_store::CONTRACTS_TAG);
     assert_eq!(meta.tracked, emitters.addresses());
+}
+
+#[test]
+fn newest_is_the_last_entry() {
+    let v = two(TWO).unwrap();
+    assert_eq!(v.newest().contracts, "new");
+    assert_eq!(v.newest(), v.at(u64::MAX).unwrap());
+}
+
+#[test]
+fn the_mainnet_config_names_all_eight_contracts() {
+    let contracts = emitters().contracts().unwrap();
+    assert_eq!(
+        Some(contracts.perps_manager),
+        emitters().address("perps_manager")
+    );
+    assert_eq!(Some(contracts.stork), emitters().address("stork"));
+}
+
+#[test]
+fn a_config_without_a_contract_names_it() {
+    let partial = Emitters::parse("chain_id = 1\n[emitters]\nperps_manager = \"0x0101010101010101010101010101010101010101\"\n").unwrap();
+    let error = partial.contracts().unwrap_err();
+    assert_eq!(error.to_string(), "the config names no `orders_manager`");
 }

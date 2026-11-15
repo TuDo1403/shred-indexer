@@ -705,15 +705,11 @@ pub struct ImportArgs {
 
 /// The three addresses an import reads from, by their names in the config.
 pub fn import_addresses(emitters: &Emitters) -> eyre::Result<(Address, Address, Address)> {
-    let address = |name: &str| {
-        emitters
-            .address(name)
-            .ok_or_else(|| eyre!("config has no `{name}` emitter"))
-    };
+    let contracts = emitters.contracts()?;
     Ok((
-        address("orders_manager")?,
-        address("perps_manager")?,
-        address("account_registry")?,
+        contracts.orders_manager,
+        contracts.perps_manager,
+        contracts.account_registry,
     ))
 }
 

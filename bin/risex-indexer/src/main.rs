@@ -321,15 +321,11 @@ fn live(
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
-    let address = |name: &str| {
-        emitters
-            .address(name)
-            .ok_or_else(|| eyre::eyre!("the config names no `{name}`"))
-    };
+    let contracts = emitters.contracts()?;
     let books = OrderBook {
         provider,
-        orders_manager: address("orders_manager")?,
-        perps_manager: address("perps_manager")?,
+        orders_manager: contracts.orders_manager,
+        perps_manager: contracts.perps_manager,
     };
     // Reads and replays on a blocking thread, before the shred stream starts: an hour of log is a second.
     let start = {
@@ -347,10 +343,9 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         .log
         .map(|dir| {
             let versions = Versions::load(&args.versions, &emitters)?;
-            let newest = versions.at(u64::MAX).expect("a versions file has an entry");
             risex_log::spawn(risex_log::WriterConfig {
                 dir,
-                meta: versions.meta(newest, emitters.chain_id()),
+                meta: versions.meta(versions.newest(), emitters.chain_id()),
                 segment_blocks: args.log_segment_blocks,
                 queue: usize::try_from(args.log_queue)?,
                 level: risex_log::DEFAULT_LEVEL,
@@ -385,15 +380,11 @@ async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     if args.replay {
-        let address = |name: &str| {
-            emitters
-                .address(name)
-                .ok_or_else(|| eyre::eyre!("the config names no `{name}`"))
-        };
-        let perps_manager = address("perps_manager")?;
+        let contracts = emitters.contracts()?;
+        let perps_manager = contracts.perps_manager;
         let books = OrderBook {
             provider,
-            orders_manager: address("orders_manager")?,
+            orders_manager: contracts.orders_manager,
             perps_manager,
         };
         let report =

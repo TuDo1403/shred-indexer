@@ -3811,10 +3811,11 @@ name = "risex-config"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "eyre",
  "risex-log",
+ "risex-state",
  "risex-store",
  "serde",
+ "thiserror",
  "toml",
 ]
 

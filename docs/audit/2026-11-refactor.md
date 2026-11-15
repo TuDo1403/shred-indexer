@@ -154,3 +154,7 @@ risex-audit shadow --snapshot recordings/replay-26946853/start.snap --dir record
   --from 26946853 --to 26947852 --out-snapshot end.snap --out out
 risex-audit diff-snapshots --out diff.jsonl end.snap <the same from main's binary>
 ```
+
+## 10. The whole-branch review
+
+A fresh read-only reviewer went through `main...HEAD` with the plan's review focus: nothing Critical, one Important, eight Minor. Fixed, each with a test that failed first where the behaviour is code: the `cargo deny` advisories the tree carries (bincode and paste unmaintained, crypto-bigint through alloy-signer; ignored with a reason each, after checking the three ids in the local advisory database); a tracked undecodable log could be evicted from the reducer's capped rows by a flood of untracked ones in the same block (the run now reads the block's logs again when the rows overflowed); a grid call that hangs used the whole 10 s (an attempt now takes a third); an anchor on the last block of another label was dropped; the commit check passed on a range git could not resolve, matched its banned phrases mid-text and in the hook's scissors diff; `typos.toml` excluded `docs/audit`; `--log-queue` is capped at 100,000 because the queue is allocated whole. Left: `risex_order::tx_logs` is only used by a test, and `Book::cancel_open` is `pub` but used only in its crate. The reviewer's orderer, `cancel_open`, checked-arithmetic, feature and removed-item checks found nothing.

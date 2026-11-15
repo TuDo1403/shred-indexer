@@ -2,6 +2,7 @@
 name = "risex-views"
 description = "Read functions over the reducer state: account margin and health, market prices and depth"
 edition.workspace = true
+publish.workspace = true
 version.workspace = true
 rust-version.workspace = true
 

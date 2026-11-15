@@ -2,6 +2,7 @@
 name = "risex-history"
 description = "The state of the RISEx perps contracts at any past block or transaction, from the event log"
 edition.workspace = true
+publish.workspace = true
 version.workspace = true
 rust-version.workspace = true
 

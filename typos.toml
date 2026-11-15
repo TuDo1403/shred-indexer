@@ -1,0 +1,22 @@
+# typos: spelling of source and documents. Run in CI (`typos`).
+
+[files]
+# Recorded chain data, ABIs and storage layouts: hex and names that are not ours to spell.
+extend-exclude = [
+    "fixtures/",
+    "audit/",
+    "crates/risex-abi/abi/",
+    "crates/risex-source/benches/frames/",
+    "*.json",
+    "*.jsonl",
+    "*.snap",
+    "Cargo.lock",
+]
+
+[default]
+# Hex literals: addresses, hashes, selectors.
+extend-ignore-re = ["0x[0-9a-fA-F]+"]
+
+[default.extend-words]
+# Project words that are not misspellings.
+inex = "inex"

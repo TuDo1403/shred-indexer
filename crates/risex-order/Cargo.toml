@@ -2,6 +2,7 @@
 name = "risex-order"
 description = "Orders live shreds and sealed blocks into one stream of transactions, seals and rollbacks"
 edition.workspace = true
+publish.workspace = true
 version.workspace = true
 rust-version.workspace = true
 

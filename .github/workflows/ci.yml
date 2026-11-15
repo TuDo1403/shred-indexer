@@ -1,0 +1,65 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Debug symbols buy nothing in CI and slow the build and the cache.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit check reads the history of the range.
+          fetch-depth: 0
+      - name: Commit messages
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            range="origin/${BASE_REF}..${HEAD_SHA}"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            range="${BEFORE}..${HEAD_SHA}"
+          else
+            range="${HEAD_SHA}~1..${HEAD_SHA}"
+          fi
+          scripts/check-commits.sh --self-test
+          scripts/check-commits.sh "$range"
+      - name: File length
+        run: scripts/check-file-length.sh
+      - uses: dtolnay/rust-toolchain@1.96
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest,cargo-deny,cargo-machete,typos
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env-vars: CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG
+      - name: Spelling
+        run: typos
+      - name: Dependencies and licences
+        run: cargo deny check
+      - name: Unused dependencies
+        run: cargo machete
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Each library alone
+        run: |
+          for crate in crates/*; do
+            cargo check -p "$(basename "$crate")"
+          done
+      - name: Tests
+        run: cargo nextest run --workspace
+      - name: Doc tests
+        run: cargo test --workspace --doc
+      - name: Benchmarks compile
+        run: cargo bench --workspace --no-run

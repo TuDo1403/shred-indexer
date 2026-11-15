@@ -2,6 +2,7 @@
 name = "risex-abi"
 description = "Typed decoding of RISEx and Stork events"
 edition.workspace = true
+publish.workspace = true
 version.workspace = true
 rust-version.workspace = true
 

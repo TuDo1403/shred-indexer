@@ -1,0 +1,33 @@
+# cargo-deny: advisories, licences, bans and sources of the dependency tree. Run in CI (`cargo deny check`).
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+# The licences the tree has today (`cargo metadata`), nothing wider.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# The workspace's own crates are not published and carry no licence.
+private = { ignore = true }
+
+[bans]
+# alloy's tree carries several versions of small crates; a duplicate is reported, not refused.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

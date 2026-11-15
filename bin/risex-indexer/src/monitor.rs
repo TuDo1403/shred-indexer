@@ -30,6 +30,9 @@ use crate::latency::{Histogram, Summary};
 pub struct MonitorOptions {
     /// How many shards the accounts are split into. One is called directly, more are threads.
     pub shards: usize,
+    /// Whether a shard re-checks only the accounts a mark move can have changed (step C) and not every holder
+    /// of the market that moved (step B). The units are the same.
+    pub wake: bool,
     /// How many messages the consumer's queue holds before a shard drops one.
     pub queue: usize,
     /// How many updates a shard thread's queue holds before the loop drops one and marks it behind.
@@ -283,8 +286,13 @@ struct WorkerEnd {
     units: Vec<Unit>,
 }
 
-fn work(rx: &Receiver<ToShard>, mut outbox: Outbox, hold: Option<&Mutex<()>>) -> WorkerEnd {
-    let (mut shard, mut changes, mut rechecks) = (Shard::new(), Vec::new(), 0);
+fn work(
+    rx: &Receiver<ToShard>,
+    mut outbox: Outbox,
+    wake: bool,
+    hold: Option<&Mutex<()>>,
+) -> WorkerEnd {
+    let (mut shard, mut changes, mut rechecks) = (Shard::with_wake(wake), Vec::new(), 0);
     while let Ok(message) = rx.recv() {
         // Held by a test while it wants the queue to fill.
         drop(hold.map(Mutex::lock));
@@ -432,16 +440,16 @@ impl Monitor {
             let outbox = Outbox::new(shard, queue.clone());
             runners.push(if options.shards == 1 {
                 Runner::Direct(Box::new(Direct {
-                    shard: Shard::new(),
+                    shard: Shard::with_wake(options.wake),
                     outbox,
                     changes: Vec::new(),
                 }))
             } else {
                 let (to, rx) = sync_channel(options.shard_queue);
-                let hold = options.shard_hold.clone();
+                let (hold, wake) = (options.shard_hold.clone(), options.wake);
                 let handle = std::thread::Builder::new()
                     .name(format!("monitor-shard-{shard}"))
-                    .spawn(move || work(&rx, outbox, hold.as_deref()))?;
+                    .spawn(move || work(&rx, outbox, wake, hold.as_deref()))?;
                 Runner::Thread(Worker {
                     to,
                     handle,

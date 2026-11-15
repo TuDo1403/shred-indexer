@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 /// Replays the first `blocks` blocks of the fixture and compares after every `stride`th transaction and after
 /// every pushed mark; at least `crossed` distinct units must have been unhealthy at some push.
-fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize) {
+fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize, wake: bool) {
     let (mut state, all) = fixture();
     let blocks = &all[..blocks.min(all.len())];
     let largest = state
@@ -18,7 +18,7 @@ fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize) {
         .max_by_key(|(_, market)| market.open_interest)
         .map(|(id, _)| id)
         .unwrap();
-    let mut monitor = Monitor::start(&mut state, shards);
+    let mut monitor = Monitor::start_wake(&mut state, shards, wake);
     assert_equals_sweep(&monitor, &state);
     // Pushes, in order: a market (`None` is every market) to a percentage of the mark the fixture starts with.
     // The first five move the largest market down and up; the next four move every market, so that
@@ -96,13 +96,25 @@ fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize) {
 
 #[test]
 fn the_units_equal_the_full_pass_on_the_start_of_the_replay() {
-    replay(1, 2_500, 30, 5);
+    replay(1, 2_500, 30, 5, false);
+}
+
+#[test]
+fn the_units_equal_the_full_pass_on_the_start_of_the_replay_with_thresholds() {
+    replay(1, 2_500, 30, 5, true);
 }
 
 /// After every transaction. Slow: run with `cargo test --release -p risex-views --test monitor_replay -- --ignored`.
 #[test]
 #[ignore = "a full pass after every transaction of the fixture"]
 fn the_units_equal_the_full_pass_after_every_transaction() {
-    replay(1, 1, usize::MAX, 100);
-    replay(4, 1, usize::MAX, 100);
+    replay(1, 1, usize::MAX, 100, false);
+    replay(4, 1, usize::MAX, 100, false);
+}
+
+#[test]
+#[ignore = "a full pass after every transaction of the fixture, with thresholds"]
+fn the_units_equal_the_full_pass_after_every_transaction_with_thresholds() {
+    replay(1, 1, usize::MAX, 100, true);
+    replay(4, 1, usize::MAX, 100, true);
 }

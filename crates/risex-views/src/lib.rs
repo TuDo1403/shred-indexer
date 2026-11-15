@@ -9,6 +9,7 @@ mod publish;
 mod risk;
 mod shard;
 mod sweep;
+mod wake;
 
 pub use account::{AccountView, MarketLeg, Unknown, account_view, fold_account};
 pub use market::{MarketView, market_view, size_until_price};

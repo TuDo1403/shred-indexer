@@ -128,6 +128,7 @@ fn options(monitor: Option<MonitorOptions>) -> RunOptions {
 fn monitor(dir: &Path) -> MonitorOptions {
     MonitorOptions {
         shards: 1,
+        wake: true,
         queue: 64,
         shard_queue: 1_024,
         out: Some(dir.join("changes.jsonl")),

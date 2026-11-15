@@ -48,6 +48,7 @@ fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
 const fn options(shards: usize) -> MonitorOptions {
     MonitorOptions {
         shards,
+        wake: true,
         queue: 1_024,
         shard_queue: 4_096,
         out: None,

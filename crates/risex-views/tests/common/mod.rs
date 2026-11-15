@@ -308,13 +308,18 @@ fn route(shards: &mut [Shard], changes: &mut Vec<Change>, to: Option<usize>, upd
 }
 
 impl Monitor {
-    /// Turns reporting on in `state` and publishes everything.
+    /// Turns reporting on in `state` and publishes everything, with step B.
     pub fn start(state: &mut State, shards: usize) -> Self {
+        Self::start_wake(state, shards, false)
+    }
+
+    /// [`Monitor::start`], with the thresholds of step C when `wake`.
+    pub fn start_wake(state: &mut State, shards: usize, wake: bool) -> Self {
         state.report_touched(true);
         state.take_touched();
         let mut monitor = Self {
             publisher: Publisher::new(shards),
-            shards: (0..shards).map(|_| Shard::new()).collect(),
+            shards: (0..shards).map(|_| Shard::with_wake(wake)).collect(),
             changes: Vec::new(),
             seq: 0,
         };

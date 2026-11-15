@@ -107,11 +107,11 @@ struct Rig {
 }
 
 impl Rig {
-    fn start(mut state: State) -> Self {
+    fn start(mut state: State, wake: bool) -> Self {
         state.report_touched(true);
         state.take_touched();
         let mut publisher = Publisher::new(1);
-        let mut shard = Shard::new();
+        let mut shard = Shard::with_wake(wake);
         let mut changes = Vec::new();
         publisher.start(&state, &mut |_, update| shard.apply(update, &mut changes));
         Self {
@@ -163,9 +163,9 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
     let mut group = c.benchmark_group(format!("monitor/{size}"));
     group.sample_size(20);
     for (name, markets) in marks {
-        // Total, then the loop's share alone.
-        for part in ["total", "loop"] {
-            let mut rig = Rig::start(base.clone());
+        // Total, then the loop's share alone; step B, then step C.
+        for (part, wake) in [("total", false), ("total/c", true), ("loop", false)] {
+            let mut rig = Rig::start(base.clone(), wake);
             group.bench_function(format!("{name}/{part}"), |b| {
                 b.iter_custom(|iters| {
                     let mut spent = Duration::ZERO;
@@ -175,7 +175,7 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
                                 scale_mark(&mut rig.state, market, num, den);
                             }
                             let (published, shard) = rig.publish();
-                            spent += if part == "total" {
+                            spent += if part != "loop" {
                                 published + shard
                             } else {
                                 published
@@ -188,7 +188,35 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
         }
     }
     // One transaction that touches one account: its collateral moves.
-    let mut rig = Rig::start(base.clone());
+    // One tick of a mark, repeated: the real case, since marks move a little every block. B, then C.
+    for (name, wake) in [("ticks/b", false), ("ticks/c", true)] {
+        let mut rig = Rig::start(base.clone(), wake);
+        let market = held.last().unwrap().1;
+        let before = rig.shard.rechecks();
+        let mut count = 0u64;
+        group.bench_function(name, |b| {
+            b.iter_custom(|iters| {
+                let mut spent = Duration::ZERO;
+                for i in 0..iters {
+                    let (num, den) = if i % 2 == 0 {
+                        (10_002, 10_000)
+                    } else {
+                        (10_000, 10_002)
+                    };
+                    scale_mark(&mut rig.state, market, num, den);
+                    let (published, shard) = rig.publish();
+                    spent += published + shard;
+                    count += 1;
+                }
+                spent
+            });
+        });
+        println!(
+            "{size} {name}: {} units checked in {count} ticks",
+            rig.shard.rechecks() - before
+        );
+    }
+    let mut rig = Rig::start(base.clone(), false);
     // An account with two legs and a balance in the first token that holds one.
     let user = sweep(base)
         .iter()

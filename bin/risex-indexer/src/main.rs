@@ -191,6 +191,10 @@ struct RunArgs {
     /// With `--monitor`, how many shards the accounts are split into.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     shards: u64,
+    /// With `--monitor`, check every holder of a market when its mark moves, not only the accounts the move can
+    /// have changed. Slower, with the same units: for comparing.
+    #[arg(long)]
+    monitor_no_wake: bool,
     /// With `--monitor`, how many messages the consumer's queue holds before the loop drops one.
     #[arg(long, default_value_t = 1_024, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
     monitor_queue: u64,
@@ -364,6 +368,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         tracked: emitters,
         monitor: args.monitor.then(|| MonitorOptions {
             shards: usize::try_from(args.shards).unwrap_or(1),
+            wake: !args.monitor_no_wake,
             queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
             shard_queue: SHARD_QUEUE,
             out: args.monitor_out.clone(),

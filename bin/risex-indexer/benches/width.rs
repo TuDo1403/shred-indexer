@@ -103,6 +103,7 @@ fn width(c: &mut Criterion) {
                 let mut monitor = Monitor::start(
                     &MonitorOptions {
                         shards,
+                        wake: true,
                         queue: 1_024,
                         shard_queue: 65_536,
                         out: None,

@@ -8,6 +8,7 @@
 use crate::{
     publish::{At, Update},
     risk::{MarketTable, RiskRecord, UnitVerdict, Verdict, verdicts},
+    wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
 use std::collections::{HashMap, HashSet};
@@ -45,7 +46,11 @@ pub struct Shard {
     bookless_changed: bool,
     suspect: Option<At>,
     dirty_users: Vec<u32>,
-    dirty_markets: Vec<u16>,
+    /// Markets whose row changed since the last commit, and by how much the mark moved when that is the only
+    /// thing that changed (`None`: something else did, and every holder is checked).
+    dirty_markets: Vec<(u16, Option<U256>)>,
+    /// The thresholds of step C, when it is on.
+    wake: Option<Wake>,
     scratch: Vec<UnitVerdict>,
     rechecks: u64,
 }
@@ -56,6 +61,14 @@ impl Shard {
         Self::default()
     }
 
+    /// An empty shard that, when `wake` is on, re-checks only the accounts a mark move can have changed.
+    pub fn with_wake(wake: bool) -> Self {
+        Self {
+            wake: wake.then(Wake::default),
+            ..Self::default()
+        }
+    }
+
     /// Applies one update. Records and market rows only note what changed; [`Update::Commit`], which ends the
     /// updates of one transaction, checks it, so that a verdict that exists only between two updates of one
     /// transaction is never reported. Pushes a [`Change`] for every unit whose verdict changed.
@@ -63,14 +76,28 @@ impl Shard {
         match update {
             Update::Record(record) => self.set_record(record),
             Update::Market(row) => {
+                // Only a mark that moved, with both marks known and nothing else changed, is a price move.
+                let moved = self.table.get(row.market).and_then(|old| {
+                    let (before, after) = (old.mark?, row.mark?);
+                    let same = (
+                        old.accumulated_funding,
+                        old.maintenance_margin_factor,
+                        old.has_book,
+                    ) == (
+                        row.accumulated_funding,
+                        row.maintenance_margin_factor,
+                        row.has_book,
+                    );
+                    same.then(|| before.abs_diff(after))
+                });
                 self.table.set(row);
-                self.dirty_markets.push(row.market);
+                self.dirty_markets.push((row.market, moved));
             }
             Update::Suspect(at) => {
                 self.suspect.get_or_insert(at);
             }
             Update::Settled => self.suspect = None,
-            Update::Reset => *self = Self::new(),
+            Update::Reset => *self = Self::with_wake(self.wake.is_some()),
             Update::Commit => self.commit(changes),
         }
     }
@@ -138,6 +165,13 @@ impl Shard {
         self.bookless_changed |= was != self.bookless;
         let mut users = std::mem::take(&mut self.dirty_users);
         let markets = std::mem::take(&mut self.dirty_markets);
+        // The marks that moved, and nothing else of their rows: the thresholds say whom that wakes.
+        let mut woken = Vec::new();
+        for &(market, moved) in &markets {
+            if let (Some(distance), Some(wake)) = (moved, self.wake.as_mut()) {
+                wake.moved(market, distance, &mut woken);
+            }
+        }
         if was && !self.bookless {
             // The Cross units were all unknown and untracked; each has a verdict again.
             users.extend(self.records.keys().copied());
@@ -148,9 +182,13 @@ impl Shard {
                     !list.is_empty()
                 });
             }
-            // A moved market gives its holders a new input; they are checked once whatever else changed.
-            for market in markets {
-                if let Some(held) = self.holders.get(&market) {
+            users.extend(woken);
+            // Any other change of a market is a new input for all its holders; they are checked once
+            // whatever else changed.
+            for (market, moved) in markets {
+                if (moved.is_none() || self.wake.is_none())
+                    && let Some(held) = self.holders.get(&market)
+                {
                     users.extend(held.iter().copied());
                 }
             }
@@ -212,6 +250,9 @@ impl Shard {
             .collect();
         if !unhealthy.is_empty() {
             self.tracked.insert(user, unhealthy);
+        }
+        if let Some(wake) = self.wake.as_mut() {
+            wake.register(record, &self.table, &self.scratch);
         }
     }
 }

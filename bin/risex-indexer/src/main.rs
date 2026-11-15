@@ -179,8 +179,9 @@ struct RunArgs {
     /// Blocks in each sealed segment of the log.
     #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
     log_segment_blocks: u64,
-    /// Blocks the log writer's queue holds before the loop drops one instead of waiting.
-    #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..))]
+    /// Blocks the log writer's queue holds before the loop drops one instead of waiting. The queue is
+    /// allocated whole at the start.
+    #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     log_queue: u64,
 }
 

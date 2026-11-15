@@ -4,7 +4,7 @@
 # Recorded chain data, ABIs and storage layouts: hex and names that are not ours to spell.
 extend-exclude = [
     "fixtures/",
-    "audit/",
+    "/audit/",
     "crates/risex-abi/abi/",
     "crates/risex-source/benches/frames/",
     "*.json",

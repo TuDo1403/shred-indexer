@@ -14,7 +14,7 @@ default = ["rpc", "shred"]
 # The archive RPC source. The readers of the log (risex-log, -history, -index) and the orderer need only the
 # data types, so they turn both features off and link no HTTP or WebSocket client.
 rpc = ["dep:reqwest", "dep:tokio", "dep:url", "alloy/providers", "alloy/provider-http", "alloy/reqwest-rustls-tls"]
-# The live shred stream (`shred::run_stream`). The shred wire types stay without it.
+# The live shred stream (`shred::run_stream_with_stats`). The shred wire types stay without it.
 shred = ["dep:futures-util", "dep:tokio", "dep:tokio-tungstenite", "dep:url", "tokio/net"]
 
 [dependencies]

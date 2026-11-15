@@ -20,7 +20,7 @@ check() {
     local message first
     message=$(cat)
     first=${message%%$'\n'*}
-    if grep -qiE 'co-authored-by|generated with' <<<"$message"; then
+    if grep -qiE '^(co-authored-by:|generated with)' <<<"$message"; then
         echo "names a co-author or a generator"
         return 1
     fi
@@ -53,6 +53,8 @@ ok|feat(state,store)!: a breaking change
 ok|bench: a replay fixture in git
 ok|Merge branch 'main' into tudo/history-design
 ok|docs: plan 19\n\nA body. With full stops.
+ok|docs: a subject\n\nThe table was generated with foldhash.
+ok|docs: a subject\n\nA body that says co-authored-by: nobody in mid-line
 bad|feat: a subject.
 bad|feature: a subject
 bad|feat(Index): a subject
@@ -79,14 +81,16 @@ case ${1:-} in
 *)
     if [[ -f $1 ]]; then
         # The hook: git's comment lines are not part of the message.
-        if ! reason=$(grep -v '^#' "$1" | check); then
+        if ! reason=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$1" | check); then
             echo "commit message rejected: ${reason}" >&2
             exit 1
         fi
         exit 0
     fi
     failed=0
-    for commit in $(git rev-list "$1"); do
+    # A range git cannot resolve (a `before` commit that was not fetched) is an error, not an empty range.
+    commits=$(git rev-list "$1") || exit 2
+    for commit in $commits; do
         if ! reason=$(git log -1 --format=%B "$commit" | check); then
             echo "${commit:0:7} $(git log -1 --format=%s "$commit"): ${reason}"
             failed=1

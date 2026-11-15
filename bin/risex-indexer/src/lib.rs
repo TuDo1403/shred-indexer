@@ -6,6 +6,7 @@ pub mod books;
 pub mod drive;
 pub mod follow;
 pub mod latency;
+pub mod monitor;
 pub mod reducer;
 pub mod run;
 pub mod scan;

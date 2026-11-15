@@ -300,6 +300,26 @@ With one shard called directly there is no hand-over between threads; with sever
 queue to a thread, which measured 9 to 25 µs for the shred hand-over in this codebase. So one shard is the
 faster choice until a price change costs more than that, and the benchmark decides where that point is.
 
+Measured (plan 20, `docs/audit/2026-11-liquidatable-monitor.md`; the fixture's state, 13,860 accounts, and copies of
+it with 4 and 16 times the accounts; a price change is the mark of the market with the most holders, 5 % down and
+back, one shard called directly, publisher and shard included):
+
+| | Step B | Step C | The keeper's recorded detection |
+|---|---|---|---|
+| Price change, largest market, 1x / 4x / 16x | 0.64 / 2.84 / 10.5 ms | 0.44 / 1.90 / 7.4 ms | 1.2 / 5.0 / 19.5 ms |
+| Median market | 110 us / 433 us / 1.66 ms | 51 / 200 / 729 us | |
+| Smallest market | 51 / 189 / 731 us | 14 / 40 / 147 us | |
+| Every market in one transaction | 1.5 / 6.0 / 26 ms | 1.6 / 7.1 / 28 ms | |
+| A tick of 0.02 % in the largest market | 619 us / 2.69 ms / 10.6 ms | 9.9 / 25.9 / 87 us | |
+| A transaction touching one account (two legs) | 1.1 us | 1.1 us | |
+| What the loop pays for a price change | 5.5 / 6.3 / 9.7 us | the same | |
+| Largest market at 16x on 2 / 4 / 8 threads, until done | 6.3 / 3.2 / 2.4 ms (loop pays 13 to 39 us) | | |
+
+The targets of the first table were met except the loop's share of a price change (about 5 us, not 2: 4 us of it is
+the 54 market rows compared because a feed names no market) and step C's cost at 16 times the accounts (it grows
+with the accounts near the line, which grow with the accounts). Step C is the default. The full pass of this branch
+costs 6.6 ms at 1x where the keeper's benchmark found 16 to 18 ms for the same view code before the order index.
+
 ## 8. Left to the builder
 
 - The fast path for one account's fold: where the 31 µs goes today, and how to get pending fills for one maker
@@ -325,12 +345,22 @@ the query API, which now comes after it.
 
 ## 10. Open items
 
-- Which makers a taken level touches, and whether settlement finalizes orders in a way that changes a
-  maker's resting sizes without an event naming it: the reviewer did not read the take and settlement walk.
-  The equality proof covers it; the cost of listing those makers per take is unmeasured.
-- Whether an account can be made unhealthy by something that touches neither it nor a market it holds. None is
-  known; the equality proof over mainnet data is how one would be found.
-- The contracts' own liquidation gate may check more than the health predicate (pause flags, a minimum size).
-  The monitor reports health only; what the keeper may act on is the keeper's.
+Answered by plan 20:
+
+- Which makers a taken level touches, and whether settlement finalizes orders without an event naming them: a take
+  touches the makers whose queued steps lie in the steps it claims (by the level's prefix sums), and each head the
+  walk finalizes is touched. The equality proofs found no transaction that changed state the fold reads without a
+  report: 0 differences after every transaction of the fixture's 13,023, and after every block of 32,367 blocks
+  (2.67 million transactions in the second range) of the event log.
+- Whether an account can be made unhealthy by something that touches neither it nor a market it holds: none found
+  in the same runs, which also push marks by 5 to 50 percent so that units cross the line in both directions.
+
+Still open:
+
+- The contracts' own liquidation gate may check more than the health predicate (pause flags, a minimum size). The
+  monitor reports health only; what the keeper may act on is the keeper's.
 - The keeper acts on pending data today. If a pending state is rolled back after a liquidation was sent, the
   transaction can fail on chain; how often is unknown and is the keeper's to measure.
+- On mainnet blocks the monitor's time per transaction is 47 us at the median, 191 us at the 99th percentile
+  (one shard), more than the fixture's figures: most of it is folding the touched accounts, which the plan's 1 us
+  target for one record does not reach (1.6 us on the fixture, more for accounts with many resting orders).

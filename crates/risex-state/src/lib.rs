@@ -17,6 +17,7 @@ pub mod reduce;
 pub mod sol;
 pub mod state;
 pub mod taker;
+pub mod touched;
 
 /// The state's hash maps. Their keys are ids and addresses, looked up several times per transaction, and
 /// `foldhash` is three to four times faster on them than the default `SipHash`. It is still seeded at random.

@@ -101,7 +101,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
 ) -> eyre::Result<FollowReport> {
     let mut follower = Follower::new(Digest::default());
     let mut check = SealCheck::default();
-    let on_item = async |item: &Ordered| {
+    let on_item = async |item: &Ordered, _: Option<std::time::Instant>| {
         check.on(item, &mut follower);
         ControlFlow::Continue(())
     };

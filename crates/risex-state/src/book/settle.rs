@@ -153,6 +153,7 @@ impl Book {
         if let Some(order) = self.orders.get_mut(&chunk.maker.0) {
             order.claimed += chunk.steps;
         }
+        self.note(chunk.maker.0);
         if let Some(level) = self.levels.get_mut(&chunk.tick) {
             level.segment_offset += chunk.steps;
         }

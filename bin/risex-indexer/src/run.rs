@@ -213,62 +213,53 @@ impl RunReport {
     }
 }
 
-/// Writes the sealed state as of `block` on a blocking thread and logs the outcome when the write ends.
+/// Runs `write` on a blocking thread and logs the outcome when it ends, `what` naming what is written.
 /// Whether it was written.
-fn write_snapshot(
-    path: PathBuf,
-    chain_id: u64,
-    (block, hash, timestamp): (u64, B256, u64),
-    state: State,
+fn spawn_write<E: std::fmt::Display + Send + 'static>(
+    what: &'static str,
+    block: u64,
+    write: impl FnOnce() -> Result<(), E> + Send + 'static,
 ) -> JoinHandle<bool> {
     tokio::spawn(async move {
-        let write = tokio::task::spawn_blocking(move || {
-            risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ())
-        });
-        match write.await {
+        match tokio::task::spawn_blocking(write).await {
             Ok(Ok(())) => {
-                info!(block, "snapshot written");
+                info!(block, "{what} written");
                 true
             }
             Ok(Err(error)) => {
-                error!(block, %error, "snapshot write failed");
+                error!(block, %error, "{what} write failed");
                 false
             }
             Err(error) => {
-                error!(block, %error, "snapshot write failed");
+                error!(block, %error, "{what} write failed");
                 false
             }
         }
     })
 }
 
-/// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`, on a
-/// blocking thread, and logs the outcome. Whether it was written.
+/// Writes the sealed state as of `block` to `path`. Whether it was written.
+fn write_snapshot(
+    path: PathBuf,
+    chain_id: u64,
+    (block, hash, timestamp): (u64, B256, u64),
+    state: State,
+) -> JoinHandle<bool> {
+    spawn_write("snapshot", block, move || {
+        risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ())
+    })
+}
+
+/// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`. Whether it
+/// was written.
 fn write_history_snapshot(
     dir: PathBuf,
     chain_id: u64,
     point: (u64, B256, u64),
     state: State,
 ) -> JoinHandle<bool> {
-    tokio::spawn(async move {
-        let block = point.0;
-        let write = tokio::task::spawn_blocking(move || {
-            risex_history::write_snapshot(&dir, chain_id, point, &state)
-        });
-        match write.await {
-            Ok(Ok(_)) => {
-                info!(block, "history snapshot written");
-                true
-            }
-            Ok(Err(error)) => {
-                error!(block, %error, "history snapshot write failed");
-                false
-            }
-            Err(error) => {
-                error!(block, %error, "history snapshot write failed");
-                false
-            }
-        }
+    spawn_write("history snapshot", point.0, move || {
+        risex_history::write_snapshot(&dir, chain_id, point, &state).map(|_| ())
     })
 }
 

@@ -23,8 +23,13 @@ Goals:
   the same accounts, the same verdict (liquidatable or closeout), the same accounts reported as unknown.
 - **Incremental.** A transaction costs work in proportion to the accounts it can have changed. A price change
   costs work in proportion to the accounts whose verdict it can have changed.
-- **Inline.** Cheap enough to run in the follow loop on the pending state, right after the transaction that
-  caused the change, with no copy of the state and no second thread for detection.
+- **Scales by width.** (Owner's requirement, 2026-11-15.) Detection must use more cores, and more machines,
+  as accounts grow: the accounts are split into shards that share nothing, each shard needs only its own
+  accounts' risk records and the market prices, and a price change is worked on by all shards at once. The
+  one thing that stays on a single thread is applying the chain's transactions in order.
+- **Nothing on the loop grows with accounts.** The follow loop pays per transaction only for the accounts
+  that transaction touched. A price change costs the loop a handful of numbers to publish, whatever the
+  number of accounts. No copy of the state is made for detection.
 - **In-process delivery.** The keeper links these crates and receives changes ("became unhealthy", "became
   healthy", "verdict changed") through a bounded queue the loop never waits on. (Owner's decision.)
 - **No cost to the live path** beyond the detection itself, which is measured as its own stage.
@@ -102,11 +107,22 @@ C's bookkeeping and is harder to prove exact.
                             │
                             └─ touched: accounts, markets      (new, drained per transaction)
                                          │
-                       monitor  <────────┘   reads the state, owns: who holds which market,
-                          │                  the current verdict of every unhealthy or unknown unit,
-                          │                  (step C) each healthy unit's wake-up thresholds
-                          └─ changes ──> bounded queue ──> the keeper (in process)
+              publisher (on the loop) <──┘   for each touched account: fold it once, emit its RISK RECORD
+                    │                        for each touched market: emit its PRICES and shared factors
+                    │   updates, in order, each stamped with (block, transaction)
+        ┌───────────┼───────────┐
+     shard 0     shard 1  …  shard N-1       account -> shard by user id. A shard holds its accounts'
+        │           │           │            records, the market table, the verdicts, (step C) the
+        └───────────┼───────────┘            wake-up thresholds. It never reads the state.
+                    └─ changes ──> the keeper (in process), one executor per shard if wanted
 ```
+
+The split that makes width possible: the loop turns state into **risk records**, and everything that grows
+with accounts (who holds which market, re-checking on a price change, the thresholds) lives in the shards,
+which are a pure function of the ordered updates they receive. A shard can therefore be a direct call on the
+loop's thread (one shard, the lowest latency at today's size), a thread, or later a process on another
+machine fed the same updates; the logic is the same code in all three. "The monitor" below means the
+publisher and the shards together.
 
 ### 5.1 What the reducer reports
 
@@ -139,20 +155,30 @@ of all marks, presence included.
 Not inputs, and so not reported (checked): fee tiers (the rate is frozen on the order when it is placed),
 token decimals (used when reducing only), the per-transaction scratch lists; orders do not expire by time.
 
-### 5.2 The monitor (step B)
+### 5.2 Risk records, the publisher and the shards (step B)
 
-Lives beside the views (`risex-views`), pure logic, no IO. It owns:
+**A risk record** is one account's inputs to the margin fold with the market-wide values left out: its stored
+collateral and, per active market, exactly what `MarketInput` holds for that account (projected position,
+pending realized profit, resting sizes, order notional, gaps), or the reason that leg is unknown. The
+market-wide values (`mark`, accumulated funding, the maintenance factor) come from a **market table**. A record
+plus the table gives the account's verdicts by the existing functions (`market_facts`, `balances`, `isolated`,
+`health`): the shards call the same arithmetic the views call, there is no second copy of a formula.
 
-- for each market, the accounts active in it (a position with a size, or an order), and for each account its
-  active markets: the same definition the sweep uses, maintained from the touched accounts;
-- the current verdict of every unit that is not healthy, and the units whose verdict is unknown (a market
-  without a mark, a book or gaps: the views' `Unknown`), so that "unknown" is reported and not dropped;
-- for each market, the served prices it last saw.
+**The publisher** runs on the loop, beside the views (`risex-views`), pure logic. After each transaction it
+folds each touched account once from the state (its active markets come from the state, as the sweep finds
+them) and emits the record; for each touched market whose served prices or shared factors really changed it
+emits that market's row of the table. It keeps the marks it last published, for the comparisons of 5.1. This
+is all the loop pays: nothing in it grows with the number of accounts.
 
-After a transaction: every touched account is re-checked exactly (one fold over its active markets); for every
-touched market whose served prices or shared inputs really changed, every account active in it is re-checked.
-A re-check that changes a unit's verdict produces a change. An account with no active market is checked only
-when touched (its balance alone can still put it below a zero margin).
+**A shard** owns the accounts whose user id maps to it. It keeps: their records; the market table; for each
+market, which of its accounts are active there; the verdict of every unit that is not healthy and the units
+whose verdict is unknown, so that "unknown" is reported and not dropped. On a record: it replaces the
+account's record and re-checks that account. On a market row: it re-checks every account of its own that is
+active in that market. A re-check that changes a unit's verdict produces a change. An account with no active
+market is checked only when its record arrives (its balance alone can still put it below a zero margin).
+
+Updates reach every shard in the order the loop produced them. Market rows go to all shards, a record to its
+own shard only. Shards share nothing and never wait for each other.
 
 **What "unknown" is compared with.** `unhealthy` drops units without a verdict, so the reference for them is:
 an account whose `cross_health` is `None`, and an Isolated leg whose `unknown` is set, in the sweep's views.
@@ -167,20 +193,26 @@ a state with a book dropped it compares the market set and the Isolated units of
 **A reducer error on the pending side.** Today it is counted and logged, and the pending state is put right
 only at the next seal, where a pending state that differs from the sealed one is rolled back. The monitor
 would otherwise report from a state known to be wrong. (My call: on a pending reducer error the monitor emits
-"suspect since this block and transaction" and goes on; the seal's rollback rebuilds it and the consumer gets
-the full set, so the doubt lasts at most one block. The consumer decides whether to act while suspect.)
+"suspect since this block and transaction" and goes on; the seal's rollback publishes again what the block
+touched and the consumer is told the doubt is over, so it lasts at most one block. The consumer decides whether to act while suspect.)
 
-On start-up and after a rollback the monitor is rebuilt from the state by one pass over the accounts that have
-anything at stake. (My call: a rollback copies the sealed state over the pending one, so the monitor would
-need the same copy or an undo log; a rebuild is simpler and rollbacks have been zero in recent runs. If
-rollbacks return, the rebuild's cost is the thing to revisit.)
+**Start-up** publishes every account that has anything at stake and the whole market table: one pass, split
+over the cores, since folding an account only reads the state.
+
+**A rollback** copies the sealed state over the pending one. The publisher keeps the set of accounts and
+markets it published since the last seal; after a rollback it publishes those again from the restored state,
+and the shards overwrite. The cost follows what one block touched, not the number of accounts. (My call, in
+place of rebuilding everything: a full rebuild would grow with accounts and make a rollback expensive exactly
+when the system is large.)
 
 ### 5.3 Wake-up thresholds (step C)
 
 Only for healthy units; a unit that is unhealthy or unknown is always re-checked when one of its markets moves
 (they are few).
 
-At each exact check of a healthy unit the monitor computes its slack (balance minus margin) and, per market it
+Thresholds live inside each shard, for its own accounts; nothing about them crosses shards.
+
+At each exact check of a healthy unit the shard computes its slack (balance minus margin) and, per market it
 is exposed to, the sensitivity of section 3. The unit stays healthy while the sum over its markets of
 `sensitivity * |mark move since the check|` is below the slack. The slack is split equally over the unit's
 markets, which gives each market an allowed move; the unit registers in each of those markets a threshold: that
@@ -197,16 +229,38 @@ disappearing) goes through step B's exact re-check, which also registers the uni
 
 ### 5.4 Delivery
 
-The loop owns the monitor and, after each pending transaction, passes its changes to the consumer through a
-bounded queue with a push that never waits. A message is either a set of changes, with the block and
-transaction that caused it and the time the shred was received, or the full current set. If a push finds the
-queue full, the loop notes that the consumer is behind, and the next message it manages to queue is the full
-set. The orderer's output does not carry the shred's receive time today; the loop has to pass it along. Each
+Each shard passes its changes to the consumer through a bounded queue with a push that never waits. A message
+is either a set of changes, with the block and transaction that caused it and the time the shred was
+received, or that shard's full current set. If a push finds the queue full, the shard notes that the consumer
+is behind, and the next message it manages to queue is the full set. The same rule holds between the loop and
+a shard that runs on its own thread: the loop never waits for a shard; a shard that falls behind is told to
+start over and is sent its accounts again. The orderer's output does not carry the shred's receive time today; the loop has to pass it along. Each
 "became unhealthy" entry carries the unit's balance and margin and the account's address, so the
 consumer needs nothing else to act.
 
 Only the pending side is monitored. A consumer that wants "sealed" certainty waits for the block; this design
 does not provide it.
+
+### 5.5 How it scales, and where it does not
+
+| Growth | What absorbs it |
+|---|---|
+| More accounts | More shards: each holds a fraction of the records and re-checks a fraction of a market's holders, all at once. Step C then cuts each shard's work to its accounts near the line. |
+| A violent move that wakes thousands of accounts | The same: the woken set is spread over the shards, so the time is the largest shard's share. |
+| More transactions a second | The loop's work per transaction is the reducer plus one fold per touched account; it does not depend on accounts. A faster core raises this ceiling directly. |
+| More machines | A replica runs the whole indexer from the same chain stream and holds the same state. Shards are assigned to keepers by number, so two keepers never act on the same account, and execution, the slow part, spreads over machines. A shard fed over a socket on another machine is the same code; the transport is not built now. |
+| A keeper or machine lost | Another replica takes its shard numbers; it is in step within its start-up time. |
+
+What does not scale by width, stated so that nobody assumes otherwise:
+
+- **Applying transactions.** The chain is one ordered sequence and each transaction depends on those before
+  it, so the reducer is one thread. At 0.5 µs a transaction it is far from a limit, and the sequencer must
+  execute the same transactions at a far higher cost each. Splitting the reducer by market is not designed.
+- **The state is not sharded.** A Cross account spans markets, so every replica holds all of it (about 34 MB
+  now, about 2 GB at fifty times the accounts).
+- **The copy of the whole state on a rollback and for a snapshot** (about 3 ms now) grows with accounts. This
+  design no longer adds to it, but does not remove it; that is its own project (an undo log, or a state that
+  shares structure between copies).
 
 ## 6. What must stay true
 
@@ -216,7 +270,12 @@ does not provide it.
   the line in both directions. Verdicts and unknowns included. 0 differences.
 - **The same under step C as under step B**, and a property test on random states and price paths holds both to
   the full pass.
-- **A rebuild equals the maintained monitor** at any point (start-up and rollback are the same code).
+- **The same for any number of shards:** 1, 4 and 16 give the same units and verdicts, whether a shard is
+  called directly or runs on its own thread.
+- **A record reproduces the fold:** for every account, the verdicts from its record and the market table equal
+  the verdicts of its view.
+- **A fresh start equals the maintained shards** at any point, and after a rollback the shards equal a fresh
+  start from the restored state.
 - **The reducer is not slower.** With reporting off: the replay and the reducer benchmark unchanged. With it
   on: measured and stated; the target is under 3 % of the reducer's time.
 - **The live path is not slower** apart from the new stage, which is timed on its own (`detect`), and the time
@@ -234,6 +293,12 @@ per-account costs in that benchmark.
 | A price change in one market, median | under 250 µs | under 50 µs |
 | The same at 16 times the accounts | grows with the market's holders | under twice the 1x figure |
 | Every market's mark moving in one transaction | about the lean full pass (1 ms) | follows the units near the line |
+| The 16x state on 1, 4 and 8 shard threads | time falls close to in proportion to the shards | the same |
+| What the loop pays for a price change | publishing the changed rows: under 2 µs | the same |
+
+With one shard called directly there is no hand-over between threads; with several, each update crosses a
+queue to a thread, which measured 9 to 25 µs for the shred hand-over in this codebase. So one shard is the
+faster choice until a price change costs more than that, and the benchmark decides where that point is.
 
 ## 8. Left to the builder
 
@@ -241,6 +306,8 @@ per-account costs in that benchmark.
   without projecting the whole book (the sweep's per-book projection kept and invalidated when the book
   changes is one way). The target is about 1 µs per account; if it cannot be reached, say what it is.
 - The exact places in the reducer where the two lists are filled, and their representation.
+- The record's layout (it is sent on every touch, so it should be small and cheap to move), the map from a
+  user id to a shard, and how updates reach shard threads in order without the loop waiting.
 - The queue type and its length; the shape of the change message.
 - Whether step C's budget is split equally or by sensitivity, decided by its benchmark.
 - How the loop exposes the monitor to an in-process consumer (the `run` function's interface).
@@ -248,8 +315,10 @@ per-account costs in that benchmark.
 ## 9. Order of work
 
 1. The reducer's touched lists, proven complete by step B's equality with the full pass.
-2. Step B: the monitor, the rebuild, delivery, and the proof and timings of sections 6 and 7.
-3. Step C, kept only if its benchmark improves on B and the equality holds.
+2. Step B with one shard called directly: records, the publisher, the shard, start-up, rollback, delivery,
+   and the proof and timings of sections 6 and 7.
+3. Several shards on threads: the same proof for 1, 4 and 16, and the width timings.
+4. Step C inside the shard, kept only if its benchmark improves on B and the equality holds.
 
 This comes after the cleanup plan (plan 19), which moves and splits the files it touches, and is independent of
 the query API (plan 20).

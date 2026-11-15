@@ -8,9 +8,8 @@ use std::{
 };
 
 use alloy::{
-    eips::BlockNumberOrTag,
     primitives::{Address, Bytes, I256, U256, address},
-    providers::{Provider, RootProvider},
+    providers::RootProvider,
     sol,
     sol_types::SolCall,
 };
@@ -23,11 +22,10 @@ use risex_views::{
     sweep, unhealthy,
 };
 use serde::Serialize;
-use serde_json::json;
 use url::Url;
 
 use crate::{
-    chain::{retry, view},
+    chain::{call_or_revert, view},
     replay::{
         active_markets, getActiveMarketsCall, getCrossMarginBalanceCall, getPerpsPricesCall,
         getTotalCrossInitialMarginCall, getTotalCrossMaintenanceMarginCall,
@@ -400,21 +398,9 @@ fn answer<C: SolCall>(data: Option<&Bytes>) -> eyre::Result<Option<C::Return>> {
 
 /// One call on its own: `None` when the node answers that the execution reverted.
 async fn alone(provider: &RootProvider, call: &Call3, block: u64) -> eyre::Result<Option<Bytes>> {
-    let params = (
-        json!({ "to": call.target, "data": call.callData }),
-        BlockNumberOrTag::Number(block),
-    );
-    retry(|| async {
-        match provider.raw_request("eth_call".into(), &params).await {
-            Ok(data) => Ok(Some(data)),
-            Err(e) => match e.as_error_resp() {
-                Some(resp) if resp.code == 3 || resp.message.contains("revert") => Ok(None),
-                _ => Err(e.into()),
-            },
-        }
-    })
-    .await
-    .wrap_err_with(|| format!("call on {} at block {block}", call.target))
+    call_or_revert(provider, call.target, &call.callData, block)
+        .await
+        .wrap_err_with(|| format!("call on {} at block {block}", call.target))
 }
 
 /// The return data of `calls` at `block`, in order; `None` = reverted. Sent as `aggregate3` batches of

@@ -9,6 +9,10 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+# `reqwest` is named only to turn on gzip in the client alloy builds (see below), so no source imports it.
+[package.metadata.cargo-machete]
+ignored = ["reqwest"]
+
 [features]
 default = ["rpc", "shred"]
 # The archive RPC source. The readers of the log (risex-log, -history, -index) and the orderer need only the

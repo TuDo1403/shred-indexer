@@ -16,9 +16,15 @@ risex-state.workspace = true
 [dev-dependencies]
 # Test-only: events for the reducer, to reach states only it can produce.
 risex-abi.workspace = true
+risex-log.workspace = true
+risex-source.workspace = true
 criterion = "0.7"
 risex-store.workspace = true
 
 [[bench]]
 name = "views"
+harness = false
+
+[[bench]]
+name = "risk"
 harness = false

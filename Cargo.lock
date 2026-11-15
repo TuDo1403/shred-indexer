@@ -3963,6 +3963,8 @@ dependencies = [
  "alloy",
  "criterion",
  "risex-abi",
+ "risex-log",
+ "risex-source",
  "risex-state",
  "risex-store",
 ]

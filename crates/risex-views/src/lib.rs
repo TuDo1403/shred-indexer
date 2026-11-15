@@ -5,8 +5,13 @@
 
 mod account;
 mod market;
+mod risk;
 mod sweep;
 
 pub use account::{AccountView, MarketLeg, Unknown, account_view, fold_account};
 pub use market::{MarketView, market_view, size_until_price};
+pub use risk::{
+    Leg, LegInput, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, market_row, record,
+    verdicts,
+};
 pub use sweep::{sweep, unhealthy};

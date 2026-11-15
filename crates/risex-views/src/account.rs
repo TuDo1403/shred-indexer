@@ -2,6 +2,7 @@
 //! mirrored positions, pending chunks, orders, gaps, marks and funding. The arithmetic is
 //! `risex_state::margin`'s; this module only gathers its inputs.
 
+use crate::risk::LegInput;
 use alloy::primitives::{I256, U256};
 use risex_state::{
     book::{Book, ProjectedChunk},
@@ -156,19 +157,22 @@ pub(crate) fn fold_with(
 /// Diverges: sums every token with a balance where the contract walks its supported tokens, which the
 /// reducer does not track (`SupportedTokenUpdated`). The two differ only for a balance left in a token
 /// whose support was removed.
-fn stored(state: &State, user: u32) -> Option<I256> {
+pub(crate) fn stored(state: &State, user: u32) -> Option<I256> {
     state.balance_tokens().try_fold(I256::ZERO, |sum, token| {
         sum.checked_add(state.balance(token, user))
     })
 }
 
-/// Fills `leg` as far as the state knows its inputs; the error is the first input it does not know.
-fn fill(
+/// The leg's inputs that do not depend on a market-wide value (the mark, the accumulated funding, the
+/// maintenance factor): filled into `leg` as far as the state knows them, and returned when it knows them
+/// all. The error is the first input it does not know. A record is gathered by this too, so that a record
+/// and a view cannot disagree about a leg.
+pub(crate) fn gather(
     leg: &mut MarketLeg,
     state: &State,
     user: u32,
     chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
-) -> Result<(), Unknown> {
+) -> Result<LegInput, Unknown> {
     let math = |_: MathError| Unknown::Projection;
     let stored = leg.position;
     let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
@@ -217,14 +221,34 @@ fn fill(
         None if leg.buy.is_zero() && leg.sell.is_zero() => Gaps::default(),
         None => return Err(Unknown::NoGaps),
     };
-    let prices = state.prices(leg.market).ok_or(Unknown::NoMark)?;
-    let input = MarketInput {
+    Ok(LegInput {
         position: leg.position,
         pnl: projected.pnl,
         buy: leg.buy,
         sell: leg.sell,
         order_notional: leg.order_notional,
         gaps,
+    })
+}
+
+/// Fills `leg` as far as the state knows its inputs; the error is the first input it does not know.
+fn fill(
+    leg: &mut MarketLeg,
+    state: &State,
+    user: u32,
+    chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+) -> Result<(), Unknown> {
+    let math = |_: MathError| Unknown::Projection;
+    let gathered = gather(leg, state, user, chunks)?;
+    let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
+    let prices = state.prices(leg.market).ok_or(Unknown::NoMark)?;
+    let input = MarketInput {
+        position: gathered.position,
+        pnl: gathered.pnl,
+        buy: gathered.buy,
+        sell: gathered.sell,
+        order_notional: gathered.order_notional,
+        gaps: gathered.gaps,
         mark: prices.mark,
         accumulated_funding: market.funding.accumulated,
         maintenance_margin_factor: market.maintenance_margin_factor,

@@ -146,3 +146,136 @@ pub fn base(collateral: i128) -> State {
     s.set_balance(USDC, USER, i(collateral));
     s
 }
+
+// Reference and record sides of the monitor's equality, shared by the record and monitor tests.
+
+use risex_state::margin::Health;
+use risex_views::{MarketTable, UnitVerdict, Verdict, market_row, record, sweep, verdicts};
+use std::{collections::BTreeMap, path::Path};
+
+pub type Units = BTreeMap<(u32, Option<u16>), UnitVerdict>;
+
+fn verdict_of(health: Health) -> Verdict {
+    match health {
+        Health::Healthy => Verdict::Healthy,
+        Health::Liquidatable => Verdict::Liquidatable,
+        Health::Closeout => Verdict::Closeout,
+    }
+}
+
+/// Every unit of the full pass: the Cross unit of each account it lists, and each Isolated leg that has a
+/// position with a size or whose inputs are unknown.
+pub fn sweep_units(state: &State) -> Units {
+    let mut units = Units::new();
+    for view in sweep(state) {
+        let cross = UnitVerdict {
+            market: None,
+            verdict: view.cross_health.map_or(Verdict::Unknown, verdict_of),
+            balance: view
+                .cross_health
+                .and(view.balances)
+                .map(|b| b.cross_balance),
+            margin: view.cross_health.and(view.total).map(|t| t.mm),
+        };
+        units.insert((view.user, None), cross);
+        for leg in &view.markets {
+            if leg.position.margin_mode != MarginMode::Isolated {
+                continue;
+            }
+            let unit = if leg.unknown.is_some() {
+                UnitVerdict {
+                    market: Some(leg.market),
+                    verdict: Verdict::Unknown,
+                    balance: None,
+                    margin: None,
+                }
+            } else if let (Some(own), Some(health)) = (leg.isolated, leg.isolated_health) {
+                UnitVerdict {
+                    market: Some(leg.market),
+                    verdict: verdict_of(health),
+                    balance: Some(own.balance),
+                    margin: Some(own.mm),
+                }
+            } else {
+                continue;
+            };
+            units.insert((view.user, Some(leg.market)), unit);
+        }
+    }
+    units
+}
+
+/// The market table of a state.
+pub fn table_of(state: &State) -> MarketTable {
+    let mut table = MarketTable::new();
+    for (id, _) in state.markets() {
+        table.set(market_row(state, id).unwrap());
+    }
+    table
+}
+
+/// The units of `users` from their records and `table`.
+pub fn record_units(
+    state: &State,
+    users: impl IntoIterator<Item = u32>,
+    table: &MarketTable,
+) -> Units {
+    let mut units = Units::new();
+    let mut out = Vec::new();
+    for user in users {
+        out.clear();
+        verdicts(&record(state, user), table, &mut out);
+        for unit in &out {
+            units.insert((user, unit.market), *unit);
+        }
+    }
+    units
+}
+
+/// Every user a full pass lists, ascending.
+pub fn users_of(state: &State) -> Vec<u32> {
+    sweep(state).iter().map(|view| view.user).collect()
+}
+
+/// `state` after the mark of `market` has been scaled by `num / den`: every input of the mark is.
+pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
+    let mut state = state.clone();
+    let scale = |x: U256| x * U256::from(num) / U256::from(den);
+    let oracle = state.oracle_mut();
+    let m = *oracle.market(market).unwrap();
+    for feed in [m.index_feed, m.mark_feed].into_iter().flatten() {
+        let feed = oracle.feed_mut(feed);
+        feed.stork_value = I256::from_raw(scale(feed.stork_value.into_raw()));
+        feed.fallback_price = scale(feed.fallback_price);
+    }
+    let m = oracle.market_mut(market);
+    m.impact_bid = scale(m.impact_bid);
+    m.impact_ask = scale(m.impact_ask);
+    m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
+    state
+}
+
+/// The replay fixture's state before its first block, and its blocks.
+pub fn fixture() -> (State, Vec<risex_source::Block>) {
+    let dir = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/replay"
+    ));
+    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
+    let blocks = risex_log::Reader::open(dir)
+        .unwrap()
+        .blocks(26_946_853, 26_946_952)
+        .map(|block| block.unwrap().to_block())
+        .collect();
+    (state, blocks)
+}
+
+/// Applies one block as a replay does.
+pub fn apply_block(state: &mut State, block: &risex_source::Block) {
+    state.begin_block(block.timestamp);
+    for tx in &block.txs {
+        state.apply_tx(&tx.logs);
+        state.opened_markets();
+        state.take_inexact();
+    }
+}

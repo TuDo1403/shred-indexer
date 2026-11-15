@@ -94,7 +94,7 @@ pub fn build_index(
         // A failure here (an unreadable anchor, a reducer error on the way to a block) must not stop the other
         // tables from following the log: the pass is tried again at the next one.
         match index_inexact(index, log, stop, &sealed, &mut report) {
-            Err(e @ IndexError::Engine(_)) => return Err(e),
+            Err(InexactError::Index(e @ IndexError::Engine(_))) => return Err(e),
             Err(e) => tracing::warn!(error = %e, "the inexact pass failed; the other tables go on"),
             Ok(()) => {}
         }
@@ -130,6 +130,22 @@ fn finish(
         .map(|(a, b)| b - a + 1)
         .sum();
     report
+}
+
+/// What the inexact pass fails with: the store, or the state engine it replays from. Only this pass uses the
+/// engine, so the readers of the store never see the second.
+#[derive(Debug, thiserror::Error)]
+enum InexactError {
+    #[error(transparent)]
+    Index(#[from] IndexError),
+    #[error("history: {0}")]
+    History(#[from] risex_history::HistoryError),
+}
+
+impl From<risex_log::LogError> for InexactError {
+    fn from(error: risex_log::LogError) -> Self {
+        Self::Index(error.into())
+    }
 }
 
 /// Ranges that overlap or touch, merged, ascending.
@@ -381,7 +397,7 @@ fn index_inexact(
     stop: &AtomicBool,
     sealed: &[(u64, u64)],
     report: &mut BuildReport,
-) -> Result<(), IndexError> {
+) -> Result<(), InexactError> {
     if sealed.is_empty() || !risex_history::anchors_dir(log).is_dir() {
         return Ok(());
     }
@@ -428,7 +444,7 @@ fn replay_inexact(
     history: &History,
     (from, to): (u64, u64),
     report: &mut BuildReport,
-) -> Result<(), IndexError> {
+) -> Result<(), InexactError> {
     let started = Instant::now();
     let mut state = history.state_at(from - 1, None)?.state;
     let reader = Reader::open(log)?;

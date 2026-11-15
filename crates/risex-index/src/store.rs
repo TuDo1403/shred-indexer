@@ -65,9 +65,6 @@ pub enum IndexError {
     /// The event log could not be read.
     #[error("log: {0}")]
     Log(#[from] risex_log::LogError),
-    /// The state engine could not give a state to replay from.
-    #[error("history: {0}")]
-    History(#[from] risex_history::HistoryError),
     /// A number that does not fit its key: the builder stops instead of truncating it.
     #[error("too many {0}")]
     Overflow(&'static str),

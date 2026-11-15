@@ -207,3 +207,19 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
         })
     );
 }
+
+/// The units a full pass finds in a snapshot, to set beside a run's `units_now`:
+/// `RISEX_SNAPSHOT=<file> cargo test --release -p risex-indexer --test monitor_log -- --ignored --nocapture snapshot`.
+#[test]
+#[ignore = "needs RISEX_SNAPSHOT"]
+fn the_units_of_a_snapshot() {
+    let Some(path) = env("RISEX_SNAPSHOT") else {
+        return;
+    };
+    let (header, state) = risex_store::read(std::path::Path::new(&path)).unwrap();
+    println!(
+        "block {}: {} units not healthy",
+        header.block,
+        reference(&state).len()
+    );
+}

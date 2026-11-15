@@ -1211,6 +1211,50 @@ async fn a_stalled_log_does_not_delay_the_loop() {
     assert!(report.ok());
 }
 
+/// Serves `blocks` and panics on any other: the fetch task dies, and `drive` returns the error.
+struct PanicsPast(Vec<Block>);
+
+impl BlockSource for PanicsPast {
+    async fn block(&mut self, number: u64) -> Result<Block, risex_source::SourceError> {
+        Ok(self
+            .0
+            .iter()
+            .find(|b| b.number == number)
+            .cloned()
+            .unwrap_or_else(|| panic!("the source has no block {number}")))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_fails_still_hands_the_log_writer_every_block_it_pushed() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = risex_log::spawn_with(log_config(dir.path()), {
+        let seen = std::sync::Arc::clone(&seen);
+        move |block: &risex_log::LoggedBlock| {
+            // Slow enough that the run is over before the writer has taken the queue.
+            std::thread::sleep(Duration::from_millis(100));
+            seen.lock().unwrap().push(block.number);
+            Ok(())
+        }
+    })
+    .unwrap();
+    let grids = Grids::new(Err("no market was opened".to_owned()));
+    let result = run_from_logged(
+        dir.path(),
+        PanicsPast(with_snapshot_block(blocks(3))),
+        Vec::new(),
+        &options(),
+        &grids,
+        std::future::pending(),
+        pending(),
+        Some(log),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(*seen.lock().unwrap(), [START, START + 1, START + 2]);
+}
+
 // History: snapshots written while the run goes on, the stop recorded when it ends itself, and a run that
 // starts from the log.
 

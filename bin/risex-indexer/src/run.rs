@@ -568,8 +568,10 @@ pub async fn run<B: BlockSource + Send + 'static>(
         }
         ControlFlow::Continue(())
     };
-    let followed = drive(start, shreds, sealed, options.poll, stop, hurry, on_item).await?;
-    // The last block is in the queue: wait for the writer to take what it holds. Off the runtime: it syncs.
+    let followed = drive(start, shreds, sealed, options.poll, stop, hurry, on_item).await;
+    // The last block is in the queue: wait for the writer to take what it holds, also when the loop failed:
+    // the blocks pushed are the log's, and a process that ends on the error would drop them from the queue.
+    // Off the runtime: it syncs.
     if let Some(log) = log {
         report.log = Some(
             tokio::task::spawn_blocking(move || log.finish())
@@ -577,6 +579,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
                 .wrap_err("the event log writer")?,
         );
     }
+    let followed = followed?;
     // Before the last write: the two would share the temporary file.
     if let Some(write) = writing {
         reap(write, &mut report).await;

@@ -1,10 +1,12 @@
 //! RISEx perps local-state indexer: the library half of the `risex-indexer` binary.
 
+pub mod ahead;
 pub mod backfill;
 pub mod books;
 pub mod drive;
 pub mod follow;
 pub mod latency;
+pub mod reducer;
 pub mod run;
 pub mod scan;
 pub mod start;

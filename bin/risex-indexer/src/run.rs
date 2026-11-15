@@ -8,7 +8,7 @@
 //! for a verification run that has to see everything that goes wrong.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     future::Future,
     ops::ControlFlow,
     path::PathBuf,
@@ -19,10 +19,10 @@ use std::{
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
 use risex_log::{LogHandle, LogStats};
-use risex_order::{Apply, Follower, Ordered, Stats};
-use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::StreamItem};
+use risex_order::{Follower, Ordered, Stats};
+use risex_source::{BlockSource, shred::StreamItem};
 use risex_state::state::State;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, error, info, warn};
 
@@ -31,218 +31,10 @@ use risex_config::Emitters;
 use crate::{
     drive::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
     latency::{Histogram, Summary},
+    reducer::Reducer,
     start::Start,
     write_jsonl,
 };
-
-/// One reducer error.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ErrorRow {
-    /// Block of the transaction.
-    pub block: u64,
-    /// Position of the transaction in its block.
-    pub tx_index: u32,
-    /// The transaction.
-    pub tx: B256,
-    /// The error.
-    pub error: String,
-}
-
-/// One position the reducer reported as not exact.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InexactRow {
-    /// Block of the transaction.
-    pub block: u64,
-    /// The transaction.
-    pub tx: B256,
-    /// Market of the position.
-    pub market: u16,
-    /// Owner of the position.
-    pub user: u32,
-    /// The `Inexact` variant, by name.
-    pub reason: String,
-}
-
-/// How many of the most recent error rows, and of the inexact rows, a [`Reducer`] keeps. The counts go
-/// on: a process that runs for weeks must not grow with what it reports.
-pub const ROWS_KEPT: usize = 1_000;
-
-/// Appends `row`, dropping the oldest once [`ROWS_KEPT`] are held.
-fn push_capped<T>(rows: &mut VecDeque<T>, row: T) {
-    if rows.len() == ROWS_KEPT {
-        rows.pop_front();
-    }
-    rows.push_back(row);
-}
-
-/// The reducer state as a followed state. Errors and inexact reports are counted and the most recent
-/// are kept with their block and transaction. They are copied with the state: a rollback also takes
-/// back what pending reported.
-#[derive(Debug, Clone)]
-pub struct Reducer {
-    /// The reducer state.
-    pub state: State,
-    /// Reducer errors so far.
-    pub errors: u64,
-    /// The last block a transaction with logs was applied in, or that sealed. 0 before the first.
-    pub last_block: u64,
-    /// The most recent errors, at most [`ROWS_KEPT`].
-    pub error_rows: VecDeque<ErrorRow>,
-    /// The most recent positions reported as not exact, at most [`ROWS_KEPT`].
-    pub inexact: VecDeque<InexactRow>,
-    /// Positions reported as not exact so far, by reason.
-    pub inexact_counts: BTreeMap<String, u64>,
-    /// Markets an `OpenMarket` event created, as `(market, transaction index, transaction)`, in order.
-    /// One per listing, so never trimmed.
-    pub opened: Vec<(u16, u32, B256)>,
-}
-
-impl Reducer {
-    /// A reducer that continues from `state`.
-    pub const fn new(state: State) -> Self {
-        Self {
-            state,
-            errors: 0,
-            last_block: 0,
-            error_rows: VecDeque::new(),
-            inexact: VecDeque::new(),
-            inexact_counts: BTreeMap::new(),
-            opened: Vec::new(),
-        }
-    }
-}
-
-impl Apply for Reducer {
-    fn begin_block(&mut self, block: u64, timestamp: u64) {
-        // Pending may already be in a later block: its time is that block's.
-        if block > self.last_block {
-            self.state.begin_block(timestamp);
-            self.last_block = block;
-        }
-    }
-
-    fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
-        // A transaction without logs changes nothing, and the sealed side may see one that pending never
-        // did: shreds need not carry it.
-        if tx.logs.is_empty() {
-            return;
-        }
-        if block != self.last_block {
-            self.state.begin_block(timestamp);
-            self.last_block = block;
-        }
-        for error in self.state.apply_tx(&tx.logs) {
-            self.errors += 1;
-            let row = ErrorRow {
-                block,
-                tx_index: tx.tx_index,
-                tx: tx.tx_hash,
-                error: error.to_string(),
-            };
-            push_capped(&mut self.error_rows, row);
-        }
-        let opened = self.state.opened_markets();
-        self.opened
-            .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
-        for (market, user, why) in self.state.take_inexact() {
-            let reason = format!("{why:?}");
-            *self.inexact_counts.entry(reason.clone()).or_default() += 1;
-            let row = InexactRow {
-                block,
-                tx: tx.tx_hash,
-                market,
-                user,
-                reason,
-            };
-            push_capped(&mut self.inexact, row);
-        }
-    }
-}
-
-/// A block source that fetches up to `depth` consecutive blocks at once while its caller is behind the
-/// chain, and hands them out in order.
-///
-/// A run starts from a snapshot that is thousands of blocks old, and one block takes most of a second to
-/// fetch: one at a time, catch-up would barely outrun the chain. A block the inner source does not have
-/// yet means the caller reached the tip; from then on blocks are fetched one at a time, so that polling
-/// for the next block costs one request. When the chain is seen to be [`BEHIND`] blocks ahead again (the
-/// endpoint stalled, say) the full depth returns: one at a time would never close the distance.
-#[derive(Debug)]
-pub struct Ahead<B> {
-    source: B,
-    /// Fetches at once while behind.
-    full_depth: usize,
-    /// Fetches at once now: `full_depth`, or 1 at the tip.
-    depth: usize,
-    /// The newest block the caller has seen the chain produce. 0 until it says.
-    tip: u64,
-    /// Fetches in flight, for consecutive blocks.
-    inflight: VecDeque<(u64, JoinHandle<Result<Block, SourceError>>)>,
-}
-
-impl<B> Ahead<B> {
-    /// Fetches up to `depth` blocks of `source` at once.
-    pub const fn new(source: B, depth: usize) -> Self {
-        Self {
-            source,
-            full_depth: depth,
-            depth,
-            tip: 0,
-            inflight: VecDeque::new(),
-        }
-    }
-
-    fn cancel(&mut self) {
-        for (_, task) in self.inflight.drain(..) {
-            task.abort();
-        }
-    }
-}
-
-/// How far the chain must be ahead of the block asked for before [`Ahead`] counts as behind.
-const BEHIND: u64 = 8;
-
-impl<B: BlockSource + Clone + Send + 'static> BlockSource for Ahead<B> {
-    fn chain_tip(&mut self, newest: u64) {
-        self.tip = newest;
-    }
-
-    async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
-        // Only a caller that asks for consecutive blocks is served from the fetches in flight.
-        if self.inflight.front().is_some_and(|(n, _)| *n != number) {
-            self.cancel();
-        }
-        let mut next = self.inflight.back().map_or(number, |(n, _)| n + 1);
-        while self.inflight.len() < self.depth.max(1) {
-            let mut source = self.source.clone();
-            // Bounded here too: a fetch whose handle is dropped must not wait for ever.
-            let task = tokio::spawn(async move { block_in_time(&mut source, next).await });
-            self.inflight.push_back((next, task));
-            next += 1;
-        }
-        let Some((_, task)) = self.inflight.pop_front() else {
-            unreachable!("at least one fetch was started")
-        };
-        let result = task
-            .await
-            .unwrap_or_else(|e| Err(SourceError::Transport(e.to_string())));
-        match &result {
-            // The source has blocks and the chain is far ahead: read ahead again.
-            Ok(_) if self.tip >= number + BEHIND => self.depth = self.full_depth,
-            Ok(_) => {}
-            Err(error) => {
-                // The later blocks would be handed out after a block that was not: fetch them again.
-                self.cancel();
-                // Also when the chain is known to be ahead: a source that lags it and says so is asked
-                // for one block per poll, not for sixteen it cannot have.
-                if matches!(error, SourceError::NotYetAvailable(_)) {
-                    self.depth = 1;
-                }
-            }
-        }
-        result
-    }
-}
 
 /// Where a run reads and writes.
 #[derive(Debug, Clone)]

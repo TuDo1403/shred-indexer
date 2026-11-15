@@ -19,7 +19,8 @@ use common::{VecSource, capture, shreds};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::Emitters;
 use risex_indexer::{
-    run::{BookConfigs, OnError, Reducer, RunOptions, RunPaths, RunReport, run},
+    reducer::Reducer,
+    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, choose_start},
 };
 use risex_log::LogHandle;
@@ -704,7 +705,7 @@ impl risex_source::BlockSource for SlowSource {
 /// the next block does not exist yet, one request is made per poll.
 #[tokio::test(start_paused = true)]
 async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
-    use risex_indexer::run::Ahead;
+    use risex_indexer::ahead::Ahead;
     use risex_source::{BlockSource, SourceError};
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -745,7 +746,7 @@ async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
 /// say), blocks are fetched at the full depth once more.
 #[tokio::test(start_paused = true)]
 async fn catch_up_depth_returns_after_falling_behind() {
-    use risex_indexer::run::Ahead;
+    use risex_indexer::ahead::Ahead;
     use risex_source::{BlockSource, SourceError};
     use std::sync::{Arc, atomic::AtomicU64};
 
@@ -1065,7 +1066,7 @@ async fn opened_market_whose_grid_call_is_never_answered_stops_the_run() {
 /// per poll, not sixteen at a time.
 #[tokio::test(start_paused = true)]
 async fn ahead_asks_once_per_poll_for_a_block_the_endpoint_lacks() {
-    use risex_indexer::run::Ahead;
+    use risex_indexer::ahead::Ahead;
     use risex_source::{BlockSource, SourceError};
     use std::sync::{Arc, atomic::AtomicU64};
 

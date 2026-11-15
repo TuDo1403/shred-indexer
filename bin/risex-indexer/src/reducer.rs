@@ -1,0 +1,134 @@
+//! The reducer as the live run drives it: a state that applies ordered transactions and keeps the rows of what
+//! went wrong.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use alloy::primitives::B256;
+use risex_order::Apply;
+use risex_source::TxLogs;
+use risex_state::state::State;
+use serde::{Deserialize, Serialize};
+
+/// One reducer error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorRow {
+    /// Block of the transaction.
+    pub block: u64,
+    /// Position of the transaction in its block.
+    pub tx_index: u32,
+    /// The transaction.
+    pub tx: B256,
+    /// The error.
+    pub error: String,
+}
+
+/// One position the reducer reported as not exact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InexactRow {
+    /// Block of the transaction.
+    pub block: u64,
+    /// The transaction.
+    pub tx: B256,
+    /// Market of the position.
+    pub market: u16,
+    /// Owner of the position.
+    pub user: u32,
+    /// The `Inexact` variant, by name.
+    pub reason: String,
+}
+
+/// How many of the most recent error rows, and of the inexact rows, a [`Reducer`] keeps. The counts go
+/// on: a process that runs for weeks must not grow with what it reports.
+pub const ROWS_KEPT: usize = 1_000;
+
+/// Appends `row`, dropping the oldest once [`ROWS_KEPT`] are held.
+fn push_capped<T>(rows: &mut VecDeque<T>, row: T) {
+    if rows.len() == ROWS_KEPT {
+        rows.pop_front();
+    }
+    rows.push_back(row);
+}
+
+/// The reducer state as a followed state. Errors and inexact reports are counted and the most recent
+/// are kept with their block and transaction. They are copied with the state: a rollback also takes
+/// back what pending reported.
+#[derive(Debug, Clone)]
+pub struct Reducer {
+    /// The reducer state.
+    pub state: State,
+    /// Reducer errors so far.
+    pub errors: u64,
+    /// The last block a transaction with logs was applied in, or that sealed. 0 before the first.
+    pub last_block: u64,
+    /// The most recent errors, at most [`ROWS_KEPT`].
+    pub error_rows: VecDeque<ErrorRow>,
+    /// The most recent positions reported as not exact, at most [`ROWS_KEPT`].
+    pub inexact: VecDeque<InexactRow>,
+    /// Positions reported as not exact so far, by reason.
+    pub inexact_counts: BTreeMap<String, u64>,
+    /// Markets an `OpenMarket` event created, as `(market, transaction index, transaction)`, in order.
+    /// One per listing, so never trimmed.
+    pub opened: Vec<(u16, u32, B256)>,
+}
+
+impl Reducer {
+    /// A reducer that continues from `state`.
+    pub const fn new(state: State) -> Self {
+        Self {
+            state,
+            errors: 0,
+            last_block: 0,
+            error_rows: VecDeque::new(),
+            inexact: VecDeque::new(),
+            inexact_counts: BTreeMap::new(),
+            opened: Vec::new(),
+        }
+    }
+}
+
+impl Apply for Reducer {
+    fn begin_block(&mut self, block: u64, timestamp: u64) {
+        // Pending may already be in a later block: its time is that block's.
+        if block > self.last_block {
+            self.state.begin_block(timestamp);
+            self.last_block = block;
+        }
+    }
+
+    fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
+        // A transaction without logs changes nothing, and the sealed side may see one that pending never
+        // did: shreds need not carry it.
+        if tx.logs.is_empty() {
+            return;
+        }
+        if block != self.last_block {
+            self.state.begin_block(timestamp);
+            self.last_block = block;
+        }
+        for error in self.state.apply_tx(&tx.logs) {
+            self.errors += 1;
+            let row = ErrorRow {
+                block,
+                tx_index: tx.tx_index,
+                tx: tx.tx_hash,
+                error: error.to_string(),
+            };
+            push_capped(&mut self.error_rows, row);
+        }
+        let opened = self.state.opened_markets();
+        self.opened
+            .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
+        for (market, user, why) in self.state.take_inexact() {
+            let reason = format!("{why:?}");
+            *self.inexact_counts.entry(reason.clone()).or_default() += 1;
+            let row = InexactRow {
+                block,
+                tx: tx.tx_hash,
+                market,
+                user,
+                reason,
+            };
+            push_capped(&mut self.inexact, row);
+        }
+    }
+}

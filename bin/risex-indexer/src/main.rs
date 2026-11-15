@@ -363,7 +363,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     };
     let stats = Arc::new(StreamStats::default());
     let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
-    let source = risex_indexer::run::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
+    let source = risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report = risex_indexer::run::run(
         &paths, &options, start, items, source, &books, stop, hurry, log,
     )

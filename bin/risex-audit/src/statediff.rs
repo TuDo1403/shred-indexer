@@ -11,7 +11,7 @@ use std::{
 
 use alloy::primitives::Address;
 use eyre::{WrapErr, bail, ensure};
-use risex_indexer::{run::InexactRow, write_jsonl};
+use risex_indexer::{reducer::InexactRow, write_jsonl};
 use risex_state::{
     gaps::Gaps,
     reduce::Inexact,

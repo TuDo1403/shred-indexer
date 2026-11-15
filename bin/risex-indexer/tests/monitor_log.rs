@@ -3,6 +3,8 @@
 //!
 //! `RISEX_MONITOR_LOG=<dir> RISEX_MONITOR_FROM=<anchor block> RISEX_MONITOR_TO=<last block>
 //! [RISEX_MONITOR_SHARDS=1] [RISEX_MONITOR_WAKE=1] [RISEX_MONITOR_PERTURB=<every n blocks>]
+//! [RISEX_MONITOR_ROLLBACKS=<every n blocks: half the block is applied, pending is replaced by sealed, the block is applied whole>]
+//! [RISEX_MONITOR_BATCH=<transactions per flush, 1; 0 for a flush at the end of every block>]
 //! cargo test --release -p risex-indexer --test monitor_log -- --ignored --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -75,6 +77,13 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
     // Without the comparison after every block (a full pass each), only the monitor is run: for timing it.
     let check = env("RISEX_MONITOR_NOCHECK").is_none();
     let perturb = env("RISEX_MONITOR_PERTURB").map(|n| n.parse::<u64>().unwrap());
+    let rollbacks = env("RISEX_MONITOR_ROLLBACKS").map(|n| n.parse::<u64>().unwrap());
+    let mut rolled = 0u64;
+    // Transactions noted before a flush; a flush also ends every block, as the loop's seal does.
+    let batch = env("RISEX_MONITOR_BATCH").map_or(1, |n| match n.parse::<usize>().unwrap() {
+        0 => usize::MAX,
+        n => n,
+    });
     let history = risex_history::History::open(&dir).unwrap();
     let mut state = history.state_at(from, None).unwrap().state;
     let largest = state
@@ -89,6 +98,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             wake,
             queue: 1_024,
             shard_queue: 65_536,
+            batch,
             out: None,
             hold: None,
             shard_hold: None,
@@ -115,6 +125,45 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
     let reader = risex_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
         let block = block.unwrap().to_block();
+        // What is noted is published before the block's time moves.
+        let began = Instant::now();
+        monitor.flush(&state);
+        detect += began.elapsed();
+        // A rollback of this block: half of it goes to pending, then pending is replaced by the state the
+        // previous block left (the sealed one), the monitor is told, and the block is applied whole. Every
+        // other time what was noted is published first, as the loop does; the rest leave it unpublished.
+        if rollbacks.is_some_and(|every| (blocks + 1) % every == 0) && block.txs.len() > 1 {
+            let sealed = state.clone();
+            state.begin_block(block.timestamp);
+            for tx in &block.txs[..block.txs.len() / 2] {
+                let report = state.apply_tx(&tx.logs);
+                state.opened_markets();
+                state.take_inexact();
+                let at = At {
+                    block: block.number,
+                    tx: tx.tx_index,
+                };
+                monitor.note_tx(&mut state, !report.is_clean(), at, None);
+            }
+            rolled += 1;
+            if rolled.is_multiple_of(2) {
+                monitor.flush(&state);
+            }
+            state.restore_from(&sealed);
+            monitor.rolled_back(
+                &state,
+                At {
+                    block: block.number,
+                    tx: 0,
+                },
+            );
+            assert_eq!(
+                monitor.units(),
+                reference(&state),
+                "after the rollback of block {}",
+                block.number
+            );
+        }
         state.begin_block(block.timestamp);
         for tx in &block.txs {
             let began = Instant::now();
@@ -127,11 +176,15 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.after_tx(&mut state, !report.is_clean(), at, None);
+            monitor.note_tx(&mut state, !report.is_clean(), at, None);
             detect += began.elapsed();
             most_woken = most_woken.max(monitor.direct_rechecks() - before);
             txs += 1;
         }
+        // And before a seal.
+        let began = Instant::now();
+        monitor.flush(&state);
+        detect += began.elapsed();
         monitor.time_moved(
             &state,
             At {
@@ -202,6 +255,9 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             "most_checked_by_one_tx": most_woken,
             "reducer_us_per_tx": apply.as_micros() as f64 / txs.max(1) as f64,
             "publish_and_shard_us_per_tx": detect.as_micros() as f64 / txs.max(1) as f64,
+            "rollbacks_injected": rolled, "batch": batch, "flushes": report.flushes, "max_batch": report.max_batch,
+            "txs_per_flush": txs as f64 / report.flushes.max(1) as f64,
+            "batch_delay_p50_us": report.batch_delay.p50_us, "batch_delay_p99_us": report.batch_delay.p99_us, "batch_delay_max_us": report.batch_delay.max_us,
             "detect_p50_us": report.detect.p50_us, "detect_p99_us": report.detect.p99_us, "detect_p999_us": report.detect.p999_us, "detect_max_us": report.detect.max_us,
             "queue_overflows": report.queue_overflows, "shard_overflows": report.shard_overflows,
         })

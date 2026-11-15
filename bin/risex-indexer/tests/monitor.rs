@@ -131,6 +131,7 @@ fn monitor(dir: &Path) -> MonitorOptions {
         wake: true,
         queue: 64,
         shard_queue: 1_024,
+        batch: 1,
         out: Some(dir.join("changes.jsonl")),
         hold: None,
         shard_hold: None,
@@ -354,4 +355,78 @@ async fn without_the_flag_nothing_changes() {
     let (_, a) = risex_store::read(&plain.path().join("out.snap")).unwrap();
     let (_, b) = risex_store::read(&monitored.path().join("out.snap")).unwrap();
     assert_eq!(a, b);
+}
+
+/// [`monitor`] with batches of up to 32 transactions.
+fn batched(dir: &Path) -> MonitorOptions {
+    MonitorOptions {
+        batch: 32,
+        ..monitor(dir)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batched_run_reports_what_a_run_of_one_does() {
+    let blocks = blocks(8);
+    let mut units = Vec::new();
+    for options_of in [monitor, batched] {
+        let dir = tempfile::tempdir().unwrap();
+        let report = run_over(
+            dir.path(),
+            blocks.clone(),
+            shreds(&blocks),
+            &options(Some(options_of(dir.path()))),
+        )
+        .await;
+        assert!(report.states_equal);
+        let monitor = report.monitor.unwrap();
+        assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+        units.push((monitor.units_now, monitor.consumed.changes));
+        assert!(monitor.flushes > 0 && monitor.flushes <= 8);
+    }
+    assert_eq!(units[0], units[1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rollback_with_a_batched_monitor_leaves_units_equal_to_a_fresh_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks(3);
+    let mut corrupt = blocks.clone();
+    corrupt[1].txs = vec![withdrawal(7, ALICE)];
+    let report = run_over(
+        dir.path(),
+        blocks,
+        shreds(&corrupt),
+        &options(Some(batched(dir.path()))),
+    )
+    .await;
+    assert_eq!(report.stats.rollbacks, 1);
+    assert!(report.states_equal);
+    let monitor = report.monitor.unwrap();
+    assert!(monitor.rollbacks_republished >= 1);
+    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+    assert_eq!(monitor.units_now, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pending_error_is_suspect_and_cleared_at_the_seal_with_a_batched_monitor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![deposit(9, Address::repeat_byte(0xcc))];
+    let report = run_over(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(Some(batched(dir.path()))),
+    )
+    .await;
+    let monitor = report.monitor.unwrap();
+    assert_eq!(monitor.suspect_periods, 1);
+    let doubts: Vec<_> = lines(dir.path())
+        .into_iter()
+        .filter_map(|line| line.get("suspect").cloned())
+        .collect();
+    assert_eq!(doubts.len(), 2, "{doubts:?}");
+    assert_eq!(doubts[0]["block"], START + 1);
+    assert!(doubts[1].is_null());
 }

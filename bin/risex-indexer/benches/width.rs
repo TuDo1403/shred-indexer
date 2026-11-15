@@ -106,6 +106,7 @@ fn width(c: &mut Criterion) {
                         wake: true,
                         queue: 1_024,
                         shard_queue: 65_536,
+                        batch: 1,
                         out: None,
                         hold: None,
                         shard_hold: None,

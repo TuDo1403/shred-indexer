@@ -71,8 +71,15 @@ pub struct Publisher {
     markets_since_seal: BTreeSet<(u64, u16)>,
     /// The block being published.
     block: u64,
-    touched: Touched,
-    /// The users to publish after one transaction, reused.
+    /// What the transactions noted since the last flush touched, and how many they are.
+    noted: Touched,
+    noted_txs: usize,
+    /// The first transaction noted since the last flush that had a reducer error.
+    suspect: Option<At>,
+    /// What the last transaction noted touched, and how many users it named: drained from the state.
+    scratch: Touched,
+    last_touched: usize,
+    /// The users to publish at one flush, reused.
     users: Vec<u32>,
 }
 
@@ -88,7 +95,11 @@ impl Publisher {
             users_since_seal: BTreeSet::new(),
             markets_since_seal: BTreeSet::new(),
             block: 0,
-            touched: Touched::default(),
+            noted: Touched::default(),
+            noted_txs: 0,
+            suspect: None,
+            scratch: Touched::default(),
+            last_touched: 0,
             users: Vec::new(),
         }
     }
@@ -112,7 +123,7 @@ impl Publisher {
 
     /// How many users the last transaction passed to [`Publisher::after_tx`] had touched, repeats included.
     pub const fn last_touched(&self) -> usize {
-        self.touched.users.len()
+        self.last_touched
     }
 
     /// A shard that was reset gets everything again: the last published rows and the record of each of its
@@ -134,33 +145,75 @@ impl Publisher {
     }
 
     /// After one pending transaction: publishes what `state.take_touched()` names. `errors` is whether the
-    /// transaction had a reducer error.
+    /// transaction had a reducer error. A batch of one: [`Publisher::note_tx`] and [`Publisher::flush`].
     pub fn after_tx(&mut self, state: &mut State, errors: bool, at: At, emit: Emit<'_>) {
-        state.take_touched_into(&mut self.touched);
+        self.note_tx(state, errors, at);
+        self.flush(state, emit);
+    }
+
+    /// Notes what the transaction just applied to `state` touched, and publishes nothing: [`Publisher::flush`]
+    /// folds each account noted since the last flush once, from the state as it is then. Every transaction of
+    /// a batch is of one block, and the caller flushes before the block's time moves, before a seal and before
+    /// a rollback.
+    pub fn note_tx(&mut self, state: &mut State, errors: bool, at: At) {
+        debug_assert!(
+            self.noted_txs == 0 || self.block == at.block,
+            "a batch of notes spans two blocks"
+        );
+        state.take_touched_into(&mut self.scratch);
+        self.last_touched = self.scratch.users.len();
         self.block = at.block;
         if errors {
+            self.suspect.get_or_insert(at);
+        }
+        self.noted.users.extend_from_slice(&self.scratch.users);
+        self.noted.markets.extend_from_slice(&self.scratch.markets);
+        self.noted.oracle |= self.scratch.oracle;
+        self.noted_txs += 1;
+    }
+
+    /// How many transactions were noted since the last flush.
+    pub const fn pending_notes(&self) -> usize {
+        self.noted_txs
+    }
+
+    /// Publishes what was noted since the last flush, from the state as it is now: a doubt first if a
+    /// transaction had a reducer error, the rows of the markets whose prices or shared factors changed, the
+    /// record of every account touched (once, however many transactions touched it), and a commit. Nothing
+    /// when nothing was noted. A change that appears and disappears inside the batch is not reported, which
+    /// is right because the consumer is told the state at the boundary.
+    pub fn flush(&mut self, state: &State, emit: Emit<'_>) {
+        if self.noted_txs == 0 {
+            return;
+        }
+        if let Some(at) = self.suspect.take() {
             emit(None, Update::Suspect(at));
         }
         let mut users = std::mem::take(&mut self.users);
         users.clear();
-        users.extend_from_slice(&self.touched.users);
+        users.extend_from_slice(&self.noted.users);
         // A feed names no market and the block's time moves every market's mark: look at all of them.
-        if self.touched.oracle {
+        if self.noted.oracle {
             for (market, _) in state.markets() {
                 self.publish_checked(state, market, &mut users, emit);
             }
         } else {
-            for at in 0..self.touched.markets.len() {
-                self.publish_checked(state, self.touched.markets[at], &mut users, emit);
+            for at in 0..self.noted.markets.len() {
+                self.publish_checked(state, self.noted.markets[at], &mut users, emit);
             }
         }
         self.publish_users(state, &mut users, emit);
         self.users = users;
+        self.noted.users.clear();
+        self.noted.markets.clear();
+        self.noted.oracle = false;
+        self.noted_txs = 0;
         emit(None, Update::Commit);
     }
 
     /// The pending state's time moved without a transaction: a seal of a block that had none.
     pub fn time_moved(&mut self, state: &State, emit: Emit<'_>) {
+        debug_assert_eq!(self.noted_txs, 0, "the time moves with notes not flushed");
         let mut users = Vec::new();
         for (market, _) in state.markets() {
             self.publish_checked(state, market, &mut users, emit);
@@ -184,20 +237,27 @@ impl Publisher {
     /// Pending was replaced by sealed. Publishes again, from the restored state, what was published since the
     /// last seal, then tells the shards the doubt is over.
     pub fn rolled_back(&mut self, state: &State, emit: Emit<'_>) {
-        let markets = std::mem::take(&mut self.markets_since_seal);
-        let users = std::mem::take(&mut self.users_since_seal);
-        for market in markets
+        let mut markets: BTreeSet<u16> = std::mem::take(&mut self.markets_since_seal)
             .into_iter()
             .map(|(_, market)| market)
-            .collect::<BTreeSet<_>>()
-        {
-            self.publish_market(state, market, emit);
-        }
-        for user in users
+            .collect();
+        let mut users: BTreeSet<u32> = std::mem::take(&mut self.users_since_seal)
             .into_iter()
             .map(|(_, user)| user)
-            .collect::<BTreeSet<_>>()
-        {
+            .collect();
+        // What was noted and not flushed was never published: the shards hold its accounts as they were before
+        // it, which is what the restored state holds unless it differs, and then it is published as the rest.
+        users.extend(self.noted.users.drain(..));
+        markets.extend(self.noted.markets.drain(..));
+        if std::mem::take(&mut self.noted.oracle) {
+            markets.extend(state.markets().map(|(market, _)| market));
+        }
+        self.noted_txs = 0;
+        self.suspect = None;
+        for market in markets {
+            self.publish_market(state, market, emit);
+        }
+        for user in users {
             self.publish_user(state, user, emit);
         }
         // Pending is the sealed state now: nothing is left that a later rollback would have to undo.

@@ -9,7 +9,6 @@
 //! The consumer here logs the changes: it stands where the liquidation keeper will.
 
 use std::{
-    io::Write,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -25,6 +24,11 @@ use serde::Serialize;
 
 use crate::latency::{Histogram, Summary};
 
+mod consumer;
+
+pub use consumer::ConsumerReport;
+use consumer::consume;
+
 /// How the monitor runs.
 #[derive(Debug, Clone)]
 pub struct MonitorOptions {
@@ -39,6 +43,10 @@ pub struct MonitorOptions {
     pub shard_queue: usize,
     /// Where the consumer writes the changes, one JSON line each.
     pub out: Option<PathBuf>,
+    /// How many transactions are noted before the publisher folds the accounts they touched, once each. One
+    /// folds after every transaction. The loop also flushes when no more transactions are ready, before a seal,
+    /// before a rollback and before the block's time moves, so that a batch is never longer than that.
+    pub batch: usize,
     /// A test holds this lock to keep the consumer from taking messages, so that its queue fills.
     pub hold: Option<Arc<Mutex<()>>>,
     /// A test holds this lock to keep the shard threads from taking updates, so that their queues fill.
@@ -110,21 +118,19 @@ pub struct MonitorReport {
     pub max_touched_users: u64,
     /// What the consumer took: messages, changes, and full sets.
     pub consumed: ConsumerReport,
-    /// Publishing and the shards' checks for one transaction (a direct shard's included).
+    /// The batch size the run was given.
+    pub batch: u64,
+    /// Times the noted transactions were published.
+    pub flushes: u64,
+    /// The most transactions one flush published.
+    pub max_batch: u64,
+    /// From a transaction being noted to its flush: what a batch delays a verdict by.
+    pub batch_delay: Summary,
+    /// What one call of the loop into the monitor cost: noting a transaction, with the flush it caused when it
+    /// did, or a flush of its own (a direct shard's check included).
     pub detect: Summary,
     /// From the arrival of a shred to the end of detecting its transaction.
     pub shred_to_detected: Summary,
-}
-
-/// What the consumer counted.
-#[derive(Debug, Default, Serialize)]
-pub struct ConsumerReport {
-    /// Messages taken.
-    pub messages: u64,
-    /// Changes in them.
-    pub changes: u64,
-    /// Of the messages, the full sets.
-    pub fulls: u64,
 }
 
 /// What a shard hands to the consumer: its queue, and whether it has dropped a message.
@@ -413,6 +419,12 @@ pub struct Monitor {
     max_touched: usize,
     detect: Histogram,
     shred_to_detected: Histogram,
+    batch: usize,
+    /// The transactions noted since the last flush: when each was noted and when its shred arrived.
+    noted: Vec<(Instant, Option<Instant>)>,
+    /// The last transaction noted: where the changes of its batch are said to come from.
+    last_at: At,
+    batch_delay: Histogram,
 }
 
 impl Monitor {
@@ -472,7 +484,12 @@ impl Monitor {
             max_touched: 0,
             detect: Histogram::default(),
             shred_to_detected: Histogram::default(),
+            batch: options.batch.max(1),
+            noted: Vec::new(),
+            last_at: At { block: 0, tx: 0 },
+            batch_delay: Histogram::default(),
         };
+        monitor.report.batch = monitor.batch as u64;
         state.report_touched(true);
         let at = At { block: 0, tx: 0 };
         // The start is one batch per shard: what it finds is the state of the market, not changes.
@@ -502,13 +519,61 @@ impl Monitor {
         Ok(monitor)
     }
 
-    /// After one pending transaction. `errors`: the transaction had a reducer error. `received`: when the
-    /// shred that carried it arrived.
+    /// After one pending transaction, published at once: [`Monitor::note_tx`] and [`Monitor::flush`].
     pub fn after_tx(&mut self, state: &mut State, errors: bool, at: At, received: Option<Instant>) {
+        self.note_tx(state, errors, at, received);
+        self.flush(state);
+    }
+
+    /// Before a pending transaction of `block` is applied: the transactions noted so far that are of another
+    /// block are published now, from the state as it is, which the new block's time has not reached. A batch
+    /// is never of two blocks.
+    pub fn before_tx(&mut self, state: &State, block: u64) {
+        if !self.noted.is_empty() && self.last_at.block != block {
+            self.flush(state);
+        }
+    }
+
+    /// After one pending transaction: notes what it touched. When this makes `batch` transactions, they are
+    /// published. `errors`: the transaction had a reducer error. `received`: when the shred that carried it
+    /// arrived.
+    pub fn note_tx(&mut self, state: &mut State, errors: bool, at: At, received: Option<Instant>) {
         let began = Instant::now();
         if errors {
             self.suspect.get_or_insert(at);
         }
+        self.publisher.note_tx(state, errors, at);
+        self.max_touched = self.max_touched.max(self.publisher.last_touched());
+        self.last_at = at;
+        self.noted.push((began, received));
+        if self.noted.len() >= self.batch {
+            self.publish_noted(state);
+        }
+        self.detect.record(began.elapsed());
+    }
+
+    /// Publishes what was noted since the last flush, once for each account touched. The loop calls it when
+    /// no more transactions are ready, before a seal, before a rollback and before the block's time moves.
+    pub fn flush(&mut self, state: &State) {
+        if self.noted.is_empty() {
+            return;
+        }
+        let began = Instant::now();
+        self.publish_noted(state);
+        self.detect.record(began.elapsed());
+    }
+
+    /// How many transactions are noted and not published.
+    pub const fn pending_notes(&self) -> usize {
+        self.noted.len()
+    }
+
+    fn publish_noted(&mut self, state: &State) {
+        let at = self.last_at;
+        // The oldest shred of the batch: the latency a message reports is the longest of its batch.
+        let received = self.noted.iter().find_map(|&(_, received)| received);
+        self.report.max_batch = self.report.max_batch.max(self.noted.len() as u64);
+        self.report.flushes += 1;
         let Self {
             publisher,
             runners,
@@ -521,13 +586,14 @@ impl Monitor {
             at,
             received,
         };
-        publisher.after_tx(state, errors, at, &mut |to, update| fan.send(to, update));
-        self.max_touched = self.max_touched.max(self.publisher.last_touched());
-        self.recover(state, at);
-        self.detect.record(began.elapsed());
-        if let Some(received) = received {
-            self.shred_to_detected.record(received.elapsed());
+        publisher.flush(state, &mut |to, update| fan.send(to, update));
+        for (noted, received) in self.noted.drain(..) {
+            self.batch_delay.record(noted.elapsed());
+            if let Some(received) = received {
+                self.shred_to_detected.record(received.elapsed());
+            }
         }
+        self.recover(state, at);
     }
 
     /// The pending state's time moved at a seal.
@@ -586,6 +652,8 @@ impl Monitor {
             received: None,
         };
         publisher.rolled_back(state, &mut |to, update| fan.send(to, update));
+        // The publisher took what was noted and not published into the republish.
+        self.noted.clear();
         self.report.rollbacks_republished += 1;
         self.recover(state, at);
     }
@@ -657,6 +725,7 @@ impl Monitor {
         let mut report = std::mem::take(&mut self.report);
         report.max_touched_users = self.max_touched as u64;
         report.detect = self.detect.summary();
+        report.batch_delay = self.batch_delay.summary();
         report.shred_to_detected = self.shred_to_detected.summary();
         let mut outboxes = Vec::new();
         for runner in std::mem::take(&mut self.runners) {
@@ -692,69 +761,4 @@ impl Monitor {
         }
         report
     }
-}
-
-/// The consumer: one JSON line per change, and counts.
-fn consume(
-    taken: &Receiver<Message>,
-    mut out: Option<std::io::BufWriter<std::fs::File>>,
-    hold: Option<&Mutex<()>>,
-) -> ConsumerReport {
-    let mut report = ConsumerReport::default();
-    let mut suspect = None;
-    while let Ok(message) = taken.recv() {
-        // Held by a test while it wants the queue to fill.
-        drop(hold.map(Mutex::lock));
-        report.messages += 1;
-        let now = match &message {
-            Message::Changes { suspect, .. } | Message::Full { suspect, .. } => *suspect,
-        };
-        let doubt = (now != suspect).then(|| {
-            serde_json::json!({ "suspect": now.map(|at| serde_json::json!({ "block": at.block, "tx": at.tx })) })
-        });
-        suspect = now;
-        let lines = match &message {
-            Message::Changes {
-                shard, at, changes, ..
-            } => {
-                report.changes += changes.len() as u64;
-                changes
-                    .iter()
-                    .map(|change| change_line(*shard, *at, change))
-                    .collect::<Vec<_>>()
-            }
-            Message::Full {
-                shard, at, units, ..
-            } => {
-                report.fulls += 1;
-                units
-                    .iter()
-                    .map(|(user, market, verdict)| {
-                        serde_json::json!({
-                            "full": true, "shard": shard, "block": at.block, "tx": at.tx, "user": user,
-                            "market": market, "verdict": format!("{verdict:?}"),
-                        })
-                    })
-                    .collect()
-            }
-        };
-        if let Some(out) = out.as_mut() {
-            for line in doubt.into_iter().chain(lines) {
-                let _ = writeln!(out, "{line}");
-            }
-        }
-    }
-    if let Some(mut out) = out {
-        let _ = out.flush();
-    }
-    report
-}
-
-fn change_line(shard: usize, at: At, change: &Change) -> serde_json::Value {
-    serde_json::json!({
-        "shard": shard, "block": at.block, "tx": at.tx, "user": change.user,
-        "address": change.address.to_string(), "market": change.market,
-        "verdict": format!("{:?}", change.verdict),
-        "balance": change.balance.map(|v| v.to_string()), "margin": change.margin.map(|v| v.to_string()),
-    })
 }

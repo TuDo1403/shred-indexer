@@ -429,10 +429,20 @@ pub async fn run<B: BlockSource + Send + 'static>(
     let mut writing: Option<JoinHandle<bool>> = None;
     let mut since_snapshot = 0;
     let mut snapshot_copy = Histogram::default();
-    let on_item = async |item: &Ordered, received: Option<Instant>| {
+    let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
         let reported = follower.sealed().errors;
         let undecodable_before = follower.sealed().undecodable;
         let pending_errors = follower.pending().errors;
+        // What the monitor has noted is published from the state as it stands, before a step that changes
+        // the state under it: a seal, a rollback, or a transaction of a new block (its time moves every mark).
+        if let Some(monitor) = monitor.as_mut() {
+            match item {
+                Ordered::Tx { block, .. } => monitor.before_tx(&follower.pending().state, *block),
+                Ordered::Rollback { .. } | Ordered::Seal { .. } => {
+                    monitor.flush(&follower.pending().state);
+                }
+            }
+        }
         follower.on(item);
         if let Some(monitor) = monitor.as_mut() {
             match item {
@@ -442,7 +452,12 @@ pub async fn run<B: BlockSource + Send + 'static>(
                         block: *block,
                         tx: tx.tx_index,
                     };
-                    monitor.after_tx(&mut follower.pending_mut().state, errors, at, received);
+                    monitor.note_tx(&mut follower.pending_mut().state, errors, at, received);
+                    // No more transactions are ready: whoever waits for the verdicts of what is noted
+                    // does not wait for the next shred.
+                    if last {
+                        monitor.flush(&follower.pending().state);
+                    }
                 }
                 Ordered::Rollback { block, .. } => {
                     let at = At {

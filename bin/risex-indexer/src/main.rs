@@ -201,6 +201,11 @@ struct RunArgs {
     /// With `--monitor`, where the consumer writes the changes, one JSON line each.
     #[arg(long)]
     monitor_out: Option<PathBuf>,
+    /// With `--monitor`, how many transactions are noted before the accounts they touched are folded, once
+    /// each. One folds after every transaction. The loop also folds when no more transactions are ready,
+    /// before a seal, before a rollback and before the block's time moves.
+    #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=100_000))]
+    monitor_batch: u64,
 }
 
 #[derive(Debug, Args)]
@@ -371,6 +376,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
             wake: !args.monitor_no_wake,
             queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
             shard_queue: SHARD_QUEUE,
+            batch: usize::try_from(args.monitor_batch).unwrap_or(32),
             out: args.monitor_out.clone(),
             hold: None,
             shard_hold: None,

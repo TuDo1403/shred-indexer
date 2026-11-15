@@ -178,6 +178,56 @@ pays 21 us at the median per transaction against the target of 3: what is left i
 wrote to the oracle, and a fold of 2 to 3 us per touched account per transaction. Task 4 (fold and check an account once per
 batch) is needed.
 
+## 4. Folding a touched account once per batch (Task 4)
+
+Needed: after Tasks 2 and 3 the per-transaction cost of publishing plus the shard was 17.8 us on average and 21 us at the median,
+against a target of 3 us, and what was left (the shard's check of each changed record, the market rows, a fold of 2 to 3 us per
+transaction) is paid once per touched account per transaction. Section 1 had counted how much batching can save: 2.7 times at 10
+transactions, 5.4 at 50.
+
+**What it is.** `Publisher::note_tx` takes the touched lists after a transaction and keeps them (users, markets, the oracle flag,
+the first reducer error); `Publisher::flush` publishes them once: a doubt first, the rows of the markets whose prices or shared
+factors changed, the record of every account noted (once, from the state as it is then) and a commit. `after_tx` is the two in a row
+(a test says its messages equal a batch of one). `Monitor` adds `before_tx` (publishes the batch if the transaction about to be
+applied is of another block, so before that block's time reaches the state), `note_tx` (flushes at `batch` transactions) and `flush`;
+`--monitor-batch N` (default 32; 1 is plan 20's behaviour). The loop flushes before `follower.on` of a seal and of a rollback, before
+a transaction of a new block, and when no more transactions are ready: `drive` tells `on_item` whether an item is the last of its
+burst (a shred's items, or a fetched block's). A rollback also republishes what was noted and not flushed. A change message carries
+the position of the last transaction of its batch.
+
+Ruling: market rows are computed before the records of a flush, not after (the plan's wording): a market whose shape changed adds its
+holders to the accounts to publish, so the rows come first. The order cannot matter to a shard, which only notes updates until the
+commit. Ruling: a flush is also made when no more transactions are ready (the plan names it) by an added parameter of `on_item`
+and not by a timer, so that a batch ends with its burst and a quiet minute never holds a verdict back.
+
+Tests: `crates/risex-views/tests/monitor_batch.rs` (an account touched ten times is folded once and ten times when flushed each
+time; a verdict that appears and disappears inside a batch is not reported and is when flushed between; a batch of one is `after_tx`;
+a rollback with notes unflushed; the shards equal the full pass at every flush of the replay fixture for batches of 1, 8 and 32, and
+after every push of the largest market's mark: 12 blocks in the default run, every transaction of the 100 blocks in release, 105
+s); `bin/risex-indexer/tests/monitor_batch.rs` (a batch never reaches into the next block: at the first transaction of a block
+the notes are zero and the units equal the full pass while the state is still at the old block's time; without `before_tx`'s flush
+it fails, as tried); `bin/risex-indexer/tests/monitor.rs` (a batched run ends where a run of one does; a rollback and a pending
+error with a batched monitor).
+
+Over range 2 (2,673,107 transactions, one direct shard, thresholds, the harness flushes at the end of every block as the loop's
+seal does), publish plus shard, `monitor_log` with `RISEX_MONITOR_BATCH`:
+
+| Batch | Mean per transaction | Per call (a note, or a note with its flush, or a flush): p50 / p99 / p99.9 / max | Transactions per flush (mean / most) | Records published | Delay of a verdict: p50 / p99 / max |
+|---|---|---|---|---|---|
+| 1 (plan 22 after Task 3) | 18.5 us | 21 / 43 / 103 us / 4.1 ms | 1 / 1 | 2,534,402 | 21 / 43 us / 4.1 ms |
+| 8 | 4.95 us | 0 / 59 / 87 us / 2.7 ms | 7.9 / 8 | 1,026,492 | 39 / 87 us / 2.7 ms |
+| **32** | **2.03 us** | 0 / 71 / 103 us / 2.1 ms | 29.9 / 32 | 562,748 | 71 / 143 us / 2.1 ms |
+| per block | 0.61 us | 0 / 0 / 159 us / 2.0 ms | 216 / 1,412 | 194,630 | 223 / 831 us / 5.2 ms |
+
+(Plan 20, before Task 2: 47 us at the median, 191 us at the 99th percentile, 1.4 ms, 8 ms.) A call that only notes costs under a
+microsecond (p50 0); a flush costs what a batch of one costs once, about 20 us, and more with more distinct accounts, so the 99th
+percentile of calls is a flush. The delay here is the replay's, in which transactions arrive back to back and a batch of 32 fills in
+about 70 us; in a live run a batch ends with its burst, which is the time the reducer takes to apply one shred's transactions.
+**Default 32**: it meets the 3 us target on average (2.03 us) with a delay of about 70 us at the median and 143 us at the 99th
+percentile; 8 does not (4.95 us); per block saves another 1.4 us on average and delays by up to 5 ms, which is the wrong end to
+trade at. The target of 30 us for the 99th percentile is met per transaction (a flush of 71 us at the 99th percentile shared by 30
+transactions is 2.4 us each) and is not met per call (71 us): say which one is meant before reading it as met.
+
 ## Reproduce
 
 ```bash

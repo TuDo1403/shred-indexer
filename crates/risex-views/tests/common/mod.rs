@@ -294,6 +294,8 @@ pub struct Monitor {
     pub shards: Vec<Shard>,
     changes: Vec<Change>,
     seq: u32,
+    /// How many records [`Monitor::flush`] published.
+    pub folds: usize,
 }
 
 fn route(shards: &mut [Shard], changes: &mut Vec<Change>, to: Option<usize>, update: Update) {
@@ -322,6 +324,7 @@ impl Monitor {
             shards: (0..shards).map(|_| Shard::with_wake(wake)).collect(),
             changes: Vec::new(),
             seq: 0,
+            folds: 0,
         };
         let Self {
             publisher,
@@ -392,6 +395,33 @@ impl Monitor {
             ..
         } = self;
         publisher.rolled_back(state, &mut |to, update| route(shards, changes, to, update));
+        std::mem::take(changes)
+    }
+
+    /// Notes what the transaction just applied to `state` touched, publishing nothing.
+    pub fn note_tx(&mut self, state: &mut State, errors: bool, block: u64) {
+        self.seq += 1;
+        let at = At {
+            block,
+            tx: self.seq,
+        };
+        self.publisher.note_tx(state, errors, at);
+    }
+
+    /// Publishes what was noted since the last flush; the changes that came of it. `folds` counts the records
+    /// it published.
+    pub fn flush(&mut self, state: &State) -> Vec<Change> {
+        let Self {
+            publisher,
+            shards,
+            changes,
+            folds,
+            ..
+        } = self;
+        publisher.flush(state, &mut |to, update| {
+            *folds += usize::from(matches!(update, Update::Record(_)));
+            route(shards, changes, to, update);
+        });
         std::mem::take(changes)
     }
 

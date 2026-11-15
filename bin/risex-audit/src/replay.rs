@@ -46,6 +46,7 @@ use url::Url;
 
 use crate::{
     collect::class_of,
+    ctx::{VerifyCtx, signed},
     import::{
         ImportCtx, RpcStorage, Storage, import_addresses, import_book, import_gaps, import_oracle,
         oracle_market_count, retry,
@@ -53,9 +54,7 @@ use crate::{
     layout::Layout,
     locate::{Step, extract, locate},
     resolve::Roots,
-    verify::{
-        Carried, VerifyCtx, book_event, fetch_states, names_settled_state, signed, verify_tx,
-    },
+    verify::{Carried, book_event, fetch_states, names_settled_state, verify_tx},
 };
 
 const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";

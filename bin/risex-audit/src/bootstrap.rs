@@ -21,6 +21,7 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
+    ctx::{VerifyCtx, signed},
     decode::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
         decode_position,
@@ -32,7 +33,6 @@ use crate::{
     layout::Layout,
     locate::{Step, locate},
     resolve::Roots,
-    verify::{VerifyCtx, signed},
 };
 
 const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";

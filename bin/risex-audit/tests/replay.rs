@@ -14,10 +14,11 @@ use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
 use risex_abi::{RisexEvents as E, ValueUpdate};
 use risex_audit::{
     collect::PrestateDiff,
+    ctx::VerifyCtx,
     layout::Layout,
     replay::{BookDiff, GapDiff, ReplayTotals, diff_books, diff_gaps},
     resolve::Roots,
-    verify::{Carried, PreState, TxVerdict, VerifyCtx, verify_tx},
+    verify::{Carried, PreState, TxVerdict, verify_tx},
 };
 use risex_config::{Emitters, load_tokens};
 use risex_state::{

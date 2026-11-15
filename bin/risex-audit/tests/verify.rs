@@ -10,10 +10,11 @@ use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_audit::{
     collect::{PrestateDiff, SlotRow},
+    ctx::VerifyCtx,
     layout::Layout,
     locate::{Step, locate},
     resolve::Roots,
-    verify::{Carried, PreState, TxVerdict, VerifyCtx, VerifyTotals, verify_tx},
+    verify::{Carried, PreState, TxVerdict, VerifyTotals, verify_tx},
 };
 use risex_config::{Emitters, load_tokens};
 use risex_state::{book::Book, ids::WideOrderId};

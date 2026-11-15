@@ -29,17 +29,12 @@ use risex_state::{
 use url::Url;
 
 use crate::{
-    ctx::signed,
+    ctx::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, signed},
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
 };
 
-const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
-const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
-const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
-const FEEDS: &str = "risex.storage.oracles.Feed";
-const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
 /// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
 /// `quantizedValue << 64 | timestampNs`.
 const STORK_VALUES_SLOT: u8 = 3;

@@ -21,7 +21,10 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
-    ctx::{VerifyCtx, signed},
+    ctx::{
+        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO, TOKEN,
+        TRADING_ACCOUNT, VerifyCtx, signed,
+    },
     decode::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
         decode_position,
@@ -34,15 +37,6 @@ use crate::{
     locate::{Step, locate},
     resolve::Roots,
 };
-
-const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
-const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
-const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFundingRate";
-const PORTFOLIO: &str = "risex.storage.perps.portfolio.Portfolio";
-const TOKEN: &str = "risex.storage.shared.token.Token";
-const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
-const FEE: &str = "risex.storage.shared.fee.Fee";
-const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
 
 /// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
 /// costs.

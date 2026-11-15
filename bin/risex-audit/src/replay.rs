@@ -46,7 +46,7 @@ use url::Url;
 
 use crate::{
     collect::class_of,
-    ctx::{VerifyCtx, signed},
+    ctx::{FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, signed},
     import::{
         ImportCtx, RpcStorage, Storage, import_addresses, import_book, import_gaps, import_oracle,
         oracle_market_count, retry,
@@ -56,10 +56,6 @@ use crate::{
     resolve::Roots,
     verify::{Carried, book_event, fetch_states, names_settled_state, verify_tx},
 };
-
-const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
-const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
-const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFundingRate";
 
 /// Accounts whose margin numbers are compared with the views at the end of the window.
 const MARGIN_SAMPLE: usize = 200;

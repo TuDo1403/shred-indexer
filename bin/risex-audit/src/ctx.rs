@@ -15,6 +15,10 @@ pub(crate) const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFunding
 pub(crate) const TOKEN: &str = "risex.storage.shared.token.Token";
 pub(crate) const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
 pub(crate) const FEE: &str = "risex.storage.shared.fee.Fee";
+pub(crate) const PORTFOLIO: &str = "risex.storage.perps.portfolio.Portfolio";
+pub(crate) const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
+pub(crate) const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
+pub(crate) const FEEDS: &str = "risex.storage.oracles.Feed";
 
 /// The fixed inputs of verification.
 #[derive(Debug, Clone, Copy)]

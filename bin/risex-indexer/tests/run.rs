@@ -552,6 +552,28 @@ async fn undecodable_log_of_a_tracked_contract_stops_the_run() {
     assert!(!dir.path().join("out.snap").exists());
 }
 
+/// The reducer keeps the most recent undecodable logs, whoever emitted them; a tracked one that a flood of
+/// untracked ones follows in the same block must still stop the run.
+#[tokio::test(start_paused = true)]
+async fn a_tracked_undecodable_log_is_not_lost_among_a_flood_of_untracked_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(2);
+    // One transaction: the tracked log, then more untracked ones than the reducer keeps.
+    let mut tx = unknown_event(CM);
+    let flood = unknown_event(Address::repeat_byte(0x99)).logs.remove(0);
+    tx.logs.extend(std::iter::repeat_n(flood, 1_100));
+    blocks[1].txs = vec![tx];
+    let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!((stopped.block, stopped.tx_index), (START + 1, 0));
+    assert!(
+        stopped.cause.contains("collateral_manager"),
+        "{}",
+        stopped.cause
+    );
+    assert_eq!(report.undecodable, 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn undecodable_log_of_an_untracked_contract_is_skipped() {
     let dir = tempfile::tempdir().unwrap();
@@ -1099,6 +1121,50 @@ async fn opened_market_whose_grid_call_is_never_answered_stops_the_run() {
         "{}",
         stopped.cause
     );
+}
+
+/// An order book whose first answer never comes and whose later ones are the grid.
+struct HangsOnce {
+    asked: std::sync::atomic::AtomicBool,
+    grid: (u64, u64),
+}
+
+impl BookConfigs for HangsOnce {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        if self.asked.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            Ok(self.grid)
+        } else {
+            pending().await
+        }
+    }
+}
+
+/// One call that hangs does not use the whole budget: the next attempt is made and the market is confirmed.
+#[tokio::test(start_paused = true)]
+async fn a_grid_call_that_hangs_once_is_asked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let books = HangsOnce {
+        asked: std::sync::atomic::AtomicBool::new(false),
+        grid: (5, 6),
+    };
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: POLL,
+    };
+    let report = run_from(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options(),
+        &books,
+        tokio::time::sleep(Duration::from_secs(5)),
+        pending(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped_on, None);
+    assert_eq!(report.unconfirmed_grids, 0);
 }
 
 /// The confirmation has ten seconds in all, however many attempts they hold: the loop does not wait for

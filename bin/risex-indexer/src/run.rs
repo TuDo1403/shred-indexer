@@ -308,7 +308,8 @@ pub(crate) async fn confirm_grid(
             break;
         }
         // The follow loop waits for this: a call that is never answered must not hold it for ever.
-        let limit = FETCH_TIMEOUT.min(left);
+        // One attempt never takes the whole budget: a call that hangs is asked again.
+        let limit = FETCH_TIMEOUT.min(GRID_TOTAL / 3).min(left);
         let answer = tokio::time::timeout(limit, books.book_config(market, block))
             .await
             .unwrap_or_else(|_| Err(eyre::eyre!("no answer within {limit:?}")));
@@ -450,23 +451,48 @@ pub async fn run<B: BlockSource + Send + 'static>(
         // Everything in this block that makes the sealed state untrustworthy.
         let mut causes = Vec::new();
         // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the
-        // block, and the rows of this block's are the newest ones.
+        // block, and the rows of this block's are the newest ones. It keeps only the most recent
+        // `ROWS_KEPT` of every emitter's: when this block alone overflowed them, a tracked one may be gone,
+        // and the block's own logs are read again.
         let sealed = follower.sealed();
         let rows = &sealed.undecodable_rows;
-        let new = ((sealed.undecodable - undecodable_before) as usize).min(rows.len());
-        for row in rows.iter().skip(rows.len() - new) {
-            let Some(name) = options.tracked.name(&row.address) else {
+        let added = sealed.undecodable - undecodable_before;
+        let mut undecodable = Vec::new();
+        if added as usize <= rows.len() {
+            for row in rows.iter().skip(rows.len() - added as usize) {
+                undecodable.push((
+                    row.block,
+                    row.tx_index,
+                    row.tx,
+                    row.address,
+                    row.error.clone(),
+                ));
+            }
+        } else {
+            for tx in &block.txs {
+                for log in &tx.logs {
+                    if let Err(error) = risex_abi::decode(log) {
+                        undecodable.push((
+                            block.number,
+                            tx.tx_index,
+                            tx.tx_hash,
+                            log.address,
+                            error.to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+        for (block, tx_index, tx_hash, address, error) in undecodable {
+            let Some(name) = options.tracked.name(&address) else {
                 continue;
             };
             report.undecodable += 1;
             causes.push(Stopped {
-                block: row.block,
-                tx_index: row.tx_index,
-                tx_hash: row.tx,
-                cause: format!(
-                    "a log of {name} ({}) does not decode: {}",
-                    row.address, row.error
-                ),
+                block,
+                tx_index,
+                tx_hash,
+                cause: format!("a log of {name} ({address}) does not decode: {error}"),
             });
         }
         let sealed = follower.sealed();

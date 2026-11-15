@@ -71,9 +71,12 @@ impl Book {
         }
         // The head's prefix is 0, so its claimable steps are `min(L, queued)`.
         let claimable = level.live_frontier().min(u64::from(order.queued())) as u32;
-        let steps = claimable
-            .saturating_sub(order.claimed)
-            .min(segment.size_steps - level.segment_offset);
+        let steps =
+            claimable.saturating_sub(order.claimed).min(
+                segment.size_steps.checked_sub(level.segment_offset).ok_or(
+                    BookError::Inconsistent("segment offset is past the head segment"),
+                )?,
+            );
         if steps == 0 {
             return Err(BookError::Inconsistent(
                 "head order has nothing pending in the head segment",
@@ -85,7 +88,11 @@ impl Book {
             steps,
             funding: segment.funding,
             fee_ppm: order.fee_ppm,
-            fully_claimed: order.claimed + steps == order.queued(),
+            fully_claimed: order
+                .claimed
+                .checked_add(steps)
+                .ok_or(BookError::Inconsistent("claimed steps past the range"))?
+                == order.queued(),
         };
         Ok(Operation::Chunk(chunk, segment.match_seq))
     }

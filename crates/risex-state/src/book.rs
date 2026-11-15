@@ -471,7 +471,13 @@ impl Book {
         };
         if let Some(order) = self.orders.get_mut(&id.0) {
             // A cancel raises `filledSteps`; the order's weight becomes its matched part.
-            order.filled_steps += open;
+            order.filled_steps =
+                order
+                    .filled_steps
+                    .checked_add(open)
+                    .ok_or(BookError::Inconsistent(
+                        "cancel raises the filled steps past the range",
+                    ))?;
         }
         Ok((self.finalize_or_retain(id)?, open))
     }
@@ -500,7 +506,9 @@ impl Book {
             ));
         }
         if let Some(order) = self.orders.get_mut(&id.0) {
-            order.size_steps -= old_open - new_open;
+            order.size_steps = order.size_steps.checked_sub(old_open - new_open).ok_or(
+                BookError::Inconsistent("reduce-only adjustment shrinks the order below zero"),
+            )?;
         }
         self.finalize_or_retain(id)
     }

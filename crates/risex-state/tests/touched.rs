@@ -1,0 +1,413 @@
+//! What the reducer reports as touched (`State::report_touched`): one test per way an input of an
+//! account's margin fold can change.
+#![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
+
+mod common;
+
+use alloy::primitives::{Address, B256, U256};
+use common::*;
+use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev};
+use risex_state::{
+    book::Book,
+    ids::Side::{Buy, Sell},
+    position::Position,
+    state::State,
+    touched::Touched,
+};
+use std::collections::BTreeSet;
+
+const STEP: i128 = W / 1000;
+const PX: u32 = 100_000;
+
+/// The test state with an empty book, reporting on.
+fn reporting() -> State {
+    let mut s = state();
+    s.set_book(M, Book::new(STEP as u64, 10_000_000_000_000, 0));
+    s.report_touched(true);
+    s
+}
+
+/// Applies one event and returns what it touched. An error is not a failure here: a transaction that
+/// fails halfway has written what it wrote.
+fn touched_by(s: &mut State, emitter: Address, event: &Event) -> Touched {
+    let _ = s.apply(&emitter, event);
+    s.take_touched()
+}
+
+fn users(t: &Touched) -> BTreeSet<u32> {
+    t.users.iter().copied().collect()
+}
+
+fn deposit(receiver: Address, amount: u64) -> Event {
+    Event::Risex(Ev::DepositedCollateral(E::DepositedCollateral {
+        payer: STRANGER,
+        receiver,
+        token: USDC,
+        amount: U256::from(amount),
+    }))
+}
+
+fn withdraw(sender: Address, amount: u64) -> Event {
+    Event::Risex(Ev::WithdrawnCollateral(E::WithdrawnCollateral {
+        sender,
+        to: STRANGER,
+        token: USDC,
+        amount: U256::from(amount),
+    }))
+}
+
+fn rest(s: &mut State, owner: u32, side: risex_state::ids::Side, steps: u32, tick: u32) -> Touched {
+    touched_by(s, OM, &place_resting(owner, side, steps, tick))
+}
+
+#[test]
+fn a_deposit_and_a_withdrawal_touch_the_account() {
+    let mut s = reporting();
+    let t = touched_by(&mut s, CM, &deposit(ALICE, 5_000_000));
+    assert_eq!(users(&t), BTreeSet::from([7]));
+    let t = touched_by(&mut s, CM, &withdraw(ALICE, 1_000_000));
+    assert_eq!(users(&t), BTreeSet::from([7]));
+    assert!(t.markets.is_empty() && !t.oracle);
+}
+
+#[test]
+fn a_resting_order_placed_cancelled_and_replaced_touches_its_owner() {
+    let mut s = reporting();
+    assert_eq!(users(&rest(&mut s, 9, Sell, 2, PX)), BTreeSet::from([9]));
+    let t = touched_by(&mut s, OM, &cancel(PM, resting_wide(9, Sell)));
+    assert_eq!(users(&t), BTreeSet::from([9]));
+    // A replace is a cancel and a placement of the same owner.
+    rest(&mut s, 9, Sell, 2, PX);
+    touched_by(&mut s, OM, &cancel(PM, resting_wide(9, Sell)));
+    assert_eq!(
+        users(&rest(&mut s, 9, Sell, 3, PX + 1)),
+        BTreeSet::from([9])
+    );
+}
+
+#[test]
+fn a_take_that_crosses_two_levels_touches_all_three_makers_and_the_taker() {
+    let mut s = reporting();
+    for (owner, tick) in [(1, PX), (2, PX), (3, PX + 1)] {
+        rest(&mut s, owner, Sell, 1, tick);
+    }
+    let first = touched_by(&mut s, PM, &take(7, Buy, PX, 2 * STEP, 0, 0, 5));
+    let second = touched_by(&mut s, PM, &take(7, Buy, PX + 1, STEP, 0, 0, 5));
+    // The event names no maker; the makers of the taken steps must still be reported.
+    assert!(
+        users(&first).is_superset(&BTreeSet::from([1, 2])),
+        "{first:?}"
+    );
+    assert!(users(&second).contains(&3), "{second:?}");
+    let placed = touched_by(
+        &mut s,
+        OM,
+        &place_order(PM, ephemeral_wide(7, Buy), 3, PX + 1, (0, 300, 20), false),
+    );
+    assert!(users(&placed).contains(&7), "{placed:?}");
+}
+
+#[test]
+fn a_maker_chunk_touches_the_maker_and_a_finalized_head_is_reported_too() {
+    let mut s = reporting();
+    rest(&mut s, 1, Sell, 1, PX);
+    rest(&mut s, 2, Sell, 1, PX);
+    touched_by(&mut s, PM, &take(7, Buy, PX, 2 * STEP, 0, 0, 5));
+    touched_by(
+        &mut s,
+        OM,
+        &place_order(PM, ephemeral_wide(7, Buy), 2, PX, (0, 0, 0), false),
+    );
+    let first = touched_by(&mut s, PM, &chunk(1, Sell, PX, STEP, 0, 5));
+    assert!(users(&first).contains(&1), "{first:?}");
+    // The walk finalizes the fully claimed head silently before it dispatches the next chunk.
+    let second = touched_by(&mut s, PM, &chunk(2, Sell, PX, STEP, 0, 5));
+    assert!(
+        users(&second).is_superset(&BTreeSet::from([1, 2])),
+        "{second:?}"
+    );
+}
+
+#[test]
+fn a_position_opened_flipped_and_closed_touches_both_parties() {
+    let mut s = reporting();
+    let both = BTreeSet::from([7, 9]);
+    let open = otc(ALICE, BOB, Buy, W, W, 0);
+    assert_eq!(users(&touched_by(&mut s, PM, &open)), both);
+    let flip = otc(BOB, ALICE, Buy, 2 * W, W, 0);
+    assert_eq!(users(&touched_by(&mut s, PM, &flip)), both);
+    let close = otc(ALICE, BOB, Buy, W, W, 0);
+    assert_eq!(users(&touched_by(&mut s, PM, &close)), both);
+}
+
+#[test]
+fn leverage_margin_mode_and_the_isolated_balance_touch_the_account() {
+    let mut s = reporting();
+    let leverage = Event::Risex(Ev::UpdateLeverage(E::UpdateLeverage {
+        account: ALICE,
+        marketId: M,
+        oldLeverage: U256::ZERO,
+        newLeverage: u(5 * W),
+    }));
+    let mode = Event::Risex(Ev::UpdateMarginMode(E::UpdateMarginMode {
+        account: ALICE,
+        marketId: M,
+        oldMarginMode: 0,
+        newMarginMode: 1,
+    }));
+    let balance = Event::Risex(Ev::UpdateIsolatedPositionMarginBalance(
+        E::UpdateIsolatedPositionMarginBalance {
+            account: ALICE,
+            marketId: M,
+            oldBalance: U256::ZERO,
+            newBalance: u(9 * W),
+        },
+    ));
+    for event in [leverage, mode, balance] {
+        let t = touched_by(&mut s, PM, &event);
+        assert_eq!(users(&t), BTreeSet::from([7]), "{event:?}");
+    }
+}
+
+#[test]
+fn a_maker_whose_isolated_credit_was_missed_is_touched() {
+    let mut s = reporting();
+    s.set_position(
+        M,
+        9,
+        Position {
+            margin_mode: risex_state::position::MarginMode::Isolated,
+            ..Position::default()
+        },
+    );
+    s.take_touched();
+    // No stored gap for the maker: the credit cannot be computed and the isolated balance is unknown.
+    rest(&mut s, 9, Sell, 1, PX);
+    touched_by(&mut s, PM, &take(7, Buy, PX, STEP, 0, 0, 0));
+    touched_by(
+        &mut s,
+        OM,
+        &place_order(PM, ephemeral_wide(7, Buy), 1, PX, (0, 0, 0), false),
+    );
+    let t = touched_by(&mut s, PM, &chunk(9, Sell, PX, STEP, 0, 0));
+    assert!(users(&t).contains(&9), "{t:?}");
+}
+
+#[test]
+fn a_gaps_update_touches_the_account() {
+    let mut s = reporting();
+    let mut backfill = E::RestingGapsBackfilled {
+        account: ALICE,
+        marketId: M,
+        ..Default::default()
+    };
+    (backfill.gaps.bid, backfill.gaps.ask) = (1, 2);
+    let t = touched_by(
+        &mut s,
+        PM,
+        &Event::Risex(Ev::RestingGapsBackfilled(backfill)),
+    );
+    assert_eq!(users(&t), BTreeSet::from([7]));
+}
+
+#[test]
+fn a_resting_placement_that_writes_gaps_touches_its_owner() {
+    let mut s = reporting();
+    s.set_gaps_complete(M);
+    s.take_touched();
+    assert!(users(&rest(&mut s, 7, Buy, 2, PX)).contains(&7));
+}
+
+#[test]
+fn funding_accrued_touches_the_market() {
+    let mut s = reporting();
+    let settle = Event::Risex(Ev::SettleFundingRate(E::SettleFundingRate {
+        marketId: M,
+        fundingRate: i(1),
+        newAccumulated: i(42),
+        endTimestamp: U256::from(1_700_000_000u64),
+        ..Default::default()
+    }));
+    let dividend = Event::Risex(Ev::SetDividendYield(E::SetDividendYield {
+        marketId: M,
+        dividendYield: U256::from(5),
+    }));
+    let snapshot = Event::Risex(Ev::SnapshotPremiumIndex(E::SnapshotPremiumIndex {
+        marketId: M,
+        startTimestamp: U256::from(1_000u64),
+        endTimestamp: U256::from(1_060u64),
+        ..Default::default()
+    }));
+    // The snapshot first: it only moves a cursor that is still zero.
+    for event in [snapshot, settle, dividend] {
+        let t = touched_by(&mut s, FUNDING, &event);
+        assert_eq!(t.markets, vec![M], "{event:?}");
+    }
+}
+
+#[test]
+fn an_oracle_or_a_feed_write_sets_the_oracle_flag() {
+    let mut s = reporting();
+    seed_oracle(&mut s);
+    s.take_touched();
+    let events = [
+        (STORK, value_update(MARK_FEED, 10 * NS, 5 * W)),
+        (ORACLE, fallback(MARK_FEED, u(W), NS)),
+        (ORACLE, halt(MARK_FEED, true)),
+        (ORACLE, fallback_only(MARK_FEED, true)),
+        (ORACLE, feed_configured(MARK_FEED, 30)),
+        (ORACLE, feeds_configured(M, MARK_FEED, INDEX_FEED)),
+        (ORACLE, impact(M, u(W), u(W))),
+        (ORACLE, premium_ema(M, 7)),
+    ];
+    for (emitter, event) in events {
+        let t = touched_by(&mut s, emitter, &event);
+        assert!(t.oracle, "{event:?}");
+    }
+}
+
+#[test]
+fn an_oracle_event_that_names_a_market_touches_it() {
+    let mut s = reporting();
+    seed_oracle(&mut s);
+    s.take_touched();
+    for event in [
+        impact(M, u(W), u(W)),
+        premium_ema(M, 7),
+        feeds_configured(M, MARK_FEED, INDEX_FEED),
+    ] {
+        assert_eq!(
+            touched_by(&mut s, ORACLE, &event).markets,
+            vec![M],
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn the_block_time_moving_sets_the_oracle_flag() {
+    let mut s = reporting();
+    s.begin_block(100);
+    assert!(s.take_touched().oracle);
+    // The same time again moves nothing.
+    s.begin_block(100);
+    assert!(!s.take_touched().oracle);
+}
+
+fn market_event(id: u16, max_leverage: u8) -> Event {
+    let mut e = E::UpdateMarketConfig_0 {
+        marketId: id,
+        ..Default::default()
+    };
+    e.newConfig.maxLeverage = max_leverage;
+    e.newConfig.quote = USDC;
+    e.newConfig.maintenanceMarginFactor = alloy::primitives::Uint::from(75);
+    Event::Risex(Ev::UpdateMarketConfig_0(e))
+}
+
+#[test]
+fn a_market_opened_and_its_config_changed_touch_the_market() {
+    let mut s = reporting();
+    let mut open = E::OpenMarket_0 {
+        marketId: 2,
+        ..Default::default()
+    };
+    open.perpsConfig.maxLeverage = 40;
+    open.perpsConfig.quote = USDC;
+    open.perpsConfig.stepSize = 500_000_000_000_000;
+    open.perpsConfig.stepPrice = 20_000_000_000_000;
+    let t = touched_by(&mut s, PM, &Event::Risex(Ev::OpenMarket_0(open)));
+    assert_eq!(t.markets, vec![2]);
+    // The maintenance factor and the maximum leverage are one write.
+    assert_eq!(
+        touched_by(&mut s, PM, &market_event(M, 50)).markets,
+        vec![M]
+    );
+}
+
+#[test]
+fn a_book_dropped_by_a_book_error_touches_its_market() {
+    let mut s = reporting();
+    // A cancel of an order the book does not hold drops the book.
+    let t = touched_by(&mut s, OM, &cancel(PM, resting_wide(5, Sell)));
+    assert!(s.book(M).is_none());
+    assert_eq!(t.markets, vec![M]);
+}
+
+#[test]
+fn a_book_set_or_taken_touches_its_market() {
+    let mut s = reporting();
+    s.take_touched();
+    s.set_book(M, Book::new(STEP as u64, 10_000_000_000_000, 0));
+    assert_eq!(s.take_touched().markets, vec![M]);
+    s.take_book(M);
+    assert_eq!(s.take_touched().markets, vec![M]);
+}
+
+#[test]
+fn a_seeded_position_balance_and_market_are_touched() {
+    let mut s = reporting();
+    s.set_position(M, 7, Position::default());
+    s.set_balance(USDC, 9, i(5));
+    let t = s.take_touched();
+    assert_eq!(users(&t), BTreeSet::from([7, 9]));
+    s.set_market(M, s.market(M).unwrap().clone());
+    assert_eq!(s.take_touched().markets, vec![M]);
+}
+
+#[test]
+fn nothing_is_reported_when_off() {
+    let mut s = state();
+    s.set_book(M, Book::new(STEP as u64, 10_000_000_000_000, 0));
+    s.apply(&CM, &deposit(ALICE, 5_000_000)).unwrap();
+    rest(&mut s, 9, Sell, 2, PX);
+    assert_eq!(s.take_touched(), Touched::default());
+    assert!(!s.reporting());
+}
+
+#[test]
+fn the_lists_are_not_in_a_snapshot() {
+    let mut off = state();
+    let mut on = state();
+    on.report_touched(true);
+    for s in [&mut off, &mut on] {
+        s.apply(&CM, &deposit(ALICE, 5_000_000)).unwrap();
+    }
+    assert!(!on.take_touched().users.is_empty());
+    on.apply(&CM, &deposit(ALICE, 1)).unwrap();
+    off.apply(&CM, &deposit(ALICE, 1)).unwrap();
+    // Equal as states, with a list still holding a user. The bytes of two states differ in the order of
+    // their hash maps (seeded at random), so: the same length, and the encoding of the one decodes to
+    // the other.
+    assert_eq!(on, off);
+    let bytes = |s: &State| risex_store::encode(1, 1, B256::ZERO, 0, s).unwrap().1;
+    let encoded = bytes(&on);
+    assert_eq!(encoded.len(), bytes(&off).len());
+    let (_, decoded) = risex_store::decode(&encoded).unwrap();
+    assert_eq!(decoded, off);
+    assert!(!decoded.reporting());
+}
+
+#[test]
+fn a_clone_does_not_report() {
+    let mut s = reporting();
+    s.apply(&CM, &deposit(ALICE, 5_000_000)).unwrap();
+    let mut copy = s.clone();
+    assert!(!copy.reporting());
+    assert_eq!(copy.take_touched(), Touched::default());
+}
+
+#[test]
+fn a_rollback_copy_keeps_reporting_on() {
+    let mut sealed = state();
+    sealed.apply(&CM, &deposit(ALICE, 5_000_000)).unwrap();
+    let mut pending = reporting();
+    pending.apply(&CM, &deposit(BOB, 1_000_000)).unwrap();
+    pending.restore_from(&sealed);
+    assert_eq!(pending, sealed);
+    assert!(pending.reporting());
+    // What pending collected before the copy is gone with the state it described.
+    assert_eq!(pending.take_touched(), Touched::default());
+    let t = touched_by(&mut pending, CM, &deposit(BOB, 1));
+    assert_eq!(users(&t), BTreeSet::from([9]));
+}

@@ -14,6 +14,7 @@ pub use settle::Chunk;
 use crate::{
     ids::RestingOrderId,
     sol::LibStepMath::{intervalOverlap, saturatingSub},
+    touched::Report,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -197,6 +198,10 @@ pub struct Book {
     /// `SettlementProgressed`: the running totals of the current cleaner call.
     pub(crate) call_finalized: u32,
     pub(crate) call_completed: u32,
+    /// Owners of the orders the mutations since the last [`Book::take_noted`] changed, while the reducer
+    /// asked for them. Not state: not encoded, not compared, not cloned.
+    #[serde(skip)]
+    noted: Report<Vec<u32>>,
 }
 
 impl Book {
@@ -210,6 +215,26 @@ impl Book {
             orders: HashMap::default(),
             call_finalized: 0,
             call_completed: 0,
+            noted: Report::default(),
+        }
+    }
+
+    /// Turns the noting of owners on or off for the mutations that follow.
+    pub(crate) const fn report(&mut self, on: bool) {
+        self.noted.on = on;
+    }
+
+    /// Removes and returns the owners noted since the last call. The buffer stays, so that noting does not
+    /// allocate once it has grown.
+    pub(crate) fn drain_noted(&mut self) -> std::vec::Drain<'_, u32> {
+        self.noted.lists.drain(..)
+    }
+
+    /// Notes the owner of an order the mutation in progress changed: its resting size, its claimed steps, or
+    /// its presence. May repeat.
+    fn note(&mut self, id: u64) {
+        if self.noted.on {
+            self.noted.lists.push(RestingOrderId(id).owner());
         }
     }
 
@@ -410,6 +435,7 @@ impl Book {
             reduce_only,
         };
         self.orders.insert(id.0, order);
+        self.note(id.0);
         Ok(())
     }
 
@@ -428,6 +454,20 @@ impl Book {
             .checked_add(1)
             .ok_or(BookError::Inconsistent("match sequence overflow"))?;
         self.next_match_seq = match_seq;
+        // No order is written, but every order whose queued steps lie in the steps claimed now has a new
+        // pending fill: its owner's projected position changes, and no event names that owner.
+        if self.noted.on {
+            let from = level.live_frontier();
+            let to = from + u64::from(steps);
+            let mut prefix = 0;
+            for id in &level.entries {
+                let end = prefix + weight(&self.orders, *id);
+                if end > prefix && end > from && prefix < to {
+                    self.noted.lists.push(RestingOrderId(*id).owner());
+                }
+                prefix = end;
+            }
+        }
         level.claimable += u64::from(steps);
         level.segments.push_back(Segment {
             size_steps: steps,
@@ -479,6 +519,7 @@ impl Book {
                         "cancel raises the filled steps past the range",
                     ))?;
         }
+        self.note(id.0);
         Ok((self.finalize_or_retain(id)?, open))
     }
 
@@ -510,6 +551,7 @@ impl Book {
                 BookError::Inconsistent("reduce-only adjustment shrinks the order below zero"),
             )?;
         }
+        self.note(id.0);
         self.finalize_or_retain(id)
     }
 
@@ -565,9 +607,11 @@ impl Book {
             .entries
             .get_mut(usize::from(head.seq_id).wrapping_sub(1))
             .ok_or(broken)?;
+        let finalized = *entry;
         self.orders.remove(entry);
         *entry = 0;
         level.settled += u64::from(head.queued());
+        self.note(finalized);
         self.reset_if_empty(head.tick);
         Ok(())
     }

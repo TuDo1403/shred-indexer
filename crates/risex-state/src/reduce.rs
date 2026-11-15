@@ -252,7 +252,7 @@ impl State {
                 if *emitter != c.stork {
                     return Ok(Applied::Ignored);
                 }
-                let feed = self.oracle.feed_event(e.id);
+                let feed = self.oracle_mut().feed_event(e.id);
                 // Sign-extended from int192: a negative value is kept as it is stored, and is never served.
                 let raw: U256 = e.quantizedValue.into_raw().to();
                 feed.stork_value = I256::from_raw(if e.quantizedValue.is_negative() {
@@ -266,44 +266,47 @@ impl State {
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
-                let feed = self.oracle.feed_event(e.priceId);
+                let feed = self.oracle_mut().feed_event(e.priceId);
                 feed.fallback_price = e.price.to();
                 feed.fallback_timestamp_ns = e.timestampNs;
                 Ok(Applied::Changed)
             }
             Ev::FeedHaltUpdated(e) if *emitter == c.oracle => {
-                self.oracle.feed_event(e.priceId).halted = e.halted;
+                self.oracle_mut().feed_event(e.priceId).halted = e.halted;
                 Ok(Applied::Changed)
             }
             Ev::FeedFallbackOnlyUpdated(e) if *emitter == c.oracle => {
-                self.oracle.feed_event(e.priceId).fallback_only = e.fallbackOnly;
+                self.oracle_mut().feed_event(e.priceId).fallback_only = e.fallbackOnly;
                 Ok(Applied::Changed)
             }
             Ev::FeedConfigured(e) if *emitter == c.oracle => {
-                self.oracle.feed_event(e.priceId).max_age_secs = e.config.maxAgeSeconds;
+                self.oracle_mut().feed_event(e.priceId).max_age_secs = e.config.maxAgeSeconds;
                 Ok(Applied::Changed)
             }
             Ev::PerpsFeedsConfigured(e) if *emitter == c.oracle => {
-                let market = self.oracle.market_event(e.marketId);
+                self.touch_market(e.marketId);
+                let market = self.oracle_mut().market_event(e.marketId);
                 market.mark_feed = Some(e.markPriceId);
                 market.index_feed = Some(e.indexPriceId);
                 Ok(Applied::Changed)
             }
             Ev::PerpsImpactPricesUpdated(e) if *emitter == c.oracle => {
-                let market = self.oracle.market_event(e.marketId);
+                self.touch_market(e.marketId);
+                let market = self.oracle_mut().market_event(e.marketId);
                 market.impact_bid = e.impactBidPrice;
                 market.impact_ask = e.impactAskPrice;
                 Ok(Applied::Changed)
             }
             Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
-                self.oracle.market_event(e.marketId).premium_ema =
+                self.touch_market(e.marketId);
+                self.oracle_mut().market_event(e.marketId).premium_ema =
                     i128::try_from(e.premiumEma).map_err(|_| MathError::Overflow)?;
                 Ok(Applied::Changed)
             }
             // A new feed: its policy is all zero, so that is known from here on. Its Stork observation is
             // not, until a `ValueUpdate` (see `Oracle::is_seeded`).
             Ev::FeedRegistered(e) if *emitter == c.oracle => {
-                self.oracle.feed_mut(e.priceId);
+                self.oracle_mut().feed_mut(e.priceId);
                 Ok(Applied::Changed)
             }
             // A checkpoint, not a write. A market that is not seeded has nothing to be checked against. A
@@ -432,10 +435,7 @@ impl State {
                     .ok()
                     .filter(|_| fraction.is_zero())
                     .ok_or(ReduceError::LeverageNotAByte(e.newLeverage))?;
-                self.positions
-                    .entry((e.marketId, user))
-                    .or_default()
-                    .leverage = leverage;
+                self.position_mut(e.marketId, user).leverage = leverage;
                 Ok(Applied::Changed)
             }
             Ev::UpdateMarginMode(e) if *emitter == c.perps_manager => {
@@ -446,22 +446,16 @@ impl State {
                     other => return Err(ReduceError::UnknownMarginMode(other)),
                 };
                 // The isolated balance is not written here (R§2.11).
-                self.positions
-                    .entry((e.marketId, user))
-                    .or_default()
-                    .margin_mode = mode;
+                self.position_mut(e.marketId, user).margin_mode = mode;
                 Ok(Applied::Changed)
             }
             Ev::UpdateIsolatedPositionMarginBalance(e) if *emitter == c.perps_manager => {
                 let user = self.user_or_err(&e.account)?;
                 let balance = to_uint112(e.newBalance)?;
                 // An earmark only: collateral does not move (R§2.12).
-                self.positions
-                    .entry((e.marketId, user))
-                    .or_default()
-                    .isolated_balance = balance;
+                self.position_mut(e.marketId, user).isolated_balance = balance;
                 // The absolute balance: whatever credit was missed before is in it.
-                self.isolated_unknown.remove(&(e.marketId, user));
+                self.set_isolated_unknown(e.marketId, user, false);
                 Ok(Applied::Changed)
             }
             // The keeper backfill stores the struct it emits (M§4.7).
@@ -486,6 +480,7 @@ impl State {
                         .map_err(|_| MathError::Overflow)?,
                 };
                 self.market_mut_or_err(e.marketId)?.funding = funding;
+                self.touch_market(e.marketId);
                 Ok(Applied::Changed)
             }
             Ev::SetDividendYield(e) if *emitter == c.funding => {
@@ -495,6 +490,7 @@ impl State {
                     .accumulated
                     .checked_sub(dividend)
                     .ok_or(MathError::Overflow)?;
+                self.touch_market(e.marketId);
                 Ok(Applied::Changed)
             }
             Ev::AccountRegistered(e) if *emitter == c.account_registry => {
@@ -556,6 +552,7 @@ impl State {
                 match self.markets.get_mut(&e.marketId) {
                     Some(market) if market.funding.last_updated_at == 0 && start != 0 => {
                         market.funding.last_updated_at = start;
+                        self.touch_market(e.marketId);
                         Ok(Applied::Changed)
                     }
                     _ => Ok(Applied::Ignored),
@@ -704,7 +701,7 @@ impl State {
         if let Some(chunk) = predicted {
             let mirrored = tradingFee(quote, i32::from(chunk.fee_ppm))?;
             if mirrored != e.makerFee {
-                self.books.remove(&market);
+                self.drop_book(market);
                 return Err(ReduceError::ChunkFee {
                     market,
                     maker: id,
@@ -728,10 +725,10 @@ impl State {
         if position.margin_mode == MarginMode::Isolated && position.size != 0 {
             if let Some(gaps) = self.gaps(market, user) {
                 credit_maker_chunk(&mut position, before, size, id.side(), gaps)?;
-                self.positions.insert((market, user), position);
+                self.write_position(market, user, position);
             } else {
                 self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
-                self.isolated_unknown.insert((market, user));
+                self.set_isolated_unknown(market, user, true);
             }
         }
         Ok(Applied::Changed)
@@ -757,6 +754,7 @@ impl State {
         // zero, because only orders and funding of an open market write them. Its feeds are known
         // only from a `PerpsFeedsConfigured` the reducer saw; until then it has no mark.
         let (step_size, step_price) = (e.perpsConfig.stepSize, e.perpsConfig.stepPrice);
+        self.touch_market(e.marketId);
         self.markets.insert(
             e.marketId,
             Market {
@@ -772,7 +770,7 @@ impl State {
         self.books
             .insert(e.marketId, Book::new(step_size, step_price, 0));
         self.gaps.set_complete(e.marketId);
-        self.oracle.market_mut(e.marketId);
+        self.oracle_mut().market_mut(e.marketId);
         self.opened_markets.push(e.marketId);
         Ok(Applied::Changed)
     }
@@ -794,6 +792,7 @@ impl State {
         market.max_leverage = max_leverage;
         market.maintenance_margin_factor = maintenance_margin_factor;
         market.quote_token = quote_token;
+        self.touch_market(id);
         Ok(Applied::Changed)
     }
 
@@ -939,10 +938,10 @@ impl State {
         });
         if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
             let staged = staged_gaps(stored, has_buy, has_sell, side, price, mark)?;
-            self.gaps.seed(market, user, staged);
+            self.seed_gaps(market, user, staged);
         } else {
             self.mark_inexact(market, user, Inexact::RestingGap);
-            self.gaps.set_unknown(market, user);
+            self.forget_gaps(market, user);
         }
         Ok(())
     }
@@ -954,13 +953,20 @@ impl State {
         market: u16,
         op: impl FnOnce(&mut Book) -> Result<T, BookError>,
     ) -> Result<Option<T>, ReduceError> {
+        let on = self.touch.on;
         let Some(book) = self.books.get_mut(&market) else {
             return Ok(None);
         };
-        match op(book) {
+        book.report(on);
+        let result = op(book);
+        // What the book changed for whom: the owners of the orders it touched, however it got to them.
+        if on {
+            self.touch.lists.users.extend(book.drain_noted());
+        }
+        match result {
             Ok(value) => Ok(Some(value)),
             Err(source) => {
-                self.books.remove(&market);
+                self.drop_book(market);
                 Err(ReduceError::Book { market, source })
             }
         }
@@ -1126,7 +1132,7 @@ impl State {
         for (level, event) in acc.levels.iter().zip(&acc.taker_fees) {
             let mirrored = taker::sliced_taker_fee(level, taker_fee_ppm)?;
             if let Some(mirrored) = mirrored.filter(|mirrored| mirrored != event) {
-                self.books.remove(&market_id);
+                self.drop_book(market_id);
                 return Err(ReduceError::SliceFee {
                     market: market_id,
                     user,
@@ -1172,7 +1178,7 @@ impl State {
         if !pnl.is_zero() {
             self.set_balance(quote_token, user, balance);
         }
-        self.positions.insert((market_id, user), position);
+        self.write_position(market_id, user, position);
         // Remembered in case the placement turns out to be a liquidation: see `Liquidate`.
         if acc.levels.iter().any(|level| level.runs.is_some()) {
             self.sliced_closes.push((market_id, user));
@@ -1222,7 +1228,7 @@ impl State {
         if !outcome.pnl.is_zero() {
             self.set_balance(quote_token, user, balance);
         }
-        self.positions.insert((market_id, user), position);
+        self.write_position(market_id, user, position);
         Ok(())
     }
 }

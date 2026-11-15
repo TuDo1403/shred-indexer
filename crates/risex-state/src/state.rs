@@ -7,6 +7,7 @@ use crate::{
     oracle::{Oracle, Prices},
     position::Position,
     reduce::{Inexact, TakerFill},
+    touched::{Report, Touched},
 };
 use alloy::primitives::{Address, I256, U256};
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,10 @@ pub struct State {
     /// Markets an `OpenMarket` event created, until [`State::opened_markets`] reads them: their grid is
     /// the event's and has not been confirmed against the order book's.
     pub(crate) opened_markets: Vec<u16>,
+    /// What the transactions applied since the last [`State::take_touched`] touched, while a caller asked
+    /// for it. Not state: not encoded, not compared, not cloned.
+    #[serde(skip)]
+    pub(crate) touch: Report<Touched>,
 }
 
 impl State {
@@ -163,6 +168,62 @@ impl State {
             sliced_closes: Vec::new(),
             adjust_removed: Vec::new(),
             opened_markets: Vec::new(),
+            touch: Report::default(),
+        }
+    }
+
+    /// Turns reporting of touched accounts and markets on or off. Off by default, and off costs a branch per
+    /// write. Turning it off drops what was collected.
+    pub fn report_touched(&mut self, on: bool) {
+        self.touch = Report {
+            on,
+            lists: Touched::default(),
+        };
+    }
+
+    /// Whether reporting is on.
+    pub const fn reporting(&self) -> bool {
+        self.touch.on
+    }
+
+    /// Removes and returns what was touched since the last call. Empty when reporting is off.
+    pub fn take_touched(&mut self) -> Touched {
+        std::mem::take(&mut self.touch.lists)
+    }
+
+    /// [`State::take_touched`] without allocating: `out` is emptied, then swapped with what was collected, so
+    /// that the two buffers go back and forth between the caller and the state.
+    pub fn take_touched_into(&mut self, out: &mut Touched) {
+        out.users.clear();
+        out.markets.clear();
+        out.oracle = false;
+        std::mem::swap(&mut self.touch.lists, out);
+    }
+
+    /// Replaces this state by a copy of `other` and keeps this state's reporting setting, with nothing
+    /// collected: a copy never reports (see [`Report`]), and a rollback that copied the sealed state over
+    /// the pending one must not turn the pending one's reporting off.
+    pub fn restore_from(&mut self, other: &Self) {
+        let on = self.touch.on;
+        self.clone_from(other);
+        self.touch.on = on;
+    }
+
+    pub(crate) fn touch_user(&mut self, user: u32) {
+        if self.touch.on {
+            self.touch.lists.users.push(user);
+        }
+    }
+
+    pub(crate) fn touch_market(&mut self, market: u16) {
+        if self.touch.on {
+            self.touch.lists.markets.push(market);
+        }
+    }
+
+    pub(crate) const fn touch_oracle(&mut self) {
+        if self.touch.on {
+            self.touch.lists.oracle = true;
         }
     }
 
@@ -178,10 +239,12 @@ impl State {
     }
     /// Seeds or replaces a market.
     pub fn set_market(&mut self, id: u16, m: Market) {
+        self.touch_market(id);
         self.markets.insert(id, m);
     }
     /// Gives a market an order-book mirror, seeded as of the state's block.
     pub fn set_book(&mut self, market: u16, book: Book) {
+        self.touch_market(market);
         self.books.insert(market, book);
     }
     /// The market's order-book mirror. `None` if it was never set, or was dropped after an error.
@@ -190,6 +253,12 @@ impl State {
     }
     /// Removes and returns the market's order-book mirror, to carry it into another state.
     pub fn take_book(&mut self, market: u16) -> Option<Book> {
+        self.drop_book(market)
+    }
+    /// Removes the market's book. Every holder's legs in the market change with it, so it is the market that
+    /// is reported.
+    pub(crate) fn drop_book(&mut self, market: u16) -> Option<Book> {
+        self.touch_market(market);
         self.books.remove(&market)
     }
     /// `(market, user)` of the taker placements of the current transaction that the contract settled in
@@ -206,9 +275,28 @@ impl State {
     }
     /// Seeds or replaces a position, which makes it exact again.
     pub fn set_position(&mut self, market: u16, user: u32, p: Position) {
-        self.positions.insert((market, user), p);
+        self.write_position(market, user, p);
         self.inexact.retain(|(m, u, _)| (*m, *u) != (market, user));
-        self.isolated_unknown.remove(&(market, user));
+        self.set_isolated_unknown(market, user, false);
+    }
+    /// Every position write goes through here or [`State::position_mut`], so that it is reported.
+    pub(crate) fn write_position(&mut self, market: u16, user: u32, p: Position) {
+        self.touch_user(user);
+        self.positions.insert((market, user), p);
+    }
+    /// The position to change in place, stored flat if there is none.
+    pub(crate) fn position_mut(&mut self, market: u16, user: u32) -> &mut Position {
+        self.touch_user(user);
+        self.positions.entry((market, user)).or_default()
+    }
+    /// Marks the Isolated position's margin balance unknown, or known again.
+    pub(crate) fn set_isolated_unknown(&mut self, market: u16, user: u32, unknown: bool) {
+        self.touch_user(user);
+        if unknown {
+            self.isolated_unknown.insert((market, user));
+        } else {
+            self.isolated_unknown.remove(&(market, user));
+        }
     }
     /// Whether the position's isolated margin balance is unknown: a maker credit was not added to it, and
     /// nothing has set the balance since.
@@ -224,6 +312,7 @@ impl State {
     }
     /// Seeds or replaces a collateral balance. Every balance write goes through here.
     pub fn set_balance(&mut self, token: Address, user: u32, v: I256) {
+        self.touch_user(user);
         self.balance_tokens.insert(token);
         self.balances.insert((token, user), v);
     }
@@ -237,6 +326,7 @@ impl State {
     }
     /// Seeds an account's user id.
     pub fn register(&mut self, account: Address, user: u32) {
+        self.touch_user(user);
         self.user_ids.insert(account, user);
         self.accounts.insert(user, account);
     }
@@ -340,23 +430,36 @@ impl State {
     }
     /// Seeds one account's resting gaps, read from storage.
     pub fn seed_gaps(&mut self, market: u16, user: u32, gaps: Gaps) {
+        self.touch_user(user);
         self.gaps.seed(market, user, gaps);
+    }
+    /// Forgets one account's gaps: a write to them could not be computed.
+    pub(crate) fn forget_gaps(&mut self, market: u16, user: u32) {
+        self.touch_user(user);
+        self.gaps.set_unknown(market, user);
     }
     /// Declares that every non-zero gap of the market has been seeded: an account with no entry has zero
     /// gaps.
     pub fn set_gaps_complete(&mut self, market: u16) {
+        // Every holder's gaps with no entry turn from unknown to zero.
+        self.touch_market(market);
         self.gaps.set_complete(market);
     }
     /// The account's resting gaps. `None` = unknown: never seeded, or a write could not be computed.
     pub fn gaps(&self, market: u16, user: u32) -> Option<Gaps> {
         self.gaps.get(market, user)
     }
-    /// Everything known of the resting gaps, to carry into another state.
+    /// Everything known of the resting gaps, to carry into another state. Seeding only: a write through this
+    /// reference is not reported.
     pub const fn gap_book_mut(&mut self) -> &mut GapBook {
         &mut self.gaps
     }
     /// Sets the timestamp of the block whose logs are applied next. Feed freshness is judged against it.
     pub const fn begin_block(&mut self, timestamp: u64) {
+        // The time is an input of every market's mark (a feed that is too old gives none).
+        if timestamp != self.now {
+            self.touch_oracle();
+        }
         self.now = timestamp;
     }
     /// The timestamp of the block being reduced, as last set by [`State::begin_block`].
@@ -367,8 +470,9 @@ impl State {
     pub const fn oracle(&self) -> &Oracle {
         &self.oracle
     }
-    /// The mirrored oracle, for seeding.
+    /// The mirrored oracle, to write: every write to it goes through here, so that it is reported.
     pub const fn oracle_mut(&mut self) -> &mut Oracle {
+        self.touch_oracle();
         &mut self.oracle
     }
     /// Index, mark and impact prices of a market at the current block's timestamp. `None` = no mark.

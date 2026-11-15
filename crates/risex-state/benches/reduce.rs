@@ -17,7 +17,7 @@ use std::{
 
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
 use risex_source::Block;
-use risex_state::state::State;
+use risex_state::{state::State, touched::Touched};
 
 /// The state before the first block, and the blocks.
 fn fixture() -> (State, Vec<Block>) {
@@ -54,6 +54,27 @@ fn replay(c: &mut Criterion) {
                     state.begin_block(block.timestamp);
                     for tx in &block.txs {
                         apply(state, &tx.logs);
+                    }
+                }
+            },
+            BatchSize::LargeInput,
+        );
+    });
+    // The same with reporting on and the lists drained after every transaction, as the monitor does.
+    group.bench_function("all_reporting", |b| {
+        b.iter_batched_ref(
+            || {
+                let mut state = start.clone();
+                state.report_touched(true);
+                (state, Touched::default())
+            },
+            |(state, touched)| {
+                for block in &blocks {
+                    state.begin_block(block.timestamp);
+                    for tx in &block.txs {
+                        apply(state, &tx.logs);
+                        state.take_touched_into(touched);
+                        black_box(&*touched);
                     }
                 }
             },

@@ -154,6 +154,7 @@ pub fn sample() -> State {
         now: 1_700_000_123,
         gaps,
         isolated_unknown: BTreeSet::from([(4, 12)]),
+        touch: Default::default(),
         own_cancels: vec![(5, 13, Side::Sell)],
         taker_fills: vec![TakerFill {
             market: 6,

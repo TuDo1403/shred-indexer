@@ -96,6 +96,41 @@ sums above are the same 100 %.
   every transaction that wrote to the oracle. A visible share; the plan leaves it unless it is, and it is. Left for the decision
   after Task 3, with the batch (a batch pays for the 54 comparisons once).
 
+## 2. A maker's pending fills without projecting the book (Task 2)
+
+`Book::projected_chunks(user)` reads a per-maker view of the book's pending fills (`crates/risex-state/src/book/view.rs`): the
+settlement walk's chunks grouped by the owner of each chunk's maker, in dispatch order. **Lazy and derived**: built the first
+time it is asked for (one walk of the pending levels, shared by every maker), dropped by every change of a level that has a
+pending segment or of one of that level's orders (`take`, a chunk, the head segment's advance, a finalization at such a level, a
+cancel or a reduce-only adjustment of such an order, a rest or a seed there), kept by every other change (a rest, a cancel at
+a level with nothing pending, a taker's fee); a clone starts without it; it is not encoded or compared. The old computation stays
+as `projected_chunks_from_scratch`, the reference. Ruling: lazy with an exact drop rule instead of the plan's view maintained
+where fills are created and settled, because the walk's output depends on the order of the segments across levels and a lazy
+rebuild equals the walk by construction; the cost of a rebuild is one walk of the book's pending levels, paid only after a
+change of what is pending.
+
+Tests (`crates/risex-state/tests/pending_view.rs`): every book's view equals the reference for every maker with an order and
+every maker the walk names, after every transaction of the replay fixture (13,023 transactions, release; the first 15 blocks in
+the default run); a take across levels; a settlement chunk by chunk; a re-seeded book; a book moved to another state; a clone;
+unrelated changes that must not rebuild and changes at a pending level that must (a counter of builds); the bytes of a snapshot
+with and without the view built; a state decoded from a snapshot (every maker equal to the live state's). Without the hook in
+`apply_chunk` two of them fail (`a_settlement_removes_in_order`, the rebuild counter test); the replay did not notice it, since a
+transaction's chunks are always followed by a progressed event, which drops the view anyway.
+
+| | Before | After |
+|---|---|---|
+| `record` of the 50 busiest accounts over range 2, median, without / with pending fills | 25.3 / 26.4 us | **18.2 / 18.5 us** |
+| Publish plus shard per transaction over range 2 (mean, `detect` p50 / p99 / p99.9 / max) | 37.8 us (sampled run), 43 / 111 / 175 us / 210 ms | **32.2 us**, 39 / 79 / 143 us / 10.4 ms |
+| Reducer alone, 15 interleaved replays of the 1,000 recorded blocks, reporting off, median `apply_micros_total` | main 103,880 us | branch 104,615 us (+0.7 %; min to min +2.5 %; the runs of one binary differ by 5 to 15 %) |
+| criterion `reduce` `replay/all`, 6 interleaved rounds, medians | main 6.495 ms | branch 6.552 ms (+0.9 %) |
+| End snapshot of `risex-audit shadow` over the 1,000 recorded blocks, `diff-snapshots` against `main`'s | | 0 different |
+| `cargo test --workspace` | 863 | 872 |
+
+**Kept.** It removes about 7 us of the median fold of the busiest accounts (the scan of every level of the book that the walk's
+copy made even when nothing was pending, and the copy itself), more than the 4 us that the profile's `projected_chunks` share
+suggested. A first version that tested `levels.get(tick)` at every mutation read +1.6 % and +2.6 % in the reducer; the
+version above holds the segment check where the mutator already holds the level and does not take the lock out when it is empty.
+
 ## Reproduce
 
 ```bash

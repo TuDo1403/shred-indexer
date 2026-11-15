@@ -101,6 +101,8 @@ impl Book {
     ///
     /// @sol src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:448 advanceSegment
     fn advance_segment(&mut self, tick: u32) {
+        // The head segment is the pending segment: the view of pending fills goes.
+        self.pending.forget();
         // A finalization that emptied the level reset it, cursors included.
         if let Some(level) = self.levels.get_mut(&tick) {
             level.segments.pop_front();
@@ -150,6 +152,8 @@ impl Book {
 
     /// Applies a chunk the walk predicted: the maker's claimed steps and the segment's offset advance.
     pub(super) fn apply_chunk(&mut self, chunk: &Chunk) {
+        // A chunk is dispatched from a pending segment.
+        self.pending.forget();
         if let Some(order) = self.orders.get_mut(&chunk.maker.0) {
             order.claimed += chunk.steps;
         }

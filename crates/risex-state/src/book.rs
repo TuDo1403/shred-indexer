@@ -8,10 +8,12 @@
 mod orders;
 mod query;
 mod settle;
+mod view;
 
 use orders::Orders;
 pub use query::ProjectedChunk;
 pub use settle::Chunk;
+use view::PendingView;
 
 use crate::{
     ids::RestingOrderId,
@@ -204,6 +206,10 @@ pub struct Book {
     /// asked for them. Not state: not encoded, not compared, not cloned.
     #[serde(skip)]
     noted: Report<Vec<u32>>,
+    /// Each maker's pending fills, derived from the pending levels; see [`view`]. Not state: not encoded, not
+    /// compared, not cloned.
+    #[serde(skip)]
+    pending: PendingView,
 }
 
 impl Book {
@@ -218,8 +224,14 @@ impl Book {
             call_finalized: 0,
             call_completed: 0,
             noted: Report::default(),
+            pending: PendingView::default(),
         }
     }
+
+    // A change of a level that has a pending segment, or of one of its orders, can alter what the settlement
+    // walk dispatches: the view of pending fills is dropped (`self.pending.forget()`). A level with no
+    // pending segment takes no part in the walk (`next_operation` looks at nothing else), so a change there
+    // leaves the view right. Each mutator checks this where it already holds the level.
 
     /// Turns the noting of owners on or off for the mutations that follow.
     pub(crate) const fn report(&mut self, on: bool) {
@@ -325,6 +337,7 @@ impl Book {
                 "seeded segment offset is past the head segment",
             ));
         }
+        self.pending.forget();
         if self.levels.insert(tick, level).is_some() {
             return Err(BookError::Inconsistent("seeded level is already held"));
         }
@@ -412,6 +425,9 @@ impl Book {
             return Err(BookError::Inconsistent("rest on a full level"));
         }
         let level = self.levels.entry(tick).or_default();
+        if !level.segments.is_empty() {
+            self.pending.forget();
+        }
         if level.entries.last() == Some(&0) {
             trim(&self.orders, level);
         }
@@ -479,6 +495,7 @@ impl Book {
             funding,
             taker_fee_ppm: None,
         });
+        self.pending.forget();
         Ok(match_seq)
     }
 
@@ -496,6 +513,7 @@ impl Book {
             .ok_or(BookError::Inconsistent(
                 "taker fee for a segment that is not pending",
             ))?;
+        // Not in a projected chunk: the pending view stays.
         segment.taker_fee_ppm = Some(fee_ppm);
         Ok(())
     }
@@ -514,6 +532,13 @@ impl Book {
             return Ok((Cancelled::Unknown, 0));
         };
         if let Some(order) = self.orders.get_mut(&id.0) {
+            if self
+                .levels
+                .get(&order.tick)
+                .is_some_and(|level| !level.segments.is_empty())
+            {
+                self.pending.forget();
+            }
             // A cancel raises `filledSteps`; the order's weight becomes its matched part.
             order.filled_steps =
                 order
@@ -551,6 +576,13 @@ impl Book {
             ));
         }
         if let Some(order) = self.orders.get_mut(&id.0) {
+            if self
+                .levels
+                .get(&order.tick)
+                .is_some_and(|level| !level.segments.is_empty())
+            {
+                self.pending.forget();
+            }
             order.size_steps = order.size_steps.checked_sub(old_open - new_open).ok_or(
                 BookError::Inconsistent("reduce-only adjustment shrinks the order below zero"),
             )?;
@@ -570,6 +602,7 @@ impl Book {
         if queued != 0 && order.claimed < queued {
             return Ok(Cancelled::Retained);
         }
+        // Its two callers dropped the view of pending fills before they changed the order.
         let index = usize::from(order.seq_id).wrapping_sub(1);
         let level = self.levels.get_mut(&order.tick).ok_or(broken)?;
         let entry = level
@@ -607,6 +640,9 @@ impl Book {
     fn finalize_head(&mut self, head: &Order) -> Result<(), BookError> {
         let broken = BookError::Inconsistent("head order has no entry in its level");
         let level = self.levels.get_mut(&head.tick).ok_or(broken)?;
+        if !level.segments.is_empty() {
+            self.pending.forget();
+        }
         let entry = level
             .entries
             .get_mut(usize::from(head.seq_id).wrapping_sub(1))

@@ -7,7 +7,7 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc,
@@ -375,6 +375,16 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     Ok(ExitCode::from(report.exit_code()))
 }
 
+/// Prints `report` as JSON and, when `out` is given, writes the same JSON there.
+fn emit_report(report: &impl serde::Serialize, out: Option<&Path>) -> eyre::Result<()> {
+    let json = serde_json::to_string_pretty(report)?;
+    println!("{json}");
+    if let Some(path) = out {
+        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
 async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
@@ -389,11 +399,7 @@ async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         let report =
             risex_indexer::backfill::replay(&args.log, args.history_every, perps_manager, books)
                 .await?;
-        let json = serde_json::to_string_pretty(&report)?;
-        println!("{json}");
-        if let Some(path) = &args.out {
-            std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
-        }
+        emit_report(&report, args.out.as_deref())?;
         return Ok(if report.stops.is_empty() {
             ExitCode::SUCCESS
         } else {
@@ -429,11 +435,7 @@ async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     };
     let stop = counted(signals(None)?, 1);
     let report = risex_indexer::backfill::run(&config, fetch, stop).await?;
-    let json = serde_json::to_string_pretty(&report)?;
-    println!("{json}");
-    if let Some(path) = &args.out {
-        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
-    }
+    emit_report(&report, args.out.as_deref())?;
     Ok(if report.failed_segments == 0 {
         ExitCode::SUCCESS
     } else {
@@ -460,11 +462,7 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     let mut report = report?;
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);
     report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
-    let json = serde_json::to_string_pretty(&report)?;
-    println!("{json}");
-    if let Some(path) = &args.out {
-        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
-    }
+    emit_report(&report, args.out.as_deref())?;
     Ok(
         if report.digests_equal && report.seal_digest_mismatches == 0 {
             ExitCode::SUCCESS
@@ -513,11 +511,7 @@ async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
     let report =
         tokio::task::spawn_blocking(move || risex_index::build::build(&log, once, idle, &stop))
             .await??;
-    let json = serde_json::to_string_pretty(&report)?;
-    println!("{json}");
-    if let Some(path) = &args.out {
-        std::fs::write(path, &json).wrap_err_with(|| format!("writing {}", path.display()))?;
-    }
+    emit_report(&report, args.out.as_deref())?;
     Ok(ExitCode::SUCCESS)
 }
 

@@ -1,5 +1,7 @@
 # Plan 1 tail run: mainnet shreds, 2026-11-10
 
+> The `tail` command was removed in plan 19; it is present at the git tag `pre-cleanup`. `follow` and `run` read the same stream.
+
 Input to plan 2 (event-completeness audit). Produced by
 `risex-indexer tail --config config/mainnet.toml --ws wss://rpc.risechain.com/ws --audit recordings/audit.jsonl --seconds 600`
 at commit `d42525e`. The raw rows (`recordings/audit.jsonl`, 58 MB, 263,690 rows) are not committed.

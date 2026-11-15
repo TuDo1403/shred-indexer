@@ -46,10 +46,6 @@ enum Command {
     /// Decode every log in a block range and report coverage. Exits 1 if a tracked contract emitted a log
     /// that does not decode.
     Scan(ScanArgs),
-    /// Follow the live shred stream, printing totals and optionally recording one audit row per shred.
-    /// Exits 1 if no shred arrived, a frame did not parse, the node reported an error, or a tracked contract
-    /// emitted a log that does not decode.
-    Tail(TailArgs),
     /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
     /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from
     /// shreds, or from the sealed state at the end.
@@ -472,32 +468,6 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     )
 }
 
-#[derive(Debug, Args)]
-struct TailArgs {
-    /// Config file listing the tracked contracts.
-    #[arg(long)]
-    config: PathBuf,
-    /// WebSocket endpoint serving the `shreds` subscription.
-    #[arg(long)]
-    ws: Url,
-    /// Append one JSON line per shred that touched a tracked contract to this file.
-    #[arg(long)]
-    audit: Option<PathBuf>,
-    /// Stop after this many seconds. Without it, runs until Ctrl-C.
-    #[arg(long)]
-    seconds: Option<u64>,
-}
-
-async fn tail(args: TailArgs) -> eyre::Result<ExitCode> {
-    let emitters = Emitters::load(&args.config)?;
-    let totals = risex_indexer::tail::run(&emitters, args.ws, args.audit, args.seconds).await?;
-    Ok(if totals.healthy() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
-}
-
 async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
     // The build is blocking work: it runs on its own thread and looks at this flag between segments.
     let stop = Arc::new(AtomicBool::new(false));
@@ -525,7 +495,6 @@ async fn main() -> eyre::Result<ExitCode> {
         .init();
     match Cli::parse().command {
         Command::Scan(args) => scan(args).await,
-        Command::Tail(args) => tail(args).await,
         Command::Follow(args) => follow(args).await,
         Command::Run(args) => run(args).await,
         Command::Backfill(args) => backfill(args).await,

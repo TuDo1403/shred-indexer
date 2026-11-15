@@ -10,7 +10,6 @@ pub mod reducer;
 pub mod run;
 pub mod scan;
 pub mod start;
-pub mod tail;
 
 /// Writes `rows` to `path` as JSON lines, replacing the file.
 pub fn write_jsonl<'a, T: serde::Serialize + 'a>(

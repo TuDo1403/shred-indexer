@@ -16,7 +16,6 @@ use risex_audit::{
     log::{self, LogCommand},
     mirror::{self, MirrorArgs},
     replay::{self, ReplayArgs},
-    report::{self, ReportArgs},
     shadow::{self, ShadowArgs},
     statediff::{self, DiffArgs},
     stats::{self, StatsArgs},
@@ -37,8 +36,6 @@ struct Cli {
 enum Command {
     /// Sample transactions and write one row per storage slot each one wrote.
     Collect(CollectArgs),
-    /// Aggregate `collect` rows into a per-field markdown report.
-    Report(ReportArgs),
     /// Run the reducer over transactions and compare its state with the storage each one wrote; exits
     /// with 1 on a mismatch, an error or an uncovered write.
     Verify(VerifyArgs),
@@ -88,7 +85,6 @@ async fn main() -> eyre::Result<()> {
     // Each command has written its files and printed its summary by the time it says it did not pass.
     let passed = match Cli::parse().command {
         Command::Collect(args) => collect::run(args).await.map(|()| true),
-        Command::Report(args) => report::run(&args).map(|()| true),
         Command::Verify(args) => verify::run(args).await,
         Command::ImportBook(args) => import::run(&args).map(|()| true),
         Command::Replay(args) => replay::run(args).await,

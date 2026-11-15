@@ -16,7 +16,6 @@ pub mod locate;
 pub mod log;
 pub mod mirror;
 pub mod replay;
-pub mod report;
 pub mod resolve;
 pub mod shadow;
 pub mod statediff;

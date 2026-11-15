@@ -14,6 +14,7 @@
     clippy::nursery,
     clippy::unwrap_used
 )]
+#[cfg(feature = "shred")]
 mod stream;
 #[allow(
     missing_docs,
@@ -27,6 +28,7 @@ mod stream;
 )]
 mod wire;
 
+#[cfg(feature = "shred")]
 pub use stream::{
     GapReason, StreamConfig, StreamItem, StreamStats, run_stream, run_stream_with_stats,
 };

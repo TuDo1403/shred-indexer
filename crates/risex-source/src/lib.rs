@@ -9,11 +9,13 @@ use alloy::primitives::{Address, B256, Log};
 
 mod file;
 mod record;
+#[cfg(feature = "rpc")]
 mod rpc;
 pub mod shred;
 
 pub use file::FileSource;
 pub use record::{parse_envelope, write_envelope};
+#[cfg(feature = "rpc")]
 pub use rpc::{RpcSource, block_from_rpc};
 
 /// The logs one transaction emitted.

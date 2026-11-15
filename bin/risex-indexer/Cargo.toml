@@ -21,7 +21,7 @@ risex-history.workspace = true
 risex-index.workspace = true
 risex-log.workspace = true
 risex-order.workspace = true
-risex-source.workspace = true
+risex-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
 risex-store.workspace = true
 serde.workspace = true

@@ -5,18 +5,16 @@ use std::collections::BTreeMap;
 
 use alloy::primitives::{Address, B256, Bytes, Log, b256};
 use risex_abi::{DecodeError, Event, decode, event_name};
-use risex_source::{Block, BlockSource, FileSource};
+use risex_source::{Block, parse_envelope};
 
-async fn fixture() -> Block {
-    FileSource::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures"))
-        .block(26_708_390)
-        .await
-        .unwrap()
+fn fixture() -> Block {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/26708390.json");
+    parse_envelope(26_708_390, &std::fs::read(path).unwrap()).unwrap()
 }
 
-#[tokio::test]
-async fn every_fixture_log_decodes_with_expected_counts() {
-    let b = fixture().await;
+#[test]
+fn every_fixture_log_decodes_with_expected_counts() {
+    let b = fixture();
     let mut counts = BTreeMap::<&str, u32>::new();
     for log in b.txs.iter().flat_map(|t| &t.logs) {
         decode(log).unwrap();
@@ -42,9 +40,9 @@ async fn every_fixture_log_decodes_with_expected_counts() {
     assert_eq!(counts, want.into_iter().collect());
 }
 
-#[tokio::test]
-async fn stork_value_update_is_its_own_variant() {
-    let b = fixture().await;
+#[test]
+fn stork_value_update_is_its_own_variant() {
+    let b = fixture();
     let topic = b256!("e24720f45cb74f2d55f1deebb6098f50f10b511dab8a7d47c4819a08dcd0b895");
     let log = b
         .txs
@@ -68,9 +66,9 @@ fn unknown_topic() {
     assert!(matches!(decode(&log), Err(DecodeError::UnknownTopic(x)) if x == t));
 }
 
-#[tokio::test]
-async fn truncated_data_is_malformed_not_a_panic() {
-    let b = fixture().await;
+#[test]
+fn truncated_data_is_malformed_not_a_panic() {
+    let b = fixture();
     let good = b
         .txs
         .iter()
@@ -85,9 +83,9 @@ async fn truncated_data_is_malformed_not_a_panic() {
     assert!(matches!(decode(&cut), Err(DecodeError::Malformed { .. })));
 }
 
-#[tokio::test]
-async fn missing_indexed_topic_is_malformed_not_a_panic() {
-    let b = fixture().await;
+#[test]
+fn missing_indexed_topic_is_malformed_not_a_panic() {
+    let b = fixture();
     let good = b
         .txs
         .iter()

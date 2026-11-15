@@ -17,7 +17,6 @@ thiserror.workspace = true
 [dev-dependencies]
 criterion = "0.7"
 risex-source.workspace = true
-tokio.workspace = true
 
 [[bench]]
 name = "decode"

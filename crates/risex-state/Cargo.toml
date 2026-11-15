@@ -27,7 +27,6 @@ proptest = "1"
 criterion = "0.7"
 risex-log.workspace = true
 risex-source.workspace = true
-tokio.workspace = true
 risex-store.workspace = true
 
 [[bench]]

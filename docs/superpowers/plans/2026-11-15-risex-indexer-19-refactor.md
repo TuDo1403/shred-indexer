@@ -149,7 +149,7 @@ Today `Version.reducer` is parsed and never read, a segment's `Meta.contracts` i
 
 ## Not in this plan
 
-- The API (plan 20).
+- The API (now plan 21).
 - Instruction-count benchmarks in CI (needs valgrind) and a profile-guided build: both need tools this plan may not install here. Criterion and the fixture come first; these are the next step if a 1 % change must be visible.
 - The state import as its own crate (`risex-import`): only when the backfill makes anchors itself.
 - Per-level cached weights in the order book, `clone_from` for the state, dense vectors for small id maps: each changes the snapshot encoding or pays only at ten times today's scale.

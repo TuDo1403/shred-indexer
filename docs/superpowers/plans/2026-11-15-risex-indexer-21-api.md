@@ -1,4 +1,4 @@
-# Query API Implementation Plan (plan 20)
+# Query API Implementation Plan (plan 21)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

@@ -44,6 +44,8 @@ pub(crate) struct Wake {
     /// checked at every move of the market.
     alerts: HashMap<u16, HashSet<u32>>,
     alerted: HashMap<u32, Vec<u16>>,
+    /// Per market, how long its heap may grow before stale entries are dropped.
+    compact_at: HashMap<u16, usize>,
 }
 
 impl Wake {
@@ -97,10 +99,7 @@ impl Wake {
             match thresholds {
                 Some(thresholds) => {
                     for (market, threshold) in thresholds {
-                        self.heaps
-                            .entry(market)
-                            .or_default()
-                            .push(Reverse((threshold, user, epoch)));
+                        self.push(market, Reverse((threshold, user, epoch)));
                     }
                 }
                 // Not healthy, or not to be bounded: checked at every move of the markets it is in.
@@ -111,6 +110,25 @@ impl Wake {
                 }
             }
         }
+    }
+
+    /// An entry of a market's heap. An account checked again and again that no mark ever reaches would leave
+    /// a stale entry each time, so when the heap has grown to twice what it held after the last cleaning, the
+    /// entries of older epochs go.
+    fn push(&mut self, market: u16, entry: Reverse<(U256, u32, u32)>) {
+        let heap = self.heaps.entry(market).or_default();
+        heap.push(entry);
+        let limit = self.compact_at.entry(market).or_insert(1_024);
+        if heap.len() > *limit {
+            let epochs = &self.epochs;
+            heap.retain(|Reverse((_, user, epoch))| epochs.get(user) == Some(epoch));
+            *limit = (2 * heap.len()).max(1_024);
+        }
+    }
+
+    /// How many entries the heaps hold, stale ones included.
+    pub(crate) fn entries(&self) -> usize {
+        self.heaps.values().map(BinaryHeap::len).sum()
     }
 
     fn alert(&mut self, user: u32, market: u16) {

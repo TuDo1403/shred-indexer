@@ -550,7 +550,7 @@ impl Monitor {
 
     /// Block `block` sealed, and pending agreed with it: what pending did before it is confirmed.
     pub fn sealed(&mut self, block: u64) {
-        self.publisher.sealed();
+        self.publisher.sealed(block);
         if self.suspect.is_some_and(|since| since.block <= block) {
             self.suspect = None;
             let at = At { block, tx: 0 };

@@ -132,6 +132,11 @@ impl Shard {
         self.suspect
     }
 
+    /// How many threshold entries step C holds, stale ones included; 0 when it is off.
+    pub fn wake_entries(&self) -> usize {
+        self.wake.as_ref().map_or(0, Wake::entries)
+    }
+
     /// How many accounts the shard holds a record of.
     pub fn accounts(&self) -> usize {
         self.records.len()

@@ -65,8 +65,12 @@ pub struct Publisher {
     table: MarketTable,
     shapes: Vec<Option<Shape>>,
     /// What was published since the last seal: a rollback publishes it again from the restored state.
-    users_since_seal: BTreeSet<u32>,
-    markets_since_seal: BTreeSet<u16>,
+    /// By the block of the transaction that published them: a seal confirms the blocks up to it, and pending
+    /// is routinely ahead, so what it published for later blocks must still be published again by a rollback.
+    users_since_seal: BTreeSet<(u64, u32)>,
+    markets_since_seal: BTreeSet<(u64, u16)>,
+    /// The block being published.
+    block: u64,
     touched: Touched,
     /// The users to publish after one transaction, reused.
     users: Vec<u32>,
@@ -83,6 +87,7 @@ impl Publisher {
             shapes: Vec::new(),
             users_since_seal: BTreeSet::new(),
             markets_since_seal: BTreeSet::new(),
+            block: 0,
             touched: Touched::default(),
             users: Vec::new(),
         }
@@ -132,6 +137,7 @@ impl Publisher {
     /// transaction had a reducer error.
     pub fn after_tx(&mut self, state: &mut State, errors: bool, at: At, emit: Emit<'_>) {
         state.take_touched_into(&mut self.touched);
+        self.block = at.block;
         if errors {
             emit(None, Update::Suspect(at));
         }
@@ -164,9 +170,9 @@ impl Publisher {
     }
 
     /// A block was sealed: nothing published before it need be published again by a rollback.
-    pub fn sealed(&mut self) {
-        self.users_since_seal.clear();
-        self.markets_since_seal.clear();
+    pub fn sealed(&mut self, block: u64) {
+        self.users_since_seal.retain(|&(at, _)| at > block);
+        self.markets_since_seal.retain(|&(at, _)| at > block);
     }
 
     /// The doubt about the pending state is over: the sealed block agreed with it.
@@ -178,12 +184,25 @@ impl Publisher {
     /// Pending was replaced by sealed. Publishes again, from the restored state, what was published since the
     /// last seal, then tells the shards the doubt is over.
     pub fn rolled_back(&mut self, state: &State, emit: Emit<'_>) {
-        for market in std::mem::take(&mut self.markets_since_seal) {
+        let markets = std::mem::take(&mut self.markets_since_seal);
+        let users = std::mem::take(&mut self.users_since_seal);
+        for market in markets
+            .into_iter()
+            .map(|(_, market)| market)
+            .collect::<BTreeSet<_>>()
+        {
             self.publish_market(state, market, emit);
         }
-        for user in std::mem::take(&mut self.users_since_seal) {
+        for user in users
+            .into_iter()
+            .map(|(_, user)| user)
+            .collect::<BTreeSet<_>>()
+        {
             self.publish_user(state, user, emit);
         }
+        // Pending is the sealed state now: nothing is left that a later rollback would have to undo.
+        self.users_since_seal.clear();
+        self.markets_since_seal.clear();
         emit(None, Update::Settled);
         emit(None, Update::Commit);
     }
@@ -226,7 +245,7 @@ impl Publisher {
         }
         if self.table.get(market) != Some(&row) {
             self.table.set(row);
-            self.markets_since_seal.insert(market);
+            self.markets_since_seal.insert((self.block, market));
             emit(None, Update::Market(row));
         }
     }
@@ -240,7 +259,7 @@ impl Publisher {
     }
 
     fn publish_user(&mut self, state: &State, user: u32, emit: Emit<'_>) {
-        self.users_since_seal.insert(user);
+        self.users_since_seal.insert((self.block, user));
         emit(
             Some(shard_of(user, self.shards)),
             Update::Record(record(state, user)),

@@ -265,3 +265,25 @@ fn the_health_of_a_unit_is_the_views() {
     assert_ne!(view.cross_health, Some(Health::Healthy));
     assert_eq!(monitor.units().len(), 1);
 }
+
+#[test]
+fn a_seal_leaves_what_pending_published_for_later_blocks_to_a_rollback() {
+    let mut s = two_markets();
+    let before = s.clone();
+    let mut monitor = Monitor::start(&mut s, 1);
+    // Block 1, which seals, moves user 7's collateral.
+    s.set_balance(USDC, 7, i(-7 * W));
+    monitor.after_tx_at(&mut s, false, 1);
+    let mut sealed = before;
+    sealed.set_balance(USDC, 7, i(-7 * W));
+    // Block 2 is only in pending: user 8 withdraws more than the account holds.
+    s.set_balance(USDC, 8, i(-60 * W));
+    monitor.after_tx_at(&mut s, false, 2);
+    assert!(!monitor.units().is_empty());
+    monitor.publisher.sealed(1);
+    // The sealed block 2 does not hold that withdrawal: pending is put back to the sealed state.
+    s.restore_from(&sealed);
+    monitor.rolled_back(&s);
+    assert_equals_sweep(&monitor, &s);
+    assert!(monitor.units().is_empty());
+}

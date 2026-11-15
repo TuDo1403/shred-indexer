@@ -59,7 +59,7 @@ fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize, wake: boo
                 checks += 1;
             }
         }
-        monitor.publisher.sealed();
+        monitor.publisher.sealed(block.number);
         // Every tenth block a synthetic oracle write moves marks.
         if b % 10 == 9 && pushed < pushes.len() {
             let (market, target) = pushes[pushed];

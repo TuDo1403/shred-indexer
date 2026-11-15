@@ -293,6 +293,24 @@ fn rounding_matters_for_a_dust_position() {
     }
 }
 
+#[test]
+fn the_thresholds_of_an_account_checked_again_and_again_do_not_pile_up() {
+    // Far from the line, so that no mark move ever reaches an entry: only compaction can remove them.
+    let mut pair = started(
+        vec![near_the_line(5_000 * W)],
+        vec![row(1, Some(100 * W), 75 * W)],
+    );
+    for _ in 0..5_000 {
+        pair.record(near_the_line(5_000 * W));
+        pair.commit("republished");
+    }
+    assert!(
+        pair.c.wake_entries() < 2_200,
+        "{} entries held",
+        pair.c.wake_entries()
+    );
+}
+
 /// A small generator, seeded: no dependency, the same cases on every run.
 struct Rng(u64);
 

@@ -354,6 +354,25 @@ impl Monitor {
         std::mem::take(changes)
     }
 
+    /// [`Monitor::after_tx`] for a transaction of `block`.
+    pub fn after_tx_at(&mut self, state: &mut State, errors: bool, block: u64) -> Vec<Change> {
+        self.seq += 1;
+        let at = At {
+            block,
+            tx: self.seq,
+        };
+        let Self {
+            publisher,
+            shards,
+            changes,
+            ..
+        } = self;
+        publisher.after_tx(state, errors, at, &mut |to, update| {
+            route(shards, changes, to, update)
+        });
+        std::mem::take(changes)
+    }
+
     pub fn time_moved(&mut self, state: &State) -> Vec<Change> {
         let Self {
             publisher,

@@ -42,7 +42,7 @@ pair, run alone, took 1,550 s and 1,531 s; section 4 has the two imports of the 
 1,347,192 words. It holds leverage and margin mode, which outlive a flat position, so 92,088 positions are kept
 of which only 6,346 have a size. The first word and the gap word are read only where the second is non-zero.
 This rests on "second word zero implies no position and no gap". Checked at block 26,708,333
-(`mainnet_zero_second_slot_means_no_position_and_no_gap`): 2,000 pairs with a zero second word, chosen with a
+(`mainnet_zero_second_slot_means_no_position_and_no_gap`, removed in plan 19 for the full `mainnet_every_zero_second_slot_has_no_position_and_no_gap`; present at the git tag `pre-cleanup`): 2,000 pairs with a zero second word, chosen with a
 fixed seed, all have a zero first word and a zero gap word; and of the 11,945 pairs the accounts'
 active-market bitmaps name, none has a zero second word. A position opened before a market's first funding
 settlement with no leverage set would have one, so the import also reads the first word and the gaps of every

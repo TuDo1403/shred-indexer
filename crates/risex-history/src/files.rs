@@ -26,7 +26,7 @@ pub fn snapshots_dir(dir: &Path) -> PathBuf {
 }
 
 /// Writes `bytes` to `path` whole or not at all: to a temporary name, synced, then renamed.
-fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let mut file = fs::File::create(&tmp)?;
@@ -79,13 +79,9 @@ pub fn write_snapshot(
 ) -> Result<PathBuf, HistoryError> {
     let snapshots = snapshots_dir(dir);
     fs::create_dir_all(&snapshots)?;
-    // The store writes files; the file is read back once and compressed.
-    let raw = snapshots.join(format!("{block}.snap.raw"));
-    risex_store::write(&raw, chain_id, block, hash, timestamp, state)?;
-    let compressed = zstd::encode_all(&fs::read(&raw)?[..], SNAPSHOT_LEVEL)?;
-    fs::remove_file(&raw)?;
+    let (_, bytes) = risex_store::encode(chain_id, block, hash, timestamp, state)?;
     let path = snapshots.join(format!("{block}.snap.zst"));
-    write_whole(&path, &compressed)?;
+    write_whole(&path, &zstd::encode_all(&bytes[..], SNAPSHOT_LEVEL)?)?;
     Ok(path)
 }
 

@@ -111,6 +111,25 @@ pub fn write(
     timestamp: u64,
     state: &State,
 ) -> Result<Header, StoreError> {
+    let (header, bytes) = encode(chain_id, block, block_hash, timestamp, state)?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let mut file = File::create(&tmp)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    fs::rename(&tmp, path)?;
+    Ok(header)
+}
+
+/// The bytes of the snapshot file of `state` as of `block`, and its header: what [`write`] puts on disk,
+/// for a caller that keeps the file another way (compressed, say). [`decode`] reads it back.
+pub fn encode(
+    chain_id: u64,
+    block: u64,
+    block_hash: B256,
+    timestamp: u64,
+    state: &State,
+) -> Result<(Header, Vec<u8>), StoreError> {
     let config = bincode::config::standard();
     let body = bincode::serde::encode_to_vec(state, config)?;
     let mut header = Header {
@@ -124,15 +143,11 @@ pub fn write(
     };
     header.checksum = checksum(&header, &body)?;
     let encoded = bincode::serde::encode_to_vec(&header, config)?;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let mut file = File::create(&tmp)?;
-    file.write_all(&(encoded.len() as u32).to_le_bytes())?;
-    file.write_all(&encoded)?;
-    file.write_all(&body)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)?;
-    Ok(header)
+    let mut bytes = Vec::with_capacity(4 + encoded.len() + body.len());
+    bytes.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&encoded);
+    bytes.extend_from_slice(&body);
+    Ok((header, bytes))
 }
 
 /// Reads a snapshot written by this exact build. Schema, reducer version and checksum are checked, in that

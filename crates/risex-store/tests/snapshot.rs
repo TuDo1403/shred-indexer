@@ -7,7 +7,8 @@ use std::{fs, path::Path};
 use alloy::primitives::B256;
 use risex_state::state::State;
 use risex_store::{
-    Header, SCHEMA_VERSION, StoreError, decode, read, read_compatible, reducer_version, write,
+    Header, SCHEMA_VERSION, StoreError, decode, encode, read, read_compatible, reducer_version,
+    write,
 };
 
 const HASH: B256 = B256::repeat_byte(0xb1);
@@ -35,6 +36,16 @@ fn split(bytes: &[u8]) -> (Header, &[u8]) {
 fn join(header: &Header, body: &[u8]) -> Vec<u8> {
     let header = bincode::serde::encode_to_vec(header, bincode::config::standard()).unwrap();
     [&(header.len() as u32).to_le_bytes(), &header[..], body].concat()
+}
+
+#[test]
+fn encode_is_the_file_write_puts_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, header) = written(dir.path());
+    let (encoded_header, bytes) = encode(4153, 100, HASH, 1_700_000_123, &state()).unwrap();
+    assert_eq!(encoded_header, header);
+    assert_eq!(bytes, fs::read(path).unwrap());
+    assert_eq!(decode(&bytes).unwrap().1, state());
 }
 
 #[test]

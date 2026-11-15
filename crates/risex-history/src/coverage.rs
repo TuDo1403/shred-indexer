@@ -7,7 +7,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{HistoryError, files::anchors_dir};
+use crate::{
+    HistoryError,
+    files::{anchors_dir, write_whole},
+};
 
 /// A point where state ended: the sealed state could not be carried through `block`, so state ends at
 /// `block - 1`. A replay of the log would stop at the same block, and nothing replays through it.
@@ -59,12 +62,7 @@ pub(crate) fn write_stops(dir: &Path, stops: &[Stop]) -> Result<(), HistoryError
         path: coverage_path(dir),
         why: error.to_string(),
     })?;
-    let tmp = dir.join("coverage.json.tmp");
-    let file = fs::File::create(&tmp)?;
-    std::io::Write::write_all(&mut &file, &text)?;
-    file.sync_all()?;
-    fs::rename(&tmp, coverage_path(dir))?;
-    Ok(())
+    write_whole(&coverage_path(dir), &text)
 }
 
 impl Coverage {

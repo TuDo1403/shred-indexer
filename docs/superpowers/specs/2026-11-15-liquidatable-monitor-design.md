@@ -321,7 +321,7 @@ faster choice until a price change costs more than that, and the benchmark decid
 4. Step C inside the shard, kept only if its benchmark improves on B and the equality holds.
 
 This comes after the cleanup plan (plan 19), which moves and splits the files it touches, and is independent of
-the query API (plan 20).
+the query API, which now comes after it.
 
 ## 10. Open items
 

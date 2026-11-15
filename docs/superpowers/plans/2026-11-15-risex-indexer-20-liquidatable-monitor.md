@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md`. Read it whole; this plan argues from it.
 
-**Depends on:** plan 19 (`2026-11-15-risex-indexer-19-refactor.md`) being merged: it gives the reducer's large arms their own methods, moves `Reducer` to `reducer.rs` and the drive loop to `drive.rs`, adds the replay fixture under `fixtures/replay/` and the `reduce` benchmark this plan measures against. Names below are the ones after plan 19; if a name differs, find the symbol, do not recreate it. Independent of the query API (plan 20).
+**Depends on:** plan 19 (`2026-11-15-risex-indexer-19-refactor.md`) being merged: it gives the reducer's large arms their own methods, moves `Reducer` to `reducer.rs` and the drive loop to `drive.rs`, adds the replay fixture under `fixtures/replay/` and the `reduce` benchmark this plan measures against. Names below are the ones after plan 19; if a name differs, find the symbol, do not recreate it. This is plan 20; the query API moves to plan 21 and is independent of it.
 
 ## Global Constraints
 

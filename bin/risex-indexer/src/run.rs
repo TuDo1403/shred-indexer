@@ -29,7 +29,7 @@ use tracing::{debug, error, info, warn};
 use risex_config::Emitters;
 
 use crate::{
-    follow::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
+    drive::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
     latency::{Histogram, Summary},
     start::Start,
     write_jsonl,

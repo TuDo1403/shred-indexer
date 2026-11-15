@@ -16,7 +16,8 @@ use std::{
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{GatedSource, VecSource, capture, shreds};
 use risex_indexer::{
-    follow::{Digest, FollowReport, SealCheck, drive, run},
+    drive::{FollowReport, drive},
+    follow::{Digest, SealCheck, run},
     latency::Summary,
 };
 use risex_order::{Apply, Cause, Follower, Ordered};
@@ -371,7 +372,7 @@ mod fetching {
     use super::common::capture;
 
     use alloy::primitives::B256;
-    use risex_indexer::follow::{FetchStats, fetch};
+    use risex_indexer::drive::{FetchStats, fetch};
     use risex_source::{Block, BlockSource, SourceError};
     use tokio::time::Instant;
 

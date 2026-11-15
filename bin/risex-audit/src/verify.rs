@@ -647,10 +647,10 @@ mod tests {
 
     use risex_state::position::Position;
 
-    use super::{seed::key_of, *};
+    use super::*;
     use crate::{
         bootstrap::{BootstrapCtx, import_state},
-        ctx::{ACCOUNT_REGISTRY, PERPS_MARKET, TRADING_ACCOUNT},
+        ctx::{ACCOUNT_REGISTRY, PERPS_MARKET, TRADING_ACCOUNT, key},
         import::{ImportCtx, MapStorage},
         locate::{Step, locate},
     };
@@ -677,8 +677,8 @@ mod tests {
         let position = |name| {
             [
                 Step::Member("tradingAccountByMarketId"),
-                key_of(1),
-                key_of(1),
+                key(1),
+                key(1),
                 Step::Member("position"),
                 Step::Member(name),
             ]
@@ -730,7 +730,7 @@ mod tests {
         put(
             c.account_registry,
             ACCOUNT_REGISTRY,
-            &[Step::Member("s_packedAddresses"), key_of(0)],
+            &[Step::Member("s_packedAddresses"), key(0)],
             U256::MAX,
         );
         put(
@@ -741,7 +741,7 @@ mod tests {
         );
         let quote = [
             Step::Member("marketById"),
-            key_of(1),
+            key(1),
             Step::Member("config"),
             Step::Member("quote"),
         ];

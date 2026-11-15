@@ -30,7 +30,7 @@ use url::Url;
 
 use crate::{
     chain::retry,
-    ctx::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, signed},
+    ctx::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed},
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
@@ -135,10 +135,6 @@ pub struct ImportCtx<'a> {
     pub perps_manager: Address,
     /// The contract holding the user id counter.
     pub account_registry: Address,
-}
-
-pub(crate) fn key(n: u64) -> Step<'static> {
-    Step::Key(B256::from(U256::from(n)))
 }
 
 /// Locates members of one market's book and caches the words read for them.

@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use risex_config::Emitters;
 use risex_state::state::Contracts;
 
-use crate::{layout::Layout, resolve::Roots};
+use crate::{layout::Layout, locate::Step, resolve::Roots};
 
 pub(crate) const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
 pub(crate) const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
@@ -52,4 +52,9 @@ impl<'a> VerifyCtx<'a> {
 pub(crate) fn signed(raw: U256, bytes: u32) -> i128 {
     let unused = 128 - 8 * bytes;
     ((raw.to::<u128>() << unused) as i128) >> unused
+}
+
+/// A mapping key `n` as a locate step: the key word is `n` as a 256-bit number.
+pub(crate) fn key(n: u64) -> Step<'static> {
+    Step::Key(B256::from(U256::from(n)))
 }

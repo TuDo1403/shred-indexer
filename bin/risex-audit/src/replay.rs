@@ -44,7 +44,7 @@ use url::Url;
 use crate::{
     chain::{retry, view, view_or_revert},
     collect::class_of,
-    ctx::{FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, signed},
+    ctx::{FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, key, signed},
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
     import::{
         ImportCtx, RpcStorage, Storage, import_addresses, import_book, import_gaps, import_oracle,
@@ -312,10 +312,6 @@ fn view_chunk(chunk: &ProjectedFillChunkV2) -> ChunkKey {
         chunk.feeBps,
         chunk.side,
     )
-}
-
-fn key(n: u64) -> Step<'static> {
-    Step::Key(B256::from(U256::from(n)))
 }
 
 /// One storage member of `contract` at the storage's block.

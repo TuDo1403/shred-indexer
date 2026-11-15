@@ -16,7 +16,7 @@ use super::PreState;
 use crate::{
     ctx::{
         ACCOUNT_REGISTRY, FEE, FUNDING_RATE, PERPS_MARKET, TOKEN, TRADING_ACCOUNT, VerifyCtx,
-        signed,
+        key as key_step, signed,
     },
     decode::{decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position},
     locate::{Location, Step, extract, locate},
@@ -87,10 +87,6 @@ pub(super) struct Seeder<'a> {
 
 pub(super) fn key_word(n: u32) -> B256 {
     B256::from(U256::from(n))
-}
-
-pub(super) fn key_of(n: u32) -> Step<'static> {
-    Step::Key(key_word(n))
 }
 
 /// An `i128` as the storage encoding of a signed member of `bytes` bytes.
@@ -270,7 +266,7 @@ impl Seeder<'_> {
 
     pub(super) fn market(&mut self, id: u16) -> Market {
         let (key, pm) = (format!("market {id}"), self.ctx.contracts.perps_manager);
-        let base = [Step::Member("marketById"), key_of(id.into())];
+        let base = [Step::Member("marketById"), key_step(id.into())];
         let config = |name| {
             [
                 base.as_slice(),
@@ -332,7 +328,7 @@ impl Seeder<'_> {
         let path = |name| {
             [
                 Step::Member("marketState"),
-                key_of(id.into()),
+                key_step(id.into()),
                 Step::Member(name),
             ]
         };
@@ -371,8 +367,8 @@ impl Seeder<'_> {
         let path = |name| {
             [
                 Step::Member("tradingAccountByMarketId"),
-                key_of(market.into()),
-                key_of(user),
+                key_step(market.into()),
+                key_step(user.into()),
                 Step::Member("position"),
                 Step::Member(name),
             ]
@@ -428,8 +424,8 @@ impl Seeder<'_> {
         let path = |side| {
             [
                 Step::Member("tradingAccountByMarketId"),
-                key_of(market.into()),
-                key_of(user),
+                key_step(market.into()),
+                key_step(user.into()),
                 Step::Member("restingGaps"),
                 Step::Member(side),
             ]
@@ -472,7 +468,7 @@ impl Seeder<'_> {
         let path = [
             Step::Member("balance"),
             Step::Key(token.into_word()),
-            key_of(user),
+            key_step(user.into()),
         ];
         let contract = self.ctx.contracts.collateral_manager;
         let key = format!("token {token} user {user:#x}");

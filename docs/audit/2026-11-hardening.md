@@ -5,7 +5,7 @@ contracts v0.1.30. All runs on 2026-11-12.
 
 ## 1. Size of the mainnet state
 
-`risex-audit stats --snapshot <file>` on a fresh import and on the end snapshot of a 600-second
+`risex-audit stats --snapshot <file>` (removed in plan 19; present at the git tag `pre-cleanup`) on a fresh import and on the end snapshot of a 600-second
 `risex-indexer run` started from it. Percentiles are over all levels of all 54 books (nearest rank).
 
 | | Import at 26,880,976 | After the run, at 26,883,107 |

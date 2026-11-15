@@ -461,14 +461,19 @@ impl Book {
     ///
     /// @sol src/libraries/order-book/LibOrderRemoval.sol:34 remove
     pub fn cancel(&mut self, id: RestingOrderId) -> Result<Cancelled, BookError> {
+        self.cancel_open(id).map(|(cancelled, _)| cancelled)
+    }
+
+    /// [`Self::cancel`], and the open steps the cancel dropped: 0 when the book held no such order.
+    pub fn cancel_open(&mut self, id: RestingOrderId) -> Result<(Cancelled, u32), BookError> {
         let Some(open) = self.open_steps(id) else {
-            return Ok(Cancelled::Unknown);
+            return Ok((Cancelled::Unknown, 0));
         };
         if let Some(order) = self.orders.get_mut(&id.0) {
             // A cancel raises `filledSteps`; the order's weight becomes its matched part.
             order.filled_steps += open;
         }
-        self.finalize_or_retain(id)
+        Ok((self.finalize_or_retain(id)?, open))
     }
 
     /// `ReduceOnlyOrderAdjusted` (Q§2.4): the order's size shrinks by the open steps it lost, then it is

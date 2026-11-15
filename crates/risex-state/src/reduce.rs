@@ -352,15 +352,13 @@ impl State {
                     .adjust_removed
                     .iter()
                     .position(|removed| *removed == (e.marketId, order.0));
-                let cancelled = self.book_op(e.marketId, |book| {
-                    let open = book.open_steps(order).unwrap_or(0);
-                    match book.cancel(order)? {
-                        Cancelled::Unknown if removed_by_adjust.is_none() => {
+                let cancelled =
+                    self.book_op(e.marketId, |book| match book.cancel_open(order)? {
+                        (Cancelled::Unknown, _) if removed_by_adjust.is_none() => {
                             Err(BookError::UnknownCancel { id: order })
                         }
-                        outcome => Ok((outcome, open)),
-                    }
-                })?;
+                        outcome => Ok(outcome),
+                    })?;
                 if cancelled.is_some_and(|(_, open)| open != 0) {
                     self.own_cancels
                         .push((e.marketId, order.owner(), order.side()));
@@ -829,8 +827,12 @@ impl State {
         tick: u32,
     ) -> Result<(), ReduceError> {
         let inputs = self.books.get(&market).and_then(|book| {
-            let has = |side| book.has_resting(user, side);
             let mark = self.prices(market)?.mark;
+            let (has_buy, has_sell) = (
+                book.has_resting(user, Side::Buy),
+                book.has_resting(user, Side::Sell),
+            );
+            let has = |side| if side == Side::Buy { has_buy } else { has_sell };
             // `_liveGaps` reads the slot only when a side has resting size: an account with none stages
             // from zero whatever the slot holds, so gaps that were unknown are known again. Not after a
             // cancel of its own order in this transaction: the sizes the placement was admitted with may
@@ -840,13 +842,13 @@ impl State {
                     .own_cancels
                     .iter()
                     .any(|&(m, u, _)| (m, u) == (market, user));
-                (!has(Side::Buy) && !has(Side::Sell) && !own_cancel).then(Gaps::default)
+                (!has_buy && !has_sell && !own_cancel).then(Gaps::default)
             })?;
             let ambiguous = self.own_cancels.iter().any(|&(m, u, cancelled)| {
                 (m, u) == (market, user) && !has(cancelled) && stored.side(cancelled) != 0
             });
             let price = toPriceUnchecked(tick, book.step_price());
-            (!ambiguous).then(|| (stored, has(Side::Buy), has(Side::Sell), price, mark))
+            (!ambiguous).then_some((stored, has_buy, has_sell, price, mark))
         });
         if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
             let staged = staged_gaps(stored, has_buy, has_sell, side, price, mark)?;

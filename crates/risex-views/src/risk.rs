@@ -139,6 +139,11 @@ impl MarketTable {
         self.rows.get(usize::from(market))?.as_ref()
     }
 
+    /// Whether any market has no book.
+    pub const fn has_bookless(&self) -> bool {
+        self.bookless != 0
+    }
+
     /// The markets the table holds no book for, ascending.
     pub fn bookless(&self) -> impl Iterator<Item = u16> + '_ {
         self.rows

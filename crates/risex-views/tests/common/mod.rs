@@ -237,9 +237,8 @@ pub fn users_of(state: &State) -> Vec<u32> {
     sweep(state).iter().map(|view| view.user).collect()
 }
 
-/// `state` after the mark of `market` has been scaled by `num / den`: every input of the mark is.
-pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
-    let mut state = state.clone();
+/// Scales the mark of `market` in place by `num / den`: every input of the mark is.
+pub fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
     let scale = |x: U256| x * U256::from(num) / U256::from(den);
     let oracle = state.oracle_mut();
     let m = *oracle.market(market).unwrap();
@@ -252,6 +251,12 @@ pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
     m.impact_bid = scale(m.impact_bid);
     m.impact_ask = scale(m.impact_ask);
     m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
+}
+
+/// `state` after the mark of `market` has been scaled by `num / den`.
+pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
+    let mut state = state.clone();
+    scale_mark(&mut state, market, num, den);
     state
 }
 
@@ -277,5 +282,164 @@ pub fn apply_block(state: &mut State, block: &risex_source::Block) {
         state.apply_tx(&tx.logs);
         state.opened_markets();
         state.take_inexact();
+    }
+}
+
+// A monitor in a test: one publisher and some shards called directly, in the order the loop would.
+
+use risex_views::{At, Change, Publisher, Shard, Update};
+
+pub struct Monitor {
+    pub publisher: Publisher,
+    pub shards: Vec<Shard>,
+    changes: Vec<Change>,
+    seq: u32,
+}
+
+fn route(shards: &mut [Shard], changes: &mut Vec<Change>, to: Option<usize>, update: Update) {
+    match to {
+        Some(shard) => shards[shard].apply(update, changes),
+        None => {
+            for shard in shards {
+                shard.apply(update.clone(), changes);
+            }
+        }
+    }
+}
+
+impl Monitor {
+    /// Turns reporting on in `state` and publishes everything.
+    pub fn start(state: &mut State, shards: usize) -> Self {
+        state.report_touched(true);
+        state.take_touched();
+        let mut monitor = Self {
+            publisher: Publisher::new(shards),
+            shards: (0..shards).map(|_| Shard::new()).collect(),
+            changes: Vec::new(),
+            seq: 0,
+        };
+        let Self {
+            publisher,
+            shards,
+            changes,
+            ..
+        } = &mut monitor;
+        publisher.start(state, &mut |to, update| route(shards, changes, to, update));
+        // What the start reports is the state's own, not a change.
+        changes.clear();
+        monitor
+    }
+
+    /// Publishes what the transaction just applied to `state` touched; the changes that came of it.
+    pub fn after_tx(&mut self, state: &mut State, errors: bool) -> Vec<Change> {
+        self.seq += 1;
+        let at = At {
+            block: 1,
+            tx: self.seq,
+        };
+        let Self {
+            publisher,
+            shards,
+            changes,
+            ..
+        } = self;
+        publisher.after_tx(state, errors, at, &mut |to, update| {
+            route(shards, changes, to, update)
+        });
+        std::mem::take(changes)
+    }
+
+    pub fn time_moved(&mut self, state: &State) -> Vec<Change> {
+        let Self {
+            publisher,
+            shards,
+            changes,
+            ..
+        } = self;
+        publisher.time_moved(state, &mut |to, update| route(shards, changes, to, update));
+        std::mem::take(changes)
+    }
+
+    pub fn rolled_back(&mut self, state: &State) -> Vec<Change> {
+        let Self {
+            publisher,
+            shards,
+            changes,
+            ..
+        } = self;
+        publisher.rolled_back(state, &mut |to, update| route(shards, changes, to, update));
+        std::mem::take(changes)
+    }
+
+    /// The units that are not healthy, over all shards, by `(user, market)`.
+    pub fn units(&self) -> Vec<(u32, Option<u16>, Verdict)> {
+        let mut units: Vec<_> = self.shards.iter().flat_map(Shard::units).collect();
+        units.sort_unstable_by_key(|&(user, market, _)| (user, market));
+        units
+    }
+
+    pub fn rechecks(&self) -> u64 {
+        self.shards.iter().map(Shard::rechecks).sum()
+    }
+}
+
+/// The units that are not healthy in the full pass, in the monitor's terms: none of the Cross units while a
+/// market has no book (the monitor reports that set instead).
+pub fn sweep_unhealthy(state: &State) -> Vec<(u32, Option<u16>, Verdict)> {
+    let bookless = state.markets().any(|(id, _)| state.book(id).is_none());
+    sweep_units(state)
+        .into_iter()
+        .filter(|((_, market), unit)| {
+            unit.verdict != Verdict::Healthy && !(bookless && market.is_none())
+        })
+        .map(|((user, market), unit)| (user, market, unit.verdict))
+        .collect()
+}
+
+pub fn assert_equals_sweep(monitor: &Monitor, state: &State) {
+    assert_units(&monitor.units(), &sweep_unhealthy(state), "");
+}
+
+/// Equal, or a panic naming the first units that differ.
+pub fn assert_units(
+    got: &[(u32, Option<u16>, Verdict)],
+    want: &[(u32, Option<u16>, Verdict)],
+    at: &str,
+) {
+    if got == want {
+        return;
+    }
+    let missing: Vec<_> = want
+        .iter()
+        .filter(|unit| !got.contains(unit))
+        .take(5)
+        .collect();
+    let extra: Vec<_> = got
+        .iter()
+        .filter(|unit| !want.contains(unit))
+        .take(5)
+        .collect();
+    panic!(
+        "{at}: the monitor lacks {missing:?} and has {extra:?} that the full pass does not ({} against {} units)",
+        got.len(),
+        want.len()
+    );
+}
+
+/// [`add_market`] with feeds of its own, so that its mark moves alone.
+pub fn add_market_apart(s: &mut State, market_id: u16) {
+    add_market(s, market_id);
+    let (index, mark) = (
+        B256::repeat_byte(10 + market_id as u8),
+        B256::repeat_byte(40 + market_id as u8),
+    );
+    let oracle = s.oracle_mut();
+    let m = oracle.market_mut(market_id);
+    m.index_feed = Some(index);
+    m.mark_feed = Some(mark);
+    for id in [index, mark] {
+        let feed = oracle.feed_mut(id);
+        feed.stork_value = i(100 * W);
+        feed.stork_timestamp_ns = NOW * 1_000_000_000;
     }
 }

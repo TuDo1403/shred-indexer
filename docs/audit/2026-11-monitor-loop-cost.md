@@ -131,6 +131,53 @@ copy made even when nothing was pending, and the copy itself), more than the 4 u
 suggested. A first version that tested `levels.get(tick)` at every mutation read +1.6 % and +2.6 % in the reducer; the
 version above holds the segment check where the mutator already holds the level and does not take the lock out when it is empty.
 
+## 3. Running totals of what an account's orders add (Task 3)
+
+`Book::resting_totals(user)` gives a user's resting steps by side (reduce-only orders included) and the sum of the notionals of its
+ordinary orders, from running totals per user (`crates/risex-state/src/book/totals.rs`): built the first time they are asked for
+(one pass over the levels, each order's open steps from the running sum of the weights in front of it), then kept right by the
+mutators: a rest adds the order; a take moves the frontier over `[from, to)` and updates the orders that lie in it (the loop that
+reported them to the monitor already visited exactly those); a cancel subtracts the order's open steps (zero after it); a
+reduce-only adjustment subtracts the old and adds the new; a finalized head subtracts its contribution (nothing in practice). A
+seed drops the totals. Every contribution is `contribution(...)`, the one function that says what an order adds; each notional
+is floored on its own and the total is kept by subtracting an order's old contribution and adding its new. The argument for what
+else does not change an order's open steps (the orders behind a cancelled order, the shift of the frontier and the prefixes by a
+finalization) is the module's documentation. A subtraction below zero marks the user's entry as drifted and the user is answered
+from the loop from then on. The loop stays as `resting_totals_from_scratch`, and `gather` takes the totals only for the
+monitor's `record`; `account_view`, `fold_account` and the sweep keep the loop, so the equality of the monitor with the full pass
+is also an equality of the totals with the loop.
+
+A book that is not asked for its totals pays a test of one lock in `rest`, `take`, `cancel_open`, `reduce_only_adjust` and
+`finalize_head`. The slot is empty in a state that was just loaded or cloned (a rollback), and filled by the first fold that needs it.
+
+Tests (`crates/risex-state/tests/order_totals.rs`): after every transaction of the replay fixture, every book's totals equal the
+loop for every user that has held an order in that book at any time, and for a user that never has (the totals of every book are
+built before the first transaction, so every change after it is a maintained one); a property test of random sequences of rests,
+takes, cancels, reduce-only adjustments and chunk settlements on a book with sell levels and buy levels, after each operation
+(400 cases a run, 300,000 once); resting then cancelling returns to zero; a take ahead of the queue; a partly taken order whose
+notional keeps its own rounding (the sum of the floors is not the floor of the sum, asserted); a reduce-only order adds size and
+no notional; a finalized order, and a finalized head with open steps (a seed the chain never produces); a re-seeded book; a clone
+has none and equality ignores them; the bytes of a snapshot with and without them built; a loaded state's totals equal the live
+state's. Each hook was removed in turn: without the rest, take, cancel, adjust or finalize hook the suite fails (the replay
+and the property test among the failing tests; the finalize hook only by its own test).
+
+| | Before (Task 2) | After |
+|---|---|---|
+| `record` of the 50 busiest accounts over range 2, median, without / with pending fills | 18.2 / 18.5 us | **2.67 / 2.96 us**; maximum 277 us / 152 us (was 3.4 ms / 0.86 ms) |
+| Publish plus shard per transaction over range 2: mean; `detect` p50 / p99 / p99.9 / max | 32.2 us; 39 / 79 / 143 us / 10.4 ms | **17.8 us; 21 / 39 / 63 us / 1.6 ms** |
+| The same, plan 20's figures | 47 us median; 191 us p99; 1.4 ms p99.9; 8 ms max | |
+| Reducer alone, 15 interleaved replays, reporting off, median `apply_micros_total` | main 99,588 us | branch 100,001 us (+0.4 %; min to min +1.5 %) |
+| criterion `reduce` `replay/all`, 12 interleaved rounds, medians | main 6.519 ms | branch 6.542 ms (+0.35 %; min to min +2.0 %) |
+| End snapshot of the 1,000 recorded blocks against `main`'s | | 0 different |
+| The monitor against the full pass, blocks 27,052,811 to 27,054,500, 8 pushes | | 0 differences |
+| `cargo test --workspace` | 872 | 883 |
+
+**Kept.** The median fold of the busiest accounts is under the 3 us target and no longer grows with their orders. The loop still
+pays 21 us at the median per transaction against the target of 3: what is left is the shard's check of the changed record
+(`verdicts`, one `market_facts` per leg, the busiest account holds up to 53 legs), the 54 market rows compared after a transaction that
+wrote to the oracle, and a fold of 2 to 3 us per touched account per transaction. Task 4 (fold and check an account once per
+batch) is needed.
+
 ## Reproduce
 
 ```bash

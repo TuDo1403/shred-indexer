@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d011780aeac9cd3531d75e968c5b797245773cee902ab16d05f8d0fdd5c38940 # shrinks to ops = [Rest { user: 0, sell: false, size: 1, filled: 0, tick: 0, reduce: false }, Rest { user: 0, sell: false, size: 1, filled: 0, tick: 0, reduce: false }, Cancel { pick: 1100785443898222709 }]
+cc a41f3164866a2f43a09c6a1c6dbc595e0c060e73ccc224a5b536b223f0435bde # shrinks to ops = [Rest { user: 1, sell: false, size: 3, filled: 0, tick: 0, reduce: false }, Take { pick: 0, steps: 1 }]

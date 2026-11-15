@@ -192,9 +192,15 @@ pub fn record(state: &State, user: u32) -> RiskRecord {
                 isolated_health: None,
                 unknown: None,
             };
-            let input = gather(&mut leg, state, user, &|_, book| {
-                book.projected_chunks(user).ok()
-            });
+            // The book's running totals of the account's orders, not the loop over them: the full pass uses
+            // the loop, and the two must agree.
+            let input = gather(
+                &mut leg,
+                state,
+                user,
+                &|_, book| book.projected_chunks(user).ok(),
+                true,
+            );
             Leg {
                 market,
                 margin_mode: leg.position.margin_mode,

@@ -5,21 +5,21 @@
 //! steps. A taker fill writes nothing per maker: which order was filled is derived from FIFO prefix sums
 //! against the level's live frontier (Q§1.9).
 
+mod derived;
 mod orders;
 mod query;
 mod settle;
-mod view;
+mod totals;
 
+use derived::Derived;
 use orders::Orders;
+use query::ByMaker;
 pub use query::ProjectedChunk;
 pub use settle::Chunk;
-use view::PendingView;
+use totals::ByUser;
+pub use totals::{Contribution, RestingTotals, contribution};
 
-use crate::{
-    ids::RestingOrderId,
-    sol::LibStepMath::{intervalOverlap, saturatingSub},
-    touched::Report,
-};
+use crate::{ids::RestingOrderId, sol::LibStepMath::saturatingSub, touched::Report};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -206,10 +206,12 @@ pub struct Book {
     /// asked for them. Not state: not encoded, not compared, not cloned.
     #[serde(skip)]
     noted: Report<Vec<u32>>,
-    /// Each maker's pending fills, derived from the pending levels; see [`view`]. Not state: not encoded, not
-    /// compared, not cloned.
+    /// Each maker's pending fills, derived from the pending levels (`query.rs`), and each user's running totals
+    /// of resting steps and notional (`totals.rs`). Not state: not encoded, not compared, not cloned.
     #[serde(skip)]
-    pending: PendingView,
+    pending: Derived<ByMaker>,
+    #[serde(skip)]
+    totals: Derived<ByUser>,
 }
 
 impl Book {
@@ -224,7 +226,8 @@ impl Book {
             call_finalized: 0,
             call_completed: 0,
             noted: Report::default(),
-            pending: PendingView::default(),
+            pending: Derived::default(),
+            totals: Derived::default(),
         }
     }
 
@@ -338,6 +341,7 @@ impl Book {
             ));
         }
         self.pending.forget();
+        self.totals.forget();
         if self.levels.insert(tick, level).is_some() {
             return Err(BookError::Inconsistent("seeded level is already held"));
         }
@@ -364,12 +368,11 @@ impl Book {
 
     fn claimable_of(&self, order: &Order) -> u32 {
         let frontier = self.live_frontier(order.tick);
-        // Nothing taken in the level: the overlap is empty whatever lies in front of the order, and finding
-        // what lies in front is a scan of the level.
+        // Nothing taken in the level: finding what lies in front of the order is a scan, and not needed.
         if frontier == 0 {
             return 0;
         }
-        intervalOverlap(frontier, self.prefix(order), order.queued())
+        totals::claimable(frontier, self.prefix(order), order.queued())
     }
 
     /// Steps of the order that takers consumed: `overlap(L, P, queued)`.
@@ -456,6 +459,10 @@ impl Book {
         };
         self.orders.insert(id.0, order);
         self.note(id.0);
+        if self.totals.is_built() {
+            let open = self.open_steps(id).unwrap_or(0);
+            self.totals_add(id, &order, open);
+        }
         Ok(())
     }
 
@@ -475,15 +482,31 @@ impl Book {
             .ok_or(BookError::Inconsistent("match sequence overflow"))?;
         self.next_match_seq = match_seq;
         // No order is written, but every order whose queued steps lie in the steps claimed now has a new
-        // pending fill: its owner's projected position changes, and no event names that owner.
-        if self.noted.on {
+        // pending fill: its owner's projected position changes, and no event names that owner. The same orders
+        // are the ones whose open steps change, and so their owners' running totals.
+        if self.noted.on || self.totals.is_built() {
             let from = level.live_frontier();
             let to = from + u64::from(steps);
+            let (step_size, step_price) = (self.step_size, self.step_price);
             let mut prefix = 0;
             for id in &level.entries {
                 let end = prefix + weight(&self.orders, *id);
                 if end > prefix && end > from && prefix < to {
-                    self.noted.lists.push(RestingOrderId(*id).owner());
+                    let maker = RestingOrderId(*id);
+                    if self.noted.on {
+                        self.noted.lists.push(maker.owner());
+                    }
+                    if let (Some(by_user), Some(order)) =
+                        (self.totals.built_mut(), self.orders.get(id))
+                    {
+                        let queued = order.queued();
+                        let before = queued - totals::claimable(from, prefix, queued);
+                        let after = queued - totals::claimable(to, prefix, queued);
+                        let drop = contribution(step_size, step_price, maker, order, before);
+                        totals::apply(by_user, maker.owner(), drop, false);
+                        let keep = contribution(step_size, step_price, maker, order, after);
+                        totals::apply(by_user, maker.owner(), keep, true);
+                    }
                 }
                 prefix = end;
             }
@@ -531,6 +554,14 @@ impl Book {
         let Some(open) = self.open_steps(id) else {
             return Ok((Cancelled::Unknown, 0));
         };
+        // The cancel drops every open step: the order's open steps are zero after it, whether it stays for its
+        // matched steps or goes (see `totals.rs`).
+        if open != 0
+            && self.totals.is_built()
+            && let Some(order) = self.orders.get(&id.0).copied()
+        {
+            self.totals_sub(id, &order, open);
+        }
         if let Some(order) = self.orders.get_mut(&id.0) {
             if self
                 .levels
@@ -574,6 +605,12 @@ impl Book {
             return Err(BookError::Inconsistent(
                 "reduce-only adjustment raises the open steps",
             ));
+        }
+        if self.totals.is_built()
+            && let Some(order) = self.orders.get(&id.0).copied()
+        {
+            self.totals_sub(id, &order, old_open);
+            self.totals_add(id, &order, new_open);
         }
         if let Some(order) = self.orders.get_mut(&id.0) {
             if self
@@ -650,6 +687,13 @@ impl Book {
         let finalized = *entry;
         self.orders.remove(entry);
         *entry = 0;
+        // A head is fully claimed and adds nothing to the totals; if it did, they would be told.
+        let open = head.queued() - totals::claimable(level.live_frontier(), 0, head.queued());
+        if let Some(by_user) = self.totals.built_mut() {
+            let id = RestingOrderId(finalized);
+            let leaves = contribution(self.step_size, self.step_price, id, head, open);
+            totals::apply(by_user, id.owner(), leaves, false);
+        }
         level.settled += u64::from(head.queued());
         self.note(finalized);
         self.reset_if_empty(head.tick);

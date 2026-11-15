@@ -7,14 +7,13 @@ use alloy::primitives::{I256, U256};
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::Gaps,
-    ids::Side,
     margin::{
         Balances, Facts, Health, Isolated, MarketInput, balances, health, isolated, market_facts,
     },
     math::MathError,
     position::{MarginMode, Position},
     projection::project,
-    sol::{FixedPointMathLib::mulWad, LibMarginTotals, LibTick::toPriceUnchecked},
+    sol::LibMarginTotals,
     state::State,
 };
 
@@ -100,9 +99,13 @@ pub fn account_view(state: &State, user: u32) -> AccountView {
 /// The view of `user` over `markets`: its active markets and every market without a book, in ascending
 /// order.
 pub fn fold_account(state: &State, user: u32, markets: &[u16]) -> AccountView {
-    fold_with(state, user, markets, |_, book| {
-        book.projected_chunks(user).ok()
-    })
+    fold_with(
+        state,
+        user,
+        markets,
+        |_, book| book.projected_chunks(user).ok(),
+        false,
+    )
 }
 
 /// [`fold_account`] with the source of the user's pending chunks in a market given: `None` when they
@@ -112,6 +115,7 @@ pub(crate) fn fold_with(
     user: u32,
     markets: &[u16],
     chunks: impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+    running_totals: bool,
 ) -> AccountView {
     let legs: Vec<MarketLeg> = markets
         .iter()
@@ -127,7 +131,7 @@ pub(crate) fn fold_with(
                 isolated_health: None,
                 unknown: None,
             };
-            leg.unknown = fill(&mut leg, state, user, &chunks).err();
+            leg.unknown = fill(&mut leg, state, user, &chunks, running_totals).err();
             leg
         })
         .collect();
@@ -172,6 +176,7 @@ pub(crate) fn gather(
     state: &State,
     user: u32,
     chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+    running_totals: bool,
 ) -> Result<LegInput, Unknown> {
     let math = |_: MathError| Unknown::Projection;
     let stored = leg.position;
@@ -182,26 +187,17 @@ pub(crate) fn gather(
     let book = state.book(leg.market).ok_or(Unknown::NoBook)?;
 
     let step = U256::from(book.step_size());
-    // Each order's open steps once: they cost a scan of the order's level, and the sums and the notional all
-    // need them. `Book::resting_steps` is these sums by side.
-    let (mut buy, mut sell) = (0u64, 0u64);
-    for (id, order) in book.user_orders(user) {
-        let open = book.open_steps(id).unwrap_or(0);
-        match id.side() {
-            Side::Buy => buy += u64::from(open),
-            Side::Sell => sell += u64::from(open),
-        }
-        if !order.reduce_only {
-            let open = U256::from(open) * step;
-            let notional =
-                mulWad(open, toPriceUnchecked(order.tick, book.step_price())).map_err(math)?;
-            // Each notional is below 2^133 (a size below 2^96 times a price below 2^96, over 1e18) and
-            // an account has at most 128 orders a side in a book: the sum cannot wrap.
-            leg.order_notional += notional;
-        }
-    }
-    leg.buy = U256::from(buy) * step;
-    leg.sell = U256::from(sell) * step;
+    // The user's resting steps by side and the notional of its ordinary orders: the book's running totals
+    // where the caller asks for them and they are exact, else the loop over the user's orders, which stays
+    // the reference (the views and the full pass use it, so that the monitor's records are compared with it).
+    let resting = running_totals
+        .then(|| book.resting_totals(user))
+        .flatten()
+        .map_or_else(|| book.resting_totals_from_scratch(user), Ok)
+        .map_err(math)?;
+    leg.order_notional += resting.notional;
+    leg.buy = U256::from(resting.buy_steps) * step;
+    leg.sell = U256::from(resting.sell_steps) * step;
 
     let gaps = state.gaps(leg.market, user);
     let chunks = chunks(leg.market, book).ok_or(Unknown::Projection)?;
@@ -245,9 +241,10 @@ fn fill(
     state: &State,
     user: u32,
     chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+    running_totals: bool,
 ) -> Result<(), Unknown> {
     let math = |_: MathError| Unknown::Projection;
-    let gathered = gather(leg, state, user, chunks)?;
+    let gathered = gather(leg, state, user, chunks, running_totals)?;
     let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
     let prices = state.prices(leg.market).ok_or(Unknown::NoMark)?;
     let input = MarketInput {

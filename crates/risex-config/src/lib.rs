@@ -28,7 +28,7 @@ pub enum ConfigError {
         /// The file.
         path: PathBuf,
         /// What was wrong with its text.
-        source: Box<ConfigError>,
+        source: Box<Self>,
     },
     /// The text is not TOML of the expected shape.
     #[error("{0}")]

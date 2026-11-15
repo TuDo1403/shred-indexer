@@ -15,11 +15,9 @@ use std::{
 };
 
 use alloy::{
-    eips::BlockNumberOrTag,
-    primitives::{Address, B256, Bytes, U256},
-    providers::{Provider, RootProvider},
+    primitives::{Address, B256, U256},
+    providers::RootProvider,
     sol,
-    sol_types::SolCall,
 };
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -44,12 +42,13 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
+    chain::{retry, view, view_or_revert},
     collect::class_of,
     ctx::{FUNDING_RATE, PERPS_MARKET, TRADING_ACCOUNT, VerifyCtx, signed},
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
     import::{
         ImportCtx, RpcStorage, Storage, import_addresses, import_book, import_gaps, import_oracle,
-        oracle_market_count, retry,
+        oracle_market_count,
     },
     layout::Layout,
     locate::{Step, extract, locate},
@@ -281,52 +280,6 @@ fn reads_oracle_after_stork(tx: &TxLogs, c: &Contracts) -> bool {
         }
     }
     false
-}
-
-/// [`view`] of a call that may revert: `None` when the node answers that the execution reverted.
-async fn view_or_revert<C: SolCall>(
-    provider: &RootProvider,
-    to: Address,
-    call: C,
-    block: u64,
-) -> eyre::Result<Option<C::Return>> {
-    let params = (
-        json!({ "to": to, "data": Bytes::from(call.abi_encode()) }),
-        BlockNumberOrTag::Number(block),
-    );
-    let data: Option<Bytes> = retry(|| async {
-        match provider.raw_request("eth_call".into(), &params).await {
-            Ok(data) => Ok(Some(data)),
-            Err(e) => match e.as_error_resp() {
-                Some(resp) if resp.code == 3 || resp.message.contains("revert") => Ok(None),
-                _ => Err(e.into()),
-            },
-        }
-    })
-    .await
-    .wrap_err_with(|| format!("{} on {to} at block {block}", C::SIGNATURE))?;
-    data.map(|data| {
-        C::abi_decode_returns(&data).wrap_err_with(|| format!("decoding {}", C::SIGNATURE))
-    })
-    .transpose()
-}
-
-/// `eth_call` of `call` on `to` at the end of `block`.
-pub(crate) async fn view<C: SolCall>(
-    provider: &RootProvider,
-    to: Address,
-    call: C,
-    block: u64,
-) -> eyre::Result<C::Return> {
-    let params = (
-        json!({ "to": to, "data": Bytes::from(call.abi_encode()) }),
-        BlockNumberOrTag::Number(block),
-    );
-    let data: Bytes =
-        retry(|| async { Ok(provider.raw_request("eth_call".into(), &params).await?) })
-            .await
-            .wrap_err_with(|| format!("{} on {to} at block {block}", C::SIGNATURE))?;
-    C::abi_decode_returns(&data).wrap_err_with(|| format!("decoding {}", C::SIGNATURE))
 }
 
 /// A chunk in the units both sides can be compared in: size, quote, price, funding, rate, side.

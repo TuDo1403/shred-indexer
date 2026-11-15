@@ -27,12 +27,12 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    import::retry,
+    chain::{retry, view},
     replay::{
         active_markets, getActiveMarketsCall, getCrossMarginBalanceCall, getPerpsPricesCall,
         getTotalCrossInitialMarginCall, getTotalCrossMaintenanceMarginCall,
         getTotalCrossUnsettledUsdcCall, getTotalIsolatedMarginUsageCall,
-        getTotalTokenBalanceInUSDCCall, view, write_jsonl,
+        getTotalTokenBalanceInUSDCCall, write_jsonl,
     },
 };
 

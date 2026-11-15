@@ -3,6 +3,7 @@
 //! Verification tooling only: it calls the node's trace API and must never be linked into the indexer.
 
 pub mod bootstrap;
+pub mod chain;
 pub mod collect;
 pub mod ctx;
 pub mod decode;

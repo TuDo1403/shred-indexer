@@ -65,7 +65,7 @@ fn taker_that_rests_its_remainder_records_filled_steps() {
     assert_eq!(level.segments.len(), 1);
     assert_eq!(level.segments[0].taker_fee_ppm, Some(320));
     assert_eq!(level.segments[0].funding, 5);
-    // The taker side settled as in plan 3.
+    // The taker side settled as the settled-state rules say.
     assert_eq!(s.position(M, 7).size, 2 * STEP);
     s.end_tx().unwrap();
 }
@@ -99,7 +99,7 @@ fn mismatching_chunk_is_an_error_and_drops_the_book() {
         })
     ));
     assert_eq!(s.book(M), None);
-    // Later events of the market fall back to the plan 3 rules.
+    // Later events of the market fall back to the settled-state rules.
     assert_eq!(s.apply(&PM, &e), Ok(Applied::Changed));
     assert_eq!(s.position(M, 9).size, -STEP);
 }

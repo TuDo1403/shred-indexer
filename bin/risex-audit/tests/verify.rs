@@ -152,7 +152,7 @@ fn maker_settlement_fixture_credits_the_isolated_makers() {
 
 #[test]
 fn isolated_maker_credit_fixture_is_exact() {
-    // One of the 20 transactions plan 4 left inexact: a settlement call with chunks of an Isolated maker
+    // One of the 20 transactions the queue mirror left inexact: a settlement call with chunks of an Isolated maker
     // (market 1, user 0xaf6). With the gap seeded from the pre-state the credit is computed, so the margin
     // balance is compared like every other field.
     let f = load("isolated_credit");

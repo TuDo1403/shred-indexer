@@ -448,7 +448,7 @@ pub fn verify_tx(
     verdict
 }
 
-/// Whether a written slot holds state the reducer maintains, going by the name plan 2's attribution gave it.
+/// Whether a written slot holds state the reducer maintains, going by the field name `collect` attributed to it (`docs/audit/attribution.md`).
 fn in_scope(row: &SlotRow) -> bool {
     let changed = |members: &[&str]| row.changed.iter().any(|c| members.contains(&c.as_str()));
     match row.field.as_deref() {

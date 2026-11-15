@@ -37,3 +37,49 @@ fn failed_receipt_is_not_ok() {
         serde_json::from_str(&SHRED.replace(r#""status": "0x1""#, r#""status": "0x0""#)).unwrap();
     assert!(!s.transactions[0].ok());
 }
+
+/// A shred with this JSON for its `shredIdx`, and this one for its receipt `status`.
+fn with(idx: &str, status: &str) -> Result<Shred, serde_json::Error> {
+    serde_json::from_str(&format!(
+        r#"{{"blockNumber":1,"blockTimestamp":1,"shredIdx":{idx},"transactions":[{{"transaction":{{"hash":"0x{h}"}},"receipt":{{"status":{status},"logs":[]}}}}]}}"#,
+        h = "11".repeat(32)
+    ))
+}
+
+#[test]
+fn a_quantity_is_a_non_negative_integer_or_a_hex_string() {
+    for good in ["0", "7", r#""0x0""#, r#""0x1f""#] {
+        assert!(with(good, "1").is_ok(), "{good}");
+    }
+    for bad in [
+        "-1",
+        "1.5",
+        "5.0",
+        r#""7""#,
+        r#""0x""#,
+        r#""0xzz""#,
+        "null",
+        "true",
+        "[]",
+        "{}",
+        "4294967296",
+    ] {
+        assert!(with(bad, "1").is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_status_that_is_not_a_quantity_is_not_a_success() {
+    assert_eq!(
+        with("0", r#""0x1""#).unwrap().transactions[0]
+            .receipt
+            .status,
+        Some(1)
+    );
+    assert!(with("0", "1").unwrap().transactions[0].ok());
+    for odd in ["null", "true", "-1", "1.5", r#""ok""#, "[1]", r#"{"a":1}"#] {
+        let shred = with("0", odd).unwrap();
+        assert_eq!(shred.transactions[0].receipt.status, None, "{odd}");
+        assert!(!shred.transactions[0].ok(), "{odd}");
+    }
+}

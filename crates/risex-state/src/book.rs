@@ -350,11 +350,13 @@ impl Book {
     }
 
     fn claimable_of(&self, order: &Order) -> u32 {
-        intervalOverlap(
-            self.live_frontier(order.tick),
-            self.prefix(order),
-            order.queued(),
-        )
+        let frontier = self.live_frontier(order.tick);
+        // Nothing taken in the level: the overlap is empty whatever lies in front of the order, and finding
+        // what lies in front is a scan of the level.
+        if frontier == 0 {
+            return 0;
+        }
+        intervalOverlap(frontier, self.prefix(order), order.queued())
     }
 
     /// Steps of the order that takers consumed: `overlap(L, P, queued)`.

@@ -144,7 +144,7 @@ impl Book {
         if levels.is_empty() {
             return None;
         }
-        let mut orders = Orders::default();
+        let mut orders = crate::HashMap::default();
         for id in levels.values().flat_map(|level| &level.entries) {
             if let Some(order) = self.orders.get(id) {
                 orders.insert(*id, *order);
@@ -152,7 +152,7 @@ impl Book {
         }
         Some(Self {
             levels,
-            orders,
+            orders: Orders::without_index(orders),
             ..Self::new(self.step_size, self.step_price, self.next_match_seq)
         })
     }

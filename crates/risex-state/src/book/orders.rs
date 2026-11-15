@@ -27,6 +27,15 @@ impl Orders {
         orders
     }
 
+    /// The orders without the index: for a copy the settlement walk runs on, which never asks who holds what.
+    /// `ids_of` on it finds nothing.
+    pub(crate) fn without_index(map: HashMap<u64, Order>) -> Self {
+        Self {
+            map,
+            by_owner: HashMap::default(),
+        }
+    }
+
     pub(crate) fn insert(&mut self, id: u64, order: Order) {
         if self.map.insert(id, order).is_none() {
             self.by_owner

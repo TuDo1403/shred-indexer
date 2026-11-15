@@ -105,6 +105,11 @@ impl Publisher {
         self.markets_since_seal.clear();
     }
 
+    /// How many users the last transaction passed to [`Publisher::after_tx`] had touched, repeats included.
+    pub const fn last_touched(&self) -> usize {
+        self.touched.users.len()
+    }
+
     /// A shard that was reset gets everything again: the last published rows and the record of each of its
     /// accounts, from the state, then a commit. The state is the one the next updates follow.
     pub fn republish(&mut self, state: &State, shard: usize, emit: Emit<'_>) {

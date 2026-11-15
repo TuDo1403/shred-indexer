@@ -182,11 +182,17 @@ pub(crate) fn gather(
     let book = state.book(leg.market).ok_or(Unknown::NoBook)?;
 
     let step = U256::from(book.step_size());
-    leg.buy = U256::from(book.resting_steps(user, Side::Buy)) * step;
-    leg.sell = U256::from(book.resting_steps(user, Side::Sell)) * step;
+    // Each order's open steps once: they cost a scan of the order's level, and the sums and the notional all
+    // need them. `Book::resting_steps` is these sums by side.
+    let (mut buy, mut sell) = (0u64, 0u64);
     for (id, order) in book.user_orders(user) {
+        let open = book.open_steps(id).unwrap_or(0);
+        match id.side() {
+            Side::Buy => buy += u64::from(open),
+            Side::Sell => sell += u64::from(open),
+        }
         if !order.reduce_only {
-            let open = U256::from(book.open_steps(id).unwrap_or(0)) * step;
+            let open = U256::from(open) * step;
             let notional =
                 mulWad(open, toPriceUnchecked(order.tick, book.step_price())).map_err(math)?;
             // Each notional is below 2^133 (a size below 2^96 times a price below 2^96, over 1e18) and
@@ -194,6 +200,8 @@ pub(crate) fn gather(
             leg.order_notional += notional;
         }
     }
+    leg.buy = U256::from(buy) * step;
+    leg.sell = U256::from(sell) * step;
 
     let gaps = state.gaps(leg.market, user);
     let chunks = chunks(leg.market, book).ok_or(Unknown::Projection)?;

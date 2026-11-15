@@ -106,6 +106,8 @@ pub struct MonitorReport {
     pub suspect_periods: u64,
     /// Units that are not healthy now.
     pub units_now: u64,
+    /// The most users one transaction touched, repeats included.
+    pub max_touched_users: u64,
     /// What the consumer took: messages, changes, and full sets.
     pub consumed: ConsumerReport,
     /// Publishing and the shards' checks for one transaction (a direct shard's included).
@@ -408,6 +410,7 @@ pub struct Monitor {
     /// rollback.
     suspect: Option<At>,
     report: MonitorReport,
+    max_touched: usize,
     detect: Histogram,
     shred_to_detected: Histogram,
 }
@@ -466,6 +469,7 @@ impl Monitor {
             consumer: Some(consumer),
             suspect: None,
             report: MonitorReport::default(),
+            max_touched: 0,
             detect: Histogram::default(),
             shred_to_detected: Histogram::default(),
         };
@@ -518,6 +522,7 @@ impl Monitor {
             received,
         };
         publisher.after_tx(state, errors, at, &mut |to, update| fan.send(to, update));
+        self.max_touched = self.max_touched.max(self.publisher.last_touched());
         self.recover(state, at);
         self.detect.record(began.elapsed());
         if let Some(received) = received {
@@ -618,6 +623,14 @@ impl Monitor {
         }
     }
 
+    /// How many units the direct shard has checked so far; 0 for shard threads, which are asked at the end.
+    pub fn direct_rechecks(&self) -> u64 {
+        match self.runners.first() {
+            Some(Runner::Direct(direct)) => direct.shard.rechecks(),
+            _ => 0,
+        }
+    }
+
     /// The units that are not healthy, over all shards. Waits for the shard threads to take what the loop
     /// has sent them.
     pub fn units(&mut self) -> Vec<Unit> {
@@ -642,6 +655,7 @@ impl Monitor {
     /// Ends the monitor: the shards and then the consumer take what is queued, and the counts are returned.
     pub fn finish(mut self) -> MonitorReport {
         let mut report = std::mem::take(&mut self.report);
+        report.max_touched_users = self.max_touched as u64;
         report.detect = self.detect.summary();
         report.shred_to_detected = self.shred_to_detected.summary();
         let mut outboxes = Vec::new();

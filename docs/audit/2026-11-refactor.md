@@ -121,8 +121,26 @@ Benchmarks at the end of the branch (criterion, point estimate): `replay/all` 6.
 
 ## 8. Not covered
 
-- **The link, measured at 18:50 (+07) on 2026-11-15 before a live run was started:** three `eth_blockNumber` calls to `https://rpc.risechain.com` took 0.57 to 0.78 s each, and one `eth_getBlockReceipts` of 38 KB came at 54 KB/s. That is a degraded hour (plans 15 and 17 saw the same), and a latency comparison made in it would decide nothing. Besides, the newest snapshot in `data/mainnet` (block 27,065,179) is 72,500 blocks (about two hours) behind the tip (27,137,677), so a run needs a fresh `bootstrap` first, which at this speed takes far longer than its 15 to 17 minutes.
-- **The live runs** (Task 5.8, and Task 7's 20-minute run against a control): not made. They need a link measured first and about an hour each; the weekly usage window of the machine's account stood at 90% and extra usage is not to be spent. The thread hand-over is therefore unchanged, and nothing was decided about it. The change of the log writer's queue to a std channel (3.2) touches `LogHandle::push` on the live path and is covered only by the writer's tests, not measured live; `git revert d5e9b24` undoes it.
+- **The link, measured at 18:50 (+07) on 2026-11-15 before a live run was started:** three `eth_blockNumber` calls to `https://rpc.risechain.com` took 0.57 to 0.78 s each, and one `eth_getBlockReceipts` of 38 KB came at 54 KB/s. That is a degraded hour (plans 15 and 17 saw the same), and a latency comparison made in it would decide nothing. Besides, the newest snapshot in `data/mainnet` (block 27,065,179) was 72,500 blocks behind the tip (27,137,677): about 20 hours at the chain's rate of one block a second, so a run needs a fresh `bootstrap` first, which at this speed takes far longer than its 15 to 17 minutes.
+- **Task 5.8 (the thread hand-over)** was not implemented: the live runs below were made on a link that cannot decide it.
+- **The live runs of Task 7,** made after a fresh `bootstrap` at block 27,138,310 (30,849 requests, 54 books, none failed; 16 minutes). Each run was `risex-indexer run --snapshot-every 600 --log <dir> --seconds 1320` from the same snapshot, the branch binary (`HEAD` before this section) at 19:23 and `main`'s binary as the control straight after it, 1,322 s each, on the link measured above (0.5 to 1.0 s per call):
+
+| | branch | control (`main`) |
+|---|---|---|
+| exit code | 1 | 1 |
+| blocks applied (caught up from receipts first) | 2,630 (1,327; 100 s) | 3,952 (3,647; 1,015 s) |
+| sealed from shreds / from receipts | 14 / 2,616 | 8 / 3,944 |
+| shreds that arrived after their block had sealed | 80,714 | 85,647 |
+| reducer errors, pending errors, undecodable logs | 0, 0, 0 | 0, 0, 0 |
+| rollbacks, stream gaps, fetch errors | 0, 1, 0 | 0, 1, 0 |
+| pending state equal to the sealed state at the end | yes | yes |
+| event log: written, dropped, failed | 2,630, 0, no | 3,952, 0, no |
+| `shred_queue` p50 / p99 (µs) | 23 / 383 | 35 / 191 |
+| `shred_handover` p50 / p99 / p99.9 (µs) | 12 / 351 / 3,496 | 17 / 143 / 338 |
+| `shred_to_applied` p50 / p99 / p99.9 (µs) | 29 / 703 / 3,517 | 47 / 319 / 479 |
+| `on_seal` p50 / p99 (µs) | 207 / 767 | 207 / 1,151 |
+
+Neither run reached exit 0, and for the same reason: on this link the shreds come after the sealed receipts, so a block is sealed from receipts and a run that seals mostly from receipts is not ok (`a_run_sealed_mostly_from_receipts_is_not_ok`). That makes the "exit 0" criterion of the plan unmet, by the link and not by the change: the control, which is `main`, does the same. Everything that the run can check about correctness is clean on both: no error, no undecodable log, no rollback, pending equal to sealed, and the log writer (now on a std channel) took every block with no drop. The latency tables rest on 1.6 to 1.9 thousand shreds each, after very different catch-up phases (the control spent 1,015 of its 1,322 s catching up), and the branch's p99.9 is one 3.5 ms outlier in `shred_queue`, `shred_handover` and `shred_to_applied` together (their maxima are equal), so no reading of them is a finding. What they do allow: the branch's median shred to applied is not worse (29 against 47 µs), which is what the faster orderer should give. The comparison of the hand-over change, and a healthy-link run of both, remain to be made.
 - The inexact marks, and the state engine over the older v0.1.29 range, are not exercised by any proof here (the data has one label).
 - `cargo deny`, `cargo machete`, `typos` and the GitHub workflow: not run.
 - The git commit-msg hook is not enabled in this checkout (`core.hooksPath` is shared with the other worktrees); each message was passed through `scripts/check-commits.sh` by hand. The owner enables it with `git config core.hooksPath .githooks`.

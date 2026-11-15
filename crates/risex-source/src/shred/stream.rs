@@ -32,11 +32,6 @@ pub struct StreamConfig {
     pub heartbeat_timeout: Duration,
     pub backoff_min: Duration,
     pub backoff_max: Duration,
-    /// How long a `(block, 0)` shred is held back, waiting for the later copy
-    /// shadow sends right after it; any other frame releases it sooner.
-    /// `Duration::ZERO` disables the hold: idx 0 is delivered immediately and
-    /// the first copy wins.
-    pub dup_hold: Duration,
     /// Deliver shreds without their `state_changes` (an empty map), for a consumer that does not read
     /// them: they are half of the stream's bytes and more than half of the parse. They are then not
     /// looked at, so a shred whose `stateChanges` is not well formed is delivered, not counted malformed.
@@ -50,11 +45,6 @@ impl StreamConfig {
             heartbeat_timeout: Duration::from_secs(5),
             backoff_min: Duration::from_millis(250),
             backoff_max: Duration::from_secs(10),
-            // No hold: in a mainnet run of 2,228 blocks (2026-11-13, plan 11's run A) no first shred came
-            // twice, and the hold cost each block's first transaction 11 ms at the median and 100 ms at
-            // p99. A consumer that meets differing copies (`StreamStats::first_copies_differing`) and
-            // cannot correct itself at the seal sets a hold again.
-            dup_hold: Duration::ZERO,
             skip_state_changes: false,
         }
     }
@@ -134,7 +124,7 @@ pub async fn run_stream_with_stats(
 }
 
 async fn reconnect_loop(cfg: &StreamConfig, out: &mpsc::Sender<StreamItem>, stats: &StreamStats) {
-    let mut feed = Feed::new(out, cfg.dup_hold, cfg.skip_state_changes);
+    let mut feed = Feed::new(out, cfg.skip_state_changes);
     let mut backoff = cfg.backoff_min;
     loop {
         let seen_before = feed.seen;
@@ -161,13 +151,10 @@ struct Feed<'a> {
     last: Option<(u64, u32)>,
     /// The next delivered shred is the first of a new connection after one with shreds.
     resumed: bool,
-    /// A `(block, 0)` shred held for its possible later copy, with its `recv` and `parsed`.
-    pending: Option<(Shred, Instant, Instant)>,
     /// The last delivered `(block, 0)` shred, to tell whether a repeat of it differs.
     first: Option<Shred>,
     /// Shreds delivered so far, to tell whether a connection made progress.
     seen: u64,
-    dup_hold: Duration,
     skip_state: bool,
 }
 
@@ -265,15 +252,13 @@ fn classify(last: (u64, u32), next: (u64, u32)) -> Option<GapReason> {
 }
 
 impl<'a> Feed<'a> {
-    const fn new(out: &'a mpsc::Sender<StreamItem>, dup_hold: Duration, skip_state: bool) -> Self {
+    const fn new(out: &'a mpsc::Sender<StreamItem>, skip_state: bool) -> Self {
         Self {
             out,
             last: None,
             resumed: false,
-            pending: None,
             first: None,
             seen: 0,
-            dup_hold,
             skip_state,
         }
     }
@@ -290,12 +275,7 @@ impl<'a> Feed<'a> {
         self.send(StreamItem::Connected).await?;
         let mut hb_deadline = tokio::time::Instant::now() + cfg.heartbeat_timeout;
         loop {
-            let hold_deadline = self.pending.as_ref().map(|(_, at, _)| {
-                let at = tokio::time::Instant::from_std(*at) + self.dup_hold;
-                at.min(hb_deadline)
-            });
-            let wake = hold_deadline.unwrap_or(hb_deadline);
-            match timeout_at(wake, ws.next()).await {
+            match timeout_at(hb_deadline, ws.next()).await {
                 Ok(Some(Ok(msg))) => {
                     let recv = Instant::now();
                     hb_deadline = tokio::time::Instant::now() + cfg.heartbeat_timeout;
@@ -306,15 +286,9 @@ impl<'a> Feed<'a> {
                     }
                 }
                 Ok(_) => break,
-                Err(_) => {
-                    self.flush().await?;
-                    if tokio::time::Instant::now() >= hb_deadline {
-                        break;
-                    }
-                }
+                Err(_) => break,
             }
         }
-        self.flush().await?;
         self.send(StreamItem::Disconnected {
             bytes: stats.connection_bytes.load(Ordering::Relaxed),
             seconds: connected.elapsed().as_secs(),
@@ -351,12 +325,12 @@ impl<'a> Feed<'a> {
         let parsed = Instant::now();
         let new = key(&shred);
         if shred.shred_idx == 0 {
-            // A copy of the held shred, or of the one delivered last with nothing after it. A copy
-            // that comes after a later shred is not one: `deliver` reports it as a gap.
-            let earlier = match &self.pending {
-                Some((held, ..)) => (key(held) == new).then_some(held),
-                None if self.last == Some(new) => self.first.as_ref(),
-                None => None,
+            // A copy of the one delivered last with nothing after it. A copy that comes after a later
+            // shred is not one: `deliver` reports it as a gap.
+            let earlier = if self.last == Some(new) {
+                self.first.as_ref()
+            } else {
+                None
             };
             if let Some(earlier) = earlier {
                 stats.first_copies.fetch_add(1, Ordering::Relaxed);
@@ -365,25 +339,7 @@ impl<'a> Feed<'a> {
                 }
             }
         }
-        if shred.shred_idx == 0 && !self.dup_hold.is_zero() {
-            // The later copy of `(block, 0)` replaces the earlier one silently.
-            if let Some((old, at, old_parsed)) = self.pending.replace((shred, recv, parsed)) {
-                if key(&old) != new {
-                    self.deliver(old, at, old_parsed).await?;
-                }
-            }
-            Some(())
-        } else {
-            self.flush().await?;
-            self.deliver(shred, recv, parsed).await
-        }
-    }
-
-    async fn flush(&mut self) -> Option<()> {
-        match self.pending.take() {
-            Some((shred, recv, parsed)) => self.deliver(shred, recv, parsed).await,
-            None => Some(()),
-        }
+        self.deliver(shred, recv, parsed).await
     }
 
     async fn deliver(&mut self, shred: Shred, recv: Instant, parsed: Instant) -> Option<()> {
@@ -425,8 +381,6 @@ impl<'a> Feed<'a> {
 mod tests {
     use super::*;
 
-    const HOLD: Duration = Duration::from_millis(100);
-
     /// A shred notification as the node sends it, with `txs` transactions.
     fn frame(block: u64, idx: u32, txs: usize) -> String {
         let tx = format!(
@@ -439,15 +393,14 @@ mod tests {
         )
     }
 
-    /// Feeds `frames` to a `Feed` with the given hold, then flushes: what the consumer received.
-    async fn feed(dup_hold: Duration, frames: &[String]) -> (Vec<StreamItem>, StreamStats) {
+    /// Feeds `frames` to a `Feed`: what the consumer received.
+    async fn feed(frames: &[String]) -> (Vec<StreamItem>, StreamStats) {
         let (tx, mut rx) = mpsc::channel(64);
         let stats = StreamStats::default();
-        let mut feed = Feed::new(&tx, dup_hold, false);
+        let mut feed = Feed::new(&tx, false);
         for frame in frames {
             feed.on_text(frame, Instant::now(), &stats).await.unwrap();
         }
-        feed.flush().await.unwrap();
         drop(tx);
         let mut items = Vec::new();
         while let Some(item) = rx.recv().await {
@@ -505,16 +458,10 @@ mod tests {
         std::fs::write(path, frames).unwrap();
     }
 
-    #[test]
-    fn a_first_shred_is_not_held_by_default() {
-        let config = StreamConfig::new("wss://example.invalid/ws".parse().unwrap());
-        assert!(config.dup_hold.is_zero());
-    }
-
     #[tokio::test]
     async fn a_repeated_first_shred_is_counted_and_dropped() {
         let frames = [frame(7, 0, 1), frame(7, 0, 1), frame(7, 1, 0)];
-        let (items, stats) = feed(Duration::ZERO, &frames).await;
+        let (items, stats) = feed(&frames).await;
         assert_eq!(seen(&items), ["7.0/1", "7.1/0"]);
         assert_eq!(copies(&stats), (1, 0));
     }
@@ -522,11 +469,8 @@ mod tests {
     #[tokio::test]
     async fn a_differing_copy_is_counted_as_differing() {
         let frames = [frame(7, 0, 1), frame(7, 0, 2), frame(7, 1, 0)];
-        // With the hold the later copy replaces the first; without it the first was already delivered.
-        let (items, stats) = feed(HOLD, &frames).await;
-        assert_eq!(seen(&items), ["7.0/2", "7.1/0"]);
-        assert_eq!(copies(&stats), (1, 1));
-        let (items, stats) = feed(Duration::ZERO, &frames).await;
+        // The first copy was already delivered when the differing one came.
+        let (items, stats) = feed(&frames).await;
         assert_eq!(seen(&items), ["7.0/1", "7.1/0"]);
         assert_eq!(copies(&stats), (1, 1));
     }
@@ -534,11 +478,9 @@ mod tests {
     #[tokio::test]
     async fn a_first_shred_repeated_after_shred_one_is_still_a_gap() {
         let frames = [frame(7, 0, 1), frame(7, 1, 0), frame(7, 0, 1)];
-        for hold in [HOLD, Duration::ZERO] {
-            let (items, stats) = feed(hold, &frames).await;
-            assert_eq!(seen(&items), ["7.0/1", "7.1/0", "gap ShredIdx", "7.0/1"]);
-            assert_eq!(copies(&stats), (0, 0));
-        }
+        let (items, stats) = feed(&frames).await;
+        assert_eq!(seen(&items), ["7.0/1", "7.1/0", "gap ShredIdx", "7.0/1"]);
+        assert_eq!(copies(&stats), (0, 0));
     }
 
     /// The first recorded mainnet frame, parsed the way the stream did before the single pass.
@@ -591,19 +533,19 @@ mod tests {
             ("not json", 0, 1),
         ];
         for (frame, rpc_errors, malformed) in cases {
-            let (items, stats) = feed(Duration::ZERO, &[frame.to_owned()]).await;
+            let (items, stats) = feed(&[frame.to_owned()]).await;
             assert!(items.is_empty(), "{frame}");
             assert_eq!(counts(&stats), (rpc_errors, malformed), "{frame}");
         }
 
         // The one shape the single pass takes and the two passes ignored: positional `params`.
         let positional = r#"{"params":[{"blockNumber":7,"blockTimestamp":1,"shredIdx":0}]}"#;
-        let (items, stats) = feed(Duration::ZERO, &[positional.to_owned()]).await;
+        let (items, stats) = feed(&[positional.to_owned()]).await;
         assert_eq!(seen(&items), ["7.0/0"]);
         assert_eq!(counts(&stats), (0, 0));
 
         let (frame, expected) = recorded();
-        let (items, stats) = feed(Duration::ZERO, &[frame]).await;
+        let (items, stats) = feed(&[frame]).await;
         assert_eq!(counts(&stats), (0, 0));
         let [StreamItem::Shred { shred, .. }] = items.as_slice() else {
             panic!("not one shred: {items:?}");
@@ -618,7 +560,7 @@ mod tests {
         expected.state_changes.clear();
         let (tx, mut rx) = mpsc::channel(4);
         let stats = StreamStats::default();
-        let mut feed = Feed::new(&tx, Duration::ZERO, true);
+        let mut feed = Feed::new(&tx, true);
         feed.on_text(&frame, Instant::now(), &stats).await.unwrap();
         let Some(StreamItem::Shred { shred, .. }) = rx.recv().await else {
             panic!("no shred");
@@ -629,7 +571,7 @@ mod tests {
     #[tokio::test]
     async fn parsed_is_not_before_recv_and_bytes_are_counted() {
         let frames = [frame(7, 0, 1), frame(7, 1, 2)];
-        let (items, stats) = feed(HOLD, &frames).await;
+        let (items, stats) = feed(&frames).await;
         assert_eq!(items.len(), 2);
         for item in &items {
             let StreamItem::Shred { recv, parsed, .. } = item else {

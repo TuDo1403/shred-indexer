@@ -1,7 +1,8 @@
 //! The live shred stream: RISE's per-transaction mini-blocks, delivered over WebSocket before the block seals.
 //!
 //! `wire` and `stream` are copied from the Rust risk bot (`riskbot/src/replica/{wire,stream}.rs` at commit
-//! `f151414`) with only their imports changed, so the two copies can still be diffed against each other.
+//! `f151414`) with their imports changed and, in `stream`, the hold of a first shred for its later copy removed (it
+//! was never turned on), so the two copies can still be diffed against each other.
 //! The workspace's stricter lints are relaxed for them for that reason; do not restyle them here.
 
 #[allow(

@@ -32,6 +32,7 @@ use crate::{
     follow::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
     latency::{Histogram, Summary},
     start::Start,
+    write_jsonl,
 };
 
 /// One reducer error.
@@ -418,15 +419,6 @@ impl RunReport {
             1
         }
     }
-}
-
-fn write_jsonl<T: Serialize>(path: &std::path::Path, rows: &VecDeque<T>) -> eyre::Result<()> {
-    let mut text = String::new();
-    for row in rows {
-        text.push_str(&serde_json::to_string(row)?);
-        text.push('\n');
-    }
-    std::fs::write(path, text).wrap_err_with(|| format!("writing {}", path.display()))
 }
 
 /// Writes the sealed state as of `block` on a blocking thread and logs the outcome when the write ends.

@@ -16,6 +16,7 @@ use alloy::{
 use eyre::{WrapErr, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_config::Emitters;
+use risex_indexer::write_jsonl;
 use risex_state::{ids::Side, margin::Health, state::State};
 use risex_views::{
     AccountView, MarketLeg, MarketView, Unknown, account_view, market_view, size_until_price,
@@ -30,7 +31,7 @@ use crate::{
         active_markets, getActiveMarketsCall, getCrossMarginBalanceCall, getPerpsPricesCall,
         getTotalCrossInitialMarginCall, getTotalCrossMaintenanceMarginCall,
         getTotalCrossUnsettledUsdcCall, getTotalIsolatedMarginUsageCall,
-        getTotalTokenBalanceInUSDCCall, write_jsonl,
+        getTotalTokenBalanceInUSDCCall,
     },
 };
 

@@ -13,12 +13,13 @@ use std::{
 use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
 use risex_history::apply_block_with;
-use risex_indexer::run::{ErrorRow, InexactRow};
+use risex_indexer::{
+    run::{ErrorRow, InexactRow},
+    write_jsonl,
+};
 use risex_log::Reader;
 use risex_source::{Block, BlockSource, FileSource};
 use serde::Serialize;
-
-use crate::replay::write_jsonl;
 
 /// What a shadow run applied.
 #[derive(Debug, Default, Serialize)]

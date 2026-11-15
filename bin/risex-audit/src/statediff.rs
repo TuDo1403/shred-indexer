@@ -11,7 +11,7 @@ use std::{
 
 use alloy::primitives::Address;
 use eyre::{WrapErr, bail, ensure};
-use risex_indexer::run::InexactRow;
+use risex_indexer::{run::InexactRow, write_jsonl};
 use risex_state::{
     gaps::Gaps,
     reduce::Inexact,
@@ -19,10 +19,7 @@ use risex_state::{
 };
 use serde::Serialize;
 
-use crate::{
-    diff::{diff_books, diff_gaps, diff_oracle},
-    replay::write_jsonl,
-};
+use crate::diff::{diff_books, diff_gaps, diff_oracle};
 
 /// One field on which two states disagree.
 #[derive(Debug, Serialize, PartialEq, Eq)]

@@ -10,8 +10,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use alloy::{
@@ -23,6 +22,7 @@ use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_config::{Emitters, load_tokens};
+use risex_indexer::write_jsonl;
 use risex_source::{BlockSource, FileSource, TxLogs};
 use risex_state::{
     book::{Book, ProjectedChunk},
@@ -237,17 +237,6 @@ pub struct ReplayArgs {
     /// Output directory.
     #[arg(long)]
     pub out: PathBuf,
-}
-
-pub(crate) fn write_jsonl<T: Serialize>(path: &Path, rows: &[T]) -> eyre::Result<()> {
-    let file =
-        std::fs::File::create(path).wrap_err_with(|| format!("creating {}", path.display()))?;
-    let mut out = std::io::BufWriter::new(file);
-    for row in rows {
-        serde_json::to_writer(&mut out, row)?;
-        out.write_all(b"\n")?;
-    }
-    Ok(out.flush()?)
 }
 
 /// The order-book events of the listed markets in one transaction, by market and kind (see

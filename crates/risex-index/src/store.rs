@@ -87,9 +87,6 @@ pub struct InexactMark {
 /// coverage, `cov`.
 pub const TABLES: [&str; 7] = ["acct", "addr", "txh", "kind", "inex", "pend", "cov"];
 
-/// A table's name, a key and a value, as [`Index::dump`] lists them.
-pub type Entry = (&'static str, Box<[u8]>, Box<[u8]>);
-
 const ACCT: &str = "acct";
 const ADDR: &str = "addr";
 const TXH: &str = "txh";
@@ -403,15 +400,6 @@ impl Index {
         wb.delete_cf(self.cf(COV), [Table::Inex.id()]);
         self.db.write(wb)?;
         Ok(())
-    }
-
-    /// Every entry of every table, in key order, for comparing two stores.
-    pub fn dump(&self) -> Result<Vec<Entry>, IndexError> {
-        let mut out = Vec::new();
-        for name in TABLES {
-            self.visit(name, |k, v| out.push((name, k.into(), v.into())))?;
-        }
-        Ok(out)
     }
 
     /// The pending entries of an address: its transactions, and for each the users the same logs named, as

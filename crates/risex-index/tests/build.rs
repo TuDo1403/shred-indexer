@@ -8,7 +8,7 @@ use alloy::{
 };
 use risex_abi::RisexEvents as E;
 use risex_index::{
-    BUILDER_VERSION, Index, Pos, Table,
+    BUILDER_VERSION, Index, Pos, TABLES, Table,
     build::{BuildReport, build, build_index},
 };
 use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment, write_segment};
@@ -147,8 +147,19 @@ fn newer() -> Vec<LoggedBlock> {
     ]
 }
 
-fn dump(dir: &Path) -> Vec<risex_index::Entry> {
-    open(dir).dump().expect("dump")
+/// A table's name, a key and a value.
+type Entry = (&'static str, Box<[u8]>, Box<[u8]>);
+
+/// Every entry of every table, in key order, for comparing two stores.
+fn dump(dir: &Path) -> Vec<Entry> {
+    let index = open(dir);
+    let mut out = Vec::new();
+    for name in TABLES {
+        index
+            .visit(name, |k, v| out.push((name, k.into(), v.into())))
+            .expect("visit");
+    }
+    out
 }
 
 #[test]

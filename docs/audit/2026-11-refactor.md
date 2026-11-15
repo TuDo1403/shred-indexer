@@ -120,6 +120,7 @@ Benchmarks at the end of the branch (criterion, point estimate): `replay/all` 6.
 
 ## 8. Not covered
 
+- **The link, measured at 18:50 (+07) on 2026-11-15 before a live run was started:** three `eth_blockNumber` calls to `https://rpc.risechain.com` took 0.57 to 0.78 s each, and one `eth_getBlockReceipts` of 38 KB came at 54 KB/s. That is a degraded hour (plans 15 and 17 saw the same), and a latency comparison made in it would decide nothing. Besides, the newest snapshot in `data/mainnet` (block 27,065,179) is 72,500 blocks (about two hours) behind the tip (27,137,677), so a run needs a fresh `bootstrap` first, which at this speed takes far longer than its 15 to 17 minutes.
 - **The live runs** (Task 5.8, and Task 7's 20-minute run against a control): not made. They need a link measured first and about an hour each; the weekly usage window of the machine's account stood at 90% and extra usage is not to be spent. The thread hand-over is therefore unchanged, and nothing was decided about it. The change of the log writer's queue to a std channel (3.2) touches `LogHandle::push` on the live path and is covered only by the writer's tests, not measured live; `git revert d5e9b24` undoes it.
 - The inexact marks, and the state engine over the older v0.1.29 range, are not exercised by any proof here (the data has one label).
 - `cargo deny`, `cargo machete`, `typos` and the GitHub workflow: not run.

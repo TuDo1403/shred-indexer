@@ -3863,6 +3863,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "clap",
+ "criterion",
  "eyre",
  "futures-util",
  "mimalloc",

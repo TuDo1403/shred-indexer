@@ -96,30 +96,31 @@ impl Publisher {
         for id in ids {
             self.publish_market(state, id, emit);
         }
-        let mut users = Vec::new();
-        users.extend(
-            state
-                .balances()
-                .filter(|(_, balance)| !balance.is_zero())
-                .map(|((_, user), _)| user),
-        );
-        users.extend(
-            state
-                .positions()
-                .filter(|(_, position)| position.size != 0)
-                .map(|((_, user), _)| user),
-        );
-        for (_, book) in state.books() {
-            users.extend(book.orders().map(|(id, _)| id.owner()));
-        }
-        users.sort_unstable();
-        users.dedup();
+        let users = active_users(state);
         for user in users {
             self.publish_user(state, user, emit);
         }
         emit(None, Update::Commit);
         self.users_since_seal.clear();
         self.markets_since_seal.clear();
+    }
+
+    /// A shard that was reset gets everything again: the last published rows and the record of each of its
+    /// accounts, from the state, then a commit. The state is the one the next updates follow.
+    pub fn republish(&mut self, state: &State, shard: usize, emit: Emit<'_>) {
+        for market in 0..=u16::MAX {
+            match self.table.get(market) {
+                Some(row) => emit(Some(shard), Update::Market(*row)),
+                None if usize::from(market) >= self.table.len() => break,
+                None => {}
+            }
+        }
+        for user in active_users(state) {
+            if shard_of(user, self.shards) == shard {
+                emit(Some(shard), Update::Record(record(state, user)));
+            }
+        }
+        emit(Some(shard), Update::Commit);
     }
 
     /// After one pending transaction: publishes what `state.take_touched()` names. `errors` is whether the
@@ -252,5 +253,26 @@ fn holders_of(state: &State, market: u16) -> Vec<u32> {
     if let Some(book) = state.book(market) {
         users.extend(book.orders().map(|(id, _)| id.owner()));
     }
+    users
+}
+
+/// The accounts a full pass lists: with a non-zero balance, a position with a size, or an order. Ascending.
+fn active_users(state: &State) -> Vec<u32> {
+    let mut users: Vec<u32> = state
+        .balances()
+        .filter(|(_, balance)| !balance.is_zero())
+        .map(|((_, user), _)| user)
+        .collect();
+    users.extend(
+        state
+            .positions()
+            .filter(|(_, position)| position.size != 0)
+            .map(|((_, user), _)| user),
+    );
+    for (_, book) in state.books() {
+        users.extend(book.orders().map(|(id, _)| id.owner()));
+    }
+    users.sort_unstable();
+    users.dedup();
     users
 }

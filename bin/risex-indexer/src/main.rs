@@ -365,8 +365,10 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         monitor: args.monitor.then(|| MonitorOptions {
             shards: usize::try_from(args.shards).unwrap_or(1),
             queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
+            shard_queue: SHARD_QUEUE,
             out: args.monitor_out.clone(),
             hold: None,
+            shard_hold: None,
         }),
     };
     let stats = Arc::new(StreamStats::default());
@@ -393,6 +395,9 @@ fn emit_report(report: &impl serde::Serialize, out: Option<&Path>) -> eyre::Resu
     }
     Ok(())
 }
+
+/// How many updates a shard thread's queue holds before the loop drops one and marks the shard behind.
+const SHARD_QUEUE: usize = 65_536;
 
 async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     // Checks that the endpoint serves the chain the config is for, once.

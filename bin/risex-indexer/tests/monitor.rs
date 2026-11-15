@@ -129,8 +129,10 @@ fn monitor(dir: &Path) -> MonitorOptions {
     MonitorOptions {
         shards: 1,
         queue: 64,
+        shard_queue: 1_024,
         out: Some(dir.join("changes.jsonl")),
         hold: None,
+        shard_hold: None,
     }
 }
 

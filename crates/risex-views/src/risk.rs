@@ -139,6 +139,16 @@ impl MarketTable {
         self.rows.get(usize::from(market))?.as_ref()
     }
 
+    /// One past the highest market id the table holds a row for.
+    pub const fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Whether the table holds no row.
+    pub const fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     /// Whether any market has no book.
     pub const fn has_bookless(&self) -> bool {
         self.bookless != 0

@@ -3776,7 +3776,6 @@ dependencies = [
  "risex-source",
  "serde_json",
  "thiserror",
- "tokio",
 ]
 
 [[package]]
@@ -3942,7 +3941,6 @@ dependencies = [
  "risex-store",
  "serde",
  "thiserror",
- "tokio",
 ]
 
 [[package]]

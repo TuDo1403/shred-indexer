@@ -5,9 +5,11 @@
 //! steps. A taker fill writes nothing per maker: which order was filled is derived from FIFO prefix sums
 //! against the level's live frontier (Q§1.9).
 
+mod orders;
 mod query;
 mod settle;
 
+use orders::Orders;
 pub use query::ProjectedChunk;
 pub use settle::Chunk;
 
@@ -193,7 +195,7 @@ pub struct Book {
     step_price: u64,
     next_match_seq: u32,
     levels: BTreeMap<u32, Level>,
-    orders: HashMap<u64, Order>,
+    orders: Orders,
     /// Orders finalized and segments completed by the settlement walk since the last
     /// `SettlementProgressed`: the running totals of the current cleaner call.
     pub(crate) call_finalized: u32,
@@ -212,7 +214,7 @@ impl Book {
             step_price,
             next_match_seq,
             levels: BTreeMap::new(),
-            orders: HashMap::default(),
+            orders: Orders::default(),
             call_finalized: 0,
             call_completed: 0,
             noted: Report::default(),

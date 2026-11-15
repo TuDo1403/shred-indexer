@@ -1,18 +1,17 @@
 //! Read-only questions to the book: the boundary of a flipping taker level (Q§3) and a user's projected
 //! chunks (Q§4.1).
 
-use super::{Book, BookError, Order, weight};
+use super::{Book, BookError, Level, Order, Orders, weight};
 use crate::ids::{RestingOrderId, Side};
-
-/// Order slots of one user per side of a book: the slot is seven bits of the order id.
-const SLOTS: u8 = 128;
+use std::collections::BTreeMap;
 
 impl Book {
     /// The user's resting size on one side, in steps: what is still open to takers of every order they
-    /// hold there, reduce-only orders included (M§4.6). Looks up the user's slots, not every order.
+    /// hold there, reduce-only orders included (M§4.6). Looks at the user's orders, not every order.
     pub fn resting_steps(&self, user: u32, side: Side) -> u64 {
-        (0..SLOTS)
-            .filter_map(|slot| self.open_steps(RestingOrderId::new(side, user, slot)))
+        self.user_orders(user)
+            .filter(|(id, _)| id.side() == side)
+            .filter_map(|(id, _)| self.open_steps(id))
             .map(u64::from)
             .sum()
     }
@@ -20,20 +19,22 @@ impl Book {
     /// Whether [`Self::resting_steps`] is not zero, without summing: stops at the first order with size
     /// open. The reducer asks this for every resting placement.
     pub fn has_resting(&self, user: u32, side: Side) -> bool {
-        (0..SLOTS).any(|slot| {
-            self.open_steps(RestingOrderId::new(side, user, slot))
-                .is_some_and(|steps| steps != 0)
-        })
+        self.user_orders(user)
+            .any(|(id, _)| id.side() == side && self.open_steps(id).is_some_and(|steps| steps != 0))
     }
 
-    /// The user's resting orders, both sides: a lookup per slot, no scan of the book.
+    /// The user's resting orders, both sides, in no particular order: from an index, no scan of the book and
+    /// no probe of the user's slots.
     pub fn user_orders(&self, user: u32) -> impl Iterator<Item = (RestingOrderId, &Order)> + '_ {
-        [Side::Buy, Side::Sell].into_iter().flat_map(move |side| {
-            (0..SLOTS).filter_map(move |slot| {
-                let id = RestingOrderId::new(side, user, slot);
-                self.order(id).map(|order| (id, order))
-            })
-        })
+        self.orders
+            .ids_of(user)
+            .iter()
+            .filter_map(|id| Some((RestingOrderId(*id), self.orders.get(id)?)))
+    }
+
+    /// Whether the user holds any order here, whatever its size: one lookup.
+    pub fn has_orders(&self, user: u32) -> bool {
+        !self.orders.ids_of(user).is_empty()
     }
 
     /// The three runs of the level's tail segment around the maker that holds
@@ -109,9 +110,12 @@ impl Book {
     /// Every chunk a complete settlement would dispatch, with its maker, in dispatch order, without
     /// changing the book.
     pub fn projected_fills(&self) -> Result<Vec<(RestingOrderId, ProjectedChunk)>, BookError> {
-        // shortcut: runs the whole walk on a copy of the book, the simplest form that is the walk by
-        // construction; scan only the dirty ticks as the contract does if this is ever on a hot path.
-        let mut book = self.clone();
+        // The walk runs on a copy, so that it is the walk by construction. Only a level with a pending
+        // segment takes part in it (`next_operation` looks at nothing else), so only those are copied, with
+        // their orders: the cost follows the pending fills, not the size of the book.
+        let Some(mut book) = self.pending_copy() else {
+            return Ok(Vec::new());
+        };
         let mut fills = Vec::new();
         while let Some((chunk, match_seq)) = book.next_chunk_of_segment()? {
             book.apply_chunk(&chunk);
@@ -126,6 +130,31 @@ impl Book {
             fills.push((chunk.maker, projected));
         }
         Ok(fills)
+    }
+
+    /// A book of the levels that have a pending segment and the orders in them, or `None` when no level has
+    /// one. What the settlement walk reads and writes is all in it.
+    fn pending_copy(&self) -> Option<Self> {
+        let levels: BTreeMap<u32, Level> = self
+            .levels
+            .iter()
+            .filter(|(_, level)| !level.segments.is_empty())
+            .map(|(tick, level)| (*tick, level.clone()))
+            .collect();
+        if levels.is_empty() {
+            return None;
+        }
+        let mut orders = Orders::default();
+        for id in levels.values().flat_map(|level| &level.entries) {
+            if let Some(order) = self.orders.get(id) {
+                orders.insert(*id, *order);
+            }
+        }
+        Some(Self {
+            levels,
+            orders,
+            ..Self::new(self.step_size, self.step_price, self.next_match_seq)
+        })
     }
 
     /// The chunks a complete settlement would dispatch for `user`, in dispatch order:

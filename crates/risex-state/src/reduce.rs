@@ -94,6 +94,12 @@ pub enum ReduceError {
     /// Arithmetic the contract would have reverted on: the state the event was applied to is wrong.
     #[error(transparent)]
     Math(#[from] MathError),
+    /// A leverage in an event that is not a whole number that fits the byte the position stores it in.
+    #[error("leverage {0} (WAD) is not a whole number of at most 255")]
+    LeverageNotAByte(U256),
+    /// A margin mode in an event that is neither cross (0) nor isolated (1).
+    #[error("margin mode {0} is neither cross nor isolated")]
+    UnknownMarginMode(u8),
     /// An event names a market the state does not hold.
     #[error("unknown market {0}")]
     UnknownMarket(u16),
@@ -546,7 +552,7 @@ impl State {
                 let leverage = u8::try_from(whole)
                     .ok()
                     .filter(|_| fraction.is_zero())
-                    .ok_or(MathError::Overflow)?;
+                    .ok_or(ReduceError::LeverageNotAByte(e.newLeverage))?;
                 self.positions
                     .entry((e.marketId, user))
                     .or_default()
@@ -558,7 +564,7 @@ impl State {
                 let mode = match e.newMarginMode {
                     0 => MarginMode::Cross,
                     1 => MarginMode::Isolated,
-                    _ => return Err(MathError::Overflow.into()),
+                    other => return Err(ReduceError::UnknownMarginMode(other)),
                 };
                 // The isolated balance is not written here (R§2.11).
                 self.positions

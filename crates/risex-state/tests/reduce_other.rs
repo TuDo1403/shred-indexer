@@ -45,6 +45,15 @@ fn margin_mode(new: u8) -> Event {
         newMarginMode: new,
     }))
 }
+#[test]
+fn a_margin_mode_that_is_neither_cross_nor_isolated_is_its_own_error() {
+    let mut s = state();
+    assert_eq!(
+        s.apply(&PM, &margin_mode(2)),
+        Err(ReduceError::UnknownMarginMode(2))
+    );
+}
+
 fn settle_funding(rate: i128, accumulated: i128, end: u64) -> Event {
     Event::Risex(Ev::SettleFundingRate(E::SettleFundingRate {
         marketId: M,
@@ -160,13 +169,14 @@ fn update_leverage_stores_the_whole_number() {
             ..Position::default()
         }
     );
+    // A fraction of a whole leverage, and a whole one that does not fit the byte: not arithmetic.
     assert_eq!(
         s.apply(&PM, &leverage(u(10 * W + 1))),
-        Err(ReduceError::Math(MathError::Overflow))
+        Err(ReduceError::LeverageNotAByte(u(10 * W + 1)))
     );
     assert_eq!(
         s.apply(&PM, &leverage(u(256 * W))),
-        Err(ReduceError::Math(MathError::Overflow))
+        Err(ReduceError::LeverageNotAByte(u(256 * W)))
     );
     assert_eq!(s.position(M, 7).leverage, 10);
 }

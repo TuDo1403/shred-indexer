@@ -15,7 +15,12 @@ extend-exclude = [
 
 [default]
 # Hex literals: addresses, hashes, selectors.
-extend-ignore-re = ["0x[0-9a-fA-F]+"]
+extend-ignore-re = ["0x[0-9a-fA-F]+", "`[0-9a-f]{7,40}`"]
+
+[default.extend-identifiers]
+# Profit and loss: split into words it reads as `Pn` + `L`.
+PnL = "PnL"
+PnLs = "PnLs"
 
 [default.extend-words]
 # Project words that are not misspellings.

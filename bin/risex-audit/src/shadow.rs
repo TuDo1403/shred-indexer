@@ -162,7 +162,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
                     },
                 );
             }
-            errors.extend(failed.into_iter().map(|error| ErrorRow {
+            errors.extend(failed.errors.into_iter().map(|error| ErrorRow {
                 block: number,
                 tx_index: tx.tx_index,
                 tx: tx.tx_hash,

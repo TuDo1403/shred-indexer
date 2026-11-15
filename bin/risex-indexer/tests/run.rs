@@ -151,6 +151,45 @@ fn reducer_records_an_error_with_its_block_and_transaction() {
     assert_eq!(follower.pending().errors, 0);
 }
 
+/// The reducer sets a log that does not decode aside with its place, whoever emitted it: the run decides
+/// from the emitter whether it matters.
+#[test]
+fn reducer_keeps_a_log_that_does_not_decode_with_its_block_and_emitter() {
+    let mut block = blocks(1).remove(0);
+    block.txs = vec![unknown_event(Address::repeat_byte(0xcc))];
+    let mut follower = Follower::new(Reducer::new(state()));
+    follower.on(&Ordered::Seal {
+        block: std::sync::Arc::new(block),
+        from_shreds: false,
+    });
+    let sealed = follower.sealed();
+    assert_eq!((sealed.undecodable, sealed.errors), (1, 0));
+    let row = &sealed.undecodable_rows[0];
+    assert_eq!(
+        (row.block, row.tx, row.address),
+        (START, B256::repeat_byte(0x55), Address::repeat_byte(0xcc))
+    );
+    assert!(row.error.contains("unknown"), "{}", row.error);
+}
+
+/// A reducer error names the log and the event it came from.
+#[test]
+fn a_reducer_error_row_names_its_event_and_log() {
+    let mut block = blocks(1).remove(0);
+    block.txs = vec![deposit(7, Address::repeat_byte(0xbb))];
+    let mut follower = Follower::new(Reducer::new(state()));
+    follower.on(&Ordered::Seal {
+        block: std::sync::Arc::new(block),
+        from_shreds: false,
+    });
+    let row = &follower.sealed().error_rows[0];
+    assert!(
+        row.error.starts_with("DepositedCollateral (log 0): "),
+        "{}",
+        row.error
+    );
+}
+
 /// Shreds need not carry a transaction without logs and the seal check does not compare them: one must
 /// leave the reducer as it was, or pending and sealed could differ over nothing.
 #[test]

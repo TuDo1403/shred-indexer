@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use alloy::primitives::B256;
+use alloy::primitives::{Address, B256};
 use risex_order::Apply;
 use risex_source::TxLogs;
 use risex_state::state::State;
@@ -37,7 +37,23 @@ pub struct InexactRow {
     pub reason: String,
 }
 
-/// How many of the most recent error rows, and of the inexact rows, a [`Reducer`] keeps. The counts go
+/// One log of a tracked contract that did not decode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndecodableRow {
+    /// Block of the transaction.
+    pub block: u64,
+    /// Position of the transaction in its block.
+    pub tx_index: u32,
+    /// The transaction.
+    pub tx: B256,
+    /// The contract that emitted the log. The reducer does not know which emitters are tracked: whoever
+    /// reads the rows does.
+    pub address: Address,
+    /// The decoder's complaint.
+    pub error: String,
+}
+
+/// How many of the most recent error rows, of the undecodable rows and of the inexact rows, a [`Reducer`] keeps. The counts go
 /// on: a process that runs for weeks must not grow with what it reports.
 pub const ROWS_KEPT: usize = 1_000;
 
@@ -66,6 +82,10 @@ pub struct Reducer {
     pub inexact: VecDeque<InexactRow>,
     /// Positions reported as not exact so far, by reason.
     pub inexact_counts: BTreeMap<String, u64>,
+    /// Logs that did not decode so far, whoever emitted them.
+    pub undecodable: u64,
+    /// The most recent of those, at most [`ROWS_KEPT`].
+    pub undecodable_rows: VecDeque<UndecodableRow>,
     /// Markets an `OpenMarket` event created, as `(market, transaction index, transaction)`, in order.
     /// One per listing, so never trimmed.
     pub opened: Vec<(u16, u32, B256)>,
@@ -81,6 +101,8 @@ impl Reducer {
             error_rows: VecDeque::new(),
             inexact: VecDeque::new(),
             inexact_counts: BTreeMap::new(),
+            undecodable: 0,
+            undecodable_rows: VecDeque::new(),
             opened: Vec::new(),
         }
     }
@@ -105,7 +127,21 @@ impl Apply for Reducer {
             self.state.begin_block(timestamp);
             self.last_block = block;
         }
-        for error in self.state.apply_tx(&tx.logs) {
+        let applied = self.state.apply_tx(&tx.logs);
+        for (at, error) in applied.undecodable {
+            self.undecodable += 1;
+            push_capped(
+                &mut self.undecodable_rows,
+                UndecodableRow {
+                    block,
+                    tx_index: tx.tx_index,
+                    tx: tx.tx_hash,
+                    address: tx.logs[at].address,
+                    error: error.to_string(),
+                },
+            );
+        }
+        for error in applied.errors {
             self.errors += 1;
             let row = ErrorRow {
                 block,

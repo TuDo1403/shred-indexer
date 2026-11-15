@@ -424,6 +424,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     let mut snapshot_copy = Histogram::default();
     let on_item = async |item: &Ordered| {
         let reported = follower.sealed().errors;
+        let undecodable_before = follower.sealed().undecodable;
         let pending_errors = follower.pending().errors;
         follower.on(item);
         let (block, from_shreds) = match item {
@@ -433,7 +434,11 @@ pub async fn run<B: BlockSource + Send + 'static>(
                 let failed = follower.pending().errors.saturating_sub(pending_errors);
                 if failed != 0 {
                     report.pending_errors += failed;
-                    debug!(block, tx = %tx.tx_hash, "reducer error on the pending state");
+                    let rows = &follower.pending().error_rows;
+                    let newest = rows.len() - (failed as usize).min(rows.len());
+                    for row in rows.iter().skip(newest) {
+                        debug!(block, tx = %tx.tx_hash, error = %row.error, "reducer error on the pending state");
+                    }
                 }
                 return ControlFlow::Continue(());
             }
@@ -449,24 +454,25 @@ pub async fn run<B: BlockSource + Send + 'static>(
 
         // Everything in this block that makes the sealed state untrustworthy.
         let mut causes = Vec::new();
-        for tx in &block.txs {
-            for log in &tx.logs {
-                let Some(name) = options.tracked.name(&log.address) else {
-                    continue;
-                };
-                if let Err(error) = risex_abi::decode(log) {
-                    report.undecodable += 1;
-                    causes.push(Stopped {
-                        block: block.number,
-                        tx_index: tx.tx_index,
-                        tx_hash: tx.tx_hash,
-                        cause: format!(
-                            "a log of {name} ({}) does not decode: {error}",
-                            log.address
-                        ),
-                    });
-                }
-            }
+        // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the
+        // block, and the rows of this block's are the newest ones.
+        let sealed = follower.sealed();
+        let rows = &sealed.undecodable_rows;
+        let new = ((sealed.undecodable - undecodable_before) as usize).min(rows.len());
+        for row in rows.iter().skip(rows.len() - new) {
+            let Some(name) = options.tracked.name(&row.address) else {
+                continue;
+            };
+            report.undecodable += 1;
+            causes.push(Stopped {
+                block: row.block,
+                tx_index: row.tx_index,
+                tx_hash: row.tx,
+                cause: format!(
+                    "a log of {name} ({}) does not decode: {}",
+                    row.address, row.error
+                ),
+            });
         }
         let sealed = follower.sealed();
         // The rows of this block's errors are the newest ones.

@@ -52,8 +52,44 @@ pub enum Applied {
     Ignored,
 }
 
+/// A reducer error of one transaction, and the log it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TxError {
+    /// The position of the log in the transaction; `None` for an error of the transaction's end.
+    pub log: Option<usize>,
+    /// The name of that log's event; `None` with `log`.
+    pub event: Option<&'static str>,
+    /// What went wrong.
+    pub error: ReduceError,
+}
+
+impl std::fmt::Display for TxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.event, self.log) {
+            (Some(event), Some(log)) => write!(f, "{event} (log {log}): {}", self.error),
+            _ => write!(f, "{}", self.error),
+        }
+    }
+}
+
+/// What [`State::apply_tx`] found in one transaction.
+#[derive(Debug, Default)]
+pub struct TxReport {
+    /// The reducer's errors, in log order, an error of the transaction's end last.
+    pub errors: Vec<TxError>,
+    /// The position and the decoder's complaint of each log that did not decode.
+    pub undecodable: Vec<(usize, risex_abi::DecodeError)>,
+}
+
+impl TxReport {
+    /// No error and no log that did not decode.
+    pub const fn is_clean(&self) -> bool {
+        self.errors.is_empty() && self.undecodable.is_empty()
+    }
+}
+
 /// Why an event could not be applied.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReduceError {
     /// Arithmetic the contract would have reverted on: the state the event was applied to is wrong.
     #[error(transparent)]
@@ -776,22 +812,35 @@ impl State {
     }
 
     /// Decodes and applies every log of one transaction in order, then ends the transaction. A log that
-    /// does not decode is not one of ours and is skipped. An error does not stop the remaining logs: all of
-    /// them are returned, a transaction left open (see [`State::end_tx`]) last.
-    pub fn apply_tx(&mut self, logs: &[Log]) -> Vec<ReduceError> {
-        let mut errors = Vec::new();
-        for log in logs {
-            let Ok(event) = risex_abi::decode(log) else {
-                continue;
+    /// does not decode is not one of ours: it is skipped, and its position is reported, so that a caller that
+    /// knows which emitters are tracked can tell. An error does not stop the remaining logs: all of them are
+    /// returned, a transaction left open (see [`State::end_tx`]) last.
+    pub fn apply_tx(&mut self, logs: &[Log]) -> TxReport {
+        let mut report = TxReport::default();
+        for (at, log) in logs.iter().enumerate() {
+            let event = match risex_abi::decode(log) {
+                Ok(event) => event,
+                Err(error) => {
+                    report.undecodable.push((at, error));
+                    continue;
+                }
             };
             if let Err(error) = self.apply(&log.address, &event) {
-                errors.push(error);
+                report.errors.push(TxError {
+                    log: Some(at),
+                    event: log.topics().first().and_then(risex_abi::event_name),
+                    error,
+                });
             }
         }
         if let Err(error) = self.end_tx() {
-            errors.push(error);
+            report.errors.push(TxError {
+                log: None,
+                event: None,
+                error,
+            });
         }
-        errors
+        report
     }
 
     /// Removes and returns the positions reported as not exact since the last call, with why.

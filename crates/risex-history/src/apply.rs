@@ -64,6 +64,7 @@ pub fn apply_block_reporting(state: &mut State, block: &Block, upto: Option<u32>
         report.errors.extend(
             state
                 .apply_tx(&tx.logs)
+                .errors
                 .into_iter()
                 .map(|error| (tx.tx_index, error.to_string())),
         );

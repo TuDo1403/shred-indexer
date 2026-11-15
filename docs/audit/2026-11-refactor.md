@@ -49,7 +49,7 @@ All against `main` (`2190085`, the code this branch started from), on the 1,000 
 | `history status` on a copy of `data/mainnet` (segments hard-linked, anchors and snapshots copied; the original is never written) | identical to `main`'s binary: three state ranges, no stops, no gaps |
 | `history state-at` at 27,040,000, 27,052,809, 27,060,000 | block hashes equal; `diff-snapshots` 0 different |
 | `index build` then `index check` on the same copy | 0 differences (`acct` 9,283,767, `txh` 10,077,043, `pend` 4,594,619, `kind` 897,067, `addr` 36) |
-| `cargo test --workspace` | 791 passed, 7 skipped (the baseline had 796 tests: the cut commands took 25 with them, the new tests added 20) |
+| `cargo test --workspace` | 791 passed, 7 skipped (796 on `main`: the removed commands and test took tests with them, the new ones add some) |
 | `STATE_REVISION`, `SCHEMA_VERSION`, the log's `FORMAT`, the index's `BUILDER_VERSION` | not changed |
 
 CI commands run locally, all passing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check -p <crate>` for each of the twelve crates, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo bench --workspace --no-run`, `scripts/check-commits.sh --self-test`, `scripts/check-commits.sh main..HEAD`, `scripts/check-file-length.sh`. **Not run** (not installed here, and nothing may be installed): `cargo deny check`, `cargo machete`, `typos`; their configuration (`deny.toml`, `typos.toml`) is written from their documentation. **The workflow itself has not run**: the first real CI run is after the owner pushes. The licences `deny.toml` allows are the ones the tree has: MIT, Apache-2.0 (with the LLVM exception), BSD-2-Clause, BSD-3-Clause, CC0-1.0, CDLA-Permissive-2.0, ISC, MPL-2.0, Unicode-3.0, Zlib. `scripts/check-commits.sh` over the history before the plan: 4 of 200 commits fail, all on a first line over 100 characters.
@@ -73,7 +73,7 @@ CI commands run locally, all passing: `cargo fmt --all --check`, `cargo clippy -
 | **total** | **23,516** | **23,193** | **19,357** | **19,435** |
 | all | 42,873 | 42,628 | | |
 
-The plan expected about 2,000 lines removable; 245 net are gone. The cuts removed 1,043 lines of commands and tests, 55 of `import-book`, 148 of a sampled test, the stream's hold, and more; the benchmarks (about 350 lines), the fixture test, the new tests, the labels, the report types and the characterization tests add back. The deferred cuts (section 7) are about 400 lines.
+The plan expected about 2,000 lines removable; 245 net are gone (source -323, tests and benches +78). The cuts removed 1,043 lines of commands and tests, 55 of `import-book`, 148 of a sampled test, the stream's hold, and more; the benchmarks (about 350 lines), the fixture test, the new tests, the labels, the report types and the characterization tests add back. The deferred cuts (section 7) are about 400 lines.
 
 Files over 500 lines: 15 (the list is the warning output of `scripts/check-file-length.sh`). Over 800: two, both on its allow list with their reasons, `risex-state/src/reduce.rs` (1,228, the reducer's exhaustive match, kept whole) and `risex-audit/src/replay.rs` (1,132, down from 1,442). Functions over 100 lines: 19, all carrying `#[expect(clippy::too_many_lines, reason = ...)]`: none was split.
 

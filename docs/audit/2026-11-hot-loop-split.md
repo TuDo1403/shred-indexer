@@ -346,7 +346,8 @@ the pending thread, `recv` is stamped when that thread reads the socket, so the 
 the thread applies other shreds is in none of `shred_queue`, `shred_handover`, `shred_to_applied`, `slowest` or the lead times.
 Without Task 4 the stream task on the main runtime reads the socket promptly and the crossing to the pending thread is counted.
 `shred_handover` p50 lower and `shred_to_applied` p99 not higher (the plan's rule) can therefore come from where the clock
-starts. What does not start at `recv`, to compare beside them: `on_tx` and the stall lists (`slowest_tx`, `slowest_seal`, with
+starts. The monitor's `shred_to_detected` is biased the same way. Parse and apply now share one thread: under a burst a
+shred's apply can wait behind the parse of later frames, which shows in `shred_handover`. What does not start at `recv`, to compare beside them: `on_tx` and the stall lists (`slowest_tx`, `slowest_seal`, with
 their wall-clock starts), the seals from shreds against from receipts and `receipts_after_catch_up`, `late_shreds`, and the
 exit code. A frame that waits in the kernel shows there: a later read makes more blocks seal from their receipts and more
 shreds arrive after their seal.
@@ -357,7 +358,7 @@ shreds arrive after their seal.
 |---|---|---|
 | A seal on the pending loop (`on_seal`), p50 under 20 µs, p99 under 100 µs | offline 0 / 2 µs threaded (sections 3 and 5; 12,368 blocks: p99.9 17, max 27 µs), 0 / 0 joined | met offline; live unproven |
 | No copy of the sealed state on the pending loop | the copy is the sealed side's since Task 2, on another thread since Task 3 (`on_seal` max 27 µs threaded across 20 copies) | met offline; live unproven |
-| No grid check on the pending loop | the check is the sealed side's since Task 2 | met by construction; not measured, no market opened in the replays |
+| No grid check on the pending loop | the check is the sealed side's since Task 2 | met by construction, except through a rollback or a full queue, which wait for the sealed side, the check included (up to 10 s per new market), as on `main`; not measured, no market opened in the replays |
 | A rollback under 10 ms | p99 1.0 to 1.2 ms threaded over 741 rollbacks; one of them took 13.6 ms | met at p99 offline; live unproven (rollbacks were 0 in the recent live runs) |
 | `shred_handover` under 5 µs at p50 and 50 µs at p99 (Task 4) | not measured: live only | unproven |
 | `shred_to_applied` live: p50 not above the control's, p99 below it | not measured live; offline the thread halves p50 and p99 (section 3; 12,368 blocks: 111 / 319 against 207 / 639 joined) | unproven live |
@@ -372,7 +373,8 @@ Left:
 - **The joined mode's lost lead** in the harness (section 5). Not a state difference. If the tests ever replay long inputs in
   the joined mode, the feeder should wait for the block before to seal.
 - `b967f14` is typed `test(indexer)` but also changes production code: the pending thread's stack is 8 MiB
-  (`pending.rs`, the monitor and the reducer run on it) instead of the 2 MiB default.
+  (`pending.rs`, the monitor and the reducer run on it) instead of the 2 MiB default. `7d2e568` is also typed
+  `test()` and adds the `sealed_queue > 0` check in `run.rs`.
 - The plan's `RISEX_BLOCKS=12369` for the range is one too many (Step 1 above).
 
 Reproduce (Steps 1 and 2; `<main>` is the harness built from `2c098c1`, `<branch>` from this branch, both by

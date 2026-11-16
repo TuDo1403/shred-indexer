@@ -44,9 +44,11 @@ pub struct LatencyReport {
     pub shred_to_applied: Summary,
     /// One consumer call for a pending transaction.
     pub on_tx: Summary,
-    /// One consumer call for a sealed block: the sealed apply and everything the consumer does at a seal.
+    /// One consumer call for a sealed block. In `run` it is the pending side's part of a seal: the block
+    /// time, the monitor's calls and the send to the sealed side, which includes waiting on a full queue.
     pub on_seal: Summary,
-    /// One consumer call for a rollback: the copy of the sealed state over the pending one.
+    /// One consumer call for a rollback. In `run` it is the wait for the sealed side's copy of its state
+    /// and the restore of the pending state from it.
     pub on_rollback: Summary,
     /// One poll of the sealed fetch by the loop: for that long the loop took no shred. The fetch runs on
     /// its own task, so this is the poll of its handle. Whole run.

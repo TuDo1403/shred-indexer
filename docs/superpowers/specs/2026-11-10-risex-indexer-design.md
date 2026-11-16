@@ -323,7 +323,8 @@ causes, the grid check and `snapshot_copy` are the sealed side's, off the pendin
 per-shred figure. Measured offline only, by `tests/seal_cost.rs` replaying 12,368 mainnet blocks (2.67 million
 transactions) through `run`, the pending side on its thread against `main`: `on_seal` 0 µs at p50, 2 µs at p99
 and 27 µs at most (87, 383 and 3,526 µs on `main`); a shred to applied 111 µs at p50 and 319 µs at p99 against
-207 and 639 µs with both sides on one thread; a rollback 575 µs at p50 and 1.0 to 1.2 ms at p99 (one of 741 took
+207 and 639 µs with both sides on one thread (harness burst timings: only the difference between the two
+means something); a rollback 575 µs at p50 and 1.0 to 1.2 ms at p99 (one of 741 took
 13.6 ms); `snapshot_copy` 0.4 ms at p50 and up to 1.4 ms. The live figures of plan 23 (`shred_handover`,
 `shred_to_applied` against `main`, the stalls) are not measured: the link was degraded.
 

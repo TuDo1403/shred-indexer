@@ -19,7 +19,7 @@ use risex_order::{Apply, Ordered};
 use risex_source::{BlockSource, shred::StreamItem};
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::{
     drive::{FollowReport, drive},
@@ -72,6 +72,7 @@ impl PendingSide {
         } = self;
         let mut pending_errors = 0;
         let mut sealed_backlog_max = 0;
+        let mut queue_was_full = false;
         let on_item = async |item: &Ordered, received: Option<Instant>| {
             // The sealed side ended the run. This is seen at the next item, not at once: a run that gets no
             // shred and no sealed block after it ends on the operator's signal, as a run on a dead link does.
@@ -118,6 +119,15 @@ impl PendingSide {
                     }
                     let waiting = to.max_capacity() - to.capacity();
                     sealed_backlog_max = sealed_backlog_max.max(waiting as u64);
+                    // Once per episode: a full queue stops this loop until the sealed side takes a block.
+                    let full = waiting == to.max_capacity();
+                    if full && !queue_was_full {
+                        warn!(
+                            block = block.number,
+                            "the sealed queue is full: pending waits for the sealed side"
+                        );
+                    }
+                    queue_was_full = full;
                     let block = ToSealed::Block {
                         block: Arc::clone(block),
                         from_shreds: *from_shreds,

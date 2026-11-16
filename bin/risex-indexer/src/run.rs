@@ -299,7 +299,11 @@ pub(crate) async fn confirm_grid(
     }
     let held = started.elapsed();
     if held > GRID_SLOW {
-        warn!(market, ?held, "confirming a market's grid held the loop");
+        warn!(
+            market,
+            ?held,
+            "confirming a market's grid held the sealed side"
+        );
     }
     outcome.unwrap_or_else(|| {
         Err(format!(
@@ -357,8 +361,8 @@ async fn check_start(
 /// sealed blocks, on a blocking task, and a stop the run ends itself with is recorded in the log
 /// directory's coverage so that state is not claimed through it.
 ///
-/// With `log`, every sealed block is handed to the event log writer; the loop never waits for it. The
-/// writer is finished, and its counters reported, after the last block and before the final snapshot.
+/// With `log`, every sealed block is handed to the event log writer; the sealed side never waits for it.
+/// The writer is finished, and its counters reported, after the last block and before the final snapshot.
 ///
 /// The run is two halves joined by a channel of `options.sealed_queue` messages: the pending side follows
 /// the chain and applies shreds to the pending state, the sealed side applies the sealed blocks it is sent
@@ -367,8 +371,8 @@ async fn check_start(
 /// `pending::on_thread`) and `stop` and `hurry` are sent to it there. The sealed fetch runs on this runtime.
 ///
 /// `shreds` is called at most once: not at all when the checks before the start, the monitor's start, the
-/// thread spawn or the runtime build fail. It runs on the runtime the pending side runs on, and gives the stream's receiver and a
-/// future that stops the stream. That future is awaited on the same runtime after the pending side ends:
+/// thread spawn or the runtime build fail. It runs on the runtime the pending side runs on, and gives the
+/// stream's receiver and a future that stops the stream. That future is awaited on the same runtime after the pending side ends:
 /// on the pending thread with `options.pending_thread`, so the stream is read where it is applied.
 ///
 /// [`drive`]: crate::drive::drive

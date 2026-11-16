@@ -74,8 +74,8 @@ impl PendingSide {
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
         let on_item = async |item: &Ordered, received: Option<Instant>| {
-            // The sealed side ended the run. This is seen at the next item, not at once: a run that gets no
-            // shred and no sealed block after it ends on the operator's signal, as a run on a dead link does.
+            // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
+            // ends the loop.
             if to.is_closed() {
                 return ControlFlow::Break(());
             }
@@ -157,6 +157,12 @@ impl PendingSide {
                 }
             }
             ControlFlow::Continue(())
+        };
+        // The sealed side ending the run is a stop too: without it a pending side that had already sent
+        // every block it will get waits for an item that never comes. Pending ahead of the last seal then
+        // drains like any stop, bounded by the drain's timeout, and breaks at its next item.
+        let stop = async {
+            tokio::select! { () = stop => {}, () = to.closed() => {}, }
         };
         let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
         Ok(PendingEnd {

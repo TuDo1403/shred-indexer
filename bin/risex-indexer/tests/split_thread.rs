@@ -390,3 +390,30 @@ async fn a_stop_cause_ends_a_threaded_run_at_its_block() {
     assert_eq!((report.end_block, report.blocks), (START + 2, 3));
     assert!(!dir.path().join("out.snap").exists());
 }
+
+/// The stop cause is in the last block the source has and no shred follows it: the pending side gets no
+/// further item, and the run must still end. (It waited for ever before the sealed side's end was a stop.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_cause_in_the_last_block_ends_a_threaded_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(3);
+    blocks[2].txs = vec![deposit(0x33, Address::repeat_byte(0xbb))];
+    let options = RunOptions {
+        on_error: OnError::Stop,
+        ..options_with(true)
+    };
+    let run = run_from_logged(
+        dir.path(),
+        Recorded::new(&blocks),
+        shreds(&blocks),
+        &options,
+        &NoBook,
+        pending(),
+        pending(),
+        None,
+    );
+    let report = tokio::time::timeout(HANG, run).await.unwrap().unwrap();
+    assert_eq!(report.stopped_on.unwrap().block, START + 2);
+    assert_eq!((report.end_block, report.blocks), (START + 2, 3));
+    assert!(!dir.path().join("out.snap").exists());
+}

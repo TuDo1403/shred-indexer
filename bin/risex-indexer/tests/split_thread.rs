@@ -185,8 +185,9 @@ async fn a_stop_reaches_the_pending_thread_and_a_dropped_hurry_does_not() {
     assert!(report.states_equal);
 }
 
-/// Review Focus 3: the source panics at block n. The fetch task dies on the run's runtime and its error
-/// crosses back from the thread as the run's.
+/// Review Focus 3: the source panics at block n. The panic is in the fetch task on the run's runtime, and
+/// the error crosses back from the pending thread as the run's. The thread's own panic is covered by the
+/// unit test `a_panic_on_the_thread_is_an_error`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_panic_on_the_pending_thread_is_the_run_s_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -229,7 +230,8 @@ async fn fetches_do_not_run_on_the_pending_thread() {
 }
 
 /// The monitor and the log writer run on the pending thread and beside it, over the same blocks as the
-/// first test: the thread's stack holds the reducer and the monitor, and the log has every block.
+/// first test: this checks the wiring of the log and the monitor on the thread, and that the log has
+/// every block.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_threaded_run_keeps_its_log_and_monitor() {
     let blocks = blocks(4);

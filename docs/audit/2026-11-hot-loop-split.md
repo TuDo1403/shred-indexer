@@ -91,8 +91,7 @@ What this shows and what it does not:
 - `on_rollback` p50 went from 447 to 479 to 511 us, p99 is the same, the max is under 6.5 ms on both: under the 10 ms target.
   The rollback now waits for the sealed side to apply the blocks queued before the request, then for its copy; the copy is
   still most of it.
-- `snapshot_copy` is the same copy, now made on the sealed side: off the item's path, still on the same thread (Task 5 removes
-  it).
+- `snapshot_copy` is the same copy, now made on the sealed side: off the item's path, still on the same thread (Task 5 tried to remove it and did not: section 4).
 - `sealed_backlog_max` (4 to 5) counts the messages waiting when one more was sent. The sealed side runs only when the pending
   side waits, so the seals the read-ahead delivers in a burst queue up before it drains them; it says nothing yet about the
   sealed side on its own thread.
@@ -163,5 +162,44 @@ What this shows and what it does not:
 - The thread is not pinned, and an offline replay of under a second does not show the stalls of 50 to 70 ms in which the
   loop's thread was not running (`docs/audit/2026-11-tail.md`). The harness runs without the monitor, whose calls are on the
   pending thread in the binary: unchanged, not measured here.
-- `snapshot_copy` is the same copy on the sealed side, now off the pending thread but still on the run's task (Task 5 removes
-  it).
+- `snapshot_copy` is the same copy on the sealed side, now off the pending thread but still on the run's task (Task 5 tried to remove it and did not: section 4).
+
+## 4. Writing snapshots from the sealed state without a copy: tried, not adopted
+
+Tried: the sealed side writes the periodic and the history snapshot straight from its state with the blocking
+`risex_store::write` and `risex_history::write_snapshot`, with no clone, no spawned task and no "a write still running" rule.
+The code is not in the tree: `snapshot_copy` and the spawned writes stay as they were. What stays is the test
+`a_snapshot_is_of_the_block_it_is_named_for` (tests/split.rs: the periodic and history snapshots equal the reference
+follower's sealed state at the block in their header) and the harness variable `RISEX_SNAPSHOT_EVERY`.
+
+Measured with the harness of section 1, `RISEX_PENDING_THREAD=1`, `RISEX_EXPECT` set to `main`'s final snapshot (all 28 runs
+equal it, `states_equal` true, end block 27,054,810), the same 2,000 blocks. Two executables, alternating, 7 rounds each: before
+is `b87c868` (plus the harness variable), after is the tried change. Peak memory is `/usr/bin/time -l` maximum resident set of
+the whole test process, which also holds the log's 2,000 blocks and their shreds. Median and range. Microseconds unless
+noted. Before's write column is the clone (`snapshot_copy`), after's is the write itself.
+
+| `snapshot_every` | | snapshots | clone / write p50 | clone / write max | `sealed_backlog_max` | `shred_to_applied` p99 | `on_seal` max | peak MB |
+|---|---|---|---|---|---|---|---|---|
+| 600 | before | 3 | 895 (767 to 1,279) | 1,313 | 8 (6 to 9) | 255 | 17 | 930 |
+| 600 | tried | 3 | 13,189 (12,883 to 13,663) | 13,189 (12,883 to 14,981) | 114 (105 to 136) | 255 | 16 | 925 |
+| 100 | before | 17 to 18 | 351 (351 to 383) | 1,216 | 11 (8 to 12) | 239 | 20 | 997 |
+| 100 | tried | 20 | 12,287 (12,287 to 13,311) | 15,407 | 799 (756 to 843) | 239 | 17 | 1,039 |
+
+What this shows:
+
+- A write with its file sync takes 12 to 15 ms here, 15 to 35 times the clone it replaces (0.4 to 1.3 ms). Before, the
+  sealed side paid only the clone and a spawned task did the write; tried, it pays all of it.
+- The pending side does not see the difference: `shred_to_applied`, `on_seal` and `on_tx` are the same. Since Task 2 the clone
+  already runs on the sealed side, so removing it gains the pending loop nothing.
+- The sealed side falls behind by what the harness feeds during a write: `sealed_backlog_max` 114 at 600 (105 to 136 in every
+  round) against 8, and 799 at 100 against 11, with a queue of 1,024. The plan's gate (under 100 blocks at the default
+  interval) is not met.
+- Peak memory is the same at 600 (925 against 930 MB) and 4 % higher at 100 (1,039 against 997), most likely the queued blocks.
+
+Caveats: the harness feeds blocks about 0.4 ms apart where live blocks come about 1 s apart, so a 13 ms write that costs 100
+queued blocks here would be a few blocks live; the backlog measures the sealed side against a burst, not live. The harness has 3
+periodic snapshots in 2,000 blocks at 600, which is why 100 is also reported. It feeds shreds before receipts. Not measured: the
+disk of the production host and a live pair.
+
+Decision: not adopted. No gain for the pending side after Task 2, and the sealed side would pay 13 ms instead of about 1 ms per
+snapshot and queue more blocks behind it.

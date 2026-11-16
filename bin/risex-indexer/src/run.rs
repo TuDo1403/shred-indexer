@@ -366,7 +366,8 @@ async fn check_start(
 /// pending side is one beside it, or with `options.pending_thread` runs on a thread of its own (see
 /// `pending::on_thread`) and `stop` and `hurry` are sent to it there. The sealed fetch runs on this runtime.
 ///
-/// `shreds` is called once, on the runtime the pending side runs on, and gives the stream's receiver and a
+/// `shreds` is called at most once: not at all when the checks before the start, the monitor's start, the
+/// thread spawn or the runtime build fail. It runs on the runtime the pending side runs on, and gives the stream's receiver and a
 /// future that stops the stream. That future is awaited on the same runtime after the pending side ends:
 /// on the pending thread with `options.pending_thread`, so the stream is read where it is applied.
 ///

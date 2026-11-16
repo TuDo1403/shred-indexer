@@ -9,12 +9,14 @@ use std::{future::pending, path::Path, time::Duration};
 
 use alloy::primitives::{Address, B256};
 use common::{
-    ALICE, POLL, PanicsPast, START, VecSource, blocks, blocks_opening_a_market, deposit,
-    log_config, options, run_from_logged, shreds, state, with_snapshot_block,
+    ALICE, POLL, PanicsPast, SNAPSHOT_HASH, START, VecSource, blocks, blocks_opening_a_market,
+    deposit, log_config, options, own_snapshot, paths, run_from_logged, run_started, shreds, state,
+    with_snapshot_block,
 };
 use risex_indexer::{
     reducer::Reducer,
-    run::{BookConfigs, OnError, RunOptions, RunReport},
+    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
+    start::choose_start,
 };
 use risex_order::{Follower, Orderer};
 use risex_source::{Block, TxLogs, shred::Shred};
@@ -241,4 +243,70 @@ async fn a_sealed_queue_of_nothing_is_refused() {
         "{error}"
     );
     assert!(!dir.path().join("out.snap").exists());
+}
+
+/// A snapshot is of the sealed state at the block in its header, whatever the sealed side does meanwhile: each
+/// history snapshot and the final one equal the reference follower's sealed state there, and the counts are exact.
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_is_of_the_block_it_is_named_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks(10);
+    let shreds = shreds(&blocks);
+    let snapshot = own_snapshot(dir.path());
+    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    let start = choose_start(Some(&snapshot), None).unwrap();
+    let options = RunOptions {
+        snapshot_every: 3,
+        history_every: 3,
+        ..options()
+    };
+    let paths = RunPaths {
+        log: Some(dir.path().join("log")),
+        ..paths(dir.path())
+    };
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: POLL,
+    };
+    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let stop = tokio::time::sleep(Duration::from_secs(20));
+    let report = run_started(
+        &paths,
+        start,
+        source,
+        shreds.clone(),
+        &options,
+        &SlowBook(Duration::ZERO),
+        stop,
+        pending(),
+        Some(log),
+    )
+    .await
+    .unwrap();
+    // Blocks 100 to 109: periodic snapshots after the third, sixth and ninth block, history at the
+    // multiples of 3 (102, 105 and 108).
+    assert_eq!(report.snapshots_written, 3);
+    assert_eq!(report.snapshot_failures, 0);
+    assert_eq!(report.snapshot_copy.count, 3);
+    assert_eq!(report.history_snapshots_written, 3);
+    assert_eq!(report.history_snapshot_failures, 0);
+    let at = |block: u64| {
+        let upto = (block - START + 1) as usize;
+        let shreds: Vec<_> = shreds
+            .iter()
+            .filter(|s| s.block_number <= block)
+            .cloned()
+            .collect();
+        reference(&blocks[..upto], &shreds).sealed().state.clone()
+    };
+    let history = risex_history::snapshots_dir(&dir.path().join("log"));
+    for block in [102, 105, 108] {
+        let file = std::fs::read(history.join(format!("{block}.snap.zst"))).unwrap();
+        let (header, held) = risex_store::decode(&zstd::decode_all(&file[..]).unwrap()).unwrap();
+        assert_eq!(header.block, block);
+        assert_eq!(held, at(block), "history snapshot {block}");
+    }
+    let (header, last) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 9);
+    assert_eq!(last, at(START + 9));
 }

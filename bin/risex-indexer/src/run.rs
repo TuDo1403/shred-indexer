@@ -73,7 +73,7 @@ pub struct RunOptions {
     /// Keeps the set of liquidatable accounts current on the pending state, when given.
     pub monitor: Option<MonitorOptions>,
     /// Messages the pending side may send ahead of the sealed side, sealed blocks mostly; when that many
-    /// wait, it waits. At least 1.
+    /// wait, it waits. At least 1: a run with 0 is refused.
     pub sealed_queue: usize,
 }
 
@@ -114,7 +114,7 @@ pub struct RunReport {
     pub catch_up_blocks: Option<u64>,
     /// How long that took.
     pub catch_up_seconds: Option<u64>,
-    /// The orderer's counters.
+    /// The orderer's counters. When the run ended itself, they may count blocks past `stopped_on`.
     #[serde(flatten)]
     pub stats: Stats,
     /// Discontinuities the shred stream reported.
@@ -137,7 +137,7 @@ pub struct RunReport {
     /// Positions the sealed side reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
     /// Whether the pending state equalled the sealed state at the end, when everything pending held had
-    /// sealed.
+    /// sealed. When the run ended itself, pending may hold what it applied past `stopped_on`.
     pub states_equal: bool,
     /// Requests for a sealed block that were not answered in time.
     pub fetch_timeouts: u64,
@@ -271,7 +271,8 @@ pub(crate) async fn confirm_grid(
         if left.is_zero() {
             break;
         }
-        // The follow loop waits for this: a call that is never answered must not hold it for ever.
+        // In a run the sealed side waits for this, and the pending side only through a full queue or a
+        // rollback: a call that is never answered must not hold them for ever.
         // One attempt never takes the whole budget: a call that hangs is asked again.
         let limit = FETCH_TIMEOUT.min(GRID_TOTAL / 3).min(left);
         let answer = tokio::time::timeout(limit, books.book_config(market, block))
@@ -350,6 +351,10 @@ pub async fn run<B: BlockSource + Send + 'static>(
         header.chain_id,
         options.chain_id
     );
+    ensure!(
+        options.sealed_queue > 0,
+        "the sealed queue must hold a block"
+    );
     let at_snapshot = block_in_time(&mut sealed, header.block)
         .await
         .wrap_err_with(|| format!("fetching the snapshot's block {}", header.block))?;
@@ -378,7 +383,6 @@ pub async fn run<B: BlockSource + Send + 'static>(
         monitor,
         to,
     };
-    let chain_id = header.chain_id;
     let sealed_side = SealedSide::new(sealed_state, paths, options, books, log, header);
     let (pending, sealed_end) = tokio::join!(
         pending.run(start, shreds, sealed, options.poll, stop, hurry),
@@ -427,11 +431,12 @@ pub async fn run<B: BlockSource + Send + 'static>(
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
     write_jsonl(&paths.out.join("errors.jsonl"), &sealed.error_rows)?;
     write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
-    // A state that ended the run is not one to start from: the last good snapshot stays.
+    // A state that ended the run is not one to start from: the last good snapshot stays. The chain is the
+    // snapshot's, checked at the start.
     if report.stopped_on.is_none() {
         risex_store::write(
             &paths.out_snapshot,
-            chain_id,
+            options.chain_id,
             end.0,
             end.1,
             end.2,

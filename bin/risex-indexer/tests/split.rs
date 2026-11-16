@@ -109,16 +109,16 @@ async fn the_split_ends_where_the_follower_does() {
     assert_eq!(report.stats.completed_blocks, 1);
 }
 
-/// Review Focus 1: the sealed side is busy with block n (a new market whose grid check takes 3 s) when the
-/// shreds of block n + 1 disagree with its receipts. The copy pending is reset to is of the state after
-/// block n, not before it.
+/// Review Focus 1: the sealed side is busy with block n (a new market whose grid check takes 3 s) while
+/// block n + 1 waits in the queue, when the shreds of block n + 2 disagree with its receipts. The copy
+/// pending is reset to is of the state after block n + 1: not before n, and not taken ahead of n + 1.
 #[tokio::test(start_paused = true)]
 async fn a_rollback_waits_for_the_sealed_side() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks = blocks_opening_a_market();
-    blocks.push(self::blocks(3).remove(2));
+    blocks.extend(self::blocks(4).split_off(2));
     let mut sent = blocks.clone();
-    sent[2].txs = vec![deposit(0x22, ALICE)];
+    sent[3].txs = vec![deposit(0x22, ALICE)];
     let shreds = shreds(&sent);
     let books = SlowBook(GRID_CHECK);
     let report = run_over(
@@ -207,7 +207,38 @@ async fn a_failure_of_the_pending_side_is_the_run_s_error() {
         Some(log),
     )
     .await;
-    assert!(result.is_err());
+    let error = format!("{:#}", result.unwrap_err());
+    assert!(error.contains("the sealed fetch task failed"), "{error}");
     let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, START + 2)]);
+}
+
+/// A queue that holds nothing would never take a block: the run refuses it before it starts.
+#[tokio::test(start_paused = true)]
+async fn a_sealed_queue_of_nothing_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        sealed_queue: 0,
+        ..options()
+    };
+    let result = run_from_logged(
+        dir.path(),
+        VecSource {
+            blocks: with_snapshot_block(blocks(1)),
+            latency: POLL,
+        },
+        Vec::new(),
+        &options,
+        &SlowBook(Duration::ZERO),
+        pending(),
+        pending(),
+        None,
+    )
+    .await;
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("the sealed queue must hold a block"),
+        "{error}"
+    );
+    assert!(!dir.path().join("out.snap").exists());
 }

@@ -228,6 +228,75 @@ percentile; 8 does not (4.95 us); per block saves another 1.4 us on average and 
 trade at. The target of 30 us for the 99th percentile is met per transaction (a flush of 71 us at the 99th percentile shared by 30
 transactions is 2.4 us each) and is not met per call (71 us): say which one is meant before reading it as met.
 
+## 5. Proof on the final code
+
+`bin/risex-indexer/tests/monitor_log.rs` (state ranges of the event log, a clone-on-write copy of `data/mainnet`; the monitor's units
+against a full pass after every block; marks pushed 8 times; the default batch of 32 unless said; `RISEX_MONITOR_ROLLBACKS=50`
+injects a rollback in every 50th block: half the block is applied to pending, pending is replaced by the sealed state (every other
+time after the flush the loop makes, the rest with notes unflushed), `rolled_back` is called, the units are compared with a
+full pass, then the block is applied whole):
+
+| Run | Blocks | Transactions | Rollbacks injected | Differences |
+|---|---|---|---|---|
+| Range 2, 1 shard, thresholds | 12,368 | 2,673,107 | 0 | 0 |
+| Range 2, 4 shards, thresholds | 12,368 | 2,673,107 | 0 | 0 |
+| Range 1 (27,032,810 to 27,052,809), 1 shard | 19,999 | 2,006,693 | 0 | 0 |
+| Range 2, 1 shard, step B | 12,368 | 2,673,107 | 0 | 0 |
+| Range 2, 1 shard, **rollbacks** | 12,368 | 2,673,107 | 247 | 0 |
+| Range 2, 4 shards, **rollbacks** | 12,368 | 2,673,107 | 247 | 0 |
+| Range 2, 1 shard, batch of 1, rollbacks | 12,368 | 2,673,107 | 247 | 0 |
+
+The replay fixture after every transaction (`monitor_replay --ignored`, 1 and 4 shards, steps B and C) and at every flush for batches
+of 1, 8 and 32 (`monitor_batch --ignored`): 0 differences. The caches against their from-scratch values after every transaction of
+the fixture: section 2 and 3. The pushes leave 0 units unhealthy at the end of these ranges, so the runs prove equality of an empty
+set at block ends, and of the units at the pushes only to the extent plan 20 found 22 to 2,328 distinct units unhealthy at pushes
+(not counted again here).
+
+## 6. Cost, against the targets
+
+| | Plan 20 | After this plan |
+|---|---|---|
+| Publish plus shard per transaction, median | 47 us | 0 us per call, 2.0 us amortized (batch 32; 21 us with a batch of 1) |
+| The same, p99 | 191 us | 71 us per call (a flush), about 2.4 us amortized; 39 us with a batch of 1 |
+| One account's `record`, the busiest accounts | 25.3 us | 2.67 us, no longer growing with orders |
+| Reducer alone, reporting off, against `main` | | +0.4 % to +0.7 % (15 interleaved replays), +0.35 % (criterion, 12 rounds) |
+| Reducer with reporting on and drained per transaction, criterion `replay/all_reporting`, 8 interleaved rounds | main 5.927 ms | branch 6.034 ms (+1.8 %) |
+
+## 7. Live
+
+Link: `eth_blockNumber` 0.48 to 0.52 s a call (the public link was as slow as in the last plans). Fresh `bootstrap` at block 27,180,865
+(54 books, none failed, 30,356 requests, 259 s), then three runs at the same time for 1,200 s from that snapshot: this branch with
+`--monitor` (batch 32), this branch without, and `main`'s binary.
+
+| | monitor | branch, no monitor | main |
+|---|---|---|---|
+| Exit code | 0 | 0 | 0 |
+| Blocks applied (catch-up) | 1,819 (628) | 1,819 | 1,819 |
+| Sealed from shreds / receipts | 1,143 / 676 | similar | similar |
+| Reducer errors, pending errors, rollbacks, stream gaps | 0, 0, 0, 0 | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| `states_equal` (pending = sealed at the end) | yes | yes | yes |
+| Shred to applied p50 / p99 / p99.9 (us) | **191 / 767 / 1,279** | 39 / 223 / 479 | 39 / 239 / 575 |
+| Shred queue p50 / p99 (us) | 47 / 575 | 29 / 175 | 31 / 191 |
+| `on_tx` p50 / p99 (us) over ~469,000 transactions | 43 / 351 | 2 / 39 | 2 / 39 |
+
+Monitor counters: 261,370 records, 112,084 market rows, 2 changes in 3 messages, 324,944 flushes for 469,155 transactions (a batch of
+1.4 on average), batch delay p50 / p99 95 / 351 us, no queue overflow, no suspect period, no rollback. At the end the shard held 0 units
+and a full pass of the end snapshot (block 27,182,684) finds 0: equal, though a set of 0 is a weak check.
+
+**The live target is not met.** The loop with `--monitor` still pays about 150 us more at the median than the controls. The reason is in
+the counters: live a shred carries about 1.5 transactions, and the loop flushes when no more transactions are ready (the end of a
+burst), so the batch is 1.4 and the replay's 2 us does not carry over: a flush costs the loop about 40 us. To batch live, the flush
+would have to be deferred for a short time (a timer of a few hundred microseconds after the first transaction noted, run when the loop
+is idle) instead of being made at the end of every shred; that moves the cost off `shred_to_applied` and into the verdict delay, and
+needs a timer in `drive`'s select. Not built here.
+
+## 8. Not covered
+
+- The live comparison's end check is a set of 0 units; the equality over units that were unhealthy is the replay's, with pushes.
+- The market rows (11.3 % of the first profile; still one comparison of 54 markets per flush that wrote to the oracle) were not indexed.
+- `Publisher::start` is still one thread. Shards on other machines, an undo log: not in this plan.
+- The 15 interleaved replays and the snapshot diff were not repeated after Task 4 (batching does not touch the reducer; criterion was).
+
 ## Reproduce
 
 ```bash

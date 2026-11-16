@@ -361,6 +361,6 @@ Still open:
   monitor reports health only; what the keeper may act on is the keeper's.
 - The keeper acts on pending data today. If a pending state is rolled back after a liquidation was sent, the
   transaction can fail on chain; how often is unknown and is the keeper's to measure.
-- On mainnet blocks the monitor's time per transaction is 47 us at the median, 191 us at the 99th percentile
+- (Superseded by plan 22, `docs/audit/2026-11-monitor-loop-cost.md`: 2.0 us amortized with a batch of 32; live, still 150 us over the control.) On mainnet blocks the monitor's time per transaction is 47 us at the median, 191 us at the 99th percentile
   (one shard), more than the fixture's figures: most of it is folding the touched accounts, which the plan's 1 us
   target for one record does not reach (1.6 us on the fixture, more for accounts with many resting orders).

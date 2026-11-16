@@ -96,6 +96,10 @@ factors and a walk of 40 steps with marks that go up and back and disappear (in 
 `--ignored`). The 2 units of rounding per market is a bound I proved but could not make a test fail without: not the property
 tests and not a walk of a position of one raw unit.
 
+> Superseded in part by `docs/audit/2026-11-monitor-loop-cost.md`: the 47 us a transaction of section 5 and the live latency of
+> section 6 are now 2.0 us amortized with a batch of 32 in the replay; live shred-to-applied is still 191 us at the median
+> with `--monitor` (a live shred carries about 1.5 transactions, so batching saves little).
+
 ## 5. Equality on mainnet data
 
 The log is `data/mainnet` (a clone-on-write copy; the original is never written): state ranges 27,032,810 to 27,052,809 and

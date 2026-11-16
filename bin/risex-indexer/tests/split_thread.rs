@@ -9,7 +9,7 @@ use std::{
     future::pending,
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use alloy::primitives::{Address, B256};
@@ -20,12 +20,16 @@ use common::{
 use risex_indexer::{
     ahead::Ahead,
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunReport},
+    run::{BookConfigs, OnError, RunOptions, RunReport, run},
+    start::choose_start,
 };
 use risex_log::LogHandle;
-use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
+use risex_source::{
+    Block, BlockSource, SourceError, TxLogs,
+    shred::{Shred, StreamItem},
+};
 use risex_state::state::State;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, mpsc};
 
 const POLL: Duration = Duration::from_millis(5);
 
@@ -269,4 +273,63 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
         (threaded.blocks, 0, false)
     );
     assert!(threaded.monitor.is_some());
+}
+
+fn thread_name() -> Option<String> {
+    std::thread::current().name().map(str::to_owned)
+}
+
+/// The closure records the thread it is called on, and its closing future the thread it is awaited on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_stream_is_started_and_closed_on_the_pending_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = common::own_snapshot(dir.path());
+    risex_store::write(
+        &snapshot,
+        4153,
+        START - 1,
+        common::SNAPSHOT_HASH,
+        999,
+        &common::state(),
+    )
+    .unwrap();
+    let start = choose_start(Some(&snapshot), None).unwrap();
+    let blocks = blocks(4);
+    let source = Recorded::new(&blocks);
+    let past = Arc::clone(&source.past);
+    let (tx, rx) = mpsc::channel(256);
+    for shred in shreds(&blocks) {
+        let recv = Instant::now();
+        let item = StreamItem::Shred {
+            shred,
+            recv,
+            parsed: recv,
+        };
+        tx.send(item).await.unwrap();
+    }
+    drop(tx);
+    let (started_on, closed_on) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
+    let (started, closed) = (Arc::clone(&started_on), Arc::clone(&closed_on));
+    let shreds = move || {
+        *started.lock().unwrap() = thread_name();
+        (rx, async move {
+            *closed.lock().unwrap() = thread_name();
+        })
+    };
+    let options = options_with(true);
+    let paths = common::paths(dir.path());
+    let run = run(
+        &paths,
+        &options,
+        start,
+        shreds,
+        source,
+        &NoBook,
+        async move { past.notified().await },
+        pending(),
+        None,
+    );
+    tokio::time::timeout(HANG, run).await.unwrap().unwrap();
+    assert_eq!(started_on.lock().unwrap().as_deref(), Some("pending"));
+    assert_eq!(closed_on.lock().unwrap().as_deref(), Some("pending"));
 }

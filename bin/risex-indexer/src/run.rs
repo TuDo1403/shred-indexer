@@ -366,26 +366,30 @@ async fn check_start(
 /// pending side is one beside it, or with `options.pending_thread` runs on a thread of its own (see
 /// `pending::on_thread`) and `stop` and `hurry` are sent to it there. The sealed fetch runs on this runtime.
 ///
+/// `shreds` is called once, on the runtime the pending side runs on, and gives the stream's receiver and a
+/// future that stops the stream. That future is awaited on the same runtime after the pending side ends:
+/// on the pending thread with `options.pending_thread`, so the stream is read where it is applied.
+///
 /// [`drive`]: crate::drive::drive
 // Nine because the start and the log join what a run needs; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
-pub async fn run<B: BlockSource + Send + 'static>(
+pub async fn run<B, S, C>(
     paths: &RunPaths,
     options: &RunOptions,
     start: Start,
-    shreds: mpsc::Receiver<StreamItem>,
+    shreds: S,
     mut sealed: B,
     books: &impl BookConfigs,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
-) -> eyre::Result<RunReport> {
-    let Start {
-        header,
-        state,
-        from: _,
-        replayed: _,
-    } = start;
+) -> eyre::Result<RunReport>
+where
+    B: BlockSource + Send + 'static,
+    S: FnOnce() -> (mpsc::Receiver<StreamItem>, C) + Send + 'static,
+    C: Future<Output = ()>,
+{
+    let Start { header, state, .. } = start;
     let start = check_start(options, &header, &mut sealed).await?;
     let sealed_state = Reducer::new(state);
     let mut pending_state = sealed_state.clone();
@@ -425,8 +429,11 @@ pub async fn run<B: BlockSource + Send + 'static>(
         };
         tokio::join!(pending, sealed_side.run(from))
     } else {
-        let pending = pending.run(start, shreds, sealed, options.poll, &fetch_on, stop, hurry);
-        tokio::join!(pending, sealed_side.run(from))
+        let (items, close) = shreds();
+        let pending = pending.run(start, items, sealed, options.poll, &fetch_on, stop, hurry);
+        let ended = tokio::join!(pending, sealed_side.run(from));
+        close.await;
+        ended
     };
     let SealedEnd {
         reducer: sealed,

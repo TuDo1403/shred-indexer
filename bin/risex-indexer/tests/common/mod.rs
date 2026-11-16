@@ -200,7 +200,19 @@ pub async fn run_started(
         .unwrap();
     }
     drop(tx);
-    run(paths, options, start, rx, source, grids, stop, hurry, log).await
+    // Boxed: the run's future is large in a debug build, and a test thread has a 2 MiB stack.
+    Box::pin(run(
+        paths,
+        options,
+        start,
+        move || (rx, async {}),
+        source,
+        grids,
+        stop,
+        hurry,
+        log,
+    ))
+    .await
 }
 
 /// `blocks` and, unless the test put its own there, the snapshot's block.

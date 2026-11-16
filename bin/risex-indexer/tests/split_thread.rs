@@ -189,7 +189,7 @@ async fn a_stop_reaches_the_pending_thread_and_a_dropped_hurry_does_not() {
 /// the error crosses back from the pending thread as the run's. The thread's own panic is covered by the
 /// unit test `a_panic_on_the_thread_is_an_error`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_panic_on_the_pending_thread_is_the_run_s_error() {
+async fn a_panic_in_the_sealed_source_ends_a_threaded_run() {
     let dir = tempfile::tempdir().unwrap();
     let options = options_with(true);
     let run = run_from_logged(
@@ -334,4 +334,59 @@ async fn the_stream_is_started_and_closed_on_the_pending_thread() {
     tokio::time::timeout(HANG, run).await.unwrap().unwrap();
     assert_eq!(started_on.lock().unwrap().as_deref(), Some("pending"));
     assert_eq!(closed_on.lock().unwrap().as_deref(), Some("pending"));
+}
+
+/// Pending holds blocks 101 to 103 when `stop` comes at 150 ms, and the source never serves them: the drain
+/// waits, until `hurry` at 300 ms cuts it short. The signal crosses to the thread, the state written is of
+/// the last sealed block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hurry_reaches_the_pending_thread_and_ends_the_drain() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks(4);
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks[..1].to_vec()),
+        latency: POLL,
+    };
+    let options = options_with(true);
+    let run = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options,
+        &NoBook,
+        tokio::time::sleep(Duration::from_millis(150)),
+        tokio::time::sleep(Duration::from_millis(300)),
+        None,
+    );
+    let report = tokio::time::timeout(HANG, run).await.unwrap().unwrap();
+    assert_eq!(report.unsealed, Some((START + 1, START + 3)));
+    assert!(dir.path().join("out.snap").exists());
+}
+
+/// `OnError::Stop`, the binary's default, with the pending side on its thread: a reducer error in the third
+/// block ends the run there, with no snapshot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_cause_ends_a_threaded_run_at_its_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(5);
+    // An account nobody registered: the reducer cannot apply the deposit.
+    blocks[2].txs = vec![deposit(0x33, Address::repeat_byte(0xbb))];
+    let options = RunOptions {
+        on_error: OnError::Stop,
+        ..options_with(true)
+    };
+    let run = run_from_logged(
+        dir.path(),
+        Recorded::new(&blocks),
+        shreds(&blocks),
+        &options,
+        &NoBook,
+        pending(),
+        pending(),
+        None,
+    );
+    let report = tokio::time::timeout(HANG, run).await.unwrap().unwrap();
+    assert_eq!(report.stopped_on.unwrap().block, START + 2);
+    assert_eq!((report.end_block, report.blocks), (START + 2, 3));
+    assert!(!dir.path().join("out.snap").exists());
 }

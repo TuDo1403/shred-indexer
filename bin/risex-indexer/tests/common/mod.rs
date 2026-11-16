@@ -200,7 +200,8 @@ pub async fn run_started(
         .unwrap();
     }
     drop(tx);
-    // Boxed: the run's future is large in a debug build, and a test thread has a 2 MiB stack.
+    // Boxed: the run's future is about 70 KB, and boxing keeps the debug build's frames inside the 2 MiB
+    // stack of a test thread.
     Box::pin(run(
         paths,
         options,

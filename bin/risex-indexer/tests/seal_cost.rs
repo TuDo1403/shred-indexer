@@ -3,7 +3,7 @@
 //! Without `RISEX_LOG_DIR` it returns at once.
 //!
 //! `RISEX_LOG_DIR=<copy of a log directory> [RISEX_BLOCKS=2000] [RISEX_OUT=<final snapshot>]
-//! [RISEX_EXPECT=<snapshot the final state must equal>] [RISEX_ALTER_EVERY=<n>]
+//! [RISEX_EXPECT=<snapshot the final state must equal>] [RISEX_ALTER_EVERY=<n>] [RISEX_PENDING_THREAD=1]
 //! cargo test --release -p risex-indexer --test seal_cost -- --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -150,6 +150,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         tracked: Emitters::empty(),
         monitor: None,
         sealed_queue: 1_024,
+        pending_thread: env("RISEX_PENDING_THREAD").is_some_and(|v| v == "1"),
     };
 
     // Shreds of a block go in and are taken by the loop before the block is opened to the source, so
@@ -198,7 +199,8 @@ async fn the_cost_of_a_seal_on_the_loop() {
             "states_equal": report.states_equal,
             "on_tx": report.latency.on_tx, "on_seal": report.latency.on_seal,
             "on_rollback": report.latency.on_rollback, "snapshot_copy": report.snapshot_copy,
-            "sealed_backlog_max": report.sealed_backlog_max,
+            "sealed_backlog_max": report.sealed_backlog_max, "pending_thread": options.pending_thread,
+            "shred_to_applied": report.latency.shred_to_applied,
         })
     );
     assert_eq!(report.end_block, from + count);

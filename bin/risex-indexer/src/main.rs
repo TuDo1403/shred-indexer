@@ -379,6 +379,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
             shard_hold: None,
         }),
         sealed_queue: SEALED_QUEUE,
+        pending_thread: true,
     };
     let stats = Arc::new(StreamStats::default());
     let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;

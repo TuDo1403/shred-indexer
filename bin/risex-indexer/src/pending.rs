@@ -2,14 +2,19 @@
 //! pending state and keeps the liquidatable monitor on it. A sealed block only moves pending's block time
 //! here and is sent on to the sealed side (see [`crate::sealed`]); a rollback waits for the sealed side's
 //! copy of its state.
+//!
+//! In the binary it runs on a thread of its own (see [`on_thread`]), so a sealed block's work never runs
+//! between two shreds.
 
 use std::{
+    convert::Infallible,
     future::Future,
     ops::ControlFlow,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use eyre::{WrapErr, eyre};
 use risex_order::{Apply, Ordered};
 use risex_source::{BlockSource, shred::StreamItem};
 use risex_views::At;
@@ -48,12 +53,15 @@ pub(crate) struct PendingEnd {
 impl PendingSide {
     /// Follows the chain from `start` (see [`drive`]) until `stop` and the drain, or until the sealed side
     /// ended the run. Dropping the sender at the end is how the sealed side learns that nothing more comes.
+    // Eight as `drive`, whose arguments these are with the side itself.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn run<B: BlockSource + Send + 'static>(
         self,
         start: u64,
         shreds: mpsc::Receiver<StreamItem>,
         sealed: B,
         poll: Duration,
+        fetch_on: &tokio::runtime::Handle,
         stop: impl Future<Output = ()>,
         hurry: impl Future<Output = ()>,
     ) -> eyre::Result<PendingEnd> {
@@ -140,7 +148,7 @@ impl PendingSide {
             }
             ControlFlow::Continue(())
         };
-        let followed = drive(start, shreds, sealed, poll, stop, hurry, on_item).await?;
+        let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
         Ok(PendingEnd {
             followed,
             reducer,
@@ -148,5 +156,89 @@ impl PendingSide {
             monitor: monitor.map(Monitor::finish),
             sealed_backlog_max,
         })
+    }
+}
+
+/// Runs the pending side on a thread named "pending" with a current-thread runtime (`enable_all`), and
+/// resolves when the thread ends. A panic there is an error here.
+///
+/// `stop` and `hurry` are the run's signals sent across (see [`forward`]); a sender dropped unsent is no
+/// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`]).
+// Eight as `PendingSide::run`, whose arguments these are.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn on_thread<B: BlockSource + Send + 'static>(
+    side: PendingSide,
+    start: u64,
+    shreds: mpsc::Receiver<StreamItem>,
+    sealed: B,
+    poll: Duration,
+    fetch_on: tokio::runtime::Handle,
+    stop: oneshot::Receiver<()>,
+    hurry: oneshot::Receiver<()>,
+) -> impl Future<Output = eyre::Result<PendingEnd>> {
+    on_own_thread(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .wrap_err("building the pending side's runtime")?;
+        let (stop, hurry) = (signal(stop), signal(hurry));
+        runtime.block_on(side.run(start, shreds, sealed, poll, &fetch_on, stop, hurry))
+    })
+}
+
+/// Runs `body` on a thread named "pending" and resolves with what it returns. The result comes back over
+/// a channel, so no runtime thread blocks on a join; a panic drops the sender unsent, which is an error here.
+fn on_own_thread<T: Send + 'static>(
+    body: impl FnOnce() -> eyre::Result<T> + Send + 'static,
+) -> impl Future<Output = eyre::Result<T>> {
+    let (done, result) = oneshot::channel();
+    let started = std::thread::Builder::new()
+        .name("pending".into())
+        .spawn(move || {
+            // Nobody receives only when the run was dropped first: there is no one left to tell.
+            let _ = done.send(body());
+        });
+    async move {
+        started.wrap_err("starting the pending thread")?;
+        result
+            .await
+            .unwrap_or_else(|_| Err(eyre!("the pending thread panicked")))
+    }
+}
+
+/// Resolves when `signal` is sent. A sender dropped unsent is no signal: this then never resolves.
+async fn signal(signal: oneshot::Receiver<()>) {
+    if signal.await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Sends on `to` when `signal` resolves, and never resolves itself: polled until the pending side ends,
+/// it keeps `to` until then, so the thread never sees a sender dropped unsent while it runs.
+pub(crate) async fn forward(
+    signal: impl Future<Output = ()>,
+    to: oneshot::Sender<()>,
+) -> Infallible {
+    signal.await;
+    // Nobody receives only when the pending side ended already: there is no one left to tell.
+    let _ = to.send(());
+    std::future::pending().await
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::on_own_thread;
+
+    /// Review Focus 3: what the thread returns never comes when it panics; that is the error, not a hang.
+    #[test]
+    fn a_panic_on_the_thread_is_an_error() {
+        let ended = on_own_thread(|| -> eyre::Result<()> { panic!("the pending side broke") });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let error = runtime.block_on(ended).unwrap_err();
+        assert_eq!(error.to_string(), "the pending thread panicked");
     }
 }

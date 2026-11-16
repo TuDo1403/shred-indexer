@@ -96,3 +96,72 @@ What this shows and what it does not:
 - `sealed_backlog_max` (4 to 5) counts the messages waiting when one more was sent. The sealed side runs only when the pending
   side waits, so the seals the read-ahead delivers in a burst queue up before it drains them; it says nothing yet about the
   sealed side on its own thread.
+
+## 3. The pending side on a thread of its own (Task 3)
+
+With `RunOptions::pending_thread` (the binary sets it; every test before this task runs without it), the pending side runs on
+an OS thread named `pending` with a current-thread runtime of its own; the sealed side stays a future on the run's task. The
+sealed fetch, and with it `Ahead`'s read-ahead tasks, is spawned on the run's runtime (`drive`'s new `fetch_on`), never on the
+pending thread. `stop` and `hurry` reach the thread over two oneshot channels whose senders the run keeps until the pending side
+has ended; on the thread a sender dropped unsent is no signal. The thread's result comes back over a third oneshot, so no
+runtime thread blocks on a join, and a panic there (the result never sent) is the run's error.
+
+Measured with the harness of section 1, which now also prints `latency.shred_to_applied` and reads `RISEX_PENDING_THREAD=1`:
+the same data and blocks, one executable (this commit's), the thread off and on alternating, 7 rounds of each in both
+configurations. `RISEX_EXPECT` is `main`'s final snapshot of section 2: the final sealed state of all 28 runs equals it,
+pending equalled sealed at the end of each, `reducer_errors` is 0 and the end block 27,054,810 in all. Microseconds, median of
+7 and range.
+
+| Call | off p50 | on p50 | off p99 | on p99 | off p99.9 | on p99.9 | off max | on max |
+|---|---|---|---|---|---|---|---|---|
+| `on_tx` (196,122) | 0 | 0 | 9 (8 to 9) | 8 (8 to 8) | 10 | 10 | 281 (274 to 467) | 280 (248 to 297) |
+| `on_seal` (2,000) | 0 | 0 | 0 (0 to 0) | 2 (2 to 3) | 0 (0 to 159) | 14 (7 to 19) | 141 (1 to 262) | 21 (17 to 102) |
+| `shred_to_applied` (about 195,000) | 103 (103 to 111) | 51 (51 to 55) | 447 (415 to 479) | 255 (239 to 255) | 831 (703 to 1,279) | 287 (282 to 351) | 1,490 (1,410 to 1,760) | 334 (282 to 366) |
+| `snapshot_copy` (3) | 767 (447 to 1,151) | 831 (447 to 1,151) | 1,331 | 1,287 | 1,331 | 1,287 | 1,331 | 1,287 |
+
+`sealed_backlog_max`: 4 to 6 off, 7 to 10 on. `shred_to_applied` p99 is lower with the thread in each of the 7 rounds
+(239 to 255 against 415 to 479).
+
+With `RISEX_ALTER_EVERY=7` (285 rollbacks and 1,715 seals from shreds in every run of both):
+
+| Call | off p50 | on p50 | off p99 | on p99 | off max | on max |
+|---|---|---|---|---|---|---|
+| `on_rollback` (285) | 447 (447 to 447) | 447 (447 to 447) | 1,407 (1,151 to 1,535) | 1,151 (895 to 1,405) | 3,053 (1,359 to 4,100) | 1,447 (1,337 to 1,586) |
+| `on_seal` (2,000) | 0 | 0 | 0 | 3 | 211 (148 to 268) | 18 (14 to 116) |
+| `on_tx` | 0 | 0 | 9 | 9 | 281 (279 to 342) | 287 (269 to 368) |
+| `shred_to_applied` | 127 (127 to 143) | 63 (63 to 63) | 2,815 (1,791 to 3,071) | 1,535 (1,407 to 1,663) | 3,266 (2,385 to 3,924) | 2,093 (1,987 to 2,649) |
+| `snapshot_copy` (3) | 383 | 405 | 422 | 405 | 422 | 405 |
+
+`sealed_backlog_max`: 4 to 6 off, 2 to 3 on. As in section 2, `on_tx`'s count in the altered runs is not fixed (566,216 to
+903,317 off, 359,030 to 430,832 on), and with it `pending_errors` (17 to 30 off, 10 to 14 on): after a rollback the orderer
+gives pending again the shreds it holds of later blocks, and how many it holds depends on timing. The sealed state and its
+errors are the same.
+
+What this shows and what it does not:
+
+- A shred no longer waits for the sealed side: `shred_to_applied` p50 halves (103 to 51 us), p99 falls by 43 % (447 to
+  255 us), p99.9 by two thirds (831 to 287 us) and max by three quarters (1,490 to 334 us). Joined, the sealed side's apply of the block before (about 50 us) ran on the
+  same thread whenever the pending side waited for its next shred; on its own thread it runs beside it.
+- `on_seal` cannot show this: since Task 2 it is the pending side's part of a seal only, under 1 us at p99. With the thread its
+  p99 is 2 to 3 us and p99.9 7 to 19 us: the send now wakes the sealed side's task on another thread. Its max falls (141 to
+  21 us), which fits section 2's reading of the joined tail (the send yielding to tokio's budget and `join!` running the
+  sealed side inside the call; still not traced). Both targets
+  (p50 under 20 us, p99 under 100 us) still hold.
+- `on_rollback` is not worse: same p50, lower p99 and max. The rollback still waits for the sealed side to apply the blocks
+  sent before it and then for its copy, but that side has been applying them meanwhile instead of only when the pending side
+  waits.
+- `sealed_backlog_max` now says how far the sealed side fell behind while it ran beside the pending side: 7 to 10 messages,
+  most likely while it copied its state for a snapshot (about 1 ms, several blocks at this replay's pace; not traced). In
+  the altered runs every rollback waits for the queue to drain, so it stays at 2 to 3.
+- The harness's shred timings are not live latencies. One block's shreds (98 on average, one transaction each) go into the
+  channel at once and the feeder waits until the loop has taken them, so `shred_to_applied` here is mostly the wait behind
+  the earlier shreds of the same burst; a shred's receive and parse times are the feeder's send time, so `shred_queue` and
+  `shred_handover` are not measured. Only the difference between off and on means something.
+- Live, the shred stream task still runs on the main runtime (Task 4 moves it to the pending thread): every shred then
+  crosses from that task to the pending thread, a wake this harness does not have. Whether it costs more than the thread
+  saves is for Task 6's live pairs.
+- The thread is not pinned, and an offline replay of under a second does not show the stalls of 50 to 70 ms in which the
+  loop's thread was not running (`docs/audit/2026-11-tail.md`). The harness runs without the monitor, whose calls are on the
+  pending thread in the binary: unchanged, not measured here.
+- `snapshot_copy` is the same copy on the sealed side, now off the pending thread but still on the run's task (Task 5 removes
+  it).

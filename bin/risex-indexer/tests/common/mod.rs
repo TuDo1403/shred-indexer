@@ -126,6 +126,7 @@ pub fn options() -> RunOptions {
         .unwrap(),
         monitor: None,
         sealed_queue: 1_024,
+        pending_thread: false,
     }
 }
 

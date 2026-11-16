@@ -14,8 +14,9 @@ use eyre::{WrapErr, ensure};
 use risex_log::{LogHandle, LogStats};
 use risex_order::Stats;
 use risex_source::{BlockSource, shred::StreamItem};
+use risex_store::Header;
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
 
 use risex_config::Emitters;
@@ -24,7 +25,7 @@ use crate::{
     drive::{FETCH_TIMEOUT, FollowReport, LatencyReport, STREAM_LOST_AFTER, block_in_time},
     latency::Summary,
     monitor::{Monitor, MonitorOptions, MonitorReport},
-    pending::PendingSide,
+    pending::{PendingSide, forward, on_thread},
     reducer::Reducer,
     sealed::{SealedEnd, SealedSide},
     start::Start,
@@ -75,6 +76,9 @@ pub struct RunOptions {
     /// Messages the pending side may send ahead of the sealed side, sealed blocks mostly; when that many
     /// wait, it waits. At least 1: a run with 0 is refused.
     pub sealed_queue: usize,
+    /// Runs the pending side on a thread of its own with a runtime of its own, instead of beside the sealed
+    /// side on the run's task: the sealed side's work then never runs between two shreds.
+    pub pending_thread: bool,
 }
 
 /// The one chain read a run makes besides blocks.
@@ -304,6 +308,41 @@ pub(crate) async fn confirm_grid(
     })
 }
 
+/// The checks before the start: the snapshot is of the endpoint's chain, the sealed queue can hold a block,
+/// and the endpoint's hash of the snapshot's block is the snapshot's. Returns the first block to follow.
+async fn check_start(
+    options: &RunOptions,
+    header: &Header,
+    sealed: &mut impl BlockSource,
+) -> eyre::Result<u64> {
+    ensure!(
+        header.chain_id == options.chain_id,
+        "the snapshot is of chain {}, the endpoint serves chain {}",
+        header.chain_id,
+        options.chain_id
+    );
+    ensure!(
+        options.sealed_queue > 0,
+        "the sealed queue must hold a block"
+    );
+    let at_snapshot = block_in_time(sealed, header.block)
+        .await
+        .wrap_err_with(|| format!("fetching the snapshot's block {}", header.block))?;
+    ensure!(
+        at_snapshot.hash == header.block_hash,
+        "the snapshot is of block {} with hash {}, the endpoint has {} there",
+        header.block,
+        header.block_hash,
+        at_snapshot.hash
+    );
+    let start = header.block + 1;
+    info!(
+        snapshot_block = header.block,
+        start, "running from the snapshot"
+    );
+    Ok(start)
+}
+
 /// Follows the chain from `start` until `stop` resolves and the blocks pending
 /// holds have sealed (see [`drive`]), then writes the sealed state as a snapshot at its last block, with
 /// that block's hash and timestamp, and the sealed side's errors and inexact reports.
@@ -323,7 +362,9 @@ pub(crate) async fn confirm_grid(
 ///
 /// The run is two halves joined by a channel of `options.sealed_queue` messages: the pending side follows
 /// the chain and applies shreds to the pending state, the sealed side applies the sealed blocks it is sent
-/// and does all of the above that a sealed block asks for. Both are futures on this task.
+/// and does all of the above that a sealed block asks for. The sealed side is a future on this task; the
+/// pending side is one beside it, or with `options.pending_thread` runs on a thread of its own (see
+/// `pending::on_thread`) and `stop` and `hurry` are sent to it there. The sealed fetch runs on this runtime.
 ///
 /// [`drive`]: crate::drive::drive
 // Nine because the start and the log join what a run needs; a struct for them would only move the same fields.
@@ -345,31 +386,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         from: _,
         replayed: _,
     } = start;
-    ensure!(
-        header.chain_id == options.chain_id,
-        "the snapshot is of chain {}, the endpoint serves chain {}",
-        header.chain_id,
-        options.chain_id
-    );
-    ensure!(
-        options.sealed_queue > 0,
-        "the sealed queue must hold a block"
-    );
-    let at_snapshot = block_in_time(&mut sealed, header.block)
-        .await
-        .wrap_err_with(|| format!("fetching the snapshot's block {}", header.block))?;
-    ensure!(
-        at_snapshot.hash == header.block_hash,
-        "the snapshot is of block {} with hash {}, the endpoint has {} there",
-        header.block,
-        header.block_hash,
-        at_snapshot.hash
-    );
-    let start = header.block + 1;
-    info!(
-        snapshot_block = header.block,
-        start, "running from the snapshot"
-    );
+    let start = check_start(options, &header, &mut sealed).await?;
     let sealed_state = Reducer::new(state);
     let mut pending_state = sealed_state.clone();
     let monitor = options
@@ -384,10 +401,33 @@ pub async fn run<B: BlockSource + Send + 'static>(
         to,
     };
     let sealed_side = SealedSide::new(sealed_state, paths, options, books, log, header);
-    let (pending, sealed_end) = tokio::join!(
-        pending.run(start, shreds, sealed, options.poll, stop, hurry),
-        sealed_side.run(from),
-    );
+    let fetch_on = tokio::runtime::Handle::current();
+    let (pending, sealed_end) = if options.pending_thread {
+        let (stop_to, stop_from) = oneshot::channel();
+        let (hurry_to, hurry_from) = oneshot::channel();
+        let thread = on_thread(
+            pending,
+            start,
+            shreds,
+            sealed,
+            options.poll,
+            fetch_on,
+            stop_from,
+            hurry_from,
+        );
+        // The senders are kept until the pending side has ended: one dropped unsent is no signal there.
+        let pending = async {
+            tokio::select! {
+                ended = thread => ended,
+                never = forward(stop, stop_to) => match never {},
+                never = forward(hurry, hurry_to) => match never {},
+            }
+        };
+        tokio::join!(pending, sealed_side.run(from))
+    } else {
+        let pending = pending.run(start, shreds, sealed, options.poll, &fetch_on, stop, hurry);
+        tokio::join!(pending, sealed_side.run(from))
+    };
     let SealedEnd {
         reducer: sealed,
         end,

@@ -231,6 +231,9 @@ const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often the next sealed block is asked for while the node does not have it yet.
 const SEALED_POLL: Duration = Duration::from_millis(200);
 
+/// Messages the pending side may send ahead of the sealed side before it waits: sealed blocks, mostly.
+const SEALED_QUEUE: usize = 1_024;
+
 /// A provider for `rpc`, after checking that it serves the chain the config is for, and that config's
 /// contracts.
 async fn provider_of(
@@ -375,6 +378,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
             hold: None,
             shard_hold: None,
         }),
+        sealed_queue: SEALED_QUEUE,
     };
     let stats = Arc::new(StreamStats::default());
     let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;

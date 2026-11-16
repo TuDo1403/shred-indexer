@@ -44,3 +44,55 @@ rounds:
 | `snapshot_copy` | 383 | 387 | 387 |
 
 The rollback is the copy of the sealed state over the pending one: about 0.45 ms each.
+
+## 2. Two halves joined by a channel (Task 2)
+
+`run` is now two futures joined on one task with `tokio::join!`: the pending side (`drive`, the pending reducer, the monitor)
+and the sealed side (the sealed reducer, the event log, the stop causes, the grid check, history and periodic snapshots), joined
+by a bounded channel of `sealed_queue` messages (1,024 in the binary). A seal on the pending side is `begin_block`, the monitor's
+two calls and one send of the `Arc<Block>`; a rollback sends a request for a copy behind the blocks already sent and waits for
+the answer.
+
+Measured with the harness of section 1 on the same data and blocks, interleaved: `main`'s executable (the section 1 build of
+`2c098c1`) and this branch's, alternating, 7 rounds of each, in both configurations. `RISEX_EXPECT` is `main`'s final snapshot
+(written by `main`'s executable with `RISEX_OUT`): the final sealed state of all 28 runs equals it, altered runs included, and
+pending equalled sealed at the end of each. Microseconds, median of 7 and range.
+
+| Call | `main` p50 | split p50 | `main` p99 | split p99 | `main` p99.9 | split p99.9 | `main` max | split max |
+|---|---|---|---|---|---|---|---|---|
+| `on_tx` (196,122) | 0 | 0 | 9 | 9 | 11 | 11 | 255 (238 to 1,439) | 274 (255 to 488) |
+| `on_seal` (2,000) | 51 (51 to 55) | 0 (0 to 0) | 207 (207 to 223) | 0 (0 to 0) | 511 | 87 | 1,389 (1,180 to 1,542) | 291 (201 to 528) |
+| `snapshot_copy` (3) | 1,023 (575 to 1,151) | 959 (575 to 1,279) | 1,337 | 1,315 | 1,337 | 1,315 | 1,337 | 1,315 |
+
+`sealed_backlog_max`: 4 to 5 in every split run.
+
+With `RISEX_ALTER_EVERY=7` (285 rollbacks in every run of both):
+
+| Call | `main` p50 | split p50 | `main` p99 | split p99 | `main` max | split max |
+|---|---|---|---|---|---|---|
+| `on_rollback` (285) | 447 (447 to 447) | 479 (479 to 511) | 1,407 (1,279 to 1,535) | 1,407 (1,279 to 1,535) | 4,394 (1,410 to 6,434) | 4,176 (4,067 to 5,149) |
+| `on_seal` (2,000) | 51 | 0 | 207 | 0 | 496 | 229 |
+| `on_tx` | 0 | 0 | 9 | 9 | 276 | 283 |
+| `snapshot_copy` (3) | 415 | 415 | 422 | 475 | 422 | 475 |
+
+`on_tx`'s count in the altered runs is not fixed (376,688 to 575,432 on `main`, 504,188 to 827,021 split): after a rollback the
+orderer gives pending again the shreds it holds of later blocks, and how many it holds depends on timing.
+`sealed_backlog_max`: 4 to 5.
+
+What this shows and what it does not:
+
+- `on_seal` is now the pending side's part of a seal, and p50 and p99 are under the histogram's first bucket (1 us): the
+  targets of p50 under 20 us and p99 under 100 us are met for this measurement. But joined on one task, the sealed side's work
+  still runs on the same thread between two items: when the pending side waits for its next item, `join!` polls the sealed
+  side, which applies what is queued. `on_seal` proves only that the work left the item's path; a shred that arrives while the
+  sealed side applies a block still waits for it. The loop is free of it from Task 3. The tail (p99.9 55 to 87 us, max up to
+  528 us) is most likely the send yielding to tokio's cooperative budget (not traced): `join!` then runs the sealed side
+  inside the call.
+- `on_rollback` p50 went from 447 to 479 to 511 us, p99 is the same, the max is under 6.5 ms on both: under the 10 ms target.
+  The rollback now waits for the sealed side to apply the blocks queued before the request, then for its copy; the copy is
+  still most of it.
+- `snapshot_copy` is the same copy, now made on the sealed side: off the item's path, still on the same thread (Task 5 removes
+  it).
+- `sealed_backlog_max` (4 to 5) counts the messages waiting when one more was sent. The sealed side runs only when the pending
+  side waits, so the seals the read-ahead delivers in a burst queue up before it drains them; it says nothing yet about the
+  sealed side on its own thread.

@@ -7,9 +7,11 @@ pub mod drive;
 pub mod follow;
 pub mod latency;
 pub mod monitor;
+mod pending;
 pub mod reducer;
 pub mod run;
 pub mod scan;
+mod sealed;
 pub mod start;
 
 /// Writes `rows` to `path` as JSON lines, replacing the file.

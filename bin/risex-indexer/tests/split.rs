@@ -1,0 +1,213 @@
+//! The run as two halves joined by a bounded channel: the pending side applies shreds, the sealed side
+//! applies, checks and saves sealed blocks. Each test compares the run with the reference
+//! `Follower<Reducer>` over the same orderer output.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::{future::pending, path::Path, time::Duration};
+
+use alloy::primitives::{Address, B256};
+use common::{
+    ALICE, POLL, PanicsPast, START, VecSource, blocks, blocks_opening_a_market, deposit,
+    log_config, options, run_from_logged, shreds, state, with_snapshot_block,
+};
+use risex_indexer::{
+    reducer::Reducer,
+    run::{BookConfigs, OnError, RunOptions, RunReport},
+};
+use risex_order::{Follower, Orderer};
+use risex_source::{Block, TxLogs, shred::Shred};
+use risex_state::state::State;
+
+/// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid
+/// check is given, so the first attempt confirms the grid.
+const GRID_CHECK: Duration = Duration::from_secs(3);
+
+/// An order book that stores every market on the grid `(5, 6)` and answers after `self.0`.
+struct SlowBook(Duration);
+
+impl BookConfigs for SlowBook {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        tokio::time::sleep(self.0).await;
+        Ok((5, 6))
+    }
+}
+
+/// The reference: `shreds`, then `blocks` in order, through an orderer, as a run takes them when every
+/// shred is delivered up front and each block is served after a poll; its output applied by a follower.
+fn reference(blocks: &[Block], shreds: &[Shred]) -> Follower<Reducer> {
+    let mut orderer = Orderer::new(START);
+    let mut ordered = Vec::new();
+    for shred in shreds {
+        orderer.on_shred(shred.clone(), &mut ordered);
+    }
+    for block in blocks {
+        orderer.on_sealed(block.clone(), &mut ordered).unwrap();
+    }
+    let mut reference = Follower::new(Reducer::new(state()));
+    for item in &ordered {
+        reference.on(item);
+    }
+    reference
+}
+
+/// A run over `blocks` from the snapshot before them, each block served after [`POLL`], `shreds` delivered
+/// up front, stopped after twenty seconds.
+async fn run_over(
+    dir: &Path,
+    blocks: &[Block],
+    shreds: Vec<Shred>,
+    options: &RunOptions,
+    books: &SlowBook,
+    log: Option<risex_log::LogHandle>,
+) -> RunReport {
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.to_vec()),
+        latency: POLL,
+    };
+    let stop = tokio::time::sleep(Duration::from_secs(20));
+    run_from_logged(dir, source, shreds, options, books, stop, pending(), log)
+        .await
+        .unwrap()
+}
+
+/// The sealed state the run wrote.
+fn written(dir: &Path) -> State {
+    risex_store::read(&dir.join("out.snap")).unwrap().1
+}
+
+/// The sealed state the split writes is the reference follower's, rollback and completed block included.
+#[tokio::test(start_paused = true)]
+async fn the_split_ends_where_the_follower_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(4);
+    // START + 2 has two transactions, and only the first one's shred comes: its receipts complete it.
+    blocks[2].txs.push(TxLogs {
+        tx_index: 1,
+        ..deposit(0x33, ALICE)
+    });
+    // START + 3 has no shreds and a deposit to an account the registry does not know.
+    blocks[3].txs = vec![deposit(0x34, Address::repeat_byte(0xbb))];
+    let mut sent = blocks.clone();
+    // The shred of START + 1 carries another transaction than its receipts: a rollback.
+    sent[1].txs = vec![deposit(0x22, ALICE)];
+    let mut shreds = shreds(&sent[..3]);
+    shreds.pop();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        ..options()
+    };
+    let books = SlowBook(Duration::ZERO);
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, &books, None).await;
+    let reference = reference(&blocks, &shreds);
+    assert_eq!(written(dir.path()), reference.sealed().state);
+    assert!(report.states_equal);
+    assert_eq!(report.reducer_errors, reference.sealed().errors);
+    assert_eq!(report.reducer_errors, 1);
+    assert_eq!(report.stats.rollbacks, 1);
+    assert_eq!(report.stats.completed_blocks, 1);
+}
+
+/// Review Focus 1: the sealed side is busy with block n (a new market whose grid check takes 3 s) when the
+/// shreds of block n + 1 disagree with its receipts. The copy pending is reset to is of the state after
+/// block n, not before it.
+#[tokio::test(start_paused = true)]
+async fn a_rollback_waits_for_the_sealed_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks_opening_a_market();
+    blocks.push(self::blocks(3).remove(2));
+    let mut sent = blocks.clone();
+    sent[2].txs = vec![deposit(0x22, ALICE)];
+    let shreds = shreds(&sent);
+    let books = SlowBook(GRID_CHECK);
+    let report = run_over(
+        dir.path(),
+        &blocks,
+        shreds.clone(),
+        &options(),
+        &books,
+        None,
+    )
+    .await;
+    let reference = reference(&blocks, &shreds);
+    assert_eq!(report.stats.rollbacks, 1);
+    assert_eq!(report.stopped_on, None);
+    assert!(report.states_equal);
+    assert_eq!(written(dir.path()), reference.sealed().state);
+}
+
+/// Review Focus 2: block n has a reducer error, found by the sealed side after its grid check of the block
+/// before; blocks n + 1 (another error) and n + 2 are served at once, and sent to the sealed side while it
+/// checks the grid. Neither is applied nor logged.
+#[tokio::test(start_paused = true)]
+async fn nothing_after_a_stop_cause_is_applied_or_logged() {
+    const N: u64 = START + 2;
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks_opening_a_market();
+    let mut after = self::blocks(5).split_off(2);
+    after[0].txs = vec![deposit(0x22, Address::repeat_byte(0xbb))];
+    after[1].txs = vec![deposit(0x23, Address::repeat_byte(0xbb))];
+    blocks.extend(after);
+    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let books = SlowBook(GRID_CHECK);
+    let shreds = shreds(&blocks);
+    let report = run_over(dir.path(), &blocks, shreds, &options(), &books, Some(log)).await;
+    assert_eq!(report.stopped_on.as_ref().map(|s| s.block), Some(N));
+    assert_eq!(report.end_block, N);
+    assert_eq!(report.blocks, 3);
+    // The error of N + 1 was not applied.
+    assert_eq!(report.reducer_errors, 1);
+    assert!(!dir.path().join("out.snap").exists());
+    assert_eq!(report.log.as_ref().map(|l| l.written), Some(3));
+    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    assert_eq!(reader.coverage(), [(START, N)]);
+}
+
+/// Review Focus 5: a queue of one, a grid check of 3 s at the first block, 20 blocks. The pending side
+/// waits for room, and no block is lost or reordered.
+#[tokio::test(start_paused = true)]
+async fn a_full_queue_makes_the_pending_side_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(20);
+    blocks[0].txs = blocks_opening_a_market().remove(1).txs;
+    let shreds = shreds(&blocks);
+    let options = RunOptions {
+        sealed_queue: 1,
+        ..options()
+    };
+    let books = SlowBook(GRID_CHECK);
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, &books, None).await;
+    let reference = reference(&blocks, &shreds);
+    assert_eq!(report.blocks, 20);
+    assert_eq!(report.end_block, START + 19);
+    assert!(
+        report.sealed_backlog_max >= 1,
+        "{}",
+        report.sealed_backlog_max
+    );
+    assert!(report.states_equal);
+    assert_eq!(written(dir.path()), reference.sealed().state);
+}
+
+/// Review Focus 3: the source panics at block n. The run's error is the pending side's, and the event log
+/// writer was finished with every block before n.
+#[tokio::test(start_paused = true)]
+async fn a_failure_of_the_pending_side_is_the_run_s_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let result = run_from_logged(
+        dir.path(),
+        PanicsPast(with_snapshot_block(blocks(3))),
+        Vec::new(),
+        &options(),
+        &SlowBook(Duration::ZERO),
+        pending(),
+        pending(),
+        Some(log),
+    )
+    .await;
+    assert!(result.is_err());
+    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    assert_eq!(reader.coverage(), [(START, START + 2)]);
+}

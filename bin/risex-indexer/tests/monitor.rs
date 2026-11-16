@@ -122,6 +122,7 @@ fn options(monitor: Option<MonitorOptions>) -> RunOptions {
         ))
         .unwrap(),
         monitor,
+        sealed_queue: 1_024,
     }
 }
 

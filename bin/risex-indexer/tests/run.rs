@@ -8,83 +8,24 @@ use std::{
     future::{Future, pending},
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use alloy::{
-    primitives::{Address, B256, I256, Log, U256},
-    sol_types::SolEvent,
+use alloy::primitives::{Address, B256, I256, Log};
+use common::{
+    ALICE, CM, POLL, PanicsPast, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks,
+    blocks_opening_a_market, capture, deposit, log_config, options, own_snapshot, paths,
+    run_from_logged, run_started, shreds, state, with_snapshot_block,
 };
-use common::{VecSource, capture, shreds};
-use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
-use risex_config::Emitters;
 use risex_indexer::{
     reducer::Reducer,
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
+    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::{Start, choose_start},
 };
 use risex_log::LogHandle;
 use risex_order::{Cause, Follower, Ordered};
-use risex_source::{Block, BlockSource, TxLogs, shred::StreamItem};
-use risex_state::state::{Contracts, State};
-use tokio::sync::mpsc;
-
-const START: u64 = 100;
-const POLL: Duration = Duration::from_millis(10);
-const TOKEN: Address = Address::repeat_byte(0x70);
-const ALICE: Address = Address::repeat_byte(0xaa);
-const CM: Address = Address::repeat_byte(3);
-const PM: Address = Address::repeat_byte(1);
-
-/// One registered account and a token with 6 decimals.
-fn state() -> State {
-    let contract = Address::repeat_byte;
-    let mut state = State::new(Contracts {
-        perps_manager: contract(1),
-        orders_manager: contract(2),
-        collateral_manager: CM,
-        fee_manager: contract(4),
-        funding: contract(5),
-        account_registry: contract(6),
-        oracle: contract(7),
-        stork: contract(8),
-    });
-    state.register(ALICE, 9);
-    state.set_token_decimals(TOKEN, 6);
-    state
-}
-
-/// A deposit of 5 tokens to `receiver`.
-fn deposit(seed: u8, receiver: Address) -> TxLogs {
-    let event = DepositedCollateral {
-        payer: receiver,
-        receiver,
-        token: TOKEN,
-        amount: U256::from(5_000_000),
-    };
-    TxLogs {
-        tx_index: 0,
-        tx_hash: B256::repeat_byte(seed),
-        from: Default::default(),
-        first_log_index: 0,
-        logs: vec![Log {
-            address: CM,
-            data: event.encode_log_data(),
-        }],
-    }
-}
-
-/// `count` blocks from `START`, each with one deposit of 5 tokens to ALICE.
-fn blocks(count: u8) -> Vec<Block> {
-    (0..count)
-        .map(|i| Block {
-            number: START + u64::from(i),
-            hash: B256::repeat_byte(i + 1),
-            timestamp: 1_000 + u64::from(i),
-            txs: vec![deposit(i + 1, ALICE)],
-        })
-        .collect()
-}
+use risex_source::{Block, BlockSource, TxLogs};
+use risex_state::state::State;
 
 fn tokens(n: u64) -> I256 {
     I256::try_from(n).unwrap() * I256::try_from(1_000_000_000_000_000_000u64).unwrap()
@@ -130,6 +71,25 @@ fn rollback_restores_the_reducer_state() {
     });
     assert_eq!(balance(follower.pending()), tokens(0));
     assert_eq!(follower.pending().state, follower.sealed().state);
+}
+
+/// The sealed side's copy moved over the pending reducer: everything is the copy's but the setting of
+/// reporting touched accounts, which stays pending's.
+#[test]
+fn a_reducer_restored_from_a_moved_copy_keeps_its_reporting_setting() {
+    use risex_order::Apply;
+    let mut sealed = Reducer::new(state());
+    sealed.apply(START, 1_000, &deposit(7, Address::repeat_byte(0xbb)));
+    let mut pending = Reducer::new(state());
+    pending.state.report_touched(true);
+    pending.apply(START, 1_000, &deposit(1, ALICE));
+    pending.restore(sealed.clone());
+    assert_eq!(pending.state, sealed.state);
+    assert_eq!(
+        (pending.errors, pending.error_rows.len(), pending.last_block),
+        (1, 1, START)
+    );
+    assert!(pending.state.reporting());
 }
 
 #[test]
@@ -208,9 +168,6 @@ fn logless_transaction_does_not_touch_the_reducer() {
     assert_eq!(reducer.last_block, 0);
 }
 
-/// What the snapshot under test says its block's hash is.
-const SNAPSHOT_HASH: B256 = B256::repeat_byte(0xee);
-
 /// The order book's grid of every market, or why it cannot be read, and the calls made.
 #[derive(Clone)]
 struct Grids {
@@ -234,35 +191,6 @@ impl BookConfigs for Grids {
     }
 }
 
-/// The endpoint serves the snapshot's chain, errors stop the run, and the collateral manager is tracked.
-fn options() -> RunOptions {
-    RunOptions {
-        chain_id: 4153,
-        on_error: OnError::Stop,
-        snapshot_every: 0,
-        history_every: 0,
-        poll: POLL,
-        tracked: Emitters::parse(&format!(
-            "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
-        ))
-        .unwrap(),
-        monitor: None,
-    }
-}
-
-fn paths(dir: &Path) -> RunPaths {
-    RunPaths {
-        out_snapshot: dir.join("out.snap"),
-        out: dir.join("run"),
-        log: None,
-    }
-}
-
-/// The snapshot the run starts from, unless a test starts it another way.
-fn own_snapshot(dir: &Path) -> std::path::PathBuf {
-    dir.join("in.snap")
-}
-
 /// Runs from a snapshot at `START - 1` over what `source` serves, which must include that block with
 /// [`SNAPSHOT_HASH`]. `shreds` are all delivered up front and the channel is then closed.
 async fn run_from(
@@ -275,77 +203,6 @@ async fn run_from(
     hurry: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
     run_from_logged(dir, source, shreds, options, grids, stop, hurry, None).await
-}
-
-/// [`run_from`] that also writes the event log through `log`.
-#[allow(clippy::too_many_arguments)]
-async fn run_from_logged(
-    dir: &Path,
-    source: impl BlockSource + Send + 'static,
-    shreds: Vec<risex_source::shred::Shred>,
-    options: &RunOptions,
-    grids: &impl BookConfigs,
-    stop: impl Future<Output = ()>,
-    hurry: impl Future<Output = ()>,
-    log: Option<LogHandle>,
-) -> eyre::Result<RunReport> {
-    let snapshot = own_snapshot(dir);
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
-    let start = choose_start(Some(&snapshot), None)?;
-    run_started(
-        &paths(dir),
-        start,
-        source,
-        shreds,
-        options,
-        grids,
-        stop,
-        hurry,
-        log,
-    )
-    .await
-}
-
-/// Runs from `start` over what `source` serves, with `shreds` all delivered up front and the channel then
-/// closed.
-#[allow(clippy::too_many_arguments)]
-async fn run_started(
-    paths: &RunPaths,
-    start: Start,
-    source: impl BlockSource + Send + 'static,
-    shreds: Vec<risex_source::shred::Shred>,
-    options: &RunOptions,
-    grids: &impl BookConfigs,
-    stop: impl Future<Output = ()>,
-    hurry: impl Future<Output = ()>,
-    log: Option<LogHandle>,
-) -> eyre::Result<RunReport> {
-    let (tx, rx) = mpsc::channel(256);
-    for shred in shreds {
-        let recv = Instant::now();
-        tx.send(StreamItem::Shred {
-            shred,
-            recv,
-            parsed: recv,
-        })
-        .await
-        .unwrap();
-    }
-    drop(tx);
-    run(paths, options, start, rx, source, grids, stop, hurry, log).await
-}
-
-/// `blocks` and, unless the test put its own there, the snapshot's block.
-fn with_snapshot_block(mut blocks: Vec<Block>) -> Vec<Block> {
-    if !blocks.iter().any(|b| b.number == START - 1) {
-        blocks.push(Block {
-            number: START - 1,
-            hash: SNAPSHOT_HASH,
-            timestamp: 999,
-            txs: Vec::new(),
-        });
-    }
-    blocks
 }
 
 /// [`run_from`] over `blocks`, each served after [`POLL`], stopped after five seconds.
@@ -639,28 +496,6 @@ async fn a_block_without_logs_advances_the_block_time() {
     let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
     assert_eq!((header.block, header.timestamp), (START + 2, 1_002));
     assert_eq!(state.now(), 1_002);
-}
-
-/// Two blocks, the second opening market 2 on the grid `(5, 6)`.
-fn blocks_opening_a_market() -> Vec<Block> {
-    let mut event = OpenMarket_0 {
-        marketId: 2,
-        ..Default::default()
-    };
-    event.perpsConfig.stepSize = 5;
-    event.perpsConfig.stepPrice = 6;
-    let mut blocks = blocks(2);
-    blocks[1].txs = vec![TxLogs {
-        tx_index: 0,
-        tx_hash: B256::repeat_byte(0x44),
-        from: Default::default(),
-        first_log_index: 0,
-        logs: vec![Log {
-            address: PM,
-            data: event.encode_log_data(),
-        }],
-    }];
-    blocks
 }
 
 #[tokio::test(start_paused = true)]
@@ -1256,20 +1091,6 @@ async fn a_periodic_snapshot_times_its_copy() {
     assert!(report.snapshot_copy.count >= 1);
 }
 
-fn log_config(dir: &Path) -> risex_log::WriterConfig {
-    risex_log::WriterConfig {
-        dir: dir.join("log"),
-        meta: risex_log::Meta {
-            chain_id: 4153,
-            contracts: "v0.1.30".into(),
-            tracked: vec![CM, PM],
-        },
-        segment_blocks: 1_000,
-        queue: 600,
-        level: 3,
-    }
-}
-
 /// [`run_over`] with the event log in `dir/log`.
 async fn run_over_logged(dir: &Path, blocks: Vec<Block>, log: LogHandle) -> RunReport {
     let shreds = shreds(&blocks);
@@ -1341,20 +1162,6 @@ async fn a_stalled_log_does_not_delay_the_loop() {
     assert_eq!(report.blocks, 20);
     assert!(report.states_equal);
     assert!(report.ok());
-}
-
-/// Serves `blocks` and panics on any other: the fetch task dies, and `drive` returns the error.
-struct PanicsPast(Vec<Block>);
-
-impl BlockSource for PanicsPast {
-    async fn block(&mut self, number: u64) -> Result<Block, risex_source::SourceError> {
-        Ok(self
-            .0
-            .iter()
-            .find(|b| b.number == number)
-            .cloned()
-            .unwrap_or_else(|| panic!("the source has no block {number}")))
-    }
 }
 
 #[tokio::test(start_paused = true)]

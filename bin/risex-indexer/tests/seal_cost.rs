@@ -149,6 +149,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         poll: Duration::from_millis(1),
         tracked: Emitters::empty(),
         monitor: None,
+        sealed_queue: 1_024,
     };
 
     // Shreds of a block go in and are taken by the loop before the block is opened to the source, so
@@ -197,6 +198,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
             "states_equal": report.states_equal,
             "on_tx": report.latency.on_tx, "on_seal": report.latency.on_seal,
             "on_rollback": report.latency.on_rollback, "snapshot_copy": report.snapshot_copy,
+            "sealed_backlog_max": report.sealed_backlog_max,
         })
     );
     assert_eq!(report.end_block, from + count);

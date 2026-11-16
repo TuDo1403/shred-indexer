@@ -1,5 +1,5 @@
-//! Runs the reducer live: a snapshot is loaded into a [`Follower`], the blocks since the snapshot are
-//! caught up from their receipts, and from the live tip on shreds feed the pending state.
+//! Runs the reducer live: a snapshot is loaded into a pending and a sealed state, the blocks since the
+//! snapshot are caught up from their receipts, and from the live tip on shreds feed the pending state.
 //!
 //! A state that can no longer be trusted is not followed further and not saved: by default the run stops
 //! on the first reducer error of the sealed side, on a log of a tracked contract that does not decode (how
@@ -7,33 +7,26 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{
-    collections::BTreeMap,
-    future::Future,
-    ops::ControlFlow,
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, future::Future, path::PathBuf, time::Duration};
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
 use risex_log::{LogHandle, LogStats};
-use risex_order::{Follower, Ordered, Stats};
+use risex_order::Stats;
 use risex_source::{BlockSource, shred::StreamItem};
-use risex_state::state::State;
-use risex_views::At;
 use serde::Serialize;
-use tokio::{sync::mpsc, task::JoinHandle};
-use tracing::{debug, error, info, warn};
+use tokio::sync::mpsc;
+use tracing::{error, info, warn};
 
 use risex_config::Emitters;
 
 use crate::{
-    drive::{FETCH_TIMEOUT, LatencyReport, STREAM_LOST_AFTER, block_in_time, drive},
-    latency::{Histogram, Summary},
+    drive::{FETCH_TIMEOUT, FollowReport, LatencyReport, STREAM_LOST_AFTER, block_in_time},
+    latency::Summary,
     monitor::{Monitor, MonitorOptions, MonitorReport},
+    pending::PendingSide,
     reducer::Reducer,
+    sealed::{SealedEnd, SealedSide},
     start::Start,
     write_jsonl,
 };
@@ -79,6 +72,9 @@ pub struct RunOptions {
     pub tracked: Emitters,
     /// Keeps the set of liquidatable accounts current on the pending state, when given.
     pub monitor: Option<MonitorOptions>,
+    /// Messages the pending side may send ahead of the sealed side, sealed blocks mostly; when that many
+    /// wait, it waits. At least 1.
+    pub sealed_queue: usize,
 }
 
 /// The one chain read a run makes besides blocks.
@@ -178,6 +174,9 @@ pub struct RunReport {
     pub monitor: Option<MonitorReport>,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
+    /// The most messages that waited for the sealed side when the pending side sent one more: how far
+    /// behind the sealed side got, in blocks mostly.
+    pub sealed_backlog_max: u64,
     /// `(block, 0)` frames the stream saw again: `StreamStats::first_copies`. Left for the caller.
     pub first_copies: u64,
     /// Of those, the ones that differed from the copy they repeat. Left for the caller.
@@ -217,72 +216,31 @@ impl RunReport {
             1
         }
     }
-}
 
-/// Runs `write` on a blocking thread and logs the outcome when it ends, `what` naming what is written.
-/// Whether it was written.
-fn spawn_write<E: std::fmt::Display + Send + 'static>(
-    what: &'static str,
-    block: u64,
-    write: impl FnOnce() -> Result<(), E> + Send + 'static,
-) -> JoinHandle<bool> {
-    tokio::spawn(async move {
-        match tokio::task::spawn_blocking(write).await {
-            Ok(Ok(())) => {
-                info!(block, "{what} written");
-                true
-            }
-            Ok(Err(error)) => {
-                error!(block, %error, "{what} write failed");
-                false
-            }
-            Err(error) => {
-                error!(block, %error, "{what} write failed");
-                false
-            }
-        }
-    })
-}
-
-/// Writes the sealed state as of `block` to `path`. Whether it was written.
-fn write_snapshot(
-    path: PathBuf,
-    chain_id: u64,
-    (block, hash, timestamp): (u64, B256, u64),
-    state: State,
-) -> JoinHandle<bool> {
-    spawn_write("snapshot", block, move || {
-        risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ())
-    })
-}
-
-/// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`. Whether it
-/// was written.
-fn write_history_snapshot(
-    dir: PathBuf,
-    chain_id: u64,
-    point: (u64, B256, u64),
-    state: State,
-) -> JoinHandle<bool> {
-    spawn_write("history snapshot", point.0, move || {
-        risex_history::write_snapshot(&dir, chain_id, point, &state).map(|_| ())
-    })
-}
-
-/// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
-/// the snapshot before it stays, and the next interval tries again.
-async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
-    if task.await.unwrap_or(false) {
-        report.snapshots_written += 1;
-    } else {
-        report.snapshot_failures += 1;
+    /// Takes what the follow loop counted. Its count of blocks is not taken: after a stop cause it holds
+    /// blocks the sealed side never applied, and this report counts the sealed side's.
+    fn take_followed(&mut self, followed: FollowReport) {
+        self.stats = followed.stats;
+        self.stream_gaps = followed.stream_gaps;
+        self.late_shreds = followed.late_shreds;
+        self.fetch_timeouts = followed.fetch_timeouts;
+        self.fetch_errors = followed.fetch_errors;
+        self.stalled_seconds_max = followed.stalled_seconds_max;
+        self.stream_silent_seconds_max = followed.stream_silent_seconds_max;
+        self.stream_closed = followed.stream_closed;
+        self.receipts_since_shreds = followed.receipts_since_shreds;
+        self.receipts_after_catch_up = followed.receipts_after_catch_up;
+        self.shreds_after_rollback = followed.shreds_after_rollback;
+        self.unsealed = followed.unsealed;
+        self.latency = followed.latency;
     }
 }
 
 /// Attempts of the `getBookConfig` call before a grid counts as unconfirmed.
 const GRID_ATTEMPTS: u32 = 5;
 
-/// The most the confirmation of one grid holds the loop, all attempts together: the shreds queue up behind it.
+/// The most the confirmation of one grid holds its caller, all attempts together: in a run, the sealed
+/// blocks queue up behind it.
 const GRID_TOTAL: Duration = Duration::from_secs(10);
 
 /// A confirmation that took longer than this is logged.
@@ -361,12 +319,14 @@ pub(crate) async fn confirm_grid(
 ///
 /// With `log`, every sealed block is handed to the event log writer; the loop never waits for it. The
 /// writer is finished, and its counters reported, after the last block and before the final snapshot.
+///
+/// The run is two halves joined by a channel of `options.sealed_queue` messages: the pending side follows
+/// the chain and applies shreds to the pending state, the sealed side applies the sealed blocks it is sent
+/// and does all of the above that a sealed block asks for. Both are futures on this task.
+///
+/// [`drive`]: crate::drive::drive
 // Nine because the start and the log join what a run needs; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
-)]
 pub async fn run<B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
@@ -405,263 +365,33 @@ pub async fn run<B: BlockSource + Send + 'static>(
         snapshot_block = header.block,
         start, "running from the snapshot"
     );
-    let mut follower = Follower::new(Reducer::new(state));
-    let mut monitor = options
+    let sealed_state = Reducer::new(state);
+    let mut pending_state = sealed_state.clone();
+    let monitor = options
         .monitor
         .as_ref()
-        .map(|monitor| Monitor::start(monitor, &mut follower.pending_mut().state))
+        .map(|monitor| Monitor::start(monitor, &mut pending_state.state))
         .transpose()?;
-    let mut end = (header.block, header.block_hash, header.timestamp);
-    let started = Instant::now();
-    let mut report = RunReport {
-        start_block: start,
-        ..RunReport::default()
+    let (to, from) = mpsc::channel(options.sealed_queue);
+    let pending = PendingSide {
+        reducer: pending_state,
+        monitor,
+        to,
     };
-    // Markets of `Reducer::opened` already confirmed.
-    let mut confirmed = 0;
-    // Set when a cause was seen and recorded in the log directory: no history snapshot is written after it.
-    let mut history_stopped = false;
-    // Why the stop could not be recorded: the run ends, since history would claim state through the cause.
-    let mut stop_error: Option<eyre::Report> = None;
-    // History snapshot writes in flight: they are one an hour, and each has its own temporary file.
-    let mut history_writing: Vec<JoinHandle<bool>> = Vec::new();
-    // The snapshot write in flight, and the sealed blocks since the last one started.
-    let mut writing: Option<JoinHandle<bool>> = None;
-    let mut since_snapshot = 0;
-    let mut snapshot_copy = Histogram::default();
-    let on_item = async |item: &Ordered, received: Option<Instant>| {
-        let reported = follower.sealed().errors;
-        let undecodable_before = follower.sealed().undecodable;
-        let pending_errors = follower.pending().errors;
-        follower.on(item);
-        if let Some(monitor) = monitor.as_mut() {
-            match item {
-                Ordered::Tx { block, tx, .. } => {
-                    let errors = follower.pending().errors > pending_errors;
-                    let at = At {
-                        block: *block,
-                        tx: tx.tx_index,
-                    };
-                    monitor.after_tx(&mut follower.pending_mut().state, errors, at, received);
-                }
-                Ordered::Rollback { block, .. } => {
-                    let at = At {
-                        block: *block,
-                        tx: 0,
-                    };
-                    monitor.rolled_back(&follower.pending().state, at);
-                }
-                Ordered::Seal { block, .. } => {
-                    let at = At {
-                        block: block.number,
-                        tx: 0,
-                    };
-                    monitor.time_moved(&follower.pending().state, at);
-                    monitor.sealed(block.number);
-                }
-            }
-        }
-        let (block, from_shreds) = match item {
-            Ordered::Tx { block, tx, .. } => {
-                // Pending applies what a rollback may take back: only the sealed side's errors are the
-                // run's.
-                let failed = follower.pending().errors.saturating_sub(pending_errors);
-                if failed != 0 {
-                    report.pending_errors += failed;
-                    let rows = &follower.pending().error_rows;
-                    let newest = rows.len() - (failed as usize).min(rows.len());
-                    for row in rows.iter().skip(newest) {
-                        debug!(block, tx = %tx.tx_hash, error = %row.error, "reducer error on the pending state");
-                    }
-                }
-                return ControlFlow::Continue(());
-            }
-            Ordered::Rollback { .. } => return ControlFlow::Continue(()),
-            Ordered::Seal { block, from_shreds } => (block, *from_shreds),
-        };
-        // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
-        // writer and the backfill account for, and costs the loop one clone and one failed send.
-        if let Some(log) = &log {
-            log.push(Arc::clone(block));
-        }
-        end = (block.number, block.hash, block.timestamp);
-
-        // Everything in this block that makes the sealed state untrustworthy.
-        let mut causes = Vec::new();
-        // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the
-        // block, and the rows of this block's are the newest ones. It keeps only the most recent
-        // `ROWS_KEPT` of every emitter's: when this block alone overflowed them, a tracked one may be gone,
-        // and the block's own logs are read again.
-        let sealed = follower.sealed();
-        let rows = &sealed.undecodable_rows;
-        let added = sealed.undecodable - undecodable_before;
-        let mut undecodable = Vec::new();
-        if added as usize <= rows.len() {
-            for row in rows.iter().skip(rows.len() - added as usize) {
-                undecodable.push((
-                    row.block,
-                    row.tx_index,
-                    row.tx,
-                    row.address,
-                    row.error.clone(),
-                ));
-            }
-        } else {
-            for tx in &block.txs {
-                for log in &tx.logs {
-                    if let Err(error) = risex_abi::decode(log) {
-                        undecodable.push((
-                            block.number,
-                            tx.tx_index,
-                            tx.tx_hash,
-                            log.address,
-                            error.to_string(),
-                        ));
-                    }
-                }
-            }
-        }
-        for (block, tx_index, tx_hash, address, error) in undecodable {
-            let Some(name) = options.tracked.name(&address) else {
-                continue;
-            };
-            report.undecodable += 1;
-            causes.push(Stopped {
-                block,
-                tx_index,
-                tx_hash,
-                cause: format!("a log of {name} ({address}) does not decode: {error}"),
-            });
-        }
-        let sealed = follower.sealed();
-        // The rows of this block's errors are the newest ones.
-        let new = ((sealed.errors - reported) as usize).min(sealed.error_rows.len());
-        let new = sealed.error_rows.iter().skip(sealed.error_rows.len() - new);
-        causes.extend(new.map(|row| Stopped {
-            block: row.block,
-            tx_index: row.tx_index,
-            tx_hash: row.tx,
-            cause: row.error.clone(),
-        }));
-        for &(market, tx_index, tx_hash) in &sealed.opened[confirmed..] {
-            let Some(grid) = sealed.state.market(market) else {
-                continue;
-            };
-            let grid = (grid.step_size, grid.step_price);
-            match confirm_grid(books, market, grid, block.hash).await {
-                Ok(()) => info!(
-                    market,
-                    ?grid,
-                    block = block.number,
-                    "new market, grid confirmed"
-                ),
-                Err(cause) => {
-                    report.unconfirmed_grids += 1;
-                    causes.push(Stopped {
-                        block: block.number,
-                        tx_index,
-                        tx_hash,
-                        cause,
-                    });
-                }
-            }
-        }
-        confirmed = sealed.opened.len();
-
-        // Durable before anything else can fail, and whatever `on_error` says: a replay of the log cannot see
-        // an unconfirmed grid or a log that does not decode, so state in history must end before the cause.
-        if let (Some(log_dir), Some(first), false) = (
-            &paths.log,
-            causes.iter().min_by_key(|c| c.tx_index),
-            history_stopped,
-        ) {
-            history_stopped = true;
-            if let Err(error) = risex_history::record_stop(log_dir, first.block, &first.cause) {
-                error!(block = first.block, %error, "the stop could not be recorded: ending the run");
-                stop_error = Some(
-                    eyre::Report::new(error)
-                        .wrap_err("recording the stop in the event log directory"),
-                );
-                return ControlFlow::Break(());
-            }
-        }
-
-        let stop = options.on_error == OnError::Stop;
-        for cause in &causes {
-            let Stopped {
-                block,
-                tx_index,
-                tx_hash,
-                cause,
-            } = cause;
-            if stop {
-                error!(block, tx_index, tx = %tx_hash, cause, "the sealed state cannot be trusted: stopping");
-            } else {
-                warn!(block, tx_index, tx = %tx_hash, cause, "the sealed state cannot be trusted");
-            }
-        }
-        if let Some(first) = causes
-            .into_iter()
-            .min_by_key(|c| c.tx_index)
-            .filter(|_| stop)
-        {
-            report.stopped_on = Some(first);
-            return ControlFlow::Break(());
-        }
-
-        if from_shreds && report.catch_up_blocks.is_none() {
-            let blocks = block.number - start;
-            let seconds = started.elapsed().as_secs();
-            info!(
-                blocks,
-                seconds,
-                tip = block.number,
-                "caught up: shreds seal blocks from here"
-            );
-            report.catch_up_blocks = Some(blocks);
-            report.catch_up_seconds = Some(seconds);
-        }
-
-        if let Some(log_dir) = &paths.log
-            && options.history_every != 0
-            && !history_stopped
-            && block.number.is_multiple_of(options.history_every)
-        {
-            // The copy is the loop's only cost of history, once per interval.
-            history_writing.push(write_history_snapshot(
-                log_dir.clone(),
-                header.chain_id,
-                (block.number, block.hash, block.timestamp),
-                follower.sealed().state.clone(),
-            ));
-        }
-
-        since_snapshot += 1;
-        if options.snapshot_every != 0 && since_snapshot >= options.snapshot_every {
-            // One write at a time: they share the temporary file. A write still running is not waited
-            // for, the next block tries again.
-            if writing.as_ref().is_some_and(|task| !task.is_finished()) {
-                return ControlFlow::Continue(());
-            }
-            if let Some(write) = writing.take() {
-                reap(write, &mut report).await;
-            }
-            since_snapshot = 0;
-            // The copy is the price of not holding the reducer while the file is written.
-            let began = Instant::now();
-            let copy = follower.sealed().state.clone();
-            snapshot_copy.record(began.elapsed());
-            writing = Some(write_snapshot(
-                paths.out_snapshot.clone(),
-                header.chain_id,
-                (block.number, block.hash, block.timestamp),
-                copy,
-            ));
-        }
-        ControlFlow::Continue(())
-    };
-    let followed = drive(start, shreds, sealed, options.poll, stop, hurry, on_item).await;
-    // The last block is in the queue: wait for the writer to take what it holds, also when the loop failed:
+    let chain_id = header.chain_id;
+    let sealed_side = SealedSide::new(sealed_state, paths, options, books, log, header);
+    let (pending, sealed_end) = tokio::join!(
+        pending.run(start, shreds, sealed, options.poll, stop, hurry),
+        sealed_side.run(from),
+    );
+    let SealedEnd {
+        reducer: sealed,
+        end,
+        mut report,
+        stop_error,
+        log,
+    } = sealed_end;
+    // The last block is in the queue: wait for the writer to take what it holds, also when the run failed:
     // the blocks pushed are the log's, and a process that ends on the error would drop them from the queue.
     // Off the runtime: it syncs.
     if let Some(log) = log {
@@ -671,43 +401,19 @@ pub async fn run<B: BlockSource + Send + 'static>(
                 .wrap_err("the event log writer")?,
         );
     }
-    let followed = followed?;
-    // Before the last write: the two would share the temporary file.
-    if let Some(write) = writing {
-        reap(write, &mut report).await;
-    }
-    for write in history_writing {
-        if write.await.unwrap_or(false) {
-            report.history_snapshots_written += 1;
-        } else {
-            report.history_snapshot_failures += 1;
-        }
-    }
+    let pending = pending?;
     if let Some(error) = stop_error {
         return Err(error);
     }
 
-    let sealed = follower.sealed();
     report.end_block = end.0;
-    report.blocks = followed.blocks;
-    report.stats = followed.stats;
-    report.stream_gaps = followed.stream_gaps;
-    report.late_shreds = followed.late_shreds;
-    report.fetch_timeouts = followed.fetch_timeouts;
-    report.fetch_errors = followed.fetch_errors;
-    report.stalled_seconds_max = followed.stalled_seconds_max;
-    report.stream_silent_seconds_max = followed.stream_silent_seconds_max;
-    report.stream_closed = followed.stream_closed;
-    report.receipts_since_shreds = followed.receipts_since_shreds;
-    report.receipts_after_catch_up = followed.receipts_after_catch_up;
-    report.shreds_after_rollback = followed.shreds_after_rollback;
-    report.unsealed = followed.unsealed;
-    report.latency = followed.latency;
-    report.snapshot_copy = snapshot_copy.summary();
-    report.monitor = monitor.map(Monitor::finish);
+    report.take_followed(pending.followed);
+    report.pending_errors = pending.pending_errors;
+    report.monitor = pending.monitor;
+    report.sealed_backlog_max = pending.sealed_backlog_max;
     report.reducer_errors = sealed.errors;
     report.inexact.clone_from(&sealed.inexact_counts);
-    report.states_equal = follower.pending().state == sealed.state;
+    report.states_equal = pending.reducer.state == sealed.state;
     if let Some((first, last)) = report.unsealed {
         error!(
             first,
@@ -725,7 +431,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     if report.stopped_on.is_none() {
         risex_store::write(
             &paths.out_snapshot,
-            header.chain_id,
+            chain_id,
             end.0,
             end.1,
             end.2,

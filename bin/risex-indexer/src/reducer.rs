@@ -106,6 +106,31 @@ impl Reducer {
             opened: Vec::new(),
         }
     }
+
+    /// The sealed side's copy becomes this pending state after a rollback (see `State::restore`): what
+    /// `clone_from` does, with the copy moved in.
+    pub fn restore(&mut self, from: Self) {
+        let Self {
+            state,
+            errors,
+            last_block,
+            error_rows,
+            inexact,
+            inexact_counts,
+            undecodable,
+            undecodable_rows,
+            opened,
+        } = from;
+        self.state.restore(state);
+        self.errors = errors;
+        self.last_block = last_block;
+        self.error_rows = error_rows;
+        self.inexact = inexact;
+        self.inexact_counts = inexact_counts;
+        self.undecodable = undecodable;
+        self.undecodable_rows = undecodable_rows;
+        self.opened = opened;
+    }
 }
 
 impl Clone for Reducer {

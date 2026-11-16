@@ -197,6 +197,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
             "from": from, "blocks": report.blocks, "transactions": txs, "end_block": report.end_block,
             "stats": report.stats,
             "reducer_errors": report.reducer_errors, "pending_errors": report.pending_errors,
+            "undecodable": report.undecodable, "inexact": report.inexact,
             "states_equal": report.states_equal,
             "on_tx": report.latency.on_tx, "on_seal": report.latency.on_seal,
             "on_rollback": report.latency.on_rollback, "snapshot_copy": report.snapshot_copy,

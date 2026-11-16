@@ -194,6 +194,8 @@ fn on_own_thread<T: Send + 'static>(
     let (done, result) = oneshot::channel();
     let started = std::thread::Builder::new()
         .name("pending".into())
+        // The monitor and the reducer run here: the main thread's 8 MiB, not the 2 MiB default.
+        .stack_size(8 * 1024 * 1024)
         .spawn(move || {
             // Nobody receives only when the run was dropped first: there is no one left to tell.
             let _ = done.send(body());

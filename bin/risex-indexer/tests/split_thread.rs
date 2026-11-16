@@ -14,10 +14,15 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use common::{
-    ALICE, PanicsPast, START, VecSource, blocks, deposit, options, run_from_logged, shreds,
-    with_snapshot_block,
+    ALICE, PanicsPast, START, VecSource, blocks, deposit, log_config, options, run_from_logged,
+    shreds, with_snapshot_block,
 };
-use risex_indexer::run::{BookConfigs, OnError, RunOptions, RunReport};
+use risex_indexer::{
+    ahead::Ahead,
+    monitor::MonitorOptions,
+    run::{BookConfigs, OnError, RunOptions, RunReport},
+};
+use risex_log::LogHandle;
 use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use risex_state::state::State;
 use tokio::sync::Notify;
@@ -38,6 +43,7 @@ impl BookConfigs for NoBook {
 
 /// Serves `blocks` at once and `NotYetAvailable` past them. Records the name of the thread of every call,
 /// and notifies `past` when asked for a block past them: by then the run has taken every block before it.
+#[derive(Clone)]
 struct Recorded {
     blocks: Vec<Block>,
     names: Arc<Mutex<Vec<Option<String>>>>,
@@ -75,8 +81,22 @@ fn options_with(pending_thread: bool) -> RunOptions {
     }
 }
 
-/// A run of `source`'s blocks from the snapshot before them, `shreds` delivered up front, stopped once the
-/// source is asked for a block past its own.
+/// A run of `source`'s blocks from the snapshot before them, `shreds` delivered up front, stopped once
+/// `past` says the source was asked for a block past its own.
+async fn run_with(
+    dir: &Path,
+    source: impl BlockSource + Send + 'static,
+    past: Arc<Notify>,
+    shreds: Vec<Shred>,
+    options: &RunOptions,
+    log: Option<LogHandle>,
+) -> RunReport {
+    let stop = async move { past.notified().await };
+    let run = run_from_logged(dir, source, shreds, options, &NoBook, stop, pending(), log);
+    tokio::time::timeout(HANG, run).await.unwrap().unwrap()
+}
+
+/// [`run_with`] over a [`Recorded`] source.
 async fn run_over(
     dir: &Path,
     source: Recorded,
@@ -84,19 +104,15 @@ async fn run_over(
     pending_thread: bool,
 ) -> RunReport {
     let past = Arc::clone(&source.past);
-    let stop = async move { past.notified().await };
-    let options = options_with(pending_thread);
-    let run = run_from_logged(
+    run_with(
         dir,
         source,
+        past,
         shreds,
-        &options,
-        &NoBook,
-        stop,
-        pending(),
+        &options_with(pending_thread),
         None,
-    );
-    tokio::time::timeout(HANG, run).await.unwrap().unwrap()
+    )
+    .await
 }
 
 /// The sealed state the run wrote.
@@ -165,7 +181,8 @@ async fn a_stop_reaches_the_pending_thread_and_a_dropped_hurry_does_not() {
     assert!(report.states_equal);
 }
 
-/// Review Focus 3: the source panics at block n.
+/// Review Focus 3: the source panics at block n. The fetch task dies on the run's runtime and its error
+/// crosses back from the thread as the run's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_panic_on_the_pending_thread_is_the_run_s_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -180,8 +197,9 @@ async fn a_panic_on_the_pending_thread_is_the_run_s_error() {
         pending(),
         None,
     );
-    let result = tokio::time::timeout(HANG, run).await.unwrap();
-    assert!(result.is_err());
+    let error = tokio::time::timeout(HANG, run).await.unwrap().unwrap_err();
+    let error = format!("{error:#}");
+    assert!(error.contains("the sealed fetch task failed"), "{error}");
 }
 
 /// Review Focus 6: the source records `std::thread::current().name()` in every `block()` call.
@@ -191,7 +209,11 @@ async fn fetches_do_not_run_on_the_pending_thread() {
     let blocks = blocks(4);
     let source = Recorded::new(&blocks);
     let names = Arc::clone(&source.names);
-    let report = run_over(dir.path(), source, shreds(&blocks), true).await;
+    // Behind `Ahead`, whose fetches are tasks of their own: the production path.
+    let past = Arc::clone(&source.past);
+    let source = Ahead::new(source, 2);
+    let options = options_with(true);
+    let report = run_with(dir.path(), source, past, shreds(&blocks), &options, None).await;
     assert_eq!(report.end_block, START + 3);
     assert!(
         !names
@@ -200,4 +222,51 @@ async fn fetches_do_not_run_on_the_pending_thread() {
             .iter()
             .any(|n| n.as_deref() == Some("pending"))
     );
+}
+
+/// The monitor and the log writer run on the pending thread and beside it, over the same blocks as the
+/// first test: the thread's stack holds the reducer and the monitor, and the log has every block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_threaded_run_keeps_its_log_and_monitor() {
+    let blocks = blocks(4);
+    let (threaded_dir, joined_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = Recorded::new(&blocks);
+    let past = Arc::clone(&source.past);
+    let log = risex_log::spawn(log_config(threaded_dir.path())).unwrap();
+    let options = RunOptions {
+        monitor: Some(MonitorOptions {
+            shards: 1,
+            wake: true,
+            queue: 64,
+            shard_queue: 1_024,
+            out: Some(threaded_dir.path().join("changes.jsonl")),
+            hold: None,
+            shard_hold: None,
+        }),
+        ..options_with(true)
+    };
+    let threaded = run_with(
+        threaded_dir.path(),
+        source,
+        past,
+        shreds(&blocks),
+        &options,
+        Some(log),
+    )
+    .await;
+    let joined = run_over(
+        joined_dir.path(),
+        Recorded::new(&blocks),
+        shreds(&blocks),
+        false,
+    )
+    .await;
+    assert_eq!(written(threaded_dir.path()), written(joined_dir.path()));
+    assert_eq!(threaded.blocks, joined.blocks);
+    let log = threaded.log.unwrap();
+    assert_eq!(
+        (log.written, log.dropped, log.failed),
+        (threaded.blocks, 0, false)
+    );
+    assert!(threaded.monitor.is_some());
 }

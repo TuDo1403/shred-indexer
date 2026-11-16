@@ -19,8 +19,13 @@ sealed at the end.
 RISEX_LOG_DIR=<copy> cargo test --release -p risex-indexer --test seal_cost -- --nocapture
 ```
 
+The rounds of this document ran the executable that command builds directly
+(`target/release/deps/seal_cost-<hash> --nocapture`, the same code), because the shell wrapper used here cut the test's
+standard output. "The newest anchor" is, exactly, the newest state range with room for `RISEX_BLOCKS` blocks after its anchor,
+else the widest (section 5 names the one case where that matters).
+
 Five rounds, microseconds. The histogram's buckets are coarse (the same value repeats between rounds), so read p50 and p99 as
-bucket values.
+bucket values. `snapshot_copy` has three samples per run, so its p99, p99.9 and max are one and the same sample.
 
 | Call | count | p50 (median of 5) | p99 (median) | p99.9 (median) | max (median) |
 |---|---|---|---|---|---|
@@ -32,6 +37,10 @@ bucket values.
 `on_seal` p50 is 51 us, below the hundreds of microseconds the plan expected: the sealed apply of a block of this size takes about
 that long on this machine, and the clone of the sealed state for a snapshot (`snapshot_copy`, 0.4 to 1.4 ms) is what sits above it
 once per 600 blocks.
+
+The replay is not the live stream: every transaction is a shred of its own (live, one shred carries several), the shreds are
+numbered afresh from the sealed block's transactions, so the orderer counts every block in `logless_differences` (2,000 here),
+and the whole replay takes under a second where live it would take 2,000 seconds.
 
 With `RISEX_ALTER_EVERY=7` (the first two transactions of every 7th block with two or more are swapped in the shreds: 285 blocks
 roll back, 1,715 seal from shreds, 285 from receipts; `RISEX_EXPECT` confirms the final state equals the unaltered run's), five
@@ -203,3 +212,178 @@ disk of the production host and a live pair.
 
 Decision: not adopted. No gain for the pending side after Task 2, and the sealed side would pay 13 ms instead of about 1 ms per
 snapshot and queue more blocks behind it.
+
+## 5. Proof (Task 6)
+
+Only the offline half was run: the link was degraded for the whole session (below), so the live pairs (Steps 3 to 5) were not
+made.
+
+### Equality on mainnet (Step 1)
+
+The plan's range, from the anchor 27,052,810 to 27,065,178: 12,368 blocks (27,052,811 to 27,065,178), 2,673,107 transactions. The
+plan's `RISEX_BLOCKS=12369` counts the anchor too. The harness takes the newest state range with room for `RISEX_BLOCKS` blocks
+after its anchor; the range of 27,052,810 ends at 27,065,178 (the block before the next anchor, 27,065,179), so it has room for
+12,368, and with 12,369 the harness would have taken the range of 27,032,810 instead. Every run below used `RISEX_BLOCKS=12368`
+and ended at 27,065,178.
+
+Three runs, one after the other:
+
+- **`main`**: the harness of `2c098c1` (Task 1's commit, `run` as on `main`), built from that commit's tree in a scratch
+  directory outside the repository, with its print extended by `undecodable` and `inexact` (only the print; this branch's
+  harness prints them from `6f4a12c` on). It kept its final snapshot with `RISEX_OUT`.
+- **joined** and **threaded**: this branch's harness (`6f4a12c`), without and with `RISEX_PENDING_THREAD=1`, each with
+  `RISEX_EXPECT` set to `main`'s snapshot.
+
+| | `main` | joined | threaded |
+|---|---|---|---|
+| end block | 27,065,178 | 27,065,178 | 27,065,178 |
+| final sealed state equal to `main`'s (`RISEX_EXPECT`) | the reference | yes | yes |
+| pending equal to sealed at the end | yes | yes | yes |
+| `reducer_errors`, `pending_errors`, `undecodable` | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| `inexact` | none | none | none |
+| seals from shreds / from receipts, rollbacks | 12,368 / 0, 0 | 12,368 / 0, 0 | 12,368 / 0, 0 |
+| `shred_txs` | 2,673,107 | 2,673,107 | 2,673,107 |
+
+0 differences.
+
+The same three runs' timings, microseconds, p50 / p99 / p99.9 / max, one run each (the proof, not an A/B; sections 2 and 3 are
+the A/B). `main`'s harness of `2c098c1` does not print `shred_to_applied` (Task 3 added it). Peak memory is the whole test
+process (`/usr/bin/time -l`), which holds the 12,368 blocks twice.
+
+| | `main` | joined | threaded |
+|---|---|---|---|
+| `on_tx` (2,673,107) | 0 / 7 / 12 / 907 | 0 / 7 / 11 / 2,501 | 0 / 7 / 10 / 1,195 |
+| `on_seal` (12,368) | 87 / 383 / 575 / 3,526 | 0 / 0 / 3 / 497 | 0 / 2 / 17 / 27 |
+| `shred_to_applied` (2.67 million) | not printed | 207 / 639 / 895 / 4,284 | 111 / 319 / 383 / 1,241 |
+| `snapshot_copy` (20) | 415 / 3,463 / 3,463 / 3,463 | 447 / 2,173 / 2,173 / 2,173 | 415 / 1,396 / 1,396 / 1,396 |
+| `sealed_backlog_max` | n/a | 5 | 5 |
+| peak memory, MB | 5,844 | 6,560 | 6,733 |
+
+Over six times the blocks of sections 1 to 3, the picture is the same: the seal is off the pending loop (`on_seal` p99 2 µs
+threaded against 383 µs on `main`, max 27 µs against 3.5 ms), and with the thread a shred waits half as long at p50 and p99.
+`main`'s `on_seal` p50 is 87 µs here against 51 µs over the first 2,000 of these blocks (section 1); not separated.
+
+### Rollbacks (Step 2)
+
+`RISEX_ALTER_EVERY=50` (the first two transactions of every 50th block with two or more are swapped in the shreds), three rounds
+of the three runs, alternating, each with `RISEX_EXPECT` set to Step 1's snapshot. All nine ended at 27,065,178 in Step 1's
+state, with pending equal to sealed, no reducer error, no undecodable log and no inexact mark. Rollbacks; seals from shreds /
+from receipts; `pending_errors`; `on_rollback` p50 / p99 / max in microseconds (247 or fewer samples, so p99.9 is the max):
+
+| Round | `main` | joined | threaded |
+|---|---|---|---|
+| 1 | 247; 12,121 / 247; 6; 511 / 959 / 1,398 | 247; 12,121 / 247; 6; 575 / 1,407 / 1,690 | 247; 12,121 / 247; 6; 575 / 1,023 / 1,502 |
+| 2 | 247; 12,121 / 247; 6; 479 / 895 / 2,566 | **41; 2,057 / 10,311; 0**; 575 / 2,124 / 2,124 | 247; 12,121 / 247; 6; 575 / 1,151 / 13,554 |
+| 3 | 247; 12,121 / 247; 6; 479 / 895 / 2,991 | **99; 4,867 / 7,501; 2**; 575 / 1,062 / 1,062 | 247; 12,121 / 247; 6; 575 / 1,151 / 1,414 |
+
+- **`main` and the threaded branch, the binary's configuration:** 247 rollbacks in every run, above 100, with the same seals
+  and the same 6 pending errors. `on_rollback` p99 on the branch is 1,023 to 1,151 µs threaded (1,062 to 2,124 joined): under
+  10 ms. One threaded rollback took 13.6 ms (round 2; that run's `shred_to_applied` max, 14.0 ms, is the same moment); the other
+  eight runs' maxima are 1.1 to 3.0 ms. One sample of 741 threaded rollbacks, not traced.
+- **Joined, rounds 2 and 3: pending lost its lead** for 10,311 and 7,501 of the 12,368 blocks: they sealed from their
+  receipts with nothing of them in pending, the altered ones among them, so those did not roll back (`completed_blocks` and
+  `broken_blocks` 0). The states are the same; the counts are not.
+  The sealed side's counts on that state are unaffected (no reducer error in any run); `pending_errors` falls with the
+  transactions pending applied.
+
+Why, measured with a probe built once and not committed (in `GatedSource`, the largest gap between the newest block the feeder
+had opened and the block the sealed fetch asked for), four more rounds of joined and threaded, altered every 50:
+
+| Round | joined: gap, rollbacks, seals from receipts | threaded: gap, rollbacks, seals from receipts |
+|---|---|---|
+| 1 | 15, 247, 247 | 14, 247, 247 |
+| 2 | 43, 247, 247 | 14, 247, 247 |
+| 3 | 38, 247, 247 | 16, 247, 247 |
+| 4 | **114, 114, 6,756** | 11, 247, 247 |
+
+The lead was lost in the one run whose gap passed 64, `risex_order::MAX_AHEAD`: the orderer starts no block more than 64 ahead
+of the next sealed one, and a block whose first shred it did not take is applied from its receipts. No shred was late
+(`late_shreds` 0): the shreds of the blocks lost were too far ahead, not behind.
+
+How the gap grows is the harness's: its feeder opens the next block as soon as the loop has taken the shreds of the one before,
+without waiting for a seal, so the shreds run ahead of the sealed fetch whenever the fetch is late, and `drive`'s biased select
+takes a ready shred before a fetched block, so a fetched block is taken only in a moment when the shred channel is empty.
+Joined, those are also the moments in which `join!` runs the sealed side, which then applies the blocks queued for it; most
+likely that is what lets the fetch fall further behind (not traced). Threaded the gap stays at 11 to 16; `main`'s harness has no
+probe, but its counts were the threaded ones in every round. Live, shreds come about one block a second, and the gap could only
+reach 64 if the receipts came over a minute late, which `MAX_AHEAD` is for. The binary always runs threaded
+(`RunOptions::pending_thread`); the joined mode is what the tests run, on short inputs. So this is a property of the harness in
+the joined mode, not a difference of state, but Step 2's "the same rollbacks in all three" holds only for `main` and the
+threaded branch: in 3 of 7 joined runs it does not.
+
+### The link (Steps 3 and 6)
+
+Three `eth_blockNumber` calls to `https://rpc.risechain.com`, five times, on 2026-11-16 (+07), each call a new connection:
+
+| Time | curl, total s | TCP connect s | TLS done s |
+|---|---|---|---|
+| 20:36 | 0.59, 0.51, 0.53 | | |
+| 20:36 | 0.51, 0.50, 0.47 | 0.135 to 0.145 | 0.29 to 0.33 |
+| 20:38 | 0.47, 0.52, 0.49 | 0.142 to 0.145 | 0.28 to 0.34 |
+| 20:43 | 0.61, 0.54, 0.48 | 0.143 to 0.147 | 0.29 to 0.35 |
+| 20:48 | 0.47, 0.54, 0.48 | 0.143 to 0.150 | 0.29 to 0.35 |
+
+`cast block-number` at 20:43: 0.91, 0.49 and 0.52 s. Every call was above 0.3 s: by the plan's rule a degraded hour, and no
+live comparison is decided from it. The TCP connect alone (one round trip) is 0.14 s, so a call on a new connection (TCP, TLS,
+request: three round trips) cannot come under 0.3 s from this host on this route at all. Besides, the tip was 27,230,872 and
+the newest anchor in `data/mainnet` 27,065,179: 165,693 blocks (about 46 hours) behind, so a live run needs a fresh `bootstrap`
+first.
+
+Not run, and so unproven: Step 3 (the two live pairs and their table), Step 4 (Task 4's verdict from a third pair), Step 5 (the
+stalls). The offline harness cannot stand in for them: it feeds the loop's channel directly, so it has no socket, no parse and
+no stream task, and it cannot show a stall of 50 to 70 ms in runs of 6 to 8 seconds; the stall method of
+`docs/audit/2026-11-tail.md` needs the live `slowest_tx`, `slowest_seal` and `slowest` lists to start from.
+
+## 6. Task 4's verdict: undecided, kept
+
+Task 4 (`b87c868`, the shred stream started and closed on the pending thread) can only be judged live, and the live pairs were
+not run. It stays on the branch, one commit that can be reverted alone: `git revert b87c868` on `HEAD` conflicts in one place,
+the doc comment of `run` that `1dd688c` reworded ("`shreds` is called at most once ..."), where the reverted side's text is
+the one to take.
+
+The measure the plan names for it is biased in its favour, and a later live pair must not rest on it alone. With the stream on
+the pending thread, `recv` is stamped when that thread reads the socket, so the time a frame waits in the kernel's buffer while
+the thread applies other shreds is in none of `shred_queue`, `shred_handover`, `shred_to_applied`, `slowest` or the lead times.
+Without Task 4 the stream task on the main runtime reads the socket promptly and the crossing to the pending thread is counted.
+`shred_handover` p50 lower and `shred_to_applied` p99 not higher (the plan's rule) can therefore come from where the clock
+starts. What does not start at `recv`, to compare beside them: `on_tx` and the stall lists (`slowest_tx`, `slowest_seal`, with
+their wall-clock starts), the seals from shreds against from receipts and `receipts_after_catch_up`, `late_shreds`, and the
+exit code. A frame that waits in the kernel shows there: a later read makes more blocks seal from their receipts and more
+shreds arrive after their seal.
+
+## 7. Targets, and what is left
+
+| Target (plan) | Reached | Verdict |
+|---|---|---|
+| A seal on the pending loop (`on_seal`), p50 under 20 µs, p99 under 100 µs | offline 0 / 2 µs threaded (sections 3 and 5; 12,368 blocks: p99.9 17, max 27 µs), 0 / 0 joined | met offline; live unproven |
+| No copy of the sealed state on the pending loop | the copy is the sealed side's since Task 2, on another thread since Task 3 (`on_seal` max 27 µs threaded across 20 copies) | met offline; live unproven |
+| No grid check on the pending loop | the check is the sealed side's since Task 2 | met by construction; not measured, no market opened in the replays |
+| A rollback under 10 ms | p99 1.0 to 1.2 ms threaded over 741 rollbacks; one of them took 13.6 ms | met at p99 offline; live unproven (rollbacks were 0 in the recent live runs) |
+| `shred_handover` under 5 µs at p50 and 50 µs at p99 (Task 4) | not measured: live only | unproven |
+| `shred_to_applied` live: p50 not above the control's, p99 below it | not measured live; offline the thread halves p50 and p99 (section 3; 12,368 blocks: 111 / 319 against 207 / 639 joined) | unproven live |
+| Step 1: equal states and counts | 0 differences | met |
+| Step 2: the same rollbacks in all three, above 100 | 247 in every run of `main` and the threaded branch; joined lost its lead in 3 of 7 runs | met for the binary's configuration; not for the joined mode (above) |
+| Step 5: the stalls | live only | unproven |
+
+Left:
+
+- **The live pairs** (Steps 3 to 5) on a healthy link and from a fresh `bootstrap`; Task 4 is kept until they are made, with
+  the bias of section 6 in mind.
+- **The joined mode's lost lead** in the harness (section 5). Not a state difference. If the tests ever replay long inputs in
+  the joined mode, the feeder should wait for the block before to seal.
+- `b967f14` is typed `test(indexer)` but also changes production code: the pending thread's stack is 8 MiB
+  (`pending.rs`, the monitor and the reducer run on it) instead of the 2 MiB default.
+- The plan's `RISEX_BLOCKS=12369` for the range is one too many (Step 1 above).
+
+Reproduce (Steps 1 and 2; `<main>` is the harness built from `2c098c1`, `<branch>` from this branch, both by
+`cargo test --release -p risex-indexer --test seal_cost --no-run` and run directly):
+
+```
+RISEX_LOG_DIR=<copy> RISEX_BLOCKS=12368 RISEX_OUT=ref.snap <main> --nocapture
+RISEX_LOG_DIR=<copy> RISEX_BLOCKS=12368 RISEX_EXPECT=ref.snap <branch> --nocapture
+RISEX_LOG_DIR=<copy> RISEX_BLOCKS=12368 RISEX_EXPECT=ref.snap RISEX_PENDING_THREAD=1 <branch> --nocapture
+# Step 2: the same three with RISEX_ALTER_EVERY=50, all with RISEX_EXPECT=ref.snap
+```
+
+The link check: `curl -w '%{time_total}' -X POST -H 'content-type: application/json' --data
+'{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' https://rpc.risechain.com`, three times.

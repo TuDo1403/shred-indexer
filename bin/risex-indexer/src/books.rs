@@ -1,7 +1,7 @@
 //! The order book's stored grid, read from the node: the one chain read a run makes besides blocks.
 
 use alloy::{
-    primitives::{Address, B256, Bytes},
+    primitives::{Address, B256, Bytes, U256},
     providers::{Provider, RootProvider},
     sol_types::SolCall,
 };
@@ -50,5 +50,16 @@ impl BookConfigs for OrderBook {
         let config = getBookConfigCall::abi_decode_returns(&returned)
             .wrap_err("decoding getBookConfig's result")?;
         Ok((config.stepSize, config.stepPrice))
+    }
+
+    async fn storage_word(&self, contract: Address, slot: U256, block: B256) -> eyre::Result<U256> {
+        // By hash too: the word must be the one at the end of the block that was applied.
+        self.provider
+            .raw_request(
+                "eth_getStorageAt".into(),
+                (contract, B256::from(slot), json!({ "blockHash": block })),
+            )
+            .await
+            .wrap_err("eth_getStorageAt")
     }
 }

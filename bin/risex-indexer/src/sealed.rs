@@ -27,9 +27,11 @@ use tokio::{
 use tracing::{error, info, warn};
 
 use crate::{
+    exact::Exact,
     latency::Histogram,
     reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped, confirm_grid},
+    storage::read_words,
 };
 
 /// What the pending side sends the sealed side.
@@ -94,6 +96,8 @@ impl Progress {
 pub(crate) struct SealedSide<'a, G> {
     /// The sealed state.
     reducer: Reducer,
+    /// Settles the marks of a block from the node's storage, when the run has the layout files.
+    exact: Option<Exact>,
     paths: &'a RunPaths,
     options: &'a RunOptions,
     books: &'a G,
@@ -137,7 +141,10 @@ pub(crate) struct SealedEnd {
 
 impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// The sealed side of a run from the snapshot `header` with the state in `reducer`. The run starts now.
+    // Eight: the state and its settling, the run's inputs and the log; a struct for them would only move the same fields.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
+        exact: Option<Exact>,
         reducer: Reducer,
         paths: &'a RunPaths,
         options: &'a RunOptions,
@@ -149,6 +156,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         Self {
             progress,
             reducer,
+            exact,
             paths,
             options,
             books,
@@ -208,6 +216,10 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             }
         }
         self.report.snapshot_copy = self.snapshot_copy.summary();
+        if let Some(exact) = &self.exact {
+            self.report.sealed_exact_patched = exact.patched;
+            self.report.sealed_exact_unpatched = exact.unpatched;
+        }
         SealedEnd {
             reducer: self.reducer,
             end: self.end,
@@ -232,6 +244,8 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             log.push(Arc::clone(block));
         }
         self.end = (block.number, block.hash, block.timestamp);
+        // After the log has the block: a read from the node can take seconds.
+        self.settle_marks(block).await;
 
         let causes = self.causes(block, reported, undecodable_before).await;
 
@@ -295,6 +309,30 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
 
         self.snapshots(block).await;
         ControlFlow::Continue(())
+    }
+
+    /// Settles the marks `block` raised from the contracts' storage at its end. A block that raised none
+    /// makes no call. A read that fails after its retries leaves the marks, counted as unpatched and logged:
+    /// an unsettled mark has never been a cause to stop, and a failed read is no more than that.
+    async fn settle_marks(&mut self, block: &Block) {
+        let Some(exact) = self
+            .exact
+            .as_mut()
+            .filter(|_| !self.reducer.open.is_empty())
+        else {
+            return;
+        };
+        let wanted = exact.wanted(&self.reducer.state, &self.reducer.open);
+        match read_words(self.books, &wanted, block.hash).await {
+            Ok(words) => {
+                exact.patch(&mut self.reducer, &words);
+            }
+            Err(error) => {
+                warn!(block = block.number, %error, "the storage a mark needs could not be read: marks stay");
+                exact.unpatched += self.reducer.open.len() as u64;
+                self.reducer.open.clear();
+            }
+        }
     }
 
     /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of tracked

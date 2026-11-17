@@ -14,6 +14,7 @@ pub mod run;
 pub mod scan;
 mod sealed;
 pub mod start;
+mod storage;
 
 /// Writes `rows` to `path` as JSON lines, replacing the file.
 pub fn write_jsonl<'a, T: serde::Serialize + 'a>(

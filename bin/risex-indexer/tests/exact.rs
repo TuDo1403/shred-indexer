@@ -1,9 +1,19 @@
-//! A mark the reducer raises while following shreds is set from the storage words of its shred.
+//! A mark the reducer raises is set from the storage words of its shred (pending) and from the node's
+//! storage at its block (sealed).
 #![allow(clippy::unwrap_used, missing_docs)]
 
 mod common;
 
-use std::{future::pending, path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    future::pending,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use alloy::{
     primitives::{Address, B256, Log, U256, Uint},
@@ -33,11 +43,38 @@ const OM: Address = Address::repeat_byte(2);
 const MARKET: u16 = 1;
 const USER: u32 = 9;
 
-struct NoGrids;
+/// The node: the words it stores (or the failure it answers with), and how many reads it was asked for.
+struct Chain {
+    words: HashMap<(Address, U256), U256>,
+    fail: bool,
+    reads: Arc<AtomicUsize>,
+}
 
-impl BookConfigs for NoGrids {
+impl Chain {
+    fn new(words: HashMap<(Address, U256), U256>, fail: bool) -> Self {
+        Self {
+            words,
+            fail,
+            reads: Arc::default(),
+        }
+    }
+}
+
+impl BookConfigs for Chain {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no market is opened"))
+    }
+
+    async fn storage_word(&self, contract: Address, slot: U256, _: B256) -> eyre::Result<U256> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        if self.fail {
+            return Err(eyre::eyre!("the node does not serve this block yet"));
+        }
+        Ok(self
+            .words
+            .get(&(contract, slot))
+            .copied()
+            .unwrap_or_default())
     }
 }
 
@@ -110,8 +147,8 @@ fn files() -> ExactFiles {
     }
 }
 
-/// The perps manager's gaps word of Alice in market 1, as a shred's `stateChanges` text, or no words.
-fn storage(listed: bool) -> RawStorage {
+/// The perps manager's slot of Alice's gaps in market 1, and the word stored there: bid 5, ask 7.
+fn gaps_word() -> ((Address, U256), U256) {
     let f = files();
     let (roots, layout) = (
         Roots::load(&f.roots).unwrap(),
@@ -123,20 +160,34 @@ fn storage(listed: bool) -> RawStorage {
         perps_manager: PM,
         collateral_manager: Address::repeat_byte(3),
     };
-    let word = U256::from(5) | (U256::from(7) << 128);
+    let slot = slots.gaps(MARKET, USER).unwrap();
+    ((PM, slot), U256::from(5) | (U256::from(7) << 128))
+}
+
+/// That word as a shred's `stateChanges` text, or a shred that lists no word.
+fn storage(listed: bool) -> RawStorage {
+    let ((_, slot), word) = gaps_word();
     let storage = if listed {
-        format!(r#""{:#x}":"{word:#x}""#, slots.gaps(MARKET, USER).unwrap())
+        format!(r#""{slot:#x}":"{word:#x}""#)
     } else {
         String::new()
     };
     RawStorage::new(&format!(r#"{{"{PM:#x}":{{"storage":{{{storage}}}}}}}"#))
 }
 
-async fn follow(dir: &Path, storage: RawStorage) -> RunReport {
+async fn follow(dir: &Path, storage: RawStorage, chain: &Chain) -> RunReport {
+    follow_blocks(dir, vec![placement()], storage, chain).await
+}
+
+async fn follow_blocks(
+    dir: &Path,
+    blocks: Vec<Block>,
+    storage: RawStorage,
+    chain: &Chain,
+) -> RunReport {
     let snapshot = dir.join("in.snap");
     risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
-    let blocks = vec![placement()];
     let (tx, rx) = mpsc::channel(8);
     for shred in shreds(&blocks) {
         let now = std::time::Instant::now();
@@ -166,7 +217,7 @@ async fn follow(dir: &Path, storage: RawStorage) -> RunReport {
         start,
         rx,
         source,
-        &NoGrids,
+        chain,
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,
@@ -178,7 +229,8 @@ async fn follow(dir: &Path, storage: RawStorage) -> RunReport {
 #[tokio::test]
 async fn a_resting_gap_mark_is_settled_from_the_shreds_words() {
     let dir = tempfile::tempdir().unwrap();
-    let report = follow(dir.path(), storage(true)).await;
+    let chain = Chain::new(HashMap::new(), true);
+    let report = follow(dir.path(), storage(true), &chain).await;
     assert_eq!(report.inexact.get("RestingGap"), Some(&1), "{report:?}");
     assert_eq!((report.exact_patched, report.exact_unpatched), (1, 0));
 }
@@ -186,6 +238,58 @@ async fn a_resting_gap_mark_is_settled_from_the_shreds_words() {
 #[tokio::test]
 async fn a_shred_without_the_word_leaves_the_mark() {
     let dir = tempfile::tempdir().unwrap();
-    let report = follow(dir.path(), storage(false)).await;
+    let chain = Chain::new(HashMap::new(), true);
+    let report = follow(dir.path(), storage(false), &chain).await;
     assert_eq!((report.exact_patched, report.exact_unpatched), (0, 1));
+}
+
+/// Both sides settle the mark, one from the shred and one from the node, and end in the same state.
+#[tokio::test]
+async fn the_sealed_state_is_settled_from_the_node_and_equals_the_pending_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, word) = gaps_word();
+    let chain = Chain::new(HashMap::from([(key, word)]), false);
+    let report = follow(dir.path(), storage(true), &chain).await;
+    assert_eq!(
+        (report.exact_patched, report.exact_unpatched),
+        (1, 0),
+        "{report:?}"
+    );
+    assert_eq!(
+        (report.sealed_exact_patched, report.sealed_exact_unpatched),
+        (1, 0),
+        "{report:?}"
+    );
+    assert!(report.states_equal, "{report:?}");
+    assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+}
+
+/// Review Focus 4: a node that does not serve the block leaves the sealed mark, and does not stop the run.
+#[tokio::test]
+async fn a_node_that_cannot_be_read_leaves_the_sealed_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let chain = Chain::new(HashMap::new(), true);
+    let report = follow(dir.path(), storage(true), &chain).await;
+    assert_eq!(
+        (report.sealed_exact_patched, report.sealed_exact_unpatched),
+        (0, 1),
+        "{report:?}"
+    );
+    assert!(report.stopped_on.is_none(), "{report:?}");
+    assert!(!report.states_equal, "pending was settled, sealed was not");
+    assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+}
+
+/// A block with no mark makes no call to the node.
+#[tokio::test]
+async fn a_block_without_a_mark_reads_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let chain = Chain::new(HashMap::new(), false);
+    let report = follow_blocks(dir.path(), common::blocks(2), storage(false), &chain).await;
+    assert_eq!(report.blocks, 2, "{report:?}");
+    assert_eq!(chain.reads.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        (report.sealed_exact_patched, report.sealed_exact_unpatched),
+        (0, 0)
+    );
 }

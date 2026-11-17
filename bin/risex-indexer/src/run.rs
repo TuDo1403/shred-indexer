@@ -9,7 +9,7 @@
 
 use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::Arc, time::Duration};
 
-use alloy::primitives::B256;
+use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
 use risex_log::{LogHandle, LogStats};
 use risex_order::Stats;
@@ -103,6 +103,18 @@ pub trait BookConfigs {
         market: u16,
         block: B256,
     ) -> impl Future<Output = eyre::Result<(u64, u64)>> + Send;
+
+    /// The word of `slot` in `contract` at the end of the block with hash `block` (`eth_getStorageAt`). An
+    /// endpoint that cannot say reads none: the marks of the sealed state are then left as they are.
+    fn storage_word(
+        &self,
+        contract: Address,
+        slot: U256,
+        block: B256,
+    ) -> impl Future<Output = eyre::Result<U256>> + Send {
+        let _ = (contract, slot, block);
+        async { Err(eyre::eyre!("this endpoint reads no storage")) }
+    }
 }
 
 /// Why a run ended itself: what made the sealed state untrustworthy, and where.
@@ -149,6 +161,10 @@ pub struct RunReport {
     pub exact_patched: u64,
     /// See `exact_patched`.
     pub exact_unpatched: u64,
+    /// The same for the sealed state, whose marks are settled from the node's storage at their block.
+    pub sealed_exact_patched: u64,
+    /// See `sealed_exact_patched`.
+    pub sealed_exact_unpatched: u64,
     /// Logs of tracked contracts, in sealed blocks, that did not decode.
     pub undecodable: u64,
     /// Markets opened during the run whose grid the order book did not confirm.
@@ -258,11 +274,11 @@ impl RunReport {
 }
 
 /// Attempts of the `getBookConfig` call before a grid counts as unconfirmed.
-const GRID_ATTEMPTS: u32 = 5;
+pub(crate) const GRID_ATTEMPTS: u32 = 5;
 
 /// The most the confirmation of one grid holds its caller, all attempts together: in a run, the sealed
 /// blocks queue up behind it.
-const GRID_TOTAL: Duration = Duration::from_secs(10);
+pub(crate) const GRID_TOTAL: Duration = Duration::from_secs(10);
 
 /// A confirmation that took longer than this is logged.
 const GRID_SLOW: Duration = Duration::from_secs(1);
@@ -426,6 +442,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     };
     let log_ref = log.as_ref();
     let side = SealedSide::new(
+        load_exact(options, sealed_state.state.contracts())?,
         sealed_state,
         paths,
         options,

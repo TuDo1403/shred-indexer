@@ -49,11 +49,12 @@ out.
 
 | | Trigger | Work per trigger | Result | Measured per price change, 1x / 16x accounts |
 |---|---|---|---|---|
-| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 9.9 µs / 87 µs |
+| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | a 0.02 % tick: 9.9 µs / 87 µs; a 5 % move: 0.44 ms / 7.4 ms |
 | `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.2 ms / 19.5 ms (at an older commit) |
 | `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | not measured |
 
-Details, proofs and limits: [docs/architecture.md](docs/architecture.md). Each crate has its own `DESIGN.md`.
+Details, proofs and limits: [docs/architecture.md](docs/architecture.md). The detection algorithm, its scaling and
+other exchanges: [docs/health-detection.md](docs/health-detection.md). Each crate has its own `DESIGN.md`.
 
 ## Layout
 

@@ -314,6 +314,8 @@ What these numbers are not:
   `eth_call`s, which no offline benchmark covers.
 - Detection is not a liquidation. None of these figures includes building or sending a transaction.
 
+The algorithm, its cost model and how other exchanges detect: [health-detection.md](health-detection.md).
+
 ## 11. Where it stands
 
 Figures recorded 2026-11-17 on a development machine over the public endpoints; the link dominates the

@@ -28,8 +28,7 @@ those fixed, nothing differs and the timings below replace the old ones.
   (Go, 54), registered accounts (liquidator, 25,100), resting orders (4,345 in both), order exposure on 6,018 legs, and, in the
   liquidator, 5,995 positions and 3,021 collateral rows it holds as read; in Go 13,860 balances, 5,894 positions with a size and 723
   open-size keys. The liquidator holds 31 legs and 23 users stale by design (they are re-read from the chain).
-- **Memory** (live heap of the state, §7): this indexer 15.7 / 19.2 / 44.3 MiB at 1x / 4x / 16x; the liquidator 3.4 / 9.6 / 34.4; the Go
-  managers 74 MiB at 1x (not measured at 4x and 16x). They do not hold the same things (§3).
+- **Memory** (live heap of the state, §7): this indexer 15.7 / 19.2 / 44.3 MiB at 1x / 4x / 16x; the liquidator 3.4 / 9.6 / 34.4; the Go managers 59 MiB at 1x (not measured at 4x and 16x, §7). They do not hold the same things (§3).
 - **The Go start state is partly seeded** (§4): without the oracle-mark replay state, the Stork prices and the RLP loss manager.
   The Go figures are the managers' own apply cost over what the population holds, not a replay of the service's production start.
 
@@ -160,13 +159,12 @@ hold a position, without orders):
 |---|---|---|---|
 | This indexer, `State` (counting allocator) | 15.7 MiB | 19.2 MiB | 44.3 MiB |
 | Liquidator, its three worlds (counting allocator) | 3.4 MiB | 9.6 MiB | 34.4 MiB |
-| Go, the seven managers' state alone (heap in use after a collection) | 73.9 MiB | not measured | not measured |
+| Go, the seven managers' state alone (heap in use after a collection) | 58.9 MiB | not measured | not measured |
 
 Not like for like: this indexer's state is the whole mirror (every resting order with its queue position, the oracle, the
 gaps, the fee tiers, pending maker chunks); the liquidator's is positions, collateral and the tick index of orders, with most
 reads left to the chain; the Go figure includes the order manager, the order book levels, the account registry and 84,357
-stored empty positions that carry a margin mode or leverage. The update benchmark's Go process loads the anchor population
-only, so there is no 4x or 16x for it; the detection benchmark's Go state (portfolios, orders, config, marks and gaps, without
+stored empty positions that carry a margin mode or leverage. The update benchmark's Go state at 4x and 16x cannot be measured with this replication: the Go account registry is a dense slice indexed by user id, and the copies' ids start at 2^26, so restoring the 4x population allocates 4.5 GiB and the 16x 21 GiB for the registry alone, which says nothing of the state (`detector-bench mem ... go-update 4` shows it); the detection benchmark's Go state (portfolios, orders, config, marks and gaps, without
 the order book and the empty positions) was 22 / 45 / 128 MiB. This indexer's state grows less with the copies than the
 liquidator's because a copy adds positions, balances, gaps and registry rows, not books or orders.
 
@@ -191,40 +189,44 @@ liquidator's because a copy adds positions, balances, gaps and registry rows, no
 
 ## 9. Secondary: liquidation detection
 
-Measured earlier the same day on the same population, before the scope moved to state update, with the same harness
-at its first commit (`detector-bench run`), on a machine with a one-minute load of about 5.5. Not measured again since.
-These figures supersede the liquidator's recorded ones in `docs/audit/2026-11-liquidatable-monitor.md` §7.
+Measured with `detector-bench run`, first before the scope moved to state update, and again on the harness as corrected
+(§1: real perps-manager address, the Go start state fixed, `empty_leg` records in the population). The figures below are the
+rerun, taken at a one-minute load of about 5 (§9.2). Against the first measurement the counts, the flagged sets and
+the liquidator's and the Go service's detection times are unchanged within the run-to-run spread; only this indexer's step B moved
+(−41 to −54 % in a, −16 to −23 % in a2, −25 % in e), because the code under test changed: the base now includes
+`9cb66ef` (the flush compares only the markets written, and a shard recomputes only changed legs). These figures supersede the
+liquidator's recorded ones in `docs/audit/2026-11-liquidatable-monitor.md` §7.
 
 ### 9.1. What was found
 
-- **The three flag exactly the same units.** 75 pairwise comparisons per run, in two runs, none differs: not a
+- **The three flag exactly the same units.** 75 pairwise comparisons per run, in six runs, none differs: not a
   unit, not a closeout flag (§9.4). No difference to explain.
 - **For a price transaction that names every market, this indexer's incremental path is far ahead** (§9.5 a):
-  71 µs (step B) and 6.8 µs (step C) against 1.19 ms (liquidator) and 5.8 ms (Go) at 1x accounts, 975 µs and
-  8.4 µs against 21.4 ms and 105 ms at 16x. Step B is 17 to 22 times the liquidator's speed and 82 to 107 times
-  Go's; step C 176 to 2,500 times and 860 to 12,000 times. The recorded transaction moves the computed mark of
+  38 µs (step B) and 7.1 µs (step C) against 1.20 ms (liquidator) and 6.2 ms (Go) at 1x accounts, 445 µs and
+  8.5 µs against 21.4 ms and 105 ms at 16x. Step B is 31 to 48 times the liquidator's speed and 162 to 237 times
+  Go's; step C 169 to 2,500 times and 870 to 12,400 times. The recorded transaction moves the computed mark of
   one market, held by 64 legs and orders at 1x; the other two programs are told a price changed and check
   everyone.
-- **That advantage shrinks when the move is real.** The largest market down 5 %: step B 0.68 ms and step C
-  0.40 ms against the liquidator's 1.20 ms at 1x, 12.0 ms and 7.5 ms against 22.9 ms at 16x (§9.5 a2). Step B
-  is 1.8 to 1.9 times faster than the liquidator there and step C about 3 times, not 100.
-- **Results that do not favour this indexer.** Its full pass (`sweep`) is 3.5 to 4.9 times *slower* than the
-  liquidator's (6.1 ms against 1.23 ms at 1x, 77 ms against 22 ms at 16x) and only 7 to 20 % faster than the
-  Go service's (b). The liquidator's per-account check is faster (0.30 µs against 0.71 µs; 0.71 µs is `account_view`, the
-  whole margin view, not the monitor's recheck). Applying the transaction costs more here (13.7 µs against
-  2.4 µs and 5.2 µs), though the reducer does far more (§9.5 d).
-- **The Go service is the slowest at detection (a, a2, b) and per account (c)**: 4.9 to 5.4 times the
-  liquidator on the recorded transaction and 4.2 to 5.3 times on the full pass, before its three `eth_call`s
+- **That advantage shrinks when the move is real.** The largest market down 5 %: step B 0.56 ms and step C
+  0.37 ms against the liquidator's 1.24 ms at 1x, 9.3 ms and 6.4 ms against 22.1 ms at 16x (§9.5 a2). Step B
+  is 2.2 to 2.4 times faster than the liquidator there and step C about 3.4 times, not 100.
+- **Results that do not favour this indexer.** Its full pass (`sweep`) is 3.5 to 5.1 times *slower* than the
+  liquidator's (6.1 ms against 1.21 ms at 1x, 77 ms against 22 ms at 16x) and only 8 to 23 % faster than the
+  Go service's (b). The liquidator's per-account check is faster (0.29 µs against 0.71 µs; 0.71 µs is `account_view`, the
+  whole margin view, not the monitor's recheck). Applying the transaction costs more here (14.4 µs against
+  2.9 µs and 5.5 µs), though the reducer does far more (§9.5 d).
+- **The Go service is the slowest at detection (a, a2, b) and per account (c)**: 4.9 to 5.5 times the
+  liquidator on the recorded transaction and 4.3 to 5.5 times on the full pass, before its three `eth_call`s
   per candidate, which no offline run covers. It is the fastest at applying a deposit (e).
-- **The liquidator's cost is about what it was** at its latest commit: full detection 1.23 / 5.00 / 21.98 ms at
-  1x / 4x / 16x, against 1.2 / 5.0 / 19.5 ms at `c299fbe` on 2026-11-15 (13 % more at 16x, from another run
+- **The liquidator's cost is about what it was** at its latest commit: full detection 1.21 / 5.02 / 21.93 ms at
+  1x / 4x / 16x, against 1.2 / 5.0 / 19.5 ms at `c299fbe` on 2026-11-15 (12 % more at 16x, from another run
   on another load).
 
 ### 9.2. What was measured
 
 | | Commit | Entry points |
 |---|---|---|
-| This indexer | `f563825`, the base of this branch; the harness commit changes no crate | `Publisher::note_tx`, `Publisher::flush`, `Shard::apply` (with `Update::Commit`), step B (`Shard::new`) and step C (`Shard::with_wake(true)`); `risex_views::sweep` and `unhealthy` |
+| This indexer | `500a638` (`origin/main` at the rerun; the first measurement was at `f563825`, before `9cb66ef`) | `Publisher::note_tx`, `Publisher::flush`, `Shard::apply` (with `Update::Commit`), step B (`Shard::new`) and step C (`Shard::with_wake(true)`); `risex_views::sweep` and `unhealthy` |
 | `risex-liquidator` | `345f7307bc9362a80fe7e78de6d7709a8f2f98b1` (`origin/main`, fetched 2026-11-17, exported with `git archive`) | `evaluate` of `src/components/health_monitor.rs` (copied: it is private), over clones of the two watch values; `PriceWorld::update`; `AccountWorld::apply` |
 | `risex-app-backend` (Go) | `a0889cc6ba51cec3d2e29d0e7d1a1b0e557837b4` (`origin/master`, fetched 2026-11-17, exported the same way) | `DetectUnhealthyCrossAccounts` and `DetectUnhealthyIsolatedPositions` in `services/liquidation/margin_checker.go`, with the managers the service builds (`PortfolioManager`, `OrderManager`, `MarkPriceManager`, `MarketConfigManager`, `GapReplayManager`), filled through `ApplySnapshot` and `Seed` |
 
@@ -232,14 +234,14 @@ Machine: Apple M4 Max, 14 cores, 36 GiB, macOS (Darwin 27.2.0), Rust 1.96 releas
 profile: thin LTO, one codegen unit, mimalloc), Go 1.27.4 (`go.mod` asks for 1.26.4), the Go side compiled with
 `go test -c`.
 
-Load: not idle. The one-minute load average was 5.3 at the start of the run reported below and 5.8 at its end
-(14 cores). What was running: the macOS window server and a browser, the desktop app, and another session's
-live `risex-indexer` follow (about 8 % of one core). No build or benchmark ran beside the measurements.
+Load: not idle. The first measurement ran at a one-minute load average of 5.3 at its start and 5.8 at its end (14
+cores). The rerun was made after two attempts at higher load (7 to 24, from a computer-use process of another tool and builds of
+another session) that were discarded as too loaded: the two runs reported here started at 4.8 and 5.6 and ended at 5.6
+and 5.5, with the window server, the desktop app and a browser the only busy processes. Between the two runs medians differ by
+1.7 % at the median row; the first measurement's two runs differed by 7 %.
 
-Five full runs were made while building the harness; the last two are the same code. The tables are the
-first of those two. Between the two, medians differ by 7 % at the median; entries above 1 ms by up to 16 %
-(Go's 16x detection 105 ms against 121 ms, the sweep 77 ms against 88 ms) and sub-microsecond entries by up to
-30 % (the machine's clock ticks every 42 ns). The order of the programs does not change in any row of a, a2, b.
+Four more runs at the higher load gave the same flagged sets and the same counts; their medians were 4.5 % off the quiet runs at the
+median row and up to 30 % on Go's rows at 1x, which is why they were not used. (c) is timed one program after the other.
 
 ### 9.3. Method
 
@@ -301,8 +303,7 @@ programs, from the state before the transaction:
 At every row the full pass, step B, step C, the liquidator and the Go service flag the same set of units
 (users and, for isolated positions, markets), with the same closeout flag (this indexer's `Closeout`, the
 liquidator's `Verdict::Closeout`, Go's `ActionADL`). That is 5 comparisons for the recorded transaction and
-20 for the four moves at each scale: 75 per run, in two runs, with no unit flagged by one and not another. The
-1x counts are the earlier two-way harness's.
+20 for the four moves at each scale: 75 per run, in six runs, with no unit flagged by one and not another. The 1x counts are the earlier two-way harness's, and the counts of the table above and of this section's first table did not change with the corrected harness (the `empty_leg` records add no leg, account or order to the liquidator or to the detection side of Go).
 
 So there is **no difference between the three flagged sets to report, and nothing was tuned**. What the
 agreement does not show:
@@ -331,10 +332,10 @@ min / median / p99
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| this indexer, step B | 59.8 µs / 70.8 µs / 83.7 µs | 218.8 µs / 258.5 µs / 307.9 µs | 884.5 µs / 974.5 µs / 1.08 ms |
-| this indexer, step C | 4.4 µs / 6.8 µs / 10.0 µs | 4.6 µs / 8.2 µs / 12.5 µs | 5.5 µs / 8.4 µs / 12.2 µs |
-| liquidator | 1.12 ms / 1.19 ms / 1.32 ms | 4.61 ms / 5.00 ms / 5.67 ms | 19.78 ms / 21.39 ms / 22.51 ms |
-| go | 5.48 ms / 5.83 ms / 7.66 ms | 22.97 ms / 26.94 ms / 33.07 ms | 99.59 ms / 104.60 ms / 114.09 ms |
+| this indexer, step B | 19.9 µs / 38.2 µs / 56.5 µs | 85.0 µs / 123.7 µs / 158.8 µs | 360.2 µs / 444.9 µs / 567.2 µs |
+| this indexer, step C | 3.9 µs / 7.1 µs / 16.2 µs | 4.4 µs / 8.2 µs / 13.4 µs | 6.0 µs / 8.5 µs / 13.1 µs |
+| liquidator | 1.06 ms / 1.20 ms / 1.36 ms | 4.61 ms / 4.95 ms / 5.98 ms | 20.05 ms / 21.38 ms / 23.02 ms |
+| go | 5.48 ms / 6.20 ms / 7.21 ms | 24.94 ms / 27.34 ms / 29.92 ms | 99.88 ms / 105.49 ms / 113.07 ms |
 
 **a2. The largest market's mark down 5 %**
 
@@ -342,10 +343,10 @@ min / median / p99
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| this indexer, step B | 612.4 µs / 676.1 µs / 791.0 µs | 2.49 ms / 2.89 ms / 3.33 ms | 11.21 ms / 12.04 ms / 13.64 ms |
-| this indexer, step C | 326.8 µs / 399.3 µs / 527.7 µs | 1.48 ms / 1.75 ms / 2.17 ms | 6.06 ms / 7.47 ms / 10.72 ms |
-| liquidator | 1.11 ms / 1.20 ms / 1.37 ms | 4.55 ms / 5.13 ms / 6.03 ms | 21.27 ms / 22.90 ms / 26.05 ms |
-| go | 2.99 ms / 3.25 ms / 4.13 ms | 10.16 ms / 12.14 ms / 14.00 ms | 45.30 ms / 49.36 ms / 55.96 ms |
+| this indexer, step B | 429.9 µs / 556.2 µs / 693.5 µs | 1.91 ms / 2.28 ms / 2.56 ms | 8.69 ms / 9.26 ms / 10.54 ms |
+| this indexer, step C | 279.5 µs / 368.1 µs / 521.6 µs | 1.24 ms / 1.51 ms / 1.81 ms | 5.33 ms / 6.42 ms / 7.92 ms |
+| liquidator | 1.11 ms / 1.24 ms / 1.42 ms | 4.94 ms / 5.19 ms / 5.60 ms | 21.33 ms / 22.12 ms / 24.35 ms |
+| go | 3.01 ms / 3.56 ms / 4.63 ms | 10.80 ms / 12.10 ms / 14.18 ms | 44.30 ms / 46.49 ms / 53.43 ms |
 
 **b. A full pass over every account**
 
@@ -353,9 +354,9 @@ min / median / p99
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| this indexer, sweep | 5.54 ms / 6.08 ms / 8.31 ms | 16.96 ms / 18.80 ms / 21.11 ms | 71.01 ms / 77.24 ms / 92.68 ms |
-| liquidator | 1.14 ms / 1.23 ms / 1.55 ms | 4.76 ms / 5.00 ms / 5.43 ms | 20.92 ms / 21.98 ms / 26.73 ms |
-| go | 5.15 ms / 6.50 ms / 8.08 ms | 20.46 ms / 22.93 ms / 25.69 ms | 86.18 ms / 93.00 ms / 116.17 ms |
+| this indexer, sweep | 5.52 ms / 6.12 ms / 6.80 ms | 17.14 ms / 19.26 ms / 24.70 ms | 70.41 ms / 77.24 ms / 90.92 ms |
+| liquidator | 1.07 ms / 1.21 ms / 1.32 ms | 4.68 ms / 5.02 ms / 6.28 ms | 21.02 ms / 21.93 ms / 23.96 ms |
+| go | 5.26 ms / 6.62 ms / 8.02 ms | 20.68 ms / 23.62 ms / 27.46 ms | 85.92 ms / 93.36 ms / 106.74 ms |
 
 **c. One account (per-account median of 5, 1,000 accounts)**
 
@@ -363,9 +364,9 @@ min / median / p99
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| this indexer, account_view | 583 ns / 709 ns / 5.8 µs | 625 ns / 750 ns / 5.5 µs | 584 ns / 750 ns / 4.8 µs |
-| liquidator, health::cross | 210 ns / 295 ns / 1.5 µs | 229 ns / 326 ns / 1.5 µs | 339 ns / 394 ns / 1.4 µs |
-| go, evaluate*Health | 4.4 µs / 6.0 µs / 20.0 µs | 4.5 µs / 5.8 µs / 17.5 µs | 4.7 µs / 6.3 µs / 17.1 µs |
+| this indexer, account_view | 541 ns / 709 ns / 6.0 µs | 583 ns / 750 ns / 5.3 µs | 583 ns / 709 ns / 5.7 µs |
+| liquidator, health::cross | 216 ns / 291 ns / 1.5 µs | 242 ns / 317 ns / 1.6 µs | 308 ns / 395 ns / 1.5 µs |
+| go, evaluate*Health | 4.1 µs / 5.7 µs / 20.3 µs | 4.3 µs / 5.8 µs / 17.2 µs | 4.8 µs / 6.2 µs / 17.9 µs |
 
 **d. Applying the price transaction**
 
@@ -373,9 +374,9 @@ min / median / p99
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| this indexer, reducer | 8.0 µs / 13.7 µs / 22.4 µs | 8.4 µs / 17.2 µs / 26.3 µs | 9.9 µs / 17.4 µs / 22.3 µs |
-| liquidator, price indexer | 1.8 µs / 2.4 µs / 4.8 µs | 2.0 µs / 3.0 µs / 3.9 µs | 2.0 µs / 3.0 µs / 3.8 µs |
-| go, mark price manager | 4.0 µs / 5.2 µs / 10.5 µs | 4.4 µs / 6.2 µs / 13.8 µs | 5.0 µs / 6.5 µs / 13.2 µs |
+| this indexer, reducer | 7.2 µs / 14.4 µs / 17.5 µs | 8.7 µs / 16.6 µs / 25.8 µs | 10.5 µs / 16.9 µs / 26.0 µs |
+| liquidator, price indexer | 1.7 µs / 2.9 µs / 7.1 µs | 2.0 µs / 3.0 µs / 4.4 µs | 2.2 µs / 3.1 µs / 6.1 µs |
+| go, mark price manager | 4.0 µs / 5.5 µs / 8.8 µs | 4.6 µs / 6.5 µs / 13.4 µs | 4.4 µs / 6.5 µs / 10.7 µs |
 
 **e. One deposit, no price move**
 
@@ -383,35 +384,30 @@ min / median / p99
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| this indexer, step B | 749 ns / 833 ns / 1.0 µs | 791 ns / 875 ns / 1.0 µs | 791 ns / 834 ns / 958 ns |
-| this indexer, step C | 874 ns / 959 ns / 1.2 µs | 916 ns / 1.0 µs / 1.2 µs | 917 ns / 1.0 µs / 2.9 µs |
-| liquidator, apply only | 417 ns / 750 ns / 5.3 µs | 666 ns / 959 ns / 2.3 µs | 708 ns / 1.1 µs / 2.4 µs |
-| go, portfolio manager | 166 ns / 458 ns / 1.2 µs | 166 ns / 417 ns / 1.9 µs | 208 ns / 417 ns / 1.0 µs |
-
+| this indexer, step B | 541 ns / 625 ns / 708 ns | 542 ns / 625 ns / 792 ns | 499 ns / 584 ns / 709 ns |
+| this indexer, step C | 624 ns / 791 ns / 1.0 µs | 750 ns / 833 ns / 1.0 µs | 749 ns / 834 ns / 3.7 µs |
+| liquidator, apply only | 541 ns / 750 ns / 1.5 µs | 458 ns / 834 ns / 4.4 µs | 583 ns / 917 ns / 2.2 µs |
+| go, portfolio manager | 208 ns / 459 ns / 3.8 µs | 208 ns / 500 ns / 1.5 µs | 166 ns / 500 ns / 1.3 µs |
 
 Reading them:
 
-- **a.** Step C wakes accounts whose slack the move used up: none here, so 7 to 8 µs at every scale, the
+- **a.** Step C wakes accounts whose slack the move used up: none here, so 7 to 8.5 µs at every scale, the
   cost of noting, publishing the market row and committing. Step B rechecks every holder of the changed
-  market and grows 14 times from 1x to 16x (the market's legs and orders grow 6 times, and the accounts 16). The
-  liquidator and the Go service grow 18 times, with the accounts.
-- **a2.** A 5 % move of the largest market wakes many accounts and the incremental advantage mostly goes: step
-  B is 1.8 to 1.9 times ahead of the liquidator, step C about 3. Go's detection for one market is
-  faster than its full pass (3.3 ms against 6.5 ms at 1x) because it skips accounts without a position there,
+  market and grows 12 times from 1x to 16x (the market's legs and orders grow 6 times, and the accounts 16). The liquidator and the Go service grow 17 to 18 times, with the accounts.
+- **a2.** A 5 % move of the largest market wakes many accounts and the incremental advantage mostly goes: step B is 2.2 to 2.4 times ahead of the liquidator, step C about 3.4. Go's detection for one market is
+  faster than its full pass (3.6 ms against 6.6 ms at 1x) because it skips accounts without a position there,
   but it still walks every portfolio.
 - **b.** The full pass is the case this indexer does not optimise and the liquidator does: its `sweep` builds a
   whole `AccountView` (every margin number, for the API), the liquidator's `evaluate` a leaner health fold over
-  an order-exposure index it keeps current. This indexer's own pass is 4 to 5 times slower. It was not profiled
+  an order-exposure index it keeps current. This indexer's own pass is 3.5 to 5.1 times slower. It was not profiled
   here.
 - **c.** The liquidator's check is the cheapest; Go's is 20 times that (not profiled). This indexer's row is
   `account_view`; the monitor's own recheck of a unit is not a separate entry point.
 - **d.** Not comparable in breadth: the reducer applies all 56 logs and every state change they carry; the
   liquidator's price indexer and Go's mark manager only store marks. Per transaction, the other two programs
   also spend what they spend keeping their own state current from the chain, which is not measured here.
-- **e.** Step B and step C, an account change, leave a current verdict for the account in 0.8 to 1 µs. The
-  liquidator's apply (0.75 to 1.1 µs) marks the account's collateral stale; its dirty checker reads the account
-  from the chain at the next 1/16 s tick and `aggregate3`, which is not run here. The Go service's apply
-  (0.4 µs) leaves **nothing** until the next trigger: an `OracleData` transaction, or the 15 s timer; an
+- **e.** Step B and step C, an account change, leave a current verdict for the account in 0.6 to 0.8 µs. The liquidator's apply (0.75 to 0.92 µs) marks the account's collateral stale; its dirty checker reads the account
+  from the chain at the next 1/16 s tick and `aggregate3`, which is not run here. The Go service's apply (0.5 µs) leaves **nothing** until the next trigger: an `OracleData` transaction, or the 15 s timer; an
   account change alone does not trigger a check.
 
 ### 9.6. What an offline benchmark leaves out

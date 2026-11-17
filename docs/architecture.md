@@ -307,7 +307,7 @@ Measured on the 100 recorded blocks (13,023 transactions), one core, medians, 20
 | Fill | 1.0 µs | 2.2 µs | 14.3 µs |
 | Oracle price update | 7.5 µs | 2.8 µs | 9.5 µs |
 | Deposit, withdrawal or account setting | about 1 µs | about 50 µs | about 2 µs |
-| Live heap of the state, 1x / 4x / 16x accounts | 15.7 / 19.2 / 44.3 MiB | 3.4 / 9.6 / 34.4 MiB | 74 MiB at 1x |
+| Live heap of the state, 1x / 4x / 16x accounts | 15.7 / 19.2 / 44.3 MiB | 3.4 / 9.6 / 34.4 MiB | 59 MiB at 1x |
 
 ![Median time to apply one transaction, by kind](img/state-update.png)
 
@@ -336,19 +336,19 @@ Measured, medians, on one population at 1, 4 and 16 times mainnet's accounts, th
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| Recorded price transaction (names every market, moves one mark): this indexer, wake filter | 6.8 µs | 8.3 µs | 8.4 µs |
-| the same, exact recheck | 71 µs | 259 µs | 975 µs |
-| the same, `risex-liquidator` | 1.19 ms | 5.00 ms | 21.4 ms |
-| the same, Go service | 5.8 ms | 26.9 ms | 105 ms |
-| Largest market down 5 %: wake filter / exact recheck | 0.40 / 0.68 ms | 1.75 / 2.89 ms | 7.5 / 12.0 ms |
-| the same, `risex-liquidator` / Go service | 1.20 / 3.25 ms | 5.13 / 12.1 ms | 22.9 / 49.4 ms |
-| Full pass: this indexer (`sweep`) | 6.1 ms | 18.8 ms | 77 ms |
-| the same, `risex-liquidator` / Go service | 1.23 / 6.5 ms | 5.00 / 22.9 ms | 22.0 / 93 ms |
+| Recorded price transaction (names every market, moves one mark): this indexer, wake filter | 7.1 µs | 8.2 µs | 8.5 µs |
+| the same, exact recheck | 38 µs | 124 µs | 445 µs |
+| the same, `risex-liquidator` | 1.20 ms | 4.95 ms | 21.4 ms |
+| the same, Go service | 6.2 ms | 27.3 ms | 105 ms |
+| Largest market down 5 %: wake filter / exact recheck | 0.37 / 0.56 ms | 1.51 / 2.28 ms | 6.4 / 9.3 ms |
+| the same, `risex-liquidator` / Go service | 1.24 / 3.56 ms | 5.19 / 12.1 ms | 22.1 / 46.5 ms |
+| Full pass: this indexer (`sweep`) | 6.1 ms | 19.3 ms | 77 ms |
+| the same, `risex-liquidator` / Go service | 1.21 / 6.6 ms | 5.02 / 23.6 ms | 21.9 / 93 ms |
 
 ![Detection time at 1, 4 and 16 times mainnet's accounts](img/detection.png)
 
 All three flag the same units (75 comparisons, none differs; the scenarios flag 46 to 5,776 units). This
-indexer's advantage is on a small move; on a real one it is a factor 2 to 3, and its full pass is 3.5 to 4.9
+indexer's advantage is on a small move; on a real one it is a factor 2 to 3.5, and its full pass is 3.5 to 5.1
 times slower than the liquidator's.
 
 What these numbers are not:

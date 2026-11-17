@@ -198,8 +198,9 @@ impl Exact {
                     });
                 }
                 None => {
+                    // Counted in `unpatched`: a market without a book raises one per resting placement.
                     self.unpatched += 1;
-                    warn!(
+                    debug!(
                         market,
                         user,
                         ?why,

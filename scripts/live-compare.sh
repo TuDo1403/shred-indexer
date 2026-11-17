@@ -17,12 +17,15 @@ readonly METRICS='shred_to_applied shred_to_detected shred_to_verdict publish ch
 
 # The four runs of a round as one JSON array: label, exit code and report (null when it did not parse).
 round_json() {
-    local run label
+    local run label code
     for run in "$1"/*/; do
+        [[ -f ${run}report.json || -f ${run}exit ]] || continue
         label=$(basename "$run")
-        jq -c --arg label "$label" --arg exit "$(<"${run}exit")" \
-            '{label: $label, exit: ($exit | tonumber), report: .}' "${run}report.json" 2>/dev/null ||
-            jq -nc --arg label "$label" --arg exit "$(<"${run}exit")" '{label: $label, exit: ($exit | tonumber), report: null}'
+        code=$(cat "${run}exit" 2>/dev/null || echo 1)
+        # An empty or broken report is a run with no report, not a run that is left out.
+        jq -nc --arg label "$label" --arg exit "$code" \
+            '(try input catch null) as $r | {label: $label, exit: ($exit | tonumber), report: $r}' \
+            "${run}report.json" 2>/dev/null || jq -nc --arg label "$label" --arg exit "$code" '{label: $label, exit: ($exit | tonumber), report: null}'
     done | jq -s .
 }
 
@@ -67,7 +70,7 @@ summarise() {
     for round in "$dir"/round-*/; do
         [[ -d $round ]] || continue
         lines=$(round_json "$round" | summarise_round)
-        echo "== $(basename "$round"): runs in the order $(ls "$round" | paste -sd' ' -)"
+        echo "== $(basename "$round"): launch order $(cat "${round}order" 2>/dev/null || echo unknown)"
         grep -v '^verdict ' <<<"$lines"
         if [[ $(head -n 1 <<<"$lines") == valid ]]; then
             valid=$((valid + 1))
@@ -165,6 +168,14 @@ self_test() {
     mk "$dir/count/round-1" head2 0 true 100 200 400 1000
     expect "$dir/count" 'INVALID: sample counts differ by more than 5 %' "counts 10 % apart"
 
+    # A crashed binary that wrote no report: the round is invalid, not a crash of the summary.
+    mk "$dir/empty/round-1" base1 0 true 100 200 400 1000
+    mk "$dir/empty/round-1" base2 0 true 100 200 400 1000
+    mk "$dir/empty/round-1" head1 0 true 100 200 400 1000
+    mk "$dir/empty/round-1" head2 1 true 100 200 400 1000
+    : >"$dir/empty/round-1/head2/report.json"
+    expect "$dir/empty" 'INVALID: head2 exited 1' "an empty report"
+
     # A difference in two valid rounds and none in a third is not shown.
     cp -r "$dir/lower/round-1" "$dir/lower/round-2"
     mk "$dir/lower/round-3" base1 0 true 100 200 400 1000
@@ -206,6 +217,7 @@ run_rounds() {
             --block "$block" --out "$dir/start.snap" >"$dir/bootstrap.json"
         # The launch order rotates by one each round, so that no binary always starts first.
         local order=(base1 base2 head1 head2)
+        for ((i = 0; i < 4; i++)); do echo -n "${order[$(((i + round - 1) % 4))]} "; done >"$dir/order"
         for ((i = 0; i < 4; i++)); do
             label=${order[$(((i + round - 1) % 4))]}
             run=$dir/$label
@@ -216,7 +228,7 @@ run_rounds() {
                 set +e
                 "$bin" run --config "$config" --snapshot "$dir/start.snap" --ws "$ws" --rpc "$rpc" \
                     --seconds "$seconds" --out-snapshot "$run/end.snap" --out "$run" --monitor --shards 2 \
-                    "${extra[@]}" >"$run/report.json" 2>"$run/stderr.log"
+                    ${extra[@]+"${extra[@]}"} >"$run/report.json" 2>"$run/stderr.log"
                 echo $? >"$run/exit"
             ) &
         done

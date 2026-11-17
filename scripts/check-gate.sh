@@ -34,7 +34,7 @@ compare() {
         | ($t.cases[$case] // {}) as $c
         | ([$t.instr_floor_pct, ($t.instr_factor * ($c.instr_spread // 0) * 100)] | max) as $bound
         | if ($h | has($case) | not) then
-            [$case, "-", "-", "-", "FAIL", "missing from the head"]
+            [$case, "-", "-", "-", (if ($ok | index($case)) then "accepted" else "FAIL" end), "missing from the head"]
           elif ($b | has($case) | not) then
             [$case, "-", "-", "-", "new", "only in the head"]
           else
@@ -115,7 +115,10 @@ JSON
     expect bad "ten more allocations in b, over its slack" '{"a":{"instructions":1000,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1010,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
     expect bad "bytes +6 %" '{"a":{"instructions":1000,"allocs":10,"bytes":1060},"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
     # Cases missing from the head fail; a case only in the head is reported and passes; no instructions skip.
-    expect bad "c missing from the head" '{"a":{"instructions":1000,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1000,"bytes":1000}}'
+    expect bad "b missing from the head" '{"a":{"instructions":1000,"allocs":10,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
+    git commit -q --allow-empty -m $'chore: drops a case\n\nPerf-Accepted: b the case is removed on purpose'
+    expect ok "b missing and accepted" '{"a":{"instructions":1000,"allocs":10,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
+    expect bad "a missing, only b and c accepted" '{"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
     expect ok "d only in the head" "${same%\}}"',"d":{"instructions":5,"allocs":1,"bytes":1}}'
     grep -q '| d | - | - | - | new |' out.txt || { echo "self-test: d is not reported" >&2; failed=1; }
     expect ok "no instruction counts" '{"a":{"instructions":null,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'

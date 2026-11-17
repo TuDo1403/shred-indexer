@@ -5,7 +5,7 @@
 #   scripts/check-move.sh --self-test               the script's own cases, on throwaway commits
 #
 # Compared: every line of every `*.rs` under `crates/` and `bin/`, leading and trailing whitespace stripped,
-# blank lines and `use` and `mod` declarations left out (whole statements, so a `use` list that `cargo fmt`
+# blank lines and `use` statements and `mod name;` declarations left out (whole statements, so a `use` list that `cargo fmt`
 # wraps differently after a move is not a difference). Lines are counted, not ordered: a moved function
 # passes, a function whose body changed by one token does not.
 set -euo pipefail
@@ -18,7 +18,8 @@ lines_at() {
             { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
             skipping { if ($0 ~ /;$/) skipping = 0; next }
             /^$/ { next }
-            /^(pub(\([a-z]+\))? +)?(use|mod) / { if ($0 !~ /;$/) skipping = 1; next }
+            /^(pub(\([a-z]+\))? +)?mod [A-Za-z0-9_]+;/ { next }
+            /^(pub(\([a-z]+\))? +)?use / { if ($0 !~ /;/) skipping = 1; next }
             { print file "\t" $0 }'
     done < <(git ls-tree -r --name-only "$ref" -- crates bin | grep -E '\.rs$' || true)
 }
@@ -94,6 +95,13 @@ RS
     expect bad "a moved function with one token changed"
     grep -q 'a + b' "$dir/out.txt" && grep -q 'a - b' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
     grep -q 'crates/b/src/lib.rs' "$dir/out.txt" || { echo "self-test: the output does not name the file" >&2; failed=1; }
+
+    # An inline module is code, not a declaration: a change inside it is seen.
+    git reset -q --hard "$base"
+    printf 'mod tests {\n    fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/inline.rs && git add . && git commit -qm "chore: inline module"
+    base=$(git rev-parse HEAD)
+    printf 'mod tests {\n    fn f() {\n        let x = 99;\n    }\n}\n' >crates/a/src/inline.rs && git commit -qam "refactor: changes the module"
+    expect bad "a change inside an inline module"
 
     if ((failed)); then exit 1; fi
     echo "self-test: ok"

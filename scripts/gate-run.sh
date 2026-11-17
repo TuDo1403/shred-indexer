@@ -60,6 +60,12 @@ run() {
     fi
     cargo run --locked -q --release -p risex-gate --bin alloc-count >"$dir/a.jsonl"
     merge "$dir/g.jsonl" "$dir/a.jsonl" >"$out"
+    # On Linux every case has an instruction count; a null one means the output was not read, and the
+    # gate would go green on allocations alone.
+    if [[ $(uname) == Linux ]] && ! jq -e 'all(.[]; .instructions != null)' "$out" >/dev/null; then
+        echo "gate-run: a case has no instruction count: the gungraun output was not read (see its JSON)" >&2
+        return 1
+    fi
 }
 
 case ${1:-} in

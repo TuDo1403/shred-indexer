@@ -189,14 +189,27 @@ account)` at block 27,336,357: 20 of 20 (5 non-zero, 15 zero).
 
 ### Step 2: the own-cancel case
 
-No transaction of the corner was found. In the 194,940 transactions of the two recordings (900 blocks, books
-mirrored on the chain) none has a `CancelOrder` of an order of the placing account together with a resting
-`PlaceOrder` of that account in the same market (owners decoded from the order ids, `RestingOrderId` and
-`WideOrderId` as the reducer reads them); 1,903 transactions of recording 1 had a cancel and a placement in one
-market, from other accounts or the placement's own remainder. The subgraph indexes no order events (`PlaceOrder`, `CancelOrder`: no
-rows), and none of the last 1,000 marked transactions of the live run is of the corner either. So the corner
-rests on `Exact`'s unit and run tests, and on A and C above for every `RestingGap` mark of any cause: whatever
-made the gap write uncomputable, the settled gaps are the stored ones.
+The corner is common in the recordings and happened once on mainnet in a market with its book mirrored.
+
+- **Recorded transactions.** An account that cancels a resting order and places a resting order in one
+  market of one transaction (owners decoded as the reducer does: a cancelled id is a `WideOrderId` with its
+  resting bit set, owner `id >> 2`): 1,051 of 134,405 transactions in recording 1 and 379 of 60,535 in recording
+  2. With the books mirrored the reducer computed every one of them exactly (their gap words agree with the
+  shreds' in Task 1). With the books dropped each is a `RestingGap` mark, settled in A of Step 1.
+- **Against `getRestingGaps`.** The 379 transactions of recording 2 come from 8 accounts and markets; for each,
+  the settled state's gaps equal `getRestingGaps(market, account)` at block 27,336,357: 8 of 8, five of them
+  non-zero.
+- **A mark on mainnet with every book mirrored.** All four processes of the archive round of Step 4 (base and
+  head) raised one `RestingGap` mark at block 27,343,145, in market 3 for user 20164, transaction
+  `0xcde53d47...a117`: a `CancelOrder` and a `PlaceOrder` of user 20164 (ids `0x400013b11`, `0x400013b13`) in one
+  transaction, the contract's order of removal and staging being the one no log carries. Block 27,343,145 was
+  applied from receipts (the run was catching up), so the pending side could not settle it and `main` and the
+  head's pending state left it for the account's next gap write; the head's sealed side read the stored words at
+  that block (`sealed_exact_patched` 1, none left) where `getRestingGaps` at that block says `[28996583704538423,
+  46326865874630406]`. At the run's end block both end states hold `[0, 0]`, as the view does.
+
+(An earlier version of this note said that no such transaction exists in the recordings; it decoded cancelled
+ids with `id >> 1`, which is the owner of the inner `RestingOrderId` only after the id has been shifted once.)
 
 ### Step 3: the sliced liquidation
 
@@ -204,3 +217,74 @@ None found. With every book removed, the three windows of the event log (27,032,
 1,606 `Liquidate` events (the subgraph's `indexedEvent`); none of their transactions raised a `TakerFlip`
 mark, so none closed a short exactly to zero in slices. The `Ev::Liquidate` arm of the reducer is left as it
 is, with its test.
+
+### Step 4: no cost without a mark
+
+**Replays, offline (`risex-audit shadow`, 20,000 blocks of the event log from anchor 27,032,810, books
+mirrored, 2,006,734 transactions, 0 marks in every run).** 15 pairs, `main`'s audit binary and the head's,
+alternating which goes first; the replay does not go through the indexer's `Reducer`, so this shows the state
+and the reducer untouched by the change. Load 3.1 before the runs; it rose to 13.6 at the end (desktop
+processes), which is the `main` run of 2.65 s.
+
+| | `main` | head |
+|---|---|---|
+| reducer time in the replay, median (min to max) | 1,191,987 µs (1,105,326 to 2,647,138) | 1,208,263 µs (1,089,727 to 1,321,778) |
+| wall time, median (min to max) | 2.817 s (2.579 to 5.801) | 2.775 s (2.526 to 3.048) |
+
+**Allocations of the gate's ten cases (`scripts/gate-run.sh`, macOS: the instruction counts need Linux and are
+null here).** `scripts/check-gate.sh` finds every case `ok`: allocations equal in eight cases, `sweep` +105
+(+0.95 %, the case whose count moves from run to run by about 20), bytes +0.98 % in `orderer` (the empty
+map of each block buffer) and +0.36 % in `sweep`. The instruction counts are the part of the gate this machine
+cannot show: CI will, and a rise there would need a `Perf-Accepted` trailer.
+
+**Live (`scripts/live-compare.sh`, `main` against the head with `--layout` and `--roots`, `--monitor --shards
+2`, 1,200 s a round, `--force` because the link never met the script's 0.3 s limit: 0.45 to 0.84 s for one
+`eth_blockNumber`, load 2.2 to 5.3).**
+
+- *Public endpoint, three rounds.* All three rounds are invalid by the protocol: every process exited 0 with
+  `states_equal` true, but `fetch_errors` above 0 (1 to 6, in `main`'s runs too: HTTP 503 from the public node) and
+  stream gaps in several, and in rounds 1 and 2 the sample counts differ by more than 5 %. No verdict. The
+  figures still show no difference larger than one histogram bucket in any of them.
+- *Archive endpoint, one round (a second was not run).* The archive node had answered 503 for hours and was back.
+  Valid: no errors, equal states, sample counts within 0.2 %. Launch order base1 base2 head1 head2. The four
+  processes' figures (microseconds, p50 / p90 / p99):
+
+| | base1 | base2 | head1 | head2 |
+|---|---|---|---|---|
+| `shred_to_applied` | 71 / 159 / 351 | 71 / 159 / 351 | 71 / 159 / 383 | 71 / 159 / 351 |
+| `shred_to_verdict` | 143 / 287 / 575 | 143 / 287 / 575 | 143 / 287 / 575 | 143 / 287 / 575 |
+| `shred_queue` (`publish`) | 19 / 63 / 127 | 19 / 63 / 127 | 19 / 59 / 127 | 19 / 59 / 127 |
+
+  Samples: `shred_to_applied` 454,367 / 454,416 / 453,601 / 455,016. Verdict: no difference shown at any
+  percentile of `shred_to_applied`, `shred_to_detected` or `shred_to_verdict`; `publish` p90 is lower for the
+  head (one bucket). Load 2.2 before, 3.7 after. One round is one sample of the hour: the protocol wants three
+  for a verdict that holds, and this is a no-regression reading, not a proof.
+- *Head without the flags against head with them* was not run as a pair of its own: `main` against the head with
+  them is the stricter reading, since the head without the flags adds only an empty list per block.
+- *The monitor's equality* over mainnet 27,052,810 to 27,065,178 with 247 rollbacks at 1 and 2 shards
+  (`bin/risex-indexer/tests/monitor_shards.rs`, `monitor_split.rs`) is in the workspace test run, which passes
+  (see Step 6). The 247-rollback replay itself is not re-run by hand.
+
+### Step 5: verdict per kind of mark
+
+| Mark | Pending state | Sealed state | Evidence |
+|---|---|---|---|
+| `RestingGap` | exact when the shred is followed (the word, or the gaps held before the mark); left marked when the account's gaps were unknown before the mark | exact | A: 47,001 and 21,098 settled, 0 left, end states equal to the books-mirrored states and a fresh import; B: 3,966 settled; C: 20 of 20 and 8 of 8 against `getRestingGaps`; the real corner of Step 2 |
+| `TakerFlip` | exact when the shred lists the position | exact | A: 12 and 2 raised and settled; the one of B settled. The sliced liquidation (Step 3) was never met |
+| `IsolatedMakerCredit` | exact (the credit is computed once the gaps are known; its own patch is tested on constructed words) | exact (same patch) | A: raised only without settling (3 and 1); never raised with settling. No mainnet case settled by its own patch |
+
+Still marked or open:
+
+- **A pending state that starts, or rolls back, into marks it cannot see.** A mark raised in a block applied from
+  receipts is settled by the sealed side only; the pending state keeps the account unknown until its next
+  settled placement (B: 2,969 left in a run that caught up 1,200 blocks with every book dropped). With books
+  mirrored the real case was one mark in 2,246 blocks.
+- **A lost book** (its queue, not its positions, balances and gaps), **history replays** (the log carries no
+  words), **the oracle's price pinned per transaction**.
+- **A sealed read that fails** leaves the marks, counted (`sealed_exact_unpatched`).
+- **The sliced liquidation** stays marked: the arm and its test are as they were.
+
+The event the contracts could emit to make the gap case exact at the source: one event after each write of
+`restingGaps` (`LibPerpsOrders.sol:201` and `:115` at v0.1.30) carrying the account, the market and the two
+words. With it the reducer would need neither the book nor storage for `RestingGap`; it would not cover the
+flip.

@@ -90,6 +90,8 @@ Recorded, one shard, at 1, 4 and 16 times mainnet's accounts (`liquidatable-moni
 | Every market 5 % at once, wake filter | 1.62 ms | 7.12 ms | 28.2 ms |
 | Full pass | 6.6 ms | 34 ms | 172 ms |
 
+![Units rechecked for a small price tick, with and without the wake filter](img/wake-filter.png)
+
 Read these rows together. The wake filter's gain is in the common case, a small tick: 3.75 units checked
 instead of 1,121. On a large move in one market it still helps (0.44 against 0.64 ms). When every market
 moves 5 % at once it is about 7 % slower than rechecking every holder, because nearly everyone is woken
@@ -110,6 +112,8 @@ Width, at 16x accounts, time until every shard has finished a 5 % move of the la
 (`liquidatable-monitor` §3): 12.5 ms on one shard, 6.3 ms on two threads, 3.2 ms on four, 2.4 ms on eight.
 Close to proportional up to four. With threads the pending thread pays tens of microseconds for a move
 instead of the whole recheck.
+
+![Time for a 5 % move at 16 times the accounts, by number of shards](img/shards.png)
 
 What does not scale, stated plainly:
 
@@ -144,6 +148,8 @@ Measured on one population with the three programs interleaved, and all three fl
 (`docs/audit/2026-11-state-update-benchmark.md` §9). The gain is on small moves: on a 5 % move it is about three times,
 and this indexer's full pass is 3.5 to 4.9 times slower than the liquidator's. Offline: the Go service's `eth_call`s per
 candidate, every program's stream latency and all transaction sending are outside these figures.
+
+![Detection time of the three programs at 1, 4 and 16 times mainnet's accounts](img/detection.png)
 
 ## 6. Compared with other exchanges
 

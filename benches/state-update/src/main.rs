@@ -10,6 +10,7 @@ mod liquidator;
 mod ours;
 mod pop;
 mod stats;
+mod trace;
 mod update;
 
 use std::{
@@ -788,7 +789,24 @@ fn update(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
     let dump = out.join("go-end.jsonl");
     go.ask(&format!("dump {}", dump.display()));
     update::agree_go(&ended, &dump);
+    for item in go.ask("skipped").split_whitespace() {
+        let (key, n) = item.rsplit_once('=').expect("count");
+        let topic = key.split('_').next().unwrap_or("");
+        let name = topic
+            .strip_prefix("0x")
+            .and_then(|h| h.parse::<alloy_primitives::B256>().ok())
+            .and_then(|t| risex_abi::event_name(&t));
+        println!(
+            "SKIPPED by Go before the timer: {n} logs of {} ({})",
+            name.unwrap_or("an event this indexer does not name"),
+            key.split_once('_').map_or("", |x| x.1)
+        );
+    }
     println!("MEMORY go state after the blocks: {}", go.ask("mem"));
+    println!(
+        "MEMORY go managers' state alone at the anchor (no blocks, no snapshot bytes): {}",
+        go.ask("memstate")
+    );
 }
 
 /// `mem ours|liquidator <scale>`: what a program's state for the population costs in resident memory.
@@ -848,6 +866,36 @@ fn main() {
             &path(4, "go test binary"),
             args.get(5).map_or(200, |n| n.parse().expect("rounds")),
         ),
+        Some("trace") => {
+            let (fx, out) = (path(2, "fixture dir"), path(3, "export dir"));
+            let (header, start) =
+                risex_store::read(&fx.join("anchors/26946852.snap")).expect("snapshot");
+            let blocks = update::blocks(&fx, header.block + 1, header.block + 100);
+            let liq = Liq::load(&pop::read(&out.join("pop-anchor.jsonl")), header.block);
+            let mut go = Go::spawn_update(
+                &path(4, "go test binary"),
+                &out.join("pop-anchor.jsonl"),
+                &out.join("blocks.jsonl"),
+            );
+            let user: u32 = args[5].parse().expect("user");
+            let owner = start
+                .accounts()
+                .find(|(u, _)| *u == user)
+                .expect("user")
+                .1
+                .to_string()
+                .to_lowercase();
+            trace::taken_sim(&start, &blocks);
+            trace::run(
+                &start,
+                &liq,
+                &mut go,
+                &blocks,
+                user,
+                args[6].parse().expect("market"),
+                &owner,
+            );
+        }
         Some("mem") => mem(
             &path(2, "fixture dir"),
             &path(3, "export dir"),

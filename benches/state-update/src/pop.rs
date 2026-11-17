@@ -56,6 +56,16 @@ pub enum Rec {
         gap_bid: String,
         gap_ask: String,
     },
+    /// A stored position with no size that still carries a margin mode or leverage the account set, and that is
+    /// not an active leg: the next fill into it opens the position in that mode. Only the Go service needs it
+    /// (it keeps the mode on the position row); the liquidator reads legs from `getActiveMarkets` and skips it.
+    EmptyLeg {
+        user: u32,
+        market: u16,
+        last_funding: String,
+        leverage: u8,
+        margin_mode: u8,
+    },
     /// A resting order: what is still open, at its limit price.
     Order {
         user: u32,
@@ -195,6 +205,21 @@ pub fn write(path: &Path, state: &State, block: u64, scale: u32) -> std::io::Res
                 isolated_balance: p.isolated_balance.to_string(),
                 gap_bid: gaps.bid.to_string(),
                 gap_ask: gaps.ask.to_string(),
+            })?;
+        }
+    }
+    for ((market, user), p) in state.positions() {
+        if p.size == 0
+            && (p.margin_mode as u8 != 0 || p.leverage != 0)
+            && !active(state, user, market)
+            && written.contains(&user)
+        {
+            put(Rec::EmptyLeg {
+                user,
+                market,
+                last_funding: p.last_funding.to_string(),
+                leverage: p.leverage,
+                margin_mode: p.margin_mode as u8,
             })?;
         }
     }

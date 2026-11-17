@@ -82,7 +82,7 @@ impl Progress {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn stop_at(&self, block: u64, tx_index: u32) {
+    pub(crate) fn stop_at(&self, block: u64, tx_index: u32) {
         *self
             .stopped
             .lock()

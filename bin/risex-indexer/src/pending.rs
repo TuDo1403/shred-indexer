@@ -76,6 +76,8 @@ impl PendingSide {
         } = self;
         let contracts = reducer.state.contracts();
         let mut pending_errors = 0;
+        // Set when the sealed side ended before a rollback's copy came: `reducer` is not pending's state then.
+        let mut rollback_incomplete = false;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
         let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
@@ -143,6 +145,7 @@ impl PendingSide {
                 }
                 Ordered::Rollback { block, .. } => {
                     if restore(&mut reducer, &to, contracts).await.is_break() {
+                        rollback_incomplete = true;
                         return ControlFlow::Break(());
                     }
                     // No flush before the wait for the copy: that would publish verdicts from a state the
@@ -169,7 +172,8 @@ impl PendingSide {
             tokio::select! { () = hurry => {}, () = to.closed() => {}, }
         };
         let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
-        let monitor = monitor.map(|monitor| finish_monitor(monitor, &reducer.state, &progress));
+        let monitor = monitor
+            .map(|monitor| finish_monitor(monitor, &reducer.state, &progress, rollback_incomplete));
         Ok(PendingEnd {
             followed,
             reducer,
@@ -181,9 +185,10 @@ impl PendingSide {
 }
 
 /// Replaces `reducer`, which a rollback rejects, by the sealed side's copy of its state at the block before
-/// the rollback: behind every block sent before it. The state goes to the sealed side to be written over and
-/// comes back as the copy, so that the old state is freed there and not here; an empty state stands in for
-/// it meanwhile. `Break` when the sealed side ended: what pending held stays.
+/// the rollback: behind every block sent before it. The old state goes to the sealed side, which frees it
+/// there and not here; an empty state stands in for it meanwhile. `Break` when the sealed side ended, and
+/// `reducer` is then not pending's current state: the empty stand-in when the copy never came, or the state
+/// the orderer rejected when the request was refused.
 async fn restore(
     reducer: &mut Reducer,
     to: &mpsc::Sender<ToSealed>,
@@ -244,8 +249,17 @@ fn log_errors(reducer: &Reducer, failed: u64, block: u64, tx: alloy::primitives:
 /// transactions of a step: they are of transactions applied to a state that stands, so their verdicts are
 /// published as any. If the sealed side ended the run on a cause, pending may have seen nothing wrong, or
 /// ahead of the sealed side's check: the state is not to be trusted from there, and nothing will settle it.
-fn finish_monitor(mut monitor: Monitor, state: &State, progress: &Progress) -> MonitorReport {
-    monitor.flush(state);
+fn finish_monitor(
+    mut monitor: Monitor,
+    state: &State,
+    progress: &Progress,
+    rollback_incomplete: bool,
+) -> MonitorReport {
+    // Not after a rollback that did not complete: `state` is then not pending's (see `restore`) and what is
+    // noted is dropped, not published from it.
+    if !rollback_incomplete {
+        monitor.flush(state);
+    }
     if let Some((block, tx)) = progress.stopped() {
         monitor.stopped(At { block, tx });
     }
@@ -324,7 +338,91 @@ pub(crate) async fn forward(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::on_own_thread;
+    use alloy::{
+        primitives::{Address, B256, Log, U256},
+        sol_types::SolEvent,
+    };
+    use risex_abi::RisexEvents::DepositedCollateral;
+    use risex_order::Apply;
+    use risex_source::TxLogs;
+    use risex_state::state::{Contracts, State};
+
+    use super::{At, Progress, finish_monitor, on_own_thread};
+    use crate::{
+        monitor::{Monitor, MonitorOptions},
+        reducer::Reducer,
+    };
+
+    const ALICE: Address = Address::repeat_byte(0xaa);
+    const TOKEN: Address = Address::repeat_byte(0x70);
+    const CM: Address = Address::repeat_byte(3);
+
+    /// Alice (user 9) deposits 5 tokens: the transaction a monitor notes and has not published.
+    fn noted() -> (Reducer, Monitor) {
+        let contract = Address::repeat_byte;
+        let mut state = State::new(Contracts {
+            perps_manager: contract(1),
+            orders_manager: contract(2),
+            collateral_manager: CM,
+            fee_manager: contract(4),
+            funding: contract(5),
+            account_registry: contract(6),
+            oracle: contract(7),
+            stork: contract(8),
+        });
+        state.register(ALICE, 9);
+        state.set_token_decimals(TOKEN, 6);
+        let options = MonitorOptions {
+            shards: 1,
+            wake: true,
+            queue: 64,
+            shard_queue: 1_024,
+            batch: 32,
+            out: None,
+            hold: None,
+            shard_hold: None,
+        };
+        let mut reducer = Reducer::new(state);
+        let mut monitor = Monitor::start(&options, &mut reducer.state).unwrap();
+        let event = DepositedCollateral {
+            payer: ALICE,
+            receiver: ALICE,
+            token: TOKEN,
+            amount: U256::from(5_000_000),
+        };
+        let tx = TxLogs {
+            tx_index: 0,
+            tx_hash: B256::repeat_byte(1),
+            from: Default::default(),
+            first_log_index: 0,
+            logs: vec![Log {
+                address: CM,
+                data: event.encode_log_data(),
+            }],
+        };
+        reducer.apply(100, 1_000, &tx);
+        let at = At { block: 100, tx: 0 };
+        monitor.note_tx(&mut reducer.state, false, at, None);
+        assert_eq!(monitor.pending_notes(), 1);
+        (reducer, monitor)
+    }
+
+    /// A rollback the sealed side never answered leaves the loop with notes outstanding and a stand-in for
+    /// pending's state: nothing noted is published from it (its accounts would be records of an empty state),
+    /// and the doubt the sealed side's stop leaves is still told.
+    #[test]
+    fn nothing_noted_is_published_after_a_rollback_that_did_not_complete() {
+        let progress = Progress::new(99);
+        progress.stop_at(101, 0);
+        let (reducer, monitor) = noted();
+        let report = finish_monitor(monitor, &reducer.state, &progress, true);
+        assert_eq!(report.flushes, 0, "{report:?}");
+        assert_eq!(report.suspect_periods, 1, "{report:?}");
+        // What a loop that was not interrupted does: the noted accounts are published.
+        let (reducer, monitor) = noted();
+        let report = finish_monitor(monitor, &reducer.state, &Progress::new(99), false);
+        assert_eq!(report.flushes, 1, "{report:?}");
+    }
 
     /// Review Focus 3: what the thread returns never comes when it panics; that is the error, not a hang.
     #[test]

@@ -463,6 +463,16 @@ why. The pending side keeps its thread.
   `split.rs::a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished` (failed first: the panic reached the test).
   `run` was split (`finish_log`, `write_outputs`, `guarded`) to stay under the line limit.
 
+### A rollback the sealed side never answered
+
+`restore` puts an empty stand-in in `reducer` while the copy is away. If the sealed side ends meanwhile, the loop breaks with the
+stand-in in place, and the end-of-run flush would have published the noted accounts as records of an empty state. `finish_monitor`
+now flushes only when the rollback completed (the suspect notice of `stopped` still goes out); `restore`'s comment says `reducer` is
+not pending's state on `Break`. Test: `pending.rs::nothing_noted_is_published_after_a_rollback_that_did_not_complete` (failed first,
+on the signature). The run's report is not false in that case: the sealed side only ends this way on a stop cause (exit code 2,
+`stopped_on` set), a recorded-stop failure or a panic (both return an error), so `states_equal` is false because the stand-in
+differs from the sealed state, as it is for any stopped run whose pending was ahead.
+
 ### Tests added
 
 `split_thread.rs` (threaded mode): a rollback while the sealed side lags in a 300 ms grid check ends where the joined run does;

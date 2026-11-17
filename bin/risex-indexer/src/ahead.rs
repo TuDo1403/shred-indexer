@@ -13,7 +13,7 @@ use crate::drive::block_in_time;
 /// A run starts from a snapshot that is thousands of blocks old, and one block takes most of a second to
 /// fetch: one at a time, catch-up would barely outrun the chain. A block the inner source does not have
 /// yet means the caller reached the tip; from then on blocks are fetched one at a time, so that polling
-/// for the next block costs one request. When the chain is seen to be [`BEHIND`] blocks ahead again (the
+/// for the next block costs one request. When the chain is seen to be `BEHIND` blocks ahead again (the
 /// endpoint stalled, say) the full depth returns: one at a time would never close the distance.
 #[derive(Debug)]
 pub struct Ahead<B> {

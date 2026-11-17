@@ -275,7 +275,7 @@ impl<T> Future for Task<T> {
 ///
 /// While the node does not have the block yet it is asked again every `poll`. A request that fails or
 /// is not answered in time is retried after a backoff, so a broken endpoint is not hammered. Both say so
-/// in the log, at most once per [`WARN_EVERY`]: a sealed side that does not advance must be visible.
+/// in the log, at most once per `WARN_EVERY`: a sealed side that does not advance must be visible.
 ///
 /// Owns the source and hands it back, so the caller can keep one fetch in flight across its loop turns.
 pub async fn fetch<B: BlockSource>(
@@ -381,14 +381,14 @@ impl LeadTimes {
 }
 
 /// Follows the chain from block `start`: `shreds` feed pending, `sealed` is polled every `poll` for the next
-/// sealed block. Every step is handed to `on_item` in the order a [`Follower`] must apply it, with the
+/// sealed block. Every step is handed to `on_item` in the order a `Follower` must apply it, with the
 /// time the shred that produced it arrived, when there is one, and whether it is the last of those that are
 /// ready now (the end of a burst: a caller that batches its work flushes there).
 ///
 /// Ends at once when `on_item` breaks. Otherwise runs until `stop` resolves, then keeps fetching sealed
 /// blocks until every block pending holds is sealed. While it waits for those it still takes the shreds
 /// of the block pending is in, and no later one, so a stop does not look like a block cut short. If
-/// they have not sealed [`DRAIN_TIMEOUT`] after the stop, or `hurry` resolves first (a second signal),
+/// they have not sealed `DRAIN_TIMEOUT` after the stop, or `hurry` resolves first (a second signal),
 /// the run ends where the sealed side stands and the report names the blocks left unsealed.
 ///
 /// The sealed fetch, and with it the source's own tasks, runs on `fetch_on`: a block's receipts are

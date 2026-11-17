@@ -121,7 +121,7 @@ pub fn write(
     Ok(header)
 }
 
-/// The bytes of the snapshot file of `state` as of `block`, and its header: what [`write`] puts on disk,
+/// The bytes of the snapshot file of `state` as of `block`, and its header: what [`write()`] puts on disk,
 /// for a caller that keeps the file another way (compressed, say). [`decode`] reads it back.
 pub fn encode(
     chain_id: u64,

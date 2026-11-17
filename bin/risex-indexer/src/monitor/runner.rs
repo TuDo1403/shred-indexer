@@ -4,7 +4,7 @@
 use std::{
     sync::{
         Mutex,
-        mpsc::{Receiver, Sender, SyncSender, TrySendError},
+        mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -193,12 +193,15 @@ pub(super) struct Direct {
 /// What a shard thread is told.
 #[derive(Debug)]
 pub(super) enum ToShard {
-    Apply(Update),
-    /// The end of one transaction's updates, with what its changes are labelled by.
-    Commit {
+    /// The updates of one flush in the order they were published, with what its changes are labelled by: the
+    /// shard applies them and commits.
+    Updates {
         at: At,
         received: Option<Instant>,
+        updates: Vec<Update>,
     },
+    /// Forget everything: the batch of a rebuild follows.
+    Reset,
     /// A whole publish in one message, so that it fits any queue: applied in order, after which the shard
     /// tells the consumer what it holds as a full set (what a start or a rebuild finds is a state, not changes).
     Batch {
@@ -213,6 +216,8 @@ pub(super) enum ToShard {
 pub(super) struct Worker {
     pub(super) to: SyncSender<ToShard>,
     pub(super) handle: JoinHandle<WorkerEnd>,
+    /// The updates of the flush in progress, sent as one message at its commit.
+    pub(super) pending: Vec<Update>,
     /// An update was dropped: the shard is stale until it is reset and sent its accounts again.
     pub(super) behind: bool,
     /// Not before this is the rebuild tried again, and how long the wait grows to if it fails.
@@ -228,6 +233,22 @@ pub(super) struct WorkerEnd {
     pub(super) units: Vec<Unit>,
 }
 
+/// Applies `updates` in order. Returns what the shard had checked before each reset among them, which the
+/// reset forgets.
+fn apply_all(shard: &mut Shard, updates: Vec<Update>, changes: &mut Vec<Change>) -> u64 {
+    let mut rechecks = 0;
+    for update in updates {
+        if matches!(update, Update::Reset) {
+            rechecks += shard.rechecks();
+        }
+        shard.apply(update, changes);
+    }
+    rechecks
+}
+
+/// How long a shard thread that owes the consumer a full set waits for a message before it tries again.
+const OWED_RETRY: Duration = Duration::from_millis(100);
+
 pub(super) fn work(
     rx: &Receiver<ToShard>,
     mut outbox: Outbox,
@@ -235,27 +256,43 @@ pub(super) fn work(
     hold: Option<&Mutex<()>>,
 ) -> WorkerEnd {
     let (mut shard, mut changes, mut rechecks) = (Shard::with_wake(wake), Vec::new(), 0);
-    while let Ok(message) = rx.recv() {
+    let mut last = At { block: 0, tx: 0 };
+    loop {
+        // A flush that has nothing for this shard does not come here, so a full set the consumer is owed
+        // cannot wait for the next message.
+        let message = if outbox.behind {
+            match rx.recv_timeout(OWED_RETRY) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => {
+                    outbox.full(&shard, last);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(message) = rx.recv() else { break };
+            message
+        };
+        if let ToShard::Updates { at, .. } | ToShard::Batch { at, .. } = &message {
+            last = *at;
+        }
         // Held by a test while it wants the queue to fill.
         drop(hold.map(Mutex::lock));
         match message {
-            ToShard::Apply(update) => {
+            ToShard::Updates {
+                at,
+                received,
+                updates,
+            } => {
+                rechecks += apply_all(&mut shard, updates, &mut changes);
                 outbox.touched = true;
-                if matches!(update, Update::Reset) {
-                    rechecks += shard.rechecks();
-                }
-                shard.apply(update, &mut changes);
-            }
-            ToShard::Commit { at, received } => {
                 outbox.commit(&mut shard, &mut changes, at, received);
             }
+            ToShard::Reset => {
+                rechecks += apply_all(&mut shard, vec![Update::Reset], &mut changes);
+            }
             ToShard::Batch { at, updates } => {
-                for update in updates {
-                    if matches!(update, Update::Reset) {
-                        rechecks += shard.rechecks();
-                    }
-                    shard.apply(update, &mut changes);
-                }
+                rechecks += apply_all(&mut shard, updates, &mut changes);
                 changes.clear();
                 outbox.touched = false;
                 outbox.full(&shard, at);
@@ -334,11 +371,12 @@ impl<'a> Fanout<'a> {
                     outbox,
                     changes,
                 } = &mut **direct;
-                if matches!(update, Update::Commit) {
-                    self.checked += outbox.commit(shard, changes, call, received);
-                } else {
+                if !matches!(update, Update::Commit) {
                     outbox.touched = true;
                     shard.apply(update, changes);
+                } else if outbox.touched || outbox.behind {
+                    // A commit of nothing finds nothing: skipped unless the consumer is owed a full set.
+                    self.checked += outbox.commit(shard, changes, call, received);
                 }
             }
             Runner::Thread(worker) => {
@@ -346,15 +384,42 @@ impl<'a> Fanout<'a> {
                     self.report.shard_overflows += 1;
                     return;
                 }
-                let message = match update {
-                    Update::Commit => ToShard::Commit { at: call, received },
-                    update => ToShard::Apply(update),
+                if !matches!(update, Update::Commit) {
+                    worker.pending.push(update);
+                    return;
+                }
+                // shortcut: a Vec is allocated per flush and shard; recycle it through a return channel if a
+                // profile shows it.
+                if worker.pending.is_empty() {
+                    return;
+                }
+                let updates = std::mem::take(&mut worker.pending);
+                let dropped = updates.len() as u64 + 1;
+                let message = ToShard::Updates {
+                    at: call,
+                    received,
+                    updates,
                 };
-                if worker.to.try_send(message).is_err() {
-                    self.report.shard_overflows += 1;
+                if worker.to.try_send(message).is_ok() {
+                    self.report.shard_messages += 1;
+                } else {
+                    self.report.shard_overflows += dropped;
                     worker.behind = true;
                 }
             }
         }
+    }
+}
+
+impl Drop for Fanout<'_> {
+    /// Every publish ends with a commit: updates left here would go out with the next flush, under its label.
+    fn drop(&mut self) {
+        debug_assert!(
+            std::thread::panicking()
+                || self.runners.iter().all(
+                    |runner| !matches!(runner, Runner::Thread(worker) if !worker.pending.is_empty())
+                ),
+            "a publish ended without a commit"
+        );
     }
 }

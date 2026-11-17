@@ -6,27 +6,32 @@ detection, measured earlier the same day on the same population, is the secondar
 
 ## 1. What was found
 
-- **Cost.** The 100 recorded blocks (13,023 transactions) take, per round, 10.9 ms in this indexer, 6.65 ms in the
-  liquidator and 38.0 ms in the Go managers: 1.19, 1.96 and 0.34 million transactions a second on one core at the
-  median round. **This indexer is not the fastest: the liquidator is 1.6 times quicker per round**, and the Go
-  managers 3.5 times slower. Mainnet ran about 430 transactions a second in the last live run, so all three have
-  at least about 800 times the headroom.
-- **Why the liquidator is quicker, and what that does not count.** It mirrors much less: positions and collateral are
-  read from the chain by calls, and an event only marks them stale (§3). The calls are network and are not in its
-  figure. After the 100 blocks it would read 14 users' collateral and 15 legs at its next head; the rest of its state
-  was carried by events.
-- **By kind** (median per transaction, §5): an order placed or cancelled (90 % of the transactions) 0.54 µs here, 0.21 µs
-  liquidator, 2.6 µs Go; a fill 1.5, 1.3 and 5.8 µs; an oracle price update 11.3, 3.2 and 11.6 µs. The liquidator is faster in the order, fill and price kinds; a deposit, a withdrawal or an account setting costs it about 70 µs, against about 1 µs here and 3 µs in Go (§5; 12 such transactions in the blocks), and this indexer is faster on the rest (fees, registry, Stork).
-- **Agreement.** After the same blocks all three hold the same 54 marks, Go the same 54 funding accumulators and the liquidator the same 25,100 registered accounts as this indexer (§6). They differ elsewhere: the liquidator's resting-order exposure
-  differs from this indexer's on 158 of 6,018 legs and 29 of its 5,999 held positions, 3 of its 3,026 held collateral
-  rows; Go's differ on 37 of 5,888 positions, 5 of 13,860 balances and 234 of 737 resting-order keys. **On order
-  exposure the liquidator and Go agree with each other (the same example) and not with this indexer; the cause is not
-  established**, and neither side was tuned. Which program is right was not checked against contract storage here.
-- **Memory** (live heap of the state, §7): this indexer 15.7 / 19.2 / 44.3 MiB at 1x / 4x / 16x; the liquidator 3.4 / 9.6
-  / 34.4; Go 22 / 45 / 131 (heap in use, with its collector's slack). They do not hold the same things (§3).
-- **A three-way run on a partly seeded Go state.** The Go managers start from a state built from this indexer's anchor
-  snapshot, without the oracle-mark replay state, the Stork prices and the RLP loss manager (§8): the Go figures are the
-  managers' own apply cost over what the population holds, not a replay of the service's production start.
+**Correction.** An earlier version of this document (commit `5af13ec`) reported that the liquidator and the Go managers
+ended in different states from this indexer's, and that the liquidator was the fastest to update. Both came from defects in
+this harness, found by bisecting the differences to their first transaction
+([`2026-11-state-drift-of-the-other-two.md`](2026-11-state-drift-of-the-other-two.md)): the programs were given a dummy
+perps-manager address, so each dropped every `PlaceOrder` and `CancelOrder`, and the Go start state had four faults. With
+those fixed, nothing differs and the timings below replace the old ones.
+
+- **Cost.** The 100 recorded blocks (13,023 transactions) take, per round, 7.3 ms in this indexer, 23.1 ms in the liquidator and
+  152 ms in the Go managers: 1.78, 0.56 and 0.085 million transactions a second on one core at the median round. **This
+  indexer is 3.2 times quicker than the liquidator and 21 times quicker than the Go managers.** Mainnet ran about 430
+  transactions a second in the last live run, so the headroom is about 4,100, 1,300 and 200 times.
+- **By kind** (median per transaction, §5): an order placed or cancelled (90 % of the transactions) 0.38 µs here, 1.6 µs
+  liquidator, 10.2 µs Go; a fill 1.0, 2.2 and 14.3 µs. **An oracle price update is the exception: 7.5 µs here, 2.8 µs in the
+  liquidator and 9.5 µs in Go**, because this indexer recomputes the mark from the oracle inputs and the others store the mark
+  the log carries. A deposit, a withdrawal or an account setting costs the liquidator about 50 µs, against about 1 µs here and
+  2 µs in Go (12 such transactions in the blocks).
+- **The liquidator's figure leaves out its reads from the chain.** After the blocks it would read 23 users' collateral and 31 legs
+  at its next head; everything else its events carried.
+- **Agreement.** After the same blocks every field compared is identical to this indexer's (§6): marks (54), accumulated funding
+  (Go, 54), registered accounts (liquidator, 25,100), resting orders (4,345 in both), order exposure on 6,018 legs, and, in the
+  liquidator, 5,995 positions and 3,021 collateral rows it holds as read; in Go 13,860 balances, 5,894 positions with a size and 723
+  open-size keys. The liquidator holds 31 legs and 23 users stale by design (they are re-read from the chain).
+- **Memory** (live heap of the state, §7): this indexer 15.7 / 19.2 / 44.3 MiB at 1x / 4x / 16x; the liquidator 3.4 / 9.6 / 34.4; the Go
+  managers 74 MiB at 1x (not measured at 4x and 16x). They do not hold the same things (§3).
+- **The Go start state is partly seeded** (§4): without the oracle-mark replay state, the Stork prices and the RLP loss manager.
+  The Go figures are the managers' own apply cost over what the population holds, not a replay of the service's production start.
 
 ## 2. What was measured
 
@@ -38,11 +43,10 @@ detection, measured earlier the same day on the same population, is the secondar
 
 Machine: Apple M4 Max, 14 cores, 36 GiB, macOS, Rust 1.96 release builds (the indexer's profile, mimalloc), Go 1.27.4.
 
-**Load: not idle, and heavier than for the detection runs.** The one-minute load average was 18.6 before the first of the two
-runs reported here and 11.4 after the second, because another session was running on the machine (its live
-`risex-indexer` follow and builds). Medians of the two runs differ by under 1 % (10.90 and 10.87 ms per round for this
-indexer, 6.65 and 6.70 for the liquidator, 38.0 and 38.3 for Go); the 99th percentiles are the load (10 to 19 ms per round
-for this indexer).
+**Load: not idle.** The one-minute load average was 3.8 before the first of the two runs reported here and 5.2 after the second
+(14 cores); another session ran builds and a live follow on the machine. Medians per round of the two runs: 7.33 and 7.01 ms
+(this indexer), 23.13 and 23.02 ms (liquidator), 152.3 and 154.2 ms (Go); the 99th percentiles are the load. (The runs of the
+first version of this document were taken at a load of 11 to 25, and with the defect described in §1.)
 
 **Units.** The replay fixture (`fixtures/replay`): block 26,946,852's state and the next 100 blocks, 13,023 transactions with
 a log of a tracked contract, 62,146 logs. Each transaction's kind is decided once from the names of its logs' events, by
@@ -79,10 +83,10 @@ program receives its input already decoded from the recorded logs: this indexer 
 
 `benches/state-update/go/state_update_bench_test.go` is a test in package `liquidation` of an export of the backend. It builds
 the seven managers as `service.go` does and restores them from a snapshot made from this indexer's anchor population:
-registry, market config, order book levels and orders (one order per row of the book, wide order id = resting id << 1 | 1),
-portfolios (balance = stored collateral plus projected PnL, one USDC balance), accumulated funding, gaps, marks. It then
+registry, market config, order book levels and orders (one order per row of the book, wide order id = resting id << 1 | 1, with its maker fee, levels as decimals scaled by 1e18, each level's queue in the order of the order's `seq`),
+portfolios (balance = stored collateral plus projected PnL, one USDC balance; and every stored position with no size that carries a margin mode or leverage), accumulated funding, gaps, marks. The perps-manager address is the real one: the managers drop an order event of any other protocol. It then
 turns the 62,146 logs into events and calls each manager for each transaction. 1,534 logs (2.5 %) are skipped before the
-timer because the service's topic map or `FormatEvent` does not decode them; the managers returned no error in the last
+timer because the service's topic map does not contain them (SnapshotPremiumIndex 752, SetPrice 438, CollectedFees 138, DeductedFees 79, SettlementProgressed 70, AllowanceConsumed 43, CollectedBuilderFees 14); the managers returned no error in the last
 round.
 
 What the start state lacks, because there is no converter and the formats are internal: the oracle-mark replay state
@@ -96,66 +100,56 @@ min / median / p99 (n = transactions times 200 rounds; blocks times 200; rounds 
 
 | | n | This indexer | Liquidator | Go |
 |---|---|---|---|---|
-| An order placed or cancelled | 2,345,200 | 166 ns / 542 ns / 1.12 µs | 41 ns / 209 ns / 500 ns | 1.58 µs / 2.58 µs / 4.92 µs |
-| A fill | 35,600 | 584 ns / 1.54 µs / 8.54 µs | 125 ns / 1.29 µs / 19.4 µs | 958 ns / 5.83 µs / 23.7 µs |
-| An oracle price update | 77,600 | 1.00 µs / 11.3 µs / 15.7 µs | 1.58 µs / 3.17 µs / 10.2 µs | 3.67 µs / 11.6 µs / 30.5 µs |
-| A deposit or withdrawal | 200 | 708 ns / 1.33 µs / 2.04 µs | 68.6 µs / 70.3 µs / 113.2 µs | 2.71 µs / 3.46 µs / 4.46 µs |
-| An account setting | 2,200 | 208 ns / 542 ns / 2.08 µs | 43.8 µs / 70.4 µs / 156.2 µs | 1.58 µs / 2.54 µs / 5.92 µs |
-| Other (fees, registry, Stork, ...) | 143,800 | 41 ns / 125 ns / 292 ns | 41 ns / 166 ns / 375 ns | 833 ns / 1.17 µs / 2.25 µs |
-| All transactions | 2,604,600 | 41 ns / 542 ns / 11.6 µs | 41 ns / 209 ns / 7.96 µs | 833 ns / 2.54 µs / 14.4 µs |
-| A block (the sum of its transactions) | 20,000 | 46.2 µs / 86.7 µs / 306.2 µs | 24.9 µs / 47.3 µs / 187.7 µs | 113.8 µs / 291.7 µs / 1.34 ms |
-| All 13,023 transactions (a round) | 200 | 10.13 ms / 10.90 ms / 19.36 ms | 6.39 ms / 6.65 ms / 18.28 ms | 36.43 ms / 38.02 ms / 50.60 ms |
+| An order placed or cancelled | 2,345,200 | 83 ns / 375 ns / 791 ns | 250 ns / 1.58 µs / 5.38 µs | 1.38 µs / 10.2 µs / 36.9 µs |
+| A fill | 35,600 | 375 ns / 1.04 µs / 5.83 µs | 83 ns / 2.21 µs / 13.2 µs | 667 ns / 14.3 µs / 79.0 µs |
+| An oracle price update | 77,600 | 625 ns / 7.46 µs / 10.2 µs | 1.04 µs / 2.75 µs / 7.29 µs | 2.71 µs / 9.50 µs / 23.5 µs |
+| A deposit or withdrawal | 200 | 625 ns / 1.04 µs / 1.92 µs | 45.0 µs / 48.5 µs / 86.0 µs | 1.75 µs / 2.29 µs / 2.92 µs |
+| An account setting | 2,200 | 208 ns / 417 ns / 1.50 µs | 31.2 µs / 52.4 µs / 100.4 µs | 1.08 µs / 2.42 µs / 5.79 µs |
+| Other (fees, registry, Stork, ...) | 143,800 | 0 ns / 83 ns / 250 ns | 0 ns / 84 ns / 333 ns | 541 ns / 916 ns / 1.88 µs |
+| All transactions | 2,604,600 | 0 ns / 375 ns / 7.71 µs | 0 ns / 1.54 µs / 5.75 µs | 541 ns / 9.46 µs / 37.3 µs |
+| A block (the sum of its transactions) | 20,000 | 29.8 µs / 58.1 µs / 199.9 µs | 52.8 µs / 168.9 µs / 854.0 µs | 295.3 µs / 1.07 ms / 6.25 ms |
+| All 13,023 transactions (a round) | 200 | 6.95 ms / 7.33 ms / 9.11 ms | 22.07 ms / 23.13 ms / 25.11 ms | 146.78 ms / 152.35 ms / 167.84 ms |
 
-Transactions a second on one core at the median round: 1,194,524 / 1,957,978 / 342,542 (this indexer / liquidator / Go).
+Transactions a second on one core at the median round: 1,777,338 / 562,917 / 85,482 (this indexer / liquidator / Go).
 
 Reading it:
 
-- **The liquidator's apply is the cheapest because it does the least**: it decodes a log and, for most account events, marks a
-  leg or a user stale; the chain read that makes it fresh again is not run. Over these blocks that left 14 users and 15
-  legs to read at the next head. A deposit, a withdrawal or an account setting costs it about 70 µs, 50 to 130 times this indexer's, because of what its invalidation does (not profiled).
-- **This indexer's cost is the reducer's whole work**: every log changes a mirror (book queue, balances, positions, oracle,
-  gaps, fees), and the 388 price-update transactions, which recompute marks from the oracle inputs, cost 11.3 µs each. Its
-  median transaction is 0.54 µs, and its round 10.9 ms.
-- **Go is about 5 times this indexer on an order placement and 3.8 times on a fill**, and about equal on a price update. Each
-  transaction goes through seven managers, with the order manager and the order book manager each keeping their own copy of every resting order.
-- The clone that starts a round and the restore in Go are outside the timers; the liquidator's block time includes cloning
-  its three worlds once per block, as it publishes them, and this indexer's does not include `begin_block`.
+- **This indexer does the most work per transaction and is the cheapest**: its reducer mutates in place structures built for
+  that, and an order placement or cancellation costs 0.38 µs. The liquidator's order book is persistent (`imbl`) and each
+  placement or fill rebuilds its indexes (1.6 µs, 2.2 µs for a fill); the Go managers keep an order in the order manager and
+  again in the order book manager as decimals (`shopspring/decimal`) and pass each transaction through seven managers
+  (10 µs, 14 µs for a fill). Not profiled.
+- **The price update is where this indexer is slower than the liquidator** (7.5 against 2.8 µs): it recomputes each mark (the
+  median of the impact bid, impact ask and feed) from the mirrored oracle, and the liquidator stores the `markPrice` of the log.
+- **The liquidator's deposit, withdrawal and account setting cost about 50 µs** against about 1 µs here, because of what its
+  invalidation does (not profiled). There are 12 such transactions in these blocks, so it is 0.2 % of the round.
+- **What the liquidator's figure omits**: its reads from the chain. Over these blocks it left 23 users and 31 legs stale.
+- The clone that starts a round and the restore in Go are outside the timers; the liquidator's block time includes cloning its
+  three worlds once per block, as it publishes them, and this indexer's does not include `begin_block`.
 
 ## 6. Agreement of the resulting state
 
-The states each program ends in after the 100 blocks, against this indexer's, for the fields they share. Nothing was tuned,
-and a difference is not shown to be an error of the program that differs: this indexer's reducer is the one the repository
-verifies (the fixture replays to `end.snap.zst` in CI; its state was not re-checked against contract storage here).
+The states each program ends in after the 100 blocks, against this indexer's, for the fields they share. This indexer's state
+at the end of these blocks equals the chain: `risex-audit views` against the archive RPC at block 26,946,952 compared 200,800
+account numbers and 648 market numbers with the contracts' views, 0 different (checked by the session that asked for this
+benchmark, not re-run here).
 
 | Field | Liquidator | Go |
 |---|---|---|
 | Marks | 54 of 54 equal | 54 of 54 equal |
 | Accumulated funding | not held between reads | 54 of 54 equal |
 | Registered accounts | 25,100, as this indexer | not compared |
-| Balances (stored collateral plus projected PnL) | 3,026 rows held as read, 14 stale; 3 differ | 13,860 of 13,860 portfolios compared; 5 differ |
-| Positions with a size | 5,999 held as read, 15 stale; 29 differ in size, quote, funding, mode, leverage or isolated balance | this indexer 5,894, Go 5,889, 5,888 in both; 37 differ in size, quote, funding, mode or isolated balance |
-| Resting orders | 4,320 against this indexer's 4,345 | 4,341 against 4,345 |
-| Open order size per (user, market, side) | per leg (buy, sell, notional): 158 of 6,018 legs differ; it holds less on 115, more on 24; its total is 1.6 % lower | 234 of 737 keys differ |
+| Balances (stored collateral plus projected PnL) | 3,021 rows held as read, 23 stale; 0 differ | 13,860 of 13,860 portfolios; 0 differ |
+| Positions with a size | 5,995 held as read, 31 stale; 0 differ | this indexer 5,894, Go 5,894, in both 5,894; 0 differ in size, quote, funding, mode or isolated balance |
+| Resting orders | 4,345, as this indexer | 4,345, as this indexer |
+| Order exposure | per leg (buy, sell, notional): 0 of 6,018 legs differ; 8 legs only the liquidator lists | open size per (user, market, side): 0 of 723 keys differ |
 
-Examples, each the first found:
+A "stale" row is one the liquidator would read from the chain at its next head, by design: a difference there is not one. The 8
+legs only the liquidator lists are legs a placement activated (its own comment: an order that filled outright still names the
+leg it opened); not individually checked.
 
-- Liquidator, exposure: user 54, market 1: it holds buy 43,730.096 and sell 43,789.178; this indexer's view 43,731.865 and
-  43,791.555, which equals the raw sum of its open orders there (no reduce-only order). Go holds the same buy as the liquidator
-  (43,730.096) for the same key.
-- Liquidator, position: user 54, market 1: size -3.906018 against this indexer's projected -3.911617.
-- Liquidator, collateral: user 54: 3,476,633.9 against 3,478,027.2 (stored plus projected PnL). Go's first differing
-  balance is the same user with the same two values.
-- Go, position: user 127, market 1 (isolated): size 0.000098 against Go's -0.000265, isolated balance 3.96 against 2.28.
-- Go, orders: the key above.
-
-Where the other two agree with each other and not with this indexer (user 54's exposure and balance), the cause was not
-looked for beyond this: this indexer's `open_steps` is what is still open to takers (queued less claimable), and its
-exposure on the leg equals the raw open sum, so the settlement lag is not the explanation. User 54 is a market maker with a
-resting order in many markets.
-
-The population itself agreed (same marks, positions and orders) at the start: 0 of 6,017 legs differed in order exposure
-between this indexer and the liquidator before any block (the earlier two-way harness), and the detection comparison's three
-programs flagged identical sets (§9). The differences above come from applying the 100 blocks.
+Not compared: resting gaps (the liquidator reads them per leg, Go replays them), fees, the settlement queue, and anything in the
+parts of the Go service that were not driven (§4).
 
 ## 7. Memory
 
@@ -166,13 +160,15 @@ hold a position, without orders):
 |---|---|---|---|
 | This indexer, `State` (counting allocator) | 15.7 MiB | 19.2 MiB | 44.3 MiB |
 | Liquidator, its three worlds (counting allocator) | 3.4 MiB | 9.6 MiB | 34.4 MiB |
-| Go, heap in use after a collection | 21.6 MiB | 44.2 MiB | 128 MiB |
-| Go, resident size of the process (about 12 MiB of it before the state) | 74.5 MiB | 123 MiB | 270 MiB |
+| Go, the seven managers' state alone (heap in use after a collection) | 73.9 MiB | not measured | not measured |
 
 Not like for like: this indexer's state is the whole mirror (every resting order with its queue position, the oracle, the
-gaps, the fee tiers, pending maker chunks), the liquidator's is positions, collateral and the tick index of orders with
-most reads left to the chain, and the Go figure is the detection benchmark's portfolios, orders, config, marks and gaps (without
-the order book levels, which the update benchmark adds: its process holds 70 MiB heap and 142 MiB resident after the blocks, with the parsed events of the 100 blocks). This indexer's state grows less with the copies than the liquidator's because a copy adds positions, balances, gaps and registry rows, not books or orders.
+gaps, the fee tiers, pending maker chunks); the liquidator's is positions, collateral and the tick index of orders, with most
+reads left to the chain; the Go figure includes the order manager, the order book levels, the account registry and 84,357
+stored empty positions that carry a margin mode or leverage. The update benchmark's Go process loads the anchor population
+only, so there is no 4x or 16x for it; the detection benchmark's Go state (portfolios, orders, config, marks and gaps, without
+the order book and the empty positions) was 22 / 45 / 128 MiB. This indexer's state grows less with the copies than the
+liquidator's because a copy adds positions, balances, gaps and registry rows, not books or orders.
 
 ## 8. What this benchmark leaves out
 
@@ -191,7 +187,7 @@ the order book levels, which the update benchmark adds: its process holds 70 MiB
 - Kinds were assigned from the logs, so a transaction with a fill and a cancellation counts as a fill.
 - The machine was shared and loaded (§2); the Go heap is collected before each round; the Go start state is partly seeded
   (§4); the clone of each Rust program's start state is outside the timer.
-- No state was verified against contract storage: the three were compared with one another (§6).
+- Gaps, fees and the settlement queue were not compared (§6); the three states were compared with one another, and this indexer's with the chain by the session that asked for this benchmark.
 
 ## 9. Secondary: liquidation detection
 

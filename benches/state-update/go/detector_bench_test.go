@@ -67,6 +67,8 @@ type popRec struct {
 	Tick            uint32  `json:"tick"`
 	OpenSteps       uint32  `json:"open_steps"`
 	ReduceOnly      bool    `json:"reduce_only"`
+	FeePpm          int16   `json:"fee_ppm"`
+	Seq             uint16  `json:"seq"`
 	Price           string  `json:"price"`
 }
 
@@ -239,7 +241,7 @@ func load(popPath, txPath string) *detector {
 
 	ctx := context.Background()
 	logger := zap.NewNop()
-	perps := common.HexToAddress("0x0000000000000000000000000000000000000001")
+	perps := common.HexToAddress("0x53f10facfc8965750494e6965f5d6da39b41d852") // the real one: order events of any other protocol are dropped
 
 	d.configs = manager.NewMarketConfigManager(logger)
 	mustApply(d.configs.ApplySnapshot(ctx, snapshotOf("market_config", marketConfigs)))

@@ -221,14 +221,17 @@ pub struct LiqWorlds {
     pub price: PriceWorld,
 }
 
-fn addresses() -> RISExAddresses {
+/// The mainnet contracts (`config/mainnet.toml`). The liquidator and the Go service both drop an order event whose
+/// `protocol` is not the perps manager, so these must be the real ones.
+pub fn addresses() -> RISExAddresses {
+    let a = |s: &str| s.parse::<Address>().expect("address");
     RISExAddresses {
-        perps_manager: Address::ZERO,
-        funding_rate: Address::ZERO,
-        risex_oracle: Address::ZERO,
-        account_registry: Address::ZERO,
-        orders_manager: Address::ZERO,
-        collateral_manager: Address::ZERO,
+        perps_manager: a("0x53f10facfc8965750494e6965f5d6da39b41d852"),
+        funding_rate: a("0x069edf2c2a3c93b54640ae142b9f5375fe4a207a"),
+        risex_oracle: a("0x8fc4d0cf74cdf595254cb763d4c05d38df0e9503"),
+        account_registry: a("0x1238991cac4e65902c08213e79909a9c813eebc3"),
+        orders_manager: a("0xe03c1d5081eb2d0e6bfd62a949c5b12efa44f2cd"),
+        collateral_manager: a("0x2c03c7d7e2974c6599b6b108879109281ef3f818"),
         multicall3: Address::ZERO,
         risex_adapter: None,
         xlp_take_over_side_car: None,

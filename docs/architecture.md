@@ -302,22 +302,22 @@ Measured on the 100 recorded blocks (13,023 transactions), one core, medians, 20
 
 | | This indexer | `risex-liquidator` | Go service |
 |---|---|---|---|
-| All transactions (a round) | 10.9 ms | 6.65 ms | 38.0 ms |
-| Order placed or cancelled (90 % of them) | 0.54 µs | 0.21 µs | 2.6 µs |
-| Fill | 1.5 µs | 1.3 µs | 5.8 µs |
-| Oracle price update | 11.3 µs | 3.2 µs | 11.6 µs |
-| Deposit, withdrawal or account setting | about 1 µs | about 70 µs | about 3 µs |
-| Live heap of the state, 1x / 4x / 16x accounts | 15.7 / 19.2 / 44.3 MiB | 3.4 / 9.6 / 34.4 MiB | 22 / 45 / 128 MiB |
+| All transactions (a round) | 7.3 ms | 23.1 ms | 152 ms |
+| Order placed or cancelled (90 % of them) | 0.38 µs | 1.6 µs | 10.2 µs |
+| Fill | 1.0 µs | 2.2 µs | 14.3 µs |
+| Oracle price update | 7.5 µs | 2.8 µs | 9.5 µs |
+| Deposit, withdrawal or account setting | about 1 µs | about 50 µs | about 2 µs |
+| Live heap of the state, 1x / 4x / 16x accounts | 15.7 / 19.2 / 44.3 MiB | 3.4 / 9.6 / 34.4 MiB | 74 MiB at 1x |
 
 ![Median time to apply one transaction, by kind](img/state-update.png)
 
-This indexer is not the fastest: the liquidator is 1.6 times quicker per round, because it mirrors less and leaves reads to
-the chain (14 users and 15 legs over these blocks), which its figure does not include. After the blocks, all three hold
-the same marks; the liquidator's order exposure differs from this indexer's on 158 of 6,018 legs and Go's positions on 37 of
-5,888, and the liquidator and Go agree with each other on the example found. Checked against the chain at
-the last block (`risex-audit views`, 0 of 200,800 account numbers differ; user 54's stored position read directly), this
-indexer's state is the one that matches; why the other two drift over these blocks was not traced. The Go start
-state is partly seeded (no oracle-mark replay, Stork prices or RLP loss manager).
+This indexer is 3.2 times quicker than the liquidator and 21 times quicker than the Go managers per round, and slower only on
+the price update, where it recomputes the mark. The liquidator's figure leaves out its reads from the chain (23 users and 31 legs
+stale after the blocks). After the blocks all three hold identical state on every field compared (marks, funding, balances,
+positions, resting orders and their exposure), and this indexer's equals the chain at block 26,946,952. The Go start state is
+partly seeded (no oracle-mark replay, Stork prices or RLP loss manager). An earlier version of this section reported differences
+and a faster liquidator; both were defects of the benchmark harness
+(`docs/audit/2026-11-state-drift-of-the-other-two.md`).
 
 ### Detection
 

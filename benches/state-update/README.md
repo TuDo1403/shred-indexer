@@ -24,6 +24,7 @@ liquidator. Nothing here is built by `cargo build --workspace` or tested by CI.
 | `src/ours.rs` | the monitor driven as the monitor thread drives it |
 | `src/golink.rs` | the Go benchmark as a child process, one line in and one line out |
 | `src/update.rs` | the state-update rounds of this indexer and the liquidator, the Go rounds' bookkeeping, the agreement checks |
+| `src/trace.rs` | `trace`: the first transaction after which a program's value for one leg differs from this indexer's, with its logs |
 | `src/main.rs` | `export`, `update` (state update), `run` (detection) and `mem` |
 | `go/state_update_bench_test.go` | the Go side of `update`: the service's seven chain-state managers over the recorded blocks |
 | `go/detector_bench_test.go` | the Go side of `run` (detection), and the helpers both files use |
@@ -89,6 +90,11 @@ it reads.
 `update` prints `UNITS`, the `UPDATE` timings per kind, block and round for each program, then the `STATE` comparison of
 the states the programs end in (this indexer's against the liquidator's and against Go's, with an example of each
 difference). The kind of a transaction is decided from the names of its logs.
+
+`trace <fixture> <export> <go test binary> <user> <market>` replays the blocks transaction by transaction and prints, for that
+leg and its owner, the first transaction after which each of the liquidator's and Go's values differs from this indexer's
+(position, resting size, collateral, margin mode, isolated balance), with the transaction's logs decoded. It also lists any
+placement that finds more steps taken than its size (the liquidator's `taken` counter).
 
 `run` prints `COUNTS` (what each program holds), `MARKS`, `FLAGGED` and `AGREE` (the flagged sets, pair by
 pair, with an example of each unit only one side flags), `SCENARIO` (the same, after the largest market's mark

@@ -64,10 +64,10 @@ def log_axis(ax, axis):
 def state_update():
     # docs/audit/2026-11-state-update-benchmark.md §5, medians in microseconds.
     kinds = [
-        ("Deposit, withdrawal\nor account setting", 1.0, 70.0, 3.0),
-        ("Oracle price update", 11.3, 3.17, 11.6),
-        ("Fill", 1.54, 1.29, 5.83),
-        ("Order placed or cancelled\n(90 % of transactions)", 0.542, 0.209, 2.58),
+        ("Deposit or withdrawal", 1.04, 48.5, 2.29),
+        ("Oracle price update", 7.46, 2.75, 9.50),
+        ("Fill", 1.04, 2.21, 14.3),
+        ("Order placed or cancelled\n(90 % of transactions)", 0.375, 1.58, 10.2),
     ]
     fig, (ax,) = figure(9, 4.6)
     for row, (_, ours, liquidator, go) in enumerate(kinds):

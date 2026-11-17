@@ -138,6 +138,10 @@ pub struct State {
     /// for it. Not state: not encoded, not compared, not cloned.
     #[serde(skip)]
     pub(crate) touch: Report<Touched>,
+    /// The gaps [`State::forget_gaps`] discarded, `(market, user, gaps)`, while a caller asked: what a settling
+    /// of the account from storage falls back on when the slot was not written. Not state, like `touch`.
+    #[serde(skip)]
+    pub(crate) forgotten: Report<Vec<(u16, u32, Gaps)>>,
 }
 
 impl State {
@@ -169,6 +173,7 @@ impl State {
             adjust_removed: Vec::new(),
             opened_markets: Vec::new(),
             touch: Report::default(),
+            forgotten: Report::default(),
         }
     }
 
@@ -184,6 +189,20 @@ impl State {
             on,
             lists: Touched::default(),
         };
+    }
+
+    /// Turns on or off keeping the gaps that are forgotten (see [`State::take_forgotten`]). Off by default.
+    pub fn report_forgotten(&mut self, on: bool) {
+        self.forgotten = Report {
+            on,
+            lists: Vec::new(),
+        };
+    }
+
+    /// Removes and returns the gaps that were known and then forgotten since the last call, as `(market, user,
+    /// gaps)`. An account is listed once: after the first time its gaps are unknown, there is nothing to keep.
+    pub fn take_forgotten(&mut self) -> Vec<(u16, u32, Gaps)> {
+        std::mem::take(&mut self.forgotten.lists)
     }
 
     /// Whether reporting is on.
@@ -209,16 +228,18 @@ impl State {
     /// collected: a copy never reports (see `Report`), and a rollback that copied the sealed state over
     /// the pending one must not turn the pending one's reporting off.
     pub fn restore_from(&mut self, other: &Self) {
-        let on = self.touch.on;
+        let (on, keep) = (self.touch.on, self.forgotten.on);
         self.clone_from(other);
         self.touch.on = on;
+        self.forgotten.on = keep;
     }
 
     /// As [`State::restore_from`], taking `other` by value: no second copy.
     pub fn restore(&mut self, other: Self) {
-        let on = self.touch.on;
+        let (on, keep) = (self.touch.on, self.forgotten.on);
         *self = other;
         self.report_touched(on);
+        self.report_forgotten(keep);
     }
 
     pub(crate) fn touch_user(&mut self, user: u32) {
@@ -478,6 +499,11 @@ impl State {
     /// Forgets one account's gaps: a write to them could not be computed.
     pub(crate) fn forget_gaps(&mut self, market: u16, user: u32) {
         self.touch_user(user);
+        if self.forgotten.on
+            && let Some(known) = self.gaps.get(market, user)
+        {
+            self.forgotten.lists.push((market, user, known));
+        }
         self.gaps.set_unknown(market, user);
     }
     /// Declares that every non-zero gap of the market has been seeded: an account with no entry has zero

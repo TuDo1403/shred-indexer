@@ -433,6 +433,10 @@ pub async fn run<B: BlockSource + Send + 'static>(
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
     let progress = Arc::new(Progress::new(header.block));
+    // What a shred's words cannot say, the state remembers: the gaps a mark made it forget.
+    pending_state
+        .state
+        .report_forgotten(options.exact.is_some());
     let pending = PendingSide {
         exact: load_exact(options, pending_state.state.contracts())?,
         reducer: pending_state,

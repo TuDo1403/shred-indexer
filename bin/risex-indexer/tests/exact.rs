@@ -35,6 +35,7 @@ use risex_source::{
 };
 use risex_state::{
     book::Book,
+    gaps::Gaps,
     state::{Contracts, Funding, Market, State},
 };
 use tokio::sync::mpsc;
@@ -176,17 +177,18 @@ fn storage(listed: bool) -> RawStorage {
 }
 
 async fn follow(dir: &Path, storage: RawStorage, chain: &Chain) -> RunReport {
-    follow_blocks(dir, vec![placement()], storage, chain).await
+    follow_blocks(dir, state(), vec![placement()], storage, chain).await
 }
 
 async fn follow_blocks(
     dir: &Path,
+    start: State,
     blocks: Vec<Block>,
     storage: RawStorage,
     chain: &Chain,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &start).unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
     let (tx, rx) = mpsc::channel(8);
     for shred in shreds(&blocks) {
@@ -280,12 +282,37 @@ async fn a_node_that_cannot_be_read_leaves_the_sealed_mark() {
     assert!(chain.reads.load(Ordering::Relaxed) >= 1);
 }
 
+/// A gaps word the shred does not list was not written: the account keeps the gaps the state held before the
+/// mark made it forget them. The node holds the same gaps, so both sides end in one state.
+#[tokio::test]
+async fn an_unlisted_gaps_word_leaves_the_gaps_the_state_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut start = state();
+    start.seed_gaps(MARKET, USER, Gaps { bid: 3, ask: 4 });
+    let word = U256::from(3) | (U256::from(4) << 128);
+    let chain = Chain::new(HashMap::from([(gaps_word().0, word)]), false);
+    let report = follow_blocks(dir.path(), start, vec![placement()], storage(false), &chain).await;
+    assert_eq!(
+        (report.exact_patched, report.exact_unpatched),
+        (1, 0),
+        "{report:?}"
+    );
+    assert!(report.states_equal, "{report:?}");
+}
+
 /// A block with no mark makes no call to the node.
 #[tokio::test]
 async fn a_block_without_a_mark_reads_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let chain = Chain::new(HashMap::new(), false);
-    let report = follow_blocks(dir.path(), common::blocks(2), storage(false), &chain).await;
+    let report = follow_blocks(
+        dir.path(),
+        state(),
+        common::blocks(2),
+        storage(false),
+        &chain,
+    )
+    .await;
     assert_eq!(report.blocks, 2, "{report:?}");
     assert_eq!(chain.reads.load(Ordering::Relaxed), 0);
     assert_eq!(

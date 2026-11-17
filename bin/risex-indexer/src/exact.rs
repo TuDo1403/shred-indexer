@@ -30,6 +30,7 @@ use risex_layout::{
 };
 use risex_source::shred::RawStorage;
 use risex_state::{
+    gaps::Gaps,
     reduce::Inexact,
     state::{Contracts, State},
 };
@@ -186,7 +187,12 @@ impl Exact {
     pub fn patch(&mut self, reducer: &mut Reducer, words: &dyn Words) -> Vec<Patched> {
         let mut settled = Vec::new();
         for (market, user, why) in std::mem::take(&mut reducer.open) {
-            match self.settle(&mut reducer.state, words, market, user, why) {
+            let prior = reducer
+                .open_gaps
+                .iter()
+                .find(|(m, u, _)| (*m, *u) == (market, user))
+                .map(|&(_, _, gaps)| gaps);
+            match self.settle(&mut reducer.state, words, (market, user, why), prior) {
                 Some(fields) => {
                     self.patched += 1;
                     debug!(market, user, ?why, fields, "a mark settled from storage");
@@ -217,9 +223,8 @@ impl Exact {
         &self,
         state: &mut State,
         words: &dyn Words,
-        market: u16,
-        user: u32,
-        why: Inexact,
+        (market, user, why): (u16, u32, Inexact),
+        prior: Option<Gaps>,
     ) -> Option<u8> {
         let slots = self.slots();
         let (pm, cm) = (
@@ -227,8 +232,12 @@ impl Exact {
             self.contracts.collateral_manager,
         );
         if why == Inexact::RestingGap {
-            let word = words.word(pm, slots.gaps(market, user)?)?;
-            state.seed_gaps(market, user, decode_gaps(word));
+            // A word not listed was not written: the gaps are what the state held before it forgot them.
+            let gaps = match words.word(pm, slots.gaps(market, user)?) {
+                Some(word) => decode_gaps(word),
+                None => prior?,
+            };
+            state.seed_gaps(market, user, gaps);
             return Some(1);
         }
         // The position, from the slots listed: the others keep the state's value.
@@ -375,6 +384,18 @@ mod tests {
         assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 5, ask: 7 }));
         assert_eq!((exact.patched, exact.unpatched), (1, 0));
         assert!(r.open.is_empty());
+    }
+
+    /// A word that is not listed was not written: the gaps the state held before the mark stand.
+    #[test]
+    fn an_unlisted_gaps_word_leaves_the_gaps_held_before_the_mark() {
+        let mut exact = exact();
+        let mut r = reducer(&[Inexact::RestingGap]);
+        r.open_gaps.push((MARKET, USER, Gaps { bid: 3, ask: 4 }));
+        let words = std::collections::HashMap::new();
+        assert_eq!(exact.patch(&mut r, &words).len(), 1);
+        assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 3, ask: 4 }));
+        assert_eq!((exact.patched, exact.unpatched), (1, 0));
     }
 
     #[test]

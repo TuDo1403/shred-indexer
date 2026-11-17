@@ -176,8 +176,8 @@ flowchart LR
   the ordered updates it is given, so it can be a call on the pending thread, a thread of its own, or
   later another machine fed the same updates. That is how the monitor scales by width.
 - **Two filters decide whom to recheck.** A touched account, or every holder of a market whose shared
-  values changed, is rechecked exactly (step B). A pure mark move wakes only the accounts whose remaining
-  slack that move has used up (step C, `wake.rs`); it is a filter in front of the exact check, never a
+  values changed, is rechecked exactly (the *exact recheck*). A pure mark move wakes only the accounts whose remaining
+  slack that move has used up (the *wake filter*, `wake.rs`); it is a filter in front of the exact check, never a
   verdict.
 - **The consumer is never waited for.** Verdict changes go into a bounded queue; when it is full the
   message is dropped and the next one is the shard's full set.
@@ -262,7 +262,7 @@ else fans out or moves off the path.
 |---|---|---|
 | Transactions per second | the reducer, 0.5 to 0.8 µs each on one core | Mainnet ran about 430 a second in the last live run (516,000 in 20 minutes, `2026-11-hot-loop-split.md` §8); one core applies over a million. |
 | Accounts | the shards | A transaction costs what it touched, not how many accounts exist. Shards are functions of ordered updates, so more accounts means more shards, on more cores or more machines. |
-| Markets | one row per market | A price move wakes only the accounts whose slack it used up (step C), not every holder. |
+| Markets | one row per market | A price move wakes only the accounts whose slack it used up (the wake filter), not every holder. |
 | Open orders per account | running totals in the book | A market maker's fold reads totals, not its hundreds of orders. |
 | History | the event log and the stores built from it | Written on the sealed side behind a bounded channel; the pending thread never touches a disk. |
 | Readers | snapshots, the log, a read-only index | Each reader works from files; none holds a lock the live path takes. |
@@ -281,7 +281,42 @@ This is an argument from the structure and the figures above, not a proof of an 
 - The publisher's flush is still on the pending thread; its cost is plan 25.
 - Shards on other machines are designed for, not built.
 
-## 10. Where it stands
+## 10. Compared with the other two detectors
+
+Two other RISEx services find liquidatable accounts: `risex-liquidator` (Rust) and the `liquidation` service
+of `risex-app-backend` (Go). Read at `c299fbe` and `3b6829c1` (2026-11-17) respectively.
+
+| | This indexer | `risex-liquidator` | `risex-app-backend` liquidation |
+|---|---|---|---|
+| Chain input | shreds, checked against sealed receipts | shreds | `eth_subscribe logs` after an `eth_getLogs` catch-up |
+| Pending state and rollback | yes, both | not compared | none; a mismatch with a second subscriber 10 blocks behind restarts the pod |
+| What triggers a check | every transaction, for what it touched; a mark move, for whom it can have changed | a price change | an `OracleData` event, or a 15 s timer; an account change alone does not |
+| Work per trigger | touched accounts, plus accounts whose slack the move used up | every account | every portfolio is walked, even for one market |
+| Grows with accounts | on the shards | on the hot path | on the detection goroutine |
+| The result is | exact: equal to a full pass, checked on mainnet | a full pass in memory | a candidate set: each is then re-read with three `eth_call`s before acting |
+| Margin arithmetic | the contracts' libraries, ported line for line | its own | its own (`shared/margin`), `big.Int` |
+
+Measured, medians, at 1, 4 and 16 times mainnet's accounts (`docs/audit/2026-11-liquidatable-monitor.md` §7,
+2026-11-15):
+
+| | 1x | 4x | 16x |
+|---|---|---|---|
+| `risex-liquidator`, full detection per price change | 1.2 ms | 5.0 ms | 19.5 ms |
+| This indexer, a tick of 0.02 % in the largest market (the wake filter) | 9.9 µs | 25.9 µs | 87 µs |
+
+What these numbers are not:
+
+- The liquidator was measured at `c299fbe`; its `main` is 41 commits ahead and its detection code changed.
+  It has not been measured again.
+- The Go service has never been measured here, and has no benchmark of its own. Its detection can be driven
+  offline (`DetectUnhealthyCrossAccounts`, `DetectUnhealthyIsolatedPositions` take in-memory managers), so
+  a three-way run on one population is possible and not yet done. Its end-to-end time also includes the
+  `eth_call`s, which no offline benchmark covers.
+- Detection is not a liquidation. None of these figures includes building or sending a transaction.
+
+The algorithm, its cost model and how other exchanges detect: [health-detection.md](health-detection.md).
+
+## 11. Where it stands
 
 Figures recorded 2026-11-17 on a development machine over the public endpoints; the link dominates the
 tail.

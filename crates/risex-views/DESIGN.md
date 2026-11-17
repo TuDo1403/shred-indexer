@@ -3,7 +3,7 @@
 `risex-views` computes from the reducer's state what a consumer would read from the contracts' views: an
 account's margin, balances and health, a market's prices, funding and depth, and every account in one pass
 (`sweep`). It also holds the pure half of the liquidatable monitor: risk records, market rows, `verdicts`,
-the `Publisher`, the `Shard` and the wake thresholds of step C. It deliberately holds no formula of its own
+the `Publisher`, the `Shard` and the thresholds of the wake filter. It deliberately holds no formula of its own
 (the arithmetic is `risex_state::margin`), no I/O, no clock, no thread and no queue: shard threads, delivery
 to a consumer and the decision when to flush are in `bin/risex-indexer/src/monitor.rs`. A number that depends
 on something the state does not know is `None` with a reason, never a guess (`src/lib.rs`). The system around
@@ -34,7 +34,7 @@ it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" be
 | `src/risk.rs` | `RiskRecord`, `Leg`, `LegInput`, `MarketRow`, `MarketTable`; `record`, `market_row`, `verdicts` |
 | `src/publish.rs` | `Publisher`: what the reducer touched, turned into `Update`s; `At`, `shard_of` |
 | `src/shard.rs` | `Shard`: records, the table, holders per market, the unhealthy units; `Change` |
-| `src/wake.rs` | Step C: per-market running totals of mark moves and the thresholds against them |
+| `src/wake.rs` | The wake filter: per-market running totals of mark moves and the thresholds against them |
 
 ## Key types and functions
 
@@ -55,7 +55,7 @@ it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" be
   `user % shards`.
 - `Shard`: `apply(update, changes)` pushes a `Change` for every unit whose verdict changed; `units()` lists
   the units not healthy, unknown included; `bookless()` and `take_bookless_change()`; `suspect()`;
-  `with_wake(bool)` turns step C on. `Change` carries the address, the verdict, the balance and the margin.
+  `with_wake(bool)` turns the wake filter on. `Change` carries the address, the verdict, the balance and the margin.
 
 ## How it works
 
@@ -138,23 +138,23 @@ began at (`Monitor::sealed_through`,
 `apply` only notes. A `Record` replaces the account's record, updates `holders` (which accounts have a leg in
 which market) and marks the user dirty. A `Market` row replaces the table's row and marks the market dirty
 with `moved`: the absolute mark difference when both marks are known and funding, factor and `has_book` are
-unchanged, else `None`. `Reset` empties the shard and keeps the step C setting.
+unchanged, else `None`. `Reset` empties the shard and keeps the wake filter setting.
 
 `Commit` decides whom to recheck, then rechecks each once:
 
 - the dirty users;
 - if the last bookless market just got a book: every account of the shard;
-- otherwise, for each dirty market with `moved == None`, or with any move when step C is off: every holder;
-  with step C on and a pure mark move: only what `Wake::moved` returns.
+- otherwise, for each dirty market with `moved == None`, or with any move when the wake filter is off: every holder;
+  with the wake filter on and a pure mark move: only what `Wake::moved` returns.
 
 `recheck` runs `verdicts` on the record and the table, compares each unit with the tracked one (a unit not
 tracked is healthy), pushes a `Change` per difference, reports a unit that no longer exists as `Healthy` with
 no balance, and tracks the units that are not healthy, unknown included.
 
-### Step B, step C, and why step C is only a filter
+### The exact recheck, the wake filter, and why the second is only a filter
 
-Step B is the rule above without `Wake`: a touched account, or every holder of a market whose row changed, is
-rechecked exactly. Step C (`wake.rs`) narrows one case, a row in which only the mark moved.
+The exact recheck is the rule above without `Wake`: a touched account, or every holder of a market whose row changed, is
+rechecked exactly. The wake filter (`wake.rs`) narrows one case, a row in which only the mark moved.
 
 After every exact check `Wake::register` bumps the user's epoch. For a healthy unit it computes the slack
 (balance minus margin) and, per exposed market, `sens = |size| + ceil(skew * 1e18 / factor)` (for an Isolated
@@ -168,7 +168,7 @@ It is only a filter because `Wake` returns user ids and nothing else: every woke
 `recheck`, and every `Change` comes from `verdicts`. It may wake a unit that is still healthy. That it cannot
 leave asleep a unit that crossed is argued in the module header of `wake.rs`: the two mark terms of a unit
 change by at most `d * sens / 1e18 + 2` for a move `d`, nothing else in health reads a mark, and the distance
-between two marks is at most the growth of the running total. Every other change goes through step B, which
+between two marks is at most the growth of the running total. Every other change goes through the exact recheck, which
 registers the unit again.
 
 ### Unknown values
@@ -187,7 +187,7 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
   `bin/risex-indexer/tests/monitor_log.rs`.
 - **A record reproduces the view.** `verdicts(record, table)` equals the verdicts of the account's view:
   `tests/risk.rs`. Both are gathered by the one `gather` (`src/account.rs`).
-- **Step C equals step B** after every update, and its heaps stay bounded (`Wake::push`): `tests/wake.rs`.
+- **The wake filter equals the exact recheck** after every update, and its heaps stay bounded (`Wake::push`): `tests/wake.rs`.
 - **A fresh start equals the maintained shard, and a rollback equals a fresh start from the restored state:**
   `tests/monitor.rs`.
 - **A verdict that exists only between two updates of one transaction is never reported:** `Shard::apply`
@@ -230,7 +230,7 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
   field comment); found as a critical review finding (`2026-11-liquidatable-monitor.md` §8).
 - **After an oracle write every market's row is compared.** Why: a feed names no market and the oracle keeps
   no index from a feed to its markets; no new index was added (spec §5.1).
-- **Step C is kept and is the default.** Why: faster on small moves at 1x and 16x and equal to step B
+- **The wake filter is kept and is the default.** Why: faster on small moves at 1x and 16x and equal to the exact recheck
   everywhere compared; about 7 % slower only when every mark moves 5 % at once
   (`2026-11-liquidatable-monitor.md` §4).
 - **The slack is split equally over a unit's markets.** The spec (§5.3) says so and §8 left "equally or by
@@ -250,7 +250,7 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
 | A reducer error on pending | `Suspect(at)` first in the flush; `Shard::suspect()` is `Some` | tells the consumer; settles after a cleared seal or a rollback |
 | Pending replaced by sealed | the shards hold records of a state that is gone | calls `rolled_back` with the restored state |
 | A shard misses an update | nothing in the shard shows it: it is only as right as its updates | sends `Reset` and `republish` (`Monitor::recover`) |
-| Arithmetic that fails where the contract's would revert | `Unknown::Projection`, or no verdict; in step C an alert | none needed |
+| Arithmetic that fails where the contract's would revert | `Unknown::Projection`, or no verdict; in the wake filter an alert | none needed |
 | Notes spanning two blocks, or time moved with notes pending | `debug_assert` only; not checked in release | flushes first (`Monitor::before_tx`) |
 | Zero shards | `shard_of` divides by zero | the binary refuses it (`Monitor` construction, `ensure!`) |
 
@@ -260,10 +260,10 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
 |---|---|
 | `tests/account.rs`, `tests/market.rs`, `tests/sweep.rs` | The views on built states: health bands, each `Unknown`, best prices and depth, `sweep` equal to `account_view` |
 | `tests/risk.rs` | A record and the table reproduce the view, on the fixture, with the mark moved and with fills pending |
-| `tests/monitor.rs` | Step B case by case: recheck, stale feed, leverage change, dropped book, suspect, rollback, fresh start |
+| `tests/monitor.rs` | The exact recheck case by case: recheck, stale feed, leverage change, dropped book, suspect, rollback, fresh start |
 | `tests/monitor_batch.rs` | Note and flush: folded once, a batch of one is `after_tx`, a rollback with notes unflushed, equality at every flush for batches of 1, 8 and 32 |
-| `tests/monitor_replay.rs` | Equality with the full pass over the replay fixture; ignored tests after every transaction, 1 and 4 shards, steps B and C |
-| `tests/wake.rs` | Step C equal to step B and to `verdicts` on 1,500 random populations (20,000 ignored), and its corner cases |
+| `tests/monitor_replay.rs` | Equality with the full pass over the replay fixture; ignored tests after every transaction, 1 and 4 shards, the exact recheck and the wake filter |
+| `tests/wake.rs` | The wake filter equal to the exact recheck and to `verdicts` on 1,500 random populations (20,000 ignored), and its corner cases |
 
 Benchmarks: `benches/views.rs` (the views and a state clone over `RISEX_SNAPSHOT`), `benches/risk.rs`
 (`record`, `verdicts`, `risk_by_size`), `benches/monitor.rs` (1, 4 and 16 times the accounts, beside `sweep`).
@@ -274,7 +274,7 @@ Documents:
   and twelve per market equal to the chain's views in three states, 0 different.
 - [`2026-11-mark-margin-verification.md`](../../docs/audit/2026-11-mark-margin-verification.md): the margin
   fold the views call, 882 numbers of 126 accounts, 0 differing.
-- [`2026-11-liquidatable-monitor.md`](../../docs/audit/2026-11-liquidatable-monitor.md): step B and C costs,
+- [`2026-11-liquidatable-monitor.md`](../../docs/audit/2026-11-liquidatable-monitor.md): the costs of the exact recheck and the wake filter,
   equality over two mainnet ranges, the review fixes.
 - [`2026-11-monitor-loop-cost.md`](../../docs/audit/2026-11-monitor-loop-cost.md): where the cost went,
   batching, and §5: 0 differences over 12,368 blocks with 247 injected rollbacks, 1 and 4 shards.
@@ -292,7 +292,7 @@ Documents:
   (`2026-11-monitor-loop-cost.md` §8).
 - Live, a batch holds about 1.4 transactions, so batching saves little there; the live target is not met
   (`2026-11-monitor-loop-cost.md` §7).
-- Step C does not meet "under twice the 1x figure" at 16 times the accounts, and the 2 units of rounding per
+- The wake filter does not meet "under twice the 1x figure" at 16 times the accounts, and the 2 units of rounding per
   market are proven but no test fails without them (`2026-11-liquidatable-monitor.md` §4).
 - Not compared with the chain, resting on unit tests: pending maker chunks, a stale or missing mark, a market
   without a book, Isolated health (`2026-11-views-verification.md` §4, §6).

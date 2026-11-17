@@ -1,0 +1,123 @@
+//! The gate's cases run, two of them end in a state known from elsewhere, and the allocation counter is
+//! repeatable.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{collections::BTreeMap, path::Path, process::Command};
+
+use risex_gate::{CASES, MonitorReplay, Reduce};
+use risex_state::margin::Health;
+use risex_views::{Verdict, sweep, unhealthy};
+
+#[test]
+fn every_case_runs_to_completion() {
+    assert_eq!(CASES.len(), 10);
+    for case in CASES {
+        let mut data = (case.setup)();
+        (case.run)(&mut *data);
+    }
+}
+
+#[test]
+fn reduce_all_ends_in_the_recorded_end_state() {
+    let mut reduce = Reduce::all();
+    reduce.run();
+    let dir = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/replay"
+    ));
+    let recorded = zstd::decode_all(&std::fs::read(dir.join("end.snap.zst")).unwrap()[..]).unwrap();
+    let (_, recorded) = risex_store::decode(&recorded).unwrap();
+    assert!(
+        reduce.state == recorded,
+        "reduce_all no longer ends in fixtures/replay/end.snap.zst"
+    );
+}
+
+#[test]
+fn the_oracle_case_has_oracle_transactions_and_fewer_than_all() {
+    let (oracle, all) = (Reduce::oracle(), Reduce::all());
+    assert!(
+        oracle.txs() > 0,
+        "no oracle-only transactions in the fixture"
+    );
+    assert!(oracle.txs() < all.txs());
+}
+
+#[test]
+fn monitor_replay_ends_with_the_units_of_the_full_pass() {
+    let mut replay = MonitorReplay::new();
+    replay.run();
+    let mut got: Vec<(u32, Option<u16>, Health)> = replay
+        .shard
+        .units()
+        .into_iter()
+        .filter_map(|(user, market, verdict)| match verdict {
+            Verdict::Liquidatable => Some((user, market, Health::Liquidatable)),
+            Verdict::Closeout => Some((user, market, Health::Closeout)),
+            Verdict::Healthy | Verdict::Unknown => None,
+        })
+        .collect();
+    let mut want = unhealthy(&sweep(&replay.state));
+    got.sort_unstable_by_key(|unit| (unit.0, unit.1));
+    want.sort_unstable_by_key(|unit| (unit.0, unit.1));
+    assert_eq!(got, want);
+}
+
+/// One line per case from one run of the counting binary: `(allocs, bytes)` by name.
+fn count() -> BTreeMap<String, (u64, u64)> {
+    let out = Command::new(env!("CARGO_BIN_EXE_alloc-count"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                row["name"].as_str().unwrap().to_owned(),
+                (
+                    row["allocs"].as_u64().unwrap(),
+                    row["bytes"].as_u64().unwrap(),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The cases whose counts are those of the code alone. The others run code that iterates a hash map seeded
+/// at random (the state's `foldhash::fast::RandomState`), so their counts move by a few allocations between
+/// two runs of one binary; `DESIGN.md` has the measured spread.
+const STABLE: [&str; 6] = [
+    "reduce_oracle",
+    "parse_frames",
+    "orderer",
+    "decode_block",
+    "flush_widest",
+    "state_clone",
+];
+
+#[test]
+fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
+    let (first, second) = (count(), count());
+    let mut names: Vec<_> = CASES.iter().map(|case| case.name).collect();
+    names.sort_unstable();
+    assert_eq!(first.keys().map(String::as_str).collect::<Vec<_>>(), names);
+    assert!(first["state_clone"].0 > 0);
+    for (name, counts) in &first {
+        let other = second[name];
+        if STABLE.contains(&name.as_str()) {
+            assert_eq!(*counts, other, "{name}: allocations differ between runs");
+        } else {
+            let (a, b) = (counts.0, other.0);
+            assert!(
+                a.abs_diff(b) * 100 <= a,
+                "{name}: {a} against {b} allocations"
+            );
+        }
+    }
+}

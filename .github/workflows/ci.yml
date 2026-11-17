@@ -33,6 +33,22 @@ jobs:
           scripts/check-commits.sh "$range"
       - name: File length
         run: scripts/check-file-length.sh
+      - name: Source lines
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scripts/check-loc.sh --self-test
+          scripts/check-loc.sh "origin/${BASE_REF}"
+      - name: Declared move
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scripts/check-move.sh --self-test
+          if git log --format=%B "origin/${BASE_REF}..HEAD" | grep -qiE '^Move: yes$'; then
+            scripts/check-move.sh "origin/${BASE_REF}"
+          fi
       - uses: dtolnay/rust-toolchain@1.96
         with:
           components: rustfmt, clippy
@@ -54,15 +70,55 @@ jobs:
       - name: libclang for the RocksDB build
         run: sudo apt-get update -q && sudo apt-get install -y -q libclang-dev
       - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Each library alone
         run: |
           for crate in crates/*; do
-            cargo check -p "$(basename "$crate")"
+            cargo check --locked -p "$(basename "$crate")"
           done
       - name: Tests
-        run: cargo nextest run --workspace
+        run: cargo nextest run --locked --workspace
       - name: Doc tests
-        run: cargo test --workspace --doc
+        run: cargo test --locked --workspace --doc
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps
       - name: Benchmarks compile
-        run: cargo bench --workspace --no-run
+        run: cargo bench --locked --workspace --no-run
+
+  # Instructions and allocations of ten cases, the merge base against the head, in one job (scripts/check-gate.sh,
+  # crates/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared runner.
+  gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.96
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env-vars: CARGO_PROFILE_DEV_DEBUG
+      - name: Valgrind and the runner that matches the library
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+          cargo install gungraun-runner --version 0.20.0 --locked
+      - name: Compare with the merge base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scripts/gate-run.sh --self-test
+          scripts/check-gate.sh --self-test
+          base=$(git merge-base "origin/${BASE_REF}" HEAD)
+          # A branch cut before the gate existed has nothing to be compared with.
+          if ! git cat-file -e "${base}:crates/risex-gate/Cargo.toml" 2>/dev/null; then
+            echo "no baseline: the merge base ${base} has no crates/risex-gate"
+            exit 0
+          fi
+          git worktree add ../base "$base"
+          (cd ../base && "${GITHUB_WORKSPACE}/scripts/gate-run.sh" "${RUNNER_TEMP}/base.json")
+          scripts/gate-run.sh "${RUNNER_TEMP}/head.json"
+          scripts/check-gate.sh "${RUNNER_TEMP}/base.json" "${RUNNER_TEMP}/head.json" "${base}..HEAD"

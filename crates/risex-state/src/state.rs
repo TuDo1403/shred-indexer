@@ -206,7 +206,7 @@ impl State {
     }
 
     /// Replaces this state by a copy of `other` and keeps this state's reporting setting, with nothing
-    /// collected: a copy never reports (see [`Report`]), and a rollback that copied the sealed state over
+    /// collected: a copy never reports (see `Report`), and a rollback that copied the sealed state over
     /// the pending one must not turn the pending one's reporting off.
     pub fn restore_from(&mut self, other: &Self) {
         let on = self.touch.on;

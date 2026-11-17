@@ -1,0 +1,41 @@
+# Measures how much the gate's counts move between runs of one commit on a shared runner, so that its
+# thresholds come from a spread and not from a guess (docs/audit/2026-11-gates.md). Run by hand.
+name: gate-calibrate
+on:
+  # Temporary: a workflow can be run by hand only once it is on the default branch, so the first
+  # calibration runs when this branch is pushed. Removed before the branch is merged.
+  push:
+    branches: ["tudo/gates-7e41fe"]
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs of each counter on the one commit
+        default: "10"
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.96
+      - uses: Swatinem/rust-cache@v2
+      - name: Valgrind and the runner that matches the library
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q valgrind
+          cargo install gungraun-runner --version 0.20.0 --locked
+      - name: Runner details
+        run: |
+          mkdir -p out
+          { uname -a; lscpu; valgrind --version; } | tee out/runner.txt
+      - name: The raw output of one run, for the record
+        run: cargo bench --locked -p risex-gate --bench instructions -- --output-format=json >out/gungraun.jsonl
+      - name: Runs
+        run: |
+          for i in $(seq 1 "${{ inputs.runs || '10' }}"); do
+            scripts/gate-run.sh "out/run-${i}.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-calibration
+          path: out/

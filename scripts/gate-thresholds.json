@@ -1,0 +1,12 @@
+{
+  "_note": "Provisional. The allocation slacks are four times the spread of ten release runs on macOS (docs/audit/2026-11-gates.md); the instruction spreads are not yet measured, so every case is held to the 2 % floor. Replace both with the spreads of the gate-calibrate run on a shared runner.",
+  "instr_floor_pct": 2,
+  "instr_factor": 4,
+  "bytes_limit_pct": 5,
+  "cases": {
+    "reduce_all": {"allocs_stable": false, "allocs_slack_pct": 0.06},
+    "reduce_reporting": {"allocs_stable": false, "allocs_slack_pct": 0.06},
+    "monitor_replay": {"allocs_stable": false, "allocs_slack_pct": 0.02},
+    "sweep": {"allocs_stable": false, "allocs_slack_pct": 6}
+  }
+}

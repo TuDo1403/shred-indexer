@@ -102,7 +102,8 @@ cargo bench --workspace --no-run     # the benchmarks compile; drop --no-run to 
 
 `.github/workflows/ci.yml` runs the commands above on every push to `main` and every pull request, and also
 `cargo deny check` (`deny.toml`), `cargo machete`, `typos` (`typos.toml`), `scripts/check-commits.sh` and
-`scripts/check-file-length.sh`.
+`scripts/check-file-length.sh`. On a pull request it also runs `scripts/check-loc.sh`: source lines may not
+rise against the merge base unless a commit states `Lines-Added: <n> <reason>`.
 
 Commit messages follow Conventional Commits (`type(scope): subject`, at most 100 characters, no full stop at
 the end). Check them before they are made:

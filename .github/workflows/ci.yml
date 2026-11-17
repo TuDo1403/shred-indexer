@@ -33,6 +33,13 @@ jobs:
           scripts/check-commits.sh "$range"
       - name: File length
         run: scripts/check-file-length.sh
+      - name: Source lines
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scripts/check-loc.sh --self-test
+          scripts/check-loc.sh "origin/${BASE_REF}"
       - uses: dtolnay/rust-toolchain@1.96
         with:
           components: rustfmt, clippy

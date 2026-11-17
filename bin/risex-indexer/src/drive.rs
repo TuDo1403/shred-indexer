@@ -44,9 +44,11 @@ pub struct LatencyReport {
     pub shred_to_applied: Summary,
     /// One consumer call for a pending transaction.
     pub on_tx: Summary,
-    /// One consumer call for a sealed block: the sealed apply and everything the consumer does at a seal.
+    /// One consumer call for a sealed block. In `run` it is the pending side's part of a seal: the block
+    /// time, the monitor's calls and the send to the sealed side, which includes waiting on a full queue.
     pub on_seal: Summary,
-    /// One consumer call for a rollback: the copy of the sealed state over the pending one.
+    /// One consumer call for a rollback. In `run` it is the wait for the sealed side's copy of its state
+    /// and the restore of the pending state from it.
     pub on_rollback: Summary,
     /// One poll of the sealed fetch by the loop: for that long the loop took no shred. The fetch runs on
     /// its own task, so this is the poll of its handle. Whole run.
@@ -389,16 +391,22 @@ impl LeadTimes {
 /// they have not sealed [`DRAIN_TIMEOUT`] after the stop, or `hurry` resolves first (a second signal),
 /// the run ends where the sealed side stands and the report names the blocks left unsealed.
 ///
+/// The sealed fetch, and with it the source's own tasks, runs on `fetch_on`: a block's receipts are
+/// megabytes of JSON to decode, and the runtime `drive` is polled by may be a thread kept for the shreds.
+///
 /// The digest fields of the report are left for the caller.
 #[expect(
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
 )]
+// Eight because where the fetch runs is the caller's choice; a struct for them would only move the same fields.
+#[allow(clippy::too_many_arguments)]
 pub async fn drive<B: BlockSource + Send + 'static>(
     start: u64,
     mut shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
     poll: Duration,
+    fetch_on: &tokio::runtime::Handle,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     mut on_item: impl AsyncFnMut(&Ordered, Option<Instant>, bool) -> ControlFlow<()>,
@@ -424,14 +432,10 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     let mut silence_warned = None::<tokio::time::Instant>;
 
     let fetch_stats = Arc::new(FetchStats::default());
-    // On its own task: decoding a block's receipts must not keep the loop from taking shreds.
+    // On its own task: decoding a block's receipts must not keep the loop from taking shreds. A source that
+    // spawns tasks of its own (`Ahead`) spawns them from in there, so on `fetch_on` too.
     let fetch_task = |source, number| {
-        Task(tokio::spawn(fetch(
-            source,
-            number,
-            poll,
-            Arc::clone(&fetch_stats),
-        )))
+        Task(fetch_on.spawn(fetch(source, number, poll, Arc::clone(&fetch_stats))))
     };
     let mut fetching = Timed {
         inner: Box::pin(fetch_task(sealed, start)),

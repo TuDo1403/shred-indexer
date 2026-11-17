@@ -411,3 +411,20 @@ fn a_rollback_copy_keeps_reporting_on() {
     let t = touched_by(&mut pending, CM, &deposit(BOB, 1));
     assert_eq!(users(&t), BTreeSet::from([9]));
 }
+
+/// As above with the copy moved in: the setting stays this state's, whatever the copy's.
+#[test]
+fn a_rollback_copy_moved_in_keeps_the_reporting_setting() {
+    let mut sealed = state();
+    sealed.apply(&CM, &deposit(ALICE, 5_000_000)).unwrap();
+    let mut pending = reporting();
+    pending.apply(&CM, &deposit(BOB, 1_000_000)).unwrap();
+    pending.restore(sealed.clone());
+    assert_eq!(pending, sealed);
+    assert!(pending.reporting());
+    assert_eq!(pending.take_touched(), Touched::default());
+    let mut off = state();
+    off.restore(pending);
+    assert_eq!(off, sealed);
+    assert!(!off.reporting());
+}

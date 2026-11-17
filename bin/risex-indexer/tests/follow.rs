@@ -624,9 +624,18 @@ async fn follow_live_items(mut on: impl FnMut(&Ordered)) -> FollowReport {
         ControlFlow::Continue(())
     };
     let stop = tokio::time::sleep(Duration::from_secs(1));
-    let report = drive(START, rx, source, POLL, stop, pending(), on_item)
-        .await
-        .unwrap();
+    let report = drive(
+        START,
+        rx,
+        source,
+        POLL,
+        &tokio::runtime::Handle::current(),
+        stop,
+        pending(),
+        on_item,
+    )
+    .await
+    .unwrap();
     script.abort();
     assert_eq!(
         (
@@ -751,9 +760,18 @@ async fn the_fetch_task_ends_with_the_run() {
     let stop = tokio::time::sleep(Duration::from_secs(1));
     let hurry = tokio::time::sleep(Duration::from_secs(2));
     let source = Never(Arc::clone(&dropped));
-    let report = drive(START, rx, source, POLL, stop, hurry, on_item)
-        .await
-        .unwrap();
+    let report = drive(
+        START,
+        rx,
+        source,
+        POLL,
+        &tokio::runtime::Handle::current(),
+        stop,
+        hurry,
+        on_item,
+    )
+    .await
+    .unwrap();
     assert_eq!(report.unsealed, Some((START, START)));
     // The aborted task is dropped the next time the runtime turns to it.
     tokio::task::yield_now().await;
@@ -772,7 +790,17 @@ impl BlockSource for Panics {
 async fn a_panic_in_the_sealed_source_is_an_error_not_a_hang() {
     let (_tx, rx) = mpsc::channel(64);
     let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
-    let run = drive(START, rx, Panics, POLL, pending(), pending(), on_item);
+    let fetch_on = tokio::runtime::Handle::current();
+    let run = drive(
+        START,
+        rx,
+        Panics,
+        POLL,
+        &fetch_on,
+        pending(),
+        pending(),
+        on_item,
+    );
     let result = tokio::time::timeout(Duration::from_secs(60), run).await;
     assert!(result.unwrap().is_err());
 }
@@ -834,9 +862,18 @@ async fn only_the_slowest_calls_are_kept() {
     };
     let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
     let stop = tokio::time::sleep(Duration::from_secs(1));
-    let report = drive(START, rx, source, POLL, stop, pending(), on_item)
-        .await
-        .unwrap();
+    let report = drive(
+        START,
+        rx,
+        source,
+        POLL,
+        &tokio::runtime::Handle::current(),
+        stop,
+        pending(),
+        on_item,
+    )
+    .await
+    .unwrap();
     let l = &report.latency;
     assert_eq!((l.on_tx.count, l.on_seal.count), (40, 20));
     assert_eq!((l.slowest_tx.len(), l.slowest_seal.len()), (16, 8));
@@ -875,9 +912,18 @@ async fn shreds_after_a_block_sealed_from_receipts_are_timed() {
     });
     let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
     let stop = tokio::time::sleep(Duration::from_secs(1));
-    let report = drive(START, rx, source, POLL, stop, pending(), on_item)
-        .await
-        .unwrap();
+    let report = drive(
+        START,
+        rx,
+        source,
+        POLL,
+        &tokio::runtime::Handle::current(),
+        stop,
+        pending(),
+        on_item,
+    )
+    .await
+    .unwrap();
     script.abort();
     assert_eq!(
         (

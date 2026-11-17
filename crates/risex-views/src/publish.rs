@@ -228,6 +228,13 @@ impl Publisher {
         self.markets_since_seal.retain(|&(at, _)| at > block);
     }
 
+    /// The state is not to be trusted from `at` (a cause only the sealed side saw): until a
+    /// [`Update::Settled`], which nothing may send.
+    pub fn suspect(&mut self, at: At, emit: Emit<'_>) {
+        emit(None, Update::Suspect(at));
+        emit(None, Update::Commit);
+    }
+
     /// The doubt about the pending state is over: the sealed block agreed with it.
     pub fn settled(&mut self, emit: Emit<'_>) {
         emit(None, Update::Settled);

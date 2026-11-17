@@ -106,7 +106,8 @@ pub async fn run<B: BlockSource + Send + 'static>(
         ControlFlow::Continue(())
     };
     let hurry = std::future::pending();
-    let mut report = drive(start, shreds, sealed, poll, stop, hurry, on_item).await?;
+    let fetch_on = tokio::runtime::Handle::current();
+    let mut report = drive(start, shreds, sealed, poll, &fetch_on, stop, hurry, on_item).await?;
     // Pending and sealed could not be compared.
     if let Some((first, _)) = report.unsealed {
         eyre::bail!(

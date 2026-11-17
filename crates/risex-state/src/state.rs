@@ -172,6 +172,11 @@ impl State {
         }
     }
 
+    /// The contracts this state reduces events of.
+    pub const fn contracts(&self) -> Contracts {
+        self.contracts
+    }
+
     /// Turns reporting of touched accounts and markets on or off. Off by default, and off costs a branch per
     /// write. Turning it off drops what was collected.
     pub fn report_touched(&mut self, on: bool) {
@@ -207,6 +212,13 @@ impl State {
         let on = self.touch.on;
         self.clone_from(other);
         self.touch.on = on;
+    }
+
+    /// As [`State::restore_from`], taking `other` by value: no second copy.
+    pub fn restore(&mut self, other: Self) {
+        let on = self.touch.on;
+        *self = other;
+        self.report_touched(on);
     }
 
     pub(crate) fn touch_user(&mut self, user: u32) {

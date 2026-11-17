@@ -56,7 +56,7 @@ The counts are from the reruns after each fix, in this order. The liquidator's f
 
 ## 5. What was ruled out, and how
 
-- **A dropped, reordered or mis-mapped log.** After the fixes, `trace` finds no divergence in any of the 13,023 transactions for
+- **A dropped, reordered or wrongly mapped log.** After the fixes, `trace` finds no divergence in any of the 13,023 transactions for
   user 54 market 1, user 22,371 market 10, user 1,109 market 27 and user 127 market 1, in position, resting size, collateral,
   margin mode and isolated balance, in both programs. For user 6,636 market 2 it lists five rows from the first transaction on,
   which differ only in representation while the leg is inactive: this indexer lists no leg, Go lists the stored empty position

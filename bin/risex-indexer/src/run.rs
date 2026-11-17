@@ -7,7 +7,7 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{collections::BTreeMap, future::Future, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::Arc, time::Duration};
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
@@ -27,7 +27,7 @@ use crate::{
     monitor::{Monitor, MonitorOptions, MonitorReport},
     pending::{PendingSide, forward, on_thread},
     reducer::Reducer,
-    sealed::{SealedEnd, SealedSide},
+    sealed::{Progress, SealedEnd, SealedSide},
     start::Start,
     write_jsonl,
 };
@@ -404,12 +404,14 @@ where
         .map(|monitor| Monitor::start(monitor, &mut pending_state.state))
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
+    let progress = Arc::new(Progress::new(header.block));
     let pending = PendingSide {
         reducer: pending_state,
         monitor,
         to,
+        progress: Arc::clone(&progress),
     };
-    let sealed_side = SealedSide::new(sealed_state, paths, options, books, log, header);
+    let sealed_side = SealedSide::new(sealed_state, paths, options, books, log, header, progress);
     let fetch_on = tokio::runtime::Handle::current();
     let (pending, sealed_end) = if options.pending_thread {
         let (stop_to, stop_from) = oneshot::channel();

@@ -616,8 +616,14 @@ impl Monitor {
 
     /// Block `block` sealed, and pending agreed with it: what pending did before it is confirmed.
     pub fn sealed(&mut self, block: u64) {
+        self.sealed_through(block, block);
+    }
+
+    /// Block `block` sealed and pending agreed with it, when the sealed side's own checks have come as far as
+    /// `cleared`: a doubt is over only once they passed the block it began at.
+    pub fn sealed_through(&mut self, block: u64, cleared: u64) {
         self.publisher.sealed(block);
-        if self.suspect.is_some_and(|since| since.block <= block) {
+        if self.suspect.is_some_and(|since| since.block <= cleared) {
             self.suspect = None;
             let at = At { block, tx: 0 };
             let Self {
@@ -634,6 +640,28 @@ impl Monitor {
             };
             publisher.settled(&mut |to, update| fan.send(to, update));
         }
+    }
+
+    /// The run ended on a cause at `at` that the state's own errors did not announce: the state is suspect from
+    /// there for good. Nothing is done when it already is.
+    pub fn stopped(&mut self, at: At) {
+        if self.suspect.is_some() {
+            return;
+        }
+        self.suspect = Some(at);
+        let Self {
+            publisher,
+            runners,
+            report,
+            ..
+        } = self;
+        let mut fan = Fanout {
+            runners,
+            report,
+            at,
+            received: None,
+        };
+        publisher.suspect(at, &mut |to, update| fan.send(to, update));
     }
 
     /// Pending was replaced by the sealed state.

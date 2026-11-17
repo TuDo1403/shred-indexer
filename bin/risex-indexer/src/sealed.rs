@@ -4,7 +4,15 @@
 //! snapshot. A rollback asks it for a copy of its state through the same channel, so the copy is of exactly
 //! the blocks sent before the request.
 
-use std::{ops::ControlFlow, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    ops::ControlFlow,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
 
 use alloy::primitives::B256;
 use risex_log::LogHandle;
@@ -37,6 +45,46 @@ pub(crate) enum ToSealed {
     Copy(oneshot::Sender<Reducer>),
 }
 
+/// What the sealed side tells the pending side beyond the channel: how far its checks have come. The
+/// pending side runs ahead, so a seal it sees may be of a block the sealed side has not looked at yet.
+#[derive(Debug)]
+pub(crate) struct Progress {
+    /// The last block whose causes passed: a reducer error, a log that does not decode, a grid the order
+    /// book did not confirm. Starts at the snapshot's block.
+    cleared: AtomicU64,
+    /// Where the sealed side ended the run on a cause, or could not record one.
+    stopped: Mutex<Option<(u64, u32)>>,
+}
+
+impl Progress {
+    pub(crate) const fn new(snapshot_block: u64) -> Self {
+        Self {
+            cleared: AtomicU64::new(snapshot_block),
+            stopped: Mutex::new(None),
+        }
+    }
+
+    /// The last block whose causes passed.
+    pub(crate) fn cleared(&self) -> u64 {
+        self.cleared.load(Ordering::Acquire)
+    }
+
+    /// The block and transaction of the cause the sealed side ended the run on, if it did.
+    pub(crate) fn stopped(&self) -> Option<(u64, u32)> {
+        *self
+            .stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn stop_at(&self, block: u64, tx_index: u32) {
+        *self
+            .stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((block, tx_index));
+    }
+}
+
 /// The sealed side, from the snapshot the run started at to the end of the run.
 pub(crate) struct SealedSide<'a, G> {
     /// The sealed state.
@@ -48,6 +96,8 @@ pub(crate) struct SealedSide<'a, G> {
     log: Option<LogHandle>,
     /// The snapshot the run started from: its chain, and the block before the first one applied.
     header: Header,
+    /// Shared with the pending side.
+    progress: Arc<Progress>,
     /// What this side saw.
     report: RunReport,
     /// Block, hash and timestamp of the last block applied.
@@ -91,8 +141,10 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         books: &'a G,
         log: Option<LogHandle>,
         header: Header,
+        progress: Arc<Progress>,
     ) -> Self {
         Self {
+            progress,
             reducer,
             paths,
             options,
@@ -190,6 +242,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                     eyre::Report::new(error)
                         .wrap_err("recording the stop in the event log directory"),
                 );
+                self.progress.stop_at(first.block, first.tx_index);
                 return ControlFlow::Break(());
             }
         }
@@ -213,9 +266,12 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             .min_by_key(|c| c.tx_index)
             .filter(|_| stop)
         {
+            self.progress.stop_at(first.block, first.tx_index);
             self.report.stopped_on = Some(first);
             return ControlFlow::Break(());
         }
+        // Not on a stop: with `OnError::Continue` the operator chose to go on past the causes.
+        self.progress.cleared.store(block.number, Ordering::Release);
 
         if from_shreds && self.report.catch_up_blocks.is_none() {
             let blocks = block.number - self.report.start_block;

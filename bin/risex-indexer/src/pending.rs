@@ -17,6 +17,7 @@ use std::{
 use eyre::{WrapErr, eyre};
 use risex_order::{Apply, Ordered};
 use risex_source::{BlockSource, shred::StreamItem};
+use risex_state::state::State;
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
@@ -25,7 +26,7 @@ use crate::{
     drive::{FollowReport, drive},
     monitor::{Monitor, MonitorReport},
     reducer::Reducer,
-    sealed::ToSealed,
+    sealed::{Progress, ToSealed},
 };
 
 /// The pending side, from the snapshot the run started at to the end of the run.
@@ -36,6 +37,8 @@ pub(crate) struct PendingSide {
     pub(crate) monitor: Option<Monitor>,
     /// To the sealed side.
     pub(crate) to: mpsc::Sender<ToSealed>,
+    /// How far the sealed side's checks have come.
+    pub(crate) progress: Arc<Progress>,
 }
 
 /// How the pending side ended.
@@ -69,6 +72,7 @@ impl PendingSide {
             mut reducer,
             mut monitor,
             to,
+            progress,
         } = self;
         let mut pending_errors = 0;
         let mut sealed_backlog_max = 0;
@@ -108,11 +112,7 @@ impl PendingSide {
                     }
                     if failed != 0 {
                         pending_errors += failed;
-                        let rows = &reducer.error_rows;
-                        let newest = rows.len() - (failed as usize).min(rows.len());
-                        for row in rows.iter().skip(newest) {
-                            debug!(block, tx = %tx.tx_hash, error = %row.error, "reducer error on the pending state");
-                        }
+                        log_errors(&reducer, failed, *block, tx.tx_hash);
                     }
                 }
                 Ordered::Seal { block, from_shreds } => {
@@ -123,24 +123,14 @@ impl PendingSide {
                     // Pending is told too: a block without transactions gave it nothing to apply.
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
-                        let at = At {
-                            block: block.number,
-                            tx: 0,
-                        };
-                        monitor.time_moved(&reducer.state, at);
-                        monitor.sealed(block.number);
+                        time_moved(monitor, &reducer.state, block.number, progress.cleared());
                     }
-                    let waiting = to.max_capacity() - to.capacity();
-                    sealed_backlog_max = sealed_backlog_max.max(waiting as u64);
-                    // Once per episode: a full queue stops this loop until the sealed side takes a block.
-                    let full = waiting == to.max_capacity();
-                    if full && !queue_was_full {
-                        warn!(
-                            block = block.number,
-                            "the sealed queue is full: pending waits for the sealed side"
-                        );
-                    }
-                    queue_was_full = full;
+                    note_backlog(
+                        &to,
+                        block.number,
+                        &mut sealed_backlog_max,
+                        &mut queue_was_full,
+                    );
                     let block = ToSealed::Block {
                         block: Arc::clone(block),
                         from_shreds: *from_shreds,
@@ -181,19 +171,58 @@ impl PendingSide {
             tokio::select! { () = stop => {}, () = to.closed() => {}, }
         };
         let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
-        // Notes can remain only when the loop broke off between two transactions of a step: they are of
-        // transactions applied to the pending state, which stands, so their verdicts are published as any.
-        if let Some(monitor) = monitor.as_mut() {
-            monitor.flush(&reducer.state);
-        }
+        let monitor = monitor.map(|monitor| finish_monitor(monitor, &reducer.state, &progress));
         Ok(PendingEnd {
             followed,
             reducer,
             pending_errors,
-            monitor: monitor.map(Monitor::finish),
+            monitor,
             sealed_backlog_max,
         })
     }
+}
+
+/// The pending state's time moved to `block`, which sealed. Pending is ahead of the sealed side: the doubt
+/// over a block is over only once the sealed side's checks (`cleared`) passed it.
+fn time_moved(monitor: &mut Monitor, state: &State, block: u64, cleared: u64) {
+    monitor.time_moved(state, At { block, tx: 0 });
+    monitor.sealed_through(block, cleared);
+}
+
+/// Counts how many messages wait for the sealed side, and warns once per episode that the queue is full: a
+/// full queue stops the pending loop until the sealed side takes a block.
+fn note_backlog(to: &mpsc::Sender<ToSealed>, block: u64, max: &mut u64, was_full: &mut bool) {
+    let waiting = to.max_capacity() - to.capacity();
+    *max = (*max).max(waiting as u64);
+    let full = waiting == to.max_capacity();
+    if full && !*was_full {
+        warn!(
+            block,
+            "the sealed queue is full: pending waits for the sealed side"
+        );
+    }
+    *was_full = full;
+}
+
+/// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`.
+fn log_errors(reducer: &Reducer, failed: u64, block: u64, tx: alloy::primitives::B256) {
+    let rows = &reducer.error_rows;
+    let newest = rows.len() - (failed as usize).min(rows.len());
+    for row in rows.iter().skip(newest) {
+        debug!(block, %tx, error = %row.error, "reducer error on the pending state");
+    }
+}
+
+/// Ends the monitor on the pending `state`. Notes can remain only when the loop broke off between two
+/// transactions of a step: they are of transactions applied to a state that stands, so their verdicts are
+/// published as any. If the sealed side ended the run on a cause, pending may have seen nothing wrong, or
+/// ahead of the sealed side's check: the state is not to be trusted from there, and nothing will settle it.
+fn finish_monitor(mut monitor: Monitor, state: &State, progress: &Progress) -> MonitorReport {
+    monitor.flush(state);
+    if let Some((block, tx)) = progress.stopped() {
+        monitor.stopped(At { block, tx });
+    }
+    monitor.finish()
 }
 
 /// Runs the pending side on a thread named "pending" with a current-thread runtime (`enable_all`), and

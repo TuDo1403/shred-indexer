@@ -81,6 +81,8 @@ pub struct Publisher {
     last_touched: usize,
     /// The users to publish at one flush, reused.
     users: Vec<u32>,
+    /// How many market rows [`Publisher::flush`] and [`Publisher::time_moved`] compared with the published.
+    rows_compared: u64,
 }
 
 type Emit<'a> = &'a mut dyn FnMut(Option<usize>, Update);
@@ -101,7 +103,14 @@ impl Publisher {
             scratch: Touched::default(),
             last_touched: 0,
             users: Vec::new(),
+            rows_compared: 0,
         }
+    }
+
+    /// How many market rows were compared with the last published at flushes since the publisher was made
+    /// (or started: [`Publisher::start`] begins again).
+    pub const fn rows_compared(&self) -> u64 {
+        self.rows_compared
     }
 
     /// Everything: a reset, every market's row and the record of every account a full pass lists.
@@ -283,6 +292,7 @@ impl Publisher {
         users: &mut Vec<u32>,
         emit: Emit<'_>,
     ) {
+        self.rows_compared += 1;
         let before = self.shape(market);
         self.publish_market(state, market, emit);
         // A record holds the maximum leverage and the grid in what it folded. When the book goes, every leg

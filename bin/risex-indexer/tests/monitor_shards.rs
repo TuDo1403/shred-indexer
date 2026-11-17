@@ -145,8 +145,13 @@ fn one_four_and_sixteen_shards_give_the_same_units() {
         seen.len() >= 3,
         "no unit ever crossed the line: the test proves little"
     );
-    for monitor in monitors {
+    for (monitor, shards) in monitors.into_iter().zip([1, 4, 16]) {
         let report = monitor.finish();
+        // One verdict from each shard for each transaction that came by a shred.
+        assert_eq!(
+            report.shred_to_verdict.count,
+            report.shred_to_detected.count * shards
+        );
         assert_eq!((report.queue_overflows, report.shard_overflows), (0, 0));
         assert_eq!(report.shard_resets, 0);
     }
@@ -219,4 +224,42 @@ fn the_loop_does_not_wait_for_a_stopped_shard() {
     drop(guard);
     let report = monitor.finish();
     assert!(report.shard_overflows > 0);
+}
+
+/// Two shard threads held for `hold` while one transaction is noted and flushed: the report of the run.
+fn run_held(hold: Duration) -> risex_indexer::monitor::MonitorReport {
+    let (mut state, blocks) = fixture(1);
+    let lock = Arc::new(Mutex::new(()));
+    let guard = lock.lock().unwrap();
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            shard_hold: Some(Arc::clone(&lock)),
+            ..options(2)
+        },
+        &mut state,
+    )
+    .unwrap();
+    let block = &blocks[0];
+    state.begin_block(block.timestamp);
+    let tx = &block.txs[0];
+    state.apply_tx(&tx.logs);
+    let at = At {
+        block: block.number,
+        tx: tx.tx_index,
+    };
+    monitor.note_tx(&mut state, false, at, Some(Instant::now()));
+    monitor.flush(&state);
+    std::thread::sleep(hold);
+    drop(guard);
+    monitor.finish()
+}
+
+#[test]
+fn a_verdict_is_stamped_when_the_shard_has_checked_not_when_it_was_queued() {
+    let report = run_held(Duration::from_millis(50));
+    assert!(report.shred_to_detected.p50_us < 50_000, "{report:?}");
+    assert!(report.shred_to_verdict.p50_us >= 50_000, "{report:?}");
+    // One verdict from each of the two shards.
+    assert_eq!(report.shred_to_verdict.count, 2);
+    assert!(report.check.count >= 1 && report.publish.count == 1);
 }

@@ -131,8 +131,19 @@ pub struct MonitorReport {
     /// What one call of the loop into the monitor cost: noting a transaction, with the flush it caused when it
     /// did, or a flush of its own (a direct shard's check included).
     pub detect: Summary,
-    /// From the arrival of a shred to the end of detecting its transaction.
+    /// From the arrival of a shred to the end of detecting its transaction: with shards on threads it ends at
+    /// the publisher, when the updates are queued and not yet checked.
     pub shred_to_detected: Summary,
+    /// The loop's time in one flush of the publisher with the hand-over to the shards, a direct shard's check
+    /// not included.
+    pub publish: Summary,
+    /// One shard's time to commit and deliver, per commit and shard.
+    pub check: Summary,
+    /// From the arrival of a shred to the end of a shard's check of its transaction, per shard: the end to end
+    /// time. Not taken for a shard that is rebuilt.
+    pub shred_to_verdict: Summary,
+    /// Market rows the publisher compared with the last published, at flushes.
+    pub market_rows_compared: u64,
 }
 
 /// The least and the most time between two attempts to rebuild a shard that fell behind.
@@ -153,6 +164,7 @@ pub struct Monitor {
     max_touched: usize,
     detect: Histogram,
     shred_to_detected: Histogram,
+    publish: Histogram,
     batch: usize,
     /// The transactions noted since the last flush: when each was noted and when its shred arrived.
     noted: Vec<(Instant, Option<Instant>)>,
@@ -218,6 +230,7 @@ impl Monitor {
             max_touched: 0,
             detect: Histogram::default(),
             shred_to_detected: Histogram::default(),
+            publish: Histogram::default(),
             batch: options.batch.max(1),
             noted: Vec::new(),
             last_at: At { block: 0, tx: 0 },
@@ -314,13 +327,11 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received,
-        };
+        let mut fan = Fanout::new(runners, report, at, received);
+        let began = Instant::now();
         publisher.flush(state, &mut |to, update| fan.send(to, update));
+        let took = began.elapsed().saturating_sub(fan.checked);
+        self.publish.record(took);
         for (noted, received) in self.noted.drain(..) {
             self.batch_delay.record(noted.elapsed());
             if let Some(received) = received {
@@ -338,12 +349,7 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received: None,
-        };
+        let mut fan = Fanout::new(runners, report, at, None);
         publisher.time_moved(state, &mut |to, update| fan.send(to, update));
         self.recover(state, at);
     }
@@ -366,12 +372,7 @@ impl Monitor {
                 report,
                 ..
             } = self;
-            let mut fan = Fanout {
-                runners,
-                report,
-                at,
-                received: None,
-            };
+            let mut fan = Fanout::new(runners, report, at, None);
             publisher.settled(&mut |to, update| fan.send(to, update));
         }
     }
@@ -389,12 +390,7 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received: None,
-        };
+        let mut fan = Fanout::new(runners, report, at, None);
         publisher.suspect(at, &mut |to, update| fan.send(to, update));
     }
 
@@ -407,12 +403,7 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received: None,
-        };
+        let mut fan = Fanout::new(runners, report, at, None);
         publisher.rolled_back(state, &mut |to, update| fan.send(to, update));
         // The publisher took what was noted and not published into the republish.
         self.noted.clear();
@@ -489,6 +480,9 @@ impl Monitor {
         report.detect = self.detect.summary();
         report.batch_delay = self.batch_delay.summary();
         report.shred_to_detected = self.shred_to_detected.summary();
+        report.publish = self.publish.summary();
+        report.market_rows_compared = self.publisher.rows_compared();
+        let (mut check, mut verdict) = (Histogram::default(), Histogram::default());
         let mut outboxes = Vec::new();
         for runner in std::mem::take(&mut self.runners) {
             match runner {
@@ -510,10 +504,14 @@ impl Monitor {
             }
         }
         for outbox in &outboxes {
+            check.merge(&outbox.check);
+            verdict.merge(&outbox.verdict);
             report.messages += outbox.messages;
             report.queue_overflows += outbox.overflows;
             report.changes += outbox.changes;
         }
+        report.check = check.summary();
+        report.shred_to_verdict = verdict.summary();
         report.suspect_periods = outboxes.first().map_or(0, |outbox| outbox.suspect_periods);
         drop(outboxes);
         let consumer = self.consumer.take();

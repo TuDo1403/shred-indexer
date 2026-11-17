@@ -13,6 +13,7 @@ use std::{
 use risex_views::{At, Change, Shard, Update};
 
 use super::{Message, MonitorReport, Unit};
+use crate::latency::Histogram;
 
 /// What a shard hands to the consumer: its queue, and whether it has dropped a message.
 #[derive(Debug)]
@@ -26,10 +27,14 @@ pub(super) struct Outbox {
     pub(super) overflows: u64,
     pub(super) changes: u64,
     pub(super) suspect_periods: u64,
+    /// One commit of the shard with its delivery, per commit.
+    pub(super) check: Histogram,
+    /// From a shred's arrival to the end of the delivery of the commit it caused.
+    pub(super) verdict: Histogram,
 }
 
 impl Outbox {
-    pub(super) const fn new(shard: usize, queue: SyncSender<Message>) -> Self {
+    pub(super) fn new(shard: usize, queue: SyncSender<Message>) -> Self {
         Self {
             shard,
             queue,
@@ -39,7 +44,30 @@ impl Outbox {
             overflows: 0,
             changes: 0,
             suspect_periods: 0,
+            check: Histogram::default(),
+            verdict: Histogram::default(),
         }
+    }
+
+    /// Commits what the shard was sent and delivers what it changed: the shard's check. The verdicts of the
+    /// transactions that arrived by a shred are known here, so this is where they are stamped. Returns how long
+    /// the check took.
+    pub(super) fn commit(
+        &mut self,
+        shard: &mut Shard,
+        changes: &mut Vec<Change>,
+        at: At,
+        received: Option<Instant>,
+    ) -> Duration {
+        let began = Instant::now();
+        shard.apply(Update::Commit, changes);
+        self.deliver(shard, changes, at, received);
+        let done = Instant::now();
+        self.check.record(done - began);
+        if let Some(received) = received {
+            self.verdict.record(done - received);
+        }
+        done - began
     }
 
     /// Sends what the shard's last commit changed, or its full set when messages were dropped.
@@ -189,8 +217,7 @@ pub(super) fn work(
                 shard.apply(update, &mut changes);
             }
             ToShard::Commit { at, received } => {
-                shard.apply(Update::Commit, &mut changes);
-                outbox.deliver(&mut shard, &mut changes, at, received);
+                outbox.commit(&mut shard, &mut changes, at, received);
             }
             ToShard::Batch { at, updates } => {
                 for update in updates {
@@ -227,9 +254,26 @@ pub(super) struct Fanout<'a> {
     pub(super) report: &'a mut MonitorReport,
     pub(super) at: At,
     pub(super) received: Option<Instant>,
+    /// What the direct shard spent checking: the loop's time that is not the hand-over.
+    pub(super) checked: Duration,
 }
 
-impl Fanout<'_> {
+impl<'a> Fanout<'a> {
+    pub(super) const fn new(
+        runners: &'a mut [Runner],
+        report: &'a mut MonitorReport,
+        at: At,
+        received: Option<Instant>,
+    ) -> Self {
+        Self {
+            runners,
+            report,
+            at,
+            received,
+            checked: Duration::ZERO,
+        }
+    }
+
     pub(super) fn send(&mut self, to: Option<usize>, update: Update) {
         match (&update, to) {
             (Update::Record(_), _) => self.report.records += 1,
@@ -253,15 +297,15 @@ impl Fanout<'_> {
         let (call, received) = (self.at, self.received);
         match &mut self.runners[at] {
             Runner::Direct(direct) => {
-                let commit = matches!(update, Update::Commit);
-                direct.shard.apply(update, &mut direct.changes);
-                if commit {
-                    let Direct {
-                        shard,
-                        outbox,
-                        changes,
-                    } = &mut **direct;
-                    outbox.deliver(shard, changes, call, received);
+                let Direct {
+                    shard,
+                    outbox,
+                    changes,
+                } = &mut **direct;
+                if matches!(update, Update::Commit) {
+                    self.checked += outbox.commit(shard, changes, call, received);
+                } else {
+                    shard.apply(update, changes);
                 }
             }
             Runner::Thread(worker) => {

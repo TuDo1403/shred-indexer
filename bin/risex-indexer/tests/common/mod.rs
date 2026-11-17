@@ -195,6 +195,7 @@ pub async fn run_started(
             shred,
             recv,
             parsed: recv,
+            storage: None,
         })
         .await
         .unwrap();

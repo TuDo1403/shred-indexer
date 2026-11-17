@@ -61,3 +61,19 @@ dropped on purpose.
   through `risex-source`), because the stream client parses frames and keeps no text.
 - Fields are found by the forward walk of the layout from the shred's events, not by naming a listed slot
   backwards: a slot hash cannot be unwound without the preimages the node does not send.
+
+## Task 3: the stream keeps a shred's storage changes as raw text
+
+`StreamConfig::state_changes` is `Skip`, `Raw` or `Parsed`; `Raw` delivers the shred without its changes and
+the text of `stateChanges` beside it (`StreamItem::Shred::storage`, a `RawStorage` that decodes one
+contract's words when asked). `cargo bench -p risex-source --bench shred_parse`, 200 mainnet frames per
+iteration, load average 8.7 before and 6.5 after:
+
+| mode | time for 200 frames | per frame |
+|---|---|---|
+| `Skip` (`one_pass_no_state`) | 676.3 µs | 3.4 µs |
+| `Raw` (`one_pass_raw`) | 685.8 µs | 3.4 µs |
+| `Parsed` (`one_pass`) | 1,479 µs | 7.4 µs |
+
+`Raw` costs 1.4 % over `Skip` (target: within 5 %); `Parsed` costs 2.2 times `Skip`. The text is copied once
+per shred into an `Arc<str>` (about 3 KB); that copy is in the figure.

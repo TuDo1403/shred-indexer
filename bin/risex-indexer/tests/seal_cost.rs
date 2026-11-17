@@ -174,6 +174,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
                     shred,
                     recv,
                     parsed: recv,
+                    storage: None,
                 })
                 .await
                 .unwrap();

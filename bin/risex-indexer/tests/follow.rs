@@ -66,6 +66,7 @@ async fn follow(shreds: Vec<Shred>, latency: Duration, stop_after: Duration) -> 
             shred,
             recv,
             parsed: recv,
+            storage: None,
         })
         .await
         .unwrap();
@@ -174,6 +175,7 @@ fn item(shred: Shred) -> StreamItem {
         shred,
         recv,
         parsed: recv,
+        storage: None,
     }
 }
 

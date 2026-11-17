@@ -1,4 +1,4 @@
-//! Time to turn one text frame of the shred stream into a `Shred`, three ways, over the 200 consecutive
+//! Time to turn one text frame of the shred stream into a `Shred`, four ways, over the 200 consecutive
 //! mainnet frames of `frames/frames.jsonl` (recorded by the ignored test `record_frames`). Each figure is
 //! the time for all 200 frames; divide by 200 for one.
 #![allow(clippy::unwrap_used, missing_docs)]
@@ -52,6 +52,23 @@ struct ShredNoState {
     state_changes: IgnoredAny,
 }
 
+/// A `Shred` whose state changes are kept as text: what `StateChanges::Raw` does.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct ShredRaw<'a> {
+    #[serde(deserialize_with = "quantity")]
+    block_number: u64,
+    #[serde(deserialize_with = "quantity")]
+    block_timestamp: u64,
+    #[serde(deserialize_with = "quantity")]
+    shred_idx: u32,
+    #[serde(default)]
+    transactions: Vec<ShredTx>,
+    #[serde(default, borrow)]
+    state_changes: Option<&'a serde_json::value::RawValue>,
+}
+
 fn bench(c: &mut Criterion) {
     let text = include_str!("frames/frames.jsonl");
     let frames: Vec<&str> = text.lines().collect();
@@ -79,6 +96,17 @@ fn bench(c: &mut Criterion) {
             for frame in &frames {
                 let frame: Frame<ShredNoState> = serde_json::from_str(frame).unwrap();
                 black_box(frame.params.unwrap().result);
+            }
+        });
+    });
+    c.bench_function("one_pass_raw", |b| {
+        b.iter(|| {
+            for frame in &frames {
+                let frame: Frame<ShredRaw<'_>> = serde_json::from_str(frame).unwrap();
+                let shred = frame.params.unwrap().result;
+                // The copy the stream makes of the state changes' text.
+                let text: std::sync::Arc<str> = shred.state_changes.unwrap().get().into();
+                black_box((shred.transactions, text));
             }
         });
     });

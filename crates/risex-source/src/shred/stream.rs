@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use url::Url;
 
-use super::wire::{Shred, ShredTx, quantity};
+use super::wire::{RawStorage, Shred, ShredTx, quantity};
 
 /// `true` asks for state changes and receipts with every shred.
 const SUBSCRIBE: &str =
@@ -35,17 +35,29 @@ const BACKOFF_MAX: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
     pub ws_url: Url,
+    /// What to do with each shred's `state_changes`: see [`StateChanges`].
+    pub state_changes: StateChanges,
+}
+
+/// What the stream does with the `state_changes` of a shred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateChanges {
     /// Deliver shreds without their `state_changes` (an empty map), for a consumer that does not read
     /// them: they are half of the stream's bytes and more than half of the parse. They are then not
     /// looked at, so a shred whose `stateChanges` is not well formed is delivered, not counted malformed.
-    pub skip_state_changes: bool,
+    Skip,
+    /// As `Skip`, and keep their text with the shred ([`StreamItem::Shred::storage`]), to be decoded only
+    /// when something needs it.
+    Raw,
+    /// Parse them into `Shred::state_changes`.
+    Parsed,
 }
 
 impl StreamConfig {
     pub fn new(ws_url: Url) -> Self {
         Self {
             ws_url,
-            skip_state_changes: false,
+            state_changes: StateChanges::Parsed,
         }
     }
 }
@@ -69,6 +81,8 @@ pub enum StreamItem {
         recv: Instant,
         /// Taken when the frame had become a `Shred`, before any hold.
         parsed: Instant,
+        /// The text of the shred's `stateChanges`, with [`StateChanges::Raw`] when the frame had it.
+        storage: Option<RawStorage>,
     },
     /// Sent before the `Shred` that follows the discontinuity (`next`).
     Gap {
@@ -116,7 +130,7 @@ pub async fn run_stream_with_stats(
 }
 
 async fn reconnect_loop(cfg: &StreamConfig, out: &mpsc::Sender<StreamItem>, stats: &StreamStats) {
-    let mut feed = Feed::new(out, cfg.skip_state_changes);
+    let mut feed = Feed::new(out, cfg.state_changes);
     let mut backoff = BACKOFF_MIN;
     loop {
         let seen_before = feed.seen;
@@ -147,7 +161,7 @@ struct Feed<'a> {
     first: Option<Shred>,
     /// Shreds delivered so far, to tell whether a connection made progress.
     seen: u64,
-    skip_state: bool,
+    state_changes: StateChanges,
 }
 
 fn key(s: &Shred) -> (u64, u32) {
@@ -194,6 +208,42 @@ impl From<ShredNoState> for Shred {
             state_changes: BTreeMap::new(),
         }
     }
+}
+
+/// A [`Shred`] whose `state_changes` are kept as the text they came in.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShredRaw<'a> {
+    #[serde(deserialize_with = "quantity")]
+    block_number: u64,
+    #[serde(deserialize_with = "quantity")]
+    block_timestamp: u64,
+    #[serde(deserialize_with = "quantity")]
+    shred_idx: u32,
+    #[serde(default)]
+    transactions: Vec<ShredTx>,
+    #[serde(default, borrow)]
+    state_changes: Option<&'a serde_json::value::RawValue>,
+}
+
+/// [`one_pass`] for [`StateChanges::Raw`]: the shred without its state changes and their text.
+fn one_pass_raw(text: &str) -> Option<(Shred, Option<RawStorage>)> {
+    let Frame {
+        error: false,
+        params,
+    } = serde_json::from_str::<Frame<ShredRaw<'_>>>(text).ok()?
+    else {
+        return None;
+    };
+    let s = params.result;
+    let storage = s.state_changes.map(|raw| RawStorage::new(raw.get()));
+    let shred = ShredNoState {
+        block_number: s.block_number,
+        block_timestamp: s.block_timestamp,
+        shred_idx: s.shred_idx,
+        transactions: s.transactions,
+    };
+    Some((shred.into(), storage))
 }
 
 /// The shred of a frame that holds one and no `error`.
@@ -244,14 +294,14 @@ fn classify(last: (u64, u32), next: (u64, u32)) -> Option<GapReason> {
 }
 
 impl<'a> Feed<'a> {
-    const fn new(out: &'a mpsc::Sender<StreamItem>, skip_state: bool) -> Self {
+    const fn new(out: &'a mpsc::Sender<StreamItem>, state_changes: StateChanges) -> Self {
         Self {
             out,
             last: None,
             resumed: false,
             first: None,
             seen: 0,
-            skip_state,
+            state_changes,
         }
     }
 
@@ -296,17 +346,21 @@ impl<'a> Feed<'a> {
         stats
             .connection_bytes
             .fetch_add(text.len() as u64, Ordering::Relaxed);
-        let shred = if self.skip_state {
-            one_pass::<ShredNoState>(text)
-        } else {
-            one_pass::<Shred>(text)
+        let mut storage = None;
+        let shred = match self.state_changes {
+            StateChanges::Skip => one_pass::<ShredNoState>(text),
+            StateChanges::Raw => one_pass_raw(text).map(|(shred, raw)| {
+                storage = raw;
+                shred
+            }),
+            StateChanges::Parsed => one_pass::<Shred>(text),
         };
         let shred = match shred {
             Some(shred) => shred,
             // One frame per connection (the subscribe ack) and faults: the two passes say which.
             None => match two_pass(text, stats) {
                 Some(mut shred) => {
-                    if self.skip_state {
+                    if self.state_changes != StateChanges::Parsed {
                         shred.state_changes.clear();
                     }
                     shred
@@ -331,10 +385,16 @@ impl<'a> Feed<'a> {
                 }
             }
         }
-        self.deliver(shred, recv, parsed).await
+        self.deliver(shred, recv, parsed, storage).await
     }
 
-    async fn deliver(&mut self, shred: Shred, recv: Instant, parsed: Instant) -> Option<()> {
+    async fn deliver(
+        &mut self,
+        shred: Shred,
+        recv: Instant,
+        parsed: Instant,
+        storage: Option<RawStorage>,
+    ) -> Option<()> {
         let next = key(&shred);
         if self.last == Some(next) {
             return Some(());
@@ -363,6 +423,7 @@ impl<'a> Feed<'a> {
             shred,
             recv,
             parsed,
+            storage,
         })
         .await
     }
@@ -371,6 +432,8 @@ impl<'a> Feed<'a> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use alloy::primitives::Address;
+
     use super::*;
 
     /// A shred notification as the node sends it, with `txs` transactions.
@@ -389,7 +452,7 @@ mod tests {
     async fn feed(frames: &[String]) -> (Vec<StreamItem>, StreamStats) {
         let (tx, mut rx) = mpsc::channel(64);
         let stats = StreamStats::default();
-        let mut feed = Feed::new(&tx, false);
+        let mut feed = Feed::new(&tx, StateChanges::Parsed);
         for frame in frames {
             feed.on_text(frame, Instant::now(), &stats).await.unwrap();
         }
@@ -552,12 +615,44 @@ mod tests {
         expected.state_changes.clear();
         let (tx, mut rx) = mpsc::channel(4);
         let stats = StreamStats::default();
-        let mut feed = Feed::new(&tx, true);
+        let mut feed = Feed::new(&tx, StateChanges::Skip);
         feed.on_text(&frame, Instant::now(), &stats).await.unwrap();
         let Some(StreamItem::Shred { shred, .. }) = rx.recv().await else {
             panic!("no shred");
         };
         assert_eq!(shred, expected);
+    }
+
+    /// `Raw` keeps the text: each contract's words decode to what `Parsed` built, an absent contract has
+    /// none, and `Skip` keeps nothing. The shred itself carries no state changes in either.
+    #[tokio::test]
+    async fn raw_state_changes_decode_to_what_parsing_builds() {
+        let (frame, expected) = recorded();
+        assert!(expected.state_changes.len() > 1);
+        let delivered = async |mode| {
+            let (tx, mut rx) = mpsc::channel(4);
+            let stats = StreamStats::default();
+            let mut feed = Feed::new(&tx, mode);
+            feed.on_text(&frame, Instant::now(), &stats).await.unwrap();
+            let Some(StreamItem::Shred { shred, storage, .. }) = rx.recv().await else {
+                panic!("no shred");
+            };
+            (shred, storage)
+        };
+        let (shred, storage) = delivered(StateChanges::Raw).await;
+        assert!(shred.state_changes.is_empty());
+        let storage = storage.unwrap();
+        for (contract, change) in &expected.state_changes {
+            assert_eq!(storage.words(*contract).unwrap(), change.storage);
+        }
+        assert!(
+            storage
+                .words(Address::repeat_byte(0xee))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(delivered(StateChanges::Skip).await.1.is_none());
+        assert!(delivered(StateChanges::Parsed).await.1.is_none());
     }
 
     #[tokio::test]

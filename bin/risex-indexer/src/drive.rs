@@ -470,7 +470,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 break 'follow;
             }
             item = shreds.recv(), if shreds_open => match item {
-                Some(StreamItem::Shred { shred, recv, parsed }) => {
+                Some(StreamItem::Shred { shred, recv, parsed, .. }) => {
                     let block = shred.block_number;
                     shred_seen = tokio::time::Instant::now();
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);

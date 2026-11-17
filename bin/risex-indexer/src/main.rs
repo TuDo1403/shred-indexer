@@ -29,7 +29,7 @@ use risex_indexer::{
 };
 use risex_source::{
     BlockSource, RpcSource, SourceError,
-    shred::{StreamConfig, StreamStats, run_stream_with_stats},
+    shred::{StateChanges, StreamConfig, StreamStats, run_stream_with_stats},
 };
 use tokio::sync::{mpsc, watch};
 use tracing::info;
@@ -305,7 +305,7 @@ fn live(
     let (stop_tx, stop_rx) = watch::channel(false);
     // `run` and `follow` read a shred's transactions only.
     let config = StreamConfig {
-        skip_state_changes: true,
+        state_changes: StateChanges::Skip,
         ..StreamConfig::new(ws)
     };
     let stream = tokio::spawn(run_stream_with_stats(

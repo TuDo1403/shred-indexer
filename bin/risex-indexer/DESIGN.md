@@ -164,11 +164,9 @@ shard, answered with a full set. Per transaction the loop calls `before_tx` (a b
 blocks), `note_tx` (publishes at `batch` transactions) and `flush` (end of a burst, before a seal, at the end).
 
 - **Runners.** One shard is called directly on the pending thread (`Runner::Direct`). More are threads,
-  each fed by a bounded `sync_channel` of `shard_queue` messages (`Runner::Thread`): the updates of a flush
-  are one message (`ToShard::Updates`), sent at its commit and counted in `shard_messages`. A shard the flush
-  has no update for is sent nothing, and a direct shard that was applied nothing is not committed.
-- **Shard queue overflow.** `try_send` never waits. A full queue drops the flush, counts its updates in
-  `shard_overflows` and marks the worker behind; later updates to it are dropped too. `recover`, after each publish, sends a
+  each fed by a bounded `sync_channel` of `shard_queue` updates (`Runner::Thread`).
+- **Shard queue overflow.** `try_send` never waits. A full queue drops the update, counts `shard_overflows`
+  and marks the worker behind; later updates to it are dropped too. `recover`, after each publish, sends a
   `Reset` and the shard's accounts again as one `Batch` when there is room, retrying after 50 ms doubling to
   2 s; the shard then reports a full set.
 - **Consumer queue overflow.** Each shard has an `Outbox` on the one bounded queue. A full queue drops the

@@ -3,8 +3,8 @@
 //!
 //! The loop applies each pending transaction and hands the monitor what that transaction touched; the
 //! monitor publishes it to the shards and the shards push the verdict changes to the consumer. One shard is a
-//! direct call on the loop's thread. Several are threads, each fed by its own bounded queue, one message for
-//! the updates of a flush: a queue that is full drops the flush and marks the shard behind, and when it has room again the shard is
+//! direct call on the loop's thread. Several are threads, each fed by its own bounded queue of updates: a
+//! queue that is full drops the update and marks the shard behind, and when it has room again the shard is
 //! reset and sent its accounts again from the state, so that what it reports afterwards equals a fresh start.
 //! The consumer here logs the changes: it stands where the liquidation keeper will.
 
@@ -41,7 +41,7 @@ pub struct MonitorOptions {
     pub wake: bool,
     /// How many messages the consumer's queue holds before a shard drops one.
     pub queue: usize,
-    /// How many flushes a shard thread's queue holds before the loop drops one and marks it behind.
+    /// How many updates a shard thread's queue holds before the loop drops one and marks it behind.
     pub shard_queue: usize,
     /// Where the consumer writes the changes, one JSON line each.
     pub out: Option<PathBuf>,
@@ -109,8 +109,6 @@ pub struct MonitorReport {
     pub queue_overflows: u64,
     /// Updates dropped because a shard's queue was full.
     pub shard_overflows: u64,
-    /// Messages the shard threads were sent: one for a flush, and a rebuild's reset and batch.
-    pub shard_messages: u64,
     /// Times a shard that had fallen behind was reset and sent its accounts again.
     pub shard_resets: u64,
     /// Rollbacks published again.
@@ -226,7 +224,6 @@ impl Monitor {
                 Runner::Thread(Worker {
                     to,
                     handle,
-                    pending: Vec::new(),
                     behind: false,
                     retry_at: Instant::now(),
                     delay: RETRY_MIN,
@@ -273,7 +270,6 @@ impl Monitor {
                 }
                 Runner::Thread(worker) => {
                     worker.behind = worker.to.try_send(ToShard::Batch { at, updates }).is_err();
-                    monitor.report.shard_messages += u64::from(!worker.behind);
                 }
             }
         }
@@ -345,7 +341,6 @@ impl Monitor {
         let began = Instant::now();
         publisher.flush(state, &mut |to, update| fan.send(to, update));
         let took = began.elapsed().saturating_sub(fan.checked);
-        drop(fan);
         self.publish.record(took);
         for (noted, received) in self.noted.drain(..) {
             self.batch_delay.record(noted.elapsed());
@@ -366,7 +361,6 @@ impl Monitor {
         } = self;
         let mut fan = Fanout::new(runners, report, at, None);
         publisher.time_moved(state, &mut |to, update| fan.send(to, update));
-        drop(fan);
         self.recover(state, at);
     }
 
@@ -421,7 +415,6 @@ impl Monitor {
         } = self;
         let mut fan = Fanout::new(runners, report, at, None);
         publisher.rolled_back(state, &mut |to, update| fan.send(to, update));
-        drop(fan);
         // The publisher took what was noted and not published into the republish.
         self.noted.clear();
         self.report.rollbacks_republished += 1;
@@ -439,12 +432,11 @@ impl Monitor {
             if !worker.behind || Instant::now() < worker.retry_at {
                 continue;
             }
-            if worker.to.try_send(ToShard::Reset).is_err() {
+            if worker.to.try_send(ToShard::Apply(Update::Reset)).is_err() {
                 worker.retry_at = Instant::now() + worker.delay;
                 worker.delay = (worker.delay * 2).min(RETRY_MAX);
                 continue;
             }
-            self.report.shard_messages += 1;
             let mut updates = Vec::new();
             self.publisher
                 .republish(state, shard, &mut |_, update| updates.push(update));
@@ -455,7 +447,6 @@ impl Monitor {
                 worker.behind = false;
                 worker.delay = RETRY_MIN;
                 self.report.shard_resets += 1;
-                self.report.shard_messages += 1;
             } else {
                 worker.retry_at = Instant::now() + worker.delay;
                 worker.delay = (worker.delay * 2).min(RETRY_MAX);

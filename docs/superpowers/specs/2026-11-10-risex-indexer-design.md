@@ -112,18 +112,37 @@ Contract facts
 
 ## 5. Architecture
 
+As built (`risex-indexer run`, plan 23):
+
 ```
- shred WS ──┐
- receipts ──┼─► Orderer ─► Decoder ─► Reducer (one pinned thread) ─► delta ring ─► views / consumers
- file     ──┘                             │
-                                          └─► Snapshotter (sealed blocks only)
+ pending thread (its own current-thread runtime)       main runtime
+ ┌──────────────────────────────────────────────────┐
+ │ shred WS ─► stream ─► Orderer ◄──────────────────┼─── sealed fetch, read-ahead ◄── receipts (RPC)
+ │                         │                        │
+ │                         ├─► pending Reducer      │
+ │                         │   liquidatable monitor │
+ └─────────────────────────┼────────────────────────┘
+   seal: the Arc<Block>    │  bounded channel (sealed_queue): pending waits when full
+   rollback: copy asked    │  ◄── the copy, of exactly the blocks sent before
+                           ▼
+   sealed side (the run's task, main runtime):
+     sealed Reducer ─► event log writer (own thread)
+     stop causes, grid check of a new market
+     history and periodic snapshots (copied here, written on another task)
 ```
 
-- **One writer.** A single thread applies events in chain order. The chain is sequential, per-tx exactness is
-  required, and cross-margin accounts span markets, so sharding by market would not be clean. Current load uses a
-  small fraction of one core at the per-event targets in section 9.
+- **One writer per state.** The pending side alone writes the pending state and the sealed side alone the sealed
+  state, each in chain order. The chain is sequential, per-tx exactness is required, and cross-margin accounts span
+  markets, so sharding by market would not be clean. The pending side (the orderer, the pending reducer, the
+  liquidatable monitor and the shred stream) runs on an OS thread of its own with a current-thread runtime; a seal
+  there only sends the block it already holds. The sealed side applies those blocks and does everything a sealed
+  block asks for, on the run's task of the main runtime, where the sealed fetch and its read-ahead run too. A
+  rollback asks the sealed side for a copy of its state through the same channel, so the copy is of exactly the
+  blocks sent before it. Tests join both sides on one task. The thread is not pinned. Current load uses a small
+  fraction of one core at the per-event targets in section 9.
 - **No I/O on the reducer thread.** Stages are joined by fixed-size single-producer, single-consumer rings.
-  Snapshotting runs on another thread.
+  Snapshotting runs on another thread. As built, the pending thread reads the shred socket (its only I/O); stages
+  are joined by bounded channels.
 - **No disk write on the hot path.** The chain is the source of truth; anything after the last snapshot is
   refetched from receipts.
 - **Scaling.** Writes scale vertically. Reads scale by running more replicas, each booted from a snapshot.
@@ -297,6 +316,17 @@ cost of applying those transactions; by the plan's rule the thread was not runni
 After plan 11 (one half hour at 222 transactions per second): `shred_to_applied` 39 µs at p50, 383 µs at
 p99 and 1.7 ms at p99.9 (it was 29 to 37 ms); a block's first shred waits 35 µs at p50 and 255 µs at p99;
 the parse is 8 µs at p50. The slowest shreds are now those that wait behind one slow apply in the loop.
+
+After plan 23 (`docs/audit/2026-11-hot-loop-split.md`), `on_seal` is the pending side's part of a seal only (the
+block time, the monitor's calls and the send to the sealed side); the sealed apply, the event log, the stop
+causes, the grid check and `snapshot_copy` are the sealed side's, off the pending thread, and not in any
+per-shred figure. Measured offline only, by `tests/seal_cost.rs` replaying 12,368 mainnet blocks (2.67 million
+transactions) through `run`, the pending side on its thread against `main`: `on_seal` 0 µs at p50, 2 µs at p99
+and 27 µs at most (87, 383 and 3,526 µs on `main`); a shred to applied 111 µs at p50 and 319 µs at p99 against
+207 and 639 µs with both sides on one thread (harness burst timings: only the difference between the two
+means something); a rollback 575 µs at p50 and 1.0 to 1.2 ms at p99 (one of 741 took
+13.6 ms); `snapshot_copy` 0.4 ms at p50 and up to 1.4 ms. The live figures of plan 23 (`shred_handover`,
+`shred_to_applied` against `main`, the stalls) are not measured: the link was degraded.
 
 ## 10. Storage and snapshots
 

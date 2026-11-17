@@ -73,7 +73,7 @@ impl PendingSide {
         let mut pending_errors = 0;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
-        let on_item = async |item: &Ordered, received: Option<Instant>, _last: bool| {
+        let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
             if to.is_closed() {
@@ -85,6 +85,10 @@ impl PendingSide {
                     timestamp,
                     tx,
                 } => {
+                    // Notes of an earlier block are published before this block's time reaches the state.
+                    if let Some(monitor) = monitor.as_mut() {
+                        monitor.before_tx(&reducer.state, *block);
+                    }
                     let before = reducer.errors;
                     reducer.apply(*block, *timestamp, tx);
                     // Pending applies what a rollback may take back: only the sealed side's errors are the
@@ -95,7 +99,12 @@ impl PendingSide {
                             block: *block,
                             tx: tx.tx_index,
                         };
-                        monitor.after_tx(&mut reducer.state, failed != 0, at, received);
+                        monitor.note_tx(&mut reducer.state, failed != 0, at, received);
+                        // No more transactions are ready: whoever waits for the verdicts of what is noted
+                        // does not wait for the next shred.
+                        if last {
+                            monitor.flush(&reducer.state);
+                        }
                     }
                     if failed != 0 {
                         pending_errors += failed;
@@ -107,6 +116,10 @@ impl PendingSide {
                     }
                 }
                 Ordered::Seal { block, from_shreds } => {
+                    // Published before `begin_block` moves the time, and so every mark.
+                    if let Some(monitor) = monitor.as_mut() {
+                        monitor.flush(&reducer.state);
+                    }
                     // Pending is told too: a block without transactions gave it nothing to apply.
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
@@ -147,6 +160,9 @@ impl PendingSide {
                         return ControlFlow::Break(());
                     };
                     reducer.restore(copy);
+                    // No flush before the wait for the copy: that would publish verdicts from a state the
+                    // orderer just rejected, for the whole wait. What was noted and not published is
+                    // republished from the restored state by `rolled_back`.
                     if let Some(monitor) = monitor.as_mut() {
                         let at = At {
                             block: *block,
@@ -165,6 +181,11 @@ impl PendingSide {
             tokio::select! { () = stop => {}, () = to.closed() => {}, }
         };
         let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
+        // Notes can remain only when the loop broke off between two transactions of a step: they are of
+        // transactions applied to the pending state, which stands, so their verdicts are published as any.
+        if let Some(monitor) = monitor.as_mut() {
+            monitor.flush(&reducer.state);
+        }
         Ok(PendingEnd {
             followed,
             reducer,

@@ -432,3 +432,43 @@ async fn a_pending_error_is_suspect_and_cleared_at_the_seal_with_a_batched_monit
     assert_eq!(doubts[0]["block"], START + 1);
     assert!(doubts[1].is_null());
 }
+
+/// Block 101 of [`blocks`] with three withdrawals, delivered as one shred: three transactions that no
+/// receipt separates, which is what a batch is for.
+fn one_shred_of_three() -> (Vec<Block>, Vec<risex_source::shred::Shred>) {
+    let mut blocks = blocks(3);
+    blocks[1].txs = (0..3)
+        .map(|i| TxLogs {
+            tx_index: i,
+            ..withdrawal(20 + i as u8, BOB)
+        })
+        .collect();
+    let mut shreds = shreds(&blocks);
+    // Block 100 has one shred; block 101's three follow it.
+    let rest = shreds.split_off(2);
+    let mut merged = shreds.pop().unwrap();
+    for shred in rest.iter().take(2) {
+        merged.transactions.extend(shred.transactions.clone());
+    }
+    shreds.push(merged);
+    shreds.extend(rest.into_iter().skip(2));
+    (blocks, shreds)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_transactions_of_one_shred_are_one_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (blocks, shreds) = one_shred_of_three();
+    let report = run_over(
+        dir.path(),
+        blocks,
+        shreds,
+        &options(Some(batched(dir.path()))),
+    )
+    .await;
+    assert!(report.states_equal);
+    let monitor = report.monitor.unwrap();
+    assert_eq!(monitor.max_batch, 3, "{monitor:?}");
+    assert!(monitor.flushes < monitor.detect.count, "{monitor:?}");
+    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+}

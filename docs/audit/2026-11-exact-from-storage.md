@@ -181,11 +181,11 @@ receipts while the run caught up from a snapshot 1,200 blocks old, a mark raised
 pending (no storage words) and the account stays unknown in the pending state; only the sealed side, which
 reads the node at every block, settles it (`states_equal` is false in that run for that reason). This is the
 limit listed in `bin/risex-indexer/DESIGN.md`. The pending side is proven by A, which follows shreds only.
-Machine load 6.8 before, 2.8 after; two fresh imports of 293 s and 1,050 s.
+Machine load 6.8 before the runs and 2.8 after; the fresh import took 293 s, the start snapshot 1,050 s.
 
 **C. The settled gaps against the contract's own view.** For 20 accounts with resting placements in recording
 2 (all of them marked, the books being dropped), the settled state's gaps equal `getRestingGaps(market,
-account)` at block 27,336,357: 20 of 20 (8 non-zero, 12 zero).
+account)` at block 27,336,357: 20 of 20 (5 non-zero, 15 zero).
 
 ### Step 2: the own-cancel case
 
@@ -193,7 +193,7 @@ No transaction of the corner was found. In the 194,940 transactions of the two r
 mirrored on the chain) none has a `CancelOrder` of an order of the placing account together with a resting
 `PlaceOrder` of that account in the same market (owners decoded from the order ids, `RestingOrderId` and
 `WideOrderId` as the reducer reads them); 1,903 transactions of recording 1 had a cancel and a placement in one
-market, but of different accounts. The subgraph indexes no order events (`PlaceOrder`, `CancelOrder`: no
+market, from other accounts or the placement's own remainder. The subgraph indexes no order events (`PlaceOrder`, `CancelOrder`: no
 rows), and none of the last 1,000 marked transactions of the live run is of the corner either. So the corner
 rests on `Exact`'s unit and run tests, and on A and C above for every `RestingGap` mark of any cause: whatever
 made the gap write uncomputable, the settled gaps are the stored ones.

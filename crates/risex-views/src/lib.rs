@@ -15,8 +15,8 @@ pub use account::{AccountView, MarketLeg, Unknown, account_view, fold_account};
 pub use market::{MarketView, market_view, size_until_price};
 pub use publish::{At, Publisher, Update, shard_of};
 pub use risk::{
-    Leg, LegInput, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, market_row, record,
-    verdicts,
+    Leg, LegInput, LegUnit, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit,
+    market_row, record, verdicts, verdicts_from,
 };
 pub use shard::{Change, Shard};
 pub use sweep::{sweep, unhealthy};

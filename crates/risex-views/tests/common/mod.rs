@@ -450,6 +450,17 @@ pub fn sweep_unhealthy(state: &State) -> Vec<(u32, Option<u16>, Verdict)> {
         .collect()
 }
 
+/// Every market's published row equals the row of the state.
+pub fn assert_rows(monitor: &Monitor, state: &State, at: &str) {
+    for (market, _) in state.markets() {
+        assert_eq!(
+            monitor.publisher.row(market),
+            risex_views::market_row(state, market).as_ref(),
+            "market {market} {at}"
+        );
+    }
+}
+
 pub fn assert_equals_sweep(monitor: &Monitor, state: &State) {
     assert_units(&monitor.units(), &sweep_unhealthy(state), "");
 }

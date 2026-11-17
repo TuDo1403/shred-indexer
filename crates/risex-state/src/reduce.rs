@@ -252,7 +252,7 @@ impl State {
                 if *emitter != c.stork {
                     return Ok(Applied::Ignored);
                 }
-                let feed = self.oracle_mut().feed_event(e.id);
+                let feed = self.feed_event(e.id);
                 // Sign-extended from int192: a negative value is kept as it is stored, and is never served.
                 let raw: U256 = e.quantizedValue.into_raw().to();
                 feed.stork_value = I256::from_raw(if e.quantizedValue.is_negative() {
@@ -266,47 +266,44 @@ impl State {
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
-                let feed = self.oracle_mut().feed_event(e.priceId);
+                let feed = self.feed_event(e.priceId);
                 feed.fallback_price = e.price.to();
                 feed.fallback_timestamp_ns = e.timestampNs;
                 Ok(Applied::Changed)
             }
             Ev::FeedHaltUpdated(e) if *emitter == c.oracle => {
-                self.oracle_mut().feed_event(e.priceId).halted = e.halted;
+                self.feed_event(e.priceId).halted = e.halted;
                 Ok(Applied::Changed)
             }
             Ev::FeedFallbackOnlyUpdated(e) if *emitter == c.oracle => {
-                self.oracle_mut().feed_event(e.priceId).fallback_only = e.fallbackOnly;
+                self.feed_event(e.priceId).fallback_only = e.fallbackOnly;
                 Ok(Applied::Changed)
             }
             Ev::FeedConfigured(e) if *emitter == c.oracle => {
-                self.oracle_mut().feed_event(e.priceId).max_age_secs = e.config.maxAgeSeconds;
+                self.feed_event(e.priceId).max_age_secs = e.config.maxAgeSeconds;
                 Ok(Applied::Changed)
             }
             Ev::PerpsFeedsConfigured(e) if *emitter == c.oracle => {
-                self.touch_market(e.marketId);
-                let market = self.oracle_mut().market_event(e.marketId);
+                let market = self.market_oracle_event(e.marketId);
                 market.mark_feed = Some(e.markPriceId);
                 market.index_feed = Some(e.indexPriceId);
                 Ok(Applied::Changed)
             }
             Ev::PerpsImpactPricesUpdated(e) if *emitter == c.oracle => {
-                self.touch_market(e.marketId);
-                let market = self.oracle_mut().market_event(e.marketId);
+                let market = self.market_oracle_event(e.marketId);
                 market.impact_bid = e.impactBidPrice;
                 market.impact_ask = e.impactAskPrice;
                 Ok(Applied::Changed)
             }
             Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
-                self.touch_market(e.marketId);
-                self.oracle_mut().market_event(e.marketId).premium_ema =
+                self.market_oracle_event(e.marketId).premium_ema =
                     i128::try_from(e.premiumEma).map_err(|_| MathError::Overflow)?;
                 Ok(Applied::Changed)
             }
             // A new feed: its policy is all zero, so that is known from here on. Its Stork observation is
             // not, until a `ValueUpdate` (see `Oracle::is_seeded`).
             Ev::FeedRegistered(e) if *emitter == c.oracle => {
-                self.oracle_mut().feed_mut(e.priceId);
+                self.seed_feed(e.priceId);
                 Ok(Applied::Changed)
             }
             // A checkpoint, not a write. A market that is not seeded has nothing to be checked against. A
@@ -754,7 +751,6 @@ impl State {
         // zero, because only orders and funding of an open market write them. Its feeds are known
         // only from a `PerpsFeedsConfigured` the reducer saw; until then it has no mark.
         let (step_size, step_price) = (e.perpsConfig.stepSize, e.perpsConfig.stepPrice);
-        self.touch_market(e.marketId);
         self.markets.insert(
             e.marketId,
             Market {
@@ -770,7 +766,7 @@ impl State {
         self.books
             .insert(e.marketId, Book::new(step_size, step_price, 0));
         self.gaps.set_complete(e.marketId);
-        self.oracle_mut().market_mut(e.marketId);
+        self.seed_market_oracle(e.marketId);
         self.opened_markets.push(e.marketId);
         Ok(Applied::Changed)
     }

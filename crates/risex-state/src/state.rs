@@ -4,12 +4,12 @@ use crate::{
     book::Book,
     gaps::{GapBook, Gaps},
     ids::Side,
-    oracle::{Oracle, Prices},
+    oracle::{Feed, MarketOracle, Oracle, Prices},
     position::Position,
     reduce::{Inexact, TakerFill},
     touched::{Report, Touched},
 };
-use alloy::primitives::{Address, I256, U256};
+use alloy::primitives::{Address, B256, I256, U256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -230,6 +230,36 @@ impl State {
     pub(crate) fn touch_market(&mut self, market: u16) {
         if self.touch.on {
             self.touch.lists.markets.push(market);
+        }
+    }
+
+    /// The feed an event names, reported as touching the markets bound to it.
+    pub(crate) fn feed_event(&mut self, id: B256) -> &mut Feed {
+        self.touch_feed(&id);
+        self.oracle.feed_event(id)
+    }
+
+    /// The feed, for seeding, reported as touching the markets bound to it.
+    pub(crate) fn seed_feed(&mut self, id: B256) -> &mut Feed {
+        self.touch_feed(&id);
+        self.oracle.feed_mut(id)
+    }
+
+    /// The market's oracle inputs an event names, reported as touching the market.
+    pub(crate) fn market_oracle_event(&mut self, market: u16) -> &mut MarketOracle {
+        self.touch_market(market);
+        self.oracle.market_event(market)
+    }
+
+    /// The market's oracle inputs, for seeding, reported as touching the market.
+    pub(crate) fn seed_market_oracle(&mut self, market: u16) -> &mut MarketOracle {
+        self.touch_market(market);
+        self.oracle.market_mut(market)
+    }
+
+    fn touch_feed(&mut self, id: &B256) {
+        if self.touch.on {
+            self.touch.lists.markets.extend(self.oracle.markets_of(id));
         }
     }
 

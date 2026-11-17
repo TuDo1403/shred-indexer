@@ -70,18 +70,22 @@ jobs:
       - name: libclang for the RocksDB build
         run: sudo apt-get update -q && sudo apt-get install -y -q libclang-dev
       - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Each library alone
         run: |
           for crate in crates/*; do
-            cargo check -p "$(basename "$crate")"
+            cargo check --locked -p "$(basename "$crate")"
           done
       - name: Tests
-        run: cargo nextest run --workspace
+        run: cargo nextest run --locked --workspace
       - name: Doc tests
-        run: cargo test --workspace --doc
+        run: cargo test --locked --workspace --doc
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps
       - name: Benchmarks compile
-        run: cargo bench --workspace --no-run
+        run: cargo bench --locked --workspace --no-run
 
   # Instructions and allocations of ten cases, the merge base against the head, in one job (scripts/check-gate.sh,
   # crates/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared runner.

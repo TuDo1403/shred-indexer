@@ -176,8 +176,8 @@ flowchart LR
   the ordered updates it is given, so it can be a call on the pending thread, a thread of its own, or
   later another machine fed the same updates. That is how the monitor scales by width.
 - **Two filters decide whom to recheck.** A touched account, or every holder of a market whose shared
-  values changed, is rechecked exactly (step B). A pure mark move wakes only the accounts whose remaining
-  slack that move has used up (step C, `wake.rs`); it is a filter in front of the exact check, never a
+  values changed, is rechecked exactly (the *exact recheck*). A pure mark move wakes only the accounts whose remaining
+  slack that move has used up (the *wake filter*, `wake.rs`); it is a filter in front of the exact check, never a
   verdict.
 - **The consumer is never waited for.** Verdict changes go into a bounded queue; when it is full the
   message is dropped and the next one is the shard's full set.
@@ -262,7 +262,7 @@ else fans out or moves off the path.
 |---|---|---|
 | Transactions per second | the reducer, 0.5 to 0.8 µs each on one core | Mainnet ran about 430 a second in the last live run (516,000 in 20 minutes, `2026-11-hot-loop-split.md` §8); one core applies over a million. |
 | Accounts | the shards | A transaction costs what it touched, not how many accounts exist. Shards are functions of ordered updates, so more accounts means more shards, on more cores or more machines. |
-| Markets | one row per market | A price move wakes only the accounts whose slack it used up (step C), not every holder. |
+| Markets | one row per market | A price move wakes only the accounts whose slack it used up (the wake filter), not every holder. |
 | Open orders per account | running totals in the book | A market maker's fold reads totals, not its hundreds of orders. |
 | History | the event log and the stores built from it | Written on the sealed side behind a bounded channel; the pending thread never touches a disk. |
 | Readers | snapshots, the log, a read-only index | Each reader works from files; none holds a lock the live path takes. |
@@ -302,7 +302,7 @@ Measured, medians, at 1, 4 and 16 times mainnet's accounts (`docs/audit/2026-11-
 | | 1x | 4x | 16x |
 |---|---|---|---|
 | `risex-liquidator`, full detection per price change | 1.2 ms | 5.0 ms | 19.5 ms |
-| This indexer, a tick of 0.02 % in the largest market (step C) | 9.9 µs | 25.9 µs | 87 µs |
+| This indexer, a tick of 0.02 % in the largest market (the wake filter) | 9.9 µs | 25.9 µs | 87 µs |
 
 What these numbers are not:
 

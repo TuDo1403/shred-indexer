@@ -41,7 +41,7 @@ out.
 |---|---|---|
 | Transactions | one core, over a million a second | mainnet runs a few hundred |
 | Accounts | shards (cores, later machines) | a transaction costs what it touched, not what exists |
-| Markets, price moves | step C thresholds | only accounts whose slack is used up are rechecked |
+| Markets, price moves | the wake filter | only accounts whose slack is used up are rechecked |
 | History, readers | the sealed side and files | no disk write and no reader lock on the pending thread |
 | Consumers | bounded queues | a slow one gets a full set later; detection does not wait |
 

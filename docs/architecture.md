@@ -45,6 +45,9 @@ bin/
   risex-audit     everything that checks the above against the chain
 ```
 
+Each crate and binary has a `DESIGN.md` beside its `Cargo.toml`: modules, key types, mechanism, invariants,
+decisions, failure modes, tests and known limits.
+
 Dependencies point one way: `abi → state → views`, `source → order`, and the binaries join them. The pure
 crates (`order`, `state`, `views`) hold all the logic and none of the I/O, which is what lets every proof in
 §8 replay recorded chain data offline. `risex-source` has two features (`rpc`, `shred`) so that the readers
@@ -210,8 +213,9 @@ flowchart LR
   open one, so it can run beside the live writer and be killed at any moment
   (`docs/audit/2026-11-backfill.md`).
 - **Indexes** answer where in the log to find an account's transactions, a transaction by hash and the
-  blocks of an event kind. They are derived and can be deleted and rebuilt. A query is answered only
-  inside the ranges a table's coverage lists; a range not wholly covered is an error, never a short answer
+  blocks of an event kind. They are derived and can be deleted and rebuilt. A range query by event kind is
+  answered only inside the ranges the table's coverage lists, and a range not wholly covered is an error,
+  never a short answer; the lookups by account and by hash do not check coverage themselves
   (`docs/audit/2026-11-index-store.md`).
 
 ## 7. Threads and what may block what

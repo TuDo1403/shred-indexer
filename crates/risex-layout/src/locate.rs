@@ -3,7 +3,7 @@
 
 use alloy::primitives::{Address, B256, U256, keccak256};
 
-use crate::{layout::Layout, resolve::Roots};
+use crate::{layout::Layout, roots::Roots};
 
 /// One step from a namespace root towards a value member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

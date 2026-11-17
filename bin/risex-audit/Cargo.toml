@@ -19,6 +19,7 @@ risex-abi.workspace = true
 risex-config.workspace = true
 risex-history.workspace = true
 risex-index.workspace = true
+risex-layout.workspace = true
 risex-indexer = { path = "../risex-indexer" }
 risex-log.workspace = true
 risex-order.workspace = true

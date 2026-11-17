@@ -8,6 +8,7 @@ pub mod chain;
 pub mod collect;
 pub mod ctx;
 pub mod diff;
+pub mod dropbooks;
 pub mod history;
 pub mod import;
 pub mod index;

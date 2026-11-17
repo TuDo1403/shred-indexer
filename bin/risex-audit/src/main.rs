@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use risex_audit::{
     bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
+    dropbooks::{self, DropBooksArgs},
     history::{self, HistoryCommand},
     index::{self, IndexCommand},
     log::{self, LogCommand},
@@ -41,6 +42,9 @@ enum Command {
     /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
     /// book failed to import.
     Bootstrap(BootstrapArgs),
+    /// Write a snapshot without the order books of the markets with the most open interest, and print
+    /// their ids: a start from which the indexer marks what events do not determine.
+    DropBooks(DropBooksArgs),
     /// Compare two snapshots of one block field by field; exits with 1 when they differ.
     DiffSnapshots(DiffArgs),
     /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
@@ -106,6 +110,10 @@ async fn main() -> eyre::Result<()> {
                 Ok(!report.failed())
             }
         },
+        Command::DropBooks(args) => {
+            println!("{}", serde_json::to_string(&dropbooks::run(&args)?)?);
+            Ok(true)
+        }
         Command::DiffSnapshots(args) => statediff::run(&args),
         Command::Views(args) => views::run(args).await,
         Command::Mirror(args) => mirror::run(&args),

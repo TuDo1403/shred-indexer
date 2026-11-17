@@ -55,7 +55,7 @@ Keeping chain state current, on the same 100 recorded mainnet blocks (13,023 tra
 | All 13,023 transactions | 7.3 ms (1.78 M a second) | 23.1 ms (0.56 M) | 152 ms (0.085 M) |
 | An order placed or cancelled, median | 0.38 µs | 1.6 µs | 10.2 µs |
 | An oracle price update, median | 7.5 µs | 2.8 µs | 9.5 µs |
-| Live heap of its state at 1x / 16x accounts | 15.7 / 44.3 MiB | 3.4 / 34.4 MiB | 74 MiB at 1x |
+| Live heap of its state at 1x / 16x accounts | 15.7 / 44.3 MiB | 3.4 / 34.4 MiB | 59 MiB at 1x |
 | State after the blocks | reference (equals the chain) | identical on every field compared; 31 legs and 23 users stale by design | identical on every field compared |
 
 The liquidator leaves positions and collateral to the chain (the reads are not in its figure), and the Go managers were driven
@@ -69,14 +69,14 @@ Finding liquidatable accounts, one recorded price transaction naming every marke
 
 | | Trigger | Work per trigger | Result | Detection (median), 1x / 16x accounts |
 |---|---|---|---|---|
-| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 6.8 µs / 8.4 µs (wake filter), 71 µs / 0.97 ms (exact recheck) |
-| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.19 ms / 21.4 ms |
-| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | 5.8 ms / 105 ms |
+| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 7.1 µs / 8.5 µs (wake filter), 38 µs / 0.44 ms (exact recheck) |
+| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.20 ms / 21.4 ms |
+| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | 6.2 ms / 105 ms |
 
 ![Detection time at 1, 4 and 16 times mainnet's accounts](docs/img/detection.png)
 
-The three flag the same units. A 5 % move of the largest market is closer (wake filter 0.40 / 7.5 ms, liquidator 1.2 / 22.9 ms), and
-this indexer's full pass is slower than the liquidator's (6.1 against 1.2 ms at 1x). Offline: no `eth_call`s, no streams,
+The three flag the same units. A 5 % move of the largest market is closer (wake filter 0.37 / 6.4 ms, liquidator 1.24 / 22.1 ms), and
+this indexer's full pass is slower than the liquidator's (6.1 against 1.21 ms at 1x). Offline: no `eth_call`s, no streams,
 no transactions.
 
 Details, proofs and limits: [docs/architecture.md](docs/architecture.md). The detection algorithm, its scaling and

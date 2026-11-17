@@ -826,6 +826,21 @@ fn mem(fixture_dir: &Path, out: &Path, go_binary: &Path, program: &str, k: u32) 
                 (rss() - before) / 1024
             );
         }
+        "go-update" => {
+            // The update server's managers (with the order book, registry and empty positions), restored from the
+            // scaled population; the blocks and the snapshot bytes are let go before the heap is read.
+            // Meaningful at 1x only: the Go account registry is a dense slice by user id and the copies' ids start
+            // at 2^26, so at 4x and 16x the heap is the registry's (4.5 and 21 GiB), not the state's.
+            let mut go = Go::spawn_update(
+                go_binary,
+                &out.join(format!("pop-x{k}.jsonl")),
+                &out.join("blocks.jsonl"),
+            );
+            println!(
+                "MEMORY go managers {k}x: {} (heap in use after a collection, KiB)",
+                go.ask("memstate")
+            );
+        }
         "go" => {
             let mut go = Go::spawn(
                 go_binary,

@@ -412,7 +412,7 @@ fn emit_report(report: &impl serde::Serialize, out: Option<&Path>) -> eyre::Resu
     Ok(())
 }
 
-/// How many flushes a shard thread's queue holds before the loop drops one and marks the shard behind.
+/// How many updates a shard thread's queue holds before the loop drops one and marks the shard behind.
 const SHARD_QUEUE: usize = 65_536;
 
 async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {

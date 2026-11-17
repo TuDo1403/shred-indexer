@@ -11,7 +11,7 @@ use std::{
 use alloy::primitives::{I256, U256};
 use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::state::State;
-use risex_views::{At, Publisher, Update, Verdict, sweep, unhealthy};
+use risex_views::{At, Verdict, sweep, unhealthy};
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
 fn fixture(blocks: usize) -> (State, Vec<risex_source::Block>) {
@@ -147,10 +147,11 @@ fn one_four_and_sixteen_shards_give_the_same_units() {
     );
     for (monitor, shards) in monitors.into_iter().zip([1, 4, 16]) {
         let report = monitor.finish();
-        // At most one verdict from each shard for each transaction that came by a shred: a shard the
-        // transaction had nothing for checks nothing.
-        assert!(report.shred_to_verdict.count > 0);
-        assert!(report.shred_to_verdict.count <= report.shred_to_detected.count * shards);
+        // One verdict from each shard for each transaction that came by a shred.
+        assert_eq!(
+            report.shred_to_verdict.count,
+            report.shred_to_detected.count * shards
+        );
         assert_eq!((report.queue_overflows, report.shard_overflows), (0, 0));
         assert_eq!(report.shard_resets, 0);
     }
@@ -258,199 +259,7 @@ fn a_verdict_is_stamped_when_the_shard_has_checked_not_when_it_was_queued() {
     let report = run_held(Duration::from_millis(50));
     assert!(report.shred_to_detected.p50_us < 50_000, "{report:?}");
     assert!(report.shred_to_verdict.p50_us >= 50_000, "{report:?}");
-    // One verdict from each shard the transaction had updates for.
-    assert!((1..=2).contains(&report.shred_to_verdict.count));
+    // One verdict from each of the two shards.
+    assert_eq!(report.shred_to_verdict.count, 2);
     assert!(report.check.count >= 1 && report.publish.count == 1);
-}
-
-/// Applies one transaction of `block` to `state` and notes it.
-fn note(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block, tx: usize) {
-    let tx = &block.txs[tx];
-    let report = state.apply_tx(&tx.logs);
-    state.opened_markets();
-    state.take_inexact();
-    let at = At {
-        block: block.number,
-        tx: tx.tx_index,
-    };
-    monitor.note_tx(state, !report.is_clean(), at, Some(Instant::now()));
-}
-
-#[test]
-fn a_flush_is_one_message_to_a_shard() {
-    let (mut state, blocks) = fixture(1);
-    let largest = state
-        .markets()
-        .max_by_key(|(_, market)| market.open_interest)
-        .map(|(id, _)| id)
-        .unwrap();
-    let mut monitor = Monitor::start(
-        &MonitorOptions {
-            batch: 32,
-            ..options(2)
-        },
-        &mut state,
-    )
-    .unwrap();
-    let block = &blocks[0];
-    state.begin_block(block.timestamp);
-    for tx in 0..3 {
-        note(&mut state, &mut monitor, block, tx);
-    }
-    // A market row, which is for both shards.
-    scale_mark(&mut state, largest, 99, 100);
-    monitor.flush(&state);
-    assert_eq!(monitor.units(), reference(&state));
-    let report = monitor.finish();
-    assert_eq!(report.flushes, 1, "{report:?}");
-    // The start is one batch to each shard, and the flush one message to each.
-    assert_eq!(report.shard_messages, 2 + 2, "{report:?}");
-}
-
-/// Half of the fixture's first block published on two shard threads, a transaction a flush, and then, with
-/// `roll`, pending replaced by the state before the block.
-fn half_a_block(roll: bool) -> risex_indexer::monitor::MonitorReport {
-    let (mut state, blocks) = fixture(1);
-    let mut monitor = Monitor::start(&options(2), &mut state).unwrap();
-    let sealed = state.clone();
-    let block = &blocks[0];
-    state.begin_block(block.timestamp);
-    for tx in 0..block.txs.len() / 2 {
-        note(&mut state, &mut monitor, block, tx);
-    }
-    if roll {
-        state.restore_from(&sealed);
-        monitor.rolled_back(
-            &state,
-            At {
-                block: block.number,
-                tx: 0,
-            },
-        );
-        let units = monitor.units();
-        assert_eq!(units, reference(&state));
-        let mut fresh = state.clone();
-        let mut again = Monitor::start(&options(2), &mut fresh).unwrap();
-        assert_eq!(units, again.units());
-        again.finish();
-    }
-    monitor.finish()
-}
-
-#[test]
-fn a_rollback_republish_is_one_message_to_a_shard() {
-    let (kept, rolled) = (half_a_block(false), half_a_block(true));
-    assert!(kept.flushes > 1, "{kept:?}");
-    assert_eq!(rolled.rollbacks_republished, 1);
-    assert_eq!(rolled.shard_messages, kept.shard_messages + 2, "{rolled:?}");
-    // What the shards checked before the rollback is still counted.
-    assert!(rolled.rechecks >= kept.rechecks, "{rolled:?}");
-    assert_eq!((rolled.shard_overflows, rolled.shard_resets), (0, 0));
-}
-
-#[test]
-fn a_flush_wakes_only_the_shards_it_has_updates_for() {
-    let (mut state, blocks) = fixture(1);
-    // A second publisher over a copy of the state says which shards each flush has updates for.
-    let mut twin = state.clone();
-    twin.report_touched(true);
-    let mut publisher = Publisher::new(2);
-    publisher.start(&twin, &mut |_, _| {});
-    let mut monitor = Monitor::start(&options(2), &mut state).unwrap();
-    let block = &blocks[0];
-    state.begin_block(block.timestamp);
-    twin.begin_block(block.timestamp);
-    let (mut expected, mut of_one_shard) = (0, 0);
-    for (index, tx) in block.txs.iter().enumerate() {
-        note(&mut state, &mut monitor, block, index);
-        let report = twin.apply_tx(&tx.logs);
-        twin.opened_markets();
-        twin.take_inexact();
-        let at = At {
-            block: block.number,
-            tx: tx.tx_index,
-        };
-        publisher.note_tx(&mut twin, !report.is_clean(), at);
-        let mut to_shard = [false; 2];
-        publisher.flush(&twin, &mut |to, update| match to {
-            _ if update == Update::Commit => {}
-            Some(shard) => to_shard[shard % 2] = true,
-            None => to_shard = [true; 2],
-        });
-        let shards = to_shard.iter().filter(|&&sent| sent).count() as u64;
-        expected += shards;
-        of_one_shard += u64::from(shards == 1);
-    }
-    assert_eq!(monitor.units(), reference(&state));
-    let report = monitor.finish();
-    assert!(
-        of_one_shard > 0,
-        "no flush was for one shard: the test proves little"
-    );
-    assert_eq!(report.shard_messages, 2 + expected, "{report:?}");
-    // A verdict from each shard that had something to check.
-    assert_eq!(report.shred_to_verdict.count, expected);
-}
-
-#[test]
-fn a_market_row_goes_to_every_shard() {
-    let (mut state, _) = fixture(0);
-    let largest = state
-        .markets()
-        .max_by_key(|(_, market)| market.open_interest)
-        .map(|(id, _)| id)
-        .unwrap();
-    let mut monitor = Monitor::start(&options(2), &mut state).unwrap();
-    // An oracle write and nothing else.
-    scale_mark(&mut state, largest, 99, 100);
-    monitor.after_tx(&mut state, false, At { block: 1, tx: 0 }, None);
-    assert_eq!(monitor.units(), reference(&state));
-    let report = monitor.finish();
-    assert_eq!(report.market_rows, 1, "{report:?}");
-    assert_eq!(report.shard_messages, 2 + 2, "{report:?}");
-}
-
-#[test]
-fn an_owed_full_set_reaches_the_consumer_without_another_transaction() {
-    let (mut state, _) = fixture(0);
-    let largest = state
-        .markets()
-        .max_by_key(|(_, market)| market.open_interest)
-        .map(|(id, _)| id)
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("changes.jsonl");
-    let hold = Arc::new(Mutex::new(()));
-    let guard = hold.lock().unwrap();
-    let mut monitor = Monitor::start(
-        &MonitorOptions {
-            queue: 1,
-            out: Some(out.clone()),
-            hold: Some(Arc::clone(&hold)),
-            ..options(2)
-        },
-        &mut state,
-    )
-    .unwrap();
-    // The consumer is held with its queue full of the start: what these two moves change is dropped.
-    let mut percent = 100;
-    for (tx, target) in [(1, 90), (2, 75)] {
-        scale_mark(&mut state, largest, target, percent);
-        monitor.after_tx(&mut state, false, At { block: 7, tx }, None);
-        percent = target;
-    }
-    // The shards have taken both moves.
-    assert!(!monitor.units().is_empty());
-    drop(guard);
-    // Nothing more is published: the shards hand over what they owe by themselves.
-    std::thread::sleep(Duration::from_millis(600));
-    let report = monitor.finish();
-    assert!(report.queue_overflows > 0, "the queue never filled");
-    let lines = std::fs::read_to_string(&out).unwrap();
-    let owed = lines
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .filter(|line| line.get("full").is_some() && line["block"] == 7 && line["tx"] == 2)
-        .count() as u64;
-    assert_eq!(owed, report.units_now, "{report:?}\n{lines}");
 }

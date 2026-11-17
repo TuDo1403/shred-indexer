@@ -142,3 +142,11 @@ On `data/api-work`, results to `docs/audit/2026-11-api.md`. Stop every process y
 - Analysis endpoints (liquidation timing, suspicion rules) and the maker-attribution table.
 - Smaller compression frames in the log, which would cut the 75 ms a cold segment costs: a format change, measured here only through the cache's hit rate.
 - A metrics endpoint for a monitoring system; the counters in `/v1/status` are what there is.
+
+## Carried in (2026-11-17)
+
+- `risex-index`: `Index::account_txs` and `Index::tx_candidates` (`crates/risex-index/src/store.rs`) do not call
+  `require`, although the crate header says a query is answered only inside coverage; only `blocks_with` and
+  `inexact` do. Before the API serves these lookups, make them check coverage (or return what is covered
+  with the range), with a test that an uncovered range is `IndexError::NotCovered`. See
+  `crates/risex-index/DESIGN.md`, Known limits.

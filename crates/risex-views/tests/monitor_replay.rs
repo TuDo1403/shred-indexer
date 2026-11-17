@@ -56,6 +56,7 @@ fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize, wake: boo
                     &sweep_unhealthy(&state),
                     &format!("block {b}, tx {t}"),
                 );
+                assert_rows(&monitor, &state, &format!("block {b}, tx {t}"));
                 checks += 1;
             }
         }
@@ -80,6 +81,7 @@ fn replay(shards: usize, stride: usize, blocks: usize, crossed: usize, wake: boo
                     .iter()
                     .map(|&(user, market, _)| (user, market)),
             );
+            assert_rows(&monitor, &state, &format!("pushed to {target} %"));
             checks += 1;
         }
     }

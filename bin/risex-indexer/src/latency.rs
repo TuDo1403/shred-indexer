@@ -71,6 +71,15 @@ impl Histogram {
         self.max_us = self.max_us.max(us);
     }
 
+    /// Adds what `other` counted.
+    pub fn merge(&mut self, other: &Self) {
+        for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
+            *mine += theirs;
+        }
+        self.count += other.count;
+        self.max_us = self.max_us.max(other.max_us);
+    }
+
     /// The value at `per_mille` thousandths by nearest rank: the upper bound of the bucket that
     /// holds it, never above the largest value recorded; 0 when empty.
     pub fn quantile_us(&self, per_mille: u32) -> u64 {
@@ -109,6 +118,25 @@ mod tests {
     #[test]
     fn empty_summary_is_zeros() {
         assert_eq!(Histogram::default().summary(), Summary::default());
+    }
+
+    #[test]
+    fn merging_two_histograms_is_recording_into_one() {
+        let (mut a, mut b, mut both) = (
+            Histogram::default(),
+            Histogram::default(),
+            Histogram::default(),
+        );
+        for us in [3, 40, 900] {
+            a.record(Duration::from_micros(us));
+            both.record(Duration::from_micros(us));
+        }
+        for us in [7, 12_000] {
+            b.record(Duration::from_micros(us));
+            both.record(Duration::from_micros(us));
+        }
+        a.merge(&b);
+        assert_eq!(a.summary(), both.summary());
     }
 
     #[test]

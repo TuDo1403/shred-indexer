@@ -265,7 +265,7 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 - **The monitor's batch is 32, flushed at the end of a burst and not by a timer.** 32 met the 3 µs average
   target in the replay and 8 did not; the `last` parameter was chosen so that a quiet minute never holds a
   verdict back ([monitor-loop-cost §4](../../docs/audit/2026-11-monitor-loop-cost.md)).
-- **Step C (`wake`) is the default** and `--monitor-no-wake` keeps step B for comparing; **one shard is a
+- **The wake filter (`wake`) is the default** and `--monitor-no-wake` keeps the exact recheck for comparing; **one shard is a
   direct call**, since a thread costs the loop a hand-over and wins only above a measured per-move cost
   ([liquidatable-monitor §3, §4](../../docs/audit/2026-11-liquidatable-monitor.md)).
 - **`follow` checks at every seal and at the end.** The end check alone "would prove little: a rollback

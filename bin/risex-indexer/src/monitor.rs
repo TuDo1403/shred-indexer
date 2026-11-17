@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel},
+        mpsc::{SyncSender, channel, sync_channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -25,9 +25,11 @@ use serde::Serialize;
 use crate::latency::{Histogram, Summary};
 
 mod consumer;
+mod runner;
 
 pub use consumer::ConsumerReport;
 use consumer::consume;
+use runner::{Direct, Fanout, Outbox, Runner, ToShard, Worker, work};
 
 /// How the monitor runs.
 #[derive(Debug, Clone)]
@@ -129,281 +131,26 @@ pub struct MonitorReport {
     /// What one call of the loop into the monitor cost: noting a transaction, with the flush it caused when it
     /// did, or a flush of its own (a direct shard's check included).
     pub detect: Summary,
-    /// From the arrival of a shred to the end of detecting its transaction.
+    /// From the arrival of a shred to the end of detecting its transaction: with shards on threads it ends at
+    /// the publisher, when the updates are queued and not yet checked.
     pub shred_to_detected: Summary,
-}
-
-/// What a shard hands to the consumer: its queue, and whether it has dropped a message.
-#[derive(Debug)]
-struct Outbox {
-    shard: usize,
-    queue: SyncSender<Message>,
-    /// The queue was full: the next message is the full set.
-    behind: bool,
-    suspect: Option<At>,
-    messages: u64,
-    overflows: u64,
-    changes: u64,
-    suspect_periods: u64,
-}
-
-impl Outbox {
-    const fn new(shard: usize, queue: SyncSender<Message>) -> Self {
-        Self {
-            shard,
-            queue,
-            behind: false,
-            suspect: None,
-            messages: 0,
-            overflows: 0,
-            changes: 0,
-            suspect_periods: 0,
-        }
-    }
-
-    /// Sends what the shard's last commit changed, or its full set when messages were dropped.
-    fn deliver(
-        &mut self,
-        shard: &mut Shard,
-        changes: &mut Vec<Change>,
-        at: At,
-        received: Option<Instant>,
-    ) {
-        let suspect = shard.suspect();
-        if suspect.is_some() && self.suspect.is_none() {
-            self.suspect_periods += 1;
-        }
-        let bookless = shard.take_bookless_change();
-        let quiet = changes.is_empty() && bookless.is_none() && suspect == self.suspect;
-        self.suspect = suspect;
-        self.changes += changes.len() as u64;
-        if self.behind {
-            changes.clear();
-            self.full(shard, at);
-        } else if !quiet {
-            let changes = std::mem::take(changes);
-            self.push(Message::Changes {
-                shard: self.shard,
-                at,
-                received,
-                changes,
-                bookless,
-                suspect,
-            });
-        }
-    }
-
-    fn full(&mut self, shard: &Shard, at: At) {
-        self.behind = false;
-        self.push(Message::Full {
-            shard: self.shard,
-            at,
-            units: shard.units(),
-            bookless: shard.bookless(),
-            suspect: self.suspect,
-        });
-    }
-
-    /// Never waits: a full queue drops the message and the next one is the full set.
-    fn push(&mut self, message: Message) {
-        match self.queue.try_send(message) {
-            Ok(()) => self.messages += 1,
-            Err(TrySendError::Full(_)) => {
-                self.overflows += 1;
-                self.behind = true;
-            }
-            // The consumer ended: nothing to tell.
-            Err(TrySendError::Disconnected(_)) => {}
-        }
-    }
-
-    /// The run is over: if messages were dropped the consumer is owed the full set, and may be waited for (a
-    /// little: a consumer that is stuck must not hold the end of the run).
-    fn finish(&mut self, shard: &Shard) {
-        if !self.behind {
-            return;
-        }
-        let mut message = Message::Full {
-            shard: self.shard,
-            at: At {
-                block: u64::MAX,
-                tx: 0,
-            },
-            units: shard.units(),
-            bookless: shard.bookless(),
-            suspect: self.suspect,
-        };
-        for _ in 0..200 {
-            match self.queue.try_send(message) {
-                Err(TrySendError::Full(back)) => {
-                    message = back;
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                _ => break,
-            }
-        }
-    }
-}
-
-/// A shard called directly on the loop's thread.
-#[derive(Debug)]
-struct Direct {
-    shard: Shard,
-    outbox: Outbox,
-    changes: Vec<Change>,
-}
-
-/// What a shard thread is told.
-#[derive(Debug)]
-enum ToShard {
-    Apply(Update),
-    /// The end of one transaction's updates, with what its changes are labelled by.
-    Commit {
-        at: At,
-        received: Option<Instant>,
-    },
-    /// A whole publish in one message, so that it fits any queue: applied in order, after which the shard
-    /// tells the consumer what it holds as a full set (what a start or a rebuild finds is a state, not changes).
-    Batch {
-        at: At,
-        updates: Vec<Update>,
-    },
-    Units(Sender<Vec<Unit>>),
+    /// The loop's time in one flush of the publisher with the hand-over to the shards, a direct shard's check
+    /// not included.
+    pub publish: Summary,
+    /// One shard's time to commit and deliver, per commit and shard.
+    pub check: Summary,
+    /// From the arrival of a shred to the end of a shard's check of its transaction, per shard: the end to end
+    /// time. Not taken for a shard that is rebuilt.
+    pub shred_to_verdict: Summary,
+    /// Legs whose contribution the shards computed, over all shards.
+    pub leg_computes: u64,
+    /// Market rows the publisher compared with the last published, at flushes.
+    pub market_rows_compared: u64,
 }
 
 /// The least and the most time between two attempts to rebuild a shard that fell behind.
 const RETRY_MIN: Duration = Duration::from_millis(50);
 const RETRY_MAX: Duration = Duration::from_secs(2);
-
-/// A shard on its own thread.
-#[derive(Debug)]
-struct Worker {
-    to: SyncSender<ToShard>,
-    handle: JoinHandle<WorkerEnd>,
-    /// An update was dropped: the shard is stale until it is reset and sent its accounts again.
-    behind: bool,
-    /// Not before this is the rebuild tried again, and how long the wait grows to if it fails.
-    retry_at: Instant,
-    delay: Duration,
-}
-
-#[derive(Debug)]
-struct WorkerEnd {
-    outbox: Outbox,
-    rechecks: u64,
-    units: Vec<Unit>,
-}
-
-fn work(
-    rx: &Receiver<ToShard>,
-    mut outbox: Outbox,
-    wake: bool,
-    hold: Option<&Mutex<()>>,
-) -> WorkerEnd {
-    let (mut shard, mut changes, mut rechecks) = (Shard::with_wake(wake), Vec::new(), 0);
-    while let Ok(message) = rx.recv() {
-        // Held by a test while it wants the queue to fill.
-        drop(hold.map(Mutex::lock));
-        match message {
-            ToShard::Apply(update) => {
-                if matches!(update, Update::Reset) {
-                    rechecks += shard.rechecks();
-                }
-                shard.apply(update, &mut changes);
-            }
-            ToShard::Commit { at, received } => {
-                shard.apply(Update::Commit, &mut changes);
-                outbox.deliver(&mut shard, &mut changes, at, received);
-            }
-            ToShard::Batch { at, updates } => {
-                for update in updates {
-                    if matches!(update, Update::Reset) {
-                        rechecks += shard.rechecks();
-                    }
-                    shard.apply(update, &mut changes);
-                }
-                changes.clear();
-                outbox.full(&shard, at);
-            }
-            ToShard::Units(reply) => {
-                let _ = reply.send(shard.units());
-            }
-        }
-    }
-    outbox.finish(&shard);
-    WorkerEnd {
-        outbox,
-        rechecks: rechecks + shard.rechecks(),
-        units: shard.units(),
-    }
-}
-
-#[derive(Debug)]
-enum Runner {
-    Direct(Box<Direct>),
-    Thread(Worker),
-}
-
-/// Hands updates to the shards for one transaction.
-struct Fanout<'a> {
-    runners: &'a mut [Runner],
-    report: &'a mut MonitorReport,
-    at: At,
-    received: Option<Instant>,
-}
-
-impl Fanout<'_> {
-    fn send(&mut self, to: Option<usize>, update: Update) {
-        match (&update, to) {
-            (Update::Record(_), _) => self.report.records += 1,
-            (Update::Market(_), None) => self.report.market_rows += 1,
-            _ => {}
-        }
-        match to {
-            Some(shard) => {
-                let at = shard % self.runners.len();
-                self.send_to(at, update);
-            }
-            None => {
-                for at in 0..self.runners.len() {
-                    self.send_to(at, update.clone());
-                }
-            }
-        }
-    }
-
-    fn send_to(&mut self, at: usize, update: Update) {
-        let (call, received) = (self.at, self.received);
-        match &mut self.runners[at] {
-            Runner::Direct(direct) => {
-                let commit = matches!(update, Update::Commit);
-                direct.shard.apply(update, &mut direct.changes);
-                if commit {
-                    let Direct {
-                        shard,
-                        outbox,
-                        changes,
-                    } = &mut **direct;
-                    outbox.deliver(shard, changes, call, received);
-                }
-            }
-            Runner::Thread(worker) => {
-                if worker.behind {
-                    self.report.shard_overflows += 1;
-                    return;
-                }
-                let message = match update {
-                    Update::Commit => ToShard::Commit { at: call, received },
-                    update => ToShard::Apply(update),
-                };
-                if worker.to.try_send(message).is_err() {
-                    self.report.shard_overflows += 1;
-                    worker.behind = true;
-                }
-            }
-        }
-    }
-}
 
 /// The monitor: owned by the follow loop.
 #[derive(Debug)]
@@ -419,6 +166,7 @@ pub struct Monitor {
     max_touched: usize,
     detect: Histogram,
     shred_to_detected: Histogram,
+    publish: Histogram,
     batch: usize,
     /// The transactions noted since the last flush: when each was noted and when its shred arrived.
     noted: Vec<(Instant, Option<Instant>)>,
@@ -484,6 +232,7 @@ impl Monitor {
             max_touched: 0,
             detect: Histogram::default(),
             shred_to_detected: Histogram::default(),
+            publish: Histogram::default(),
             batch: options.batch.max(1),
             noted: Vec::new(),
             last_at: At { block: 0, tx: 0 },
@@ -580,13 +329,11 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received,
-        };
+        let mut fan = Fanout::new(runners, report, at, received);
+        let began = Instant::now();
         publisher.flush(state, &mut |to, update| fan.send(to, update));
+        let took = began.elapsed().saturating_sub(fan.checked);
+        self.publish.record(took);
         for (noted, received) in self.noted.drain(..) {
             self.batch_delay.record(noted.elapsed());
             if let Some(received) = received {
@@ -604,12 +351,7 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received: None,
-        };
+        let mut fan = Fanout::new(runners, report, at, None);
         publisher.time_moved(state, &mut |to, update| fan.send(to, update));
         self.recover(state, at);
     }
@@ -632,12 +374,7 @@ impl Monitor {
                 report,
                 ..
             } = self;
-            let mut fan = Fanout {
-                runners,
-                report,
-                at,
-                received: None,
-            };
+            let mut fan = Fanout::new(runners, report, at, None);
             publisher.settled(&mut |to, update| fan.send(to, update));
         }
     }
@@ -655,12 +392,7 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received: None,
-        };
+        let mut fan = Fanout::new(runners, report, at, None);
         publisher.suspect(at, &mut |to, update| fan.send(to, update));
     }
 
@@ -673,12 +405,7 @@ impl Monitor {
             report,
             ..
         } = self;
-        let mut fan = Fanout {
-            runners,
-            report,
-            at,
-            received: None,
-        };
+        let mut fan = Fanout::new(runners, report, at, None);
         publisher.rolled_back(state, &mut |to, update| fan.send(to, update));
         // The publisher took what was noted and not published into the republish.
         self.noted.clear();
@@ -755,12 +482,16 @@ impl Monitor {
         report.detect = self.detect.summary();
         report.batch_delay = self.batch_delay.summary();
         report.shred_to_detected = self.shred_to_detected.summary();
+        report.publish = self.publish.summary();
+        report.market_rows_compared = self.publisher.rows_compared();
+        let (mut check, mut verdict) = (Histogram::default(), Histogram::default());
         let mut outboxes = Vec::new();
         for runner in std::mem::take(&mut self.runners) {
             match runner {
                 Runner::Direct(mut direct) => {
                     direct.outbox.finish(&direct.shard);
                     report.rechecks += direct.shard.rechecks();
+                    report.leg_computes += direct.shard.leg_computes();
                     report.units_now += direct.shard.units().len() as u64;
                     outboxes.push(direct.outbox);
                 }
@@ -769,6 +500,7 @@ impl Monitor {
                     drop(worker.to);
                     if let Ok(end) = worker.handle.join() {
                         report.rechecks += end.rechecks;
+                        report.leg_computes += end.leg_computes;
                         report.units_now += end.units.len() as u64;
                         outboxes.push(end.outbox);
                     }
@@ -776,10 +508,14 @@ impl Monitor {
             }
         }
         for outbox in &outboxes {
+            check.merge(&outbox.check);
+            verdict.merge(&outbox.verdict);
             report.messages += outbox.messages;
             report.queue_overflows += outbox.overflows;
             report.changes += outbox.changes;
         }
+        report.check = check.summary();
+        report.shred_to_verdict = verdict.summary();
         report.suspect_periods = outboxes.first().map_or(0, |outbox| outbox.suspect_periods);
         drop(outboxes);
         let consumer = self.consumer.take();

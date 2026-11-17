@@ -245,25 +245,85 @@ fn funding_accrued_touches_the_market() {
     }
 }
 
-#[test]
-fn an_oracle_or_a_feed_write_sets_the_oracle_flag() {
+/// Markets 3 and 5 are bound to `INDEX_FEED` (3 as its index, 5 as its mark); 7 is bound to `OTHER` only.
+const OTHER: B256 = B256::repeat_byte(9);
+
+fn bound() -> State {
     let mut s = reporting();
     seed_oracle(&mut s);
-    s.take_touched();
-    let events = [
-        (STORK, value_update(MARK_FEED, 10 * NS, 5 * W)),
-        (ORACLE, fallback(MARK_FEED, u(W), NS)),
-        (ORACLE, halt(MARK_FEED, true)),
-        (ORACLE, fallback_only(MARK_FEED, true)),
-        (ORACLE, feed_configured(MARK_FEED, 30)),
-        (ORACLE, feeds_configured(M, MARK_FEED, INDEX_FEED)),
-        (ORACLE, impact(M, u(W), u(W))),
-        (ORACLE, premium_ema(M, 7)),
-    ];
-    for (emitter, event) in events {
-        let t = touched_by(&mut s, emitter, &event);
-        assert!(t.oracle, "{event:?}");
+    for (market, mark, index) in [
+        (3, MARK_FEED, INDEX_FEED),
+        (5, INDEX_FEED, MARK_FEED),
+        (7, OTHER, OTHER),
+    ] {
+        let _ = s.apply(&ORACLE, &feeds_configured(market, mark, index));
     }
+    s.take_touched();
+    s
+}
+
+fn sorted(markets: &[u16]) -> Vec<u16> {
+    let mut markets = markets.to_vec();
+    markets.sort_unstable();
+    markets.dedup();
+    markets
+}
+
+fn registered(id: B256) -> Event {
+    Event::Risex(Ev::FeedRegistered(E::FeedRegistered { priceId: id }))
+}
+
+#[test]
+fn a_feed_write_reports_the_markets_bound_to_it_and_not_the_oracle() {
+    let mut s = bound();
+    let t = touched_by(&mut s, STORK, &value_update(INDEX_FEED, 10 * NS, 5 * W));
+    assert_eq!(sorted(&t.markets), vec![3, 5]);
+    assert!(!t.oracle);
+}
+
+#[test]
+fn a_feed_bound_to_no_market_reports_nothing() {
+    let mut s = bound();
+    let t = touched_by(&mut s, STORK, &value_update(B256::repeat_byte(8), NS, W));
+    assert!(t.markets.is_empty() && !t.oracle, "{t:?}");
+}
+
+#[test]
+fn every_feed_event_reports_its_markets() {
+    let mut s = bound();
+    for (emitter, event) in [
+        (ORACLE, fallback(INDEX_FEED, u(W), NS)),
+        (ORACLE, halt(INDEX_FEED, true)),
+        (ORACLE, fallback_only(INDEX_FEED, true)),
+        (ORACLE, feed_configured(INDEX_FEED, 30)),
+        (ORACLE, registered(INDEX_FEED)),
+    ] {
+        let t = touched_by(&mut s, emitter, &event);
+        assert_eq!(sorted(&t.markets), vec![3, 5], "{event:?}");
+        assert!(!t.oracle, "{event:?}");
+    }
+}
+
+#[test]
+fn a_binding_and_its_feed_written_in_one_batch_report_the_market() {
+    // A feed bound to no market, then bound, then written: the market is reported with the value.
+    let mut s = bound();
+    let fresh = B256::repeat_byte(6);
+    let first = touched_by(&mut s, STORK, &value_update(fresh, NS, W));
+    assert!(first.markets.is_empty());
+    let _ = s.apply(&ORACLE, &feeds_configured(7, fresh, fresh));
+    let _ = s.apply(&STORK, &value_update(fresh, 2 * NS, 2 * W));
+    assert!(sorted(&s.take_touched().markets).contains(&7));
+}
+
+#[test]
+fn a_feed_that_is_the_index_of_one_market_and_the_mark_of_another_reports_both() {
+    // Markets 3 and 5 hold INDEX_FEED in different roles: both are reported, once each by the scan.
+    let s = bound();
+    assert_eq!(
+        sorted(&s.oracle().markets_of(&INDEX_FEED).collect::<Vec<_>>()),
+        vec![3, 5]
+    );
 }
 
 #[test]

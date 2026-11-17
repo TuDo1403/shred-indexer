@@ -8,7 +8,8 @@ use risex_state::{
     position::{MarginMode, Position},
 };
 use risex_views::{
-    Leg, LegInput, MarketRow, MarketTable, RiskRecord, Shard, Update, Verdict, verdicts,
+    Leg, LegInput, MarketRow, MarketTable, RiskRecord, Shard, Update, Verdict, leg_unit, verdicts,
+    verdicts_from,
 };
 
 const W: i128 = 1_000_000_000_000_000_000;
@@ -112,6 +113,14 @@ impl Pair {
         for record in &self.records {
             out.clear();
             verdicts(record, &self.table, &mut out);
+            let legs: Vec<_> = record
+                .legs
+                .iter()
+                .map(|leg| leg_unit(leg, &self.table))
+                .collect();
+            let mut split = Vec::new();
+            verdicts_from(record, &self.table, &legs, &mut split);
+            assert_eq!(split, out, "the legs apart, {at}");
             want.extend(
                 out.iter()
                     .filter(|unit| unit.verdict != Verdict::Healthy)
@@ -435,4 +444,136 @@ fn step_c_equals_step_b_and_the_verdicts_on_20000_random_populations() {
     for seed in 0..20_000u64 {
         property_case(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 60);
     }
+}
+
+#[test]
+fn verdicts_from_the_leg_units_are_the_verdicts() {
+    // `Pair::commit` holds the split to the whole on every population and every step.
+    for seed in 0..100u64 {
+        property_case(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 20);
+    }
+}
+
+/// One shard, and the record and table it was given, so that its units can be set beside a fresh fold.
+struct Held {
+    shard: Shard,
+    record: RiskRecord,
+    table: MarketTable,
+    sink: Vec<risex_views::Change>,
+}
+
+impl Held {
+    /// An account with legs in markets 1, 2 (Cross) and 3 (Isolated), all rows known.
+    fn new() -> Self {
+        let mut held = Self {
+            shard: Shard::with_wake(false),
+            record: record(1, 1_000 * W, Vec::new()),
+            table: MarketTable::new(),
+            sink: Vec::new(),
+        };
+        held.start();
+        held
+    }
+
+    fn start(&mut self) {
+        for market in 1..=3 {
+            self.market(row(market, Some(100 * W), 75 * W));
+        }
+        self.record = record(
+            1,
+            1_000 * W,
+            vec![
+                leg(1, 10 * W, 100 * W, MarginMode::Cross, (0, 0)),
+                leg(2, 5 * W, 100 * W, MarginMode::Cross, (0, 0)),
+                leg(3, 2 * W, 100 * W, MarginMode::Isolated, (0, 0)),
+            ],
+        );
+        self.shard
+            .apply(Update::Record(self.record.clone()), &mut self.sink);
+        self.commit();
+    }
+
+    fn market(&mut self, row: MarketRow) {
+        self.table.set(row);
+        self.shard.apply(Update::Market(row), &mut self.sink);
+    }
+
+    fn commit(&mut self) {
+        self.shard.apply(Update::Commit, &mut self.sink);
+        let mut fresh = Vec::new();
+        verdicts(&self.record, &self.table, &mut fresh);
+        let want: Vec<_> = fresh
+            .iter()
+            .filter(|unit| unit.verdict != Verdict::Healthy)
+            // While a market has no book the shard lists no Cross unit: it is unknown for everyone.
+            .filter(|unit| unit.market.is_some() || !self.table.has_bookless())
+            .map(|unit| (1, unit.market, unit.verdict))
+            .collect();
+        assert_eq!(self.shard.units(), want);
+    }
+
+    /// How many legs `commit` computed.
+    fn computed_by(&mut self, step: impl FnOnce(&mut Self)) -> u64 {
+        let before = self.shard.leg_computes();
+        step(self);
+        self.shard.leg_computes() - before
+    }
+}
+
+#[test]
+fn a_mark_move_in_one_market_recomputes_one_leg() {
+    let mut held = Held::new();
+    assert_eq!(held.shard.leg_computes(), 3);
+    let computed = held.computed_by(|h| {
+        h.market(row(2, Some(60 * W), 75 * W));
+        h.commit();
+    });
+    assert_eq!(computed, 1);
+}
+
+#[test]
+fn a_record_that_changed_one_leg_recomputes_one_leg() {
+    let mut held = Held::new();
+    let computed = held.computed_by(|h| {
+        h.record.stored = Some(I256::try_from(900 * W).unwrap());
+        h.record.legs[2] = leg(3, 3 * W, 100 * W, MarginMode::Isolated, (0, 0));
+        h.shard.apply(Update::Record(h.record.clone()), &mut h.sink);
+        h.commit();
+    });
+    assert_eq!(computed, 1);
+    // The same record again: nothing differs, nothing is computed.
+    let computed = held.computed_by(|h| {
+        h.shard.apply(Update::Record(h.record.clone()), &mut h.sink);
+        h.commit();
+    });
+    assert_eq!(computed, 0);
+}
+
+#[test]
+fn a_reset_forgets_every_kept_leg() {
+    let mut held = Held::new();
+    let computed = held.computed_by(|h| {
+        h.shard.apply(Update::Reset, &mut h.sink);
+        h.start();
+    });
+    assert_eq!(computed, 3);
+}
+
+#[test]
+fn a_book_that_goes_and_comes_back_recomputes_the_leg() {
+    let mut held = Held::new();
+    let bookless = MarketRow {
+        has_book: false,
+        ..row(2, Some(100 * W), 75 * W)
+    };
+    let computed = held.computed_by(|h| {
+        h.market(bookless);
+        h.commit();
+    });
+    assert_eq!(computed, 1);
+    let computed = held.computed_by(|h| {
+        h.market(row(2, Some(100 * W), 75 * W));
+        h.commit();
+    });
+    assert_eq!(computed, 1);
 }

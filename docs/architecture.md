@@ -176,8 +176,8 @@ flowchart LR
   the ordered updates it is given, so it can be a call on the pending thread, a thread of its own, or
   later another machine fed the same updates. That is how the monitor scales by width.
 - **Two filters decide whom to recheck.** A touched account, or every holder of a market whose shared
-  values changed, is rechecked exactly (step B). A pure mark move wakes only the accounts whose remaining
-  slack that move has used up (step C, `wake.rs`); it is a filter in front of the exact check, never a
+  values changed, is rechecked exactly (the *exact recheck*). A pure mark move wakes only the accounts whose remaining
+  slack that move has used up (the *wake filter*, `wake.rs`); it is a filter in front of the exact check, never a
   verdict.
 - **The consumer is never waited for.** Verdict changes go into a bounded queue; when it is full the
   message is dropped and the next one is the shard's full set.
@@ -262,7 +262,7 @@ else fans out or moves off the path.
 |---|---|---|
 | Transactions per second | the reducer, 0.5 to 0.8 µs each on one core | Mainnet ran about 430 a second in the last live run (516,000 in 20 minutes, `2026-11-hot-loop-split.md` §8); one core applies over a million. |
 | Accounts | the shards | A transaction costs what it touched, not how many accounts exist. Shards are functions of ordered updates, so more accounts means more shards, on more cores or more machines. |
-| Markets | one row per market | A price move wakes only the accounts whose slack it used up (step C), not every holder. |
+| Markets | one row per market | A price move wakes only the accounts whose slack it used up (the wake filter), not every holder. |
 | Open orders per account | running totals in the book | A market maker's fold reads totals, not its hundreds of orders. |
 | History | the event log and the stores built from it | Written on the sealed side behind a bounded channel; the pending thread never touches a disk. |
 | Readers | snapshots, the log, a read-only index | Each reader works from files; none holds a lock the live path takes. |
@@ -312,7 +312,9 @@ Measured on the 100 recorded blocks (13,023 transactions), one core, medians, 20
 This indexer is not the fastest: the liquidator is 1.6 times quicker per round, because it mirrors less and leaves reads to
 the chain (14 users and 15 legs over these blocks), which its figure does not include. After the blocks, all three hold
 the same marks; the liquidator's order exposure differs from this indexer's on 158 of 6,018 legs and Go's positions on 37 of
-5,888, and the liquidator and Go agree with each other on the example found. The cause was not established. The Go start
+5,888, and the liquidator and Go agree with each other on the example found. Checked against the chain at
+the last block (`risex-audit views`, 0 of 200,800 account numbers differ; user 54's stored position read directly), this
+indexer's state is the one that matches; why the other two drift over these blocks was not traced. The Go start
 state is partly seeded (no oracle-mark replay, Stork prices or RLP loss manager).
 
 ### Detection
@@ -332,11 +334,11 @@ Measured, medians, on one population at 1, 4 and 16 times mainnet's accounts, th
 
 | | 1x | 4x | 16x |
 |---|---|---|---|
-| Recorded price transaction (names every market, moves one mark): this indexer, step C | 6.8 µs | 8.3 µs | 8.4 µs |
-| the same, step B | 71 µs | 259 µs | 975 µs |
+| Recorded price transaction (names every market, moves one mark): this indexer, wake filter | 6.8 µs | 8.3 µs | 8.4 µs |
+| the same, exact recheck | 71 µs | 259 µs | 975 µs |
 | the same, `risex-liquidator` | 1.19 ms | 5.00 ms | 21.4 ms |
 | the same, Go service | 5.8 ms | 26.9 ms | 105 ms |
-| Largest market down 5 %: step C / step B | 0.40 / 0.68 ms | 1.75 / 2.89 ms | 7.5 / 12.0 ms |
+| Largest market down 5 %: wake filter / exact recheck | 0.40 / 0.68 ms | 1.75 / 2.89 ms | 7.5 / 12.0 ms |
 | the same, `risex-liquidator` / Go service | 1.20 / 3.25 ms | 5.13 / 12.1 ms | 22.9 / 49.4 ms |
 | Full pass: this indexer (`sweep`) | 6.1 ms | 18.8 ms | 77 ms |
 | the same, `risex-liquidator` / Go service | 1.23 / 6.5 ms | 5.00 / 22.9 ms | 22.0 / 93 ms |
@@ -352,6 +354,8 @@ What these numbers are not:
 - The Go service's `eth_call`s (three per candidate), Redis checks, 15 s timer and `eth_subscribe logs`
   delivery are not included, nor either program's stream latency.
 - Detection is not a liquidation. None of these figures includes building or sending a transaction.
+
+The algorithm, its cost model and how other exchanges detect: [health-detection.md](health-detection.md).
 
 ## 11. Where it stands
 

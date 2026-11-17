@@ -1798,7 +1798,6 @@ dependencies = [
  "risex-abi",
  "risex-liquidator",
  "risex-log",
- "risex-source",
  "risex-state",
  "risex-store",
  "risex-views",

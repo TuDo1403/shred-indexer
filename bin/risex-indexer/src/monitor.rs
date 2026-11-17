@@ -141,8 +141,8 @@ pub struct MonitorReport {
     pub publish: Summary,
     /// One shard's time to commit and deliver, per commit and shard.
     pub check: Summary,
-    /// From the arrival of a shred to the end of a shard's check of its transaction, per shard: the end to end
-    /// time. Not taken for a shard that is rebuilt.
+    /// From the arrival of a shred to the end of a shard's check of its transaction, per shard the flush had
+    /// updates for: the end to end time. Not taken for a shard that is rebuilt.
     pub shred_to_verdict: Summary,
     /// Legs whose contribution the shards computed, over all shards.
     pub leg_computes: u64,
@@ -208,6 +208,7 @@ impl Monitor {
                     shard: Shard::with_wake(options.wake),
                     outbox,
                     changes: Vec::new(),
+                    applied: false,
                 }))
             } else {
                 let (to, rx) = sync_channel(options.shard_queue);

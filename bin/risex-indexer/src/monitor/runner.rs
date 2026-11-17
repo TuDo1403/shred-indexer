@@ -4,7 +4,7 @@
 use std::{
     sync::{
         Mutex,
-        mpsc::{Receiver, Sender, SyncSender, TrySendError},
+        mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -160,6 +160,9 @@ pub(super) struct Direct {
     pub(super) shard: Shard,
     pub(super) outbox: Outbox,
     pub(super) changes: Vec<Change>,
+    /// An update was applied since the last commit: a commit of nothing finds nothing, and is skipped unless
+    /// the consumer is owed a full set.
+    pub(super) applied: bool,
 }
 
 /// What a shard thread is told.
@@ -218,6 +221,9 @@ fn apply_all(shard: &mut Shard, updates: Vec<Update>, changes: &mut Vec<Change>)
     rechecks
 }
 
+/// How long a shard thread that owes the consumer a full set waits for a message before it tries again.
+const OWED_RETRY: Duration = Duration::from_millis(100);
+
 pub(super) fn work(
     rx: &Receiver<ToShard>,
     mut outbox: Outbox,
@@ -225,7 +231,26 @@ pub(super) fn work(
     hold: Option<&Mutex<()>>,
 ) -> WorkerEnd {
     let (mut shard, mut changes, mut rechecks) = (Shard::with_wake(wake), Vec::new(), 0);
-    while let Ok(message) = rx.recv() {
+    let mut last = At { block: 0, tx: 0 };
+    loop {
+        // A flush that has nothing for this shard does not come here, so a full set the consumer is owed
+        // cannot wait for the next message.
+        let message = if outbox.behind {
+            match rx.recv_timeout(OWED_RETRY) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => {
+                    outbox.full(&shard, last);
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(message) = rx.recv() else { break };
+            message
+        };
+        if let ToShard::Updates { at, .. } | ToShard::Batch { at, .. } = &message {
+            last = *at;
+        }
         // Held by a test while it wants the queue to fill.
         drop(hold.map(Mutex::lock));
         match message {
@@ -318,11 +343,14 @@ impl<'a> Fanout<'a> {
                     shard,
                     outbox,
                     changes,
+                    applied,
                 } = &mut **direct;
-                if matches!(update, Update::Commit) {
-                    self.checked += outbox.commit(shard, changes, call, received);
-                } else {
+                if !matches!(update, Update::Commit) {
                     shard.apply(update, changes);
+                    *applied = true;
+                } else if *applied || outbox.behind {
+                    self.checked += outbox.commit(shard, changes, call, received);
+                    *applied = false;
                 }
             }
             Runner::Thread(worker) => {
@@ -336,6 +364,9 @@ impl<'a> Fanout<'a> {
                 }
                 // shortcut: a Vec is allocated per flush and shard; recycle it through a return channel if a
                 // profile shows it.
+                if worker.pending.is_empty() {
+                    return;
+                }
                 let updates = std::mem::take(&mut worker.pending);
                 let dropped = updates.len() as u64 + 1;
                 let message = ToShard::Updates {

@@ -185,21 +185,24 @@ def shards():
 def flush_cost():
     # docs/audit/2026-11-flush-cost.md §5: shred to verdict, live, microseconds, before and after plan 25.
     groups = ["1 shard\nmedian", "2 shards\nmedian", "1 shard\n99th percentile", "2 shards\n99th percentile"]
-    before, after = [71, 71, 1151, 1791], [55, 55, 703, 1535]
+    # The two shard figures of plan 25 counted a sample for a shard a flush gave nothing (docs/audit/2026-11-shard-handover.md): they
+    # are replaced by the control pair's mean on the stamp of one sample per flush, and have no before.
+    before, after = [71, None, 1151, None], [55, 159, 703, 863]
     fig, axes = figure(9.5, 4.4, panels=2)
     for ax, span, title in ((axes[0], slice(0, 2), "Median"), (axes[1], slice(2, 4), "99th percentile")):
         labels, was, now = groups[span], before[span], after[span]
         for at, (old, new) in enumerate(zip(was, now)):
-            ax.bar(at - 0.2, old, 0.36, color=BEFORE)
-            ax.bar(at + 0.2, new, 0.36, color=INDEXER)
-            ax.annotate(duration(old), (at - 0.2, old), xytext=(0, 5), textcoords="offset points", ha="center", fontsize=10, color=INK)
-            ax.annotate(duration(new), (at + 0.2, new), xytext=(0, 5), textcoords="offset points", ha="center", fontsize=10, color=INK)
+            if old is not None:
+                ax.bar(at - 0.2, old, 0.36, color=BEFORE)
+                ax.annotate(duration(old), (at - 0.2, old), xytext=(0, 5), textcoords="offset points", ha="center", fontsize=10, color=INK)
+            ax.bar(at + (0.2 if old is not None else 0), new, 0.36, color=INDEXER)
+            ax.annotate(duration(new), (at + (0.2 if old is not None else 0), new), xytext=(0, 5), textcoords="offset points", ha="center", fontsize=10, color=INK)
         ax.set_xticks(range(2), [label.split("\n")[0] for label in labels], color=INK)
-        ax.set_ylim(0, max(was) * 1.2)
+        ax.set_ylim(0, max(v for v in (*was, *now) if v is not None) * 1.2)
         ax.yaxis.set_major_formatter(FuncFormatter(duration))
         ax.set_title(title, color=INK, fontsize=11, loc="left")
     axes[0].bar(0, 0, color=BEFORE, label="before")
-    axes[0].bar(0, 0, color=INDEXER, label="after plan 25")
+    axes[0].bar(0, 0, color=INDEXER, label="after plan 25 (2 shards: one sample per flush)")
     fig.legend(*axes[0].get_legend_handles_labels(), frameon=False, fontsize=10, ncol=2, loc="upper right",
                bbox_to_anchor=(0.99, 1.04), labelcolor=INK)
     fig.suptitle("From a shred's arrival to its verdicts, live", color=INK, fontsize=14, x=0.01, ha="left", y=1.02)

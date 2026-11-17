@@ -370,13 +370,15 @@ tail.
 |---|---|---|
 | Shred arrival to applied, no monitor | 29 µs | 287 µs |
 | Shred arrival to verdict, one shard (on the pending thread) | 119 µs | 831 µs |
+| Shred arrival to verdict, two shards, one sample per flush (the last shard with updates) | 159 µs | about 860 µs |
 | Shred arrival to published, two shards (their check comes after this stamp) | 87 µs | 575 µs |
 
 Known limits:
 
 - The two-shard figure stops at the publisher; a stamp at the shard and two cuts of the flush's cost are
   plan 25 (`docs/superpowers/plans/`). One queue message per shard per flush (plan 26) was tried and reverted
-  (`docs/audit/2026-11-shard-handover.md`).
+  (`docs/audit/2026-11-shard-handover.md`). The two shard verdict figure of plan 25 (55 µs) counted idle shards and is
+  superseded by the row above.
 - The monitor is off by default and has no consumer yet beyond a JSON-lines file.
 - The log on the development machine covers about 69,000 blocks; the full backfill waits for a deployment
   host.

@@ -149,11 +149,19 @@ end block (`diff-snapshots`, no exclusions).
 | start | snapshot 27,317,394 | snapshot 27,336,058 |
 | marks raised, settled | `RestingGap` 46,989, `TakerFlip` 12 | `RestingGap` 21,096, `TakerFlip` 2 |
 | settled / left | 47,001 / 0 | 21,098 / 0 |
+| of the settled: gaps restored from what the state held (the shred lists no word) | 45,645 | 20,522 |
 | end state against books mirrored | only the 57 books differ | only the 57 books differ |
 | end state against a fresh import | not taken | only the 57 books differ |
 | compared | 95,099 positions, 13,976 balances, 2,362 gaps, 57 markets | 95,289 positions, 13,983 balances, 2,339 gaps, 57 markets |
 | the same without settling: marks | `IsolatedMakerCredit` 3, `RestingGap` 46,989, `TakerFlip` 82 | 1, 21,096, 9 |
 | the same without settling: differences | 22 positions, 5 balances, 10 markets (open interest), 264 gaps unknown | 5 positions, 2 balances, 2 markets, 235 gaps unknown |
+
+About 97 % of the marks were settled by the second route: a resting placement that leaves the gaps word as it was
+writes no storage, so its slot is not listed, and the reducer, which forgot the gaps when it could not compute the
+write, takes back what it held before (`State::forgotten`, `Exact::from_prior`). The rest, 1,356 and 576 marks (the
+`TakerFlip` ones among them), were set from a word. The route rests on "not listed means not written", which Task 1
+supports (no field the reducer changed was missing from a shred) and the end states confirm (equal to the
+books-mirrored states and to a fresh import).
 
 Recording 2 was taken for this proof (blocks as of 2026-11-18 02:00 +07), after an error in the first version of
 the gaps fallback was found by recording 1: the checker reported 431 fields the shred did not list as changed,
@@ -176,11 +184,14 @@ import (`risex-audit bootstrap`) at 27,334,583 against each end snapshot, no exc
 | reducer errors, fetch errors, stop cause | 0, 0, none | 0, 0, none |
 | differences against the fresh import | **only the 3 books** (95,275 positions, 13,981 balances, 2,558 gaps, 57 markets compared) | 1 balance, 1 market, 3 positions, and 8 gaps unknown, besides the 3 books |
 
-The pending side of the same run settled 1 mark and left 2,969: 3,184 of the 4,166 blocks were applied from
-receipts while the run caught up from a snapshot 1,200 blocks old, a mark raised there cannot be settled by
-pending (no storage words) and the account stays unknown in the pending state; only the sealed side, which
-reads the node at every block, settles it (`states_equal` is false in that run for that reason). This is the
-limit listed in `bin/risex-indexer/DESIGN.md`. The pending side is proven by A, which follows shreds only.
+The pending side of the same run attempted 2,970 marks with a shred's words and settled 1 (`exact_unpatched` counts
+attempts with words only; marks raised in a block applied from receipts are cleared at the next block and
+counted nowhere). 3,184 of the 4,166 blocks were applied from receipts while the run caught up from a snapshot
+1,200 blocks old with every book dropped, so most accounts were already unknown in the pending state when the run
+began following shreds: with no gaps held before the mark and no word listed, the mark stays. The cause is that
+start, not a rollback (0 rollbacks in the run). Only the sealed side, which reads the node at every block,
+settles such an account (`states_equal` is false in that run for that reason). This is the limit listed in
+`bin/risex-indexer/DESIGN.md`. A shows the pending side from a start that follows shreds only.
 Machine load 6.8 before the runs and 2.8 after; the fresh import took 293 s, the start snapshot 1,050 s.
 
 **C. The settled gaps against the contract's own view.** For 20 accounts with resting placements in recording
@@ -270,9 +281,9 @@ cannot show: CI will, and a rise there would need a `Perf-Accepted` trailer.
 
 | Mark | Pending state | Sealed state | Evidence |
 |---|---|---|---|
-| `RestingGap` | exact when the shred is followed (the word, or the gaps held before the mark); left marked when the account's gaps were unknown before the mark | exact | A: 47,001 and 21,098 settled, 0 left, end states equal to the books-mirrored states and a fresh import; B: 3,966 settled; C: 20 of 20 and 8 of 8 against `getRestingGaps`; the real corner of Step 2 |
+| `RestingGap` | exact when the shred is followed and the account's gaps were known before the mark (the word, or those gaps when the word is not listed: 97 % of A); left marked when they were unknown | exact | A: 47,001 and 21,098 settled, 0 left, end states equal to the books-mirrored states and a fresh import; B: 3,966 settled; C: 20 of 20 and 8 of 8 against `getRestingGaps`; the real corner of Step 2 |
 | `TakerFlip` | exact when the shred lists the position | exact | A: 12 and 2 raised and settled; the one of B settled. The sliced liquidation (Step 3) was never met |
-| `IsolatedMakerCredit` | exact (the credit is computed once the gaps are known; its own patch is tested on constructed words) | exact (same patch) | A: raised only without settling (3 and 1); never raised with settling. No mainnet case settled by its own patch |
+| `IsolatedMakerCredit` | exact (the credit is computed once the gaps are known); its own patch needs the position's second word and is tested on constructed words only | exact (same patch) | A: raised only without settling (3 and 1); never raised with settling. No mainnet case settled by its own patch |
 
 Still marked or open:
 
@@ -289,3 +300,27 @@ The event the contracts could emit to make the gap case exact at the source: one
 `restingGaps` (`LibPerpsOrders.sol:201` and `:115` at v0.1.30) carrying the account, the market and the two
 words. With it the reducer would need neither the book nor storage for `RestingGap`; it would not cover the
 flip.
+
+### The whole-branch review
+
+A fresh reviewer read the branch against `main` (no Critical finding, four Important) and the findings were
+re-graded by what a user would get:
+
+- **Fixed.** (1) A rollback replaced pending's state by a copy that had the gaps memory off: the first rollback
+  switched the fallback off for the rest of the run (`copy_for_pending`, `the_copy_for_pending_keeps_pendings_settings`).
+  (2) An `IsolatedMakerCredit` with the position's second word not listed cleared the unknown flag on a balance
+  that could already be stale; it now needs the word (`an_isolated_maker_credit_without_the_second_word_stays_marked`).
+  (3) A node that fails held the sealed side for seconds at every marked block; after one failed read no read is
+  made for 60 blocks and the marks are left and counted (`a_failing_node_is_not_asked_again_for_every_marked_block`).
+  (4) This document attributed run B's pending figures to the catch-up without saying that the counters count
+  attempts with words only, and did not say how much of A was the fallback; corrected above, with
+  `exact_from_prior` to count it.
+- **Deferred minors.** The prior is the value before the mark, not before the shred, so a shred that arrives
+  without `stateChanges` leaves marks that the next shred with words can settle with a stale prior, and a leftover
+  can cross a block through a transaction without logs; a node that lists net changes only could restore an
+  intermediate value (Task 1 proves only that a changed field is listed); a sealed `TakerFlip` sets an explicit
+  zero balance for every token the user never held, which makes `states_equal` false with two or more collateral
+  tokens; the counters count a replayed shred twice and `patched` includes zero-field settles; the cost with the
+  flags on and no mark is a copy of about 3 KB per shred, one map insert per shred and one lookup per emitted
+  transaction (1.4 % of parse; the live round shows no difference); no run-level test has a rollback with the
+  layout flags on, two kinds of mark on one account in one shred, or a shred with no storage followed by one with.

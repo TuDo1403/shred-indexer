@@ -96,7 +96,9 @@ and none is explained, so no `sample` profile was taken; the noise of the machin
 (`check` p50 0 is below a microsecond; with two shards it counts both shards' commits.) The four processes ran at the same time on
 the same link and stream, so what they differ by is the code and the scheduler. The head is lower at the median in `shred_to_verdict`
 (71 to 55 us with one shard, 71 to 55 us with two) and at p99 (1,151 to 703 and 1,791 to 1,535 us). With one shard `shred_to_verdict`
-equals `shred_to_detected`, as it must. There was no separate control pair, so what two runs of one binary differ by is not
+equals `shred_to_detected` here because live flushes hold about one transaction (234,214 flushes for 226,793): `shred_to_verdict` is one
+sample per flush per shard, stamped with the oldest shred of the flush, so at a larger batch it has fewer samples than
+`shred_to_detected`, and the handover below is exact only at batches near 1. It is also taken when the consumer's queue dropped the message. There was no separate control pair, so what two runs of one binary differ by is not
 measured here; the Task 1 and head runs also differ at `shred_to_applied`, which the cuts only touch through the direct shard.
 
 **The handover** (`shred_to_verdict` minus `shred_to_detected` minus `check`, with two shards, p50): 71 - 51 - 0 = about 20 us at Task 1,

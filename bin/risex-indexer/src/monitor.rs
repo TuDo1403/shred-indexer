@@ -142,6 +142,8 @@ pub struct MonitorReport {
     /// From the arrival of a shred to the end of a shard's check of its transaction, per shard: the end to end
     /// time. Not taken for a shard that is rebuilt.
     pub shred_to_verdict: Summary,
+    /// Legs whose contribution the shards computed, over all shards.
+    pub leg_computes: u64,
     /// Market rows the publisher compared with the last published, at flushes.
     pub market_rows_compared: u64,
 }
@@ -489,6 +491,7 @@ impl Monitor {
                 Runner::Direct(mut direct) => {
                     direct.outbox.finish(&direct.shard);
                     report.rechecks += direct.shard.rechecks();
+                    report.leg_computes += direct.shard.leg_computes();
                     report.units_now += direct.shard.units().len() as u64;
                     outboxes.push(direct.outbox);
                 }
@@ -497,6 +500,7 @@ impl Monitor {
                     drop(worker.to);
                     if let Ok(end) = worker.handle.join() {
                         report.rechecks += end.rechecks;
+                        report.leg_computes += end.leg_computes;
                         report.units_now += end.units.len() as u64;
                         outboxes.push(end.outbox);
                     }

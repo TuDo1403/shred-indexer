@@ -196,6 +196,7 @@ pub(super) struct Worker {
 pub(super) struct WorkerEnd {
     pub(super) outbox: Outbox,
     pub(super) rechecks: u64,
+    pub(super) leg_computes: u64,
     pub(super) units: Vec<Unit>,
 }
 
@@ -238,6 +239,7 @@ pub(super) fn work(
     WorkerEnd {
         outbox,
         rechecks: rechecks + shard.rechecks(),
+        leg_computes: shard.leg_computes(),
         units: shard.units(),
     }
 }

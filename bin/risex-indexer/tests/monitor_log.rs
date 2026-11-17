@@ -261,7 +261,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             "detect_p50_us": report.detect.p50_us, "detect_p99_us": report.detect.p99_us, "detect_p999_us": report.detect.p999_us, "detect_max_us": report.detect.max_us,
             "publish_count": report.publish.count, "publish_p50_us": report.publish.p50_us, "publish_p99_us": report.publish.p99_us,
             "check_count": report.check.count, "check_p50_us": report.check.p50_us, "check_p99_us": report.check.p99_us,
-            "market_rows_compared": report.market_rows_compared,
+            "market_rows_compared": report.market_rows_compared, "leg_computes": report.leg_computes,
             "queue_overflows": report.queue_overflows, "shard_overflows": report.shard_overflows,
         })
     );

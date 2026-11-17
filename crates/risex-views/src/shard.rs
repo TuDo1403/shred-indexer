@@ -7,7 +7,7 @@
 
 use crate::{
     publish::{At, Update},
-    risk::{MarketTable, RiskRecord, UnitVerdict, Verdict, verdicts},
+    risk::{LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from},
     wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
@@ -36,6 +36,14 @@ pub struct Change {
 pub struct Shard {
     records: HashMap<u32, RiskRecord>,
     table: MarketTable,
+    /// How many times each market's row was set: a leg's kept contribution is of one version of its row.
+    versions: Vec<u64>,
+    /// Per account, what each leg of its record contributed and against which version of its market's row,
+    /// parallel to the record's legs; `None` where it is not computed yet.
+    units: HashMap<u32, Vec<Option<(u64, LegUnit)>>>,
+    /// The contributions of the account being checked, reused.
+    leg_scratch: Vec<LegUnit>,
+    leg_computes: u64,
     /// The accounts of this shard that have a leg in each market.
     holders: HashMap<u16, HashSet<u32>>,
     /// Per account, its units that are not healthy, unknown included. A unit not listed is healthy.
@@ -91,13 +99,22 @@ impl Shard {
                     same.then(|| before.abs_diff(after))
                 });
                 self.table.set(row);
+                let at = usize::from(row.market);
+                if self.versions.len() <= at {
+                    self.versions.resize(at + 1, 0);
+                }
+                self.versions[at] += 1;
                 self.dirty_markets.push((row.market, moved));
             }
             Update::Suspect(at) => {
                 self.suspect.get_or_insert(at);
             }
             Update::Settled => self.suspect = None,
-            Update::Reset => *self = Self::with_wake(self.wake.is_some()),
+            Update::Reset => {
+                let leg_computes = self.leg_computes;
+                *self = Self::with_wake(self.wake.is_some());
+                self.leg_computes = leg_computes;
+            }
             Update::Commit => self.commit(changes),
         }
     }
@@ -147,10 +164,30 @@ impl Shard {
         self.rechecks
     }
 
+    /// How many legs' contributions the shard computed, a count that survives a reset.
+    pub const fn leg_computes(&self) -> u64 {
+        self.leg_computes
+    }
+
     fn set_record(&mut self, record: RiskRecord) {
         let user = record.user;
         let old = self.records.insert(user, record);
         let new = &self.records[&user];
+        // What a leg contributed is kept where the new record has the very same leg. Legs are by ascending
+        // market in both.
+        let mut kept = vec![None; new.legs.len()];
+        if let (Some(old), Some(held)) = (old.as_ref(), self.units.get(&user)) {
+            let mut at = 0;
+            for (slot, leg) in kept.iter_mut().zip(&new.legs) {
+                while at < old.legs.len() && old.legs[at].market < leg.market {
+                    at += 1;
+                }
+                if at < old.legs.len() && old.legs[at] == *leg {
+                    *slot = held.get(at).copied().flatten();
+                }
+            }
+        }
+        self.units.insert(user, kept);
         for leg in old.iter().flat_map(|old| &old.legs) {
             if !new.legs.iter().any(|kept| kept.market == leg.market)
                 && let Some(set) = self.holders.get_mut(&leg.market)
@@ -211,8 +248,28 @@ impl Shard {
         let Some(record) = self.records.get(&user) else {
             return;
         };
+        let kept = self.units.entry(user).or_default();
+        kept.resize(record.legs.len(), None);
+        self.leg_scratch.clear();
+        for (leg, slot) in record.legs.iter().zip(kept.iter_mut()) {
+            let version = self
+                .versions
+                .get(usize::from(leg.market))
+                .copied()
+                .unwrap_or(0);
+            let unit = match *slot {
+                Some((at, unit)) if at == version => unit,
+                _ => {
+                    self.leg_computes += 1;
+                    let unit = leg_unit(leg, &self.table);
+                    *slot = Some((version, unit));
+                    unit
+                }
+            };
+            self.leg_scratch.push(unit);
+        }
         self.scratch.clear();
-        verdicts(record, &self.table, &mut self.scratch);
+        verdicts_from(record, &self.table, &self.leg_scratch, &mut self.scratch);
         if self.bookless {
             self.scratch.retain(|unit| unit.market.is_some());
         }

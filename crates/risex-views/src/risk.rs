@@ -220,12 +220,76 @@ pub fn record(state: &State, user: u32) -> RiskRecord {
     }
 }
 
+/// What one leg contributes to its account's units, against one row of the table: what the shard keeps
+/// per leg, so that a change of one leg is not the computation of them all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegUnit {
+    /// The leg's share of the Cross unit's totals; `None` when an input is unknown or the facts overflow,
+    /// which makes the Cross unit unknown.
+    pub facts: Option<Facts>,
+    /// The leg's own unit when it is an Isolated position (unknown when its inputs are); `None` when it is
+    /// not one.
+    pub isolated: Option<UnitVerdict>,
+}
+
+/// What `leg` contributes against `table`: the only margin arithmetic of the verdicts.
+pub fn leg_unit(leg: &Leg, table: &MarketTable) -> LegUnit {
+    let isolated_mode = leg.margin_mode == MarginMode::Isolated;
+    let unknown = LegUnit {
+        facts: None,
+        isolated: isolated_mode.then_some(UnitVerdict {
+            market: Some(leg.market),
+            ..UNKNOWN_CROSS
+        }),
+    };
+    let Ok(input) = joined(leg, table) else {
+        return unknown;
+    };
+    let Ok(facts) = market_facts(&input) else {
+        return unknown;
+    };
+    let isolated = (isolated_mode && input.position.size != 0).then(|| {
+        let own = isolated(&input)
+            .ok()
+            .and_then(|own| Some((own, health(own.balance, own.mm).ok()?)));
+        own.map_or(
+            UnitVerdict {
+                market: Some(leg.market),
+                ..UNKNOWN_CROSS
+            },
+            |(own, health)| UnitVerdict {
+                market: Some(leg.market),
+                verdict: verdict_of(health),
+                balance: Some(own.balance),
+                margin: Some(own.mm),
+            },
+        )
+    });
+    LegUnit {
+        facts: Some(facts),
+        isolated,
+    }
+}
+
 /// The verdicts of a record against a table, by the functions the views use: the Cross unit first, then each
 /// Isolated unit by ascending market. An account the full pass does not list has none.
 ///
 /// A market without a book is a leg of every account and makes its Cross unit unknown, as in the full
 /// pass; the legs of the record are only the markets the account is in.
 pub fn verdicts(record: &RiskRecord, table: &MarketTable, out: &mut Vec<UnitVerdict>) {
+    let units: Vec<LegUnit> = record.legs.iter().map(|leg| leg_unit(leg, table)).collect();
+    verdicts_from(record, table, &units, out);
+}
+
+/// The verdicts of a record from what its legs contribute (`units[i]` is the contribution of `legs[i]`
+/// against `table`): the sum of the facts in leg order, then the margin of the whole.
+pub fn verdicts_from(
+    record: &RiskRecord,
+    table: &MarketTable,
+    units: &[LegUnit],
+    out: &mut Vec<UnitVerdict>,
+) {
+    debug_assert_eq!(units.len(), record.legs.len());
     if !record.active {
         return;
     }
@@ -233,41 +297,12 @@ pub fn verdicts(record: &RiskRecord, table: &MarketTable, out: &mut Vec<UnitVerd
     out.push(UNKNOWN_CROSS);
     // The sum of the legs' facts; `None` once a leg has none, or the sum overflows.
     let mut total = (table.bookless == 0).then(Facts::default);
-    for leg in &record.legs {
-        let isolated_unknown = UnitVerdict {
-            market: Some(leg.market),
-            ..UNKNOWN_CROSS
-        };
-        let isolated_mode = leg.margin_mode == MarginMode::Isolated;
-        let Ok(input) = joined(leg, table) else {
-            total = None;
-            if isolated_mode {
-                out.push(isolated_unknown);
-            }
-            continue;
-        };
-        let Ok(facts) = market_facts(&input) else {
-            total = None;
-            if isolated_mode {
-                out.push(isolated_unknown);
-            }
-            continue;
-        };
-        total = total.and_then(|mut sum| {
+    for unit in units {
+        total = total.zip(unit.facts).and_then(|(mut sum, facts)| {
             LibMarginTotals::add(&mut sum, &facts).ok()?;
             Some(sum)
         });
-        if isolated_mode && input.position.size != 0 {
-            let own = isolated(&input)
-                .ok()
-                .and_then(|own| Some((own, health(own.balance, own.mm).ok()?)));
-            out.push(own.map_or(isolated_unknown, |(own, health)| UnitVerdict {
-                market: Some(leg.market),
-                verdict: verdict_of(health),
-                balance: Some(own.balance),
-                margin: Some(own.mm),
-            }));
-        }
+        out.extend(unit.isolated);
     }
     let cross = total
         .zip(record.stored)

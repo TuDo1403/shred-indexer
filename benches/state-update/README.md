@@ -1,6 +1,8 @@
-# Detector benchmark
+# State-update benchmark
 
-Liquidation detection of three programs on one mainnet population, on one machine:
+Three programs on one mainnet population, on one machine: how each keeps its chain state current (the main
+comparison: cost per transaction, agreement of the resulting state, memory), and, secondary, how fast each finds
+liquidatable accounts:
 
 1. this indexer's liquidatable monitor (`risex_views::Publisher`, `Shard`, steps B and C) and its full pass
    (`risex_views::sweep`);
@@ -8,7 +10,7 @@ Liquidation detection of three programs on one mainnet population, on one machin
 3. the Go `risex-app-backend` liquidation service, `DetectUnhealthyCrossAccounts` and
    `DetectUnhealthyIsolatedPositions`.
 
-Results and what they leave out: [`docs/audit/2026-11-detector-benchmark.md`](../../docs/audit/2026-11-detector-benchmark.md).
+Results and what they leave out: [`docs/audit/2026-11-state-update-benchmark.md`](../../docs/audit/2026-11-state-update-benchmark.md).
 
 This is a crate outside the workspace (it has its own `[workspace]` and lockfile) because it also builds the
 liquidator. Nothing here is built by `cargo build --workspace` or tested by CI.
@@ -21,8 +23,10 @@ liquidator. Nothing here is built by `cargo build --workspace` or tested by CI.
 | `src/liquidator.rs` | the liquidator's state from the population; its `evaluate`, copied (it is private) |
 | `src/ours.rs` | the monitor driven as the monitor thread drives it |
 | `src/golink.rs` | the Go benchmark as a child process, one line in and one line out |
-| `src/main.rs` | `export` and `run`: counts, agreement, timings |
-| `go/detector_bench_test.go` | the Go side: loads the population into the service's own managers |
+| `src/update.rs` | the state-update rounds of this indexer and the liquidator, the Go rounds' bookkeeping, the agreement checks |
+| `src/main.rs` | `export`, `update` (state update), `run` (detection) and `mem` |
+| `go/state_update_bench_test.go` | the Go side of `update`: the service's seven chain-state managers over the recorded blocks |
+| `go/detector_bench_test.go` | the Go side of `run` (detection), and the helpers both files use |
 
 ## The population
 
@@ -47,9 +51,9 @@ it reads.
    untouched:
 
    ```bash
-   mkdir -p benches/detectors/external/risex-liquidator
+   mkdir -p benches/state-update/external/risex-liquidator
    git -C "$LIQUIDATOR_REPO" fetch origin
-   git -C "$LIQUIDATOR_REPO" archive origin/main | tar -x -C benches/detectors/external/risex-liquidator
+   git -C "$LIQUIDATOR_REPO" archive origin/main | tar -x -C benches/state-update/external/risex-liquidator
    ```
 
 2. Export the Go backend the same way, into a directory of your own, and put the Go file beside the package it
@@ -59,21 +63,32 @@ it reads.
    export BACKEND_EXPORT=/some/empty/dir
    git -C "$BACKEND_REPO" fetch origin
    git -C "$BACKEND_REPO" archive origin/master | tar -x -C "$BACKEND_EXPORT"
-   cp benches/detectors/go/detector_bench_test.go "$BACKEND_EXPORT/services/liquidation/"
+   cp benches/state-update/go/*_test.go "$BACKEND_EXPORT/services/liquidation/"
    (cd "$BACKEND_EXPORT" && go mod download && go test -c -o "$GO_TEST_BINARY" ./services/liquidation)
    ```
 
 3. Build, export the population, run:
 
    ```bash
-   cd benches/detectors
+   cd benches/state-update
    cargo build --release
    ./target/release/detector-bench export ../../fixtures/replay "$EXPORT_DIR"
+   ./target/release/detector-bench update ../../fixtures/replay "$EXPORT_DIR" "$GO_TEST_BINARY" 200 | tee update.txt
    ./target/release/detector-bench run ../../fixtures/replay "$EXPORT_DIR" "$GO_TEST_BINARY" 200 | tee run.txt
+
+   # memory: a separate build whose allocator counts live bytes (it would perturb the timings)
+   cargo build --release --features count-heap --target-dir target-count
+   for p in ours liquidator go; do for k in 1 4 16; do
+     ./target-count/release/detector-bench mem ../../fixtures/replay "$EXPORT_DIR" "$GO_TEST_BINARY" $p $k
+   done; done
    ```
 
-   `$EXPORT_DIR` is any empty directory (about 46 MB). The last argument is the number of rounds per
+   `$EXPORT_DIR` is any empty directory (about 80 MB). The last argument is the number of rounds per
    measurement (default 200; ten more are run first and dropped).
+
+`update` prints `UNITS`, the `UPDATE` timings per kind, block and round for each program, then the `STATE` comparison of
+the states the programs end in (this indexer's against the liquidator's and against Go's, with an example of each
+difference). The kind of a transaction is decided from the names of its logs.
 
 `run` prints `COUNTS` (what each program holds), `MARKS`, `FLAGGED` and `AGREE` (the flagged sets, pair by
 pair, with an example of each unit only one side flags), `SCENARIO` (the same, after the largest market's mark

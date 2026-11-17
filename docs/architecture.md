@@ -272,7 +272,7 @@ What follows from this, by Amdahl's argument: the serial part is ordering plus t
 was touched, and adding cores, shards or replicas speeds up everything else. A full pass over every
 account, which is what a sweep-based liquidator does on each price change, grows with accounts on the hot
 path (measured 1.2 ms, 5.0 ms and 22 ms at 1, 4 and 16 times today's accounts,
-`docs/audit/2026-11-detector-benchmark.md`); here that growth lands on shards.
+`docs/audit/2026-11-state-update-benchmark.md`); here that growth lands on shards.
 
 This is an argument from the structure and the figures above, not a proof of an optimum. What bounds it:
 
@@ -281,10 +281,41 @@ This is an argument from the structure and the figures above, not a proof of an 
 - The publisher's flush is still on the pending thread; its cost is plan 25.
 - Shards on other machines are designed for, not built.
 
-## 10. Compared with the other two detectors
+## 10. Compared with the other two programs
 
-Two other RISEx services find liquidatable accounts: `risex-liquidator` (Rust) and the `liquidation` service
-of `risex-app-backend` (Go). Read and measured at `345f7307` and `a0889cc6` (2026-11-17) respectively.
+Two other RISEx services keep a copy of chain state to find liquidatable accounts: `risex-liquidator` (Rust) and the
+`liquidation` service of `risex-app-backend` (Go). Read and measured at `345f7307` and `a0889cc6` (2026-11-17).
+
+### State update
+
+| | This indexer | `risex-liquidator` | `risex-app-backend` liquidation |
+|---|---|---|---|
+| Balances | from events, every token | read by calls; an event marks the user stale | from events, USDC only |
+| Positions | from events, pending maker fills projected | read by calls; maker fills replayed into read legs, other changes mark the leg stale | from events: taker VWAP, maker fills from synthetic matches |
+| Funding, market configuration | from events | read at start, then events | from events |
+| Oracle and marks | feeds mirrored, the mark computed | the mark of each `OracleData` log | the mark of each `OracleData` log |
+| Open orders and book | every resting order with its queue position, claimed and claimable steps | the tick queue and the exposure per leg | order manager and order book manager (levels) |
+| Settlement queue, resting gaps, fees | mirrored, mirrored, tiers | not mirrored, read per leg, none | not mirrored as such, replayed, not wired |
+| Starting state | a snapshot and log replay | `eth_call`s at a block | an S3 snapshot or replay from a start block |
+
+Measured on the 100 recorded blocks (13,023 transactions), one core, medians, 200 rounds, the three interleaved:
+
+| | This indexer | `risex-liquidator` | Go service |
+|---|---|---|---|
+| All transactions (a round) | 10.9 ms | 6.65 ms | 38.0 ms |
+| Order placed or cancelled (90 % of them) | 0.54 µs | 0.21 µs | 2.6 µs |
+| Fill | 1.5 µs | 1.3 µs | 5.8 µs |
+| Oracle price update | 11.3 µs | 3.2 µs | 11.6 µs |
+| Deposit, withdrawal or account setting | about 1 µs | about 70 µs | about 3 µs |
+| Live heap of the state, 1x / 4x / 16x accounts | 15.7 / 19.2 / 44.3 MiB | 3.4 / 9.6 / 34.4 MiB | 22 / 45 / 128 MiB |
+
+This indexer is not the fastest: the liquidator is 1.6 times quicker per round, because it mirrors less and leaves reads to
+the chain (14 users and 15 legs over these blocks), which its figure does not include. After the blocks, all three hold
+the same marks; the liquidator's order exposure differs from this indexer's on 158 of 6,018 legs and Go's positions on 37 of
+5,888, and the liquidator and Go agree with each other on the example found. The cause was not established. The Go start
+state is partly seeded (no oracle-mark replay, Stork prices or RLP loss manager).
+
+### Detection
 
 | | This indexer | `risex-liquidator` | `risex-app-backend` liquidation |
 |---|---|---|---|
@@ -297,7 +328,7 @@ of `risex-app-backend` (Go). Read and measured at `345f7307` and `a0889cc6` (202
 | Margin arithmetic | the contracts' libraries, ported line for line | its own | its own (`shared/margin`), `big.Int` |
 
 Measured, medians, on one population at 1, 4 and 16 times mainnet's accounts, the three programs interleaved
-(`docs/audit/2026-11-detector-benchmark.md`, 2026-11-17):
+(`docs/audit/2026-11-state-update-benchmark.md`, 2026-11-17):
 
 | | 1x | 4x | 16x |
 |---|---|---|---|

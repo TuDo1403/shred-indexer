@@ -16,10 +16,29 @@ impl Go {
     /// Starts the compiled test binary on a population and the price transaction, and waits until it has
     /// loaded them.
     pub fn spawn(binary: &Path, pop: &Path, tx: &Path) -> Self {
-        let mut child = Command::new(binary)
-            .args(["-test.run", "^TestDetectorServer$", "-test.timeout", "0"])
-            .env("DETECTOR_POP", pop)
-            .env("DETECTOR_TX", tx)
+        Self::spawn_test(
+            binary,
+            "TestDetectorServer",
+            &[("DETECTOR_POP", pop), ("DETECTOR_TX", tx)],
+        )
+    }
+
+    /// The state-update server, on the anchor population and the recorded blocks.
+    pub fn spawn_update(binary: &Path, pop: &Path, blocks: &Path) -> Self {
+        Self::spawn_test(
+            binary,
+            "TestStateUpdateServer",
+            &[("DETECTOR_POP", pop), ("DETECTOR_BLOCKS", blocks)],
+        )
+    }
+
+    fn spawn_test(binary: &Path, test: &str, env: &[(&str, &Path)]) -> Self {
+        let mut command = Command::new(binary);
+        command.args(["-test.run", &format!("^{test}$"), "-test.timeout", "0"]);
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -31,15 +50,26 @@ impl Go {
             stdin,
             stdout,
         };
-        assert_eq!(go.line(), "ready", "the Go benchmark did not start");
+        let ready = loop {
+            let line = go.line();
+            if line.starts_with("ready") {
+                break line;
+            }
+        };
+        println!("Go benchmark: {ready}");
         go
     }
 
     fn line(&mut self) -> String {
-        let mut line = String::new();
-        self.stdout.read_line(&mut line).expect("a line from Go");
-        assert!(!line.is_empty(), "the Go benchmark exited");
-        line.trim_end().to_string()
+        // The managers log to stdout; the answers are the lines the server marks.
+        loop {
+            let mut line = String::new();
+            self.stdout.read_line(&mut line).expect("a line from Go");
+            assert!(!line.is_empty(), "the Go benchmark exited");
+            if let Some(answer) = line.strip_prefix("@@ ") {
+                return answer.trim_end().to_string();
+            }
+        }
     }
 
     /// One command, one answer.
@@ -47,6 +77,19 @@ impl Go {
         writeln!(self.stdin, "{command}").expect("write to Go");
         self.stdin.flush().expect("flush");
         self.line()
+    }
+
+    /// One round of the state-update server: `(round ns, manager errors, one time per transaction)`.
+    pub fn round(&mut self) -> (u64, u64, Vec<u64>) {
+        let answer = self.ask("round");
+        let mut numbers = answer
+            .split_whitespace()
+            .map(|n| n.parse::<u64>().expect("a number"));
+        let (total, errors) = (
+            numbers.next().expect("total"),
+            numbers.next().expect("errors"),
+        );
+        (total, errors, numbers.collect())
     }
 
     /// A command whose answer is a number of nanoseconds.

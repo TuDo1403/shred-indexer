@@ -10,6 +10,7 @@ mod liquidator;
 mod ours;
 mod pop;
 mod stats;
+mod update;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -36,8 +37,50 @@ use crate::{
     stats::{interleave, report, time},
 };
 
+#[cfg(not(feature = "count-heap"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// mimalloc, counting the bytes allocated and not yet freed (the `mem` command's measure of a state).
+#[cfg(feature = "count-heap")]
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+    pub struct Counting;
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            LIVE.fetch_add(l.size(), Relaxed);
+            unsafe { mimalloc::MiMalloc.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            LIVE.fetch_sub(l.size(), Relaxed);
+            unsafe { mimalloc::MiMalloc.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+            LIVE.fetch_add(new, Relaxed);
+            LIVE.fetch_sub(l.size(), Relaxed);
+            unsafe { mimalloc::MiMalloc.realloc(p, l, new) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: Counting = Counting;
+}
+
+/// Live heap bytes, when counting.
+fn live() -> usize {
+    #[cfg(feature = "count-heap")]
+    {
+        counting::LIVE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(feature = "count-heap"))]
+    {
+        0
+    }
+}
 
 /// The recorded price transaction.
 struct Tx {
@@ -144,6 +187,13 @@ fn export(fixture_dir: &Path, out: &Path) {
         serde_json::to_vec_pretty(&info).expect("json"),
     )
     .expect("tx.json");
+    let (header, anchor) =
+        risex_store::read(&fixture_dir.join("anchors/26946852.snap")).expect("snapshot");
+    pop::write(&out.join("pop-anchor.jsonl"), &anchor, header.block, 1).expect("population");
+    update::write_blocks(
+        &out.join("blocks.jsonl"),
+        &update::blocks(fixture_dir, header.block + 1, header.block + 100),
+    );
     for k in [1, 4, 16] {
         pop::write(
             &out.join(format!("pop-x{k}.jsonl")),
@@ -212,7 +262,7 @@ fn compare(a: &str, sa: &BTreeMap<Key, bool>, b: &str, sb: &BTreeMap<Key, bool>)
     }
 }
 
-fn uptime() -> String {
+pub fn uptime() -> String {
     let out = Command::new("uptime").output().expect("uptime");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
@@ -710,6 +760,81 @@ fn liq_deposit(liq: &Liq, owner: &str) -> u64 {
     time(|| world.apply(AccountEvent::DepositedCollateral(event), &addresses))
 }
 
+/// Resident set of this process, KiB.
+fn rss() -> u64 {
+    let out = Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .expect("ps");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .expect("rss")
+}
+
+/// `update`: the cost of keeping state current, then the agreement of the states it ends in.
+fn update(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
+    let (header, start) =
+        risex_store::read(&fixture_dir.join("anchors/26946852.snap")).expect("snapshot");
+    let blocks = update::blocks(fixture_dir, header.block + 1, header.block + 100);
+    let liq = Liq::load(&pop::read(&out.join("pop-anchor.jsonl")), header.block);
+    let mut go = Go::spawn_update(
+        go_binary,
+        &out.join("pop-anchor.jsonl"),
+        &out.join("blocks.jsonl"),
+    );
+    let ended = update::run(&start, &liq, &mut go, &blocks, rounds);
+    update::agree(&ended);
+    let dump = out.join("go-end.jsonl");
+    go.ask(&format!("dump {}", dump.display()));
+    update::agree_go(&ended, &dump);
+    println!("MEMORY go state after the blocks: {}", go.ask("mem"));
+}
+
+/// `mem ours|liquidator <scale>`: what a program's state for the population costs in resident memory.
+fn mem(fixture_dir: &Path, out: &Path, go_binary: &Path, program: &str, k: u32) {
+    let before = rss();
+    match program {
+        "ours" => {
+            let held = live();
+            let (_, base) =
+                risex_store::read(&fixture_dir.join("anchors/26946852.snap")).expect("snapshot");
+            let state = pop::scaled(&base, k);
+            drop(base);
+            black_box(&state);
+            println!(
+                "MEMORY this indexer {k}x: {:.1} MiB live heap (the state alone), resident above the process's start {} MiB",
+                live().saturating_sub(held) as f64 / 1048576.0,
+                (rss() - before) / 1024
+            );
+        }
+        "go" => {
+            let mut go = Go::spawn(
+                go_binary,
+                &out.join(format!("pop-x{k}.jsonl")),
+                &out.join("tx.json"),
+            );
+            println!(
+                "MEMORY go {k}x: {} (heap in use after a collection, resident size, KiB; the process's start is about 12 MiB)",
+                go.ask("mem")
+            );
+        }
+        _ => {
+            let held = live();
+            let recs = pop::read(&out.join(format!("pop-x{k}.jsonl")));
+            let before = rss();
+            let liq = Liq::load(&recs, 0);
+            drop(recs);
+            black_box(&liq);
+            println!(
+                "MEMORY liquidator {k}x: {:.1} MiB live heap (its three worlds), resident above the loaded population {} MiB",
+                live().saturating_sub(held) as f64 / 1048576.0,
+                (rss() - before) / 1024
+            );
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let path = |i: usize, name: &str| {
@@ -717,6 +842,19 @@ fn main() {
     };
     match args.get(1).map(String::as_str) {
         Some("export") => export(&path(2, "fixture dir"), &path(3, "output dir")),
+        Some("update") => update(
+            &path(2, "fixture dir"),
+            &path(3, "export dir"),
+            &path(4, "go test binary"),
+            args.get(5).map_or(200, |n| n.parse().expect("rounds")),
+        ),
+        Some("mem") => mem(
+            &path(2, "fixture dir"),
+            &path(3, "export dir"),
+            &path(4, "go test binary"),
+            &args[5],
+            args[6].parse().expect("scale"),
+        ),
         Some("run") => {
             let rounds = args.get(5).map_or(200, |n| n.parse().expect("rounds"));
             run(

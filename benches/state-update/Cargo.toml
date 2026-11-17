@@ -30,6 +30,10 @@ serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["rt"] }
 tower = "0.5"
 
+# `--features count-heap` counts live heap bytes for the `mem` command; leave it off for timings.
+[features]
+count-heap = []
+
 # The indexer workspace's release profile.
 [profile.release]
 debug = "line-tables-only"

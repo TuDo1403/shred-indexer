@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"os/exec"
 	"runtime"
 	"sort"
 	"strconv"
@@ -365,7 +366,7 @@ func TestDetectorServer(t *testing.T) {
 	ctx := context.Background()
 	out := bufio.NewWriter(os.Stdout)
 	say := func(format string, args ...any) {
-		fmt.Fprintf(out, format+"\n", args...)
+		fmt.Fprintf(out, "@@ "+format+"\n", args...)
 		out.Flush()
 	}
 	say("ready")
@@ -446,6 +447,12 @@ func TestDetectorServer(t *testing.T) {
 			ns := timeIt(func() { _ = d.portfolios.OnTransaction(ctx, deposit) })
 			_ = d.portfolios.OnTransaction(ctx, withdraw)
 			say("%d", ns)
+		case "mem":
+			runtime.GC()
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			ps, _ := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output()
+			say("heap_inuse_kib %d rss_kib %s", m.HeapInuse/1024, strings.TrimSpace(string(ps)))
 		case "quit":
 			return
 		default:

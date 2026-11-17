@@ -34,6 +34,9 @@ use crate::{
     storage::read_words,
 };
 
+/// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
+const READ_PAUSE_BLOCKS: u64 = 60;
+
 /// What the pending side sends the sealed side.
 pub(crate) enum ToSealed {
     /// The next sealed block, in chain order.
@@ -98,6 +101,9 @@ pub(crate) struct SealedSide<'a, G> {
     reducer: Reducer,
     /// Settles the marks of a block from the node's storage, when the run has the layout files.
     exact: Option<Exact>,
+    /// No storage is read for a block before this one: a read just failed after its retries, and asking again
+    /// for every block with a mark would hold the sealed side for seconds each, until the node answers.
+    reads_paused_until: u64,
     paths: &'a RunPaths,
     options: &'a RunOptions,
     books: &'a G,
@@ -157,6 +163,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             progress,
             reducer,
             exact,
+            reads_paused_until: 0,
             paths,
             options,
             books,
@@ -194,8 +201,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                     // The copy never reports, and pending keeps its own reporting setting. It is sent before
                     // the old state is freed, which is what the pending side waits behind. An answer nobody
                     // waits for any more is dropped.
-                    let mut copy = self.reducer.clone();
-                    copy.state.report_touched(old.state.reporting());
+                    let copy = copy_for_pending(&self.reducer, &old);
                     let _ = answer.send(copy);
                     drop(old);
                 }
@@ -322,6 +328,11 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         else {
             return;
         };
+        if block.number < self.reads_paused_until {
+            exact.unpatched += self.reducer.open.len() as u64;
+            self.reducer.open.clear();
+            return;
+        }
         let wanted = exact.wanted(&self.reducer.state, &self.reducer.open);
         match read_words(self.books, &wanted, block.hash).await {
             Ok(words) => {
@@ -331,6 +342,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                 warn!(block = block.number, %error, "the storage a mark needs could not be read: marks stay");
                 exact.unpatched += self.reducer.open.len() as u64;
                 self.reducer.open.clear();
+                self.reads_paused_until = block.number + READ_PAUSE_BLOCKS;
             }
         }
     }
@@ -471,6 +483,16 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
     }
 }
 
+/// The copy of the sealed state that replaces the pending state `old` after a rollback: it never reports
+/// or remembers on its own (a copy starts with both off), so it takes what `old` was asked to do, which is
+/// what the monitor and the settling of marks from storage depend on.
+fn copy_for_pending(sealed: &Reducer, old: &Reducer) -> Reducer {
+    let mut copy = sealed.clone();
+    copy.state.report_touched(old.state.reporting());
+    copy.state.report_forgotten(old.state.forgetting());
+    copy
+}
+
 /// Runs `write` on a blocking thread and logs the outcome when it ends, `what` naming what is written.
 /// Whether it was written.
 fn spawn_write<E: std::fmt::Display + Send + 'static>(
@@ -528,5 +550,43 @@ async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
         report.snapshots_written += 1;
     } else {
         report.snapshot_failures += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::primitives::Address;
+    use risex_state::state::{Contracts, State};
+
+    use super::copy_for_pending;
+    use crate::reducer::Reducer;
+
+    fn reducer() -> Reducer {
+        let c = Address::repeat_byte;
+        Reducer::new(State::new(Contracts {
+            perps_manager: c(1),
+            orders_manager: c(2),
+            collateral_manager: c(3),
+            fee_manager: c(4),
+            funding: c(5),
+            account_registry: c(6),
+            oracle: c(7),
+            stork: c(8),
+        }))
+    }
+
+    /// A rollback replaces pending's state by a copy of the sealed one: the copy keeps what pending asked its
+    /// state to report and to remember, or the settling of the gaps stops working after the first rollback.
+    #[test]
+    fn the_copy_for_pending_keeps_pendings_settings() {
+        let sealed = reducer();
+        let mut old = reducer();
+        old.state.report_touched(true);
+        old.state.report_forgotten(true);
+        let copy = copy_for_pending(&sealed, &old);
+        assert!(copy.state.reporting());
+        assert!(copy.state.forgetting());
+        let plain = copy_for_pending(&sealed, &reducer());
+        assert!(!plain.state.reporting() && !plain.state.forgetting());
     }
 }

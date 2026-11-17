@@ -115,18 +115,24 @@ fn state() -> State {
 
 /// Alice's resting placement in market 1.
 fn placement() -> Block {
+    placement_at(START)
+}
+
+/// The same placement in block `number`.
+fn placement_at(number: u64) -> Block {
     let mut e = PlaceOrder {
         protocol: PM,
         marketId: MARKET,
-        orderId: Uint::from((u64::from(USER) << 2) | 1),
+        // A slot of its own above bit 34, so that blocks do not place one order twice.
+        orderId: Uint::from(((number - START) << 34) | (u64::from(USER) << 2) | 1),
         ..Default::default()
     };
     e.orderParams.sizeSteps = 2;
     e.orderParams.priceTicks = Uint::from(103 * 100_000u32);
     Block {
-        number: START,
-        hash: B256::repeat_byte(1),
-        timestamp: 1_000,
+        number,
+        hash: B256::repeat_byte(number as u8),
+        timestamp: 1_000 + number,
         txs: vec![TxLogs {
             tx_index: 0,
             tx_hash: B256::repeat_byte(0x40),
@@ -298,6 +304,24 @@ async fn an_unlisted_gaps_word_leaves_the_gaps_the_state_held() {
         "{report:?}"
     );
     assert!(report.states_equal, "{report:?}");
+}
+
+/// A node that fails is not asked again for every block that has a mark: one block's retries, then the marks of
+/// the next blocks are left and counted without a call, so the sealed side does not fall behind.
+#[tokio::test]
+async fn a_failing_node_is_not_asked_again_for_every_marked_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let chain = Chain::new(HashMap::new(), true);
+    let blocks = vec![
+        placement_at(START),
+        placement_at(START + 1),
+        placement_at(START + 2),
+    ];
+    let report = follow_blocks(dir.path(), state(), blocks, storage(false), &chain).await;
+    assert_eq!(report.blocks, 3, "{report:?}");
+    assert_eq!(report.sealed_exact_unpatched, 3, "{report:?}");
+    // One slot is wanted for a gap mark, tried five times in the first block and not again.
+    assert_eq!(chain.reads.load(Ordering::Relaxed), 5);
 }
 
 /// A block with no mark makes no call to the node.

@@ -161,6 +161,9 @@ pub struct RunReport {
     pub exact_patched: u64,
     /// See `exact_patched`.
     pub exact_unpatched: u64,
+    /// Of `exact_patched`, the gaps restored from what the state held before the mark: the shred did not list
+    /// their word.
+    pub exact_from_prior: u64,
     /// The same for the sealed state, whose marks are settled from the node's storage at their block.
     pub sealed_exact_patched: u64,
     /// See `sealed_exact_patched`.
@@ -505,6 +508,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     if let Some(exact) = &pending.exact {
         report.exact_patched = exact.patched;
         report.exact_unpatched = exact.unpatched;
+        report.exact_from_prior = exact.from_prior;
     }
     report.monitor = pending.monitor;
     report.sealed_backlog_max = pending.sealed_backlog_max;

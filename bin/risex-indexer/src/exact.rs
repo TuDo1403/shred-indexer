@@ -91,6 +91,9 @@ pub struct Exact {
     pub patched: u64,
     /// Marks left: a slot could not be placed, or the words did not hold what the mark needs.
     pub unpatched: u64,
+    /// Of the settled, the gaps restored from what the state held before the mark because the shred did not
+    /// list their word (the others were set from a word).
+    pub from_prior: u64,
 }
 
 impl Exact {
@@ -102,6 +105,7 @@ impl Exact {
             contracts,
             patched: 0,
             unpatched: 0,
+            from_prior: 0,
         })
     }
 
@@ -222,7 +226,7 @@ impl Exact {
 
     /// The fields set, `None` when the mark is left.
     fn settle(
-        &self,
+        &mut self,
         state: &mut State,
         words: &dyn Words,
         (market, user, why): (u16, u32, Inexact),
@@ -237,7 +241,11 @@ impl Exact {
             // A word not listed was not written: the gaps are what the state held before it forgot them.
             let gaps = match words.word(pm, slots.gaps(market, user)?) {
                 Some(word) => decode_gaps(word),
-                None => prior?,
+                None => {
+                    let held = prior?;
+                    self.from_prior += 1;
+                    held
+                }
             };
             state.seed_gaps(market, user, gaps);
             return Some(1);
@@ -247,6 +255,11 @@ impl Exact {
         let (w0, w1) = (words.word(pm, first), words.word(pm, second));
         // A flip changed the size, so a shred that wrote the position lists its first word.
         if why == Inexact::TakerFlip && w0.is_none() {
+            return None;
+        }
+        // The isolated balance is in the second word. An account whose balance missed an earlier credit and is
+        // marked again looks the same without it, so the mark stays.
+        if why == Inexact::IsolatedMakerCredit && w1.is_none() {
             return None;
         }
         let mut position = state.position(market, user);
@@ -398,6 +411,10 @@ mod tests {
         assert_eq!(exact.patch(&mut r, &words).len(), 1);
         assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 3, ask: 4 }));
         assert_eq!((exact.patched, exact.unpatched), (1, 0));
+        assert_eq!(
+            exact.from_prior, 1,
+            "settled from what was held, not from a word"
+        );
     }
 
     /// The gaps held before a mark belong to the settling that used them: a later mark of the account falls
@@ -412,6 +429,7 @@ mod tests {
         let words = std::collections::HashMap::from([((contracts().perps_manager, slot), word)]);
         exact.patch(&mut r, &words);
         assert!(r.open_gaps.is_empty());
+        assert_eq!(exact.from_prior, 0, "the first settling used the word");
         // The account is marked again in the same block, and this shred does not list the word.
         r.open = vec![(MARKET, USER, Inexact::RestingGap)];
         r.open_gaps.push((MARKET, USER, Gaps { bid: 5, ask: 7 }));
@@ -497,6 +515,28 @@ mod tests {
         assert_eq!(p.isolated_balance, 21);
         assert_eq!(p.size, 4, "the first word is not listed: the size stands");
         assert!(!r.state.isolated_unknown(MARKET, USER));
+    }
+
+    /// The isolated balance is in the second word. Without it the credit cannot be told from a balance that
+    /// missed an earlier credit and was marked again, so the mark stays.
+    #[test]
+    fn an_isolated_maker_credit_without_the_second_word_stays_marked() {
+        let mut exact = exact();
+        let mut r = reducer(&[Inexact::IsolatedMakerCredit]);
+        let [first, _] = exact.slots().position(MARKET, USER).unwrap();
+        let words =
+            std::collections::HashMap::from([((contracts().perps_manager, first), U256::from(1))]);
+        assert!(exact.patch(&mut r, &words).is_empty());
+        assert!(
+            exact
+                .patch(
+                    &mut reducer(&[Inexact::IsolatedMakerCredit]),
+                    &std::collections::HashMap::new()
+                )
+                .is_empty()
+        );
+        assert_eq!(r.state.position(MARKET, USER).size, 4, "nothing was set");
+        assert_eq!((exact.patched, exact.unpatched), (0, 2));
     }
 
     #[test]

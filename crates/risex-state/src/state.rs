@@ -205,6 +205,11 @@ impl State {
         std::mem::take(&mut self.forgotten.lists)
     }
 
+    /// Whether the gaps that are forgotten are being kept (see [`State::report_forgotten`]).
+    pub const fn forgetting(&self) -> bool {
+        self.forgotten.on
+    }
+
     /// Whether reporting is on.
     pub const fn reporting(&self) -> bool {
         self.touch.on

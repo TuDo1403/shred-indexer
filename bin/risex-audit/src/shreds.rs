@@ -276,6 +276,8 @@ pub struct CheckReport {
     pub exact_patched: u64,
     /// See `exact_patched`.
     pub exact_unpatched: u64,
+    /// Of the settled, the gaps restored from what the state held before the mark: no word was listed.
+    pub exact_from_prior: u64,
     /// Why the run ended before the frames did, if it did.
     pub stopped: Option<String>,
 }
@@ -621,6 +623,7 @@ impl<'a> Checker<'a> {
         if let Some(exact) = &self.exact {
             self.report.exact_patched = exact.patched;
             self.report.exact_unpatched = exact.unpatched;
+            self.report.exact_from_prior = exact.from_prior;
         }
         (self.report, self.diffs, self.reducer.state)
     }

@@ -17,7 +17,7 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
 | Endpoint | Flag | Used by | For |
 |---|---|---|---|
-| Shred WebSocket | `--ws` | `run`, `follow` | the `shreds` subscription (`main.rs::live`, `skip_state_changes: true`) |
+| Shred WebSocket | `--ws` | `run`, `follow` | the `shreds` subscription (`main.rs::live`; `StateChanges::Skip`, `Raw` for a `run` with `--layout`) |
 | Sealed JSON-RPC | `--rpc` | `run`, `follow`, `scan` | `eth_chainId` once (`provider_of`), blocks with receipts, `eth_blockNumber` (`follow`), `getBookConfig` by block hash (`books.rs`) |
 | Archive JSON-RPC | `--rpc` | `backfill` | blocks with receipts; with `--replay`, `getBookConfig` |
 
@@ -76,7 +76,9 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the latency stages, the sealed fetch, the stop and the drain, `FollowReport`. |
 | `src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 | `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
-| `src/books.rs` | `OrderBook`: `getBookConfig` by block hash, the one chain read besides blocks. |
+| `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
+| `src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` trait. |
+| `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
 | `src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. `RunOptions`, `RunReport`, `OnError`, `BookConfigs`, `confirm_grid`. |
 | `src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |
@@ -324,6 +326,13 @@ segments, kill and resume), [index-store](../../docs/audit/2026-11-index-store.m
 
 `bin/risex-indexer` has no `// shortcut:` comment; these are from the audit documents and the code.
 
+- **Marks and storage** (`--layout`, `--roots`; `docs/audit/2026-11-exact-from-storage.md`). The pending
+  side settles a mark only from the words of the shred that raised it: a mark raised while a block is applied
+  from receipts (a catch-up, or the block after a rollback) is left marked in the pending state, and the sealed
+  side, which reads the node at every block, settles it. A start with books missing therefore leaves the pending
+  state unknown for every account touched before the run follows shreds. A sealed read that fails after its
+  retries leaves the marks and counts them. A lost book itself, and history replays (`risex-history` replays the
+  log without storage), are not covered.
 - The split's live proof is partial: no live run had a rollback, a sealed-side lag or a stop cause, and the
   break-off flush has no deterministic test (hot-loop-split §8). Where the stream task belongs is open (§6).
 - Live, a shred carries about 1.5 transactions, so batches are about 1.4 and `--monitor` adds about 150 µs

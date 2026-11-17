@@ -248,7 +248,36 @@ benchmarks' compilation, `cargo deny`, `cargo machete`, spelling, commit-message
 Recorded mainnet data under `fixtures/` and `recordings/` lets the pure crates be replayed and benchmarked
 offline.
 
-## 9. Where it stands
+## 9. Why it scales
+
+The chain is a single ordered sequence, so one thing must be serial: putting transactions in order and
+applying them to one state. The design makes that the *only* serial work and keeps it small; everything
+else fans out or moves off the path.
+
+| Growth in | What pays for it | Why it does not hit the shred path |
+|---|---|---|
+| Transactions per second | the reducer, 0.5 to 0.8 µs each on one core | Mainnet ran about 430 a second in the last live run (516,000 in 20 minutes, `2026-11-hot-loop-split.md` §8); one core applies over a million. |
+| Accounts | the shards | A transaction costs what it touched, not how many accounts exist. Shards are functions of ordered updates, so more accounts means more shards, on more cores or more machines. |
+| Markets | one row per market | A price move wakes only the accounts whose slack it used up (step C), not every holder. |
+| Open orders per account | running totals in the book | A market maker's fold reads totals, not its hundreds of orders. |
+| History | the event log and the stores built from it | Written on the sealed side behind a bounded channel; the pending thread never touches a disk. |
+| Readers | snapshots, the log, a read-only index | Each reader works from files; none holds a lock the live path takes. |
+| Consumers | bounded queues | A slow consumer loses messages and gets a full set; it cannot slow detection. |
+
+What follows from this, by Amdahl's argument: the serial part is ordering plus the reducer plus noting what
+was touched, and adding cores, shards or replicas speeds up everything else. A full pass over every
+account, which is what a sweep-based liquidator does on each price change, grows with accounts on the hot
+path (measured 1.2 ms, 5.0 ms and 19.5 ms at 1, 4 and 16 times today's accounts,
+`docs/audit/2026-11-liquidatable-monitor.md`); here that growth lands on shards.
+
+This is an argument from the structure and the figures above, not a proof of an optimum. What bounds it:
+
+- One reducer per chain. Past about a million transactions a second the state itself would have to be
+  partitioned (per market), which the contracts' cross-margin accounts make hard.
+- The publisher's flush is still on the pending thread; its cost is plan 25.
+- Shards on other machines are designed for, not built.
+
+## 10. Where it stands
 
 Figures recorded 2026-11-17 on a development machine over the public endpoints; the link dominates the
 tail.

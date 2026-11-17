@@ -1,8 +1,56 @@
 # risex-shred-indexer
 
-An event-sourced indexer for the RISEx perps contracts on RISE, fed by the shred stream. How it is built:
-[docs/architecture.md](docs/architecture.md). Libraries are under `crates/`, the two
-binaries (`risex-indexer`, `risex-audit`) under `bin/`, plans and results under `docs/`.
+An event-sourced indexer for the RISEx perps contracts on RISE, fed by the shred stream. It rebuilds the
+contracts' state from their events, bit for bit, keeps a pending copy that is ahead of the sealed chain by
+the shreds, and tells a consumer which accounts are liquidatable within microseconds of the shred that
+caused it.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  WS[shreds] --> O[order]
+  RPC[sealed receipts] --> O
+  subgraph pending thread
+    O -->|tx| P[pending state]
+    P -->|touched| PUB[publisher]
+  end
+  PUB --> SH[shards 0..N] --> C[consumer]
+  O -->|sealed block, bounded| S[sealed state]
+  S --> LOG[(event log)] --> H[history, indexes]
+  S --> SNAP[(snapshots)]
+  S -. copy on rollback .-> P
+```
+
+- **Order** (`risex-order`): shreds are early, receipts are the truth. One pure state machine emits
+  transactions, seals and rollbacks.
+- **Reduce** (`risex-state`): events in, contract storage out; 0.5 to 0.8 µs a transaction, no I/O.
+- **Pending and sealed sides**: the pending thread only applies shreds and publishes. Disk, chain reads and
+  checks run on the sealed side, behind one bounded channel.
+- **Monitor** (`risex-views`): the publisher sends what a transaction touched; shards hold the accounts and
+  compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on mainnet.
+- **History** (`risex-log`, `risex-history`, `risex-index`): every sealed block's logs, append-only; the
+  state at any block and the lookups are rebuilt from it.
+
+### Why it scales
+
+Only what the chain makes serial is serial: ordering and applying transactions to one state. The rest fans
+out.
+
+| More of | Lands on | Not on the shred path because |
+|---|---|---|
+| Transactions | one core, over a million a second | mainnet runs a few hundred |
+| Accounts | shards (cores, later machines) | a transaction costs what it touched, not what exists |
+| Markets, price moves | step C thresholds | only accounts whose slack is used up are rechecked |
+| History, readers | the sealed side and files | no disk write and no reader lock on the pending thread |
+| Consumers | bounded queues | a slow one gets a full set later; detection does not wait |
+
+Details, proofs and limits: [docs/architecture.md](docs/architecture.md). Each crate has its own `DESIGN.md`.
+
+## Layout
+
+Libraries are under `crates/`, the two binaries (`risex-indexer`, `risex-audit`) under `bin/`, plans and
+results under `docs/`.
 
 ## Build and test
 

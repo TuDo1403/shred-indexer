@@ -385,3 +385,145 @@ RISEX_LOG_DIR=<copy> RISEX_BLOCKS=12368 RISEX_EXPECT=ref.snap RISEX_PENDING_THRE
 
 The link check: `curl -w '%{time_total}' -X POST -H 'content-type: application/json' --data
 '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' https://rpc.risechain.com`, three times.
+
+## 8. After the review: merged with `main`, fixes and proofs
+
+The branch was brought up to date with `main` (plan 22, `1b2c84a`) by a merge commit, and the review's findings were fixed on it.
+Every number below is from this session (2026-11-17); the link was degraded (`eth_blockNumber` 0.48 to 0.53 s a call on the public
+endpoint, 0.86 to 0.91 s on the archive one), so the live latencies are a comparison of two binaries at the same time and not an
+absolute figure.
+
+### What was merged and where the monitor is called
+
+`drive`'s `on_item` takes `last`, `MonitorOptions` has `batch`, and the monitor is driven by `before_tx`, `note_tx` and `flush`. The
+textual conflicts (`run.rs`, `tests/follow.rs`) were resolved by taking the branch's `run.rs` (the loop is in `pending.rs`); the
+real change is in `PendingSide::run`:
+
+| Step | Monitor calls (pending side) |
+|---|---|
+| Transaction | `before_tx(state, block)`, then the reducer applies it, then `note_tx`, then `flush` when `last` |
+| Seal | `flush`, then the reducer's `begin_block`, then `time_moved` and `sealed_through(block, cleared)` |
+| Rollback | no flush before the wait for the sealed side's copy; after it, `rolled_back` on the restored state, which republishes what was noted and not flushed |
+| End of the loop | `flush` of what is noted, then `stopped` if the sealed side ended the run on a cause, then `finish` |
+
+A batch still never spans a seal, a rollback or a change of block time. Test: `monitor.rs::the_transactions_of_one_shred_are_one_batch`
+(a shred of three transactions is one batch; it failed with `max_batch` 1 before the port).
+
+**Ruling: notes left when the loop breaks off are flushed before `finish`.** They are of transactions applied to a pending state
+that stands (the break happens before the next item is applied), so their verdicts are as valid as any pending verdict; dropping
+them would leave the consumer behind for no reason. There is no deterministic test: the break can only fall between two
+transactions of one step when the sealed side closes in the middle of that step, which needs the threaded mode and a race.
+
+### The monitor does not say "settled" for a state the sealed side has not cleared
+
+`sealed::Progress` (shared by an `Arc`) holds the last block whose causes passed (`cleared`, starting at the snapshot's block) and
+where the sealed side ended the run on a cause. The pending side settles a suspect period (`Monitor::sealed_through`) only when
+`cleared` has reached the block it began at, and ends a run the sealed side stopped with `Monitor::stopped`, which tells the
+consumer the state is suspect from the cause's block. Tests (`monitor_split.rs`, both failed first): a reducer error sealed while
+the sealed side is held three seconds in a grid check is not followed by "settled" until the sealed side passed it (the closeout
+of the next block comes before the end of the doubt); a grid the order book does not confirm, which pending never sees, ends the
+run with one `suspect` line at the cause's block.
+
+**Ruling: with `--on-error continue`, a block with causes still advances `cleared`.** The operator chose to go on past them, and
+`main` cleared the doubt at that seal as well. Only a block the run stops on does not.
+
+**Ruling: the doubt ends at the first pending seal after the sealed side passed the block**, not at the next shred. On a live chain
+that is the next block; two tests that had the error in the last block of the run (`a_pending_error_is_suspect_and_cleared_at_the_seal`
+and its batched twin) got a third block for it.
+
+### Task 4 reverted
+
+`git revert b87c868` (commit `3250774`, typed `revert`), with the conflicts in `run.rs`, `tests/common/mod.rs` and
+`tests/split_thread.rs` resolved to the reverted side while keeping the tests added after it (hurry, stop cause). Section 6 now says
+why. The pending side keeps its thread.
+
+### Smaller fixes
+
+- **A stop cause with a silent chain** ended after the 60 s drain: pending held the shred of a block no seal would complete. The
+  sealed side's closing now joins `hurry`, and the "the snapshot is of the last sealed block" line is not logged when the run ended on
+  a cause (no snapshot is written). Test `split.rs::a_stop_cause_with_a_silent_chain_ends_the_run_at_once` (failed first: the
+  30 s timeout elapsed).
+- **A rollback no longer frees the old pending state on the shred thread.** `ToSealed::Copy` carries the old `Reducer`; the sealed
+  side clones its state, gives the copy the old state's reporting setting, answers, and only then drops the old one. The first
+  version, `clone_from` into the old state, was measured and not kept: the derived `clone_from` clones and then drops the old state
+  before it can answer, so the drop stayed on the path the pending side waits behind (`on_rollback` p50 703 against 575 to 639 µs
+  before). Answering first: 12,368 blocks with 247 forced rollbacks, pending on its thread, `on_rollback` of the commit before
+  against the commit after, four interleaved runs each:
+
+  | | p50 | p90 | p99 | max |
+  |---|---|---|---|---|
+  | before (`9884ecf`) | 639, 639, 639, 639 | 767, 767, 767, 831 | 1,151 to 1,535 | 2,014 to 3,549 |
+  | after (`5a8e360`) | 511, 511, 511, 511 | 639, 639, 703, 639 | 767 to 2,303 | 1,748 to 16,747 |
+
+  The median and the 90th percentile are lower by one to two buckets in every pair; the p99 and the maximum are noise (they are a
+  few of 247 rollbacks, and one pair's maximum was 16.7 ms on the "after" side). `State::contracts()` was added for the empty
+  state that stands in for the old one while it is away. Reporting stays on after the rollback: `monitor.rs::the_monitor_still_sees_changes_after_a_rollback`.
+- **A panic on the sealed side** was not caught: it unwound through `run`. The sealed side now borrows the log handle and its panic is
+  caught in `run`, which finishes the writer and returns "the sealed side panicked" as the run's error. Test
+  `split.rs::a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished` (failed first: the panic reached the test).
+  `run` was split (`finish_log`, `write_outputs`, `guarded`) to stay under the line limit.
+
+### Tests added
+
+`split_thread.rs` (threaded mode): a rollback while the sealed side lags in a 300 ms grid check ends where the joined run does;
+a queue of one with twenty blocks makes the pending side wait and loses nothing (equal state and counters); the monitor's consumer
+is told the same changes with a batch of 1 and of 32 as in the joined mode, and the same units. `monitor_split.rs`, `split.rs` and
+`monitor.rs` as above.
+
+### Proof
+
+- `cargo test --workspace`: 921 passed, 0 failed, 16 ignored (`main`: 893). `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo fmt --all --check`, `scripts/check-file-length.sh` (warnings only; `state.rs` is 504 lines now), `scripts/check-commits.sh main..HEAD`: clean.
+  `monitor_shards::a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start` (plan 22's, wall-clock based: it holds a shard for 400 ms)
+  failed twice in runs made while other builds were running, and passes alone (five runs); it is not touched here.
+- **The monitor against the full sweep** over mainnet 27,052,810 to 27,065,178 (12,368 blocks, 2,673,107 transactions, a
+  clone-on-write copy of `data/mainnet`), 247 rollbacks injected: 1 shard 0 differences, 4 shards 0 differences, and 2 shards with
+  `RISEX_MONITOR_BATCH=32` 0 differences (max batch 32, 90,321 flushes). This test drives `Monitor` directly: it does not run
+  `pending.rs`, so the call sites are covered by the run-level tests above and by the live runs, not by it.
+- **The PR's equality runs** (`tests/split.rs`, `split_thread.rs` in the workspace run; the `seal_cost` harness over the same 12,368
+  blocks, final state compared with the pre-split harness of `2c098c1`, which `main` lacks): equal in joined and in threaded mode, with
+  and without 247 forced rollbacks (`RISEX_ALTER_EVERY=50`), also with the final rollback code.
+- **`risex-audit shadow`** over `recordings/replay-26946853` (blocks 26,946,853 to 26,947,852): the end snapshot of this branch against
+  `main`'s `diff-snapshots`: `different` is empty (0 different).
+
+### Live
+
+Fresh `risex-audit bootstrap` at block 27,288,100 (57 markets and books, none failed, 32,510 requests, 1,012 s). Then at the same time,
+from that snapshot, 1,200 s each, `main`'s binary (`1b2c84a`) and this branch, both `run --monitor --shards 2 --log <dir>` (batch 32,
+the default):
+
+| | this branch | `main` |
+|---|---|---|
+| Exit code | not captured (the report meets every condition of the success test: no error, equal states, nothing unsealed, 0 receipts since shreds) | same |
+| Blocks (catch-up) | 3,225 (2,107) | 3,226 (2,110) |
+| Sealed from shreds / from receipts | 975 / 2,250 | 988 / 2,238 |
+| Reducer errors, pending errors, rollbacks, stream gaps | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| `states_equal` | yes | yes |
+| Log `written` / `blocks`, dropped, gaps | 3,225 / 3,225, 0, 0 | 3,226 / 3,226, 0, 0 |
+| Shred to applied p50 / p99 / p99.9 (µs) | 87 / 575 / 2,047 | 87 / 575 / 2,047 |
+| Shred queue p50 / p99 (µs) | 39 / 383 | 39 / 383 |
+| Shred handover p50 / p99 (µs) | 21 / 319 | 19 / 319 |
+| `on_tx` p50 / p99 (µs), about 516,000 | 0 / 191 | 0 / 191 |
+| `on_seal` p50 / p99 / max (µs) | **35 / 191 / 2,971** | 159 / 831 / 4,314 |
+| Monitor `shred_to_detected` p50 / p90 / p99 / p99.9 (µs) | **87 / 239 / 575 / 2,047** | 87 / 239 / 575 / 1,919 |
+| Monitor `batch_delay` p50 / p99 (µs) | 43 / 287 | 39 / 287 |
+| Monitor records, flushes, max batch, queue overflows, suspect periods | 165,761, 163,784, 32, 0, 0 | 166,087, 164,374, 32, 0, 0 |
+| `sealed_backlog_max` | 3 | |
+
+The time from a shred to its verdict is the same in both at every percentile the run resolves (87 µs at the median, against 79 µs
+that `main` measured with the same flags on 2026-11-17 and 511 µs at p99: this link's day and the other run on the machine make up
+the difference, and the two binaries were measured together). What the split changes is the seal: `on_seal` on the shred path
+drops from 159 µs at the median to 35 µs (p99 831 to 191). The monitor ends the run with no suspect period and 0 units on both.
+The end snapshots are of different blocks (27,291,325 and 27,291,326) and were not compared; the sealed state of each equalled its
+own pending state.
+
+Signals, this branch, from the first run's end snapshot with `--monitor --shards 2 --log`, 25 s after catch-up: one SIGINT: exit 0,
+70 blocks, nothing unsealed, `states_equal`, log 70 written for 70 blocks; two SIGINTs one second apart: exit 0, 39 blocks, nothing
+unsealed, `states_equal`, log 39 for 39 (the drain had finished before the second signal reached it, so this does not exercise
+`hurry` live; `a_hurry_reaches_the_pending_thread_and_ends_the_drain` does, offline).
+
+### Not done
+
+- Exit codes of the two 20-minute runs were not captured (the processes were started in the background without `wait`).
+- The break-off flush has no deterministic test (above).
+- No live run with a rollback, a sealed-side lag or a stop cause: none happened in the 20 minutes (0 rollbacks, as in earlier live runs).

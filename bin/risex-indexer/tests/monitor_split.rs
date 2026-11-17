@@ -135,7 +135,7 @@ async fn the_state_is_not_settled_before_the_sealed_side_passed_the_block() {
         &run_paths,
         &options,
         start,
-        move || (rx, async {}),
+        rx,
         source,
         &SlowBook,
         tokio::time::sleep(Duration::from_secs(10)),

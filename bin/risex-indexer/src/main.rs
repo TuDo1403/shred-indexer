@@ -8,7 +8,6 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::{
     path::{Path, PathBuf},
-    pin::Pin,
     process::ExitCode,
     sync::{
         Arc,
@@ -287,56 +286,51 @@ async fn counted(mut signals: watch::Receiver<u32>, n: u32) {
     let _ = signals.wait_for(|count| *count >= n).await;
 }
 
-/// The future that stops the shred stream. Boxed: `impl Trait` is not allowed in the return type of an
-/// `FnOnce` bound. Once per run.
-type Close = Pin<Box<dyn Future<Output = ()>>>;
-
-/// A started shred stream: its receiver and the future that stops it.
-type Started = (mpsc::Receiver<risex_source::shred::StreamItem>, Close);
-
-/// Builds the stop signals (see [`signals`]): the first future asks the run to stop, the second to stop
-/// waiting. The first value is called once, on the runtime that reads the stream (the pending thread in a
-/// run): it starts the shred stream and returns its receiver and a future that stops it and logs what it
-/// dropped, to be awaited on that runtime; `stats` then holds the stream's final counters.
+/// Starts the shred stream and builds the stop signals (see [`signals`]): the first future asks the run
+/// to stop, the second to stop waiting. The returned closure stops the stream and logs what it dropped;
+/// `stats` then holds the stream's final counters.
 fn live(
     ws: Url,
     seconds: Option<u64>,
     stats: Arc<StreamStats>,
 ) -> eyre::Result<(
-    impl FnOnce() -> Started + Send + 'static,
+    mpsc::Receiver<risex_source::shred::StreamItem>,
     impl Future<Output = ()>,
     impl Future<Output = ()>,
+    impl AsyncFnOnce(),
 )> {
     let signals = signals(seconds)?;
-    let shreds = move || {
-        // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
-        let (items_tx, items) = mpsc::channel(4096);
-        let (stop_tx, stop_rx) = watch::channel(false);
-        // `run` and `follow` read a shred's transactions only.
-        let config = StreamConfig {
-            skip_state_changes: true,
-            ..StreamConfig::new(ws)
-        };
-        let stream = tokio::spawn(run_stream_with_stats(
-            config,
-            items_tx,
-            stop_rx,
-            Arc::clone(&stats),
-        ));
-        let close = async move {
-            // Stopping is best effort: if the stream task already exited, the send has no receiver and that
-            // is fine.
-            let _ = stop_tx.send(true);
-            let _ = stream.await;
-            info!(
-                malformed = stats.malformed.load(Ordering::Relaxed),
-                rpc_errors = stats.rpc_errors.load(Ordering::Relaxed),
-                "shred stream frames that were not shreds"
-            );
-        };
-        (items, Box::pin(close) as Close)
+    // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
+    let (items_tx, items) = mpsc::channel(4096);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    // `run` and `follow` read a shred's transactions only.
+    let config = StreamConfig {
+        skip_state_changes: true,
+        ..StreamConfig::new(ws)
     };
-    Ok((shreds, counted(signals.clone(), 1), counted(signals, 2)))
+    let stream = tokio::spawn(run_stream_with_stats(
+        config,
+        items_tx,
+        stop_rx,
+        Arc::clone(&stats),
+    ));
+    let close = async move || {
+        // Stopping is best effort: if the stream task already exited, the send has no receiver and that
+        // is fine.
+        let _ = stop_tx.send(true);
+        let _ = stream.await;
+        info!(
+            malformed = stats.malformed.load(Ordering::Relaxed),
+            rpc_errors = stats.rpc_errors.load(Ordering::Relaxed),
+            "shred stream frames that were not shreds"
+        );
+    };
+    Ok((
+        items,
+        counted(signals.clone(), 1),
+        counted(signals, 2),
+        close,
+    ))
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
@@ -394,12 +388,13 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         pending_thread: true,
     };
     let stats = Arc::new(StreamStats::default());
-    let (shreds, stop, hurry) = live(args.ws, args.seconds, Arc::clone(&stats))?;
+    let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
     let source = risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report = risex_indexer::run::run(
-        &paths, &options, start, shreds, source, &books, stop, hurry, log,
+        &paths, &options, start, items, source, &books, stop, hurry, log,
     )
     .await;
+    close().await;
     let mut report = report?;
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);
     report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
@@ -490,12 +485,10 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     info!(start, "following");
 
     let stats = Arc::new(StreamStats::default());
-    let (shreds, stop, _) = live(args.ws, args.seconds, Arc::clone(&stats))?;
-    // `follow` reads the stream on this task: the closure is called here and the stream stopped after.
-    let (items, close) = shreds();
+    let (items, stop, _, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
     let report =
         risex_indexer::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
-    close.await;
+    close().await;
     let mut report = report?;
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);
     report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);

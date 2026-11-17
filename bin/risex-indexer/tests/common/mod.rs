@@ -203,15 +203,7 @@ pub async fn run_started(
     // Boxed: the run's future is about 70 KB, and boxing keeps the debug build's frames inside the 2 MiB
     // stack of a test thread.
     Box::pin(run(
-        paths,
-        options,
-        start,
-        move || (rx, async {}),
-        source,
-        grids,
-        stop,
-        hurry,
-        log,
+        paths, options, start, rx, source, grids, stop, hurry, log,
     ))
     .await
 }

@@ -182,7 +182,7 @@ async fn run_over(
         &paths,
         options,
         start,
-        move || (rx, async {}),
+        rx,
         source,
         &NoGrids,
         tokio::time::sleep(Duration::from_secs(5)),

@@ -228,43 +228,27 @@ fn finish_monitor(mut monitor: Monitor, state: &State, progress: &Progress) -> M
 /// Runs the pending side on a thread named "pending" with a current-thread runtime (`enable_all`), and
 /// resolves when the thread ends. A panic there is an error here.
 ///
-/// `shreds` is called on that runtime and the future it returns is awaited there after the pending side
-/// ends, whether it ended well or not.
-///
 /// `stop` and `hurry` are the run's signals sent across (see [`forward`]); a sender dropped unsent is no
 /// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`]).
 // Eight as `PendingSide::run`, whose arguments these are.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn on_thread<B, S, C>(
+pub(crate) fn on_thread<B: BlockSource + Send + 'static>(
     side: PendingSide,
     start: u64,
-    shreds: S,
+    shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
     poll: Duration,
     fetch_on: tokio::runtime::Handle,
     stop: oneshot::Receiver<()>,
     hurry: oneshot::Receiver<()>,
-) -> impl Future<Output = eyre::Result<PendingEnd>>
-where
-    B: BlockSource + Send + 'static,
-    S: FnOnce() -> (mpsc::Receiver<StreamItem>, C) + Send + 'static,
-    C: Future<Output = ()>,
-{
+) -> impl Future<Output = eyre::Result<PendingEnd>> {
     on_own_thread(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .wrap_err("building the pending side's runtime")?;
         let (stop, hurry) = (signal(stop), signal(hurry));
-        runtime.block_on(async {
-            // Started here, inside the runtime, so the stream's task runs on this thread too.
-            let (items, close) = shreds();
-            let ended = side
-                .run(start, items, sealed, poll, &fetch_on, stop, hurry)
-                .await;
-            close.await;
-            ended
-        })
+        runtime.block_on(side.run(start, shreds, sealed, poll, &fetch_on, stop, hurry))
     })
 }
 

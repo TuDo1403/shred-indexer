@@ -165,8 +165,8 @@ What this shows and what it does not:
   channel at once and the feeder waits until the loop has taken them, so `shred_to_applied` here is mostly the wait behind
   the earlier shreds of the same burst; a shred's receive and parse times are the feeder's send time, so `shred_queue` and
   `shred_handover` are not measured. Only the difference between off and on means something.
-- Live, the shred stream task still runs on the main runtime (Task 4 moves it to the pending thread): every shred then
-  crosses from that task to the pending thread, a wake this harness does not have. Whether it costs more than the thread
+- Live, the shred stream task runs on the main runtime (Task 4 moved it to the pending thread and is reverted, section 6):
+  every shred then crosses from that task to the pending thread, a wake this harness does not have. Whether it costs more than the thread
   saves is for Task 6's live pairs.
 - The thread is not pinned, and an offline replay of under a second does not show the stalls of 50 to 70 ms in which the
   loop's thread was not running (`docs/audit/2026-11-tail.md`). The harness runs without the monitor, whose calls are on the
@@ -334,23 +334,20 @@ stalls). The offline harness cannot stand in for them: it feeds the loop's chann
 no stream task, and it cannot show a stall of 50 to 70 ms in runs of 6 to 8 seconds; the stall method of
 `docs/audit/2026-11-tail.md` needs the live `slowest_tx`, `slowest_seal` and `slowest` lists to start from.
 
-## 6. Task 4's verdict: undecided, kept
+## 6. Task 4's verdict: reverted
 
-Task 4 (`b87c868`, the shred stream started and closed on the pending thread) can only be judged live, and the live pairs were
-not run. It stays on the branch, one commit that can be reverted alone: `git revert b87c868` on `HEAD` conflicts in one place,
-the doc comment of `run` that `1dd688c` reworded ("`shreds` is called at most once ..."), where the reverted side's text is
-the one to take.
+Task 4 (`b87c868`, the shred stream started and closed on the pending thread) is reverted. It could only be judged live, no
+live pair justified it, and the measure the plan names for it is biased in its favour: with the stream on the pending thread,
+`recv` is stamped when that thread reads the socket, so the time a frame waits in the kernel's buffer while the thread applies
+other shreds is in none of `shred_queue`, `shred_handover`, `shred_to_applied`, `slowest` or the lead times, and the monitor's
+`shred_to_detected` is biased the same way. Numbers from before and after it would stop being comparable, and a lower
+`shred_handover` p50 could come from where the clock starts. Parse and apply would also share one thread: under a burst a
+shred's apply waits behind the parse of later frames.
 
-The measure the plan names for it is biased in its favour, and a later live pair must not rest on it alone. With the stream on
-the pending thread, `recv` is stamped when that thread reads the socket, so the time a frame waits in the kernel's buffer while
-the thread applies other shreds is in none of `shred_queue`, `shred_handover`, `shred_to_applied`, `slowest` or the lead times.
-Without Task 4 the stream task on the main runtime reads the socket promptly and the crossing to the pending thread is counted.
-`shred_handover` p50 lower and `shred_to_applied` p99 not higher (the plan's rule) can therefore come from where the clock
-starts. The monitor's `shred_to_detected` is biased the same way. Parse and apply now share one thread: under a burst a
-shred's apply can wait behind the parse of later frames, which shows in `shred_handover`. What does not start at `recv`, to compare beside them: `on_tx` and the stall lists (`slowest_tx`, `slowest_seal`, with
-their wall-clock starts), the seals from shreds against from receipts and `receipts_after_catch_up`, `late_shreds`, and the
-exit code. A frame that waits in the kernel shows there: a later read makes more blocks seal from their receipts and more
-shreds arrive after their seal.
+The stream task is on the main runtime again, as on `main`: it reads the socket promptly, and the crossing to the pending
+thread is counted in the stages. The pending side keeps its thread. Whether the stream belongs on that thread is a question for
+a live pair that does not start its clock at `recv` (`on_tx`, the stall lists, the seals from shreds against from receipts,
+`late_shreds`, the exit code); until one exists, it stays where `main` has it.
 
 ## 7. Targets, and what is left
 
@@ -360,7 +357,7 @@ shreds arrive after their seal.
 | No copy of the sealed state on the pending loop | the copy is the sealed side's since Task 2, on another thread since Task 3 (`on_seal` max 27 µs threaded across 20 copies) | met offline; live unproven |
 | No grid check on the pending loop | the check is the sealed side's since Task 2 | met by construction, except through a rollback or a full queue, which wait for the sealed side, the check included (up to 10 s per new market), as on `main`; not measured, no market opened in the replays |
 | A rollback under 10 ms | p99 1.0 to 1.2 ms threaded over 741 rollbacks; one of them took 13.6 ms | met at p99 offline; live unproven (rollbacks were 0 in the recent live runs) |
-| `shred_handover` under 5 µs at p50 and 50 µs at p99 (Task 4) | not measured: live only | unproven |
+| `shred_handover` under 5 µs at p50 and 50 µs at p99 (Task 4) | Task 4 reverted (section 6); not measured | dropped |
 | `shred_to_applied` live: p50 not above the control's, p99 below it | not measured live; offline the thread halves p50 and p99 (section 3; 12,368 blocks: 111 / 319 against 207 / 639 joined) | unproven live |
 | Step 1: equal states and counts | 0 differences | met |
 | Step 2: the same rollbacks in all three, above 100 | 247 in every run of `main` and the threaded branch; joined lost its lead in 3 of 7 runs | met for the binary's configuration; not for the joined mode (above) |
@@ -368,8 +365,7 @@ shreds arrive after their seal.
 
 Left:
 
-- **The live pairs** (Steps 3 to 5) on a healthy link and from a fresh `bootstrap`; Task 4 is kept until they are made, with
-  the bias of section 6 in mind.
+- **The live pairs** (Steps 3 to 5) on a healthy link and from a fresh `bootstrap`; Task 4 is reverted (section 6).
 - **The joined mode's lost lead** in the harness (section 5). Not a state difference. If the tests ever replay long inputs in
   the joined mode, the feeder should wait for the block before to seal.
 - `b967f14` is typed `test(indexer)` but also changes production code: the pending thread's stack is 8 MiB

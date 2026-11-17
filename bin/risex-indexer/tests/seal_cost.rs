@@ -59,7 +59,7 @@ async fn run_it(
         paths,
         options,
         start,
-        move || (shreds, async {}),
+        shreds,
         source,
         &NoBooks,
         stop,

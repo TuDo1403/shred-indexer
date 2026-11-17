@@ -45,6 +45,14 @@ out.
 | History, readers | the sealed side and files | no disk write and no reader lock on the pending thread |
 | Consumers | bounded queues | a slow one gets a full set later; detection does not wait |
 
+### Against the other detectors
+
+| | Trigger | Work per trigger | Result | Measured per price change, 1x / 16x accounts |
+|---|---|---|---|---|
+| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 9.9 µs / 87 µs |
+| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.2 ms / 19.5 ms (at an older commit) |
+| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | not measured |
+
 Details, proofs and limits: [docs/architecture.md](docs/architecture.md). Each crate has its own `DESIGN.md`.
 
 ## Layout

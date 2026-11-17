@@ -73,7 +73,7 @@ impl PendingSide {
         let mut pending_errors = 0;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
-        let on_item = async |item: &Ordered, received: Option<Instant>| {
+        let on_item = async |item: &Ordered, received: Option<Instant>, _last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
             if to.is_closed() {

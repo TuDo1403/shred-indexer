@@ -382,7 +382,8 @@ impl LeadTimes {
 
 /// Follows the chain from block `start`: `shreds` feed pending, `sealed` is polled every `poll` for the next
 /// sealed block. Every step is handed to `on_item` in the order a [`Follower`] must apply it, with the
-/// time the shred that produced it arrived, when there is one.
+/// time the shred that produced it arrived, when there is one, and whether it is the last of those that are
+/// ready now (the end of a burst: a caller that batches its work flushes there).
 ///
 /// Ends at once when `on_item` breaks. Otherwise runs until `stop` resolves, then keeps fetching sealed
 /// blocks until every block pending holds is sealed. While it waits for those it still takes the shreds
@@ -408,7 +409,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     fetch_on: &tokio::runtime::Handle,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
-    mut on_item: impl AsyncFnMut(&Ordered, Option<Instant>) -> ControlFlow<()>,
+    mut on_item: impl AsyncFnMut(&Ordered, Option<Instant>, bool) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
     // The last block that rolled back, to tell a shred that came too late from one that never came,
@@ -577,7 +578,8 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 "following"
             ),
         }
-        for item in out.drain(..) {
+        let items = out.len();
+        for (at, item) in out.drain(..).enumerate() {
             if let Ordered::Rollback { block, cause } = &item {
                 rolled_back = Some(*block);
                 late_logged = false;
@@ -589,7 +591,8 @@ pub async fn drive<B: BlockSource + Send + 'static>(
             }
             let began = Instant::now();
             // The shred whose turn this is, when it is one to time: what its transactions are measured from.
-            let flow = on_item(&item, timed.as_ref().map(|(recv, _)| *recv)).await;
+            let last = at + 1 == items;
+            let flow = on_item(&item, timed.as_ref().map(|(recv, _)| *recv), last).await;
             let took = began.elapsed();
             match item {
                 Ordered::Tx { .. } => {

@@ -51,6 +51,7 @@ const fn options(shards: usize) -> MonitorOptions {
         wake: true,
         queue: 1_024,
         shard_queue: 4_096,
+        batch: 1,
         out: None,
         hold: None,
         shard_hold: None,
@@ -167,6 +168,7 @@ fn a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start() {
     let mut monitor = Monitor::start(
         &MonitorOptions {
             shard_queue: 8,
+            batch: 1,
             shard_hold: Some(Arc::clone(&hold)),
             ..options(2)
         },
@@ -197,6 +199,7 @@ fn the_loop_does_not_wait_for_a_stopped_shard() {
     let mut monitor = Monitor::start(
         &MonitorOptions {
             shard_queue: 4,
+            batch: 1,
             shard_hold: Some(Arc::clone(&hold)),
             ..options(4)
         },

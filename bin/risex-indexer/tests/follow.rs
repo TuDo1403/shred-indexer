@@ -619,7 +619,7 @@ async fn follow_live_items(mut on: impl FnMut(&Ordered)) -> FollowReport {
         // Keep the channel open past the end of the run.
         tokio::time::sleep(Duration::from_secs(3600)).await;
     });
-    let on_item = async |item: &Ordered, _: Option<Instant>| {
+    let on_item = async |item: &Ordered, _: Option<Instant>, _: bool| {
         on(item);
         ControlFlow::Continue(())
     };
@@ -756,7 +756,7 @@ async fn the_fetch_task_ends_with_the_run() {
     let dropped = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel(64);
     tx.send(item(shreds(&blocks())[0].clone())).await.unwrap();
-    let on_item = async |_: &Ordered, _: Option<Instant>| ControlFlow::Continue(());
+    let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
     let stop = tokio::time::sleep(Duration::from_secs(1));
     let hurry = tokio::time::sleep(Duration::from_secs(2));
     let source = Never(Arc::clone(&dropped));
@@ -789,7 +789,7 @@ impl BlockSource for Panics {
 #[tokio::test(start_paused = true)]
 async fn a_panic_in_the_sealed_source_is_an_error_not_a_hang() {
     let (_tx, rx) = mpsc::channel(64);
-    let on_item = async |_: &Ordered, _: Option<Instant>| ControlFlow::Continue(());
+    let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
     let fetch_on = tokio::runtime::Handle::current();
     let run = drive(
         START,
@@ -860,7 +860,7 @@ async fn only_the_slowest_calls_are_kept() {
         blocks,
         latency: POLL,
     };
-    let on_item = async |_: &Ordered, _: Option<Instant>| ControlFlow::Continue(());
+    let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
     let stop = tokio::time::sleep(Duration::from_secs(1));
     let report = drive(
         START,
@@ -910,7 +910,7 @@ async fn shreds_after_a_block_sealed_from_receipts_are_timed() {
         // Keep the channel open past the end of the run.
         tokio::time::sleep(Duration::from_secs(3600)).await;
     });
-    let on_item = async |_: &Ordered, _: Option<Instant>| ControlFlow::Continue(());
+    let on_item = async |_: &Ordered, _: Option<Instant>, _: bool| ControlFlow::Continue(());
     let stop = tokio::time::sleep(Duration::from_secs(1));
     let report = drive(
         START,

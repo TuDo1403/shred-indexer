@@ -50,10 +50,16 @@ pub fn sweep(state: &State) -> Vec<AccountView> {
         .map(|(user, mut markets)| {
             markets.extend(&bookless);
             let markets: Vec<u16> = markets.into_iter().collect();
-            fold_with(state, user, &markets, |market, _| {
-                let by_maker = pending.get(&market)?.as_ref()?;
-                Some(by_maker.get(&user).cloned().unwrap_or_default())
-            })
+            fold_with(
+                state,
+                user,
+                &markets,
+                |market, _| {
+                    let by_maker = pending.get(&market)?.as_ref()?;
+                    Some(by_maker.get(&user).cloned().unwrap_or_default())
+                },
+                false,
+            )
         })
         .collect()
 }

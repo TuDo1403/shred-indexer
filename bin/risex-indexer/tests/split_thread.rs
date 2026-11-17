@@ -245,6 +245,7 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
             wake: true,
             queue: 64,
             shard_queue: 1_024,
+            batch: 1,
             out: Some(threaded_dir.path().join("changes.jsonl")),
             hold: None,
             shard_hold: None,

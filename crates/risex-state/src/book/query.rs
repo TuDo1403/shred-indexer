@@ -5,6 +5,10 @@ use super::{Book, BookError, Level, Order, Orders, weight};
 use crate::ids::{RestingOrderId, Side};
 use std::collections::BTreeMap;
 
+/// Each maker's pending fills: what the settlement walk would dispatch, grouped by the owner of each chunk's
+/// maker, in dispatch order; or the error the walk stopped at.
+pub(super) type ByMaker = Result<crate::HashMap<u32, Vec<ProjectedChunk>>, BookError>;
+
 impl Book {
     /// The user's resting size on one side, in steps: what is still open to takers of every order they
     /// hold there, reduce-only orders included (M§4.6). Looks at the user's orders, not every order.
@@ -158,13 +162,39 @@ impl Book {
     }
 
     /// The chunks a complete settlement would dispatch for `user`, in dispatch order:
-    /// `getProjectedFillChunksV2`.
+    /// `getProjectedFillChunksV2`. From the book's view of its pending fills by maker, built from
+    /// the levels that have a pending segment and the orders in them and dropped by every change of such a level
+    /// or of one of its orders (see `Book::pending`): a lookup while nothing that is pending has changed, equal to
+    /// [`Self::projected_chunks_from_scratch`] always.
     pub fn projected_chunks(&self, user: u32) -> Result<Vec<ProjectedChunk>, BookError> {
+        match self.pending.get_or_build(|| {
+            let mut by_maker: crate::HashMap<u32, Vec<ProjectedChunk>> = crate::HashMap::default();
+            for (maker, chunk) in self.projected_fills()? {
+                by_maker.entry(maker.owner()).or_default().push(chunk);
+            }
+            Ok(by_maker)
+        }) {
+            Ok(by_maker) => Ok(by_maker.get(&user).cloned().unwrap_or_default()),
+            Err(error) => Err(*error),
+        }
+    }
+
+    /// [`Self::projected_chunks`] by the walk of a copy of the pending levels, every time: what the view
+    /// must equal, kept as the reference for the tests and the audit tools.
+    pub fn projected_chunks_from_scratch(
+        &self,
+        user: u32,
+    ) -> Result<Vec<ProjectedChunk>, BookError> {
         let fills = self.projected_fills()?;
         Ok(fills
             .into_iter()
             .filter(|(maker, _)| maker.owner() == user)
             .map(|(_, chunk)| chunk)
             .collect())
+    }
+
+    /// How many times the view of pending fills was built since this book was made or cloned.
+    pub fn pending_view_builds(&self) -> u32 {
+        self.pending.builds()
     }
 }

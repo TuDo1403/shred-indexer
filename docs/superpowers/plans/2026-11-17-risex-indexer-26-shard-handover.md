@@ -116,7 +116,7 @@ fn a_market_row_goes_to_every_shard() { /* Review Focus 5: an oracle write only:
 fn an_owed_full_set_reaches_the_consumer_without_another_transaction() {
     // Review Focus 4: consumer queue of 1 held by `hold` while two changes are published (the second overflows),
     // then released; with no further call into the monitor, within one second the consumer has taken a
-    // `Message::Full` from the shard that overflowed (`report.consumed.full_sets >= 1` at finish, and the JSON
+    // `Message::Full` from the shard that overflowed (`report.consumed.fulls >= 1` at finish, and the JSON
     // lines file holds it).
 }
 ```

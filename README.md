@@ -45,13 +45,34 @@ out.
 | History, readers | the sealed side and files | no disk write and no reader lock on the pending thread |
 | Consumers | bounded queues | a slow one gets a full set later; detection does not wait |
 
-### Against the other detectors
+### Against the other programs
 
-| | Trigger | Work per trigger | Result | Measured per price change, 1x / 16x accounts |
+Keeping chain state current, on the same 100 recorded mainnet blocks (13,023 transactions), one core, no network:
+
+| | This indexer | `risex-liquidator` (Rust) | `risex-app-backend` liquidation (Go) |
+|---|---|---|---|
+| What it mirrors | everything from events: balances, positions, funding, oracle, orders and book queues, pending maker fills, gaps, fees | orders and funding from events; positions and collateral read by `eth_call`s, an event marks them stale | from events: USDC balance, positions, order book, gaps; not the settlement queue |
+| All 13,023 transactions | 10.9 ms (1.19 M a second) | 6.65 ms (1.96 M) | 38.0 ms (0.34 M) |
+| An order placed or cancelled, median | 0.54 µs | 0.21 µs | 2.6 µs |
+| An oracle price update, median | 11.3 µs | 3.2 µs | 11.6 µs |
+| Live heap of its state at 1x / 16x accounts | 15.7 / 44.3 MiB | 3.4 / 34.4 MiB | 22 / 128 MiB |
+| State after the blocks | reference | marks equal; 158 of 6,018 legs' order exposure, 29 of 5,999 positions differ | marks and funding equal; 37 of 5,888 positions, 5 of 13,860 balances differ |
+
+The liquidator is quicker because it mirrors less and leaves reads to the chain (not in its figure). Where the states
+differ, this indexer's equals the chain (every account's views at the last block, 0 of 200,800 numbers differ). Offline: no network, no database, a partly seeded Go start state.
+[docs/audit/2026-11-state-update-benchmark.md](docs/audit/2026-11-state-update-benchmark.md).
+
+Finding liquidatable accounts, one recorded price transaction naming every market:
+
+| | Trigger | Work per trigger | Result | Detection (median), 1x / 16x accounts |
 |---|---|---|---|---|
-| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | a 0.02 % tick: 9.9 µs / 87 µs; a 5 % move: 0.44 ms / 7.4 ms |
-| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.2 ms / 19.5 ms (at an older commit) |
-| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | not measured |
+| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 6.8 µs / 8.4 µs (wake filter), 71 µs / 0.97 ms (exact recheck) |
+| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.19 ms / 21.4 ms |
+| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | 5.8 ms / 105 ms |
+
+The three flag the same units. A 5 % move of the largest market is closer (wake filter 0.40 / 7.5 ms, liquidator 1.2 / 22.9 ms), and
+this indexer's full pass is slower than the liquidator's (6.1 against 1.2 ms at 1x). Offline: no `eth_call`s, no streams,
+no transactions.
 
 Details, proofs and limits: [docs/architecture.md](docs/architecture.md). The detection algorithm, its scaling and
 other exchanges: [docs/health-detection.md](docs/health-detection.md). Each crate has its own `DESIGN.md`.

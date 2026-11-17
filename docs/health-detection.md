@@ -130,17 +130,20 @@ What does not scale, stated plainly:
 
 | | This indexer | `risex-liquidator` (Rust) | `risex-app-backend` liquidation (Go) |
 |---|---|---|---|
-| Read at | `main`, 2026-11-17 | `c299fbe` | `3b6829c1`, 2026-11-17 |
+| Read and measured at | `main`, 2026-11-17 | `345f7307`, 2026-11-17 | `a0889cc6`, 2026-11-17 |
 | Trigger | every transaction; every mark move | a price change | an oracle event, or a 15 s timer |
 | An account change with no price move | rechecked at once | not compared | waits for the next trigger |
 | Work per price change | units the move reached | every account | every portfolio, even for one market |
 | Result | exact, equal to the full pass | full pass in memory | candidates, each re-read with three `eth_call`s |
-| Per price change, 1x / 4x / 16x | 9.9 / 25.9 / 87 µs (a tick), 0.44 / 1.90 / 7.4 ms (5 %) | 1.2 / 5.0 / 19.5 ms | not measured |
+| A recorded price transaction, 1x / 4x / 16x | 6.8 / 8.3 / 8.4 µs | 1.19 / 5.00 / 21.4 ms | 5.8 / 26.9 / 105 ms |
+| The largest market down 5 %, 1x / 4x / 16x | 0.40 / 1.75 / 7.5 ms | 1.20 / 5.13 / 22.9 ms | 3.25 / 12.1 / 49.4 ms |
+| A full pass, 1x / 4x / 16x | 6.1 / 18.8 / 77 ms | 1.23 / 5.00 / 22.0 ms | 6.5 / 22.9 / 93 ms |
 | Parallel | shards by user id | not compared | one detection goroutine; verification 10 at a time |
 
-The liquidator's figures are from 2026-11-15 at `c299fbe`; its `main` has moved 41 commits and was not
-measured again. The Go service has no detection benchmark; a measured state-update comparison of the three
-is in progress and will be reported in `docs/audit/`. Its strategy above is from one reading of the code.
+Measured on one population with the three programs interleaved, and all three flag the same units
+(`docs/audit/2026-11-state-update-benchmark.md` §9). The gain is on small moves: on a 5 % move it is about three times,
+and this indexer's full pass is 3.5 to 4.9 times slower than the liquidator's. Offline: the Go service's `eth_call`s per
+candidate, every program's stream latency and all transaction sending are outside these figures.
 
 ## 6. Compared with other exchanges
 

@@ -142,6 +142,14 @@ settlement queue. It costs 0.5 to 0.8 µs a transaction.
   written, not per event kind, so a new event that writes an old field is reported without anyone
   remembering to. Reporting too much costs a wasted check; reporting too little is a missed liquidation.
 
+- **What events do not determine is marked, then set from storage.** A taker through zero in a market without a
+  book (`TakerFlip`), an Isolated maker's credit with unknown gaps (`IsolatedMakerCredit`) and a gap write
+  that cannot be computed (`RestingGap`) are marked `Inexact`, never guessed. With `--layout` and `--roots`,
+  `bin/risex-indexer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
+  the words of the shred (the stream keeps the text of `stateChanges` and decodes it only when a mark exists;
+  a word the shred does not list was not written), the sealed side from the node at the block (`storage.rs`).
+  Proof and limits: `docs/audit/2026-11-exact-from-storage.md`. Without the flags the marks stay.
+
 A snapshot (`risex-store`) is one state as of the end of one block, with a checksummed header carrying the
 reducer's revision; a snapshot of another revision is refused, not migrated.
 

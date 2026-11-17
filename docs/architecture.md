@@ -248,7 +248,15 @@ queue is answered with a full set.
 | The log, history and indexes equal chain imports | imports and scans compared | `event-log`, `state-engine`, `index-store` |
 
 CI (`.github/workflows/ci.yml`) runs format, clippy with warnings as errors, the tests, the doc tests, the
-benchmarks' compilation, `cargo deny`, `cargo machete`, spelling, commit-message and file-length checks.
+benchmarks' compilation, `cargo deny`, `cargo machete`, spelling, commit-message and file-length checks, and the
+documentation with warnings as errors.
+
+Three more checks run on pull requests and keep a change from slipping: source lines may not rise against the merge
+base without a stated reason (`scripts/check-loc.sh`), a change declared as a move must be only a move
+(`scripts/check-move.sh`), and ten benchmark cases (`crates/risex-gate`) are counted in instructions and allocations
+on the merge base and on the head, failing on a rise beyond the measured spread (`scripts/check-gate.sh`). Live
+latency cannot be gated in CI and has a protocol of its own (`docs/benchmarking.md`). What each checks and where its
+thresholds come from is in `docs/audit/2026-11-gates.md`.
 Recorded mainnet data under `fixtures/` and `recordings/` lets the pure crates be replayed and benchmarked
 offline.
 

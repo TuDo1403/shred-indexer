@@ -18,6 +18,7 @@ pub mod mirror;
 pub mod replay;
 pub mod resolve;
 pub mod shadow;
+pub mod shreds;
 pub mod statediff;
 pub mod trace;
 pub mod verify;

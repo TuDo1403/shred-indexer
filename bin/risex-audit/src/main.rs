@@ -16,6 +16,7 @@ use risex_audit::{
     mirror::{self, MirrorArgs},
     replay::{self, ReplayArgs},
     shadow::{self, ShadowArgs},
+    shreds::{self, ShredsCommand},
     statediff::{self, DiffArgs},
     verify::{self, VerifyArgs},
     views::{self, ViewsArgs},
@@ -45,6 +46,10 @@ enum Command {
     /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
     /// on a reducer error.
     Shadow(ShadowArgs),
+    /// Shred commands: record the shred stream, and check that the storage words its shreds carry equal
+    /// the state the reducer builds from their events.
+    #[command(subcommand)]
+    Shreds(ShredsCommand),
     /// Replay recorded blocks against the order-book mirror and compare it with storage and the views;
     /// exits with 1 when anything differs or a listed book was not held to the end.
     Replay(ReplayArgs),
@@ -87,6 +92,20 @@ async fn main() -> eyre::Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(!report.failed())
         }
+        Command::Shreds(command) => match command {
+            ShredsCommand::Record(args) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&shreds::record(args).await?)?
+                );
+                Ok(true)
+            }
+            ShredsCommand::Check(args) => {
+                let report = shreds::check(&args)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                Ok(!report.failed())
+            }
+        },
         Command::DiffSnapshots(args) => statediff::run(&args),
         Command::Views(args) => views::run(args).await,
         Command::Mirror(args) => mirror::run(&args),

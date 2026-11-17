@@ -12,11 +12,15 @@ use std::{
     time::Duration,
 };
 
-use alloy::primitives::{Address, B256};
-use common::{
-    ALICE, PanicsPast, START, VecSource, blocks, deposit, log_config, options, run_from_logged,
-    shreds, with_snapshot_block,
+use alloy::{
+    primitives::{Address, B256, Log, U256},
+    sol_types::SolEvent,
 };
+use common::{
+    ALICE, CM, PanicsPast, START, TOKEN, VecSource, blocks, blocks_opening_a_market, deposit,
+    log_config, options, run_from_logged, shreds, with_snapshot_block,
+};
+use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
     ahead::Ahead,
     monitor::MonitorOptions,
@@ -354,4 +358,196 @@ async fn a_stop_cause_in_the_last_block_ends_a_threaded_run() {
     assert_eq!(report.stopped_on.unwrap().block, START + 2);
     assert_eq!((report.end_block, report.blocks), (START + 2, 3));
     assert!(!dir.path().join("out.snap").exists());
+}
+
+/// An order book that stores every market on the grid `(5, 6)` and answers after a while of real time.
+struct SlowBook(Duration);
+
+impl BookConfigs for SlowBook {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        tokio::time::sleep(self.0).await;
+        Ok((5, 6))
+    }
+}
+
+/// A run of `blocks` with `shreds`, the order book `books`, joined or on the pending thread, stopped once the
+/// source was asked for a block past its own.
+async fn run_books(
+    dir: &Path,
+    blocks: &[Block],
+    shreds: Vec<Shred>,
+    options: &RunOptions,
+    books: &SlowBook,
+) -> RunReport {
+    let source = Recorded::new(blocks);
+    let past = Arc::clone(&source.past);
+    let stop = async move { past.notified().await };
+    let run = run_from_logged(dir, source, shreds, options, books, stop, pending(), None);
+    tokio::time::timeout(HANG, run).await.unwrap().unwrap()
+}
+
+/// The sealed side is busy with a new market's grid check (300 ms) while the block after it waits in the
+/// queue, when the shreds of the block after that disagree with its receipts: the copy pending is reset to is
+/// of the state after the queued block, and the run ends where the joined one does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rollback_while_the_sealed_side_lags_ends_where_a_joined_run_does() {
+    let mut blocks = blocks_opening_a_market();
+    blocks.extend(self::blocks(4).split_off(2));
+    let mut sent = blocks.clone();
+    sent[3].txs = vec![deposit(0x22, ALICE)];
+    let books = SlowBook(Duration::from_millis(300));
+    let (threaded_dir, joined_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let options = |thread| RunOptions {
+        on_error: OnError::Stop,
+        ..options_with(thread)
+    };
+    let threaded = run_books(
+        threaded_dir.path(),
+        &blocks,
+        shreds(&sent),
+        &options(true),
+        &books,
+    )
+    .await;
+    let joined = run_books(
+        joined_dir.path(),
+        &blocks,
+        shreds(&sent),
+        &options(false),
+        &books,
+    )
+    .await;
+    assert_eq!((threaded.stats.rollbacks, joined.stats.rollbacks), (1, 1));
+    assert_eq!(threaded.stopped_on.is_none(), joined.stopped_on.is_none());
+    assert!(threaded.states_equal);
+    assert_eq!(written(threaded_dir.path()), written(joined_dir.path()));
+}
+
+/// A queue of one and a grid check of 300 ms at the first of twenty blocks: the pending side blocks on the
+/// full queue, no block is lost or reordered, and the run ends where the joined one does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_queue_makes_a_threaded_pending_side_wait_and_loses_nothing() {
+    let mut blocks = blocks(20);
+    blocks[0].txs = blocks_opening_a_market().remove(1).txs;
+    let books = SlowBook(Duration::from_millis(300));
+    let (threaded_dir, joined_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let options = |thread| RunOptions {
+        sealed_queue: 1,
+        ..options_with(thread)
+    };
+    let threaded = run_books(
+        threaded_dir.path(),
+        &blocks,
+        shreds(&blocks),
+        &options(true),
+        &books,
+    )
+    .await;
+    let joined = run_books(
+        joined_dir.path(),
+        &blocks,
+        shreds(&blocks),
+        &options(false),
+        &books,
+    )
+    .await;
+    assert_eq!((threaded.blocks, threaded.end_block), (20, START + 19));
+    assert!(
+        threaded.sealed_backlog_max >= 1,
+        "{}",
+        threaded.sealed_backlog_max
+    );
+    assert!(threaded.states_equal);
+    assert_eq!(written(threaded_dir.path()), written(joined_dir.path()));
+    assert_eq!(threaded.stats, joined.stats);
+}
+
+/// Alice overdraws her 5 tokens in block START + 1 (a closeout) and deposits again in START + 2 (healthy).
+fn overdraft_blocks() -> Vec<Block> {
+    let mut blocks = blocks(3);
+    let event = WithdrawnCollateral {
+        sender: ALICE,
+        to: ALICE,
+        token: TOKEN,
+        amount: U256::from(6_000_000),
+    };
+    blocks[1].txs = vec![TxLogs {
+        tx_index: 0,
+        tx_hash: B256::repeat_byte(0x22),
+        from: Default::default(),
+        first_log_index: 0,
+        logs: vec![Log {
+            address: CM,
+            data: event.encode_log_data(),
+        }],
+    }];
+    blocks
+}
+
+/// What the consumer was told, one line per message part.
+fn consumer_lines(dir: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join("changes.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The monitor on the pending thread tells its consumer what it tells it beside the sealed side: the same
+/// changes, with their blocks, and the same units at the end, with a batch of one and with a batch of 32.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
+    let blocks = overdraft_blocks();
+    for batch in [1, 32] {
+        let (threaded_dir, joined_dir) =
+            (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let options = |dir: &Path, thread| RunOptions {
+            monitor: Some(MonitorOptions {
+                shards: 1,
+                wake: true,
+                queue: 64,
+                shard_queue: 1_024,
+                batch,
+                out: Some(dir.join("changes.jsonl")),
+                hold: None,
+                shard_hold: None,
+            }),
+            ..options_with(thread)
+        };
+        let books = SlowBook(Duration::ZERO);
+        let threaded = run_books(
+            threaded_dir.path(),
+            &blocks,
+            shreds(&blocks),
+            &options(threaded_dir.path(), true),
+            &books,
+        )
+        .await;
+        let joined = run_books(
+            joined_dir.path(),
+            &blocks,
+            shreds(&blocks),
+            &options(joined_dir.path(), false),
+            &books,
+        )
+        .await;
+        let (threaded_lines, joined_lines) = (
+            consumer_lines(threaded_dir.path()),
+            consumer_lines(joined_dir.path()),
+        );
+        assert_eq!(threaded_lines, joined_lines, "batch {batch}");
+        let verdicts: Vec<_> = threaded_lines
+            .iter()
+            .filter_map(|line| Some((line.get("block")?.as_u64()?, line.get("verdict")?.as_str()?)))
+            .collect();
+        assert_eq!(
+            verdicts,
+            [(START + 1, "Closeout"), (START + 2, "Healthy")],
+            "batch {batch}"
+        );
+        let (threaded, joined) = (threaded.monitor.unwrap(), joined.monitor.unwrap());
+        assert_eq!(threaded.units_now, joined.units_now);
+        assert_eq!(threaded.consumed.changes, 2);
+        assert_eq!(threaded.consumed.changes, joined.consumed.changes);
+    }
 }

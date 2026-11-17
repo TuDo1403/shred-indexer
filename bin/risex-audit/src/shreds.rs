@@ -22,12 +22,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
 use futures_util::{SinkExt, StreamExt};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
-use risex_order::tx_logs;
+use risex_indexer::{exact::Exact, reducer::Reducer};
+use risex_order::{Apply, tx_logs};
 use risex_source::shred::Shred;
 use risex_state::{
     reduce::Inexact,
@@ -89,6 +90,12 @@ pub struct CheckArgs {
     /// Directory for `report.json` and `diff.jsonl`.
     #[arg(long)]
     pub out: PathBuf,
+    /// Settle the marks the reducer raises from each shred's own words, as `risex-indexer run --layout` does.
+    #[arg(long)]
+    pub patch: bool,
+    /// Write the state after the last shred as a snapshot (its block hash is zero: the frames carry none).
+    #[arg(long)]
+    pub out_snapshot: Option<PathBuf>,
 }
 
 /// The `shreds` subcommands.
@@ -261,6 +268,10 @@ pub struct CheckReport {
     pub slots_not_attributed: u64,
     /// Inexact marks the reducer raised, by kind.
     pub marks: BTreeMap<String, u64>,
+    /// In the patch mode: marks settled from the shreds' words, and marks left.
+    pub exact_patched: u64,
+    /// See `exact_patched`.
+    pub exact_unpatched: u64,
     /// Why the run ended before the frames did, if it did.
     pub stopped: Option<String>,
 }
@@ -275,7 +286,10 @@ impl CheckReport {
 /// The shreds applied to one state, and the comparison after each.
 #[derive(Debug)]
 pub struct Checker<'a> {
-    state: State,
+    /// The state, behind the indexer's own reducer: the marks it raises are the live run's.
+    reducer: Reducer,
+    /// Settles the marks of each shred from its words, in the patch mode.
+    exact: Option<Exact>,
     contracts: Contracts,
     roots: &'a Roots,
     layout: &'a Layout,
@@ -284,8 +298,8 @@ pub struct Checker<'a> {
     /// The block of the last shred, and the transactions it has had so far.
     block: u64,
     tx_index: u32,
-    /// The last block whose time the state was given.
-    applied: u64,
+    /// The block time of the last shred.
+    timestamp: u64,
     report: CheckReport,
     diffs: Vec<DiffRow>,
 }
@@ -300,8 +314,11 @@ impl<'a> Checker<'a> {
         emitters: &'a Emitters,
     ) -> Self {
         let contracts = state.contracts();
+        let mut reducer = Reducer::new(state);
+        reducer.last_block = block;
         Self {
-            state,
+            reducer,
+            exact: None,
             contracts,
             roots,
             layout,
@@ -309,10 +326,18 @@ impl<'a> Checker<'a> {
             last: Some((block, u32::MAX)),
             block,
             tx_index: 0,
-            applied: block,
+            timestamp: 0,
             report: CheckReport::default(),
             diffs: Vec::new(),
         }
+    }
+
+    /// Settles each shred's marks from its words, as the live run does (`risex_indexer::exact`).
+    #[must_use]
+    pub fn with_exact(mut self, exact: Exact) -> Self {
+        self.reducer.state.report_forgotten(true);
+        self.exact = Some(exact);
+        self
     }
 
     /// The members of `field` as the reducer holds them now.
@@ -334,7 +359,7 @@ impl<'a> Checker<'a> {
         };
         match field {
             Field::Position(market, user) => {
-                let p = self.state.position(market, user);
+                let p = self.reducer.state.position(market, user);
                 let path = |member| {
                     [
                         Step::Member("tradingAccountByMarketId"),
@@ -357,7 +382,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Field::Gaps(market, user) => {
-                let gaps = self.state.gaps(market, user);
+                let gaps = self.reducer.state.gaps(market, user);
                 for (label, side) in [("restingGaps.bid", "bid"), ("restingGaps.ask", "ask")] {
                     let path = [
                         Step::Member("tradingAccountByMarketId"),
@@ -376,7 +401,7 @@ impl<'a> Checker<'a> {
                     Step::Key(token.into_word()),
                     key(user.into()),
                 ];
-                let value = self.state.balance(token, user).into_raw();
+                let value = self.reducer.state.balance(token, user).into_raw();
                 put("balance", cm, at(TOKEN, &path), Some(value));
             }
             Field::OpenInterest(market) => {
@@ -386,6 +411,7 @@ impl<'a> Checker<'a> {
                     Step::Member("openInterest"),
                 ];
                 let value = self
+                    .reducer
                     .state
                     .market(market)
                     .map(|m| U256::from(m.open_interest));
@@ -403,7 +429,7 @@ impl<'a> Checker<'a> {
         let mut positions: BTreeSet<(u16, u32)> = e.positions.keys().copied().collect();
         positions.extend(e.resting.iter().copied());
         for &(market, account) in e.positions_by_account.keys() {
-            if let Some(user) = self.state.user_id(&account) {
+            if let Some(user) = self.reducer.state.user_id(&account) {
                 positions.insert((market, user));
             }
         }
@@ -417,11 +443,11 @@ impl<'a> Checker<'a> {
             out.insert(Field::OpenInterest(*market));
         }
         for account in &e.accounts {
-            users.extend(self.state.user_id(account));
+            users.extend(self.reducer.state.user_id(account));
         }
         let mut direct = Vec::new();
         for &(token, account) in &e.balances {
-            if let Some(user) = self.state.user_id(&account) {
+            if let Some(user) = self.reducer.state.user_id(&account) {
                 users.insert(user);
                 direct.push((token, user));
             }
@@ -469,7 +495,7 @@ impl<'a> Checker<'a> {
             .filter_map(|log| Some((log.address, decode(log).ok()?)))
             .collect();
         let entities = Entities::collect(&self.contracts, &events);
-        let tokens: BTreeSet<Address> = self.state.balance_tokens().collect();
+        let tokens: BTreeSet<Address> = self.reducer.state.balance_tokens().collect();
 
         // What the reducer held before the shred, for the fields named before it.
         let mut before = Before::new();
@@ -479,22 +505,17 @@ impl<'a> Checker<'a> {
             }
         }
 
-        let mut marks = Vec::new();
+        self.timestamp = shred.block_timestamp;
         for tx in &txs {
-            if tx.logs.is_empty() {
-                continue;
-            }
-            if self.applied != at.0 {
-                self.state.begin_block(shred.block_timestamp);
-                self.applied = at.0;
-            }
-            let applied = self.state.apply_tx(&tx.logs);
-            self.report.errors += applied.errors.len() as u64;
-            marks.extend(self.state.take_inexact());
+            let errors = self.reducer.errors;
+            self.reducer.apply(at.0, shred.block_timestamp, tx);
+            self.report.errors += self.reducer.errors - errors;
         }
         self.report.txs += txs.len() as u64;
-        for &(_, _, why) in &marks {
-            *self.report.marks.entry(format!("{why:?}")).or_default() += 1;
+        // The marks still open: this shred's, and those of earlier shreds of the block that nothing settled.
+        let marks = self.reducer.open.clone();
+        if let Some(exact) = self.exact.as_mut() {
+            exact.patch(&mut self.reducer, &words_of(shred, &self.contracts));
         }
 
         self.compare(shred, &entities, &tokens, &before, &marks);
@@ -585,10 +606,36 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The report and the rows so far.
-    pub fn finish(self) -> (CheckReport, Vec<DiffRow>, State) {
-        (self.report, self.diffs, self.state)
+    /// The block and time of the last shred applied.
+    pub const fn end(&self) -> (u64, u64) {
+        (self.block, self.timestamp)
     }
+
+    /// The report and the rows so far.
+    pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>, State) {
+        self.report.marks = self.reducer.inexact_counts.clone();
+        if let Some(exact) = &self.exact {
+            self.report.exact_patched = exact.patched;
+            self.report.exact_unpatched = exact.unpatched;
+        }
+        (self.report, self.diffs, self.reducer.state)
+    }
+}
+
+/// The words a shred lists for the contracts a patch reads, as the live run reads them.
+fn words_of(shred: &Shred, contracts: &Contracts) -> HashMap<(Address, U256), U256> {
+    let mut words = HashMap::new();
+    for contract in [contracts.perps_manager, contracts.collateral_manager] {
+        if let Some(change) = shred.state_changes.get(&contract) {
+            words.extend(
+                change
+                    .storage
+                    .iter()
+                    .map(|(slot, word)| ((contract, *slot), *word)),
+            );
+        }
+    }
+    words
 }
 
 /// Runs `shreds check`. `Ok(false)` when a word differs or a changed field is not listed.
@@ -599,7 +646,11 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     let text = std::fs::read_to_string(args.frames.join(FRAMES))
         .wrap_err_with(|| format!("reading the frames in {}", args.frames.display()))?;
+    let contracts = state.contracts();
     let mut checker = Checker::new(state, header.block, &roots, &layout, &emitters);
+    if args.patch {
+        checker = checker.with_exact(Exact::load(&args.roots, &args.layout, contracts)?);
+    }
     let mut started = false;
     for line in text.lines() {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -626,7 +677,11 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         "no shred 0 of block {} in the frames",
         header.block + 1
     );
-    let (report, diffs, _) = checker.finish();
+    let (block, timestamp) = checker.end();
+    let (report, diffs, state) = checker.finish();
+    if let Some(path) = &args.out_snapshot {
+        risex_store::write(path, header.chain_id, block, B256::ZERO, timestamp, &state)?;
+    }
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     risex_indexer::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;

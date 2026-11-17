@@ -215,6 +215,8 @@ impl Exact {
                 }
             }
         }
+        // They belonged to the marks just settled: a later mark of the account starts from what this left.
+        reducer.open_gaps.clear();
         settled
     }
 
@@ -396,6 +398,25 @@ mod tests {
         assert_eq!(exact.patch(&mut r, &words).len(), 1);
         assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 3, ask: 4 }));
         assert_eq!((exact.patched, exact.unpatched), (1, 0));
+    }
+
+    /// The gaps held before a mark belong to the settling that used them: a later mark of the account falls
+    /// back on what the earlier settling left, not on what was held before that.
+    #[test]
+    fn a_settling_does_not_leave_its_old_gaps_for_the_next_mark() {
+        let mut exact = exact();
+        let mut r = reducer(&[Inexact::RestingGap]);
+        r.open_gaps.push((MARKET, USER, Gaps { bid: 1, ask: 1 }));
+        let slot = exact.slots().gaps(MARKET, USER).unwrap();
+        let word = U256::from(5) | (U256::from(7) << 128);
+        let words = std::collections::HashMap::from([((contracts().perps_manager, slot), word)]);
+        exact.patch(&mut r, &words);
+        assert!(r.open_gaps.is_empty());
+        // The account is marked again in the same block, and this shred does not list the word.
+        r.open = vec![(MARKET, USER, Inexact::RestingGap)];
+        r.open_gaps.push((MARKET, USER, Gaps { bid: 5, ask: 7 }));
+        exact.patch(&mut r, &std::collections::HashMap::new());
+        assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 5, ask: 7 }));
     }
 
     #[test]

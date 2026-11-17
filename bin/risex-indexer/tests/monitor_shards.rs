@@ -180,10 +180,13 @@ fn a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start() {
         apply_block(&mut state, &mut monitor, block);
     }
     release.join().unwrap();
-    // They are free again: the next transactions find room, and the shards are told to start over.
+    // They are free again: the next transactions find room, and the shards are told to start over. A shard
+    // that has no room is retried at a block's seal after a backoff that doubles from 50 ms, so the retry
+    // that follows the 400 ms hold may be up to 400 ms away: each block waits longer than that, or a slow
+    // runner reaches the end before any retry.
     for block in &blocks[5..] {
         apply_block(&mut state, &mut monitor, block);
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(450));
     }
     assert_eq!(monitor.units(), reference(&state));
     let report = monitor.finish();

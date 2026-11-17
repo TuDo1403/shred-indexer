@@ -109,6 +109,15 @@ difference of percentiles is not the percentile of a difference). It is as large
 the shard's check: one queue message per update and a thread wake per shard are the cost now. **That decides the next plan**: one
 message per shard per flush (the updates of a flush in one `Vec`) is the next cut.
 
+> **Note, 2026-11-17: the two shard `shred_to_verdict` and `check` figures below are superseded.** Until the stamp of
+> `f5a600f`, `shred_to_verdict` took a sample for every shard of every flush, including a shard the flush gave nothing,
+> whose check took under a microsecond, and `check` counted that commit too. The medians of two or more shards were
+> diluted by those samples (the 55 us median and the 0 us `check` median). On a stamp of one sample per flush, at its
+> last shard with updates, the same two shard live run of today gives `shred_to_verdict` p50 / p90 / p99 of 159 / 351 /
+> 831 us and 159 / 351 / 895 us (two runs of one binary) and `check` p50 of 21 us. The one shard figures counted a sample
+> for a flush that gave the shard nothing as well, about 6 % of the flushes of the equality fixture; they were not
+> measured again. See `2026-11-shard-handover.md`.
+
 ## 6. Verdicts
 
 | Task | Verdict | Numbers |
@@ -127,7 +136,7 @@ control pair, see section 5).
 - No pair of runs of one binary, so the live noise floor is not measured; the live comparison is one set of four processes.
 - The criterion figures were taken on a loaded machine; the 15 interleaved replays were also (load average about 5).
 - The live end check is `states_equal` and a monitor holding 2 changes; `risex-audit` was not run on the end snapshots of the live runs.
-- `Publisher::start` is one thread; one message per shard per flush is not built.
+- `Publisher::start` is one thread; one message per shard per flush was tried and reverted, see `2026-11-shard-handover.md`.
 
 ## Reproduce
 

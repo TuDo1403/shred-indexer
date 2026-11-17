@@ -27,10 +27,16 @@ pub(super) struct Outbox {
     pub(super) overflows: u64,
     pub(super) changes: u64,
     pub(super) suspect_periods: u64,
-    /// One commit of the shard with its delivery, per commit.
+    /// The shard was sent an update since its last commit: only such a commit is a check, and a verdict.
+    pub(super) touched: bool,
+    /// One commit of the shard with its delivery, for a commit that had updates.
     pub(super) check: Histogram,
-    /// From a shred's arrival to the end of the delivery of the commit it caused.
-    pub(super) verdict: Histogram,
+    /// For each commit that had updates and came by a shred: the shred's arrival, the flush it ended at, and when
+    /// the delivery ended. A flush's verdict is the latest end over the shards, which `verdicts` takes at the end
+    /// of the run so that the loop and the shards pay for one push each.
+    // shortcut: 48 bytes per flush with updates kept for the whole run, reduced at the end; a run of days wants a
+    // per-flush slot the shards finish into instead.
+    pub(super) stamps: Vec<(Instant, At, Instant)>,
 }
 
 impl Outbox {
@@ -44,14 +50,15 @@ impl Outbox {
             overflows: 0,
             changes: 0,
             suspect_periods: 0,
+            touched: false,
             check: Histogram::default(),
-            verdict: Histogram::default(),
+            stamps: Vec::new(),
         }
     }
 
-    /// Commits what the shard was sent and delivers what it changed: the shard's check. The verdicts of the
-    /// transactions that arrived by a shred are known here, so this is where they are stamped. Returns how long
-    /// the check took.
+    /// Commits what the shard was sent and delivers what it changed: the shard's check. A shard that was sent
+    /// nothing since its last commit has nothing to check and no part in the flush's verdict. The end of the
+    /// delivery of one that did is stamped here. Returns how long the commit took.
     pub(super) fn commit(
         &mut self,
         shard: &mut Shard,
@@ -63,9 +70,11 @@ impl Outbox {
         shard.apply(Update::Commit, changes);
         self.deliver(shard, changes, at, received);
         let done = Instant::now();
-        self.check.record(done - began);
-        if let Some(received) = received {
-            self.verdict.record(done - received);
+        if std::mem::take(&mut self.touched) {
+            self.check.record(done - began);
+            if let Some(received) = received {
+                self.stamps.push((received, at, done));
+            }
         }
         done - began
     }
@@ -154,6 +163,25 @@ impl Outbox {
     }
 }
 
+/// The verdict of each flush that carried a shred, from the stamps of every shard: the shred's arrival to the
+/// latest end of a delivery of the flush. A shard the flush gave nothing has no stamp, so it neither adds a
+/// sample nor delays one.
+pub(super) fn verdicts<'a>(outboxes: impl IntoIterator<Item = &'a Outbox>) -> Histogram {
+    let mut stamps: Vec<_> = outboxes
+        .into_iter()
+        .flat_map(|outbox| outbox.stamps.iter().copied())
+        .collect();
+    stamps.sort_unstable_by_key(|&(received, at, _)| (received, at.block, at.tx));
+    let mut verdict = Histogram::default();
+    for flush in stamps.chunk_by(|a, b| (a.0, a.1.block, a.1.tx) == (b.0, b.1.block, b.1.tx)) {
+        let latest = flush.iter().map(|stamp| stamp.2).max();
+        if let Some(latest) = latest {
+            verdict.record(latest - flush[0].0);
+        }
+    }
+    verdict
+}
+
 /// A shard called directly on the loop's thread.
 #[derive(Debug)]
 pub(super) struct Direct {
@@ -212,6 +240,7 @@ pub(super) fn work(
         drop(hold.map(Mutex::lock));
         match message {
             ToShard::Apply(update) => {
+                outbox.touched = true;
                 if matches!(update, Update::Reset) {
                     rechecks += shard.rechecks();
                 }
@@ -228,6 +257,7 @@ pub(super) fn work(
                     shard.apply(update, &mut changes);
                 }
                 changes.clear();
+                outbox.touched = false;
                 outbox.full(&shard, at);
             }
             ToShard::Units(reply) => {
@@ -307,6 +337,7 @@ impl<'a> Fanout<'a> {
                 if matches!(update, Update::Commit) {
                     self.checked += outbox.commit(shard, changes, call, received);
                 } else {
+                    outbox.touched = true;
                     shard.apply(update, changes);
                 }
             }

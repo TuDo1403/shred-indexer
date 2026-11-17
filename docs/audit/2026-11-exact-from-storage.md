@@ -261,9 +261,10 @@ cannot show: CI will, and a rise there would need a `Perf-Accepted` trailer.
   for a verdict that holds, and this is a no-regression reading, not a proof.
 - *Head without the flags against head with them* was not run as a pair of its own: `main` against the head with
   them is the stricter reading, since the head without the flags adds only an empty list per block.
-- *The monitor's equality* over mainnet 27,052,810 to 27,065,178 with 247 rollbacks at 1 and 2 shards
-  (`bin/risex-indexer/tests/monitor_shards.rs`, `monitor_split.rs`) is in the workspace test run, which passes
-  (see Step 6). The 247-rollback replay itself is not re-run by hand.
+- *The monitor's equality* (`bin/risex-indexer/tests/monitor_log.rs`, release, on a clone-on-write copy of
+  `data/mainnet`): mainnet 27,052,810 to 27,065,178, 12,368 blocks, `RISEX_MONITOR_ROLLBACKS=50` (247
+  rollbacks), batch 32: 0 differences at 1 shard (82 s) and at 2 shards (79 s). Load 9.7 before the first run and 2.7
+  after the second.
 
 ### Step 5: verdict per kind of mark
 

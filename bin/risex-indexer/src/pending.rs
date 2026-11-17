@@ -165,10 +165,13 @@ impl PendingSide {
             ControlFlow::Continue(())
         };
         // The sealed side ending the run is a stop too: without it a pending side that had already sent
-        // every block it will get waits for an item that never comes. Pending ahead of the last seal then
-        // drains like any stop, bounded by the drain's timeout, and breaks at its next item.
+        // every block it will get waits for an item that never comes. It also ends the drain: blocks pending
+        // holds past the cause will never be applied, so waiting for the chain to seal them is no use.
         let stop = async {
             tokio::select! { () = stop => {}, () = to.closed() => {}, }
+        };
+        let hurry = async {
+            tokio::select! { () = hurry => {}, () = to.closed() => {}, }
         };
         let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
         let monitor = monitor.map(|monitor| finish_monitor(monitor, &reducer.state, &progress));

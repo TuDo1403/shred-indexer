@@ -310,3 +310,38 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
     assert_eq!(header.block, START + 9);
     assert_eq!(last, at(START + 9));
 }
+
+/// The stop cause is in block n of a chain that has gone silent: pending holds the shred of block n + 1, which the
+/// source does not serve and no seal will ever complete. The sealed side ending the run ends the drain too,
+/// at once and not after its timeout, and the run does not say that the snapshot is of the last sealed block:
+/// no snapshot is written.
+#[tokio::test(start_paused = true)]
+async fn a_stop_cause_with_a_silent_chain_ends_the_run_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(5);
+    blocks[2].txs = vec![deposit(0x33, Address::repeat_byte(0xbb))];
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks[..3].to_vec()),
+        latency: POLL,
+    };
+    let (captured, _guard) = common::capture();
+    let options = options();
+    let run = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options,
+        &SlowBook(Duration::ZERO),
+        pending(),
+        pending(),
+        None,
+    );
+    let report = tokio::time::timeout(Duration::from_secs(30), run)
+        .await
+        .expect("the drain waited for the chain")
+        .unwrap();
+    assert_eq!(report.stopped_on.as_ref().map(|s| s.block), Some(START + 2));
+    assert!(!dir.path().join("out.snap").exists());
+    let log = captured.log();
+    assert!(!log.contains("the snapshot is of the last sealed block"), "{log}");
+}

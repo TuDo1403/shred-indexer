@@ -464,7 +464,8 @@ pub async fn run<B: BlockSource + Send + 'static>(
     report.reducer_errors = sealed.errors;
     report.inexact.clone_from(&sealed.inexact_counts);
     report.states_equal = pending.reducer.state == sealed.state;
-    if let Some((first, last)) = report.unsealed {
+    // After a stop cause no snapshot is written, and blocks unsealed are no news: the cause is the news.
+    if let (Some((first, last)), None) = (report.unsealed, &report.stopped_on) {
         error!(
             first,
             last,

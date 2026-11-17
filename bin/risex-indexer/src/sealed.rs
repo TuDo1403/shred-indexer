@@ -41,8 +41,13 @@ pub(crate) enum ToSealed {
         /// Whether pending already held exactly this block.
         from_shreds: bool,
     },
-    /// Answer with a copy of the sealed side after every block sent before this.
-    Copy(oneshot::Sender<Reducer>),
+    /// Answer with a copy of the sealed side after every block sent before this, made over `old`, the pending
+    /// state the rollback rejects: the copy reuses its allocations and the old state is freed here, not on
+    /// the pending thread that is waiting for the answer.
+    Copy {
+        old: Box<Reducer>,
+        answer: oneshot::Sender<Reducer>,
+    },
 }
 
 /// What the sealed side tells the pending side beyond the channel: how far its checks have come. The
@@ -93,7 +98,7 @@ pub(crate) struct SealedSide<'a, G> {
     options: &'a RunOptions,
     books: &'a G,
     /// The event log writer, handed every sealed block.
-    log: Option<LogHandle>,
+    log: Option<&'a LogHandle>,
     /// The snapshot the run started from: its chain, and the block before the first one applied.
     header: Header,
     /// Shared with the pending side.
@@ -128,8 +133,6 @@ pub(crate) struct SealedEnd {
     pub(crate) report: RunReport,
     /// Why the stop could not be recorded: the run's error.
     pub(crate) stop_error: Option<eyre::Report>,
-    /// The event log writer, still to be finished.
-    pub(crate) log: Option<LogHandle>,
 }
 
 impl<'a, G: BookConfigs> SealedSide<'a, G> {
@@ -139,7 +142,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         paths: &'a RunPaths,
         options: &'a RunOptions,
         books: &'a G,
-        log: Option<LogHandle>,
+        log: Option<&'a LogHandle>,
         header: Header,
         progress: Arc<Progress>,
     ) -> Self {
@@ -179,9 +182,11 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                         break;
                     }
                 }
-                ToSealed::Copy(answer) => {
-                    // An answer nobody waits for any more is dropped.
-                    let _ = answer.send(self.reducer.clone());
+                ToSealed::Copy { mut old, answer } => {
+                    // What `clone_from` does for a rollback: the copy never reports, and `old` keeps its own
+                    // reporting setting. An answer nobody waits for any more is dropped.
+                    (*old).clone_from(&self.reducer);
+                    let _ = answer.send(*old);
                 }
             }
         }
@@ -205,7 +210,6 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             end: self.end,
             report: self.report,
             stop_error: self.stop_error,
-            log: self.log,
         }
     }
 
@@ -221,7 +225,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         self.report.blocks += 1;
         // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
         // writer and the backfill account for, and costs one clone and one failed send.
-        if let Some(log) = &self.log {
+        if let Some(log) = self.log {
             log.push(Arc::clone(block));
         }
         self.end = (block.number, block.hash, block.timestamp);

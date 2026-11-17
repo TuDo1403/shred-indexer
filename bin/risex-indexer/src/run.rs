@@ -406,7 +406,16 @@ pub async fn run<B: BlockSource + Send + 'static>(
         to,
         progress: Arc::clone(&progress),
     };
-    let sealed_side = SealedSide::new(sealed_state, paths, options, books, log, header, progress);
+    let log_ref = log.as_ref();
+    let side = SealedSide::new(
+        sealed_state,
+        paths,
+        options,
+        books,
+        log_ref,
+        header,
+        progress,
+    );
     let fetch_on = tokio::runtime::Handle::current();
     let (pending, sealed_end) = if options.pending_thread {
         let (stop_to, stop_from) = oneshot::channel();
@@ -429,28 +438,23 @@ pub async fn run<B: BlockSource + Send + 'static>(
                 never = forward(hurry, hurry_to) => match never {},
             }
         };
-        tokio::join!(pending, sealed_side.run(from))
+        tokio::join!(pending, guarded(side.run(from)))
     } else {
         let pending = pending.run(start, shreds, sealed, options.poll, &fetch_on, stop, hurry);
-        tokio::join!(pending, sealed_side.run(from))
+        tokio::join!(pending, guarded(side.run(from)))
     };
+    // The handle is this function's, so that a panic of the sealed side leaves it to finish.
+    // The last block is in the queue: wait for the writer to take what it holds, also when the run failed:
+    // the blocks pushed are the log's, and a process that ends on the error would drop them from the queue.
+    // Off the runtime: it syncs.
+    let log = finish_log(log).await?;
     let SealedEnd {
         reducer: sealed,
         end,
         mut report,
         stop_error,
-        log,
-    } = sealed_end;
-    // The last block is in the queue: wait for the writer to take what it holds, also when the run failed:
-    // the blocks pushed are the log's, and a process that ends on the error would drop them from the queue.
-    // Off the runtime: it syncs.
-    if let Some(log) = log {
-        report.log = Some(
-            tokio::task::spawn_blocking(move || log.finish())
-                .await
-                .wrap_err("the event log writer")?,
-        );
-    }
+    } = sealed_end?;
+    report.log = log;
     let pending = pending?;
     if let Some(error) = stop_error {
         return Err(error);
@@ -474,6 +478,36 @@ pub async fn run<B: BlockSource + Send + 'static>(
         );
     }
 
+    write_outputs(paths, options, &report, &sealed, end)?;
+    Ok(report)
+}
+
+/// What the sealed side ended with, or the error a panic in it is: the pending side and the log writer are
+/// then ended and finished like on any error, and the panic does not unwind through the run.
+async fn guarded(sealed: impl Future<Output = SealedEnd>) -> eyre::Result<SealedEnd> {
+    futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sealed))
+        .await
+        .map_err(|_| eyre::eyre!("the sealed side panicked"))
+}
+
+/// Finishes the event log writer, off the runtime since it syncs, and returns its counters.
+async fn finish_log(log: Option<LogHandle>) -> eyre::Result<Option<LogStats>> {
+    let Some(log) = log else { return Ok(None) };
+    tokio::task::spawn_blocking(move || log.finish())
+        .await
+        .map(Some)
+        .wrap_err("the event log writer")
+}
+
+/// Writes the error and inexact rows, and the sealed state as the run's snapshot unless the run ended on a
+/// cause. `end` is the block, hash and timestamp the state is as of.
+fn write_outputs(
+    paths: &RunPaths,
+    options: &RunOptions,
+    report: &RunReport,
+    sealed: &Reducer,
+    end: (u64, B256, u64),
+) -> eyre::Result<()> {
     std::fs::create_dir_all(&paths.out)
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
     write_jsonl(&paths.out.join("errors.jsonl"), &sealed.error_rows)?;
@@ -490,5 +524,5 @@ pub async fn run<B: BlockSource + Send + 'static>(
             &sealed.state,
         )?;
     }
-    Ok(report)
+    Ok(())
 }

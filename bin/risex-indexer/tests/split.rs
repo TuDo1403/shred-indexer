@@ -343,5 +343,49 @@ async fn a_stop_cause_with_a_silent_chain_ends_the_run_at_once() {
     assert_eq!(report.stopped_on.as_ref().map(|s| s.block), Some(START + 2));
     assert!(!dir.path().join("out.snap").exists());
     let log = captured.log();
-    assert!(!log.contains("the snapshot is of the last sealed block"), "{log}");
+    assert!(
+        !log.contains("the snapshot is of the last sealed block"),
+        "{log}"
+    );
+}
+
+/// An order book that panics: the sealed side's grid check of a new market breaks.
+struct PanicBook;
+
+impl BookConfigs for PanicBook {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        panic!("the order book client broke")
+    }
+}
+
+/// The sealed side panics in the grid check of block START + 1. The run ends with an error and not a panic,
+/// and the event log writer was finished with the blocks the sealed side had handed it.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: POLL,
+    };
+    let options = options();
+    let run = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options,
+        &PanicBook,
+        tokio::time::sleep(Duration::from_secs(20)),
+        pending(),
+        Some(log),
+    );
+    let error = tokio::time::timeout(Duration::from_secs(30), run)
+        .await
+        .unwrap()
+        .unwrap_err();
+    let error = format!("{error:#}");
+    assert!(error.contains("sealed side"), "{error}");
+    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    assert_eq!(reader.coverage(), [(START, START + 1)]);
 }

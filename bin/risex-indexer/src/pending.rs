@@ -17,7 +17,7 @@ use std::{
 use eyre::{WrapErr, eyre};
 use risex_order::{Apply, Ordered};
 use risex_source::{BlockSource, shred::StreamItem};
-use risex_state::state::State;
+use risex_state::state::{Contracts, State};
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
@@ -74,6 +74,7 @@ impl PendingSide {
             to,
             progress,
         } = self;
+        let contracts = reducer.state.contracts();
         let mut pending_errors = 0;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
@@ -141,15 +142,9 @@ impl PendingSide {
                     }
                 }
                 Ordered::Rollback { block, .. } => {
-                    // Behind every block sent before it: the copy is of the sealed state at `block - 1`.
-                    let (answer, copy) = oneshot::channel();
-                    if to.send(ToSealed::Copy(answer)).await.is_err() {
+                    if restore(&mut reducer, &to, contracts).await.is_break() {
                         return ControlFlow::Break(());
                     }
-                    let Ok(copy) = copy.await else {
-                        return ControlFlow::Break(());
-                    };
-                    reducer.restore(copy);
                     // No flush before the wait for the copy: that would publish verdicts from a state the
                     // orderer just rejected, for the whole wait. What was noted and not published is
                     // republished from the restored state by `rolled_back`.
@@ -182,6 +177,35 @@ impl PendingSide {
             monitor,
             sealed_backlog_max,
         })
+    }
+}
+
+/// Replaces `reducer`, which a rollback rejects, by the sealed side's copy of its state at the block before
+/// the rollback: behind every block sent before it. The state goes to the sealed side to be written over and
+/// comes back as the copy, so that the old state is freed there and not here; an empty state stands in for
+/// it meanwhile. `Break` when the sealed side ended: what pending held stays.
+async fn restore(
+    reducer: &mut Reducer,
+    to: &mpsc::Sender<ToSealed>,
+    contracts: Contracts,
+) -> ControlFlow<()> {
+    let (answer, copy) = oneshot::channel();
+    let old = Box::new(std::mem::replace(
+        reducer,
+        Reducer::new(State::new(contracts)),
+    ));
+    if let Err(refused) = to.send(ToSealed::Copy { old, answer }).await {
+        if let ToSealed::Copy { old, .. } = refused.0 {
+            *reducer = *old;
+        }
+        return ControlFlow::Break(());
+    }
+    match copy.await {
+        Ok(copy) => {
+            *reducer = copy;
+            ControlFlow::Continue(())
+        }
+        Err(_) => ControlFlow::Break(()),
     }
 }
 

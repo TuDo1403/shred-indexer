@@ -474,3 +474,25 @@ async fn the_transactions_of_one_shred_are_one_batch() {
     assert!(monitor.flushes < monitor.detect.count, "{monitor:?}");
     assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
 }
+
+/// After a rollback pending keeps reporting what it touches: Alice's overdraft in the last block is seen.
+#[tokio::test(start_paused = true)]
+async fn the_monitor_still_sees_changes_after_a_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks(5);
+    let mut corrupt = blocks.clone();
+    corrupt[1].txs = vec![withdrawal(7, ALICE)];
+    let report = run_over(
+        dir.path(),
+        blocks,
+        shreds(&corrupt),
+        &options(Some(monitor(dir.path()))),
+    )
+    .await;
+    assert_eq!(report.stats.rollbacks, 1);
+    assert!(report.states_equal);
+    let monitor = report.monitor.unwrap();
+    // Bob and, from the block after the rollback, Alice.
+    assert_eq!(monitor.units_now, 2);
+    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+}

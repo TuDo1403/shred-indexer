@@ -1,6 +1,7 @@
-# risex-indexer
+# risex-shred-indexer
 
-An event-sourced indexer for the RISEx perps contracts on RISE. Libraries are under `crates/`, the two
+An event-sourced indexer for the RISEx perps contracts on RISE, fed by the shred stream. How it is built:
+[docs/architecture.md](docs/architecture.md). Libraries are under `crates/`, the two
 binaries (`risex-indexer`, `risex-audit`) under `bin/`, plans and results under `docs/`.
 
 ## Build and test

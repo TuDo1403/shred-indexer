@@ -363,7 +363,7 @@ pub const CASES: &[Case] = &[
             let mut out = Vec::new();
             for (shreds, block) in blocks {
                 for shred in shreds {
-                    orderer.on_shred(shred, &mut out);
+                    orderer.on_shred(shred, None, &mut out);
                 }
                 orderer
                     .on_sealed(block, &mut out)

@@ -2,6 +2,10 @@
 # thresholds come from a spread and not from a guess (docs/audit/2026-11-gates.md). Run by hand.
 name: gate-calibrate
 on:
+  # Temporary: a workflow can be run by hand only once it is on the default branch, so the first
+  # calibration runs when this branch is pushed. Removed before the branch is merged.
+  push:
+    branches: ["tudo/gates-7e41fe"]
   workflow_dispatch:
     inputs:
       runs:
@@ -28,7 +32,7 @@ jobs:
         run: cargo bench --locked -p risex-gate --bench instructions -- --output-format=json >out/gungraun.jsonl
       - name: Runs
         run: |
-          for i in $(seq 1 "${{ inputs.runs }}"); do
+          for i in $(seq 1 "${{ inputs.runs || '10' }}"); do
             scripts/gate-run.sh "out/run-${i}.json"
           done
       - uses: actions/upload-artifact@v4

@@ -94,21 +94,21 @@ def detection():
     scales = [1, 4, 16]
     panels = [
         ("A price transaction\n(names every market)", [
-            ("wake filter", INDEXER, "-", [6.8, 8.2, 8.4]),
-            ("exact recheck", INDEXER_LIGHT, "-", [70.8, 258.5, 974.5]),
-            ("risex-liquidator", LIQUIDATOR, "-", [1190, 5000, 21390]),
-            ("Go backend", GO, "-", [5830, 26940, 104600]),
+            ("wake filter", INDEXER, "-", [7.1, 8.2, 8.5]),
+            ("exact recheck", INDEXER_LIGHT, "-", [38.2, 123.7, 444.9]),
+            ("risex-liquidator", LIQUIDATOR, "-", [1200, 4950, 21380]),
+            ("Go backend", GO, "-", [6200, 27340, 105490]),
         ]),
         ("The largest market\nmoves 5 %", [
-            ("wake filter", INDEXER, "-", [399.3, 1750, 7470]),
-            ("exact recheck", INDEXER_LIGHT, "-", [676.1, 2890, 12040]),
-            ("risex-liquidator", LIQUIDATOR, "-", [1200, 5130, 22900]),
-            ("Go backend", GO, "-", [3250, 12140, 49360]),
+            ("wake filter", INDEXER, "-", [368.1, 1510, 6420]),
+            ("exact recheck", INDEXER_LIGHT, "-", [556.2, 2280, 9260]),
+            ("risex-liquidator", LIQUIDATOR, "-", [1240, 5190, 22120]),
+            ("Go backend", GO, "-", [3560, 12100, 46490]),
         ]),
         ("A full pass over\nevery account", [
-            ("this indexer (sweep)", INDEXER, "--", [6080, 18800, 77240]),
-            ("risex-liquidator", LIQUIDATOR, "-", [1230, 5000, 21980]),
-            ("Go backend", GO, "-", [6500, 22930, 93000]),
+            ("this indexer (sweep)", INDEXER, "--", [6120, 19260, 77240]),
+            ("risex-liquidator", LIQUIDATOR, "-", [1210, 5020, 21930]),
+            ("Go backend", GO, "-", [6620, 23620, 93360]),
         ]),
     ]
     fig, axes = figure(12, 4.8, panels=3, sharey=True)

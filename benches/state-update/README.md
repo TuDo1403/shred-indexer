@@ -91,6 +91,8 @@ it reads.
 the states the programs end in (this indexer's against the liquidator's and against Go's, with an example of each
 difference). The kind of a transaction is decided from the names of its logs.
 
+`mem ... go-update <scale>` reads the heap of the Go managers' state (with the order book and the registry) after a restore; use it at 1x only (the registry is a dense slice by user id and the replication's ids start at 2^26).
+
 `trace <fixture> <export> <go test binary> <user> <market>` replays the blocks transaction by transaction and prints, for that
 leg and its owner, the first transaction after which each of the liquidator's and Go's values differs from this indexer's
 (position, resting size, collateral, margin mode, isolated balance), with the transaction's logs decoded. It also lists any

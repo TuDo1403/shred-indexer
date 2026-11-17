@@ -375,7 +375,8 @@ tail.
 Known limits:
 
 - The two-shard figure stops at the publisher; a stamp at the shard and two cuts of the flush's cost are
-  plan 25 (`docs/superpowers/plans/`).
+  plan 25 (`docs/superpowers/plans/`). One queue message per shard per flush (plan 26) was tried and reverted
+  (`docs/audit/2026-11-shard-handover.md`).
 - The monitor is off by default and has no consumer yet beyond a JSON-lines file.
 - The log on the development machine covers about 69,000 blocks; the full backfill waits for a deployment
   host.

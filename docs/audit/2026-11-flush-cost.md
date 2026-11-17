@@ -127,7 +127,7 @@ control pair, see section 5).
 - No pair of runs of one binary, so the live noise floor is not measured; the live comparison is one set of four processes.
 - The criterion figures were taken on a loaded machine; the 15 interleaved replays were also (load average about 5).
 - The live end check is `states_equal` and a monitor holding 2 changes; `risex-audit` was not run on the end snapshots of the live runs.
-- `Publisher::start` is one thread; one message per shard per flush is not built.
+- `Publisher::start` is one thread; one message per shard per flush was tried and reverted, see `2026-11-shard-handover.md`.
 
 ## Reproduce
 

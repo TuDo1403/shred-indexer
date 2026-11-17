@@ -96,3 +96,34 @@ empty map), `main` and the head interleaved, machine load average 16 to 49 (shar
 
 `main` against itself spreads 5 % (3.059 against 2.900); the head is 1 to 3 % above the run of `main` next to it,
 inside that spread.
+
+## Tasks 5 and 6: the marks are set from storage words
+
+`risex-indexer run --layout <layout.json> --roots <roots.toml>` (both or neither) turns on `StateChanges::Raw`
+and `bin/risex-indexer/src/exact.rs`. The pending side settles the marks a shred's transactions raised after
+the shred's last transaction, from the words the shred lists; the sealed side reads, at the end of the sealed
+block (by block hash, `eth_getStorageAt`), the slots the marks of that block need and settles them. Per kind:
+
+- `RestingGap`: the account's gaps word. A missing word leaves the mark (the state's gaps are unknown).
+- `IsolatedMakerCredit`: the position's words that are listed; an unlisted word keeps the state's value.
+- `TakerFlip`: the position (its first word must be listed, else the mark stays), every token's balance of
+  the user and the market's open interest, from the words listed.
+
+Report fields: `exact_patched`, `exact_unpatched` (pending), `sealed_exact_patched`, `sealed_exact_unpatched`.
+Tests: `bin/risex-indexer/src/exact.rs` (each kind, words present and missing), `bin/risex-indexer/tests/exact.rs`
+(a run whose resting placement is marked: settled on both sides and `states_equal`; a node that cannot be read
+leaves the sealed mark and does not stop the run; a block with no mark makes no read). Workspace: 960 tests pass.
+
+### Rulings
+
+- The reducer takes its marks after every transaction (to count them), so `state.inexact()` is empty by the end
+  of a shred. `Reducer::open` keeps the marks until their shred or block is settled and is cleared when a block
+  begins; `Exact::patch` works on that list, not on `state.inexact()`. No `clear_inexact` or open-interest setter
+  was needed: `set_position` clears the mark, the market goes through `set_market`.
+- `BookConfigs` gained `storage_word` (default: an error) instead of a second `StorageAt` trait, so `run`'s
+  signature and the tests' implementors stay as they are. It reads by block hash, not number.
+- A sealed read that fails after its retries leaves the marks, counts them in `sealed_exact_unpatched` and
+  logs a warning; it is not a cause to stop, because an unsettled mark never was one.
+- A marks list without storage (a transaction applied from receipts) is never settled by a later shred's words:
+  the list is cleared when the block begins and the sealed side settles the block.
+- `Exact` has no `tokens` field: every token a balance was written in (`State::balance_tokens`) is read.

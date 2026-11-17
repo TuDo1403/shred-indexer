@@ -91,6 +91,7 @@ impl PendingSide {
                     block,
                     timestamp,
                     tx,
+                    ..
                 } => {
                     // Notes of an earlier block are published before this block's time reaches the state.
                     if let Some(monitor) = monitor.as_mut() {

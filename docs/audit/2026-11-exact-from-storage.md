@@ -77,3 +77,22 @@ iteration, load average 8.7 before and 6.5 after:
 
 `Raw` costs 1.4 % over `Skip` (target: within 5 %); `Parsed` costs 2.2 times `Skip`. The text is copied once
 per shred into an `Arc<str>` (about 3 KB); that copy is in the figure.
+
+## Task 4: the words travel with the shred's last transaction
+
+`Orderer::on_shred(shred, storage, out)` keeps a shred's storage text beside the position of its last
+transaction in the block's buffer, and `Ordered::Tx` carries it on that transaction (and nowhere else, never on
+a transaction applied from receipts). Tests: `crates/risex-order/tests/storage.rs` (three-transaction shred, a
+shred buffered behind an earlier block, the replay after a rollback, a block completed from receipts).
+
+`cargo bench -p risex-order --bench orderer` (`shreds_then_seal`, no storage given, so this is the cost of the
+empty map), `main` and the head interleaved, machine load average 16 to 49 (shared with other sessions):
+
+| run | main | head |
+|---|---|---|
+| 1 | 3.059 ms | 3.084 ms |
+| 2 | 2.923 ms | 2.984 ms |
+| 3 | 2.900 ms | |
+
+`main` against itself spreads 5 % (3.059 against 2.900); the head is 1 to 3 % above the run of `main` next to it,
+inside that spread.

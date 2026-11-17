@@ -37,6 +37,9 @@ pub enum Ordered {
         timestamp: u64,
         /// The transaction and its logs, shared with the buffer that holds them until the block seals.
         tx: Arc<TxLogs>,
+        /// The storage words of the shred this transaction ends, as the text the stream gave: `Some` only on
+        /// the last transaction of a shred that had them. Held opaquely.
+        storage: Option<Arc<str>>,
     },
     /// Pending no longer matches the chain from this block on: reset pending to sealed, which is at
     /// `block - 1`.
@@ -112,6 +115,8 @@ struct Buf {
     txs: Vec<Arc<TxLogs>>,
     /// The shred index that continues the block.
     next_idx: u32,
+    /// The storage text of a shred, by the position in `txs` of the shred's last transaction.
+    storage: BTreeMap<usize, Arc<str>>,
     /// How many of `txs` pending already holds.
     emitted: usize,
     /// A shred was missed: nothing more is taken into or emitted from this buffer.
@@ -207,7 +212,7 @@ impl Orderer {
     }
 
     /// Takes the next shred of the stream and appends what pending can now apply to `out`.
-    pub fn on_shred(&mut self, shred: Shred, out: &mut Vec<Ordered>) {
+    pub fn on_shred(&mut self, shred: Shred, storage: Option<Arc<str>>, out: &mut Vec<Ordered>) {
         if shred.block_number < self.next_sealed {
             return;
         }
@@ -221,6 +226,7 @@ impl Orderer {
                 e.insert(Buf {
                     timestamp: shred.block_timestamp,
                     txs: Vec::new(),
+                    storage: BTreeMap::new(),
                     next_idx: 0,
                     emitted: 0,
                     broken: false,
@@ -246,6 +252,12 @@ impl Orderer {
                 .zip(first..)
                 .map(|(tx, index)| Arc::new(owned_tx_logs(tx, index))),
         );
+        // A shred without transactions has no last one, and nothing it could mark.
+        if let (Some(storage), Some(last)) = (storage, buf.txs.len().checked_sub(1))
+            && buf.txs.len() as u32 > first
+        {
+            buf.storage.insert(last, storage);
+        }
         self.drain(out);
     }
 
@@ -321,6 +333,7 @@ impl Orderer {
                 block: n,
                 timestamp: block.timestamp,
                 tx: Arc::new(tx.clone()),
+                storage: None,
             }));
             self.stats.seals_from_receipts += 1;
             self.pending_tip = n + 1;
@@ -370,11 +383,17 @@ impl Orderer {
             if buf.broken {
                 return;
             }
-            out.extend(buf.txs[buf.emitted..].iter().map(|tx| Ordered::Tx {
-                block: self.pending_tip,
-                timestamp: buf.timestamp,
-                tx: Arc::clone(tx),
-            }));
+            out.extend(
+                buf.txs[buf.emitted..]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, tx)| Ordered::Tx {
+                        block: self.pending_tip,
+                        timestamp: buf.timestamp,
+                        tx: Arc::clone(tx),
+                        storage: buf.storage.get(&(buf.emitted + i)).cloned(),
+                    }),
+            );
             buf.emitted = buf.txs.len();
             // The block is over only once the next one has started.
             if !self.bufs.contains_key(&(self.pending_tip + 1)) {

@@ -40,6 +40,7 @@ impl<S: Apply + Clone> Follower<S> {
                 block,
                 timestamp,
                 tx,
+                ..
             } => self.pending.apply(*block, *timestamp, tx),
             Ordered::Seal { block, .. } => {
                 self.sealed.begin_block(block.number, block.timestamp);

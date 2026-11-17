@@ -42,7 +42,7 @@ fn reference(blocks: &[Block], shreds: &[Shred]) -> Follower<Reducer> {
     let mut orderer = Orderer::new(START);
     let mut ordered = Vec::new();
     for shred in shreds {
-        orderer.on_shred(shred.clone(), &mut ordered);
+        orderer.on_shred(shred.clone(), None, &mut ordered);
     }
     for block in blocks {
         orderer.on_sealed(block.clone(), &mut ordered).unwrap();

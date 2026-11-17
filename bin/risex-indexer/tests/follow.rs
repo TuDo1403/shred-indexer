@@ -287,6 +287,7 @@ fn pending_tx(block: &Block, tx: TxLogs) -> Ordered {
         block: block.number,
         timestamp: block.timestamp,
         tx: std::sync::Arc::new(tx),
+        storage: None,
     }
 }
 

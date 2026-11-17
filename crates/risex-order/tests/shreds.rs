@@ -12,7 +12,7 @@ fn run(shreds: &[Shred]) -> (Orderer, Vec<Ordered>) {
     let mut orderer = Orderer::new(10);
     let mut out = Vec::new();
     for s in shreds {
-        orderer.on_shred(s.clone(), &mut out);
+        orderer.on_shred(s.clone(), None, &mut out);
     }
     (orderer, out)
 }
@@ -48,9 +48,9 @@ fn skipped_index_breaks_the_block() {
 fn gap_before_the_next_block_breaks_the_open_buffer() {
     let mut orderer = Orderer::new(10);
     let mut out = Vec::new();
-    orderer.on_shred(shred(10, 0, 1), &mut out);
+    orderer.on_shred(shred(10, 0, 1), None, &mut out);
     orderer.on_gap();
-    orderer.on_shred(shred(11, 0, 2), &mut out);
+    orderer.on_shred(shred(11, 0, 2), None, &mut out);
     // Block 11 is buffered, not emitted: the end of block 10 may be missing.
     assert_eq!(out, [tx_item(10, 0, 1)]);
     assert_eq!(orderer.pending_tip(), 10);

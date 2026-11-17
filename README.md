@@ -47,11 +47,16 @@ out.
 
 ### Against the other detectors
 
-| | Trigger | Work per trigger | Result | Measured per price change, 1x / 16x accounts |
+| | Trigger | Work per trigger | Result | Detection after a price transaction (median), 1x / 16x accounts |
 |---|---|---|---|---|
-| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 9.9 µs / 87 µs |
-| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.2 ms / 19.5 ms (at an older commit) |
-| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | not measured |
+| This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 6.8 µs / 8.4 µs (step C), 71 µs / 0.97 ms (step B) |
+| `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.19 ms / 21.4 ms |
+| `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | 5.8 ms / 105 ms |
+
+One recorded mainnet price transaction that names every market and moves one mark; the three flag the same
+units. A 5 % move of the largest market is closer (step C 0.40 / 7.5 ms, liquidator 1.2 / 22.9 ms), and this
+indexer's full pass is slower than the liquidator's (6.1 against 1.2 ms at 1x). Offline: no `eth_call`s, no
+streams, no transactions. [docs/audit/2026-11-detector-benchmark.md](docs/audit/2026-11-detector-benchmark.md).
 
 Details, proofs and limits: [docs/architecture.md](docs/architecture.md). Each crate has its own `DESIGN.md`.
 

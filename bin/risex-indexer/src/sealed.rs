@@ -41,9 +41,9 @@ pub(crate) enum ToSealed {
         /// Whether pending already held exactly this block.
         from_shreds: bool,
     },
-    /// Answer with a copy of the sealed side after every block sent before this, made over `old`, the pending
-    /// state the rollback rejects: the copy reuses its allocations and the old state is freed here, not on
-    /// the pending thread that is waiting for the answer.
+    /// Answer with a copy of the sealed side after every block sent before this. `old` is the pending state the
+    /// rollback rejects: it is freed here once the answer is sent, not on the pending thread, and its reporting
+    /// setting is the copy's.
     Copy {
         old: Box<Reducer>,
         answer: oneshot::Sender<Reducer>,
@@ -182,11 +182,14 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                         break;
                     }
                 }
-                ToSealed::Copy { mut old, answer } => {
-                    // What `clone_from` does for a rollback: the copy never reports, and `old` keeps its own
-                    // reporting setting. An answer nobody waits for any more is dropped.
-                    (*old).clone_from(&self.reducer);
-                    let _ = answer.send(*old);
+                ToSealed::Copy { old, answer } => {
+                    // The copy never reports, and pending keeps its own reporting setting. It is sent before
+                    // the old state is freed, which is what the pending side waits behind. An answer nobody
+                    // waits for any more is dropped.
+                    let mut copy = self.reducer.clone();
+                    copy.state.report_touched(old.state.reporting());
+                    let _ = answer.send(copy);
+                    drop(old);
                 }
             }
         }

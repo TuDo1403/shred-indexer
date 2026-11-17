@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# A change declared as a move is only a move: the multiset of source lines is the same before and after.
+#
+#   scripts/check-move.sh <base-ref> [<head-ref>]   exit 1 and print the lines found on one side only (CI)
+#   scripts/check-move.sh --self-test               the script's own cases, on throwaway commits
+#
+# Compared: every line of every `*.rs` under `crates/` and `bin/`, leading and trailing whitespace stripped,
+# blank lines and `use` and `mod` declarations left out (whole statements, so a `use` list that `cargo fmt`
+# wraps differently after a move is not a difference). Lines are counted, not ordered: a moved function
+# passes, a function whose body changed by one token does not.
+set -euo pipefail
+
+# Prints "<file><TAB><normalised line>" for every compared line at <ref>.
+lines_at() {
+    local ref=$1 path
+    while IFS= read -r path; do
+        git show "${ref}:${path}" | awk -v file="$path" '
+            { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+            skipping { if ($0 ~ /;$/) skipping = 0; next }
+            /^$/ { next }
+            /^(pub(\([a-z]+\))? +)?(use|mod) / { if ($0 !~ /;$/) skipping = 1; next }
+            { print file "\t" $0 }'
+    done < <(git ls-tree -r --name-only "$ref" -- crates bin | grep -E '\.rs$' || true)
+}
+
+check() {
+    local base=$1 head=${2:-HEAD} out
+    out=$({
+        lines_at "$base" | awk '{ print "B\t" $0 }'
+        lines_at "$head" | awk '{ print "H\t" $0 }'
+    } | awk -F'\t' '
+        { text = substr($0, length($1 $2) + 3); n[text] += ($1 == "B" ? 1 : -1); where[text, $1] = where[text, $1] " " $2 }
+        END {
+            for (t in n) if (n[t] != 0) {
+                side = n[t] > 0 ? "B" : "H"
+                printf "only in %s (%d x):%s\n    %s\n", (side == "B" ? "base" : "head"), (n[t] > 0 ? n[t] : -n[t]), where[t, side], t
+            }
+        }')
+    if [[ -n $out ]]; then
+        echo "$out"
+        echo "not only a move: the lines above differ between ${base} and ${head}"
+        return 1
+    fi
+}
+
+self_test() {
+    local dir failed=0 base got
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' RETURN
+    cd "$dir"
+    git init -q . && git config user.email t@example.com && git config user.name t && git config commit.gpgsign false
+    mkdir -p crates/a/src crates/b/src
+    cat >crates/a/src/lib.rs <<'RS'
+use std::{
+    collections::HashMap, fmt,
+};
+
+/// Adds.
+pub fn add(a: u64, b: u64) -> u64 {
+    a + b
+}
+
+pub fn keep() {}
+RS
+    : >crates/b/src/lib.rs
+    git add . && git commit -qm "chore: base"
+    base=$(git rev-parse HEAD)
+
+    expect() { # <want ok|bad> <label>
+        if check "$base" >"$dir/out.txt" 2>&1; then got=ok; else got=bad; fi
+        if [[ $got != "$1" ]]; then echo "self-test: ${2}: wanted ${1}, got ${got}" >&2; failed=1; fi
+    }
+
+    expect ok "no change"
+
+    # A function moved to another file, with the `use` list of its new home wrapped differently.
+    cat >crates/a/src/lib.rs <<'RS'
+use std::collections::HashMap;
+use std::fmt;
+
+pub fn keep() {}
+RS
+    cat >crates/b/src/lib.rs <<'RS'
+/// Adds.
+pub fn add(a: u64, b: u64) -> u64 {
+    a + b
+}
+RS
+    git commit -qam "refactor: move add"
+    expect ok "a function moved and a use list rewrapped"
+
+    sed -i.bak 's/a + b/a - b/' crates/b/src/lib.rs && rm crates/b/src/lib.rs.bak
+    git commit -qam "refactor: move add, and change it"
+    expect bad "a moved function with one token changed"
+    grep -q 'a + b' "$dir/out.txt" && grep -q 'a - b' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
+    grep -q 'crates/b/src/lib.rs' "$dir/out.txt" || { echo "self-test: the output does not name the file" >&2; failed=1; }
+
+    if ((failed)); then exit 1; fi
+    echo "self-test: ok"
+}
+
+case ${1:-} in
+--self-test) self_test ;;
+"")
+    echo "usage: $0 <base-ref> [<head-ref>] | --self-test" >&2
+    exit 2
+    ;;
+*)
+    cd "$(git rev-parse --show-toplevel)"
+    check "$@"
+    ;;
+esac

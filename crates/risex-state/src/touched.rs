@@ -14,8 +14,7 @@ pub struct Touched {
     /// Markets with a market-wide input changed: the inputs of its prices, accumulated funding, the
     /// maintenance factor, the maximum leverage, the book appearing, disappearing or changing grid. May repeat.
     pub markets: Vec<u16>,
-    /// A feed or an oracle field was written, or the block's time moved. A feed names no market: the caller
-    /// compares the marks.
+    /// The block's time moved, or the oracle was written as a whole.
     pub oracle: bool,
 }
 

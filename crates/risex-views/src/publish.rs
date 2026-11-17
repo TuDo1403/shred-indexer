@@ -113,6 +113,11 @@ impl Publisher {
         self.rows_compared
     }
 
+    /// The row of `market` as last published.
+    pub fn row(&self, market: u16) -> Option<&MarketRow> {
+        self.table.get(market)
+    }
+
     /// Everything: a reset, every market's row and the record of every account a full pass lists.
     pub fn start(&mut self, state: &State, emit: Emit<'_>) {
         *self = Self::new(self.shards);
@@ -201,12 +206,16 @@ impl Publisher {
         let mut users = std::mem::take(&mut self.users);
         users.clear();
         users.extend_from_slice(&self.noted.users);
-        // A feed names no market and the block's time moves every market's mark: look at all of them.
+        // The block's time moves every market's mark, and an oracle written as a whole names no market: look at
+        // all of them. A feed write names the markets bound to it.
         if self.noted.oracle {
             for (market, _) in state.markets() {
                 self.publish_checked(state, market, &mut users, emit);
             }
         } else {
+            // A batch names a market many times.
+            self.noted.markets.sort_unstable();
+            self.noted.markets.dedup();
             for at in 0..self.noted.markets.len() {
                 self.publish_checked(state, self.noted.markets[at], &mut users, emit);
             }

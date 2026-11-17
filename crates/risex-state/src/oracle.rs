@@ -143,6 +143,17 @@ impl Oracle {
         self.feeds.entry(id).or_default()
     }
 
+    /// The markets whose index feed or mark feed is `feed`.
+    // shortcut: a scan of every market's two feed ids, tens of nanoseconds at 54 markets; index it if markets
+    // pass a few hundred.
+    pub fn markets_of(&self, feed: &B256) -> impl Iterator<Item = u16> + '_ {
+        let feed = *feed;
+        self.markets
+            .iter()
+            .filter(move |(_, m)| m.index_feed == Some(feed) || m.mark_feed == Some(feed))
+            .map(|(&id, _)| id)
+    }
+
     /// The market's oracle inputs, if any event or seed named it.
     pub fn market(&self, id: u16) -> Option<&MarketOracle> {
         self.markets.get(&id)

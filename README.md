@@ -52,14 +52,15 @@ Keeping chain state current, on the same 100 recorded mainnet blocks (13,023 tra
 | | This indexer | `risex-liquidator` (Rust) | `risex-app-backend` liquidation (Go) |
 |---|---|---|---|
 | What it mirrors | everything from events: balances, positions, funding, oracle, orders and book queues, pending maker fills, gaps, fees | orders and funding from events; positions and collateral read by `eth_call`s, an event marks them stale | from events: USDC balance, positions, order book, gaps; not the settlement queue |
-| All 13,023 transactions | 10.9 ms (1.19 M a second) | 6.65 ms (1.96 M) | 38.0 ms (0.34 M) |
-| An order placed or cancelled, median | 0.54 µs | 0.21 µs | 2.6 µs |
-| An oracle price update, median | 11.3 µs | 3.2 µs | 11.6 µs |
-| Live heap of its state at 1x / 16x accounts | 15.7 / 44.3 MiB | 3.4 / 34.4 MiB | 22 / 128 MiB |
-| State after the blocks | reference | marks equal; 158 of 6,018 legs' order exposure, 29 of 5,999 positions differ | marks and funding equal; 37 of 5,888 positions, 5 of 13,860 balances differ |
+| All 13,023 transactions | 7.3 ms (1.78 M a second) | 23.1 ms (0.56 M) | 152 ms (0.085 M) |
+| An order placed or cancelled, median | 0.38 µs | 1.6 µs | 10.2 µs |
+| An oracle price update, median | 7.5 µs | 2.8 µs | 9.5 µs |
+| Live heap of its state at 1x / 16x accounts | 15.7 / 44.3 MiB | 3.4 / 34.4 MiB | 74 MiB at 1x |
+| State after the blocks | reference (equals the chain) | identical on every field compared; 31 legs and 23 users stale by design | identical on every field compared |
 
-The liquidator is quicker because it mirrors less and leaves reads to the chain (not in its figure). Where the states
-differ, this indexer's equals the chain (every account's views at the last block, 0 of 200,800 numbers differ). Offline: no network, no database, a partly seeded Go start state.
+The liquidator leaves positions and collateral to the chain (the reads are not in its figure), and the Go managers were driven
+over a partly seeded start state. The liquidator is quicker only on the price update. An earlier version of this table
+showed differences in state and a faster liquidator; they were defects of the harness ([why](docs/audit/2026-11-state-drift-of-the-other-two.md)).
 [docs/audit/2026-11-state-update-benchmark.md](docs/audit/2026-11-state-update-benchmark.md).
 
 Finding liquidatable accounts, one recorded price transaction naming every market:

@@ -157,7 +157,7 @@ fn load_world(recs: &[Rec], block: u64) -> Liq {
     let mut legs: Vec<(UserId, MarketId)> = Vec::new();
     for rec in recs {
         match rec {
-            Rec::Meta { .. } => {}
+            Rec::Meta { .. } | Rec::EmptyLeg { .. } => {}
             Rec::Market {
                 id,
                 mm_factor,

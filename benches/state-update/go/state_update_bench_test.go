@@ -89,6 +89,7 @@ type updater struct {
 	marks      *manager.MarkPriceManager
 	registry   *manager.AccountRegistryManager
 	skipped    int
+	skippedBy  map[string]int // "topic reason" -> logs
 }
 
 type levelSnap struct {
@@ -103,6 +104,7 @@ type orderSnap struct {
 	Side      int    `json:"side"`
 	Remaining string `json:"remaining"`
 	Owner     string `json:"owner,omitempty"`
+	MakerFeeBps int16 `json:"maker_fee_bps,omitempty"`
 }
 
 type bookSnap struct {
@@ -112,9 +114,9 @@ type bookSnap struct {
 }
 
 func buildUpdater(popPath, blocksPath string) *updater {
-	u := &updater{}
+	u := &updater{skippedBy: map[string]int{}}
 	logger := zap.NewNop()
-	perps := common.HexToAddress("0x0000000000000000000000000000000000000001")
+	perps := common.HexToAddress("0x53f10facfc8965750494e6965f5d6da39b41d852") // the real one: order events of any other protocol are dropped
 
 	var (
 		marketConfigs []chainmodels.MarketConfig
@@ -126,6 +128,7 @@ func buildUpdater(popPath, blocksPath string) *updater {
 		orders        []*chainmodels.Order
 		gaps          []map[string]any
 		books         = map[int64]*bookSnap{}
+		seqOf         = map[uint64]uint16{}
 		bids          = map[int64]map[string]*levelSnap{}
 		asks          = map[int64]map[string]*levelSnap{}
 	)
@@ -176,6 +179,18 @@ func buildUpdater(popPath, blocksPath string) *updater {
 			gaps = append(gaps, map[string]any{
 				"account": common.HexToAddress(ownerOf[r.User]).Hex(), "market_id": r.Market, "bid": r.GapBid, "ask": r.GapAsk,
 			})
+		case "empty_leg":
+			// A stored position with no size that carries the mode and leverage the account chose.
+			p := accounts[ownerOf[r.User]]
+			if p == nil {
+				continue // an account the service holds no portfolio for (no balance, no leg)
+			}
+			p.Positions = append(p.Positions, portfolio.PositionSnapshot{
+				MarketID: int64(r.Market), Size: "0", QuoteBalance: "0", AvgEntryPrice: "0",
+				LastFundingPayment: r.LastFunding, MarginMode: uint8(r.MarginMode),
+				Leverage:            new(big.Int).Mul(big.NewInt(int64(r.Leverage)), big.NewInt(1e18)).String(),
+				IsolatedUSDCBalance: "0",
+			})
 		case "order":
 			owner := ownerOf[r.User]
 			wide := r.ID<<1 | 1
@@ -186,30 +201,39 @@ func buildUpdater(popPath, blocksPath string) *updater {
 			orders = append(orders, &chainmodels.Order{
 				WideOrderID: models.WideOrderID(wide), Account: common.HexToAddress(owner).Bytes(),
 				MarketID: int64(r.Market), Side: side, Price: bigOf(r.Price), Size: bigOf(r.Size),
-				FilledSize: new(big.Int), Status: models.StatusOpen, ReduceOnly: r.ReduceOnly,
+				FilledSize: new(big.Int), Status: models.StatusOpen, ReduceOnly: r.ReduceOnly, MakerFeeBps: r.FeePpm,
 			})
 			levels := bids
 			if r.Side == 1 {
 				levels = asks
 			}
-			level := levels[int64(r.Market)][r.Price]
+			// The manager keeps prices and sizes as decimals, wei scaled by 1e18, and keys a level by the
+			// price's string; a level's quantity is summed in wei here and converted below.
+			priceKey := decimal.NewFromBigInt(bigOf(r.Price), -18).String()
+			level := levels[int64(r.Market)][priceKey]
 			if level == nil {
-				level = &levelSnap{Price: r.Price, Quantity: "0"}
-				levels[int64(r.Market)][r.Price] = level
+				level = &levelSnap{Price: priceKey, Quantity: "0"}
+				levels[int64(r.Market)][priceKey] = level
 			}
 			level.Quantity = new(big.Int).Add(bigOf(level.Quantity), bigOf(r.Size)).String()
 			level.OrderCount++
 			level.OrderIDs = append(level.OrderIDs, wide)
+			seqOf[wide] = r.Seq
 			books[int64(r.Market)].Orders[wide] = &orderSnap{
-				PriceKey: r.Price, Side: r.Side, Remaining: r.Size, Owner: common.HexToAddress(owner).Hex(),
+				PriceKey: priceKey, Side: r.Side, Remaining: decimal.NewFromBigInt(bigOf(r.Size), -18).String(),
+				Owner: common.HexToAddress(owner).Hex(), MakerFeeBps: r.FeePpm,
 			}
 		}
 	}
 	for id, b := range books {
 		for _, l := range bids[id] {
+			sort.Slice(l.OrderIDs, func(i, j int) bool { return seqOf[l.OrderIDs[i]] < seqOf[l.OrderIDs[j]] }) // the level's queue, first in line first
+			l.Quantity = decimal.NewFromBigInt(bigOf(l.Quantity), -18).String()
 			b.Bids = append(b.Bids, l)
 		}
 		for _, l := range asks[id] {
+			sort.Slice(l.OrderIDs, func(i, j int) bool { return seqOf[l.OrderIDs[i]] < seqOf[l.OrderIDs[j]] })
+			l.Quantity = decimal.NewFromBigInt(bigOf(l.Quantity), -18).String()
 			b.Asks = append(b.Asks, l)
 		}
 	}
@@ -303,11 +327,13 @@ func buildUpdater(popPath, blocksPath string) *updater {
 				eventType, ok := topics[log.Topics[0]]
 				if !ok {
 					u.skipped++
+					u.skippedBy[log.Topics[0].Hex()+" not in the topic map"]++
 					continue
 				}
 				msg, err := events.FormatEvent(log, eventType, contracts)
 				if err != nil {
 					u.skipped++
+					u.skippedBy[log.Topics[0].Hex()+" FormatEvent: "+eventType]++
 					continue
 				}
 				tx.Events = append(tx.Events, chainmodels.DomainEvent{LogIndex: log.Index, Message: msg})
@@ -349,6 +375,45 @@ func (u *updater) round(ctx context.Context) (int64, int, []int64) {
 		}
 	}
 	return time.Since(began).Nanoseconds(), errs, times
+}
+
+// trace replays every block and returns, after each transaction, "size,quote,buy,sell,balance" of one owner and
+// market: the position, the resting open size by side, and the USDC balance.
+func (u *updater) trace(ctx context.Context, owner string, market int64) string {
+	u.restore(ctx)
+	addr := models.Address(common.HexToAddress(owner))
+	var rows []string
+	for _, b := range u.blocks {
+		for _, t := range b.txs {
+			for _, m := range u.chain {
+				_ = m.OnTransaction(ctx, t.event)
+			}
+			size, quote, balance, mode, isolated := "-", "-", "-", "-", "-"
+			if p := u.portfolios.GetPortfolio(addr); p != nil {
+				balance = decimal.Decimal(p.USDCBalance).BigInt().String()
+				if pos := p.GetPosition(market); pos != nil {
+					size, quote = pos.Size.String(), pos.QuoteBalance.String()
+					mode, isolated = strconv.Itoa(int(pos.MarginMode)), pos.IsolatedUSDCBalance.String()
+				}
+			}
+			buy, sell := new(big.Int), new(big.Int)
+			for _, o := range u.orders.GetAccountOrders(addr) {
+				if o.MarketID != market {
+					continue
+				}
+				if o.Side == models.SideSell {
+					sell.Add(sell, o.UnfilledSize())
+				} else {
+					buy.Add(buy, o.UnfilledSize())
+				}
+			}
+			rows = append(rows, strings.Join([]string{size, quote, buy.String(), sell.String(), balance, mode, isolated}, ","))
+		}
+		for _, m := range u.chain {
+			_ = m.OnTransaction(ctx, b.end)
+		}
+	}
+	return strings.Join(rows, ";")
 }
 
 func (u *updater) dump(path string) {
@@ -413,6 +478,9 @@ func TestStateUpdateServer(t *testing.T) {
 				parts = append(parts, strconv.FormatInt(n, 10))
 			}
 			say("%s", strings.Join(parts, " "))
+		case "trace":
+			market, _ := strconv.ParseInt(f[2], 10, 64)
+			say("%s", u.trace(ctx, f[1], market))
 		case "dump":
 			u.dump(f[1])
 			say("ok")
@@ -422,6 +490,21 @@ func TestStateUpdateServer(t *testing.T) {
 			runtime.ReadMemStats(&m)
 			ps, _ := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(os.Getpid())).Output()
 			say("heap_inuse_kib %d rss_kib %s", m.HeapInuse/1024, strings.TrimSpace(string(ps)))
+		case "memstate":
+			// The managers' state alone: restore it, let go of the blocks and the snapshot bytes, collect.
+			u.restore(ctx)
+			u.blocks, u.master = nil, chainmodels.MasterSnapshot{}
+			runtime.GC()
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			say("heap_inuse_kib %d", m.HeapInuse/1024)
+		case "skipped":
+			parts := []string{}
+			for k, n := range u.skippedBy {
+				parts = append(parts, fmt.Sprintf("%s=%d", strings.ReplaceAll(k, " ", "_"), n))
+			}
+			sort.Strings(parts)
+			say("%s", strings.Join(parts, " "))
 		case "quit":
 			return
 		default:

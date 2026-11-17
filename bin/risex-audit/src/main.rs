@@ -21,6 +21,7 @@ use risex_audit::{
     statediff::{self, DiffArgs},
     verify::{self, VerifyArgs},
     views::{self, ViewsArgs},
+    whois::{self, WhoisArgs},
 };
 
 #[derive(Debug, Parser)]
@@ -45,6 +46,8 @@ enum Command {
     /// Write a snapshot without the order books of the markets with the most open interest, and print
     /// their ids: a start from which the indexer marks what events do not determine.
     DropBooks(DropBooksArgs),
+    /// Print the accounts that user ids stand for in a snapshot.
+    Whois(WhoisArgs),
     /// Compare two snapshots of one block field by field; exits with 1 when they differ.
     DiffSnapshots(DiffArgs),
     /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
@@ -112,6 +115,10 @@ async fn main() -> eyre::Result<()> {
         },
         Command::DropBooks(args) => {
             println!("{}", serde_json::to_string(&dropbooks::run(&args)?)?);
+            Ok(true)
+        }
+        Command::Whois(args) => {
+            println!("{}", serde_json::to_string(&whois::run(&args)?)?);
             Ok(true)
         }
         Command::DiffSnapshots(args) => statediff::run(&args),

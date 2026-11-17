@@ -93,9 +93,13 @@ pub struct CheckArgs {
     /// Settle the marks the reducer raises from each shred's own words, as `risex-indexer run --layout` does.
     #[arg(long)]
     pub patch: bool,
-    /// Write the state after the last shred as a snapshot (its block hash is zero: the frames carry none).
+    /// Write the state after the last shred as a snapshot. The frames carry no block hash: give it with
+    /// `--out-hash` to compare the snapshot with an import (zero otherwise).
     #[arg(long)]
     pub out_snapshot: Option<PathBuf>,
+    /// The hash of the block the last shred belongs to, for `--out-snapshot`.
+    #[arg(long, requires = "out_snapshot")]
+    pub out_hash: Option<B256>,
 }
 
 /// The `shreds` subcommands.
@@ -680,7 +684,14 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     let (block, timestamp) = checker.end();
     let (report, diffs, state) = checker.finish();
     if let Some(path) = &args.out_snapshot {
-        risex_store::write(path, header.chain_id, block, B256::ZERO, timestamp, &state)?;
+        risex_store::write(
+            path,
+            header.chain_id,
+            block,
+            args.out_hash.unwrap_or_default(),
+            timestamp,
+            &state,
+        )?;
     }
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;

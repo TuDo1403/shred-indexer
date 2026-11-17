@@ -22,3 +22,4 @@ pub mod statediff;
 pub mod trace;
 pub mod verify;
 pub mod views;
+pub mod whois;

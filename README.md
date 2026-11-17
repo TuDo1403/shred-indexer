@@ -62,6 +62,8 @@ The liquidator is quicker because it mirrors less and leaves reads to the chain 
 differ, this indexer's equals the chain (every account's views at the last block, 0 of 200,800 numbers differ). Offline: no network, no database, a partly seeded Go start state.
 [docs/audit/2026-11-state-update-benchmark.md](docs/audit/2026-11-state-update-benchmark.md).
 
+![Median time to apply one transaction, by kind, for the three programs](docs/img/state-update.png)
+
 Finding liquidatable accounts, one recorded price transaction naming every market:
 
 | | Trigger | Work per trigger | Result | Detection (median), 1x / 16x accounts |
@@ -69,6 +71,8 @@ Finding liquidatable accounts, one recorded price transaction naming every marke
 | This indexer | every transaction and mark move | what it touched or woke | exact, checked on mainnet | 6.8 µs / 8.4 µs (wake filter), 71 µs / 0.97 ms (exact recheck) |
 | `risex-liquidator` (Rust) | price change | every account | full pass in memory | 1.19 ms / 21.4 ms |
 | `risex-app-backend` liquidation (Go) | oracle event or 15 s timer | every portfolio | candidates, re-read by `eth_call` | 5.8 ms / 105 ms |
+
+![Detection time at 1, 4 and 16 times mainnet's accounts](docs/img/detection.png)
 
 The three flag the same units. A 5 % move of the largest market is closer (wake filter 0.40 / 7.5 ms, liquidator 1.2 / 22.9 ms), and
 this indexer's full pass is slower than the liquidator's (6.1 against 1.2 ms at 1x). Offline: no `eth_call`s, no streams,

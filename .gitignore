@@ -6,3 +6,5 @@ audit/layout/out/
 audit/layout/cache/
 audit/layout/foundry.toml
 data/
+# The environment scripts/charts.py runs in.
+.venv/

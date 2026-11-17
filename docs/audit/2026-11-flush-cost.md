@@ -93,6 +93,8 @@ and none is explained, so no `sample` profile was taken; the noise of the machin
 | Rows published | 121,656 | 121,403 | 121,574 | 121,500 |
 | Leg computes (rechecks) | | 532,845 (214,761) | | 533,482 (215,259) |
 
+![Shred to verdict before and after, live](../img/shred-to-verdict.png)
+
 (`check` p50 0 is below a microsecond; with two shards it counts both shards' commits.) The four processes ran at the same time on
 the same link and stream, so what they differ by is the code and the scheduler. The head is lower at the median in `shred_to_verdict`
 (71 to 55 us with one shard, 71 to 55 us with two) and at p99 (1,151 to 703 and 1,791 to 1,535 us). With one shard `shred_to_verdict`

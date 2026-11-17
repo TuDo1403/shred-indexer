@@ -309,6 +309,8 @@ Measured on the 100 recorded blocks (13,023 transactions), one core, medians, 20
 | Deposit, withdrawal or account setting | about 1 µs | about 70 µs | about 3 µs |
 | Live heap of the state, 1x / 4x / 16x accounts | 15.7 / 19.2 / 44.3 MiB | 3.4 / 9.6 / 34.4 MiB | 22 / 45 / 128 MiB |
 
+![Median time to apply one transaction, by kind](img/state-update.png)
+
 This indexer is not the fastest: the liquidator is 1.6 times quicker per round, because it mirrors less and leaves reads to
 the chain (14 users and 15 legs over these blocks), which its figure does not include. After the blocks, all three hold
 the same marks; the liquidator's order exposure differs from this indexer's on 158 of 6,018 legs and Go's positions on 37 of
@@ -342,6 +344,8 @@ Measured, medians, on one population at 1, 4 and 16 times mainnet's accounts, th
 | the same, `risex-liquidator` / Go service | 1.20 / 3.25 ms | 5.13 / 12.1 ms | 22.9 / 49.4 ms |
 | Full pass: this indexer (`sweep`) | 6.1 ms | 18.8 ms | 77 ms |
 | the same, `risex-liquidator` / Go service | 1.23 / 6.5 ms | 5.00 / 22.9 ms | 22.0 / 93 ms |
+
+![Detection time at 1, 4 and 16 times mainnet's accounts](img/detection.png)
 
 All three flag the same units (75 comparisons, none differs; the scenarios flag 46 to 5,776 units). This
 indexer's advantage is on a small move; on a real one it is a factor 2 to 3, and its full pass is 3.5 to 4.9

@@ -124,6 +124,7 @@ fn options(monitor: Option<MonitorOptions>) -> RunOptions {
         monitor,
         sealed_queue: 1_024,
         pending_thread: false,
+        exact: None,
     }
 }
 

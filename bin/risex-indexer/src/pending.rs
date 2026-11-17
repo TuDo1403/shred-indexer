@@ -24,6 +24,7 @@ use tracing::{debug, warn};
 
 use crate::{
     drive::{FollowReport, drive},
+    exact::Exact,
     monitor::{Monitor, MonitorReport},
     reducer::Reducer,
     sealed::{Progress, ToSealed},
@@ -39,6 +40,8 @@ pub(crate) struct PendingSide {
     pub(crate) to: mpsc::Sender<ToSealed>,
     /// How far the sealed side's checks have come.
     pub(crate) progress: Arc<Progress>,
+    /// Sets the marks a shred's storage words settle, when the run has the layout files.
+    pub(crate) exact: Option<Exact>,
 }
 
 /// How the pending side ended.
@@ -49,6 +52,8 @@ pub(crate) struct PendingEnd {
     /// Reducer errors of the pending state: transactions a shred carried and pending could not apply.
     pub(crate) pending_errors: u64,
     pub(crate) monitor: Option<MonitorReport>,
+    /// Marks settled from storage and marks left, when the run had the layout files.
+    pub(crate) exact: Option<Exact>,
     /// The most messages that waited for the sealed side when one more was sent.
     pub(crate) sealed_backlog_max: u64,
 }
@@ -58,6 +63,8 @@ impl PendingSide {
     /// ended the run. Dropping the sender at the end is how the sealed side learns that nothing more comes.
     // Eight as `drive`, whose arguments these are with the side itself.
     #[allow(clippy::too_many_arguments)]
+    // The loop's one closure holds every kind of step; splitting it would move its captured state around.
+    #[expect(clippy::too_many_lines)]
     pub(crate) async fn run<B: BlockSource + Send + 'static>(
         self,
         start: u64,
@@ -73,6 +80,7 @@ impl PendingSide {
             mut monitor,
             to,
             progress,
+            mut exact,
         } = self;
         let contracts = reducer.state.contracts();
         let mut pending_errors = 0;
@@ -91,7 +99,7 @@ impl PendingSide {
                     block,
                     timestamp,
                     tx,
-                    ..
+                    storage,
                 } => {
                     // Notes of an earlier block are published before this block's time reaches the state.
                     if let Some(monitor) = monitor.as_mut() {
@@ -99,6 +107,7 @@ impl PendingSide {
                     }
                     let before = reducer.errors;
                     reducer.apply(*block, *timestamp, tx);
+                    Exact::at_shred_end(exact.as_mut(), &mut reducer, storage.as_ref());
                     // Pending applies what a rollback may take back: only the sealed side's errors are the
                     // run's.
                     let failed = reducer.errors - before;
@@ -180,6 +189,7 @@ impl PendingSide {
             reducer,
             pending_errors,
             monitor,
+            exact,
             sealed_backlog_max,
         })
     }

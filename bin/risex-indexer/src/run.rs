@@ -23,6 +23,7 @@ use risex_config::Emitters;
 
 use crate::{
     drive::{FETCH_TIMEOUT, FollowReport, LatencyReport, STREAM_LOST_AFTER, block_in_time},
+    exact::Exact,
     latency::Summary,
     monitor::{Monitor, MonitorOptions, MonitorReport},
     pending::{PendingSide, forward, on_thread},
@@ -79,6 +80,18 @@ pub struct RunOptions {
     /// Runs the pending side on a thread of its own with a runtime of its own, instead of beside the sealed
     /// side on the run's task: the sealed side's work then never runs between two shreds.
     pub pending_thread: bool,
+    /// The storage layout files: with them a mark the reducer raises is set from the storage words of its
+    /// shred or block (see [`crate::exact`]). Without them marks stay as the reducer leaves them.
+    pub exact: Option<ExactFiles>,
+}
+
+/// The layout files a run places storage slots with.
+#[derive(Debug, Clone)]
+pub struct ExactFiles {
+    /// The storage roots (`audit/roots.toml`).
+    pub roots: PathBuf,
+    /// The storage layout (`audit/layout/layout.json`).
+    pub layout: PathBuf,
 }
 
 /// The one chain read a run makes besides blocks.
@@ -132,6 +145,10 @@ pub struct RunReport {
     /// Reducer errors of the pending side: transactions a shred carried and pending could not apply.
     /// One that the sealed block also carries is counted in `reducer_errors` as well.
     pub pending_errors: u64,
+    /// Marks of the pending state set from the storage words of their shreds, and marks that stayed.
+    pub exact_patched: u64,
+    /// See `exact_patched`.
+    pub exact_unpatched: u64,
     /// Logs of tracked contracts, in sealed blocks, that did not decode.
     pub undecodable: u64,
     /// Markets opened during the run whose grid the order book did not confirm.
@@ -401,6 +418,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
     let (to, from) = mpsc::channel(options.sealed_queue);
     let progress = Arc::new(Progress::new(header.block));
     let pending = PendingSide {
+        exact: load_exact(options, pending_state.state.contracts())?,
         reducer: pending_state,
         monitor,
         to,
@@ -463,6 +481,10 @@ pub async fn run<B: BlockSource + Send + 'static>(
     report.end_block = end.0;
     report.take_followed(pending.followed);
     report.pending_errors = pending.pending_errors;
+    if let Some(exact) = &pending.exact {
+        report.exact_patched = exact.patched;
+        report.exact_unpatched = exact.unpatched;
+    }
     report.monitor = pending.monitor;
     report.sealed_backlog_max = pending.sealed_backlog_max;
     report.reducer_errors = sealed.errors;
@@ -480,6 +502,18 @@ pub async fn run<B: BlockSource + Send + 'static>(
 
     write_outputs(paths, options, &report, &sealed, end)?;
     Ok(report)
+}
+
+/// The layout files of the run, read, when it has them.
+fn load_exact(
+    options: &RunOptions,
+    contracts: risex_state::state::Contracts,
+) -> eyre::Result<Option<Exact>> {
+    options
+        .exact
+        .as_ref()
+        .map(|files| Exact::load(&files.roots, &files.layout, contracts))
+        .transpose()
 }
 
 /// What the sealed side ended with, or the error a panic in it is: the pending side and the log writer are

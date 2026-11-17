@@ -42,6 +42,8 @@ struct Cli {
     command: Command,
 }
 
+// Parsed once at startup, so the size gap between the argument structs costs nothing worth boxing for.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Decode every log in a block range and report coverage. Exits 1 if a tracked contract emitted a log
@@ -206,6 +208,14 @@ struct RunArgs {
     /// before a seal, before a rollback and before the block's time moves.
     #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     monitor_batch: u64,
+    /// Storage layout file (`audit/layout/layout.json`). With `--roots`, a field the reducer marks inexact
+    /// is set from the storage words of its shred (pending) or read from the node at its block (sealed).
+    /// Without both, marks stay as the reducer leaves them.
+    #[arg(long, requires = "roots")]
+    layout: Option<PathBuf>,
+    /// Storage roots file (`audit/roots.toml`), with `--layout`.
+    #[arg(long, requires = "layout")]
+    roots: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -293,6 +303,7 @@ fn live(
     ws: Url,
     seconds: Option<u64>,
     stats: Arc<StreamStats>,
+    state_changes: StateChanges,
 ) -> eyre::Result<(
     mpsc::Receiver<risex_source::shred::StreamItem>,
     impl Future<Output = ()>,
@@ -303,9 +314,9 @@ fn live(
     // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
     let (items_tx, items) = mpsc::channel(4096);
     let (stop_tx, stop_rx) = watch::channel(false);
-    // `run` and `follow` read a shred's transactions only.
+    // `follow` reads a shred's transactions only; `run` keeps the storage words as text when it can use them.
     let config = StreamConfig {
-        state_changes: StateChanges::Skip,
+        state_changes,
         ..StreamConfig::new(ws)
     };
     let stream = tokio::spawn(run_stream_with_stats(
@@ -367,6 +378,13 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
             .wrap_err("starting the event log")
         })
         .transpose()?;
+    let exact = match (args.layout, args.roots) {
+        (Some(layout), Some(roots)) => Some(risex_indexer::run::ExactFiles { roots, layout }),
+        _ => {
+            info!("no --layout and --roots: marks the reducer raises stay marked");
+            None
+        }
+    };
     let options = RunOptions {
         chain_id: emitters.chain_id(),
         on_error: args.on_error,
@@ -386,9 +404,16 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         }),
         sealed_queue: SEALED_QUEUE,
         pending_thread: true,
+        exact,
     };
     let stats = Arc::new(StreamStats::default());
-    let (items, stop, hurry, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
+    let state_changes = if options.exact.is_some() {
+        StateChanges::Raw
+    } else {
+        StateChanges::Skip
+    };
+    let (items, stop, hurry, close) =
+        live(args.ws, args.seconds, Arc::clone(&stats), state_changes)?;
     let source = risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let report = risex_indexer::run::run(
         &paths, &options, start, items, source, &books, stop, hurry, log,
@@ -485,7 +510,12 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     info!(start, "following");
 
     let stats = Arc::new(StreamStats::default());
-    let (items, stop, _, close) = live(args.ws, args.seconds, Arc::clone(&stats))?;
+    let (items, stop, _, close) = live(
+        args.ws,
+        args.seconds,
+        Arc::clone(&stats),
+        StateChanges::Skip,
+    )?;
     let report =
         risex_indexer::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
     close().await;

@@ -4,6 +4,7 @@ pub mod ahead;
 pub mod backfill;
 pub mod books;
 pub mod drive;
+pub mod exact;
 pub mod follow;
 pub mod latency;
 pub mod monitor;

@@ -263,3 +263,88 @@ fn a_verdict_is_stamped_when_the_shard_has_checked_not_when_it_was_queued() {
     assert_eq!(report.shred_to_verdict.count, 2);
     assert!(report.check.count >= 1 && report.publish.count == 1);
 }
+
+/// Applies one transaction of `block` to `state` and notes it.
+fn note(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block, tx: usize) {
+    let tx = &block.txs[tx];
+    let report = state.apply_tx(&tx.logs);
+    state.opened_markets();
+    state.take_inexact();
+    let at = At {
+        block: block.number,
+        tx: tx.tx_index,
+    };
+    monitor.note_tx(state, !report.is_clean(), at, Some(Instant::now()));
+}
+
+#[test]
+fn a_flush_is_one_message_to_a_shard() {
+    let (mut state, blocks) = fixture(1);
+    let largest = state
+        .markets()
+        .max_by_key(|(_, market)| market.open_interest)
+        .map(|(id, _)| id)
+        .unwrap();
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            batch: 32,
+            ..options(2)
+        },
+        &mut state,
+    )
+    .unwrap();
+    let block = &blocks[0];
+    state.begin_block(block.timestamp);
+    for tx in 0..3 {
+        note(&mut state, &mut monitor, block, tx);
+    }
+    // A market row, which is for both shards.
+    scale_mark(&mut state, largest, 99, 100);
+    monitor.flush(&state);
+    assert_eq!(monitor.units(), reference(&state));
+    let report = monitor.finish();
+    assert_eq!(report.flushes, 1, "{report:?}");
+    // The start is one batch to each shard, and the flush one message to each.
+    assert_eq!(report.shard_messages, 2 + 2, "{report:?}");
+}
+
+/// Half of the fixture's first block published on two shard threads, a transaction a flush, and then, with
+/// `roll`, pending replaced by the state before the block.
+fn half_a_block(roll: bool) -> risex_indexer::monitor::MonitorReport {
+    let (mut state, blocks) = fixture(1);
+    let mut monitor = Monitor::start(&options(2), &mut state).unwrap();
+    let sealed = state.clone();
+    let block = &blocks[0];
+    state.begin_block(block.timestamp);
+    for tx in 0..block.txs.len() / 2 {
+        note(&mut state, &mut monitor, block, tx);
+    }
+    if roll {
+        state.restore_from(&sealed);
+        monitor.rolled_back(
+            &state,
+            At {
+                block: block.number,
+                tx: 0,
+            },
+        );
+        let units = monitor.units();
+        assert_eq!(units, reference(&state));
+        let mut fresh = state.clone();
+        let mut again = Monitor::start(&options(2), &mut fresh).unwrap();
+        assert_eq!(units, again.units());
+        again.finish();
+    }
+    monitor.finish()
+}
+
+#[test]
+fn a_rollback_republish_is_one_message_to_a_shard() {
+    let (kept, rolled) = (half_a_block(false), half_a_block(true));
+    assert!(kept.flushes > 1, "{kept:?}");
+    assert_eq!(rolled.rollbacks_republished, 1);
+    assert_eq!(rolled.shard_messages, kept.shard_messages + 2, "{rolled:?}");
+    // What the shards checked before the rollback is still counted.
+    assert!(rolled.rechecks >= kept.rechecks, "{rolled:?}");
+    assert_eq!((rolled.shard_overflows, rolled.shard_resets), (0, 0));
+}

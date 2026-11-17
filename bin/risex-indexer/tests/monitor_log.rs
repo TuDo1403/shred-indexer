@@ -7,6 +7,8 @@
 //! [RISEX_MONITOR_BATCH=<transactions per flush, 1; 0 for a flush at the end of every block>]
 //! cargo test --release -p risex-indexer --test monitor_log -- --ignored --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
+// The report's `json!` has more fields than the default limit expands.
+#![recursion_limit = "256"]
 
 use std::{
     path::PathBuf,
@@ -262,7 +264,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             "publish_count": report.publish.count, "publish_p50_us": report.publish.p50_us, "publish_p99_us": report.publish.p99_us,
             "check_count": report.check.count, "check_p50_us": report.check.p50_us, "check_p99_us": report.check.p99_us,
             "market_rows_compared": report.market_rows_compared, "leg_computes": report.leg_computes,
-            "queue_overflows": report.queue_overflows, "shard_overflows": report.shard_overflows,
+            "queue_overflows": report.queue_overflows, "shard_overflows": report.shard_overflows, "shard_messages": report.shard_messages,
         })
     );
 }

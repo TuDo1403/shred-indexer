@@ -293,7 +293,7 @@ needs a timer in `drive`'s select. Not built here.
 ## 8. Not covered
 
 - The live comparison's end check is a set of 0 units; the equality over units that were unhealthy is the replay's, with pushes.
-- The market rows (11.3 % of the first profile; still one comparison of 54 markets per flush that wrote to the oracle) were not indexed.
+- The market rows (11.3 % of the first profile; still one comparison of 54 markets per flush that wrote to the oracle) were not indexed. Done in plan 25: `docs/audit/2026-11-flush-cost.md`.
 - `Publisher::start` is still one thread. Shards on other machines, an undo log: not in this plan.
 - The 15 interleaved replays and the snapshot diff were not repeated after Task 4 (batching does not touch the reducer; criterion was).
 

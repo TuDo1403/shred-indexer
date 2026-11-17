@@ -207,7 +207,8 @@ In order of expected effect on time from shred to verdict:
 
 1. Plan 25: stamp the verdict at the shard, compare only the rows a feed is bound to, keep each leg's
    contribution in the shard.
-2. One queue message per shard per flush, if plan 25's hand-over figure shows it dominates.
+2. One queue message per shard per flush: tried (plan 26) and reverted twice. On a verdict stamped once per flush the
+   two shard median was not lower than the stamp-only binary's (`docs/audit/2026-11-shard-handover.md`).
 3. Divide the slack by sensitivity rather than equally, to wake fewer units per tick; needs a benchmark
    and the same equality tests.
 4. Shards as separate processes fed the ordered updates, when one machine's cores are not enough.

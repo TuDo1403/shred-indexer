@@ -51,8 +51,9 @@ pub struct MonitorOptions {
     pub batch: usize,
     /// A test holds this lock to keep the consumer from taking messages, so that its queue fills.
     pub hold: Option<Arc<Mutex<()>>>,
-    /// A test holds this lock to keep the shard threads from taking updates, so that their queues fill.
-    pub shard_hold: Option<Arc<Mutex<()>>>,
+    /// A test holds this lock to keep shard threads from taking updates, so that their queues fill: the one
+    /// shard it is for, or every shard when that is `None`.
+    pub shard_hold: Option<(Arc<Mutex<()>>, Option<usize>)>,
 }
 
 /// One unit that is not healthy.
@@ -137,10 +138,12 @@ pub struct MonitorReport {
     /// The loop's time in one flush of the publisher with the hand-over to the shards, a direct shard's check
     /// not included.
     pub publish: Summary,
-    /// One shard's time to commit and deliver, per commit and shard.
+    /// One shard's time to commit and deliver, for each commit that had updates: a shard a flush gave nothing
+    /// is not counted.
     pub check: Summary,
-    /// From the arrival of a shred to the end of a shard's check of its transaction, per shard: the end to end
-    /// time. Not taken for a shard that is rebuilt.
+    /// From the arrival of a shred to the end of the last check of its flush, one per flush that carried a
+    /// shred: the end to end time. Only the shards the flush gave updates are waited for. Not taken for a
+    /// shard that is rebuilt.
     pub shred_to_verdict: Summary,
     /// Legs whose contribution the shards computed, over all shards.
     pub leg_computes: u64,
@@ -209,7 +212,12 @@ impl Monitor {
                 }))
             } else {
                 let (to, rx) = sync_channel(options.shard_queue);
-                let (hold, wake) = (options.shard_hold.clone(), options.wake);
+                let hold = options
+                    .shard_hold
+                    .as_ref()
+                    .filter(|(_, only)| only.is_none_or(|only| only == shard))
+                    .map(|(lock, _)| Arc::clone(lock));
+                let wake = options.wake;
                 let handle = std::thread::Builder::new()
                     .name(format!("monitor-shard-{shard}"))
                     .spawn(move || work(&rx, outbox, wake, hold.as_deref()))?;
@@ -484,7 +492,7 @@ impl Monitor {
         report.shred_to_detected = self.shred_to_detected.summary();
         report.publish = self.publish.summary();
         report.market_rows_compared = self.publisher.rows_compared();
-        let (mut check, mut verdict) = (Histogram::default(), Histogram::default());
+        let mut check = Histogram::default();
         let mut outboxes = Vec::new();
         for runner in std::mem::take(&mut self.runners) {
             match runner {
@@ -509,13 +517,12 @@ impl Monitor {
         }
         for outbox in &outboxes {
             check.merge(&outbox.check);
-            verdict.merge(&outbox.verdict);
             report.messages += outbox.messages;
             report.queue_overflows += outbox.overflows;
             report.changes += outbox.changes;
         }
         report.check = check.summary();
-        report.shred_to_verdict = verdict.summary();
+        report.shred_to_verdict = runner::verdicts(&outboxes).summary();
         report.suspect_periods = outboxes.first().map_or(0, |outbox| outbox.suspect_periods);
         drop(outboxes);
         let consumer = self.consumer.take();

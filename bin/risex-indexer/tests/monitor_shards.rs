@@ -11,7 +11,7 @@ use std::{
 use alloy::primitives::{I256, U256};
 use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::state::State;
-use risex_views::{At, Verdict, sweep, unhealthy};
+use risex_views::{At, Publisher, Update, Verdict, sweep, unhealthy};
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
 fn fixture(blocks: usize) -> (State, Vec<risex_source::Block>) {
@@ -147,11 +147,10 @@ fn one_four_and_sixteen_shards_give_the_same_units() {
     );
     for (monitor, shards) in monitors.into_iter().zip([1, 4, 16]) {
         let report = monitor.finish();
-        // One verdict from each shard for each transaction that came by a shred.
-        assert_eq!(
-            report.shred_to_verdict.count,
-            report.shred_to_detected.count * shards
-        );
+        // At most one verdict for each transaction that came by a shred, whatever the number of shards: a
+        // flush that gave no shard an update has none.
+        assert!(report.shred_to_verdict.count > 0, "{shards}");
+        assert!(report.shred_to_verdict.count <= report.shred_to_detected.count);
         assert_eq!((report.queue_overflows, report.shard_overflows), (0, 0));
         assert_eq!(report.shard_resets, 0);
     }
@@ -174,7 +173,7 @@ fn a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start() {
         &MonitorOptions {
             shard_queue: 8,
             batch: 1,
-            shard_hold: Some(Arc::clone(&hold)),
+            shard_hold: Some((Arc::clone(&hold), None)),
             ..options(2)
         },
         &mut state,
@@ -205,7 +204,7 @@ fn the_loop_does_not_wait_for_a_stopped_shard() {
         &MonitorOptions {
             shard_queue: 4,
             batch: 1,
-            shard_hold: Some(Arc::clone(&hold)),
+            shard_hold: Some((Arc::clone(&hold), None)),
             ..options(4)
         },
         &mut state,
@@ -233,7 +232,7 @@ fn run_held(hold: Duration) -> risex_indexer::monitor::MonitorReport {
     let guard = lock.lock().unwrap();
     let mut monitor = Monitor::start(
         &MonitorOptions {
-            shard_hold: Some(Arc::clone(&lock)),
+            shard_hold: Some((Arc::clone(&lock), None)),
             ..options(2)
         },
         &mut state,
@@ -259,7 +258,122 @@ fn a_verdict_is_stamped_when_the_shard_has_checked_not_when_it_was_queued() {
     let report = run_held(Duration::from_millis(50));
     assert!(report.shred_to_detected.p50_us < 50_000, "{report:?}");
     assert!(report.shred_to_verdict.p50_us >= 50_000, "{report:?}");
-    // One verdict from each of the two shards.
-    assert_eq!(report.shred_to_verdict.count, 2);
+    // One verdict for the flush, taken at the slower of its shards.
+    assert_eq!(report.shred_to_verdict.count, 1);
     assert!(report.check.count >= 1 && report.publish.count == 1);
+}
+
+fn note(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block, tx: usize) {
+    let tx = &block.txs[tx];
+    let report = state.apply_tx(&tx.logs);
+    state.opened_markets();
+    state.take_inexact();
+    let at = At {
+        block: block.number,
+        tx: tx.tx_index,
+    };
+    monitor.note_tx(state, !report.is_clean(), at, Some(Instant::now()));
+}
+
+/// For each transaction of the block, which of two shards its flush gives updates: a second publisher over
+/// a copy of the state says.
+fn shards_with_updates(state: &State, block: &risex_source::Block) -> Vec<[bool; 2]> {
+    let mut twin = state.clone();
+    twin.report_touched(true);
+    let mut publisher = Publisher::new(2);
+    publisher.start(&twin, &mut |_, _| {});
+    twin.begin_block(block.timestamp);
+    block
+        .txs
+        .iter()
+        .map(|tx| {
+            let report = twin.apply_tx(&tx.logs);
+            twin.opened_markets();
+            twin.take_inexact();
+            let at = At {
+                block: block.number,
+                tx: tx.tx_index,
+            };
+            publisher.note_tx(&mut twin, !report.is_clean(), at);
+            let mut sent = [false; 2];
+            publisher.flush(&twin, &mut |to, update| match to {
+                _ if update == Update::Commit => {}
+                Some(shard) => sent[shard % 2] = true,
+                None => sent = [true; 2],
+            });
+            sent
+        })
+        .collect()
+}
+
+/// Two shard threads, one of them held for `hold` while one transaction is flushed: the report of the run, and
+/// how many flushes had updates and how many shard commits had updates. The held shard is the one the flush
+/// gives nothing when `one_shard`, else a shard it gives updates.
+fn run_with_one_shard_held(
+    one_shard: bool,
+    hold: Duration,
+) -> (risex_indexer::monitor::MonitorReport, usize, usize) {
+    let (mut state, blocks) = fixture(1);
+    let block = &blocks[0];
+    let sent = shards_with_updates(&state, block);
+    let target = sent
+        .iter()
+        .position(|s| {
+            if one_shard {
+                s[0] != s[1]
+            } else {
+                s[0] && s[1]
+            }
+        })
+        .expect("no such flush in the fixture: the test proves nothing");
+    let held = if one_shard && sent[target][0] {
+        1
+    } else if one_shard {
+        0
+    } else {
+        1
+    };
+    let lock = Arc::new(Mutex::new(()));
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            shard_hold: Some((Arc::clone(&lock), Some(held))),
+            ..options(2)
+        },
+        &mut state,
+    )
+    .unwrap();
+    state.begin_block(block.timestamp);
+    for index in 0..target {
+        note(&mut state, &mut monitor, block, index);
+    }
+    // Every shard has taken what was sent: only the flush of the target meets the held shard.
+    monitor.units();
+    let guard = lock.lock().unwrap();
+    note(&mut state, &mut monitor, block, target);
+    std::thread::sleep(hold);
+    drop(guard);
+    let report = monitor.finish();
+    let flushes = sent[..=target].iter().filter(|s| s[0] || s[1]).count();
+    let commits = sent[..=target].iter().flatten().filter(|&&s| s).count();
+    (report, flushes, commits)
+}
+
+#[test]
+fn a_verdict_waits_only_for_the_shards_that_had_updates() {
+    let hold = Duration::from_millis(400);
+    let (report, flushes, commits) = run_with_one_shard_held(true, hold);
+    // The flush gave the held shard nothing: its verdict is the other shard's, taken at once.
+    assert!(report.shred_to_verdict.max_us < 200_000, "{report:?}");
+    // One verdict per flush, and a check only for a commit that had updates.
+    assert_eq!(report.shred_to_verdict.count as usize, flushes);
+    assert_eq!(report.check.count as usize, commits);
+}
+
+#[test]
+fn a_verdict_is_the_slowest_shard_that_had_updates() {
+    let hold = Duration::from_millis(400);
+    let (report, flushes, commits) = run_with_one_shard_held(false, hold);
+    assert!(report.shred_to_verdict.max_us >= 400_000, "{report:?}");
+    assert_eq!(report.shred_to_verdict.count as usize, flushes);
+    assert_eq!(report.check.count as usize, commits);
 }

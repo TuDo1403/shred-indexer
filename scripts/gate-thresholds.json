@@ -1,12 +1,46 @@
 {
-  "_note": "Provisional. The allocation slacks are four times the spread of ten release runs on macOS (docs/audit/2026-11-gates.md); the instruction spreads are not yet measured, so every case is held to the 2 % floor. Replace both with the spreads of the gate-calibrate run on a shared runner.",
+  "_note": "From the gate-calibrate run of 2026-11-17 on a shared runner (ten runs of one commit, AMD EPYC 9V74, Valgrind 3.26; docs/audit/2026-11-gates.md section 2). instr_spread is the relative spread of the instruction count; a case fails above max(instr_floor_pct, instr_factor x its spread). The allocation slack of the four cases that iterate a randomly seeded map is four times the larger of the Linux and the macOS spread.",
   "instr_floor_pct": 2,
   "instr_factor": 4,
   "bytes_limit_pct": 5,
   "cases": {
-    "reduce_all": {"allocs_stable": false, "allocs_slack_pct": 0.06},
-    "reduce_reporting": {"allocs_stable": false, "allocs_slack_pct": 0.06},
-    "monitor_replay": {"allocs_stable": false, "allocs_slack_pct": 0.02},
-    "sweep": {"allocs_stable": false, "allocs_slack_pct": 6}
+    "reduce_all": {
+      "instr_spread": 0.004576,
+      "allocs_stable": false,
+      "allocs_slack_pct": 0.12
+    },
+    "reduce_reporting": {
+      "instr_spread": 0.005485,
+      "allocs_stable": false,
+      "allocs_slack_pct": 0.06
+    },
+    "reduce_oracle": {
+      "instr_spread": 0.003139
+    },
+    "parse_frames": {
+      "instr_spread": 0
+    },
+    "orderer": {
+      "instr_spread": 0
+    },
+    "decode_block": {
+      "instr_spread": 0.000261
+    },
+    "monitor_replay": {
+      "instr_spread": 0.004819,
+      "allocs_stable": false,
+      "allocs_slack_pct": 0.02
+    },
+    "flush_widest": {
+      "instr_spread": 0.004344
+    },
+    "sweep": {
+      "instr_spread": 0.005056,
+      "allocs_stable": false,
+      "allocs_slack_pct": 6
+    },
+    "state_clone": {
+      "instr_spread": 0.000191
+    }
   }
 }

@@ -1,0 +1,149 @@
+# The consumer feed: one writer, any number of independent readers
+
+A design, not yet a plan. Nothing here is built or measured; figures marked "recorded" are from `docs/audit/`.
+
+## 1. What is wanted
+
+Products around the indexer, with different needs:
+
+| Product | Must react | Reads |
+|---|---|---|
+| Copy trading bot | at the shred | the orders and fills of followed accounts |
+| Liquidation bot | at the shred | unhealthy accounts, and their positions to prepare transactions |
+| Invariant alerts: equity never below zero, conservation residual, oracle down | within seconds | verdicts, balances, token totals, feed age |
+| Market and account statistics, charts | seconds to minutes | sealed state and events over time |
+| Order book view (bids and asks) | tens of milliseconds | book levels |
+| Account history for audit | on request | every event of an account, sealed |
+
+Conditions: none of them may slow the indexer; they are independent of each other; a new one is added without
+touching the others; it is general and fast.
+
+## 2. The idea
+
+The indexer writes **one ordered feed, once**, and never waits for a reader. Every product is a reader of that
+feed, in its own process, holding its own state.
+
+This is what the liquidatable monitor already is in small: the publisher emits ordered updates and a shard is a
+function of them (`crates/risex-views/src/publish.rs`, `shard.rs`; the design says a shard "can be a call on
+the loop's thread, a thread of its own, or later another machine fed the same updates"). The feed makes that
+stream a public, versioned interface and widens what it carries.
+
+```mermaid
+flowchart LR
+  IDX[indexer<br/>pending thread] -->|one write per message| RING[(shared-memory ring<br/>tier 0)]
+  RING --> B1[copy trading bot]
+  RING --> B2[liquidation bot]
+  RING --> RELAY[relay]
+  RELAY -->|WebSocket, gRPC<br/>tier 1| A1[alerts]
+  RELAY --> A2[order book view]
+  IDX -->|sealed side| LOG[(event log, index, history<br/>tier 2)]
+  LOG --> API[API: account history]
+  LOG --> P1[statistics projector] --> TS[(time-series store)]
+  SNAP[snapshot service] -. resync .-> B1
+  SNAP -. resync .-> RELAY
+```
+
+## 3. The feed
+
+A sequence of messages, each with a sequence number, the block, the transaction index and whether it is of the
+pending or the sealed state.
+
+| Message | Carries | Exists today |
+|---|---|---|
+| `Event` | one decoded event of a transaction, with the accounts and market it names | no (events are decoded, not published) |
+| `Record` | one account's risk record after a change | yes |
+| `Market` | one market's row (mark, funding, maintenance factor, has a book) | yes |
+| `Level` | one book level's new size on one side | no (needs the book to report touched levels, as the state reports touched users) |
+| `Verdict` | a unit whose health changed | yes (to the JSON-lines consumer) |
+| `Seal`, `Rollback`, `Suspect`, `Settled`, `Commit` | the markers that say what may be trusted | yes, internally |
+
+Rules of the feed:
+
+- **Ordered and gap-detectable.** Sequence numbers are consecutive; a reader that sees a jump has been lapped.
+- **Pending and sealed are both there.** A reader chooses: a bot follows pending and honours `Rollback` and
+  `Suspect`; an auditor reads sealed only.
+- **Each class is a switch.** `Event` and `Level` cost the indexer to produce, so each is off unless a reader
+  class needs it, and each has a budget in the speed gate (`crates/risex-gate`).
+- **Versioned.** A header names the format version; a reader refuses a version it does not know.
+
+## 4. Three tiers of delivery
+
+| Tier | Transport | Added latency | When the reader is slow | Readers |
+|---|---|---|---|---|
+| 0. Reflex | a fixed ring in shared memory (a file on a volume both containers mount); one writer, a cursor per reader | about a microsecond with a spinning reader; 10 to 25 µs if it sleeps (recorded for in-process queues; across processes unmeasured) | it is lapped: it sees the gap and resyncs | bots on the same host |
+| 1. Live | a relay process reads the ring and serves WebSocket or gRPC, with filters and a snapshot on connect | milliseconds | the relay drops its queue and sends a snapshot | alerts, the order book view, dashboards, readers on other hosts |
+| 2. Record | the event log, the index store and history, as files; projectors write their own stores | seconds; any past block | never: it is complete and sealed | the API, account history, statistics, audits |
+
+The indexer's cost is one write per message into the ring, whatever the number of readers. The relay and the
+projectors are readers like any other, so tiers 1 and 2 cost the indexer nothing more.
+
+**Resync.** A reader that starts late, was lapped or restarted asks the snapshot service for the state as of a
+sequence number, loads it, and continues from the ring. The publisher already does this for a shard that fell
+behind (`Publisher::republish`); the service makes it available outside the process, from the indexer's own
+snapshots so that the pending thread is not asked.
+
+## 5. The reader library
+
+One crate that every Rust consumer links: it attaches to the ring or the relay, applies messages to a local
+mirror (accounts, markets, book levels, as much as the reader asks for), exposes it for reads in memory, and
+handles gaps, rollbacks and doubt. A bot then asks its own memory, not a server: no request round trip.
+
+For the liquidation bot the mirror can be the existing `Shard`, so it gets the contracts' own margin arithmetic
+and the exactness the monitor is proven to (`docs/audit/2026-11-liquidatable-monitor.md`).
+
+## 6. How each product is built on it
+
+| Product | Tier | Subscribes to | State | Notes |
+|---|---|---|---|---|
+| Copy trading bot | 0 | `Event` for the followed accounts (placements, fills, cancels) | pending | acts at the shred; needs a rule for a rollback after it acted |
+| Liquidation bot | 0 | `Verdict`, `Record`, `Market` | pending | prepares the transaction when a unit nears the line; sends at the verdict |
+| Equity never below zero | 1 | `Verdict`, `Record` | pending to warn, sealed to confirm | the closeout verdict and a negative balance |
+| Conservation residual | 2 | sealed balance totals; the token's balance held by the contract at that block | sealed | one chain read per check; a projector, not the indexer |
+| Oracle down | 1 | `Market` rows with no mark; feed age; the indexer's own stream health | either | also what an operator needs (the metrics endpoint of the convergence program, phase 6) |
+| Statistics and charts | 2 | the event log and history | sealed | a projector into a time-series store, an API over it |
+| Order book view | 1 | `Level`, and a snapshot of the book on connect | pending | the relay coalesces level changes per frame for a browser |
+| Account history | 2 | the event log through the account index | sealed | the API (plan 21); needs the index's coverage check first |
+
+## 7. Why it meets the conditions
+
+- **The indexer is not slowed**: it writes to a ring and never blocks; the gate measures what producing `Event`
+  and `Level` costs and holds it to a budget.
+- **Independence**: a reader is a process with its own state; its crash, its backlog or its deploy touches no
+  other.
+- **Scale by adding readers**: on the same host to the ring, elsewhere to the relay; several relays behind a
+  load balancer; a heavy analysis as its own projector.
+- **General**: a new product is a new reader of an existing message class, or a new class behind a switch.
+
+## 8. What it costs and what can go wrong
+
+- **Producing `Event` and `Level`** is new work on the pending thread. Budget: under a microsecond a
+  transaction for both, checked by the gate; if it cannot be met, they are produced by a reader that re-derives
+  them from `Record` and the log instead.
+- **Tier 0 needs the same host** and a shared volume; a bot elsewhere uses tier 1 and pays the network.
+- **Acting on pending state can be undone.** Rollbacks were zero in the recent live runs but are possible by
+  design; each bot states what it does when one arrives after it acted.
+- **A lapped reader misses messages.** That is the price of never blocking the writer; the mirror is rebuilt
+  from a snapshot, so state is not lost, but an event stream reader must take the missed events from tier 2.
+- **Exactness is proven for records and verdicts**, not yet for `Event` and `Level` as a stream: they need
+  their own equality test (events against the log; levels against the book mirror).
+
+## 9. Order of building
+
+1. The feed format, the ring writer and the reader library, with the liquidation bot's mirror as the first
+   reader. Proof: the reader's units equal the in-process monitor's over the mainnet range, and the gate shows
+   the writer's cost.
+2. The snapshot service and resync.
+3. `Event`, then the copy trading reader.
+4. The relay, `Level`, the order book view and the alerts.
+5. The API, account history and statistics (plan 21 and the index coverage fix).
+
+Each step is its own plan, written against the code as it then stands, and each passes the gates of the
+convergence program.
+
+## 10. Open questions for the owner
+
+- Which language are the bots in? A Rust reader library is direct; another language needs a C interface or
+  tier 1.
+- Do the bots run on the indexer's host? That decides tier 0 or tier 1 for them.
+- What should a bot do when a rollback undoes a transaction it already acted on?
+- Where do statistics live (which store), and is `risescreener.com` the model for the views wanted?

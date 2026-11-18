@@ -2,10 +2,6 @@
 # thresholds come from a spread and not from a guess (docs/audit/2026-11-gates.md). Run by hand.
 name: gate-calibrate
 on:
-  # Temporary: a workflow can be run by hand only once it is on the default branch, so the first
-  # calibration runs when this branch is pushed. Removed before the branch is merged.
-  push:
-    branches: ["tudo/gates-7e41fe"]
   workflow_dispatch:
     inputs:
       runs:

@@ -91,7 +91,7 @@ pub struct SlowCall {
 
 /// Puts the consumer call for `item`, which began at `began` and took `took`, into `slowest` if it is
 /// among the `keep` slowest so far. The wall clock is read only then, not per call.
-fn keep_slowest(
+pub(super) fn keep_slowest(
     slowest: &mut Vec<SlowCall>,
     keep: usize,
     item: &Ordered,
@@ -145,28 +145,28 @@ pub struct SlowShred {
 
 /// The histograms behind a [`LatencyReport`].
 #[derive(Debug, Default)]
-struct Stages {
-    shred_queue: Histogram,
-    shred_queue_first: Histogram,
-    shred_parse: Histogram,
-    shred_handover: Histogram,
-    shred_to_applied: Histogram,
-    on_tx: Histogram,
-    on_seal: Histogram,
-    on_rollback: Histogram,
-    shreds_untimed: u64,
+pub(super) struct Stages {
+    pub(super) shred_queue: Histogram,
+    pub(super) shred_queue_first: Histogram,
+    pub(super) shred_parse: Histogram,
+    pub(super) shred_handover: Histogram,
+    pub(super) shred_to_applied: Histogram,
+    pub(super) on_tx: Histogram,
+    pub(super) on_seal: Histogram,
+    pub(super) on_rollback: Histogram,
+    pub(super) shreds_untimed: u64,
     slowest: Vec<SlowShred>,
-    slowest_tx: Vec<SlowCall>,
-    slowest_seal: Vec<SlowCall>,
-    tail_shred_late: Histogram,
+    pub(super) slowest_tx: Vec<SlowCall>,
+    pub(super) slowest_seal: Vec<SlowCall>,
+    pub(super) tail_shred_late: Histogram,
 }
 
 impl Stages {
-    const SLOWEST: usize = 16;
-    const SLOWEST_SEALS: usize = 8;
+    pub(super) const SLOWEST: usize = 16;
+    pub(super) const SLOWEST_SEALS: usize = 8;
 
     /// Records a shred whose transactions pending now holds.
-    fn applied(&mut self, total: Duration, mut shred: SlowShred) {
+    pub(super) fn applied(&mut self, total: Duration, mut shred: SlowShred) {
         self.shred_to_applied.record(total);
         shred.total_us = u64::try_from(total.as_micros()).unwrap_or(u64::MAX);
         let at = self
@@ -178,7 +178,7 @@ impl Stages {
         }
     }
 
-    fn report<F>(self, fetching: &Timed<F>) -> LatencyReport {
+    pub(super) fn report<F>(self, fetching: &Timed<F>) -> LatencyReport {
         LatencyReport {
             shred_queue: self.shred_queue.summary(),
             shred_queue_first: self.shred_queue_first.summary(),
@@ -238,10 +238,10 @@ pub async fn block_in_time<B: BlockSource>(
 }
 
 /// A future that times each of its polls: how long it kept the task that polls it.
-struct Timed<F> {
-    inner: Pin<Box<F>>,
-    polls: Histogram,
-    total: Duration,
+pub(super) struct Timed<F> {
+    pub(super) inner: Pin<Box<F>>,
+    pub(super) polls: Histogram,
+    pub(super) total: Duration,
 }
 
 impl<F: Future> Future for Timed<F> {
@@ -258,7 +258,7 @@ impl<F: Future> Future for Timed<F> {
 }
 
 /// A spawned task as a future, aborted when dropped: it does not outlive whoever awaits it.
-struct Task<T>(JoinHandle<T>);
+pub(super) struct Task<T>(pub(super) JoinHandle<T>);
 
 impl<T> Drop for Task<T> {
     fn drop(&mut self) {
@@ -345,7 +345,7 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
 
 /// Lead times in whole milliseconds, counted per value: a process that runs for weeks keeps the same
 /// 16 KiB. The last bucket also holds everything longer.
-struct LeadTimes {
+pub(super) struct LeadTimes {
     counts: [u32; Self::BUCKETS],
     total: u64,
 }
@@ -362,14 +362,14 @@ impl Default for LeadTimes {
 impl LeadTimes {
     const BUCKETS: usize = 4096;
 
-    fn record(&mut self, lead: Duration) {
+    pub(super) fn record(&mut self, lead: Duration) {
         let bucket = (lead.as_millis() as usize).min(Self::BUCKETS - 1);
         self.counts[bucket] = self.counts[bucket].saturating_add(1);
         self.total += 1;
     }
 
     /// The `p`-th percentile in milliseconds, 0 when nothing was recorded.
-    fn percentile(&self, p: u64) -> u64 {
+    pub(super) fn percentile(&self, p: u64) -> u64 {
         // The rank a sorted list of the values would be read at.
         let rank = (self.total * p / 100).min(self.total.saturating_sub(1));
         let mut seen = 0;

@@ -32,6 +32,7 @@ pub mod wire;
 
 #[cfg(feature = "shred")]
 pub use stream::{
-    GapReason, StateChanges, StreamConfig, StreamItem, StreamStats, run_stream_with_stats,
+    GapReason, SUBSCRIBE, StateChanges, StreamConfig, StreamItem, StreamStats,
+    run_stream_with_stats,
 };
 pub use wire::{AccountChange, Log, RawStorage, Receipt, Shred, ShredTx, Tx};

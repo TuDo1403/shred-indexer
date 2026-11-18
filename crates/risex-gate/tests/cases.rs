@@ -114,8 +114,9 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
             assert_eq!(*counts, other, "{name}: allocations differ between runs");
         } else {
             let (a, b) = (counts.0, other.0);
+            // 6 %: the widest `allocs_slack_pct` in `scripts/gate-thresholds.json` (`sweep`).
             assert!(
-                a.abs_diff(b) * 100 <= a,
+                a.abs_diff(b) * 100 <= a * 6,
                 "{name}: {a} against {b} allocations"
             );
         }

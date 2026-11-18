@@ -16,15 +16,15 @@
 //! markets, the growth in market `m` stays under `(slack - 2 * legs) * 1e18 / (legs * sens_m)`: the terms
 //! then add up to less than the slack.
 
-use std::{
-    cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
-};
+use std::{cmp::Reverse, collections::BinaryHeap};
 
 use alloy::primitives::{I256, U256};
 use risex_state::{position::MarginMode, sol::LibPerpsMarginMath::skewSize};
 
-use crate::risk::{Leg, MarketTable, RiskRecord, UnitVerdict, Verdict};
+use crate::{
+    HashMap, HashSet,
+    risk::{Leg, MarketTable, RiskRecord, UnitVerdict, Verdict},
+};
 
 const WAD: U256 = U256::from_limbs([1_000_000_000_000_000_000, 0, 0, 0]);
 

@@ -1,6 +1,7 @@
 //! Every account's view in one pass over the state.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use risex_state::{book::ProjectedChunk, margin::Health, state::State};
 
@@ -25,13 +26,13 @@ pub fn sweep(state: &State) -> Vec<AccountView> {
         }
     }
     // Per market: the pending chunks of each maker, or `None` when the book's fills cannot be projected.
-    let mut pending: HashMap<u16, Option<HashMap<u32, Vec<ProjectedChunk>>>> = HashMap::new();
+    let mut pending: HashMap<u16, Option<HashMap<u32, Vec<ProjectedChunk>>>> = HashMap::default();
     for (market, book) in state.books() {
         for (id, _) in book.orders() {
             active.entry(id.owner()).or_default().insert(market);
         }
         let by_maker = book.projected_fills().ok().map(|fills| {
-            let mut by_maker: HashMap<u32, Vec<ProjectedChunk>> = HashMap::new();
+            let mut by_maker: HashMap<u32, Vec<ProjectedChunk>> = HashMap::default();
             for (maker, chunk) in fills {
                 by_maker.entry(maker.owner()).or_default().push(chunk);
             }

@@ -3,7 +3,7 @@
 //! transaction touched: nothing here grows with the number of accounts, except the rare event that has to
 //! (a book appearing, a market's grid or maximum leverage changing).
 
-use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record};
+use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
 use risex_state::{state::State, touched::Touched};
 use std::collections::BTreeSet;
 
@@ -81,6 +81,8 @@ pub struct Publisher {
     last_touched: usize,
     /// The users to publish at one flush, reused.
     users: Vec<u32>,
+    /// The markets of the record being made, reused.
+    markets: Vec<u16>,
     /// How many market rows [`Publisher::flush`] and [`Publisher::time_moved`] compared with the published.
     rows_compared: u64,
 }
@@ -103,6 +105,7 @@ impl Publisher {
             scratch: Touched::default(),
             last_touched: 0,
             users: Vec::new(),
+            markets: Vec::new(),
             rows_compared: 0,
         }
     }
@@ -153,7 +156,10 @@ impl Publisher {
         }
         for user in active_users(state) {
             if shard_of(user, self.shards) == shard {
-                emit(Some(shard), Update::Record(record(state, user)));
+                emit(
+                    Some(shard),
+                    Update::Record(record_with(state, user, &mut self.markets)),
+                );
             }
         }
         if let Some(at) = suspect {
@@ -238,11 +244,13 @@ impl Publisher {
         debug_assert_eq!(self.noted_txs, 0, "the time moves with notes not flushed");
         // In release the note is published first, as the caller should have done (free when none is noted).
         self.flush(state, emit);
-        let mut users = Vec::new();
+        let mut users = std::mem::take(&mut self.users);
+        users.clear();
         for (market, _) in state.markets() {
             self.publish_checked(state, market, &mut users, emit);
         }
         self.publish_users(state, &mut users, emit);
+        self.users = users;
         emit(None, Update::Commit);
     }
 
@@ -314,7 +322,7 @@ impl Publisher {
         // of the market is unknown by its row alone; when it comes back, the records are stale.
         let after = self.shape(market);
         if after != before && after.is_some_and(|shape| shape.grid.is_some()) {
-            users.extend(holders_of(state, market));
+            holders_into(state, market, users);
         }
     }
 
@@ -354,22 +362,22 @@ impl Publisher {
         self.users_since_seal.insert((self.block, user));
         emit(
             Some(shard_of(user, self.shards)),
-            Update::Record(record(state, user)),
+            Update::Record(record_with(state, user, &mut self.markets)),
         );
     }
 }
 
-/// The users with a position with a size in `market`, or an order in its book.
-fn holders_of(state: &State, market: u16) -> Vec<u32> {
-    let mut users: Vec<u32> = state
-        .positions()
-        .filter(|((m, _), position)| *m == market && position.size != 0)
-        .map(|((_, user), _)| user)
-        .collect();
+/// Adds to `users` those with a position with a size in `market`, or an order in its book.
+fn holders_into(state: &State, market: u16, users: &mut Vec<u32>) {
+    users.extend(
+        state
+            .positions()
+            .filter(|((m, _), position)| *m == market && position.size != 0)
+            .map(|((_, user), _)| user),
+    );
     if let Some(book) = state.book(market) {
         users.extend(book.orders().map(|(id, _)| id.owner()));
     }
-    users
 }
 
 /// The accounts a full pass lists: with a non-zero balance, a position with a size, or an order. Ascending.

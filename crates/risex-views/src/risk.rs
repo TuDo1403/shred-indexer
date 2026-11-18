@@ -169,18 +169,21 @@ impl MarketTable {
 /// Its legs are the markets where it has a position with a size or an order, found from the book's index of
 /// owners and one lookup of a position per market.
 pub fn record(state: &State, user: u32) -> RiskRecord {
-    let mut markets: Vec<u16> = state
-        .markets()
-        .map(|(id, _)| id)
-        .filter(|&id| {
-            state.position(id, user).size != 0
-                || state.book(id).is_some_and(|book| book.has_orders(user))
-        })
-        .collect();
+    record_with(state, user, &mut Vec::new())
+}
+
+/// [`record`] with the list of the account's markets built in `markets`, which a caller that makes many
+/// records keeps between them.
+pub(crate) fn record_with(state: &State, user: u32, markets: &mut Vec<u16>) -> RiskRecord {
+    markets.clear();
+    markets.extend(state.markets().map(|(id, _)| id).filter(|&id| {
+        state.position(id, user).size != 0
+            || state.book(id).is_some_and(|book| book.has_orders(user))
+    }));
     markets.sort_unstable();
     let legs: Vec<Leg> = markets
-        .into_iter()
-        .map(|market| {
+        .iter()
+        .map(|&market| {
             let mut leg = MarketLeg {
                 market,
                 position: state.position(market, user),
@@ -198,7 +201,7 @@ pub fn record(state: &State, user: u32) -> RiskRecord {
                 &mut leg,
                 state,
                 user,
-                &|_, book| book.projected_chunks(user).ok(),
+                &|_, book| book.projected_chunks_in(user).ok(),
                 true,
             );
             Leg {

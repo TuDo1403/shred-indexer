@@ -56,7 +56,7 @@ pub fn sweep(state: &State) -> Vec<AccountView> {
                 &markets,
                 |market, _| {
                     let by_maker = pending.get(&market)?.as_ref()?;
-                    Some(by_maker.get(&user).cloned().unwrap_or_default())
+                    Some(by_maker.get(&user).map_or(&[][..], Vec::as_slice))
                 },
                 false,
             )

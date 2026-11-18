@@ -103,18 +103,18 @@ pub fn fold_account(state: &State, user: u32, markets: &[u16]) -> AccountView {
         state,
         user,
         markets,
-        |_, book| book.projected_chunks(user).ok(),
+        |_, book| book.projected_chunks_in(user).ok(),
         false,
     )
 }
 
 /// [`fold_account`] with the source of the user's pending chunks in a market given: `None` when they
 /// cannot be projected. The sweep passes chunks it projected once per book.
-pub(crate) fn fold_with(
-    state: &State,
+pub(crate) fn fold_with<'s>(
+    state: &'s State,
     user: u32,
     markets: &[u16],
-    chunks: impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+    chunks: impl Fn(u16, &'s Book) -> Option<&'s [ProjectedChunk]>,
     running_totals: bool,
 ) -> AccountView {
     let legs: Vec<MarketLeg> = markets
@@ -171,11 +171,11 @@ pub(crate) fn stored(state: &State, user: u32) -> Option<I256> {
 /// maintenance factor): filled into `leg` as far as the state knows them, and returned when it knows them
 /// all. The error is the first input it does not know. A record is gathered by this too, so that a record
 /// and a view cannot disagree about a leg.
-pub(crate) fn gather(
+pub(crate) fn gather<'s>(
     leg: &mut MarketLeg,
-    state: &State,
+    state: &'s State,
     user: u32,
-    chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+    chunks: &impl Fn(u16, &'s Book) -> Option<&'s [ProjectedChunk]>,
     running_totals: bool,
 ) -> Result<LegInput, Unknown> {
     let math = |_: MathError| Unknown::Projection;
@@ -203,7 +203,7 @@ pub(crate) fn gather(
     let chunks = chunks(leg.market, book).ok_or(Unknown::Projection)?;
     let projected = project(
         stored,
-        &chunks,
+        chunks,
         book.step_size(),
         book.step_price(),
         market.max_leverage,
@@ -236,11 +236,11 @@ pub(crate) fn gather(
 }
 
 /// Fills `leg` as far as the state knows its inputs; the error is the first input it does not know.
-fn fill(
+fn fill<'s>(
     leg: &mut MarketLeg,
-    state: &State,
+    state: &'s State,
     user: u32,
-    chunks: &impl Fn(u16, &Book) -> Option<Vec<ProjectedChunk>>,
+    chunks: &impl Fn(u16, &'s Book) -> Option<&'s [ProjectedChunk]>,
     running_totals: bool,
 ) -> Result<(), Unknown> {
     let math = |_: MathError| Unknown::Projection;

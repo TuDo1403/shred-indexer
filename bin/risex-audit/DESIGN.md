@@ -68,7 +68,7 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `src/trace.rs` | `Preimages`: hash inputs rebuilt from the `MSTORE` steps of a trace, each checked against its hash. |
 | `src/resolve.rs` | `resolve`: a written slot unwound to its ERC-7201 root; re-exports `risex-layout`'s `Roots` and path types. |
 | (`risex-layout`) | `layout`, `locate`, `decode`, `roots`, `fields`: naming a slot, the forward walk from a field to its slot, the decoders of the stored structs, and `Slots`. `lib.rs` re-exports `layout`, `locate` and `decode` under their old paths. |
-| `src/shreds.rs` | `shreds record` and `shreds check`: raw frames in arrival order, and the reducer (with `--patch`, the indexer's settling too) over them against the words each shred lists. |
+| `src/shreds/` | `mod.rs` (the command), `recording.rs` and `checking.rs`: `shreds record` and `shreds check`: raw frames in arrival order, and the reducer (with `--patch`, the indexer's settling too) over them against the words each shred lists. |
 | `src/dropbooks.rs` | `drop-books`: a snapshot without the books of the busiest markets, to make marks on purpose. |
 | `src/whois.rs` | `whois`: the accounts of user ids, and their gaps in a market, from a snapshot. |
 | `src/collect.rs` | The `collect` command, `SlotRow`, `class_of`, `PrestateDiff`. |

@@ -324,3 +324,13 @@ re-graded by what a user would get:
   flags on and no mark is a copy of about 3 KB per shred, one map insert per shred and one lookup per emitted
   transaction (1.4 % of parse; the live round shows no difference); no run-level test has a rollback with the
   layout flags on, two kinds of mark on one account in one shred, or a shred with no storage followed by one with.
+
+After the review, for the pull request's gates: `bin/risex-audit/src/shreds.rs` (883 lines, over the 800 limit)
+was split into `shreds/mod.rs`, `recording.rs` and `checking.rs` as a pure move (`Move: yes`, `scripts/check-move.sh`
+clean on that commit); and four things the change did not need were removed, each in a commit of its own with the
+tests passing: the `Patched` list that `patch` returned and nobody read, the `Words` trait with one
+implementation (now a map), `Exact::patch_shred` (one caller, folded into `at_shred_end`), and the audit checker's
+own paths for a balance and an open interest (now `risex-layout`'s `Slots`). Left as they are: the helpers that
+have one caller but name a step (`copy_for_pending`, `load_exact`, `read_words`), the report fields that carry the
+evidence of this document (`exact_from_prior`, the sealed counters), and the audit's own member paths for a
+position, which need the byte offset of each member where `Slots` gives only the two words.

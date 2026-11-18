@@ -77,7 +77,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 | `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
-| `src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` trait. |
+| `src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
 | `src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. `RunOptions`, `RunReport`, `OnError`, `BookConfigs`, `confirm_grid`. |

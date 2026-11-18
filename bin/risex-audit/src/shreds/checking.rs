@@ -1,30 +1,10 @@
-//! The `shreds` commands: do the storage words a shred carries equal the state the reducer builds?
-//!
-//! `record` writes the text frames of the shred stream to a file in arrival order. `check` applies the
-//! recorded shreds to a snapshot and, after each shred, compares the fields its events name with the words
-//! the shred lists: the position (both slots), the resting gaps, every collateral balance of the accounts
-//! named, and the open interest. A word is the value after the whole shred, so the comparison is made once
-//! per shred, not per transaction.
-//!
-//! Two things are looked for. A listed word that differs from the state is a `different` row. A field the
-//! reducer changed during the shred whose slot the shred does not list is an `unlisted` row: the premise of
-//! the exact-from-storage plan (a shred lists every slot of a tracked contract that it wrote) fails there.
-//! A row whose account carries an inexact mark is flagged `marked`: the reducer already says it is not exact.
-//!
-//! The fields compared are those the shred's events name (`Entities`, as `verify` seeds them); a listed slot
-//! of the perps or the collateral manager that none of those fields reaches is counted in
-//! `slots_not_attributed`, so what is not covered shows.
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    io::Write,
     path::PathBuf,
-    time::{Duration, Instant},
 };
 
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
-use futures_util::{SinkExt, StreamExt};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
 use risex_indexer::{exact::Exact, reducer::Reducer};
@@ -35,7 +15,6 @@ use risex_state::{
     state::{Contracts, State},
 };
 use serde::{Deserialize, Serialize};
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::{
     ctx::{PERPS_MARKET, TOKEN, TRADING_ACCOUNT, key},
@@ -45,29 +24,7 @@ use crate::{
     verify::seed::{Entities, unsigned},
 };
 
-/// The subscription the indexer makes: state changes and receipts with every shred.
-const SUBSCRIBE: &str =
-    r#"{"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["shreds",true]}"#;
-
-/// The file `record` writes and `check` reads, inside the frames directory.
-const FRAMES: &str = "frames.jsonl";
-
-/// A connection that sends nothing for this long ends the recording.
-const SILENCE: Duration = Duration::from_secs(10);
-
-/// Arguments of `shreds record`.
-#[derive(Debug, clap::Args)]
-pub struct RecordArgs {
-    /// The shred stream, as the indexer's `--ws`.
-    #[arg(long)]
-    pub ws: url::Url,
-    /// How long to record.
-    #[arg(long)]
-    pub seconds: u64,
-    /// Directory the frames are written to (`frames.jsonl`).
-    #[arg(long)]
-    pub out: PathBuf,
-}
+use super::FRAMES;
 
 /// Arguments of `shreds check`.
 #[derive(Debug, clap::Args)]
@@ -100,80 +57,6 @@ pub struct CheckArgs {
     /// The hash of the block the last shred belongs to, for `--out-snapshot`.
     #[arg(long, requires = "out_snapshot")]
     pub out_hash: Option<B256>,
-}
-
-/// The `shreds` subcommands.
-#[derive(Debug, clap::Subcommand)]
-pub enum ShredsCommand {
-    /// Record the stream's frames in arrival order.
-    Record(RecordArgs),
-    /// Apply recorded shreds to a snapshot and compare their storage words with the reducer's fields; exits
-    /// with 1 when a word differs or a changed field is not listed.
-    Check(CheckArgs),
-}
-
-/// What `record` wrote.
-#[derive(Debug, Serialize)]
-pub struct RecordReport {
-    /// Text frames written, the subscribe acknowledgement included.
-    pub frames: u64,
-    /// Bytes of those frames.
-    pub bytes: u64,
-    /// The block of the first shred numbered 0: the first block recorded whole. A snapshot of the block
-    /// before it is the start of `check`.
-    pub first_whole_block: Option<u64>,
-    /// The last `(block, shred)` seen.
-    pub last: Option<(u64, u32)>,
-}
-
-/// `(block, shred index)` of a shred frame, `None` for any other frame.
-fn position(frame: &str) -> Option<(u64, u32)> {
-    let v: serde_json::Value = serde_json::from_str(frame).ok()?;
-    let r = v.pointer("/params/result")?;
-    let n = |key: &str| {
-        let x = r.get(key)?;
-        x.as_u64()
-            .or_else(|| u64::from_str_radix(x.as_str()?.strip_prefix("0x")?, 16).ok())
-    };
-    Some((n("blockNumber")?, u32::try_from(n("shredIdx")?).ok()?))
-}
-
-/// Runs `shreds record`.
-pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    let path = args.out.join(FRAMES);
-    let mut file = std::io::BufWriter::new(
-        std::fs::File::create(&path).wrap_err_with(|| format!("creating {}", path.display()))?,
-    );
-    let (mut ws, _) = tokio_tungstenite::connect_async(args.ws.as_str())
-        .await
-        .wrap_err("connecting to the shred stream")?;
-    ws.send(Message::text(SUBSCRIBE)).await?;
-    let mut report = RecordReport {
-        frames: 0,
-        bytes: 0,
-        first_whole_block: None,
-        last: None,
-    };
-    let end = Instant::now() + Duration::from_secs(args.seconds);
-    while Instant::now() < end {
-        let Ok(Some(msg)) = tokio::time::timeout(SILENCE, ws.next()).await else {
-            break;
-        };
-        let Message::Text(text) = msg? else { continue };
-        if let Some(at) = position(&text) {
-            if at.1 == 0 && report.first_whole_block.is_none() {
-                report.first_whole_block = Some(at.0);
-            }
-            report.last = Some(at);
-        }
-        writeln!(file, "{text}")?;
-        report.frames += 1;
-        report.bytes += text.len() as u64;
-    }
-    file.flush()?;
-    Ok(report)
 }
 
 /// One storage member of a field the reducer holds: where it lives and what the reducer says it is.

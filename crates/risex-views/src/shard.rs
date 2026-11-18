@@ -61,7 +61,7 @@ pub struct Shard {
     /// Markets whose row changed since the last commit, and by how much the mark moved when that is the only
     /// thing that changed (`None`: something else did, and every holder is checked).
     dirty_markets: Vec<(u16, Option<U256>)>,
-    /// The thresholds of step C, when it is on.
+    /// The thresholds of the wake filter, when it is on.
     wake: Option<Wake>,
     scratch: Vec<UnitVerdict>,
     rechecks: u64,
@@ -153,7 +153,7 @@ impl Shard {
         self.suspect
     }
 
-    /// How many threshold entries step C holds, stale ones included; 0 when it is off.
+    /// How many threshold entries the wake filter holds, stale ones included; 0 when it is off.
     pub fn wake_entries(&self) -> usize {
         self.wake.as_ref().map_or(0, Wake::entries)
     }

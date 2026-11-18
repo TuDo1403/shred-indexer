@@ -1,4 +1,4 @@
-//! RISEx perps local-state indexer: the library half of the `risex-indexer` binary.
+//! RISEx perps local-state indexer: the library half of the `shred-indexer` binary.
 
 pub mod ahead;
 pub mod backfill;

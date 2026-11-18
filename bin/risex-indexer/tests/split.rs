@@ -9,9 +9,9 @@ use std::{future::pending, path::Path, time::Duration};
 
 use alloy::primitives::{Address, B256};
 use common::{
-    ALICE, POLL, PanicsPast, SNAPSHOT_HASH, START, VecSource, blocks, blocks_opening_a_market,
-    deposit, log_config, options, own_snapshot, paths, run_from_logged, run_started, shreds, state,
-    with_snapshot_block,
+    ALICE, POLL, PanicsPast, SNAPSHOT_HASH, START, SlowBook, VecSource, blocks,
+    blocks_opening_a_market, deposit, log_config, options, own_snapshot, paths, run_from_logged,
+    run_started, shreds, state, with_snapshot_block, written,
 };
 use risex_indexer::{
     reducer::Reducer,
@@ -20,21 +20,10 @@ use risex_indexer::{
 };
 use risex_order::{Follower, Orderer};
 use risex_source::{Block, TxLogs, shred::Shred};
-use risex_state::state::State;
 
 /// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid
 /// check is given, so the first attempt confirms the grid.
 const GRID_CHECK: Duration = Duration::from_secs(3);
-
-/// An order book that stores every market on the grid `(5, 6)` and answers after `self.0`.
-struct SlowBook(Duration);
-
-impl BookConfigs for SlowBook {
-    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
-        tokio::time::sleep(self.0).await;
-        Ok((5, 6))
-    }
-}
 
 /// The reference: `shreds`, then `blocks` in order, through an orderer, as a run takes them when every
 /// shred is delivered up front and each block is served after a poll; its output applied by a follower.
@@ -72,11 +61,6 @@ async fn run_over(
     run_from_logged(dir, source, shreds, options, books, stop, pending(), log)
         .await
         .unwrap()
-}
-
-/// The sealed state the run wrote.
-fn written(dir: &Path) -> State {
-    risex_store::read(&dir.join("out.snap")).unwrap().1
 }
 
 /// The sealed state the split writes is the reference follower's, rollback and completed block included.

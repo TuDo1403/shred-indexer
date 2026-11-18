@@ -6,13 +6,12 @@
 
 mod common;
 
-use alloy::primitives::B256;
 use common::*;
 use risex_state::{
-    book::{Book, Chunk, Level, Segment},
+    book::{Book, Level, Segment},
     state::State,
 };
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
 
 /// Every maker of the book, and a user that has no order: the view and the reference agree on each.
 fn assert_same(book: &Book, at: &str) {
@@ -27,22 +26,6 @@ fn assert_same(book: &Book, at: &str) {
             book.projected_chunks_from_scratch(user),
             "user {user}, {at}"
         );
-    }
-}
-
-const fn chunk(
-    maker: risex_state::ids::RestingOrderId,
-    steps: u32,
-    funding: i128,
-    done: bool,
-) -> Chunk {
-    Chunk {
-        maker,
-        tick: TICK,
-        steps,
-        funding,
-        fee_ppm: 0,
-        fully_claimed: done,
     }
 }
 
@@ -69,11 +52,11 @@ fn a_settlement_removes_in_order() {
     book.take(TICK, 6, 7).unwrap();
     assert_same(&book, "taken");
     assert_eq!(book.projected_chunks(1).unwrap().len(), 1);
-    book.settle_chunk(chunk(A, 5, 7, true)).unwrap();
+    book.settle_chunk(resting_chunk(A, 5, 7, true)).unwrap();
     assert_same(&book, "after the first chunk");
     assert!(book.projected_chunks(1).unwrap().is_empty());
     assert_eq!(book.projected_chunks(2).unwrap().len(), 1);
-    book.settle_chunk(chunk(B, 1, 7, false)).unwrap();
+    book.settle_chunk(resting_chunk(B, 1, 7, false)).unwrap();
     book.settlement_progressed(1, 1).unwrap();
     assert_same(&book, "settled");
     for user in [1, 2, 3] {
@@ -151,24 +134,14 @@ fn an_unrelated_change_keeps_the_view_and_a_change_at_a_pending_level_rebuilds_i
     assert_same(&book, "after a cancel at the pending level");
     assert!(book.pending_view_builds() > before);
     let before = book.pending_view_builds();
-    book.settle_chunk(chunk(A, 5, 7, true)).unwrap();
+    book.settle_chunk(resting_chunk(A, 5, 7, true)).unwrap();
     assert_same(&book, "after a chunk");
     assert!(book.pending_view_builds() > before);
 }
 
 /// The fixture: the state before its first block and its blocks.
 fn fixture(blocks: u64) -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_852 + blocks)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(blocks as usize)
 }
 
 /// Replays `blocks` blocks of the fixture and, after every transaction, compares every book's view with the
@@ -248,12 +221,6 @@ fn state_with_pending() -> State {
         }
     }
     panic!("the fixture has no state with pending fills");
-}
-
-fn encoded(state: &State) -> Vec<u8> {
-    risex_store::encode(4153, 1, B256::ZERO, 1, state)
-        .unwrap()
-        .1
 }
 
 #[test]

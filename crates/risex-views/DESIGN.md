@@ -12,8 +12,8 @@ it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" be
 
 ## Boundaries
 
-- **Depends on** `risex-state` and `alloy` primitives only (`Cargo.toml`). `risex-abi`, `risex-log`,
-  `risex-source`, `risex-store` and `criterion` are test and benchmark dependencies.
+- **Depends on** `risex-state` and `alloy` primitives only (`Cargo.toml`). `risex-abi`,
+  `risex-source`, `risex-store`, `risex-testkit` and `criterion` are test and benchmark dependencies.
 - **Used by** `bin/risex-indexer` (`src/monitor.rs`, `src/monitor/consumer.rs`, `src/pending.rs`) and
   `bin/risex-audit` (`src/views.rs`, the comparison with the chain's views).
 - **Pure.** Every function reads a `&State` or its own data. The one `&mut State` is

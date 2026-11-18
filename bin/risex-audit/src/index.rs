@@ -89,7 +89,7 @@ pub struct CheckArgs {
 }
 
 fn open(log: &Path) -> eyre::Result<Index> {
-    Index::open_read_only(&log.join("index")).wrap_err("opening the index")
+    Index::open_read_only(&log.join(risex_index::INDEX_DIR)).wrap_err("opening the index")
 }
 
 const COVERED: [(&str, Table); 4] = [

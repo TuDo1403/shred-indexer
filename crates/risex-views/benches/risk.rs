@@ -14,11 +14,7 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use risex_views::{MarketTable, account_view, market_row, record, sweep, verdicts};
 
 fn risk(c: &mut Criterion) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
+    let state = risex_testkit::replay_state();
     // 1,000 accounts that have a leg, spread over the accounts that do.
     let with_leg: Vec<u32> = sweep(&state)
         .into_iter()

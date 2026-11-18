@@ -1,6 +1,8 @@
 //! The replay pass of the backfill: a checked fill of the history snapshots.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -10,34 +12,12 @@ use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
+use common::{ALICE, CM, PM, TOKEN, state};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_history::{Coverage, History};
 use risex_indexer::{backfill::replay, run::BookConfigs};
 use risex_log::{LoggedBlock, Meta, OpenSegment};
 use risex_source::{Block, TxLogs};
-use risex_state::state::{Contracts, State};
-
-const TOKEN: Address = Address::repeat_byte(0x70);
-const ALICE: Address = Address::repeat_byte(0xaa);
-const CM: Address = Address::repeat_byte(3);
-const PM: Address = Address::repeat_byte(1);
-
-fn state() -> State {
-    let contract = Address::repeat_byte;
-    let mut state = State::new(Contracts {
-        perps_manager: PM,
-        orders_manager: contract(2),
-        collateral_manager: CM,
-        fee_manager: contract(4),
-        funding: contract(5),
-        account_registry: contract(6),
-        oracle: contract(7),
-        stork: contract(8),
-    });
-    state.register(ALICE, 9);
-    state.set_token_decimals(TOKEN, 6);
-    state
-}
 
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
     TxLogs {

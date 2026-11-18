@@ -32,9 +32,7 @@ use crate::{
         ImportCtx, RpcStorage, Storage, import_book, import_oracle, members, oracle_market_count,
         user_count,
     },
-    layout::Layout,
     locate::{Step, locate},
-    resolve::Roots,
 };
 
 /// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
@@ -498,11 +496,7 @@ pub struct BootstrapArgs {
 /// Runs the `bootstrap` command: imports the state at one block, writes it as a snapshot and prints the
 /// [`ImportReport`] as JSON. `Ok(false)` when the report [`ImportReport::failed`].
 pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
-    let (emitters, _roots, _layout) = args.chain.load()?;
-    let (roots, layout) = (
-        Roots::load(&args.chain.roots)?,
-        Layout::load(&args.chain.layout)?,
-    );
+    let (emitters, roots, layout) = args.chain.load()?;
     let token_decimals = load_tokens(&args.chain.config)?;
     let contracts = VerifyCtx::new(&roots, &layout, &emitters, &token_decimals)?.contracts;
     let tokens: Vec<(Address, u8)> = token_decimals.iter().map(|(t, d)| (*t, *d)).collect();

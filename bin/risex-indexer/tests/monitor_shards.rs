@@ -2,59 +2,30 @@
 //! reset and equals a fresh start, and the loop never waits for one.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use std::{
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{I256, U256};
+use common::monitor_options;
 use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::state::State;
-use risex_views::{At, Publisher, Update, Verdict, sweep, unhealthy};
+use risex_testkit::{reference_units, scale_mark};
+use risex_views::{At, Publisher, Update};
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
 fn fixture(blocks: usize) -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_952)
-        .take(blocks)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(blocks)
 }
 
-/// Scales the mark of `market` in place by `num / den`: every input of the mark is.
-fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
-    let scale = |x: U256| x * U256::from(num) / U256::from(den);
-    let oracle = state.oracle_mut();
-    let m = *oracle.market(market).unwrap();
-    for feed in [m.index_feed, m.mark_feed].into_iter().flatten() {
-        let feed = oracle.feed_mut(feed);
-        feed.stork_value = I256::from_raw(scale(feed.stork_value.into_raw()));
-        feed.fallback_price = scale(feed.fallback_price);
-    }
-    let m = oracle.market_mut(market);
-    m.impact_bid = scale(m.impact_bid);
-    m.impact_ask = scale(m.impact_ask);
-    m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
-}
-
-const fn options(shards: usize) -> MonitorOptions {
+fn options(shards: usize) -> MonitorOptions {
     MonitorOptions {
         shards,
-        wake: true,
-        queue: 1_024,
         shard_queue: 4_096,
-        batch: 1,
-        out: None,
-        hold: None,
-        shard_hold: None,
+        ..monitor_options()
     }
 }
 
@@ -79,23 +50,6 @@ fn apply_block(state: &mut State, monitor: &mut Monitor, block: &risex_source::B
         },
     );
     monitor.sealed(block.number);
-}
-
-/// The units a full pass finds that are not healthy.
-fn reference(state: &State) -> Vec<Unit> {
-    let mut units: Vec<Unit> = unhealthy(&sweep(state))
-        .into_iter()
-        .map(|(user, market, health)| {
-            let verdict = match health {
-                risex_state::margin::Health::Healthy => Verdict::Healthy,
-                risex_state::margin::Health::Liquidatable => Verdict::Liquidatable,
-                risex_state::margin::Health::Closeout => Verdict::Closeout,
-            };
-            (user, market, verdict)
-        })
-        .collect();
-    units.sort_unstable_by_key(|&(user, market, _)| (user, market));
-    units
 }
 
 #[test]
@@ -140,7 +94,7 @@ fn one_four_and_sixteen_shards_give_the_same_units() {
         assert_eq!(units[0], units[2], "sixteen shards, block {b}");
         seen.extend(units[0].iter().map(|&(user, market, _)| (user, market)));
     }
-    assert_eq!(monitors[2].units(), reference(&states[2]));
+    assert_eq!(monitors[2].units(), reference_units(&states[2], false));
     assert!(
         seen.len() >= 3,
         "no unit ever crossed the line: the test proves little"
@@ -192,7 +146,7 @@ fn a_shard_that_fell_behind_is_reset_and_equals_a_fresh_start() {
         apply_block(&mut state, &mut monitor, block);
         std::thread::sleep(Duration::from_millis(450));
     }
-    assert_eq!(monitor.units(), reference(&state));
+    assert_eq!(monitor.units(), reference_units(&state, false));
     let report = monitor.finish();
     assert!(report.shard_overflows > 0, "no queue ever filled");
     assert!(report.shard_resets > 0, "{report:?}");

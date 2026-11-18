@@ -21,7 +21,6 @@ use crate::{
     segment::{Meta, OPEN_MAGIC, sealed_name, sync_dir, write_sealed},
 };
 
-const FILE: &str = "open.rxl";
 /// A record's length and check.
 const FRAME: usize = 8;
 
@@ -103,8 +102,8 @@ impl OpenSegment {
             path: dir.to_path_buf(),
             why,
         })?;
-        fs::create_dir_all(dir.join("segments"))?;
-        let path = dir.join(FILE);
+        fs::create_dir_all(dir.join(crate::SEGMENTS_DIR))?;
+        let path = dir.join(crate::OPEN_FILE);
         let header = meta.header(OPEN_MAGIC);
         let mut file = OpenOptions::new()
             .read(true)
@@ -135,7 +134,10 @@ impl OpenSegment {
             // A seal that crashed after the rename and before the removal left both: the sealed segment
             // holds exactly these records, so the open file is stale and starting over loses nothing.
             if let Some((first, last)) = range
-                && dir.join("segments").join(sealed_name(first, last)).exists()
+                && dir
+                    .join(crate::SEGMENTS_DIR)
+                    .join(sealed_name(first, last))
+                    .exists()
             {
                 drop(file);
                 fs::remove_file(&path)?;
@@ -223,7 +225,7 @@ impl OpenSegment {
         )?;
 
         let path = write_sealed(&self.dir, &self.meta, range, raw_len as u64, &body)?;
-        fs::remove_file(self.dir.join(FILE))?;
+        fs::remove_file(self.dir.join(crate::OPEN_FILE))?;
         sync_dir(&self.dir)?;
         Ok(path)
     }
@@ -276,7 +278,7 @@ pub fn write_segment(
         .collect::<Result<Vec<_>, _>>()?;
     let raw_len: usize = records.iter().map(Vec::len).sum();
     let body = compress(records.iter().map(Vec::as_slice), raw_len, level)?;
-    fs::create_dir_all(dir.join("segments"))?;
+    fs::create_dir_all(dir.join(crate::SEGMENTS_DIR))?;
     write_sealed(
         dir,
         meta,

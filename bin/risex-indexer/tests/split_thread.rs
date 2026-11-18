@@ -17,8 +17,8 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, CM, PanicsPast, START, TOKEN, VecSource, blocks, blocks_opening_a_market, deposit,
-    log_config, options, run_from_logged, shreds, with_snapshot_block,
+    ALICE, CM, PanicsPast, START, SlowBook, TOKEN, VecSource, blocks, blocks_opening_a_market,
+    deposit, log_config, options, run_from_logged, shreds, with_snapshot_block, written,
 };
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
@@ -28,7 +28,6 @@ use risex_indexer::{
 };
 use risex_log::LogHandle;
 use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
-use risex_state::state::State;
 use tokio::sync::Notify;
 
 const POLL: Duration = Duration::from_millis(5);
@@ -117,11 +116,6 @@ async fn run_over(
         None,
     )
     .await
-}
-
-/// The sealed state the run wrote.
-fn written(dir: &Path) -> State {
-    risex_store::read(&dir.join("out.snap")).unwrap().1
 }
 
 /// The same blocks and shreds as `the_split_ends_where_the_follower_does` (tests/split.rs), both ways: a
@@ -358,16 +352,6 @@ async fn a_stop_cause_in_the_last_block_ends_a_threaded_run() {
     assert_eq!(report.stopped_on.unwrap().block, START + 2);
     assert_eq!((report.end_block, report.blocks), (START + 2, 3));
     assert!(!dir.path().join("out.snap").exists());
-}
-
-/// An order book that stores every market on the grid `(5, 6)` and answers after a while of real time.
-struct SlowBook(Duration);
-
-impl BookConfigs for SlowBook {
-    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
-        tokio::time::sleep(self.0).await;
-        Ok((5, 6))
-    }
 }
 
 /// A run of `blocks` with `shreds`, the order book `books`, joined or on the pending thread, stopped once the

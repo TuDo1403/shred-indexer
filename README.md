@@ -84,7 +84,7 @@ other exchanges: [docs/health-detection.md](docs/health-detection.md). Each crat
 
 ## Layout
 
-Libraries are under `crates/`, the two binaries (`risex-indexer`, `risex-audit`) under `bin/`, plans and
+Libraries are under `crates/`, the two binaries (`shred-indexer`, `risex-audit`) under `bin/`, plans and
 results under `docs/`.
 
 ## Build and test

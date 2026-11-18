@@ -12,13 +12,12 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde"] }
 risex-abi.workspace = true
-risex-log.workspace = true
 risex-order.workspace = true
 risex-source.workspace = true
 risex-state.workspace = true
 risex-store.workspace = true
+risex-testkit.workspace = true
 risex-views.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

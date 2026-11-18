@@ -48,7 +48,7 @@ pub struct CheckArgs {
     /// Directory for `report.json` and `diff.jsonl`.
     #[arg(long)]
     pub out: PathBuf,
-    /// Settle the marks the reducer raises from each shred's own words, as `risex-indexer run --layout` does.
+    /// Settle the marks the reducer raises from each shred's own words, as `shred-indexer run --layout` does.
     #[arg(long)]
     pub patch: bool,
     /// Write the state after the last shred as a snapshot. The frames carry no block hash: give it with

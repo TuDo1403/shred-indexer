@@ -37,8 +37,8 @@ use runner::{Direct, Fanout, Outbox, Runner, ToShard, Worker, work};
 pub struct MonitorOptions {
     /// How many shards the accounts are split into. One is called directly, more are threads.
     pub shards: usize,
-    /// Whether a shard re-checks only the accounts a mark move can have changed (step C) and not every holder
-    /// of the market that moved (step B). The units are the same.
+    /// Whether a shard re-checks only the accounts a mark move can have changed (the wake filter) and not every holder
+    /// of the market that moved (the exact recheck). The units are the same.
     pub wake: bool,
     /// How many messages the consumer's queue holds before a shard drops one.
     pub queue: usize,

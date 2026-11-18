@@ -10,7 +10,7 @@
 use alloy::primitives::{Address, B256, I256, U256, Uint, address, aliases::I192};
 use risex_abi::{Event, RisexEvents as E, RisexEventsEvents as Ev, ValueUpdate};
 use risex_state::{
-    book::{Book, Level, Order},
+    book::{Book, Chunk, Level, Order},
     ids::{RestingOrderId, Side},
     position::Position,
     state::{Contracts, Funding, Market, State},
@@ -367,4 +367,33 @@ pub fn seed_oracle(s: &mut State) {
     s.oracle_mut().market_mut(M);
     s.oracle_mut().feed_mut(INDEX_FEED);
     s.oracle_mut().feed_mut(MARK_FEED);
+}
+
+/// The state as the snapshot file encodes it, for comparing two states byte for byte.
+pub fn encoded(state: &State) -> Vec<u8> {
+    risex_store::encode(4153, 1, B256::ZERO, 1, state)
+        .unwrap()
+        .1
+}
+
+/// `n` tenths, WAD.
+pub fn tenths(n: u64) -> U256 {
+    U256::from(n) * U256::from(10u64.pow(17))
+}
+
+/// A settled chunk of `steps` steps at [`TICK`] for the resting order `maker`.
+pub const fn resting_chunk(
+    maker: RestingOrderId,
+    steps: u32,
+    funding: i128,
+    fully_claimed: bool,
+) -> Chunk {
+    Chunk {
+        maker,
+        tick: TICK,
+        steps,
+        funding,
+        fee_ppm: 0,
+        fully_claimed,
+    }
 }

@@ -54,7 +54,7 @@ impl Reader {
     /// Lists the segments of `dir`. A sealed segment whose head does not match its file name is damaged.
     pub fn open(dir: &Path) -> Result<Self, LogError> {
         let mut segs = Vec::new();
-        for entry in fs::read_dir(dir.join("segments"))? {
+        for entry in fs::read_dir(dir.join(crate::SEGMENTS_DIR))? {
             let path = entry?.path();
             let Some(named) = path
                 .file_name()
@@ -81,7 +81,7 @@ impl Reader {
                 contracts: head.meta.contracts,
             });
         }
-        let open = dir.join("open.rxl");
+        let open = dir.join(crate::OPEN_FILE);
         if open.exists() {
             let (meta, found) = scan(&fs::read(&open)?).map_err(|e| e.at(&open))?;
             if let Some((first, last)) = found.range() {

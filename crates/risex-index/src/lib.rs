@@ -5,6 +5,9 @@
 //! table's coverage lists, and a range that is not wholly covered is [`IndexError::NotCovered`], never a short
 //! answer. Numbers in keys are big-endian, so byte order is numeric order.
 
+/// The directory of the index in a log directory.
+pub const INDEX_DIR: &str = "index";
+
 pub mod build;
 pub mod keys;
 mod names;

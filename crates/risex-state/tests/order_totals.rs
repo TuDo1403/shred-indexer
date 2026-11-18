@@ -7,7 +7,7 @@
 
 mod common;
 
-use alloy::primitives::{B256, U256};
+use alloy::primitives::U256;
 use common::*;
 use proptest::prelude::*;
 use risex_state::{
@@ -16,10 +16,7 @@ use risex_state::{
     sol::{FixedPointMathLib::mulWad, LibTick::toPriceUnchecked},
     state::State,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 const STEP: u64 = 1_000_000_000_000_000;
 const STEP_PRICE: u64 = 10_000_000_000_000;
@@ -217,17 +214,7 @@ fn an_unrelated_change_keeps_a_built_total_and_a_clone_has_none() {
 
 /// The fixture: the state before its first block and its blocks.
 fn fixture(blocks: u64) -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_852 + blocks)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(blocks as usize)
 }
 
 /// Replays `blocks` blocks and, after every transaction, compares every book's totals with the loop for every
@@ -279,13 +266,6 @@ fn the_totals_equal_the_loop_after_every_transaction_of_the_start_of_the_replay(
 fn the_totals_equal_the_loop_after_every_transaction() {
     assert!(replay(100) > 0);
 }
-
-fn encoded(state: &State) -> Vec<u8> {
-    risex_store::encode(4153, 1, B256::ZERO, 1, state)
-        .unwrap()
-        .1
-}
-
 #[test]
 fn the_totals_are_not_in_a_snapshot_and_a_loaded_state_rebuilds_them() {
     let (state, _) = fixture(1);

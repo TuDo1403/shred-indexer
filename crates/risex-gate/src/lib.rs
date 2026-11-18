@@ -9,20 +9,19 @@
 
 mod count;
 
-use std::{any::Any, fmt, hint::black_box, path::Path};
+use std::{any::Any, hint::black_box};
 
 use alloy::primitives::Log;
 use risex_order::Orderer;
 use risex_source::{
     Block,
-    shred::{self, Receipt, Shred, ShredTx, Tx},
+    shred::{
+        Shred,
+        wire::{Frame, ShredNoState},
+    },
 };
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
-use serde::{
-    Deserialize, Deserializer,
-    de::{IgnoredAny, Visitor},
-};
 
 pub use count::{Counting, counts};
 
@@ -37,33 +36,16 @@ pub struct Case {
     pub run: fn(&mut dyn Any),
 }
 
-/// The first and last block of `fixtures/replay`.
-const FIRST: u64 = 26_946_853;
-const LAST: u64 = 26_946_952;
-
-fn replay_dir() -> &'static Path {
-    Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ))
-}
-
 /// The state before the first block of the fixture.
 fn start_state() -> State {
-    risex_store::read(&replay_dir().join("anchors/26946852.snap"))
-        .expect("fixtures/replay holds its anchor")
-        .1
+    risex_testkit::replay_state()
 }
 
 /// The fixture's blocks. The first look-up of an event name builds the table of names, once per process: a
 /// pass must not be the one to pay for it, in whichever case happens to run first.
 fn blocks() -> Vec<Block> {
     black_box(risex_abi::event_name(&alloy::primitives::B256::ZERO));
-    risex_log::Reader::open(replay_dir())
-        .expect("fixtures/replay is a log")
-        .blocks(FIRST, LAST)
-        .map(|block| block.expect("the fixture's blocks read").to_block())
-        .collect()
+    risex_testkit::replay_blocks(100)
 }
 
 /// One transaction as a replay applies it. Returns whether the reducer was clean.
@@ -149,63 +131,6 @@ impl Reduce {
     }
 }
 
-/// `Frame` of a shred frame, over the shred type `S`.
-#[derive(Deserialize)]
-struct Frame<S> {
-    #[allow(dead_code)]
-    error: Option<IgnoredAny>,
-    params: Option<Params<S>>,
-}
-
-#[derive(Deserialize)]
-struct Params<S> {
-    result: S,
-}
-
-/// `wire::quantity` of `risex-source`, which is private: a JSON number or a `0x` hex string, read without
-/// building a `Value`. Its error text is shorter; nothing reads it.
-struct Quantity;
-
-impl Visitor<'_> for Quantity {
-    type Value = Option<u64>;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a quantity")
-    }
-
-    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
-        Ok(Some(n))
-    }
-
-    fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
-        Ok(s.strip_prefix("0x")
-            .and_then(|hex| u64::from_str_radix(hex, 16).ok()))
-    }
-}
-
-fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
-    d.deserialize_any(Quantity)?
-        .and_then(|n| T::try_from(n).ok())
-        .ok_or_else(|| serde::de::Error::custom("not a quantity"))
-}
-
-/// A shred whose state changes are skipped, not built: what the stream reads when it is told to skip them.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-struct ShredNoState {
-    #[serde(deserialize_with = "quantity")]
-    block_number: u64,
-    #[serde(deserialize_with = "quantity")]
-    block_timestamp: u64,
-    #[serde(deserialize_with = "quantity")]
-    shred_idx: u32,
-    #[serde(default)]
-    transactions: Vec<ShredTx>,
-    #[serde(default)]
-    state_changes: IgnoredAny,
-}
-
 /// The shred stream's 200 recorded frames.
 const FRAMES: &str = include_str!("../../risex-source/benches/frames/frames.jsonl");
 
@@ -215,45 +140,7 @@ type Sealed = Vec<(Vec<Shred>, Block)>;
 /// The fixture's blocks with their transactions renumbered from 0 (the log keeps only the transactions with
 /// a tracked log, and the orderer wants every index of a block), and each block's shreds.
 fn shreds() -> Sealed {
-    blocks()
-        .into_iter()
-        .map(|mut block| {
-            for (tx, index) in block.txs.iter_mut().zip(0..) {
-                tx.tx_index = index;
-            }
-            let shreds = block
-                .txs
-                .iter()
-                .map(|tx| Shred {
-                    block_number: block.number,
-                    block_timestamp: block.timestamp,
-                    shred_idx: tx.tx_index,
-                    transactions: vec![ShredTx {
-                        transaction: Tx {
-                            from: Some(tx.from),
-                            to: None,
-                            input: Default::default(),
-                            hash: tx.tx_hash,
-                        },
-                        receipt: Receipt {
-                            status: Some(1),
-                            logs: tx
-                                .logs
-                                .iter()
-                                .map(|log| shred::Log {
-                                    address: log.address,
-                                    topics: log.topics().to_vec(),
-                                    data: log.data.data.clone(),
-                                })
-                                .collect(),
-                        },
-                    }],
-                    state_changes: Default::default(),
-                })
-                .collect();
-            (shreds, block)
-        })
-        .collect()
+    risex_testkit::sealed_shreds(blocks())
 }
 
 /// Case 7: the fixture through the publisher and one shard, a flush after every transaction.
@@ -363,7 +250,7 @@ pub const CASES: &[Case] = &[
             for frame in downcast::<Vec<&str>>(data).iter() {
                 let frame: Frame<ShredNoState> =
                     serde_json::from_str(frame).expect("the recorded frames parse");
-                black_box(frame.params.map(|params| params.result));
+                black_box(frame.params.result);
             }
         },
     },
@@ -375,7 +262,7 @@ pub const CASES: &[Case] = &[
             let blocks = downcast::<Option<Sealed>>(data)
                 .take()
                 .expect("a pass runs once");
-            let mut orderer = Orderer::new(FIRST);
+            let mut orderer = Orderer::new(risex_testkit::FIRST);
             let mut out = Vec::new();
             for (shreds, block) in blocks {
                 for shred in shreds {

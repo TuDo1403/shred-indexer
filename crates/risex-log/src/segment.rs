@@ -145,7 +145,7 @@ pub(crate) fn write_sealed(
     let check = keccak256(&bytes);
     bytes.extend_from_slice(check.as_slice());
 
-    let segments = dir.join("segments");
+    let segments = dir.join(crate::SEGMENTS_DIR);
     let path = segments.join(sealed_name(first, last));
     let tmp = path.with_extension("rxl.tmp");
     let mut file = File::create(&tmp)?;

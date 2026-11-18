@@ -404,7 +404,7 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
         go.ns("apply");
         let sg = go_set(&go.flags(), &owners);
         println!(
-            "FLAGGED after the transaction: step B {} (unknown units {}), step C {} (unknown {}), full pass {}, liquidator {}, go {}",
+            "FLAGGED after the transaction: recheck {} (unknown units {}), wake {} (unknown {}), full pass {}, liquidator {}, go {}",
             sb.len(),
             b.flagged().1,
             sc.len(),
@@ -413,8 +413,8 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
             sl.len(),
             sg.len()
         );
-        compare("this-indexer-B", &sb, "this-indexer-C", &sc);
-        compare("this-indexer-full", &full, "this-indexer-B", &sb);
+        compare("this-indexer-recheck", &sb, "this-indexer-wake", &sc);
+        compare("this-indexer-full", &full, "this-indexer-recheck", &sb);
         compare("this-indexer-full", &full, "liquidator", &sl);
         compare("this-indexer-full", &full, "go", &sg);
         compare("liquidator", &sl, "go", &sg);
@@ -430,7 +430,7 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
             rounds,
             vec![
                 (
-                    "this indexer, step B",
+                    "this indexer, recheck",
                     Box::new(|| {
                         d_b.push(b.apply(&tx.logs));
                         let (p, s) = b.publish();
@@ -439,7 +439,7 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
                     }),
                 ),
                 (
-                    "this indexer, step C",
+                    "this indexer, wake",
                     Box::new(|| {
                         d_c.push(c.apply(&tx.logs));
                         let (p, s) = c.publish();
@@ -495,7 +495,7 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
             rounds,
             vec![
                 (
-                    "this indexer, step B",
+                    "this indexer, recheck",
                     Box::new(|| {
                         set_mark(&mut b.state, market, down);
                         let (p, s) = b.publish();
@@ -504,7 +504,7 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
                     }),
                 ),
                 (
-                    "this indexer, step C",
+                    "this indexer, wake",
                     Box::new(|| {
                         set_mark(&mut c.state, market, down);
                         let (p, s) = c.publish();
@@ -625,8 +625,8 @@ fn run(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
             e_g.push(go.ns(&format!("change {owner}")));
         }
         println!("(e) one deposit, no price move:");
-        report("e account change", "this indexer, step B", &e_b[10..]);
-        report("e account change", "this indexer, step C", &e_c[10..]);
+        report("e account change", "this indexer, recheck", &e_b[10..]);
+        report("e account change", "this indexer, wake", &e_c[10..]);
         report("e account change", "liquidator, apply only", &e_l[10..]);
         report("e account change", "go, portfolio manager", &e_g[10..]);
     }
@@ -706,8 +706,8 @@ fn scenarios(
             rig.reset();
         }
         println!("SCENARIO market {market} {pct:+}%:");
-        compare("this-indexer-full", &full, "this-indexer-B", &monitors[0]);
-        compare("this-indexer-full", &full, "this-indexer-C", &monitors[1]);
+        compare("this-indexer-full", &full, "this-indexer-recheck", &monitors[0]);
+        compare("this-indexer-full", &full, "this-indexer-wake", &monitors[1]);
         compare("this-indexer-full", &full, "liquidator", &sl);
         compare("this-indexer-full", &full, "go", &sg);
         compare("liquidator", &sl, "go", &sg);

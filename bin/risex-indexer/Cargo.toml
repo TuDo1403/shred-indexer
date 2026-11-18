@@ -9,6 +9,11 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+# The executable is `shred-indexer`; the package, the library (`risex_indexer`) and `-p risex-indexer` keep their names.
+[[bin]]
+name = "shred-indexer"
+path = "src/main.rs"
+
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http"] }
 clap = { version = "4", features = ["derive"] }
@@ -35,6 +40,7 @@ url = "2"
 
 [dev-dependencies]
 criterion = "0.7"
+risex-testkit.workspace = true
 tempfile.workspace = true
 zstd.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

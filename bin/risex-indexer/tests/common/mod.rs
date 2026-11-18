@@ -13,19 +13,20 @@ use std::{
 };
 
 use alloy::{
-    primitives::{Address, B256, Bytes, Log, U256},
+    primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::Emitters;
 use risex_indexer::{
+    monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, choose_start},
 };
 use risex_log::LogHandle;
 use risex_source::{
     Block, BlockSource, SourceError, TxLogs,
-    shred::{self, Receipt, Shred, ShredTx, StreamItem, Tx},
+    shred::{Shred, StreamItem},
 };
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
@@ -257,34 +258,7 @@ impl BlockSource for PanicsPast {
 pub fn shreds(blocks: &[Block]) -> Vec<Shred> {
     blocks
         .iter()
-        .flat_map(|block| {
-            block.txs.iter().map(|tx| Shred {
-                block_number: block.number,
-                block_timestamp: block.timestamp,
-                shred_idx: tx.tx_index,
-                transactions: vec![ShredTx {
-                    transaction: Tx {
-                        from: None,
-                        to: None,
-                        input: Bytes::new(),
-                        hash: tx.tx_hash,
-                    },
-                    receipt: Receipt {
-                        status: Some(1),
-                        logs: tx
-                            .logs
-                            .iter()
-                            .map(|l| shred::Log {
-                                address: l.address,
-                                topics: l.data.topics().to_vec(),
-                                data: l.data.data.clone(),
-                            })
-                            .collect(),
-                    },
-                }],
-                state_changes: Default::default(),
-            })
-        })
+        .flat_map(|block| risex_testkit::shreds_of(block, false))
         .collect()
 }
 
@@ -350,4 +324,48 @@ pub fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
         .with_writer(move || writer.clone())
         .finish();
     (captured, tracing::subscriber::set_default(subscriber))
+}
+
+/// The lines of the monitor's `changes.jsonl` in `dir`, parsed.
+pub fn lines(dir: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join("changes.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The sealed state the run wrote.
+pub fn written(dir: &Path) -> State {
+    risex_store::read(&dir.join("out.snap")).unwrap().1
+}
+
+/// An order book that stores every market on the grid `(5, 6)` and answers after `self.0`.
+pub struct SlowBook(pub Duration);
+
+impl BookConfigs for SlowBook {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        tokio::time::sleep(self.0).await;
+        Ok((5, 6))
+    }
+}
+
+/// The value of the environment variable `name`, when set.
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// One shard, the wake filter on, batches of one, no output file and no hold. Tests that differ in a queue
+/// size, the shard count, the batch or the output file say so with `..monitor_options()`.
+pub const fn monitor_options() -> MonitorOptions {
+    MonitorOptions {
+        shards: 1,
+        wake: true,
+        queue: 1_024,
+        shard_queue: 65_536,
+        batch: 1,
+        out: None,
+        hold: None,
+        shard_hold: None,
+    }
 }

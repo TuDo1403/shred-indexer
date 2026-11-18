@@ -40,7 +40,7 @@ pub struct Start {
 /// Opens the history of the log directory `log`, or says why it cannot be used and returns `None`. A
 /// directory with no segments yet is a new log, not a problem.
 fn open_history(log: &Path) -> Option<History> {
-    if !log.join("segments").exists() {
+    if !log.join(risex_log::SEGMENTS_DIR).exists() {
         return None;
     }
     History::open(log)

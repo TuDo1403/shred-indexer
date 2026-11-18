@@ -1,4 +1,4 @@
-//! Step C: which accounts a mark move can have changed.
+//! The wake filter: which accounts a mark move can have changed.
 //!
 //! A filter in front of the exact check, never a verdict. After each exact check of a healthy unit, the
 //! unit's slack (its balance minus its margin) is split between the markets it is exposed to, and in each

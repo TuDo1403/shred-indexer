@@ -3,7 +3,7 @@
 #
 #   scripts/live-compare.sh --base <binary> --head <binary> --config <toml> --roots <toml> --layout <json> \
 #       --ws <url> --rpc <url> --archive <url> --seconds 1200 --rounds 3 --out <dir> [--force] [--audit <binary>] \
-#       [-- <extra flags for `risex-indexer run`>]
+#       [-- <extra flags for `shred-indexer run`>]
 #   scripts/live-compare.sh --summarise <dir>   the table and the verdict of the rounds already in <dir>
 #   scripts/live-compare.sh --self-test         the summary and validity logic, on canned reports
 #

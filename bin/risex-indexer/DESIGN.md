@@ -1,6 +1,6 @@
 # risex-indexer: design
 
-`risex-indexer` is the service binary. It joins the shred stream, the orderer, the reducer, the liquidatable
+The `risex-indexer` package builds the service binary, `shred-indexer`. It joins the shred stream, the orderer, the reducer, the liquidatable
 monitor, the event log and the snapshots into the commands `run`, `follow`, `backfill`, `index` and `scan`.
 It holds no contract logic: formulas, ordering rules, views and file formats live in the library crates, and
 this crate decides what runs on which thread, what may wait for what, and when a run must end. It

@@ -24,5 +24,4 @@ zstd.workspace = true
 [dev-dependencies]
 bincode.workspace = true
 risex-abi.workspace = true
-risex-state = { workspace = true, features = ["fixture"] }
 tempfile.workspace = true

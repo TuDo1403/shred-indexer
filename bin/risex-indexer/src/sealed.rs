@@ -28,9 +28,10 @@ use tracing::{error, info, warn};
 
 use crate::{
     exact::Exact,
+    grid::confirm_grid,
     latency::Histogram,
+    options::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped},
     reducer::Reducer,
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped, confirm_grid},
     storage::read_words,
 };
 

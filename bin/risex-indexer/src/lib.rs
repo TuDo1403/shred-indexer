@@ -5,6 +5,8 @@ pub mod backfill;
 pub mod books;
 pub mod drive;
 pub mod follow;
+mod grid;
+mod options;
 mod pending;
 pub mod run;
 pub mod scan;

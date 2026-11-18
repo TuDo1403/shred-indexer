@@ -12,7 +12,8 @@ use futures_util::future::try_join_all;
 
 use crate::{
     drive::FETCH_TIMEOUT,
-    run::{BookConfigs, GRID_ATTEMPTS, GRID_TOTAL},
+    grid::{GRID_ATTEMPTS, GRID_TOTAL},
+    options::BookConfigs,
 };
 
 /// The word of every slot in `wanted` at the block with hash `block`. One slot that cannot be read fails

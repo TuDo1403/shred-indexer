@@ -12,6 +12,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
         mpsc::{SyncSender, TrySendError, channel, sync_channel},
     },
     thread::JoinHandle,
@@ -168,6 +169,34 @@ impl MonitorReport {
     }
 }
 
+/// The monitor's counters that the status line reads while the run goes on: the shards and the consumer
+/// count into these as well as into their own reports.
+#[derive(Debug, Default)]
+pub struct Live {
+    /// Messages dropped because the consumer's queue was full.
+    pub queue_overflows: AtomicU64,
+    /// Updates dropped because a shard's queue was full.
+    pub shard_overflows: AtomicU64,
+    /// Times a shard that had fallen behind was rebuilt.
+    pub shard_resets: AtomicU64,
+    /// Times the state became suspect.
+    pub suspect_periods: AtomicU64,
+}
+
+impl std::fmt::Display for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        write!(
+            f,
+            "queue_overflows={} shard_overflows={} shard_resets={} suspect_periods={}",
+            load(&self.queue_overflows),
+            load(&self.shard_overflows),
+            load(&self.shard_resets),
+            load(&self.suspect_periods),
+        )
+    }
+}
+
 /// The least and the most time between two attempts to rebuild a shard that fell behind.
 const RETRY_MIN: Duration = Duration::from_millis(50);
 const RETRY_MAX: Duration = Duration::from_secs(2);
@@ -183,6 +212,7 @@ pub struct Monitor {
     /// rollback.
     suspect: Option<At>,
     report: MonitorReport,
+    live: Arc<Live>,
     max_touched: usize,
     detect: Histogram,
     shred_to_detected: Histogram,
@@ -204,6 +234,7 @@ impl Monitor {
             options.shard_queue > 0,
             "a shard's queue must hold an update"
         );
+        let live = Arc::new(Live::default());
         let (queue, taken) = sync_channel(options.queue);
         let out = options
             .out
@@ -220,7 +251,7 @@ impl Monitor {
             .spawn(move || consume(&taken, out, hold.as_deref()))?;
         let mut runners = Vec::with_capacity(options.shards);
         for shard in 0..options.shards {
-            let outbox = Outbox::new(shard, queue.clone());
+            let outbox = Outbox::new(shard, queue.clone(), Arc::clone(&live));
             runners.push(if options.shards == 1 {
                 Runner::Direct(Box::new(Direct {
                     shard: Shard::with_wake(options.wake),
@@ -255,6 +286,7 @@ impl Monitor {
             consumer: Some(consumer),
             suspect: None,
             report: MonitorReport::default(),
+            live,
             max_touched: 0,
             detect: Histogram::default(),
             shred_to_detected: Histogram::default(),
@@ -443,6 +475,9 @@ impl Monitor {
     /// A shard that still has no room is tried again later, after a longer wait each time: the rebuild costs
     /// the loop a record per account of the shard.
     fn recover(&mut self, state: &State, at: At) {
+        self.live
+            .shard_overflows
+            .store(self.report.shard_overflows, Ordering::Relaxed);
         for shard in 0..self.runners.len() {
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
@@ -476,11 +511,17 @@ impl Monitor {
                 worker.behind = false;
                 worker.delay = RETRY_MIN;
                 self.report.shard_resets += 1;
+                self.live.shard_resets.fetch_add(1, Ordering::Relaxed);
             } else {
                 worker.retry_at = Instant::now() + worker.delay;
                 worker.delay = (worker.delay * 2).min(RETRY_MAX);
             }
         }
+    }
+
+    /// The counters the status line reads while the run goes on.
+    pub fn live(&self) -> Arc<Live> {
+        Arc::clone(&self.live)
     }
 
     /// The first shard whose thread ended, if one did: its verdicts stopped, and nothing brings them back.

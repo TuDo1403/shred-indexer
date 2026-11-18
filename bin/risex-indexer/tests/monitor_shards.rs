@@ -566,3 +566,31 @@ fn a_consumer_thread_that_panicked_is_reported() {
     assert_eq!(report.panicked, 1);
     assert!(!report.healthy());
 }
+
+#[test]
+fn the_live_counters_follow_what_the_shards_dropped_and_rebuilt() {
+    let (mut state, blocks) = fixture(9);
+    let hold = Arc::new(Mutex::new(()));
+    let guard = hold.lock().unwrap();
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            shard_queue: 8,
+            shard_hold: Some((Arc::clone(&hold), None)),
+            ..options(2)
+        },
+        &mut state,
+    )
+    .unwrap();
+    let live = monitor.live();
+    assert!(live.to_string().contains("shard_overflows=0"), "{live}");
+    for block in &blocks[..5] {
+        apply_block(&mut state, &mut monitor, block);
+    }
+    drop(guard);
+    let seen = live
+        .shard_overflows
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let report = monitor.finish();
+    assert!(seen > 0, "{live}");
+    assert!(seen <= report.shard_overflows, "{live} against {report:?}");
+}

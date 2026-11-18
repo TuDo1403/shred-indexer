@@ -638,6 +638,7 @@ async fn follow_live_items(mut on: impl FnMut(&Ordered)) -> FollowReport {
         &tokio::runtime::Handle::current(),
         stop,
         pending(),
+        String::new,
         on_item,
     )
     .await
@@ -774,6 +775,7 @@ async fn the_fetch_task_ends_with_the_run() {
         &tokio::runtime::Handle::current(),
         stop,
         hurry,
+        String::new,
         on_item,
     )
     .await
@@ -805,6 +807,7 @@ async fn a_panic_in_the_sealed_source_is_an_error_not_a_hang() {
         &fetch_on,
         pending(),
         pending(),
+        String::new,
         on_item,
     );
     let result = tokio::time::timeout(Duration::from_secs(60), run).await;
@@ -877,6 +880,7 @@ async fn only_the_slowest_calls_are_kept() {
         &tokio::runtime::Handle::current(),
         stop,
         pending(),
+        String::new,
         on_item,
     )
     .await
@@ -927,6 +931,7 @@ async fn shreds_after_a_block_sealed_from_receipts_are_timed() {
         &tokio::runtime::Handle::current(),
         stop,
         pending(),
+        String::new,
         on_item,
     )
     .await
@@ -995,6 +1000,7 @@ async fn a_stream_that_is_never_idle_does_not_starve_the_sealed_fetch() {
         &tokio::runtime::Handle::current(),
         tokio::time::sleep(Duration::from_secs(1)),
         tokio::time::sleep(Duration::from_secs(2)),
+        String::new,
         on_item,
     )
     .await

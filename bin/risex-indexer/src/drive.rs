@@ -397,7 +397,8 @@ impl LeadTimes {
 /// The sealed fetch, and with it the source's own tasks, runs on `fetch_on`: a block's receipts are
 /// megabytes of JSON to decode, and the runtime `drive` is polled by may be a thread kept for the shreds.
 ///
-/// The digest fields of the report are left for the caller.
+/// `extra` is read for the status line every 60 s: what the caller wants said beside the loop's own counters,
+/// so that the loop need not know the monitor. The digest fields of the report are left for the caller.
 #[expect(
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
@@ -412,6 +413,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     fetch_on: &tokio::runtime::Handle,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
+    extra: impl Fn() -> String,
     mut on_item: impl AsyncFnMut(&Ordered, Option<Instant>, bool) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
@@ -518,7 +520,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                     warn!(?after, ?next, ?reason, "shred stream gap");
                 }
                 Some(StreamItem::Connected) => info!("shred stream connected"),
-                Some(StreamItem::Disconnected { bytes, seconds }) => warn!(bytes, seconds, "shred stream disconnected"),
+                Some(StreamItem::Disconnected { bytes, seconds, reason }) => warn!(bytes, seconds, reason, "shred stream disconnected"),
                 None => {
                     shreds_open = false;
                     report.stream_closed = true;
@@ -582,6 +584,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 receipts_since_shreds = report.receipts_since_shreds,
                 receipts_after_catch_up = report.receipts_after_catch_up,
                 shreds_after_rollback = report.shreds_after_rollback,
+                monitor = %extra(),
                 applied_p50_us = stages.shred_to_applied.quantile_us(500),
                 applied_p99_us = stages.shred_to_applied.quantile_us(990),
                 "following"

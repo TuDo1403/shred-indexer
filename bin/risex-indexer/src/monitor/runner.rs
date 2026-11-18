@@ -3,7 +3,8 @@
 
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
+        atomic::Ordering,
         mpsc::{Receiver, Sender, SyncSender, TrySendError},
     },
     thread::JoinHandle,
@@ -12,7 +13,7 @@ use std::{
 
 use risex_views::{At, Change, Shard, Update};
 
-use super::{Message, MonitorReport, Unit};
+use super::{Live, Message, MonitorReport, Unit};
 use crate::latency::Histogram;
 
 /// What a shard hands to the consumer: its queue, and whether it has dropped a message.
@@ -20,6 +21,8 @@ use crate::latency::Histogram;
 pub(super) struct Outbox {
     pub(super) shard: usize,
     pub(super) queue: SyncSender<Message>,
+    /// What the status line reads: the overflows and the suspect periods count here as they happen.
+    live: Arc<Live>,
     /// The queue was full: the next message is the full set.
     pub(super) behind: bool,
     pub(super) suspect: Option<At>,
@@ -42,10 +45,11 @@ pub(super) struct Outbox {
 }
 
 impl Outbox {
-    pub(super) fn new(shard: usize, queue: SyncSender<Message>) -> Self {
+    pub(super) fn new(shard: usize, queue: SyncSender<Message>, live: Arc<Live>) -> Self {
         Self {
             shard,
             queue,
+            live,
             behind: false,
             suspect: None,
             messages: 0,
@@ -93,6 +97,10 @@ impl Outbox {
         let suspect = shard.suspect();
         if suspect.is_some() && self.suspect.is_none() {
             self.suspect_periods += 1;
+            // One shard's count is the report's, the same for all of them.
+            if self.shard == 0 {
+                self.live.suspect_periods.fetch_add(1, Ordering::Relaxed);
+            }
         }
         let bookless = shard.take_bookless_change();
         let quiet = changes.is_empty() && bookless.is_none() && suspect == self.suspect;
@@ -131,6 +139,7 @@ impl Outbox {
             Ok(()) => self.messages += 1,
             Err(TrySendError::Full(_)) => {
                 self.overflows += 1;
+                self.live.queue_overflows.fetch_add(1, Ordering::Relaxed);
                 self.behind = true;
             }
             // The consumer ended: nothing to tell, and the run is told at its end.

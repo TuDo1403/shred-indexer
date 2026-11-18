@@ -92,10 +92,21 @@ impl PendingSide {
         let mut told_condemned = false;
         // A monitor shard whose thread ended: the run ends with an error, not with verdicts missing.
         let mut dead_shard = None;
+        // The last block whose first reducer error was logged at `warn`.
+        let mut warned_block = None;
         // The block the sealed side did not take before the hurry: it and the blocks after it are unsealed.
         let mut hurried = None;
         // The hurry is awaited by the loop and by a hand-over that waits on a full channel.
         let hurry = futures_util::FutureExt::shared(Box::pin(hurry));
+        // The status line's words about the monitor and the sealed channel, read through shared counters.
+        let live = monitor.as_ref().map(Monitor::live);
+        let status = || {
+            let backlog = to.max_capacity() - to.capacity();
+            live.as_ref().map_or_else(
+                || format!("sealed_backlog={backlog}"),
+                |live| format!("{live} sealed_backlog={backlog}"),
+            )
+        };
         let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
@@ -133,7 +144,7 @@ impl PendingSide {
                     }
                     if failed != 0 {
                         pending_errors += failed;
-                        log_errors(&reducer, failed, *block, tx.tx_hash);
+                        log_errors(&reducer, failed, *block, tx.tx_hash, &mut warned_block);
                     }
                 }
                 Ordered::Seal { block, from_shreds } => {
@@ -212,6 +223,7 @@ impl PendingSide {
             fetch_on,
             stop,
             hurry_or_closed,
+            status,
             on_item,
         )
         .await?;
@@ -286,12 +298,23 @@ fn note_backlog(to: &mpsc::Sender<ToSealed>, block: u64, max: &mut u64, was_full
     *was_full = full;
 }
 
-/// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`.
-fn log_errors(reducer: &Reducer, failed: u64, block: u64, tx: alloy::primitives::B256) {
+/// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`: the first of each block
+/// at `warn`, the others at `debug` (`pending_errors` counts them all). `warned` is the last block warned of.
+fn log_errors(
+    reducer: &Reducer,
+    failed: u64,
+    block: u64,
+    tx: alloy::primitives::B256,
+    warned: &mut Option<u64>,
+) {
     let rows = &reducer.error_rows;
     let newest = rows.len() - (failed as usize).min(rows.len());
     for row in rows.iter().skip(newest) {
-        debug!(block, %tx, error = %row.error, "reducer error on the pending state");
+        if warned.replace(block) == Some(block) {
+            debug!(block, %tx, error = %row.error, "reducer error on the pending state");
+        } else {
+            warn!(block, %tx, error = %row.error, "reducer error on the pending state (the rest of the block's are counted)");
+        }
     }
 }
 

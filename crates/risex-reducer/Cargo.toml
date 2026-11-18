@@ -10,7 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-alloy = { workspace = true, features = ["std"] }
+alloy = { workspace = true, features = ["std", "serde"] }
 eyre = "0.6"
 risex-layout.workspace = true
 risex-order.workspace = true

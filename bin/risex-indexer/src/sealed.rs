@@ -6,7 +6,6 @@
 
 use std::{
     ops::ControlFlow,
-    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -18,7 +17,6 @@ use alloy::primitives::B256;
 use risex_log::LogHandle;
 use risex_order::Apply;
 use risex_source::Block;
-use risex_state::state::State;
 use risex_store::Header;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -28,7 +26,6 @@ use tracing::{error, info, warn};
 
 use crate::{
     exact::Exact,
-    grid::confirm_grid,
     latency::Histogram,
     options::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped},
     reducer::Reducer,
@@ -400,147 +397,10 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
     }
 }
 
-impl<'a, G: BookConfigs> SealedSide<'a, G> {
-    /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of tracked
-    /// contracts that did not decode, new reducer errors, and grids of new markets the order book does not
-    /// confirm. `reported` and `undecodable_before` are the reducer's counts before the block.
-    pub(super) async fn causes(
-        &mut self,
-        block: &Block,
-        reported: u64,
-        undecodable_before: u64,
-    ) -> Vec<Stopped> {
-        let mut causes = Vec::new();
-        // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the
-        // block, and the rows of this block's are the newest ones. It keeps only the most recent
-        // `ROWS_KEPT` of every emitter's: when this block alone overflowed them, a tracked one may be gone,
-        // and the block's own logs are read again.
-        let sealed = &self.reducer;
-        let rows = &sealed.undecodable_rows;
-        let added = sealed.undecodable - undecodable_before;
-        let mut undecodable = Vec::new();
-        if added as usize <= rows.len() {
-            for row in rows.iter().skip(rows.len() - added as usize) {
-                undecodable.push((
-                    row.block,
-                    row.tx_index,
-                    row.tx,
-                    row.address,
-                    row.error.clone(),
-                ));
-            }
-        } else {
-            for tx in &block.txs {
-                for log in &tx.logs {
-                    if let Err(error) = risex_abi::decode(log) {
-                        undecodable.push((
-                            block.number,
-                            tx.tx_index,
-                            tx.tx_hash,
-                            log.address,
-                            error.to_string(),
-                        ));
-                    }
-                }
-            }
-        }
-        for (block, tx_index, tx_hash, address, error) in undecodable {
-            let Some(name) = self.options.tracked.name(&address) else {
-                continue;
-            };
-            self.report.undecodable += 1;
-            causes.push(Stopped {
-                block,
-                tx_index,
-                tx_hash,
-                cause: format!("a log of {name} ({address}) does not decode: {error}"),
-            });
-        }
-        // The rows of this block's errors are the newest ones.
-        let new = ((sealed.errors - reported) as usize).min(sealed.error_rows.len());
-        let new = sealed.error_rows.iter().skip(sealed.error_rows.len() - new);
-        causes.extend(new.map(|row| Stopped {
-            block: row.block,
-            tx_index: row.tx_index,
-            tx_hash: row.tx,
-            cause: row.error.clone(),
-        }));
-        for &(market, tx_index, tx_hash) in &sealed.opened[self.confirmed..] {
-            let Some(grid) = sealed.state.market(market) else {
-                continue;
-            };
-            let grid = (grid.step_size, grid.step_price);
-            match confirm_grid(self.books, market, grid, block.hash).await {
-                Ok(()) => info!(
-                    market,
-                    ?grid,
-                    block = block.number,
-                    "new market, grid confirmed"
-                ),
-                Err(cause) => {
-                    self.report.unconfirmed_grids += 1;
-                    causes.push(Stopped {
-                        block: block.number,
-                        tx_index,
-                        tx_hash,
-                        cause,
-                    });
-                }
-            }
-        }
-        self.confirmed = sealed.opened.len();
-        causes
-    }
-}
+mod causes;
+mod snapshots;
 
-impl<'a, G: BookConfigs> SealedSide<'a, G> {
-    /// Starts the history snapshot and the periodic snapshot of the sealed state as of `block`, when due.
-    pub(super) async fn snapshots(&mut self, block: &Block) {
-        if let Some(log_dir) = &self.paths.log
-            && self.options.history_every != 0
-            && !self.history_stopped
-            && block.number.is_multiple_of(self.options.history_every)
-        {
-            // The copy is this side's only cost of history, once per interval.
-            self.history_writing.push(write_history_snapshot(
-                log_dir.clone(),
-                self.header.chain_id,
-                (block.number, block.hash, block.timestamp),
-                self.reducer.state.clone(),
-            ));
-        }
-
-        self.since_snapshot += 1;
-        if self.options.snapshot_every != 0
-            && self.since_snapshot >= self.options.snapshot_every
-            && !self.condemned
-        {
-            // One write at a time: they share the temporary file. A write still running is not waited
-            // for, the next block tries again.
-            if self
-                .writing
-                .as_ref()
-                .is_some_and(|task| !task.is_finished())
-            {
-                return;
-            }
-            if let Some(write) = self.writing.take() {
-                reap(write, &mut self.report).await;
-            }
-            self.since_snapshot = 0;
-            // The copy is the price of not holding the reducer while the file is written.
-            let began = Instant::now();
-            let copy = self.reducer.state.clone();
-            self.snapshot_copy.record(began.elapsed());
-            self.writing = Some(write_snapshot(
-                self.paths.out_snapshot.clone(),
-                self.header.chain_id,
-                (block.number, block.hash, block.timestamp),
-                copy,
-            ));
-        }
-    }
-}
+use snapshots::reap;
 
 /// The copy of the sealed state that replaces the pending state `old` after a rollback: it never reports
 /// or remembers on its own (a copy starts with both off), so it takes what `old` was asked to do, which is
@@ -550,66 +410,6 @@ fn copy_for_pending(sealed: &Reducer, old: &Reducer) -> Reducer {
     copy.state.report_touched(old.state.reporting());
     copy.state.report_forgotten(old.state.forgetting());
     copy
-}
-
-/// Runs `write` on a blocking thread and logs the outcome when it ends, `what` naming what is written.
-/// Whether it was written.
-fn spawn_write<E: std::fmt::Display + Send + 'static>(
-    what: &'static str,
-    block: u64,
-    write: impl FnOnce() -> Result<(), E> + Send + 'static,
-) -> JoinHandle<bool> {
-    tokio::spawn(async move {
-        match tokio::task::spawn_blocking(write).await {
-            Ok(Ok(())) => {
-                info!(block, "{what} written");
-                true
-            }
-            Ok(Err(error)) => {
-                error!(block, %error, "{what} write failed");
-                false
-            }
-            Err(error) => {
-                error!(block, %error, "{what} write failed");
-                false
-            }
-        }
-    })
-}
-
-/// Writes the sealed state as of `block` to `path`. Whether it was written.
-fn write_snapshot(
-    path: PathBuf,
-    chain_id: u64,
-    (block, hash, timestamp): (u64, B256, u64),
-    state: State,
-) -> JoinHandle<bool> {
-    spawn_write("snapshot", block, move || {
-        risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ())
-    })
-}
-
-/// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`. Whether it
-/// was written.
-fn write_history_snapshot(
-    dir: PathBuf,
-    chain_id: u64,
-    point: (u64, B256, u64),
-    state: State,
-) -> JoinHandle<bool> {
-    spawn_write("history snapshot", point.0, move || {
-        risex_history::write_snapshot(&dir, chain_id, point, &state).map(|_| ())
-    })
-}
-
-/// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
-/// the snapshot before it stays, and the next interval tries again.
-pub(super) async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
-    if task.await.unwrap_or(false) {
-        report.snapshots_written += 1;
-    } else {
-        report.snapshot_failures += 1;
-    }
 }
 
 #[cfg(test)]

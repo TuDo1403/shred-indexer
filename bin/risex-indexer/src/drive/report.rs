@@ -239,7 +239,7 @@ pub struct FollowReport {
     pub seal_digest_mismatches: u64,
     /// Whether the pending digest equalled the sealed digest at the end.
     pub digests_equal: bool,
-    /// Requests for a sealed block that were not answered within [`FETCH_TIMEOUT`].
+    /// Requests for a sealed block that were not answered within [`FETCH_TIMEOUT`](super::FETCH_TIMEOUT).
     pub fetch_timeouts: u64,
     /// Requests for a sealed block that failed, timeouts included.
     pub fetch_errors: u64,

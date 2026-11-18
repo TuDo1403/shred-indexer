@@ -398,11 +398,13 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             }
         }
     }
+}
 
+impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of tracked
     /// contracts that did not decode, new reducer errors, and grids of new markets the order book does not
     /// confirm. `reported` and `undecodable_before` are the reducer's counts before the block.
-    async fn causes(
+    pub(super) async fn causes(
         &mut self,
         block: &Block,
         reported: u64,
@@ -489,9 +491,11 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         self.confirmed = sealed.opened.len();
         causes
     }
+}
 
+impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// Starts the history snapshot and the periodic snapshot of the sealed state as of `block`, when due.
-    async fn snapshots(&mut self, block: &Block) {
+    pub(super) async fn snapshots(&mut self, block: &Block) {
         if let Some(log_dir) = &self.paths.log
             && self.options.history_every != 0
             && !self.history_stopped
@@ -600,7 +604,7 @@ fn write_history_snapshot(
 
 /// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
 /// the snapshot before it stays, and the next interval tries again.
-async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
+pub(super) async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
     if task.await.unwrap_or(false) {
         report.snapshots_written += 1;
     } else {

@@ -307,7 +307,7 @@ A fresh reviewer read the branch against `main` (no Critical finding, four Impor
 re-graded by what a user would get:
 
 - **Fixed.** (1) A rollback replaced pending's state by a copy that had the gaps memory off: the first rollback
-  switched the fallback off for the rest of the run (`copy_for_pending`, `the_copy_for_pending_keeps_pendings_settings`).
+  switched the fallback off for the rest of the run (`copy_for_pending`, `the_copy_for_pending_keeps_the_pending_settings`).
   (2) An `IsolatedMakerCredit` with the position's second word not listed cleared the unknown flag on a balance
   that could already be stale; it now needs the word (`an_isolated_maker_credit_without_the_second_word_stays_marked`).
   (3) A node that fails held the sealed side for seconds at every marked block; after one failed read no read is

@@ -141,8 +141,9 @@ impl Publisher {
     }
 
     /// A shard that was reset gets everything again: the last published rows and the record of each of its
-    /// accounts, from the state, then a commit. The state is the one the next updates follow.
-    pub fn republish(&mut self, state: &State, shard: usize, emit: Emit<'_>) {
+    /// accounts, from the state, the doubt if there is one (a reset shard forgot it), then a commit. The state
+    /// is the one the next updates follow.
+    pub fn republish(&mut self, state: &State, shard: usize, suspect: Option<At>, emit: Emit<'_>) {
         for market in 0..=u16::MAX {
             match self.table.get(market) {
                 Some(row) => emit(Some(shard), Update::Market(*row)),
@@ -154,6 +155,9 @@ impl Publisher {
             if shard_of(user, self.shards) == shard {
                 emit(Some(shard), Update::Record(record(state, user)));
             }
+        }
+        if let Some(at) = suspect {
+            emit(Some(shard), Update::Suspect(at));
         }
         emit(Some(shard), Update::Commit);
     }

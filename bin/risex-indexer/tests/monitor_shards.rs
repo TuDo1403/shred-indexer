@@ -380,3 +380,124 @@ fn a_verdict_is_the_slowest_shard_that_had_updates() {
     assert_eq!(report.shred_to_verdict.count as usize, flushes);
     assert_eq!(report.check.count as usize, commits);
 }
+
+const fn block_end(block: &risex_source::Block) -> At {
+    At {
+        block: block.number,
+        tx: 0,
+    }
+}
+
+/// Shard 0 is held while four blocks overflow its queue and one transaction has a reducer error, so the
+/// doubt is dropped for it; then it is freed and driven until it was rebuilt. The block after the error is
+/// never sealed, so the doubt stands. Returns the monitor, its state and the file the consumer wrote.
+fn rebuilt_during_a_doubt(
+    dir: &Path,
+) -> (Monitor, State, std::path::PathBuf, Vec<risex_source::Block>) {
+    let (mut state, blocks) = fixture(10);
+    let lock = Arc::new(Mutex::new(()));
+    let guard = lock.lock().unwrap();
+    let out = dir.join("changes.jsonl");
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            shard_queue: 64,
+            out: Some(out.clone()),
+            shard_hold: Some((Arc::clone(&lock), Some(0))),
+            ..options(2)
+        },
+        &mut state,
+    )
+    .unwrap();
+    // The free shard is given time to drain after each transaction, so that only the held one overflows.
+    for block in &blocks[..4] {
+        state.begin_block(block.timestamp);
+        for tx in &block.txs {
+            state.apply_tx(&tx.logs);
+            state.opened_markets();
+            state.take_inexact();
+            let at = At {
+                block: block.number,
+                tx: tx.tx_index,
+            };
+            monitor.after_tx(&mut state, false, at, None);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        monitor.time_moved(&state, block_end(block));
+    }
+    let block = &blocks[4];
+    state.begin_block(block.timestamp);
+    let tx = &block.txs[0];
+    state.apply_tx(&tx.logs);
+    state.opened_markets();
+    state.take_inexact();
+    let at = At {
+        block: block.number,
+        tx: tx.tx_index,
+    };
+    monitor.after_tx(&mut state, true, at, None);
+    drop(guard);
+    // Each flush waits longer than the retry backoff, or a slow runner reaches the end before any retry.
+    for block in &blocks[5..] {
+        state.begin_block(block.timestamp);
+        for tx in &block.txs {
+            state.apply_tx(&tx.logs);
+            state.opened_markets();
+            state.take_inexact();
+            let at = At {
+                block: block.number,
+                tx: tx.tx_index,
+            };
+            monitor.after_tx(&mut state, false, at, None);
+        }
+        monitor.time_moved(&state, block_end(block));
+        std::thread::sleep(Duration::from_millis(450));
+    }
+    (monitor, state, out, blocks)
+}
+
+/// The doubt lines the consumer wrote, in order: `true` for a doubt, `false` for none.
+fn doubts(out: &Path) -> Vec<bool> {
+    std::fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| line.get("suspect").map(|doubt| !doubt.is_null()))
+        .collect()
+}
+
+#[test]
+fn a_shard_rebuilt_during_a_doubt_still_reports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (monitor, _state, out, _) = rebuilt_during_a_doubt(dir.path());
+    let report = monitor.finish();
+    assert!(report.shard_resets >= 1, "{report:?}");
+    // The doubt began and nothing put it right: the last word is a doubt.
+    assert_eq!(doubts(&out).last(), Some(&true), "{:?}", doubts(&out));
+}
+
+#[test]
+fn a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut monitor, state, out, blocks) = rebuilt_during_a_doubt(dir.path());
+    let at = At {
+        block: blocks[9].number,
+        tx: 0,
+    };
+    monitor.rolled_back(&state, at);
+    // A shard still behind is rebuilt at the next call after its backoff: wait that out.
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(450));
+        monitor.time_moved(&state, at);
+    }
+    // A fresh monitor over the same state is the reference: what a shard rebuilt in a doubt must equal.
+    let mut copy = state.clone();
+    let mut fresh = Monitor::start(&options(2), &mut copy).unwrap();
+    assert!(
+        monitor.units() == fresh.units(),
+        "units differ from a fresh start"
+    );
+    fresh.finish();
+    let report = monitor.finish();
+    assert!(report.shard_resets >= 1, "{report:?}");
+    assert_eq!(doubts(&out).last(), Some(&false), "{:?}", doubts(&out));
+}

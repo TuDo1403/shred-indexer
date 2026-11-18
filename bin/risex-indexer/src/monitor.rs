@@ -439,7 +439,9 @@ impl Monitor {
             }
             let mut updates = Vec::new();
             self.publisher
-                .republish(state, shard, &mut |_, update| updates.push(update));
+                .republish(state, shard, self.suspect, &mut |_, update| {
+                    updates.push(update)
+                });
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
             };

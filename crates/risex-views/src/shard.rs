@@ -6,12 +6,12 @@
 //! verdicts only through [`crate::verdicts`], which is the margin arithmetic the views use.
 
 use crate::{
+    HashMap, HashSet,
     publish::{At, Update},
     risk::{LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from},
     wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
-use std::collections::{HashMap, HashSet};
 
 /// A unit whose verdict changed. A unit that stops being unhealthy, or stops existing, changes to
 /// [`Verdict::Healthy`].
@@ -54,6 +54,10 @@ pub struct Shard {
     bookless_changed: bool,
     suspect: Option<At>,
     dirty_users: Vec<u32>,
+    /// Buffers kept between commits and records so that they are allocated once: the accounts a mark move
+    /// woke, and the leg contributions a record keeps while the old list is swapped out.
+    woken: Vec<u32>,
+    kept: Vec<Option<(u64, LegUnit)>>,
     /// Markets whose row changed since the last commit, and by how much the mark moved when that is the only
     /// thing that changed (`None`: something else did, and every holder is checked).
     dirty_markets: Vec<(u16, Option<U256>)>,
@@ -174,11 +178,13 @@ impl Shard {
         let old = self.records.insert(user, record);
         let new = &self.records[&user];
         // What a leg contributed is kept where the new record has the very same leg. Legs are by ascending
-        // market in both.
-        let mut kept = vec![None; new.legs.len()];
+        // market in both. The list is built in `self.kept` and swapped with the account's, so that neither
+        // is allocated again.
+        self.kept.clear();
+        self.kept.resize(new.legs.len(), None);
         if let (Some(old), Some(held)) = (old.as_ref(), self.units.get(&user)) {
             let mut at = 0;
-            for (slot, leg) in kept.iter_mut().zip(&new.legs) {
+            for (slot, leg) in self.kept.iter_mut().zip(&new.legs) {
                 while at < old.legs.len() && old.legs[at].market < leg.market {
                     at += 1;
                 }
@@ -187,7 +193,12 @@ impl Shard {
                 }
             }
         }
-        self.units.insert(user, kept);
+        match self.units.get_mut(&user) {
+            Some(held) => std::mem::swap(held, &mut self.kept),
+            None => {
+                self.units.insert(user, std::mem::take(&mut self.kept));
+            }
+        }
         for leg in old.iter().flat_map(|old| &old.legs) {
             if !new.legs.iter().any(|kept| kept.market == leg.market)
                 && let Some(set) = self.holders.get_mut(&leg.market)
@@ -205,13 +216,14 @@ impl Shard {
         let was = self.bookless;
         self.bookless = self.table.has_bookless();
         self.bookless_changed |= was != self.bookless;
+        // Both lists are emptied and put back below, so the next transaction pushes into the same memory.
         let mut users = std::mem::take(&mut self.dirty_users);
-        let markets = std::mem::take(&mut self.dirty_markets);
+        let mut markets = std::mem::take(&mut self.dirty_markets);
         // The marks that moved, and nothing else of their rows: the thresholds say whom that wakes.
-        let mut woken = Vec::new();
+        self.woken.clear();
         for &(market, moved) in &markets {
             if let (Some(distance), Some(wake)) = (moved, self.wake.as_mut()) {
-                wake.moved(market, distance, &mut woken);
+                wake.moved(market, distance, &mut self.woken);
             }
         }
         if was && !self.bookless {
@@ -224,10 +236,10 @@ impl Shard {
                     !list.is_empty()
                 });
             }
-            users.extend(woken);
+            users.extend(self.woken.iter().copied());
             // Any other change of a market is a new input for all its holders; they are checked once
             // whatever else changed.
-            for (market, moved) in markets {
+            for &(market, moved) in &markets {
                 if (moved.is_none() || self.wake.is_none())
                     && let Some(held) = self.holders.get(&market)
                 {
@@ -237,9 +249,13 @@ impl Shard {
         }
         users.sort_unstable();
         users.dedup();
-        for user in users {
+        for &user in &users {
             self.recheck(user, changes);
         }
+        users.clear();
+        markets.clear();
+        self.dirty_users = users;
+        self.dirty_markets = markets;
     }
 
     /// Checks the account's units against its record and the table, and reports what changed.
@@ -273,6 +289,7 @@ impl Shard {
         if self.bookless {
             self.scratch.retain(|unit| unit.market.is_some());
         }
+        // The account's old list is read below and then refilled with the new one.
         let old = self.tracked.remove(&user).unwrap_or_default();
         let held = |market: Option<u16>| {
             old.iter()
@@ -304,12 +321,14 @@ impl Shard {
                 }));
             }
         }
-        let unhealthy: Vec<UnitVerdict> = self
-            .scratch
-            .iter()
-            .filter(|unit| unit.verdict != Verdict::Healthy)
-            .copied()
-            .collect();
+        let mut unhealthy = old;
+        unhealthy.clear();
+        unhealthy.extend(
+            self.scratch
+                .iter()
+                .filter(|unit| unit.verdict != Verdict::Healthy)
+                .copied(),
+        );
         if !unhealthy.is_empty() {
             self.tracked.insert(user, unhealthy);
         }

@@ -20,3 +20,10 @@ pub use risk::{
 };
 pub use shard::{Change, Shard};
 pub use sweep::{sweep, unhealthy};
+
+/// The shard's and the wake filter's hash maps. Their keys are ids, looked up several times per transaction,
+/// and `foldhash` is much faster on them than the default `SipHash`; it is still seeded at random, so nothing
+/// may depend on the order of iteration (as before).
+pub(crate) type HashMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::RandomState>;
+/// See [`HashMap`].
+pub(crate) type HashSet<T> = std::collections::HashSet<T, foldhash::fast::RandomState>;

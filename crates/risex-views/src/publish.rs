@@ -3,9 +3,8 @@
 //! transaction touched: nothing here grows with the number of accounts, except the rare event that has to
 //! (a book appearing, a market's grid or maximum leverage changing).
 
-use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record};
+use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
 use risex_state::{state::State, touched::Touched};
-use std::collections::BTreeSet;
 
 /// A position in the transaction stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,8 +66,11 @@ pub struct Publisher {
     /// What was published since the last seal: a rollback publishes it again from the restored state.
     /// By the block of the transaction that published them: a seal confirms the blocks up to it, and pending
     /// is routinely ahead, so what it published for later blocks must still be published again by a rollback.
-    users_since_seal: BTreeSet<(u64, u32)>,
-    markets_since_seal: BTreeSet<(u64, u16)>,
+    ///
+    /// Lists in publishing order, which may repeat an entry that was not the last pushed: a rollback sorts and
+    /// removes the repeats, and a seal drops the sealed blocks, so a push is not a tree node.
+    users_since_seal: Vec<(u64, u32)>,
+    markets_since_seal: Vec<(u64, u16)>,
     /// The block being published.
     block: u64,
     /// What the transactions noted since the last flush touched, and how many they are.
@@ -81,6 +83,8 @@ pub struct Publisher {
     last_touched: usize,
     /// The users to publish at one flush, reused.
     users: Vec<u32>,
+    /// The markets of the record being made, reused.
+    markets: Vec<u16>,
     /// How many market rows [`Publisher::flush`] and [`Publisher::time_moved`] compared with the published.
     rows_compared: u64,
 }
@@ -94,8 +98,8 @@ impl Publisher {
             shards,
             table: MarketTable::new(),
             shapes: Vec::new(),
-            users_since_seal: BTreeSet::new(),
-            markets_since_seal: BTreeSet::new(),
+            users_since_seal: Vec::new(),
+            markets_since_seal: Vec::new(),
             block: 0,
             noted: Touched::default(),
             noted_txs: 0,
@@ -103,6 +107,7 @@ impl Publisher {
             scratch: Touched::default(),
             last_touched: 0,
             users: Vec::new(),
+            markets: Vec::new(),
             rows_compared: 0,
         }
     }
@@ -153,7 +158,10 @@ impl Publisher {
         }
         for user in active_users(state) {
             if shard_of(user, self.shards) == shard {
-                emit(Some(shard), Update::Record(record(state, user)));
+                emit(
+                    Some(shard),
+                    Update::Record(record_with(state, user, &mut self.markets)),
+                );
             }
         }
         if let Some(at) = suspect {
@@ -238,11 +246,13 @@ impl Publisher {
         debug_assert_eq!(self.noted_txs, 0, "the time moves with notes not flushed");
         // In release the note is published first, as the caller should have done (free when none is noted).
         self.flush(state, emit);
-        let mut users = Vec::new();
+        let mut users = std::mem::take(&mut self.users);
+        users.clear();
         for (market, _) in state.markets() {
             self.publish_checked(state, market, &mut users, emit);
         }
         self.publish_users(state, &mut users, emit);
+        self.users = users;
         emit(None, Update::Commit);
     }
 
@@ -268,23 +278,28 @@ impl Publisher {
     /// Pending was replaced by sealed. Publishes again, from the restored state, what was published since the
     /// last seal, then tells the shards the doubt is over.
     pub fn rolled_back(&mut self, state: &State, emit: Emit<'_>) {
-        let mut markets: BTreeSet<u16> = std::mem::take(&mut self.markets_since_seal)
+        let mut markets: Vec<u16> = std::mem::take(&mut self.markets_since_seal)
             .into_iter()
             .map(|(_, market)| market)
             .collect();
-        let mut users: BTreeSet<u32> = std::mem::take(&mut self.users_since_seal)
+        let mut users: Vec<u32> = std::mem::take(&mut self.users_since_seal)
             .into_iter()
             .map(|(_, user)| user)
             .collect();
         // What was noted and not flushed was never published: the shards hold its accounts as they were before
         // it, which is what the restored state holds unless it differs, and then it is published as the rest.
-        users.extend(self.noted.users.drain(..));
-        markets.extend(self.noted.markets.drain(..));
+        users.append(&mut self.noted.users);
+        markets.append(&mut self.noted.markets);
         if std::mem::take(&mut self.noted.oracle) {
             markets.extend(state.markets().map(|(market, _)| market));
         }
         self.noted_txs = 0;
         self.suspect = None;
+        // Ascending and once each, as the sets this was before.
+        markets.sort_unstable();
+        markets.dedup();
+        users.sort_unstable();
+        users.dedup();
         for market in markets {
             self.publish_market(state, market, emit);
         }
@@ -314,7 +329,7 @@ impl Publisher {
         // of the market is unknown by its row alone; when it comes back, the records are stale.
         let after = self.shape(market);
         if after != before && after.is_some_and(|shape| shape.grid.is_some()) {
-            users.extend(holders_of(state, market));
+            holders_into(state, market, users);
         }
     }
 
@@ -337,7 +352,9 @@ impl Publisher {
         }
         if self.table.get(market) != Some(&row) {
             self.table.set(row);
-            self.markets_since_seal.insert((self.block, market));
+            if self.markets_since_seal.last() != Some(&(self.block, market)) {
+                self.markets_since_seal.push((self.block, market));
+            }
             emit(None, Update::Market(row));
         }
     }
@@ -351,25 +368,27 @@ impl Publisher {
     }
 
     fn publish_user(&mut self, state: &State, user: u32, emit: Emit<'_>) {
-        self.users_since_seal.insert((self.block, user));
+        if self.users_since_seal.last() != Some(&(self.block, user)) {
+            self.users_since_seal.push((self.block, user));
+        }
         emit(
             Some(shard_of(user, self.shards)),
-            Update::Record(record(state, user)),
+            Update::Record(record_with(state, user, &mut self.markets)),
         );
     }
 }
 
-/// The users with a position with a size in `market`, or an order in its book.
-fn holders_of(state: &State, market: u16) -> Vec<u32> {
-    let mut users: Vec<u32> = state
-        .positions()
-        .filter(|((m, _), position)| *m == market && position.size != 0)
-        .map(|((_, user), _)| user)
-        .collect();
+/// Adds to `users` those with a position with a size in `market`, or an order in its book.
+fn holders_into(state: &State, market: u16, users: &mut Vec<u32>) {
+    users.extend(
+        state
+            .positions()
+            .filter(|((m, _), position)| *m == market && position.size != 0)
+            .map(|((_, user), _)| user),
+    );
     if let Some(book) = state.book(market) {
         users.extend(book.orders().map(|(id, _)| id.owner()));
     }
-    users
 }
 
 /// The accounts a full pass lists: with a non-zero balance, a position with a size, or an order. Ascending.

@@ -287,3 +287,21 @@ fn a_seal_leaves_what_pending_published_for_later_blocks_to_a_rollback() {
     assert_equals_sweep(&monitor, &s);
     assert!(monitor.units().is_empty());
 }
+
+#[test]
+fn a_second_commit_sees_none_of_the_first_commits_dirty_set() {
+    let mut s = two_markets();
+    let mut monitor = Monitor::start(&mut s, 1);
+    s.set_balance(USDC, 7, i(-60 * W));
+    assert_eq!(unhealthy(&monitor.after_tx(&mut s, false)), [(7, None)]);
+    // The first transaction left its users and markets in the shard's buffers; the second names only its own.
+    s.set_balance(USDC, 8, i(-60 * W));
+    let before = monitor.rechecks();
+    assert_eq!(unhealthy(&monitor.after_tx(&mut s, false)), [(8, None)]);
+    assert_eq!(
+        monitor.rechecks() - before,
+        1,
+        "user 7 is not checked again"
+    );
+    assert_equals_sweep(&monitor, &s);
+}

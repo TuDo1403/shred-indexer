@@ -13,6 +13,8 @@ version = "0.1.0"
 debug = "line-tables-only"
 lto = "thin"
 codegen-units = 1
+# An arithmetic overflow in a release build panics instead of wrapping: a wrong figure is not kept silently.
+overflow-checks = true
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"

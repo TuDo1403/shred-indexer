@@ -206,6 +206,12 @@ impl Oracle {
         if !self.is_seeded(market) {
             return None;
         }
+        self.prices_of_seeded(market, now)
+    }
+
+    /// [`Oracle::prices`] for a market the caller has just found [`Oracle::is_seeded`]: the check is not
+    /// made again.
+    pub(crate) fn prices_of_seeded(&self, market: u16, now: u64) -> Option<Prices> {
         let m = self.markets.get(&market)?;
         let index = self.feeds.get(&m.index_feed?)?.price(now)?;
         let external = self.feeds.get(&m.mark_feed?)?.price(now)?;

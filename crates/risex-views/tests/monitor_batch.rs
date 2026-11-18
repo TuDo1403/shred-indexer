@@ -220,3 +220,31 @@ fn a_note_outstanding_at_a_time_move_is_published_before_the_rows() {
     assert_eq!(sent[last].1, Update::Commit);
     assert!(record < last);
 }
+
+#[test]
+fn a_rollback_republishes_each_user_touched_since_the_seal_once() {
+    let (mut s, mut publisher) = started();
+    let sealed = s.clone();
+    // One account touched by three transactions of one block, each flushed alone.
+    for (tx, balance) in [(0, -10), (1, -20), (2, -30)] {
+        s.set_balance(USDC, USER, i(balance * W));
+        publisher.note_tx(&mut s, false, At { block: 1, tx });
+        publisher.flush(&s, &mut |_, _| {});
+    }
+    let republished = updates(|emit| publisher.rolled_back(&sealed, emit));
+    let records: Vec<u32> = republished
+        .iter()
+        .filter_map(|(_, update)| match update {
+            Update::Record(record) => Some(record.user),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(records, [USER]);
+    // Nothing is left to republish: a second rollback publishes no record.
+    let again = updates(|emit| publisher.rolled_back(&sealed, emit));
+    assert!(
+        again
+            .iter()
+            .all(|(_, update)| !matches!(update, Update::Record(_)))
+    );
+}

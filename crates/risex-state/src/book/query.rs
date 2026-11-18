@@ -167,6 +167,11 @@ impl Book {
     /// or of one of its orders (see `Book::pending`): a lookup while nothing that is pending has changed, equal to
     /// [`Self::projected_chunks_from_scratch`] always.
     pub fn projected_chunks(&self, user: u32) -> Result<Vec<ProjectedChunk>, BookError> {
+        self.projected_chunks_in(user).map(<[_]>::to_vec)
+    }
+
+    /// [`Self::projected_chunks`] borrowed from the view: no copy of the chunks, `&[]` for a user with none.
+    pub fn projected_chunks_in(&self, user: u32) -> Result<&[ProjectedChunk], BookError> {
         match self.pending.get_or_build(|| {
             let mut by_maker: crate::HashMap<u32, Vec<ProjectedChunk>> = crate::HashMap::default();
             for (maker, chunk) in self.projected_fills()? {
@@ -174,7 +179,7 @@ impl Book {
             }
             Ok(by_maker)
         }) {
-            Ok(by_maker) => Ok(by_maker.get(&user).cloned().unwrap_or_default()),
+            Ok(by_maker) => Ok(by_maker.get(&user).map_or(&[][..], Vec::as_slice)),
             Err(error) => Err(*error),
         }
     }

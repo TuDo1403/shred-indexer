@@ -2,31 +2,86 @@
 //! shred stream and `probe record` deliver it). Quantities arrive as JSON
 //! numbers or `0x` hex strings.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+};
 
 use alloy::primitives::{Address, B256, Bytes, U256};
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize, Deserializer,
+    de::{
+        MapAccess, SeqAccess, Visitor,
+        value::{MapAccessDeserializer, SeqAccessDeserializer},
+    },
+};
 use serde_json::Value;
 
-/// JSON numbers or `0x` hex strings.
-fn as_u64(v: &Value) -> Option<u64> {
-    match v {
-        Value::Number(n) => n.as_u64(),
-        Value::String(s) => u64::from_str_radix(s.strip_prefix("0x")?, 16).ok(),
-        _ => None,
+/// A quantity read straight from the JSON, without building a `Value` (which copies a string to hold it):
+/// a non-negative integer or a `0x` hex string is `Ok`; anything else is `Err` with the value as JSON, for the
+/// error message.
+struct Quantity;
+
+impl<'de> Visitor<'de> for Quantity {
+    type Value = Result<u64, String>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a number or a 0x quantity")
+    }
+
+    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
+        Ok(Ok(n))
+    }
+
+    fn visit_i64<E>(self, n: i64) -> Result<Self::Value, E> {
+        Ok(Err(n.to_string()))
+    }
+
+    fn visit_f64<E>(self, n: f64) -> Result<Self::Value, E> {
+        Ok(Err(n.to_string()))
+    }
+
+    fn visit_bool<E>(self, b: bool) -> Result<Self::Value, E> {
+        Ok(Err(b.to_string()))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(Err("null".to_owned()))
+    }
+
+    fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
+        Ok(s.strip_prefix("0x")
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .ok_or_else(|| Value::from(s).to_string()))
+    }
+
+    // An array or an object is not a quantity, but it is still read to its end.
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        Ok(Err(
+            Value::deserialize(SeqAccessDeserializer::new(seq))?.to_string()
+        ))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        Ok(Err(
+            Value::deserialize(MapAccessDeserializer::new(map))?.to_string()
+        ))
     }
 }
 
 pub(super) fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
-    let v = Value::deserialize(d)?;
-    as_u64(&v)
-        .and_then(|n| T::try_from(n).ok())
-        .ok_or_else(|| serde::de::Error::custom(format!("not a number or 0x quantity: {v}")))
+    let bad = |shown: &dyn fmt::Display| {
+        serde::de::Error::custom(format!("not a number or 0x quantity: {shown}"))
+    };
+    match d.deserialize_any(Quantity)? {
+        Ok(n) => T::try_from(n).map_err(|_| bad(&n)),
+        Err(shown) => Err(bad(&shown)),
+    }
 }
 
 /// A receipt status that is not a quantity reads as "not successful".
 fn quantity_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
-    Ok(as_u64(&Value::deserialize(d)?))
+    Ok(d.deserialize_any(Quantity)?.ok())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -105,7 +160,7 @@ impl ShredTx {
 
 use std::sync::Arc;
 
-use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::de::IgnoredAny;
 
 /// The text of a shred's `stateChanges`, kept as it came and decoded only for one contract and only when asked.
 /// Cloning shares the text.

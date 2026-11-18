@@ -51,7 +51,8 @@ bin/
 Each crate and binary has a `DESIGN.md` beside its `Cargo.toml`: modules, key types, mechanism, invariants,
 decisions, failure modes, tests and known limits.
 
-Dependencies point one way: `abi → state → views`, `source → order`, and the binaries join them. The pure
+Dependencies point one way: `abi → state → views → monitor`, `source → order → reducer`, and the binaries join them
+(`risex-audit` links the reducer and not the service). The pure
 crates (`order`, `state`, `views`) hold all the logic and none of the I/O, which is what lets every proof in
 §8 replay recorded chain data offline. `risex-source` has two features (`rpc`, `shred`) so that the readers
 of the log link no HTTP or WebSocket client.

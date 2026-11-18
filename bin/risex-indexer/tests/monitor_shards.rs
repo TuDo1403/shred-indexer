@@ -2,6 +2,8 @@
 //! reset and equals a fresh start, and the loop never waits for one.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -9,6 +11,7 @@ use std::{
 };
 
 use alloy::primitives::{I256, U256};
+use common::monitor_options;
 use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::state::State;
 use risex_views::{At, Publisher, Update, Verdict, sweep, unhealthy};
@@ -45,16 +48,11 @@ fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
     m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
 }
 
-const fn options(shards: usize) -> MonitorOptions {
+fn options(shards: usize) -> MonitorOptions {
     MonitorOptions {
         shards,
-        wake: true,
-        queue: 1_024,
         shard_queue: 4_096,
-        batch: 1,
-        out: None,
-        hold: None,
-        shard_hold: None,
+        ..monitor_options()
     }
 }
 

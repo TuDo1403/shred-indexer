@@ -2,8 +2,11 @@
 //! time moves and at every flush the units equal the full pass.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use std::path::Path;
 
+use common::monitor_options;
 use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::{margin::Health, state::State};
 use risex_views::{At, Verdict, sweep, unhealthy};
@@ -41,16 +44,10 @@ fn reference(state: &State) -> Vec<Unit> {
     units
 }
 
-const fn options(batch: usize) -> MonitorOptions {
+fn options(batch: usize) -> MonitorOptions {
     MonitorOptions {
-        shards: 1,
-        wake: true,
-        queue: 1_024,
-        shard_queue: 65_536,
         batch,
-        out: None,
-        hold: None,
-        shard_hold: None,
+        ..monitor_options()
     }
 }
 

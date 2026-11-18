@@ -8,50 +8,32 @@ use std::{
     future::pending,
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
-use common::{VecSource, shreds};
-use risex_abi::RisexEvents::{DepositedCollateral, WithdrawnCollateral};
-use risex_config::Emitters;
+use common::{
+    ALICE, CM, POLL, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, lines, monitor_options,
+    paths, shreds, with_snapshot_block,
+};
+use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
+    run::{BookConfigs, OnError, RunOptions, RunReport},
     start::choose_start,
 };
-use risex_source::{Block, TxLogs, shred::StreamItem};
-use risex_state::state::{Contracts, State};
-use tokio::sync::mpsc;
+use risex_source::{Block, TxLogs};
+use risex_state::state::State;
 
-const START: u64 = 100;
-const POLL: Duration = Duration::from_millis(10);
-const TOKEN: Address = Address::repeat_byte(0x70);
-const ALICE: Address = Address::repeat_byte(0xaa);
 const BOB: Address = Address::repeat_byte(0xbb);
-const CM: Address = Address::repeat_byte(3);
-const PM: Address = Address::repeat_byte(1);
-const SNAPSHOT_HASH: B256 = B256::repeat_byte(0xee);
 
 /// Alice (user 9) and Bob (user 10), and a token with 6 decimals.
 fn state() -> State {
-    let contract = Address::repeat_byte;
-    let mut state = State::new(Contracts {
-        perps_manager: contract(1),
-        orders_manager: contract(2),
-        collateral_manager: CM,
-        fee_manager: contract(4),
-        funding: contract(5),
-        account_registry: contract(6),
-        oracle: contract(7),
-        stork: contract(8),
-    });
-    state.register(ALICE, 9);
+    let mut state = common::state();
     state.register(BOB, 10);
-    state.set_token_decimals(TOKEN, 6);
     state
 }
 
@@ -63,16 +45,6 @@ fn logs(seed: u8, tx_index: u32, data: alloy::primitives::LogData) -> TxLogs {
         first_log_index: 0,
         logs: vec![Log { address: CM, data }],
     }
-}
-
-fn deposit(seed: u8, receiver: Address) -> TxLogs {
-    let event = DepositedCollateral {
-        payer: receiver,
-        receiver,
-        token: TOKEN,
-        amount: U256::from(5_000_000),
-    };
-    logs(seed, 0, event.encode_log_data())
 }
 
 /// Bob withdraws more than he has: his Cross balance is negative with no margin to cover it.
@@ -113,32 +85,18 @@ impl BookConfigs for NoGrids {
 
 fn options(monitor: Option<MonitorOptions>) -> RunOptions {
     RunOptions {
-        chain_id: 4153,
         on_error: OnError::Continue,
-        snapshot_every: 0,
-        history_every: 0,
-        poll: POLL,
-        tracked: Emitters::parse(&format!(
-            "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
-        ))
-        .unwrap(),
         monitor,
-        sealed_queue: 1_024,
-        pending_thread: false,
-        exact: None,
+        ..common::options()
     }
 }
 
 fn monitor(dir: &Path) -> MonitorOptions {
     MonitorOptions {
-        shards: 1,
-        wake: true,
         queue: 64,
         shard_queue: 1_024,
-        batch: 1,
         out: Some(dir.join("changes.jsonl")),
-        hold: None,
-        shard_hold: None,
+        ..monitor_options()
     }
 }
 
@@ -152,42 +110,16 @@ async fn run_over(
     let snapshot = dir.join("in.snap");
     risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
-    let mut blocks = blocks;
-    blocks.push(Block {
-        parent_hash: None,
-        number: START - 1,
-        hash: SNAPSHOT_HASH,
-        timestamp: 999,
-        txs: Vec::new(),
-    });
     let source = VecSource {
-        blocks,
+        blocks: with_snapshot_block(blocks),
         latency: POLL,
     };
-    let (tx, rx) = mpsc::channel(256);
-    for shred in shreds {
-        let recv = Instant::now();
-        tx.send(StreamItem::Shred {
-            shred,
-            recv,
-            parsed: recv,
-            storage: None,
-        })
-        .await
-        .unwrap();
-    }
-    drop(tx);
-    let paths = RunPaths {
-        out_snapshot: dir.join("out.snap"),
-        out: dir.join("run"),
-        log: None,
-    };
-    run(
-        &paths,
-        options,
+    common::run_started(
+        &paths(dir),
         start,
-        rx,
         source,
+        shreds,
+        options,
         &NoGrids,
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
@@ -201,14 +133,6 @@ async fn run_over(
 fn unhealthy_in(dir: &Path) -> u64 {
     let (_, state) = risex_store::read(&dir.join("out.snap")).unwrap();
     risex_views::unhealthy(&risex_views::sweep(&state)).len() as u64
-}
-
-fn lines(dir: &Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(dir.join("changes.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
 }
 
 #[tokio::test(start_paused = true)]

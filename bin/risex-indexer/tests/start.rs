@@ -1,40 +1,21 @@
 //! Choosing where a run starts: the indexer's own snapshot, or what the event log can reach.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use std::{fs, path::Path};
 
 use alloy::{
-    primitives::{Address, B256, Log, U256},
+    primitives::{B256, Log, U256},
     sol_types::SolEvent,
 };
+use common::{ALICE, CM, TOKEN, state};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_history::{Coverage, add_anchor, apply_block, record_stop};
 use risex_indexer::start::{StartFrom, choose_start};
 use risex_log::{LoggedBlock, Meta, OpenSegment};
 use risex_source::{Block, TxLogs};
-use risex_state::state::{Contracts, State};
-
-const TOKEN: Address = Address::repeat_byte(0x70);
-const ALICE: Address = Address::repeat_byte(0xaa);
-const CM: Address = Address::repeat_byte(3);
-
-/// One registered account and a token with 6 decimals.
-fn state() -> State {
-    let contract = Address::repeat_byte;
-    let mut state = State::new(Contracts {
-        perps_manager: contract(1),
-        orders_manager: contract(2),
-        collateral_manager: CM,
-        fee_manager: contract(4),
-        funding: contract(5),
-        account_registry: contract(6),
-        oracle: contract(7),
-        stork: contract(8),
-    });
-    state.register(ALICE, 9);
-    state.set_token_decimals(TOKEN, 6);
-    state
-}
+use risex_state::state::State;
 
 /// Block `number`: one deposit of ALICE, of an amount that depends on the number.
 fn block(number: u64) -> Block {

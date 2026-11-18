@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{GatedSource, shreds};
+use common::{GatedSource, env, shreds};
 use risex_config::Emitters;
 use risex_history::History;
 use risex_indexer::{
@@ -28,10 +28,6 @@ use risex_indexer::{
 use risex_source::{Block, shred::StreamItem};
 use risex_store::{Header, SCHEMA_VERSION, reducer_version};
 use tokio::sync::mpsc;
-
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
 
 /// The log holds every grid the run could ask about: nothing is confirmed against a node here.
 struct NoBooks;

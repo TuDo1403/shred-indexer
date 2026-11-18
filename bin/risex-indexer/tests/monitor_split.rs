@@ -20,8 +20,9 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, CM, GatedSource, SNAPSHOT_HASH, START, blocks, blocks_opening_a_market, deposit,
-    options, own_snapshot, paths, run_from_logged, shreds, state, with_snapshot_block,
+    ALICE, CM, GatedSource, SNAPSHOT_HASH, START, SlowBook, blocks, blocks_opening_a_market,
+    deposit, lines, monitor_options, options, own_snapshot, paths, run_from_logged, shreds, state,
+    with_snapshot_block,
 };
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
@@ -31,16 +32,6 @@ use risex_indexer::{
 };
 use risex_source::{Block, TxLogs, shred::StreamItem};
 use tokio::sync::mpsc;
-
-/// An order book that stores every market on the grid `(5, 6)` and answers after three seconds.
-struct SlowBook;
-
-impl BookConfigs for SlowBook {
-    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        Ok((5, 6))
-    }
-}
 
 /// An order book that disagrees with the grid every market opens on.
 struct OtherGrid;
@@ -75,25 +66,13 @@ fn monitored(dir: &Path, on_error: OnError) -> RunOptions {
     RunOptions {
         on_error,
         monitor: Some(MonitorOptions {
-            shards: 1,
-            wake: true,
             queue: 64,
             shard_queue: 1_024,
-            batch: 1,
             out: Some(dir.join("changes.jsonl")),
-            hold: None,
-            shard_hold: None,
+            ..monitor_options()
         }),
         ..options()
     }
-}
-
-fn lines(dir: &Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(dir.join("changes.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
 }
 
 /// Block START + 1 opens a market whose grid check takes the sealed side three seconds, and the next block
@@ -132,13 +111,14 @@ async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
         .unwrap();
     }
     let run_paths = paths(dir.path());
+    let books = SlowBook(Duration::from_secs(3));
     let run = Box::pin(run(
         &run_paths,
         &options,
         start,
         rx,
         source,
-        &SlowBook,
+        &books,
         tokio::time::sleep(Duration::from_secs(10)),
         pending(),
         None,

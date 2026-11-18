@@ -8,6 +8,9 @@
 //! cargo test --release -p risex-indexer --test monitor_log -- --ignored --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
+use common::{env, monitor_options};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -17,10 +20,6 @@ use alloy::primitives::{I256, U256};
 use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::{margin::Health, state::State};
 use risex_views::{At, Verdict, sweep, unhealthy};
-
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
 
 fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
     let scale = |x: U256| x * U256::from(num) / U256::from(den);
@@ -96,12 +95,8 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
         &MonitorOptions {
             shards,
             wake,
-            queue: 1_024,
-            shard_queue: 65_536,
             batch,
-            out: None,
-            hold: None,
-            shard_hold: None,
+            ..monitor_options()
         },
         &mut state,
     )

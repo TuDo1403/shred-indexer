@@ -7,16 +7,15 @@
 //! cargo test --release -p risex-indexer --test monitor_touched -- --ignored --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
+use common::env;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
 };
 
 use risex_state::{state::State, touched::Touched};
-
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
 
 /// What one account has in the books: resting orders and pending fills, over every market.
 fn size_of(state: &State, user: u32) -> (usize, usize) {

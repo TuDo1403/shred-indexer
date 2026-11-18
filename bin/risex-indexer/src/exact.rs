@@ -141,24 +141,18 @@ impl Exact {
         reducer: &mut Reducer,
         storage: Option<&std::sync::Arc<str>>,
     ) {
-        if let (Some(exact), Some(storage), false) = (exact, storage, reducer.open.is_empty()) {
-            exact.patch_shred(reducer, storage);
-        }
-    }
-
-    /// [`Self::patch`] with the words of one shred, given as the text the stream kept. A text that does not
-    /// decode settles nothing: the marks stay and are counted.
-    pub fn patch_shred(&mut self, reducer: &mut Reducer, storage: &std::sync::Arc<str>) {
+        let (Some(exact), Some(storage), false) = (exact, storage, reducer.open.is_empty()) else {
+            return;
+        };
+        // A text that does not decode settles nothing: the marks stay and are counted.
         match shred_words(
             &RawStorage::from_text(std::sync::Arc::clone(storage)),
-            &self.contracts,
+            &exact.contracts,
         ) {
-            Ok(words) => {
-                self.patch(reducer, &words);
-            }
+            Ok(words) => exact.patch(reducer, &words),
             Err(error) => {
                 warn!(%error, "the storage words of a shred do not decode");
-                self.unpatched += reducer.open.len() as u64;
+                exact.unpatched += reducer.open.len() as u64;
                 reducer.open.clear();
             }
         }

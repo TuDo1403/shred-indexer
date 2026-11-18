@@ -68,19 +68,6 @@ pub fn shred_words(
     Ok(words)
 }
 
-/// One mark that a patch settled.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Patched {
-    /// Market of the mark.
-    pub market: u16,
-    /// Owner of the position.
-    pub user: u32,
-    /// The mark.
-    pub why: Inexact,
-    /// How many fields of the state were set.
-    pub fields: u8,
-}
-
 /// The layout files, and how many marks were settled and how many were left.
 #[derive(Debug)]
 pub struct Exact {
@@ -188,8 +175,7 @@ impl Exact {
 
     /// Settles the reducer's open marks from `words`, and empties the list. A mark that could not be settled
     /// stays marked in the state and is counted in `unpatched`.
-    pub fn patch(&mut self, reducer: &mut Reducer, words: &dyn Words) -> Vec<Patched> {
-        let mut settled = Vec::new();
+    pub fn patch(&mut self, reducer: &mut Reducer, words: &dyn Words) {
         for (market, user, why) in std::mem::take(&mut reducer.open) {
             let prior = reducer
                 .open_gaps
@@ -200,12 +186,6 @@ impl Exact {
                 Some(fields) => {
                     self.patched += 1;
                     debug!(market, user, ?why, fields, "a mark settled from storage");
-                    settled.push(Patched {
-                        market,
-                        user,
-                        why,
-                        fields,
-                    });
                 }
                 None => {
                     // Counted in `unpatched`: a market without a book raises one per resting placement.
@@ -221,7 +201,6 @@ impl Exact {
         }
         // They belonged to the marks just settled: a later mark of the account starts from what this left.
         reducer.open_gaps.clear();
-        settled
     }
 
     /// The fields set, `None` when the mark is left.
@@ -394,8 +373,8 @@ mod tests {
         let slot = exact.slots().gaps(MARKET, USER).unwrap();
         let word = U256::from(5) | (U256::from(7) << 128);
         let words = std::collections::HashMap::from([((contracts().perps_manager, slot), word)]);
-        let settled = exact.patch(&mut r, &words);
-        assert_eq!(settled.len(), 1);
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 1);
         assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 5, ask: 7 }));
         assert_eq!((exact.patched, exact.unpatched), (1, 0));
         assert!(r.open.is_empty());
@@ -408,7 +387,8 @@ mod tests {
         let mut r = reducer(&[Inexact::RestingGap]);
         r.open_gaps.push((MARKET, USER, Gaps { bid: 3, ask: 4 }));
         let words = std::collections::HashMap::new();
-        assert_eq!(exact.patch(&mut r, &words).len(), 1);
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 1);
         assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 3, ask: 4 }));
         assert_eq!((exact.patched, exact.unpatched), (1, 0));
         assert_eq!(
@@ -442,7 +422,8 @@ mod tests {
         let mut exact = exact();
         let mut r = reducer(&[Inexact::RestingGap]);
         let words = std::collections::HashMap::new();
-        assert!(exact.patch(&mut r, &words).is_empty());
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 0);
         assert_eq!(r.state.gaps(MARKET, USER), None);
         assert_eq!((exact.patched, exact.unpatched), (0, 1));
     }
@@ -472,8 +453,8 @@ mod tests {
             ((cm, b2.slot), U256::from(80)),
             ((pm, oi.slot), placed(&oi, U256::from(13))),
         ]);
-        let settled = exact.patch(&mut r, &words);
-        assert_eq!(settled.len(), 1);
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 1);
         let p = r.state.position(MARKET, USER);
         assert_eq!((p.size, p.quote), (-3, 300));
         assert_eq!(
@@ -495,7 +476,8 @@ mod tests {
             (contracts().collateral_manager, slot),
             U256::from(1),
         )]);
-        assert!(exact.patch(&mut r, &words).is_empty());
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 0);
         assert_eq!(r.state.position(MARKET, USER).size, 4);
         assert_eq!(r.state.balance(TOKEN, USER), I256::unchecked_from(100));
         assert_eq!((exact.patched, exact.unpatched), (0, 1));
@@ -510,7 +492,8 @@ mod tests {
         let [_, second] = exact.slots().position(MARKET, USER).unwrap();
         let w1 = (U256::from(5) << 128) | (U256::from(1) << 136) | (U256::from(21) << 144);
         let words = std::collections::HashMap::from([((contracts().perps_manager, second), w1)]);
-        assert_eq!(exact.patch(&mut r, &words).len(), 1);
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 1);
         let p = r.state.position(MARKET, USER);
         assert_eq!(p.isolated_balance, 21);
         assert_eq!(p.size, 4, "the first word is not listed: the size stands");
@@ -526,14 +509,11 @@ mod tests {
         let [first, _] = exact.slots().position(MARKET, USER).unwrap();
         let words =
             std::collections::HashMap::from([((contracts().perps_manager, first), U256::from(1))]);
-        assert!(exact.patch(&mut r, &words).is_empty());
-        assert!(
-            exact
-                .patch(
-                    &mut reducer(&[Inexact::IsolatedMakerCredit]),
-                    &std::collections::HashMap::new()
-                )
-                .is_empty()
+        exact.patch(&mut r, &words);
+        assert_eq!(exact.patched, 0);
+        exact.patch(
+            &mut reducer(&[Inexact::IsolatedMakerCredit]),
+            &std::collections::HashMap::new(),
         );
         assert_eq!(r.state.position(MARKET, USER).size, 4, "nothing was set");
         assert_eq!((exact.patched, exact.unpatched), (0, 2));

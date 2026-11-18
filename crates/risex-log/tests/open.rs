@@ -108,3 +108,56 @@ fn a_seal_that_stopped_before_removing_the_open_file_is_finished() {
     assert_eq!(open.range(), None);
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(0, 4)]);
 }
+
+/// An open segment of blocks `0..count`, and the file's length after the header and after each record.
+fn segment_with_lengths(dir: &std::path::Path, count: u64) -> Vec<u64> {
+    let path = dir.join("open.rxl");
+    let mut open = OpenSegment::open(dir, &meta()).unwrap();
+    let mut lengths = vec![std::fs::metadata(&path).unwrap().len()];
+    for number in 0..count {
+        open.append(&block(number)).unwrap();
+        lengths.push(std::fs::metadata(&path).unwrap().len());
+    }
+    lengths
+}
+
+#[test]
+fn damage_in_the_middle_is_an_error_and_nothing_is_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let lengths = segment_with_lengths(dir.path(), 5);
+    let path = dir.path().join("open.rxl");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // A byte of the second record's body.
+    bytes[(lengths[1] + 20) as usize] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    let error = OpenSegment::open(dir.path(), &meta()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            LogError::DamagedOpen { at, whole_after, .. } if at == lengths[1] && whole_after == lengths[2]
+        ),
+        "{error}"
+    );
+    // Three synced blocks follow the damage: they are still there.
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+/// Cutting the file of three records at any length leaves the records whole before the cut and no error: a
+/// crash can only tear the last record.
+#[test]
+fn every_truncation_point_reopens_to_the_whole_records_before_it() {
+    let source = tempfile::tempdir().unwrap();
+    let lengths = segment_with_lengths(source.path(), 3);
+    let bytes = std::fs::read(source.path().join("open.rxl")).unwrap();
+    for cut in 0..=bytes.len() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("open.rxl"), &bytes[..cut]).unwrap();
+        let open = OpenSegment::open(dir.path(), &meta()).unwrap();
+        let whole = lengths[1..]
+            .iter()
+            .filter(|&&end| end as usize <= cut)
+            .count() as u64;
+        let want = (whole > 0).then(|| (0, whole - 1));
+        assert_eq!(open.range(), want, "cut at {cut} of {}", bytes.len());
+    }
+}

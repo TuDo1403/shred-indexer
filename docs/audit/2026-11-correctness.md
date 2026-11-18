@@ -177,3 +177,21 @@ Two commit subjects are over the limit, and were not changed because the rule is
 
 The trailers: task 1's says 8 and its rise is 6; task 6's says 52 and a following empty commit states the other 109; task 11's says 6
 and its rise is 7. The sum (704) is one more than the rise (703).
+
+## 13. The whole-branch review
+
+A fresh reviewer read the branch (13 commits at the time) against the plan's review focus. Two Important findings were fixed, each in its
+own commit: a rollback after `--on-error continue` condemned the state restored pending from it and re-ended the doubt (the monitor is now told
+again after each rollback; the test failed first), and a rebuilt shard's full set carried the outbox's stale doubt (the outbox now takes the shard's;
+a unit test; the consumer-level test cannot see it, since one doubt is shared by all shards). A dead worker that was also behind was recounted at
+each recover; fixed with the second, untested. Deferred minors, none fixed:
+
+- `finish_monitor` does not tell a cause the run went on past if the last seal was the last item handled.
+- `restore` (rollback hand-over) and a stop without a hurry still wait on a stuck sealed side; the hurry covers the seal hand-over only.
+- `whole_record_after` accepts a "record" of eight chosen bytes and is about quadratic in a large torn tail.
+- The first reducer error of a pending block is a `warn!` on the shred path (one log line, once per block with an error).
+- The consumer flushes (a `write`, not an fsync) after each message, which makes overflows likelier in a burst; not measured.
+- The 60 s status line is still starved by a never-idle stream.
+- The split tests no longer compare a run with a sealed reducer error under `continue` with the reference follower.
+- Several commits carry more than one concern by their subjects (the monitor reporting, the store, the loop fairness).
+- `hide_secrets` does not cover a secret in the URL path; a fork stop is recorded at the block it was seen at.

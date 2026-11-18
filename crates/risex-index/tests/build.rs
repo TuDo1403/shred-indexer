@@ -8,10 +8,15 @@ use alloy::{
 };
 use risex_abi::RisexEvents as E;
 use risex_index::{
-    BUILDER_VERSION, Index, Pos, TABLES, Table,
+    BUILDER_VERSION, INDEX_DIR, Index, Pos, TABLES, Table,
     build::{BuildReport, build, build_index},
 };
 use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment, write_segment};
+
+#[test]
+fn the_index_directory_name_is_fixed() {
+    assert_eq!(INDEX_DIR, "index");
+}
 
 const fn tracked() -> Address {
     Address::repeat_byte(0xee)

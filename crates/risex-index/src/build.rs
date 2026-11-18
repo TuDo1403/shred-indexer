@@ -62,7 +62,7 @@ pub fn build(
     idle: Duration,
     stop: &AtomicBool,
 ) -> Result<BuildReport, IndexError> {
-    let index = Index::open(&log.join("index"))?;
+    let index = Index::open(&log.join(crate::INDEX_DIR))?;
     build_index(&index, log, once, idle, stop)
 }
 
@@ -162,7 +162,7 @@ fn merge(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
 
 fn sealed_segments(log: &Path) -> Result<Vec<(u64, u64)>, IndexError> {
     // A log whose first segment is not sealed yet has no `segments` directory.
-    if !log.join("segments").is_dir() {
+    if !log.join(risex_log::SEGMENTS_DIR).is_dir() {
         return Ok(Vec::new());
     }
     Ok(Reader::open(log)?.sealed())

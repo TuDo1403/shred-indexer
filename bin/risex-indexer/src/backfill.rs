@@ -226,7 +226,7 @@ where
 {
     tokio::pin!(stop);
     let began = Instant::now();
-    std::fs::create_dir_all(config.log.join("segments"))
+    std::fs::create_dir_all(config.log.join(risex_log::SEGMENTS_DIR))
         .wrap_err_with(|| format!("creating {}", config.log.display()))?;
     let mut report = BackfillReport::default();
     'passes: loop {

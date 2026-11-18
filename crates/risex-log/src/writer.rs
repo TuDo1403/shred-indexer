@@ -216,7 +216,7 @@ impl Appender {
         let open = OpenSegment::open(&config.dir, &config.meta)?;
         // From the names, not the contents: one rotted old segment must not stop the indexer from starting,
         // and the start-up does not grow with the number of segments.
-        let sealed = std::fs::read_dir(config.dir.join("segments"))?
+        let sealed = std::fs::read_dir(config.dir.join(crate::SEGMENTS_DIR))?
             .filter_map(|e| parse_sealed_name(e.ok()?.file_name().to_str()?))
             .map(|(_, last)| last);
         let end = sealed.chain(open.range().map(|(_, last)| last)).max();

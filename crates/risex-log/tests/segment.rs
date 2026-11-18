@@ -4,7 +4,13 @@
 mod common;
 
 use common::{append, block, seal};
-use risex_log::{LogError, Reader, write_segment};
+use risex_log::{LogError, OPEN_FILE, Reader, SEGMENTS_DIR, write_segment};
+
+#[test]
+fn the_names_on_disk_are_fixed() {
+    assert_eq!(SEGMENTS_DIR, "segments");
+    assert_eq!(OPEN_FILE, "open.rxl");
+}
 
 #[test]
 fn a_sealed_segment_reads_back_the_same_blocks() {

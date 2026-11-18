@@ -10,6 +10,11 @@
 
 use std::path::PathBuf;
 
+/// The directory of sealed segments in a log directory.
+pub const SEGMENTS_DIR: &str = "segments";
+/// The file of the open segment in a log directory.
+pub const OPEN_FILE: &str = "open.rxl";
+
 mod open;
 mod reader;
 mod record;

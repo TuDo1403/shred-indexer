@@ -5,7 +5,6 @@
 
 use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
 use risex_state::{state::State, touched::Touched};
-use std::collections::BTreeSet;
 
 /// A position in the transaction stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,8 +66,11 @@ pub struct Publisher {
     /// What was published since the last seal: a rollback publishes it again from the restored state.
     /// By the block of the transaction that published them: a seal confirms the blocks up to it, and pending
     /// is routinely ahead, so what it published for later blocks must still be published again by a rollback.
-    users_since_seal: BTreeSet<(u64, u32)>,
-    markets_since_seal: BTreeSet<(u64, u16)>,
+    ///
+    /// Lists in publishing order, which may repeat an entry that was not the last pushed: a rollback sorts and
+    /// removes the repeats, and a seal drops the sealed blocks, so a push is not a tree node.
+    users_since_seal: Vec<(u64, u32)>,
+    markets_since_seal: Vec<(u64, u16)>,
     /// The block being published.
     block: u64,
     /// What the transactions noted since the last flush touched, and how many they are.
@@ -96,8 +98,8 @@ impl Publisher {
             shards,
             table: MarketTable::new(),
             shapes: Vec::new(),
-            users_since_seal: BTreeSet::new(),
-            markets_since_seal: BTreeSet::new(),
+            users_since_seal: Vec::new(),
+            markets_since_seal: Vec::new(),
             block: 0,
             noted: Touched::default(),
             noted_txs: 0,
@@ -276,11 +278,11 @@ impl Publisher {
     /// Pending was replaced by sealed. Publishes again, from the restored state, what was published since the
     /// last seal, then tells the shards the doubt is over.
     pub fn rolled_back(&mut self, state: &State, emit: Emit<'_>) {
-        let mut markets: BTreeSet<u16> = std::mem::take(&mut self.markets_since_seal)
+        let mut markets: Vec<u16> = std::mem::take(&mut self.markets_since_seal)
             .into_iter()
             .map(|(_, market)| market)
             .collect();
-        let mut users: BTreeSet<u32> = std::mem::take(&mut self.users_since_seal)
+        let mut users: Vec<u32> = std::mem::take(&mut self.users_since_seal)
             .into_iter()
             .map(|(_, user)| user)
             .collect();
@@ -293,6 +295,11 @@ impl Publisher {
         }
         self.noted_txs = 0;
         self.suspect = None;
+        // Ascending and once each, as the sets this was before.
+        markets.sort_unstable();
+        markets.dedup();
+        users.sort_unstable();
+        users.dedup();
         for market in markets {
             self.publish_market(state, market, emit);
         }
@@ -345,7 +352,9 @@ impl Publisher {
         }
         if self.table.get(market) != Some(&row) {
             self.table.set(row);
-            self.markets_since_seal.insert((self.block, market));
+            if self.markets_since_seal.last() != Some(&(self.block, market)) {
+                self.markets_since_seal.push((self.block, market));
+            }
             emit(None, Update::Market(row));
         }
     }
@@ -359,7 +368,9 @@ impl Publisher {
     }
 
     fn publish_user(&mut self, state: &State, user: u32, emit: Emit<'_>) {
-        self.users_since_seal.insert((self.block, user));
+        if self.users_since_seal.last() != Some(&(self.block, user)) {
+            self.users_since_seal.push((self.block, user));
+        }
         emit(
             Some(shard_of(user, self.shards)),
             Update::Record(record_with(state, user, &mut self.markets)),

@@ -298,6 +298,10 @@ fn a_second_commit_sees_none_of_the_first_commits_dirty_set() {
     s.set_balance(USDC, 8, i(-60 * W));
     let before = monitor.rechecks();
     assert_eq!(unhealthy(&monitor.after_tx(&mut s, false)), [(8, None)]);
-    assert_eq!(monitor.rechecks() - before, 1, "user 7 is not checked again");
+    assert_eq!(
+        monitor.rechecks() - before,
+        1,
+        "user 7 is not checked again"
+    );
     assert_equals_sweep(&monitor, &s);
 }

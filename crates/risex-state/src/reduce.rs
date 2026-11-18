@@ -310,7 +310,11 @@ impl State {
             // seeded market must agree, "no price" included.
             Ev::OracleData(e) if *emitter == c.oracle => {
                 let seeded = self.oracle.is_seeded(e.marketId);
-                let mirrored = self.prices(e.marketId);
+                let mirrored = if seeded {
+                    self.oracle.prices_of_seeded(e.marketId, self.now)
+                } else {
+                    None
+                };
                 if seeded
                     && mirrored.is_none_or(|p| p.mark != e.markPrice || p.index != e.indexPrice)
                 {

@@ -149,7 +149,7 @@ fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) ->
 }
 
 /// Makes what was created, renamed or removed in `dir` durable.
-pub fn sync_dir(dir: &Path) -> io::Result<()> {
+fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 

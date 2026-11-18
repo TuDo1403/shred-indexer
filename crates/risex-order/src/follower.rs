@@ -59,11 +59,6 @@ impl<S: Apply + Clone> Follower<S> {
         &self.pending
     }
 
-    /// The pending state, to be drained of what it reports as touched.
-    pub const fn pending_mut(&mut self) -> &mut S {
-        &mut self.pending
-    }
-
     /// The state after the last sealed block.
     pub const fn sealed(&self) -> &S {
         &self.sealed

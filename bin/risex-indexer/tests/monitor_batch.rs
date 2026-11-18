@@ -4,44 +4,14 @@
 
 mod common;
 
-use std::path::Path;
-
 use common::monitor_options;
-use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
-use risex_state::{margin::Health, state::State};
-use risex_views::{At, Verdict, sweep, unhealthy};
+use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_state::state::State;
+use risex_testkit::reference_units;
+use risex_views::At;
 
 fn fixture() -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_952)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
-}
-
-/// The units a full pass finds, in the monitor's terms.
-fn reference(state: &State) -> Vec<Unit> {
-    let bookless = state.markets().any(|(id, _)| state.book(id).is_none());
-    let mut units: Vec<Unit> = unhealthy(&sweep(state))
-        .into_iter()
-        .filter(|(_, market, _)| !(bookless && market.is_none()))
-        .map(|(user, market, health)| {
-            let verdict = match health {
-                Health::Healthy => Verdict::Healthy,
-                Health::Liquidatable => Verdict::Liquidatable,
-                Health::Closeout => Verdict::Closeout,
-            };
-            (user, market, verdict)
-        })
-        .collect();
-    units.sort_unstable_by_key(|&(user, market, _)| (user, market));
-    units
+    risex_testkit::replay_fixture(100)
 }
 
 fn options(batch: usize) -> MonitorOptions {
@@ -72,7 +42,7 @@ fn drive(batch: usize, blocks: usize) -> (u64, u64) {
                 );
                 assert_eq!(
                     monitor.units(),
-                    reference(&state),
+                    reference_units(&state, true),
                     "before the time moves to block {}",
                     block.number
                 );
@@ -98,7 +68,11 @@ fn drive(batch: usize, blocks: usize) -> (u64, u64) {
             // The batch limit flushed it.
             if monitor.pending_notes() == 0 {
                 assert_eq!(before + 1, batch.max(1));
-                assert_eq!(monitor.units(), reference(&state), "at a full batch");
+                assert_eq!(
+                    monitor.units(),
+                    reference_units(&state, true),
+                    "at a full batch"
+                );
                 checked += 1;
                 flushes += 1;
             }
@@ -116,7 +90,7 @@ fn drive(batch: usize, blocks: usize) -> (u64, u64) {
         monitor.sealed(block.number);
     }
     monitor.flush(&state);
-    assert_eq!(monitor.units(), reference(&state), "at the end");
+    assert_eq!(monitor.units(), reference_units(&state, true), "at the end");
     assert!(checked > 0, "no boundary was checked");
     let report = monitor.finish();
     assert_eq!(report.batch, batch as u64);

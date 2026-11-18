@@ -151,7 +151,7 @@ pub fn base(collateral: i128) -> State {
 
 use risex_state::margin::Health;
 use risex_views::{MarketTable, UnitVerdict, Verdict, market_row, record, sweep, verdicts};
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 pub type Units = BTreeMap<(u32, Option<u16>), UnitVerdict>;
 
@@ -237,21 +237,7 @@ pub fn users_of(state: &State) -> Vec<u32> {
     sweep(state).iter().map(|view| view.user).collect()
 }
 
-/// Scales the mark of `market` in place by `num / den`: every input of the mark is.
-pub fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
-    let scale = |x: U256| x * U256::from(num) / U256::from(den);
-    let oracle = state.oracle_mut();
-    let m = *oracle.market(market).unwrap();
-    for feed in [m.index_feed, m.mark_feed].into_iter().flatten() {
-        let feed = oracle.feed_mut(feed);
-        feed.stork_value = I256::from_raw(scale(feed.stork_value.into_raw()));
-        feed.fallback_price = scale(feed.fallback_price);
-    }
-    let m = oracle.market_mut(market);
-    m.impact_bid = scale(m.impact_bid);
-    m.impact_ask = scale(m.impact_ask);
-    m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
-}
+pub use risex_testkit::scale_mark;
 
 /// `state` after the mark of `market` has been scaled by `num / den`.
 pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
@@ -262,17 +248,7 @@ pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
 
 /// The replay fixture's state before its first block, and its blocks.
 pub fn fixture() -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_952)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(100)
 }
 
 /// Applies one block as a replay does.

@@ -9,14 +9,14 @@
 
 mod count;
 
-use std::{any::Any, hint::black_box, path::Path};
+use std::{any::Any, hint::black_box};
 
 use alloy::primitives::Log;
 use risex_order::Orderer;
 use risex_source::{
     Block,
     shred::{
-        self, Receipt, Shred, ShredTx, Tx,
+        Shred,
         wire::{Frame, ShredNoState},
     },
 };
@@ -36,33 +36,16 @@ pub struct Case {
     pub run: fn(&mut dyn Any),
 }
 
-/// The first and last block of `fixtures/replay`.
-const FIRST: u64 = 26_946_853;
-const LAST: u64 = 26_946_952;
-
-fn replay_dir() -> &'static Path {
-    Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ))
-}
-
 /// The state before the first block of the fixture.
 fn start_state() -> State {
-    risex_store::read(&replay_dir().join("anchors/26946852.snap"))
-        .expect("fixtures/replay holds its anchor")
-        .1
+    risex_testkit::replay_state()
 }
 
 /// The fixture's blocks. The first look-up of an event name builds the table of names, once per process: a
 /// pass must not be the one to pay for it, in whichever case happens to run first.
 fn blocks() -> Vec<Block> {
     black_box(risex_abi::event_name(&alloy::primitives::B256::ZERO));
-    risex_log::Reader::open(replay_dir())
-        .expect("fixtures/replay is a log")
-        .blocks(FIRST, LAST)
-        .map(|block| block.expect("the fixture's blocks read").to_block())
-        .collect()
+    risex_testkit::replay_blocks(100)
 }
 
 /// One transaction as a replay applies it. Returns whether the reducer was clean.
@@ -157,45 +140,7 @@ type Sealed = Vec<(Vec<Shred>, Block)>;
 /// The fixture's blocks with their transactions renumbered from 0 (the log keeps only the transactions with
 /// a tracked log, and the orderer wants every index of a block), and each block's shreds.
 fn shreds() -> Sealed {
-    blocks()
-        .into_iter()
-        .map(|mut block| {
-            for (tx, index) in block.txs.iter_mut().zip(0..) {
-                tx.tx_index = index;
-            }
-            let shreds = block
-                .txs
-                .iter()
-                .map(|tx| Shred {
-                    block_number: block.number,
-                    block_timestamp: block.timestamp,
-                    shred_idx: tx.tx_index,
-                    transactions: vec![ShredTx {
-                        transaction: Tx {
-                            from: Some(tx.from),
-                            to: None,
-                            input: Default::default(),
-                            hash: tx.tx_hash,
-                        },
-                        receipt: Receipt {
-                            status: Some(1),
-                            logs: tx
-                                .logs
-                                .iter()
-                                .map(|log| shred::Log {
-                                    address: log.address,
-                                    topics: log.topics().to_vec(),
-                                    data: log.data.data.clone(),
-                                })
-                                .collect(),
-                        },
-                    }],
-                    state_changes: Default::default(),
-                })
-                .collect();
-            (shreds, block)
-        })
-        .collect()
+    risex_testkit::sealed_shreds(blocks())
 }
 
 /// Case 7: the fixture through the publisher and one shard, a flush after every transaction.
@@ -317,7 +262,7 @@ pub const CASES: &[Case] = &[
             let blocks = downcast::<Option<Sealed>>(data)
                 .take()
                 .expect("a pass runs once");
-            let mut orderer = Orderer::new(FIRST);
+            let mut orderer = Orderer::new(risex_testkit::FIRST);
             let mut out = Vec::new();
             for (shreds, block) in blocks {
                 for shred in shreds {

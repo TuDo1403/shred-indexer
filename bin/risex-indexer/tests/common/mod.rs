@@ -13,7 +13,7 @@ use std::{
 };
 
 use alloy::{
-    primitives::{Address, B256, Bytes, Log, U256},
+    primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
@@ -26,7 +26,7 @@ use risex_indexer::{
 use risex_log::LogHandle;
 use risex_source::{
     Block, BlockSource, SourceError, TxLogs,
-    shred::{self, Receipt, Shred, ShredTx, StreamItem, Tx},
+    shred::{Shred, StreamItem},
 };
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
@@ -258,34 +258,7 @@ impl BlockSource for PanicsPast {
 pub fn shreds(blocks: &[Block]) -> Vec<Shred> {
     blocks
         .iter()
-        .flat_map(|block| {
-            block.txs.iter().map(|tx| Shred {
-                block_number: block.number,
-                block_timestamp: block.timestamp,
-                shred_idx: tx.tx_index,
-                transactions: vec![ShredTx {
-                    transaction: Tx {
-                        from: None,
-                        to: None,
-                        input: Bytes::new(),
-                        hash: tx.tx_hash,
-                    },
-                    receipt: Receipt {
-                        status: Some(1),
-                        logs: tx
-                            .logs
-                            .iter()
-                            .map(|l| shred::Log {
-                                address: l.address,
-                                topics: l.data.topics().to_vec(),
-                                data: l.data.data.clone(),
-                            })
-                            .collect(),
-                    },
-                }],
-                state_changes: Default::default(),
-            })
-        })
+        .flat_map(|block| risex_testkit::shreds_of(block, false))
         .collect()
 }
 

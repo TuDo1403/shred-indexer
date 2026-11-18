@@ -11,7 +11,6 @@
 use std::{
     collections::BTreeMap,
     hint::black_box,
-    path::Path,
     time::{Duration, Instant},
 };
 
@@ -21,17 +20,7 @@ use risex_state::{state::State, touched::Touched};
 
 /// The state before the first block, and the blocks.
 fn fixture() -> (State, Vec<Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_952)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(100)
 }
 
 /// One transaction, as a replay applies it.

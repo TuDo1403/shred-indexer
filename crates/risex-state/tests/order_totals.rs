@@ -16,10 +16,7 @@ use risex_state::{
     sol::{FixedPointMathLib::mulWad, LibTick::toPriceUnchecked},
     state::State,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 const STEP: u64 = 1_000_000_000_000_000;
 const STEP_PRICE: u64 = 10_000_000_000_000;
@@ -217,17 +214,7 @@ fn an_unrelated_change_keeps_a_built_total_and_a_clone_has_none() {
 
 /// The fixture: the state before its first block and its blocks.
 fn fixture(blocks: u64) -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_852 + blocks)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(blocks as usize)
 }
 
 /// Replays `blocks` blocks and, after every transaction, compares every book's totals with the loop for every

@@ -35,6 +35,7 @@ url = "2"
 
 [dev-dependencies]
 criterion = "0.7"
+risex-testkit.workspace = true
 tempfile.workspace = true
 zstd.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

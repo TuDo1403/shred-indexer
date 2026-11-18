@@ -8,76 +8,14 @@
 
 use std::{
     hint::black_box,
-    path::Path,
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{I256, U256};
+use alloy::primitives::I256;
 use criterion::{Criterion, criterion_group, criterion_main};
-use risex_state::{ids::RestingOrderId, state::State};
+use risex_state::state::State;
+use risex_testkit::{multiplied, replay_state, scale_mark};
 use risex_views::{At, Publisher, Shard, Update, sweep, unhealthy};
-
-fn fixture() -> State {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    risex_store::read(&dir.join("anchors/26946852.snap"))
-        .unwrap()
-        .1
-}
-
-/// `state` with `times` copies of every account (the original is the first).
-fn multiplied(state: &State, times: u32) -> State {
-    let mut out = state.clone();
-    let top = state.accounts().map(|(user, _)| user).max().unwrap() + 1;
-    for copy in 1..times {
-        let shift = top * copy;
-        for ((market, user), position) in state.positions() {
-            out.set_position(market, user + shift, *position);
-        }
-        for ((token, user), balance) in state.balances() {
-            out.set_balance(token, user + shift, balance);
-        }
-        for ((market, user), gaps) in state.gap_book().entries() {
-            out.seed_gaps(market, user + shift, gaps);
-        }
-        for (market, book) in state.books() {
-            let mut copied = out.take_book(market).unwrap();
-            for (id, order) in book.orders() {
-                let own = RestingOrderId::new(id.side(), id.owner() + shift, id.slot());
-                copied
-                    .rest(
-                        own,
-                        order.size_steps,
-                        order.filled_steps,
-                        order.tick,
-                        order.fee_ppm,
-                        order.reduce_only,
-                    )
-                    .unwrap();
-            }
-            out.set_book(market, copied);
-        }
-    }
-    out
-}
-
-/// Scales the mark of `market` in place by `num / den`.
-fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
-    let scale = |x: U256| x * U256::from(num) / U256::from(den);
-    let oracle = state.oracle_mut();
-    let m = *oracle.market(market).unwrap();
-    for feed in [m.index_feed, m.mark_feed].into_iter().flatten() {
-        let feed = oracle.feed_mut(feed);
-        feed.stork_value = I256::from_raw(scale(feed.stork_value.into_raw()));
-        feed.fallback_price = scale(feed.fallback_price);
-    }
-    let m = oracle.market_mut(market);
-    m.impact_bid = scale(m.impact_bid);
-    m.impact_ask = scale(m.impact_ask);
-    m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
-}
 
 /// Markets by the number of accounts that hold them, fewest first, those held by nobody left out.
 fn by_holders(state: &State) -> Vec<(usize, u16)> {
@@ -261,7 +199,7 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
 }
 
 fn monitor(c: &mut Criterion) {
-    let base = fixture();
+    let base = replay_state();
     for (size, times) in [("1x", 1), ("4x", 4), ("16x", 16)] {
         let state = if times == 1 {
             base.clone()

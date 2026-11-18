@@ -3902,11 +3902,11 @@ dependencies = [
  "alloy",
  "gungraun",
  "risex-abi",
- "risex-log",
  "risex-order",
  "risex-source",
  "risex-state",
  "risex-store",
+ "risex-testkit",
  "risex-views",
  "serde_json",
  "zstd",
@@ -3969,6 +3969,7 @@ dependencies = [
  "risex-source",
  "risex-state",
  "risex-store",
+ "risex-testkit",
  "risex-views",
  "serde",
  "serde_json",
@@ -4014,8 +4015,8 @@ dependencies = [
  "alloy",
  "criterion",
  "proptest",
- "risex-log",
  "risex-source",
+ "risex-testkit",
  "serde",
  "thiserror",
 ]
@@ -4045,9 +4046,9 @@ dependencies = [
  "foldhash",
  "proptest",
  "risex-abi",
- "risex-log",
  "risex-source",
  "risex-store",
+ "risex-testkit",
  "serde",
  "thiserror",
 ]
@@ -4065,6 +4066,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-testkit"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "risex-log",
+ "risex-source",
+ "risex-state",
+ "risex-store",
+ "risex-views",
+]
+
+[[package]]
 name = "risex-views"
 version = "0.1.0"
 dependencies = [
@@ -4072,10 +4085,10 @@ dependencies = [
  "criterion",
  "foldhash",
  "risex-abi",
- "risex-log",
  "risex-source",
  "risex-state",
  "risex-store",
+ "risex-testkit",
 ]
 
 [[package]]

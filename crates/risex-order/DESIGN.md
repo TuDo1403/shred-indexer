@@ -11,7 +11,7 @@ beyond the `Apply` trait, and does not handle a reorganisation of a sealed block
 
 - **Depends on** `risex-source` for the data types only (`Block`, `TxLogs`, `shred::Shred`, `shred::ShredTx`;
   the workspace dependency has that crate's features off), `alloy` primitives, `serde` (to serialize
-  `Stats`) and `thiserror` (`Cargo.toml`). Dev-dependencies: `proptest`, `criterion`, and `risex-log` to
+  `Stats`) and `thiserror` (`Cargo.toml`). Dev-dependencies: `proptest`, `criterion`, and `risex-testkit` to
   read the benchmark's fixture.
 - **Used by** `bin/risex-indexer` only. `drive.rs` owns the `Orderer` and feeds it. The `follow` command
   uses `Follower` (`follow.rs`). The `run` command does not: its pending and sealed sides are separate

@@ -11,7 +11,7 @@ use risex_state::{
     book::{Book, Level, Segment},
     state::State,
 };
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
 
 /// Every maker of the book, and a user that has no order: the view and the reference agree on each.
 fn assert_same(book: &Book, at: &str) {
@@ -141,17 +141,7 @@ fn an_unrelated_change_keeps_the_view_and_a_change_at_a_pending_level_rebuilds_i
 
 /// The fixture: the state before its first block and its blocks.
 fn fixture(blocks: u64) -> (State, Vec<risex_source::Block>) {
-    let dir = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
-    ));
-    let (_, state) = risex_store::read(&dir.join("anchors/26946852.snap")).unwrap();
-    let blocks = risex_log::Reader::open(dir)
-        .unwrap()
-        .blocks(26_946_853, 26_946_852 + blocks)
-        .map(|block| block.unwrap().to_block())
-        .collect();
-    (state, blocks)
+    risex_testkit::replay_fixture(blocks as usize)
 }
 
 /// Replays `blocks` blocks of the fixture and, after every transaction, compares every book's view with the

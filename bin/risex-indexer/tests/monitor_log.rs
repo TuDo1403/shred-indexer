@@ -11,48 +11,14 @@
 mod common;
 
 use common::{env, monitor_options};
+use risex_testkit::{reference_units, scale_mark};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{I256, U256};
-use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
-use risex_state::{margin::Health, state::State};
-use risex_views::{At, Verdict, sweep, unhealthy};
-
-fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
-    let scale = |x: U256| x * U256::from(num) / U256::from(den);
-    let oracle = state.oracle_mut();
-    let m = *oracle.market(market).unwrap();
-    for feed in [m.index_feed, m.mark_feed].into_iter().flatten() {
-        let feed = oracle.feed_mut(feed);
-        feed.stork_value = I256::from_raw(scale(feed.stork_value.into_raw()));
-        feed.fallback_price = scale(feed.fallback_price);
-    }
-    let m = oracle.market_mut(market);
-    m.impact_bid = scale(m.impact_bid);
-    m.impact_ask = scale(m.impact_ask);
-    m.premium_ema = m.premium_ema * i128::from(num) / i128::from(den);
-}
-
-fn reference(state: &State) -> Vec<Unit> {
-    let bookless = state.markets().any(|(id, _)| state.book(id).is_none());
-    let mut units: Vec<Unit> = unhealthy(&sweep(state))
-        .into_iter()
-        .filter(|(_, market, _)| !(bookless && market.is_none()))
-        .map(|(user, market, health)| {
-            let verdict = match health {
-                Health::Healthy => Verdict::Healthy,
-                Health::Liquidatable => Verdict::Liquidatable,
-                Health::Closeout => Verdict::Closeout,
-            };
-            (user, market, verdict)
-        })
-        .collect();
-    units.sort_unstable_by_key(|&(user, market, _)| (user, market));
-    units
-}
+use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_views::At;
 
 #[test]
 #[ignore = "needs RISEX_MONITOR_LOG, a recorded event log"]
@@ -101,7 +67,11 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
         &mut state,
     )
     .unwrap();
-    assert_eq!(monitor.units(), reference(&state), "at the start");
+    assert_eq!(
+        monitor.units(),
+        reference_units(&state, true),
+        "at the start"
+    );
     let pushes: [(bool, u64); 8] = [
         (false, 95),
         (false, 90),
@@ -154,7 +124,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             );
             assert_eq!(
                 monitor.units(),
-                reference(&state),
+                reference_units(&state, true),
                 "after the rollback of block {}",
                 block.number
             );
@@ -192,7 +162,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
         if check {
             assert_eq!(
                 monitor.units(),
-                reference(&state),
+                reference_units(&state, true),
                 "after block {}",
                 block.number
             );
@@ -226,7 +196,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             );
             assert_eq!(
                 monitor.units(),
-                reference(&state),
+                reference_units(&state, true),
                 "marks at {target} % after block {}",
                 block.number
             );
@@ -274,6 +244,6 @@ fn the_units_of_a_snapshot() {
     println!(
         "block {}: {} units not healthy",
         header.block,
-        reference(&state).len()
+        reference_units(&state, true).len()
     );
 }

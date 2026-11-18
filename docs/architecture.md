@@ -40,6 +40,7 @@ crates/
   risex-log       the event log: every sealed block's logs, append-only
   risex-history   the state at any past block, from anchors and the log
   risex-index     lookups over the log (RocksDB), rebuildable
+  risex-testkit   the replay fixture and the builders over it, for tests and benchmarks only
 bin/
   risex-indexer   the service: run, follow, backfill, index, scan
   risex-audit     everything that checks the above against the chain

@@ -213,7 +213,7 @@ impl RawStorage {
 // they are not part of the crate's interface.
 
 /// A frame that holds a shred (read as `S`), in one pass. Any other frame fails to parse as this or has
-/// `error` set, and [`two_pass`] classifies it. One shape is taken here that the two passes ignored:
+/// `error` set, and `two_pass` classifies it. One shape is taken here that the two passes ignored:
 /// `params` as a one-element array holding the shred (serde reads a struct from a sequence too). The
 /// node does not send it, and it is a shred.
 #[derive(Deserialize)]

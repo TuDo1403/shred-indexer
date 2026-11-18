@@ -36,7 +36,7 @@ use tracing::info;
 use url::Url;
 
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(name = "shred-indexer", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

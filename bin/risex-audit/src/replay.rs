@@ -108,58 +108,58 @@ sol! {
 /// One market's prices at the end of the window: the mirror against `getPerpsPrices`, each as
 /// `[index, mark, bid, ask]`. `None` is "no mark": the view reverted.
 #[derive(Debug, Serialize)]
-struct MarkRow {
-    market: u16,
-    mirrored: Option<[String; 4]>,
-    view: Option<[String; 4]>,
-    equal: bool,
+pub(super) struct MarkRow {
+    pub(super) market: u16,
+    pub(super) mirrored: Option<[String; 4]>,
+    pub(super) view: Option<[String; 4]>,
+    pub(super) equal: bool,
 }
 
 /// One account's margin numbers at the end of the window, the mirror against the views.
 #[derive(Debug, Serialize)]
-struct MarginRow {
-    block: u64,
-    user: u32,
-    account: Address,
+pub(super) struct MarginRow {
+    pub(super) block: u64,
+    pub(super) user: u32,
+    pub(super) account: Address,
     /// The account's active markets.
-    markets: Vec<u16>,
+    pub(super) markets: Vec<u16>,
     /// Why nothing was compared: an input the mirror does not hold.
-    skipped: Option<String>,
+    pub(super) skipped: Option<String>,
     /// `[name, mirrored, view]` of each compared number.
-    numbers: Vec<[String; 3]>,
+    pub(super) numbers: Vec<[String; 3]>,
     /// The liquidation predicate on the mirrored Cross balance and maintenance margin. No view returns it.
-    health: String,
+    pub(super) health: String,
     /// How many of `numbers` differ.
-    differing: usize,
+    pub(super) differing: usize,
 }
 
 /// A book the reducer dropped: the transaction and the error it reported.
 #[derive(Debug, Serialize)]
-struct BookFailure {
-    tx: B256,
-    block: u64,
-    market: u16,
-    error: String,
+pub(super) struct BookFailure {
+    pub(super) tx: B256,
+    pub(super) block: u64,
+    pub(super) market: u16,
+    pub(super) error: String,
 }
 
 /// One user's projection in one market, mirror against the contract's views.
 #[derive(Debug, Serialize)]
-struct ProjectionRow {
+pub(super) struct ProjectionRow {
     /// The block whose end state was compared.
-    block: u64,
-    market: u16,
-    user: u32,
+    pub(super) block: u64,
+    pub(super) market: u16,
+    pub(super) user: u32,
     /// Chunks the mirror projects.
-    chunks: usize,
+    pub(super) chunks: usize,
     /// Chunks `getProjectedFillChunksV2` returned.
-    view_chunks: usize,
-    chunks_equal: bool,
+    pub(super) view_chunks: usize,
+    pub(super) chunks_equal: bool,
     /// `None` when neither side has a chunk: the position was not fetched.
-    position_equal: Option<bool>,
+    pub(super) position_equal: Option<bool>,
     /// False for an Isolated position whose resting gaps the mirror does not know: its margin balance was
     /// left out of the comparison.
-    exact: bool,
-    differences: Vec<String>,
+    pub(super) exact: bool,
+    pub(super) differences: Vec<String>,
 }
 
 /// The counts that decide the `replay` command's exit code.
@@ -230,7 +230,11 @@ pub struct ReplayArgs {
 
 /// The order-book events of the listed markets in one transaction, by market and kind (see
 /// [`book_event`]).
-fn book_events(tx: &TxLogs, ctx: &VerifyCtx<'_>, markets: &[u16]) -> BTreeMap<u16, [u64; 6]> {
+pub(super) fn book_events(
+    tx: &TxLogs,
+    ctx: &VerifyCtx<'_>,
+    markets: &[u16],
+) -> BTreeMap<u16, [u64; 6]> {
     let mut counts: BTreeMap<u16, [u64; 6]> = BTreeMap::new();
     for log in &tx.logs {
         let Ok(event) = decode(log) else { continue };
@@ -246,7 +250,7 @@ fn book_events(tx: &TxLogs, ctx: &VerifyCtx<'_>, markets: &[u16]) -> BTreeMap<u1
 /// Whether the transaction logs a Stork update and, after it, an event of a path that reads the oracle:
 /// the one case where the contract's transaction pin and the mirror can see different Stork values
 /// (M§2.2).
-fn reads_oracle_after_stork(tx: &TxLogs, c: &Contracts) -> bool {
+pub(super) fn reads_oracle_after_stork(tx: &TxLogs, c: &Contracts) -> bool {
     let mut updated = false;
     for log in &tx.logs {
         match decode(log) {
@@ -308,7 +312,7 @@ fn member(
 }
 
 /// The stored position of a user at the storage's block, and the market's max leverage.
-fn stored_position(
+pub(super) fn stored_position(
     storage: &mut impl Storage,
     ctx: &VerifyCtx<'_>,
     market: u16,
@@ -354,7 +358,7 @@ fn stored_position(
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
 )]
-async fn compare_projection(
+pub(super) async fn compare_projection(
     provider: &RootProvider,
     rpc: &Url,
     ctx: &VerifyCtx<'_>,
@@ -659,7 +663,7 @@ async fn margin_row(
 
 /// Compares the margin numbers of up to [`MARGIN_SAMPLE`] accounts with the views at `block`: every user
 /// holding an order in a carried book whose active markets all have a carried book, in user id order.
-async fn compare_margin(
+pub(super) async fn compare_margin(
     provider: &RootProvider,
     rpc: &Url,
     ctx: &VerifyCtx<'_>,

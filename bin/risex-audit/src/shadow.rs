@@ -13,11 +13,11 @@ use std::{
 use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
 use risex_history::apply_block_with;
-use risex_indexer::{
+use risex_log::Reader;
+use risex_reducer::{
     reducer::{ErrorRow, InexactRow},
     write_jsonl,
 };
-use risex_log::Reader;
 use risex_source::{Block, BlockSource, FileSource};
 use serde::Serialize;
 

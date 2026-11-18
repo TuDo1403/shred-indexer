@@ -34,6 +34,7 @@ crates/
   risex-config    tracked contracts, token decimals, which contracts version applies from which block
   risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
   risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
+  risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
   risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
   risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
   risex-store     the snapshot file of one state

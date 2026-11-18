@@ -12,7 +12,8 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `risex-source` (features `rpc`, `shred`),
-`risex-order`, `risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`, `risex-index`.
+`risex-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`,
+`risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
 | Endpoint | Flag | Used by | For |
@@ -71,15 +72,15 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | File | Responsibility |
 |---|---|
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
-| `src/lib.rs` | The module list and `write_jsonl`. |
+| `src/lib.rs` | The module list and the re-export of `reducer`, `exact` and `write_jsonl` from `risex-reducer`. |
 | `src/start.rs` | `choose_start`: the own snapshot or the newest state the event log reaches. |
 | `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the latency stages, the sealed fetch, the stop and the drain, `FollowReport`. |
 | `src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 | `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
-| `src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
+| `risex-reducer/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
-| `src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
+| `risex-reducer/src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. `RunOptions`, `RunReport`, `OnError`, `BookConfigs`, `confirm_grid`. |
 | `src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |
 | `src/sealed.rs` | `SealedSide`: applies sealed blocks, pushes them to the log, finds causes, records the stop, starts snapshots. `ToSealed`, `Progress`. |

@@ -8,6 +8,7 @@ use eyre::{WrapErr, ensure};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
 use risex_indexer::{exact::Exact, reducer::Reducer};
+use risex_layout::fields::Slots;
 use risex_order::{Apply, tx_logs};
 use risex_source::shred::Shred;
 use risex_state::{
@@ -17,7 +18,7 @@ use risex_state::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ctx::{PERPS_MARKET, TOKEN, TRADING_ACCOUNT, key},
+    ctx::{TRADING_ACCOUNT, key},
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
@@ -236,6 +237,12 @@ impl<'a> Checker<'a> {
             self.contracts.collateral_manager,
         );
         let at = |namespace, path: &[Step<'_>]| locate(self.roots, self.layout, namespace, path);
+        let slots = Slots {
+            roots: self.roots,
+            layout: self.layout,
+            perps_manager: pm,
+            collateral_manager: cm,
+        };
         let mut out = Vec::new();
         let mut put = |label, contract, location: Option<Location>, value| match location {
             Some(at) => out.push(Member {
@@ -285,26 +292,16 @@ impl<'a> Checker<'a> {
                 }
             }
             Field::Balance(token, user) => {
-                let path = [
-                    Step::Member("balance"),
-                    Step::Key(token.into_word()),
-                    key(user.into()),
-                ];
                 let value = self.reducer.state.balance(token, user).into_raw();
-                put("balance", cm, at(TOKEN, &path), Some(value));
+                put("balance", cm, slots.balance(token, user), Some(value));
             }
             Field::OpenInterest(market) => {
-                let path = [
-                    Step::Member("marketById"),
-                    key(market.into()),
-                    Step::Member("openInterest"),
-                ];
                 let value = self
                     .reducer
                     .state
                     .market(market)
                     .map(|m| U256::from(m.open_interest));
-                put("openInterest", pm, at(PERPS_MARKET, &path), value);
+                put("openInterest", pm, slots.open_interest(market), value);
             }
         }
         out

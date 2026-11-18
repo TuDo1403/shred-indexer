@@ -50,9 +50,7 @@ use crate::{
         ImportCtx, RpcStorage, Storage, import_addresses, import_book, import_gaps, import_oracle,
         oracle_market_count,
     },
-    layout::Layout,
     locate::{Step, extract, locate},
-    resolve::Roots,
     verify::{Carried, book_event, fetch_states, names_settled_state, verify_tx},
 };
 
@@ -734,12 +732,8 @@ async fn compare_margin(
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
 )]
 pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
-    let (emitters, _roots, _layout) = args.chain.load()?;
+    let (emitters, roots, layout) = args.chain.load()?;
     let tokens = load_tokens(&args.chain.config)?;
-    let (roots, layout) = (
-        Roots::load(&args.chain.roots)?,
-        Layout::load(&args.chain.layout)?,
-    );
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
     let (orders_manager, perps_manager, account_registry) = import_addresses(&emitters)?;

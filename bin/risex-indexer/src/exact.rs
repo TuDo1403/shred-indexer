@@ -38,24 +38,15 @@ use tracing::{debug, warn};
 
 use crate::reducer::Reducer;
 
-/// The storage words of a shred or of a block.
-pub trait Words {
-    /// The word of `slot` in `contract`, `None` when it is not among the words.
-    fn word(&self, contract: Address, slot: U256) -> Option<U256>;
-}
-
-impl Words for HashMap<(Address, U256), U256> {
-    fn word(&self, contract: Address, slot: U256) -> Option<U256> {
-        self.get(&(contract, slot)).copied()
-    }
-}
+/// The storage words of a shred or of a block, by contract and slot.
+pub type Words = HashMap<(Address, U256), U256>;
 
 /// The words a shred lists for the perps manager and the collateral manager, decoded from its stored text.
 /// Only these two contracts hold fields a patch sets.
 pub fn shred_words(
     storage: &RawStorage,
     contracts: &Contracts,
-) -> Result<HashMap<(Address, U256), U256>, serde_json::Error> {
+) -> Result<Words, serde_json::Error> {
     let mut words = HashMap::new();
     for contract in [contracts.perps_manager, contracts.collateral_manager] {
         words.extend(
@@ -175,7 +166,7 @@ impl Exact {
 
     /// Settles the reducer's open marks from `words`, and empties the list. A mark that could not be settled
     /// stays marked in the state and is counted in `unpatched`.
-    pub fn patch(&mut self, reducer: &mut Reducer, words: &dyn Words) {
+    pub fn patch(&mut self, reducer: &mut Reducer, words: &Words) {
         for (market, user, why) in std::mem::take(&mut reducer.open) {
             let prior = reducer
                 .open_gaps
@@ -207,7 +198,7 @@ impl Exact {
     fn settle(
         &mut self,
         state: &mut State,
-        words: &dyn Words,
+        words: &Words,
         (market, user, why): (u16, u32, Inexact),
         prior: Option<Gaps>,
     ) -> Option<u8> {
@@ -218,7 +209,7 @@ impl Exact {
         );
         if why == Inexact::RestingGap {
             // A word not listed was not written: the gaps are what the state held before it forgot them.
-            let gaps = match words.word(pm, slots.gaps(market, user)?) {
+            let gaps = match words.get(&(pm, slots.gaps(market, user)?)).copied() {
                 Some(word) => decode_gaps(word),
                 None => {
                     let held = prior?;
@@ -231,7 +222,10 @@ impl Exact {
         }
         // The position, from the slots listed: the others keep the state's value.
         let [first, second] = slots.position(market, user)?;
-        let (w0, w1) = (words.word(pm, first), words.word(pm, second));
+        let (w0, w1) = (
+            words.get(&(pm, first)).copied(),
+            words.get(&(pm, second)).copied(),
+        );
         // A flip changed the size, so a shred that wrote the position lists its first word.
         if why == Inexact::TakerFlip && w0.is_none() {
             return None;
@@ -263,14 +257,14 @@ impl Exact {
                 let Some(at) = slots.balance(token, user) else {
                     continue;
                 };
-                if let Some(word) = words.word(cm, at.slot) {
+                if let Some(word) = words.get(&(cm, at.slot)).copied() {
                     let value: I256 = decode_balance(extract(word, &at));
                     state.set_balance(token, user, value);
                     fields += 1;
                 }
             }
             if let Some(at) = slots.open_interest(market)
-                && let Some(word) = words.word(pm, at.slot)
+                && let Some(word) = words.get(&(pm, at.slot)).copied()
                 && let Some(stored) = state.market(market)
             {
                 let mut stored = stored.clone();
@@ -296,7 +290,7 @@ mod tests {
         state::{Contracts, Funding, Market, State},
     };
 
-    use super::{Exact, Words};
+    use super::Exact;
     use crate::reducer::Reducer;
 
     const USER: u32 = 9;
@@ -528,11 +522,5 @@ mod tests {
         let marks = [(MARKET, USER, Inexact::TakerFlip)];
         // Two position words, one balance (one token), the open interest.
         assert_eq!(exact.wanted(&r.state, &marks).len(), 4);
-    }
-
-    #[test]
-    fn a_words_map_that_lacks_a_slot_is_none() {
-        let words = std::collections::HashMap::<(Address, U256), U256>::new();
-        assert_eq!(words.word(Address::ZERO, U256::ZERO), None);
     }
 }

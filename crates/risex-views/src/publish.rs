@@ -236,6 +236,8 @@ impl Publisher {
     /// The pending state's time moved without a transaction: a seal of a block that had none.
     pub fn time_moved(&mut self, state: &State, emit: Emit<'_>) {
         debug_assert_eq!(self.noted_txs, 0, "the time moves with notes not flushed");
+        // In release the note is published first, as the caller should have done (free when none is noted).
+        self.flush(state, emit);
         let mut users = Vec::new();
         for (market, _) in state.markets() {
             self.publish_checked(state, market, &mut users, emit);

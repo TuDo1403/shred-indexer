@@ -27,6 +27,8 @@ pub(super) struct Outbox {
     pub(super) overflows: u64,
     pub(super) changes: u64,
     pub(super) suspect_periods: u64,
+    /// The consumer's queue is closed: its thread ended.
+    pub(super) consumer_gone: bool,
     /// The shard was sent an update since its last commit: only such a commit is a check, and a verdict.
     pub(super) touched: bool,
     /// One commit of the shard with its delivery, for a commit that had updates.
@@ -50,6 +52,7 @@ impl Outbox {
             overflows: 0,
             changes: 0,
             suspect_periods: 0,
+            consumer_gone: false,
             touched: false,
             check: Histogram::default(),
             stamps: Vec::new(),
@@ -130,8 +133,8 @@ impl Outbox {
                 self.overflows += 1;
                 self.behind = true;
             }
-            // The consumer ended: nothing to tell.
-            Err(TrySendError::Disconnected(_)) => {}
+            // The consumer ended: nothing to tell, and the run is told at its end.
+            Err(TrySendError::Disconnected(_)) => self.consumer_gone = true,
         }
     }
 
@@ -215,6 +218,8 @@ pub(super) struct Worker {
     pub(super) handle: JoinHandle<WorkerEnd>,
     /// An update was dropped: the shard is stale until it is reset and sent its accounts again.
     pub(super) behind: bool,
+    /// The thread ended (it panicked): its queue is closed, and no rebuild helps.
+    pub(super) dead: bool,
     /// Not before this is the rebuild tried again, and how long the wait grows to if it fails.
     pub(super) retry_at: Instant,
     pub(super) delay: Duration,
@@ -237,7 +242,8 @@ pub(super) fn work(
     let (mut shard, mut changes, mut rechecks) = (Shard::with_wake(wake), Vec::new(), 0);
     while let Ok(message) = rx.recv() {
         // Held by a test while it wants the queue to fill.
-        drop(hold.map(Mutex::lock));
+        // A lock a test poisoned panics this thread.
+        drop(hold.map(|lock| lock.lock().expect("a test poisoned the shard's hold")));
         match message {
             ToShard::Apply(update) => {
                 outbox.touched = true;
@@ -342,6 +348,9 @@ impl<'a> Fanout<'a> {
                 }
             }
             Runner::Thread(worker) => {
+                if worker.dead {
+                    return;
+                }
                 if worker.behind {
                     self.report.shard_overflows += 1;
                     return;
@@ -350,9 +359,16 @@ impl<'a> Fanout<'a> {
                     Update::Commit => ToShard::Commit { at: call, received },
                     update => ToShard::Apply(update),
                 };
-                if worker.to.try_send(message).is_err() {
-                    self.report.shard_overflows += 1;
-                    worker.behind = true;
+                match worker.to.try_send(message) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => {
+                        self.report.shard_overflows += 1;
+                        worker.behind = true;
+                    }
+                    Err(TrySendError::Disconnected(_)) => {
+                        self.report.shards_dead += 1;
+                        worker.dead = true;
+                    }
                 }
             }
         }

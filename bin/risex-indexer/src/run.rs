@@ -238,6 +238,10 @@ impl RunReport {
             && self.unconfirmed_grids == 0
             && self.unsealed.is_none()
             && self.states_equal
+            && match &self.monitor {
+                Some(monitor) => monitor.healthy(),
+                None => true,
+            }
             && self.receipts_since_shreds < STREAM_LOST_AFTER
             && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }

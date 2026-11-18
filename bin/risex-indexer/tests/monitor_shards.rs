@@ -501,3 +501,68 @@ fn a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards() {
     assert!(report.shard_resets >= 1, "{report:?}");
     assert_eq!(doubts(&out).last(), Some(&false), "{:?}", doubts(&out));
 }
+
+/// A lock a thread panicked holding: the shard or consumer thread that is held by it panics at its next message.
+fn poisoned() -> Arc<Mutex<()>> {
+    let lock = Arc::new(Mutex::new(()));
+    let held = Arc::clone(&lock);
+    let _ = std::thread::spawn(move || {
+        let _guard = held.lock().unwrap();
+        panic!("poisoning the hold");
+    })
+    .join();
+    lock
+}
+
+#[test]
+fn a_shard_thread_that_panicked_is_reported_dead_and_not_retried_as_full() {
+    let (mut state, blocks) = fixture(6);
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            shard_hold: Some((poisoned(), Some(0))),
+            ..options(2)
+        },
+        &mut state,
+    )
+    .unwrap();
+    let mut dead = None;
+    for block in &blocks {
+        apply_block(&mut state, &mut monitor, block);
+        dead = monitor.dead();
+        if dead.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(dead, Some(0));
+    let report = monitor.finish();
+    assert_eq!((report.shards_dead, report.panicked), (1, 1), "{report:?}");
+    // A dead shard is not a full one: nothing was counted as an overflow or tried again as a reset.
+    assert_eq!((report.shard_overflows, report.shard_resets), (0, 0));
+    assert!(!report.healthy());
+}
+
+#[test]
+fn a_consumer_thread_that_panicked_is_reported() {
+    let (mut state, blocks) = fixture(2);
+    let mut monitor = Monitor::start(
+        &MonitorOptions {
+            hold: Some(poisoned()),
+            ..options(1)
+        },
+        &mut state,
+    )
+    .unwrap();
+    // The consumer dies on the first message, the start's. A doubt is a message that finds nobody.
+    std::thread::sleep(Duration::from_millis(200));
+    apply_block(&mut state, &mut monitor, &blocks[0]);
+    let at = At {
+        block: blocks[0].number,
+        tx: 99,
+    };
+    monitor.after_tx(&mut state, true, at, None);
+    let report = monitor.finish();
+    assert!(report.consumer_gone, "{report:?}");
+    assert_eq!(report.panicked, 1);
+    assert!(!report.healthy());
+}

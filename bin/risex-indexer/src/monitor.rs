@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        mpsc::{SyncSender, channel, sync_channel},
+        mpsc::{SyncSender, TrySendError, channel, sync_channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -113,6 +113,12 @@ pub struct MonitorReport {
     pub shard_resets: u64,
     /// Rollbacks published again.
     pub rollbacks_republished: u64,
+    /// Shard threads that ended while the run went on: their verdicts stopped.
+    pub shards_dead: u64,
+    /// The consumer's thread ended while the run went on: nobody took the verdicts.
+    pub consumer_gone: bool,
+    /// Shard and consumer threads that panicked.
+    pub panicked: u64,
     /// Times the state became suspect (a reducer error on the pending side).
     pub suspect_periods: u64,
     /// Units that are not healthy now.
@@ -149,6 +155,17 @@ pub struct MonitorReport {
     pub leg_computes: u64,
     /// Market rows the publisher compared with the last published, at flushes.
     pub market_rows_compared: u64,
+}
+
+impl MonitorReport {
+    /// Whether every verdict reached the consumer's output: no shard or consumer thread ended early and no
+    /// write failed. Dropped messages are not here: they are made up by a full set.
+    pub const fn healthy(&self) -> bool {
+        self.shards_dead == 0
+            && !self.consumer_gone
+            && self.panicked == 0
+            && self.consumed.write_errors == 0
+    }
 }
 
 /// The least and the most time between two attempts to rebuild a shard that fell behind.
@@ -225,6 +242,7 @@ impl Monitor {
                     to,
                     handle,
                     behind: false,
+                    dead: false,
                     retry_at: Instant::now(),
                     delay: RETRY_MIN,
                 })
@@ -432,10 +450,19 @@ impl Monitor {
             if !worker.behind || Instant::now() < worker.retry_at {
                 continue;
             }
-            if worker.to.try_send(ToShard::Apply(Update::Reset)).is_err() {
-                worker.retry_at = Instant::now() + worker.delay;
-                worker.delay = (worker.delay * 2).min(RETRY_MAX);
-                continue;
+            match worker.to.try_send(ToShard::Apply(Update::Reset)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    worker.retry_at = Instant::now() + worker.delay;
+                    worker.delay = (worker.delay * 2).min(RETRY_MAX);
+                    continue;
+                }
+                // The thread is gone: no rebuild helps.
+                Err(TrySendError::Disconnected(_)) => {
+                    worker.dead = true;
+                    self.report.shards_dead += 1;
+                    continue;
+                }
             }
             let mut updates = Vec::new();
             self.publisher
@@ -454,6 +481,16 @@ impl Monitor {
                 worker.delay = (worker.delay * 2).min(RETRY_MAX);
             }
         }
+    }
+
+    /// The first shard whose thread ended, if one did: its verdicts stopped, and nothing brings them back.
+    pub fn dead(&self) -> Option<usize> {
+        if self.report.shards_dead == 0 {
+            return None;
+        }
+        self.runners
+            .iter()
+            .position(|runner| matches!(runner, Runner::Thread(worker) if worker.dead))
     }
 
     /// How many units the direct shard has checked so far; 0 for shard threads, which are asked at the end.
@@ -513,6 +550,8 @@ impl Monitor {
                         report.leg_computes += end.leg_computes;
                         report.units_now += end.units.len() as u64;
                         outboxes.push(end.outbox);
+                    } else {
+                        report.panicked += 1;
                     }
                 }
             }
@@ -522,6 +561,7 @@ impl Monitor {
             report.messages += outbox.messages;
             report.queue_overflows += outbox.overflows;
             report.changes += outbox.changes;
+            report.consumer_gone |= outbox.consumer_gone;
         }
         report.check = check.summary();
         report.shred_to_verdict = runner::verdicts(&outboxes).summary();
@@ -530,7 +570,10 @@ impl Monitor {
         let consumer = self.consumer.take();
         drop(self.queue);
         if let Some(consumer) = consumer {
-            report.consumed = consumer.join().unwrap_or_default();
+            report.consumed = consumer.join().unwrap_or_else(|_| {
+                report.panicked += 1;
+                ConsumerReport::default()
+            });
         }
         report
     }

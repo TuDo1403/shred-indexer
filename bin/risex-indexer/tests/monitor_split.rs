@@ -289,3 +289,54 @@ async fn a_cause_only_the_sealed_side_sees_is_told_to_the_consumer_while_the_run
     assert_eq!(doubts.len(), 1, "{doubts:?}");
     assert_eq!(doubts[0]["block"], START + 1);
 }
+
+/// Block START + 1 is served after a real pause, so a shard thread that died at the start is gone before pending
+/// sees the next item.
+struct SlowSource(common::VecSource);
+
+impl risex_source::BlockSource for SlowSource {
+    async fn block(&mut self, number: u64) -> Result<Block, risex_source::SourceError> {
+        std::thread::sleep(Duration::from_millis(50));
+        self.0.block(number).await
+    }
+}
+
+/// A shard thread that panics ends the run with an error that names the shard, where the loop used to try
+/// again for ever and the run went on with verdicts missing.
+#[tokio::test(start_paused = true)]
+async fn a_dead_shard_ends_the_run_with_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = Arc::new(std::sync::Mutex::new(()));
+    let poison = Arc::clone(&held);
+    let _ = std::thread::spawn(move || {
+        let _guard = poison.lock().unwrap();
+        panic!("poisoning the hold");
+    })
+    .join();
+    let blocks = blocks(4);
+    let options = RunOptions {
+        monitor: Some(MonitorOptions {
+            shards: 2,
+            shard_hold: Some((held, Some(1))),
+            ..monitored(dir.path(), OnError::Stop).monitor.unwrap()
+        }),
+        ..monitored(dir.path(), OnError::Stop)
+    };
+    let source = SlowSource(common::VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: common::POLL,
+    });
+    let result = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options,
+        &OtherGrid,
+        tokio::time::sleep(Duration::from_secs(20)),
+        pending(),
+        None,
+    )
+    .await;
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("monitor shard 1"), "{error}");
+}

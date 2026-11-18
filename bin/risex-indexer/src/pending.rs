@@ -90,6 +90,8 @@ impl PendingSide {
         let mut queue_was_full = false;
         // The monitor was told of a cause the run went on past.
         let mut told_condemned = false;
+        // A monitor shard whose thread ended: the run ends with an error, not with verdicts missing.
+        let mut dead_shard = None;
         let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
@@ -176,6 +178,10 @@ impl PendingSide {
                     }
                 }
             }
+            if let Some(shard) = monitor.as_ref().and_then(Monitor::dead) {
+                dead_shard = Some(shard);
+                return ControlFlow::Break(());
+            }
             ControlFlow::Continue(())
         };
         // The sealed side ending the run is a stop too: without it a pending side that had already sent
@@ -190,6 +196,9 @@ impl PendingSide {
         let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
         let monitor = monitor
             .map(|monitor| finish_monitor(monitor, &reducer.state, &progress, rollback_incomplete));
+        if let Some(shard) = dead_shard {
+            eyre::bail!("monitor shard {shard} ended: its verdicts stopped");
+        }
         Ok(PendingEnd {
             followed,
             reducer,

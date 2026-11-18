@@ -43,9 +43,15 @@ pub(crate) struct Wake {
     /// Per market, the users with a unit that is not healthy, or whose thresholds could not be made: they are
     /// checked at every move of the market.
     alerts: HashMap<u16, HashSet<u32>>,
+    /// Per user, the markets it is alerted in. An emptied list stays, so that the next alert reuses it.
     alerted: HashMap<u32, Vec<u16>>,
     /// Per market, how long its heap may grow before stale entries are dropped.
     compact_at: HashMap<u16, usize>,
+    /// Scratch of [`Wake::register`], kept so that it is not allocated for every check: the indexes of the
+    /// legs of the unit being registered, its sensitivities, and the thresholds made from them.
+    legs: Vec<usize>,
+    sensitivities: Vec<(u16, U256)>,
+    bounds: Vec<(u16, U256)>,
 }
 
 impl Wake {
@@ -79,37 +85,43 @@ impl Wake {
         let epoch = self.epochs.entry(user).or_default();
         *epoch = epoch.wrapping_add(1);
         let epoch = *epoch;
-        for market in self.alerted.remove(&user).unwrap_or_default() {
-            if let Some(users) = self.alerts.get_mut(&market) {
-                users.remove(&user);
+        if let Some(markets) = self.alerted.get_mut(&user) {
+            for market in markets.drain(..) {
+                if let Some(users) = self.alerts.get_mut(&market) {
+                    users.remove(&user);
+                }
             }
         }
+        let mut legs = std::mem::take(&mut self.legs);
         for unit in units {
-            let legs: Vec<&Leg> = record
-                .legs
-                .iter()
-                .filter(|leg| match unit.market {
-                    None => leg.margin_mode != MarginMode::Isolated,
-                    Some(market) => leg.market == market,
-                })
-                .collect();
-            let thresholds = (unit.verdict == Verdict::Healthy)
-                .then(|| self.thresholds(unit, &legs, table))
-                .flatten();
-            match thresholds {
-                Some(thresholds) => {
-                    for (market, threshold) in thresholds {
-                        self.push(market, Reverse((threshold, user, epoch)));
-                    }
+            legs.clear();
+            legs.extend(
+                record
+                    .legs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, leg)| match unit.market {
+                        None => leg.margin_mode != MarginMode::Isolated,
+                        Some(market) => leg.market == market,
+                    })
+                    .map(|(at, _)| at),
+            );
+            let bounded = unit.verdict == Verdict::Healthy
+                && self.thresholds(unit, &record.legs, &legs, table).is_some();
+            if bounded {
+                let bounds = std::mem::take(&mut self.bounds);
+                for &(market, threshold) in &bounds {
+                    self.push(market, Reverse((threshold, user, epoch)));
                 }
+                self.bounds = bounds;
+            } else {
                 // Not healthy, or not to be bounded: checked at every move of the markets it is in.
-                None => {
-                    for leg in legs {
-                        self.alert(user, leg.market);
-                    }
+                for &at in &legs {
+                    self.alert(user, record.legs[at].market);
                 }
             }
         }
+        self.legs = legs;
     }
 
     /// An entry of a market's heap. An account checked again and again that no mark ever reaches would leave
@@ -137,21 +149,24 @@ impl Wake {
         }
     }
 
-    /// Where, in each market's running total, the healthy `unit` is to be checked again. `None` when it
-    /// cannot be bounded (a leg whose inputs are not known, a zero factor, an overflow): it is then alerted.
+    /// Where, in each market's running total, the healthy `unit` is to be checked again: written to
+    /// `self.bounds`, from the legs of `all` named by `legs`. `None` when it cannot be bounded (a leg whose
+    /// inputs are not known, a zero factor, an overflow): it is then alerted.
     fn thresholds(
-        &self,
+        &mut self,
         unit: &UnitVerdict,
-        legs: &[&Leg],
+        all: &[Leg],
+        legs: &[usize],
         table: &MarketTable,
-    ) -> Option<Vec<(u16, U256)>> {
+    ) -> Option<()> {
         let margin = I256::try_from(unit.margin?).ok()?;
         let slack = unit.balance?.checked_sub(margin)?;
         if slack.is_negative() {
             return None;
         }
-        let mut sensitivities = Vec::new();
-        for leg in legs {
+        self.sensitivities.clear();
+        for &at in legs {
+            let leg = &all[at];
             let input = leg.input.as_ref().ok()?;
             let factor = table.get(leg.market)?.maintenance_margin_factor;
             if factor.is_zero() {
@@ -169,26 +184,66 @@ impl Wake {
                 / factor;
             let sensitivity = size.checked_add(rounded_up)?;
             if !sensitivity.is_zero() {
-                sensitivities.push((leg.market, sensitivity));
+                self.sensitivities.push((leg.market, sensitivity));
             }
         }
         // A unit that no mark reaches is woken by nothing here.
-        let legs = U256::from(sensitivities.len());
+        let legs = U256::from(self.sensitivities.len());
         let rounding = legs.checked_mul(U256::from(2))?;
         let budget = slack.into_raw().checked_sub(rounding);
-        Some(
-            sensitivities
-                .into_iter()
-                .map(|(market, sensitivity)| {
-                    let total = self.totals.get(&market).copied().unwrap_or_default();
-                    // No slack to speak of, or a figure too large to bound: any move wakes the unit.
-                    let allowed = budget
-                        .and_then(|budget| budget.checked_mul(WAD))
-                        .and_then(|scaled| Some(scaled / legs.checked_mul(sensitivity)?))
-                        .unwrap_or_default();
-                    (market, total.saturating_add(allowed))
-                })
-                .collect(),
-        )
+        self.bounds.clear();
+        for &(market, sensitivity) in &self.sensitivities {
+            let total = self.totals.get(&market).copied().unwrap_or_default();
+            // No slack to speak of, or a figure too large to bound: any move wakes the unit.
+            let allowed = budget
+                .and_then(|budget| budget.checked_mul(WAD))
+                .and_then(|scaled| Some(scaled / legs.checked_mul(sensitivity)?))
+                .unwrap_or_default();
+            self.bounds.push((market, total.saturating_add(allowed)));
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::Unknown;
+
+    #[test]
+    fn registering_twice_leaves_one_alert_per_market() {
+        let leg = |market| Leg {
+            market,
+            margin_mode: MarginMode::Cross,
+            input: Err(Unknown::NoBook),
+        };
+        let record = RiskRecord {
+            user: 5,
+            address: Default::default(),
+            active: true,
+            stored: None,
+            legs: vec![leg(1), leg(2)],
+        };
+        let unit = |verdict| UnitVerdict {
+            market: None,
+            verdict,
+            balance: None,
+            margin: None,
+        };
+        let table = MarketTable::new();
+        let mut wake = Wake::default();
+        // Not healthy: the account is alerted in both its markets, and again by the second registration.
+        wake.register(&record, &table, &[unit(Verdict::Liquidatable)]);
+        wake.register(&record, &table, &[unit(Verdict::Liquidatable)]);
+        assert_eq!(wake.alerts[&1].len(), 1);
+        assert_eq!(wake.alerts[&2].len(), 1);
+        assert_eq!(wake.alerted[&5], [1, 2]);
+        // Healthy and not to be bounded (no row in the table): still one alert each, none stale.
+        wake.register(&record, &table, &[unit(Verdict::Healthy)]);
+        assert_eq!(wake.alerted[&5], [1, 2]);
+        // Gone: no alert is left behind.
+        wake.register(&record, &table, &[]);
+        assert!(wake.alerts.values().all(HashSet::is_empty));
+        assert!(wake.alerted.get(&5).is_none_or(Vec::is_empty));
     }
 }

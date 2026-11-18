@@ -208,3 +208,69 @@ impl RawStorage {
         serde_json::Deserializer::from_str(&self.0).deserialize_map(Pick(contract))
     }
 }
+
+// The frame types the stream reads, here so that the speed gate and the parse bench use these and not copies;
+// they are not part of the crate's interface.
+
+/// A frame that holds a shred (read as `S`), in one pass. Any other frame fails to parse as this or has
+/// `error` set, and [`two_pass`] classifies it. One shape is taken here that the two passes ignored:
+/// `params` as a one-element array holding the shred (serde reads a struct from a sequence too). The
+/// node does not send it, and it is a shred.
+#[derive(Deserialize)]
+pub struct Frame<S> {
+    #[serde(default, deserialize_with = "present")]
+    pub error: bool,
+    pub params: Params<S>,
+}
+
+#[derive(Deserialize)]
+pub struct Params<S> {
+    pub result: S,
+}
+
+/// A [`Shred`] whose `state_changes` are passed over, not built.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShredNoState {
+    #[serde(deserialize_with = "quantity")]
+    pub block_number: u64,
+    #[serde(deserialize_with = "quantity")]
+    pub block_timestamp: u64,
+    #[serde(deserialize_with = "quantity")]
+    pub shred_idx: u32,
+    #[serde(default)]
+    pub transactions: Vec<ShredTx>,
+}
+
+impl From<ShredNoState> for Shred {
+    fn from(s: ShredNoState) -> Self {
+        Self {
+            block_number: s.block_number,
+            block_timestamp: s.block_timestamp,
+            shred_idx: s.shred_idx,
+            transactions: s.transactions,
+            state_changes: BTreeMap::new(),
+        }
+    }
+}
+
+/// A [`Shred`] whose `state_changes` are kept as the text they came in.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShredRaw<'a> {
+    #[serde(deserialize_with = "quantity")]
+    pub block_number: u64,
+    #[serde(deserialize_with = "quantity")]
+    pub block_timestamp: u64,
+    #[serde(deserialize_with = "quantity")]
+    pub shred_idx: u32,
+    #[serde(default)]
+    pub transactions: Vec<ShredTx>,
+    #[serde(default, borrow)]
+    pub state_changes: Option<&'a serde_json::value::RawValue>,
+}
+
+/// `true` for a member that is there, whatever its value (`null` included).
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    IgnoredAny::deserialize(d).map(|_| true)
+}

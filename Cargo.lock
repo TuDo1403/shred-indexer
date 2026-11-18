@@ -3908,7 +3908,6 @@ dependencies = [
  "risex-state",
  "risex-store",
  "risex-views",
- "serde",
  "serde_json",
  "zstd",
 ]

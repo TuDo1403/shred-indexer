@@ -9,20 +9,19 @@
 
 mod count;
 
-use std::{any::Any, fmt, hint::black_box, path::Path};
+use std::{any::Any, hint::black_box, path::Path};
 
 use alloy::primitives::Log;
 use risex_order::Orderer;
 use risex_source::{
     Block,
-    shred::{self, Receipt, Shred, ShredTx, Tx},
+    shred::{
+        self, Receipt, Shred, ShredTx, Tx,
+        wire::{Frame, ShredNoState},
+    },
 };
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
-use serde::{
-    Deserialize, Deserializer,
-    de::{IgnoredAny, Visitor},
-};
 
 pub use count::{Counting, counts};
 
@@ -147,63 +146,6 @@ impl Reduce {
             }
         }
     }
-}
-
-/// `Frame` of a shred frame, over the shred type `S`.
-#[derive(Deserialize)]
-struct Frame<S> {
-    #[allow(dead_code)]
-    error: Option<IgnoredAny>,
-    params: Option<Params<S>>,
-}
-
-#[derive(Deserialize)]
-struct Params<S> {
-    result: S,
-}
-
-/// `wire::quantity` of `risex-source`, which is private: a JSON number or a `0x` hex string, read without
-/// building a `Value`. Its error text is shorter; nothing reads it.
-struct Quantity;
-
-impl Visitor<'_> for Quantity {
-    type Value = Option<u64>;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a quantity")
-    }
-
-    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
-        Ok(Some(n))
-    }
-
-    fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
-        Ok(s.strip_prefix("0x")
-            .and_then(|hex| u64::from_str_radix(hex, 16).ok()))
-    }
-}
-
-fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
-    d.deserialize_any(Quantity)?
-        .and_then(|n| T::try_from(n).ok())
-        .ok_or_else(|| serde::de::Error::custom("not a quantity"))
-}
-
-/// A shred whose state changes are skipped, not built: what the stream reads when it is told to skip them.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-struct ShredNoState {
-    #[serde(deserialize_with = "quantity")]
-    block_number: u64,
-    #[serde(deserialize_with = "quantity")]
-    block_timestamp: u64,
-    #[serde(deserialize_with = "quantity")]
-    shred_idx: u32,
-    #[serde(default)]
-    transactions: Vec<ShredTx>,
-    #[serde(default)]
-    state_changes: IgnoredAny,
 }
 
 /// The shred stream's 200 recorded frames.
@@ -363,7 +305,7 @@ pub const CASES: &[Case] = &[
             for frame in downcast::<Vec<&str>>(data).iter() {
                 let frame: Frame<ShredNoState> =
                     serde_json::from_str(frame).expect("the recorded frames parse");
-                black_box(frame.params.map(|params| params.result));
+                black_box(frame.params.result);
             }
         },
     },

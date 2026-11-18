@@ -2,16 +2,12 @@
 //! node's `shreds` feed, reconnects with capped exponential backoff, and tells
 //! the consumer where the sequence is no longer contiguous so it can resync.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use serde::{
-    Deserialize, Deserializer,
-    de::{DeserializeOwned, IgnoredAny},
-};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
@@ -20,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use url::Url;
 
-use super::wire::{RawStorage, Shred, ShredTx, quantity};
+use super::wire::{Frame, RawStorage, Shred, ShredNoState, ShredRaw};
 
 /// `true` asks for state changes and receipts with every shred.
 const SUBSCRIBE: &str =
@@ -215,64 +211,6 @@ fn key(s: &Shred) -> (u64, u32) {
     (s.block_number, s.shred_idx)
 }
 
-/// A frame that holds a shred (read as `S`), in one pass. Any other frame fails to parse as this or has
-/// `error` set, and [`two_pass`] classifies it. One shape is taken here that the two passes ignored:
-/// `params` as a one-element array holding the shred (serde reads a struct from a sequence too). The
-/// node does not send it, and it is a shred.
-#[derive(Deserialize)]
-struct Frame<S> {
-    #[serde(default, deserialize_with = "present")]
-    error: bool,
-    params: Params<S>,
-}
-
-#[derive(Deserialize)]
-struct Params<S> {
-    result: S,
-}
-
-/// A [`Shred`] whose `state_changes` are passed over, not built.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ShredNoState {
-    #[serde(deserialize_with = "quantity")]
-    block_number: u64,
-    #[serde(deserialize_with = "quantity")]
-    block_timestamp: u64,
-    #[serde(deserialize_with = "quantity")]
-    shred_idx: u32,
-    #[serde(default)]
-    transactions: Vec<ShredTx>,
-}
-
-impl From<ShredNoState> for Shred {
-    fn from(s: ShredNoState) -> Self {
-        Self {
-            block_number: s.block_number,
-            block_timestamp: s.block_timestamp,
-            shred_idx: s.shred_idx,
-            transactions: s.transactions,
-            state_changes: BTreeMap::new(),
-        }
-    }
-}
-
-/// A [`Shred`] whose `state_changes` are kept as the text they came in.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ShredRaw<'a> {
-    #[serde(deserialize_with = "quantity")]
-    block_number: u64,
-    #[serde(deserialize_with = "quantity")]
-    block_timestamp: u64,
-    #[serde(deserialize_with = "quantity")]
-    shred_idx: u32,
-    #[serde(default)]
-    transactions: Vec<ShredTx>,
-    #[serde(default, borrow)]
-    state_changes: Option<&'a serde_json::value::RawValue>,
-}
-
 /// [`one_pass`] for [`StateChanges::Raw`]: the shred without its state changes and their text.
 fn one_pass_raw(text: &str) -> Option<(Shred, Option<RawStorage>)> {
     let Frame {
@@ -302,11 +240,6 @@ fn one_pass<S: DeserializeOwned + Into<Shred>>(text: &str) -> Option<Shred> {
         }) => Some(params.result.into()),
         _ => None,
     }
-}
-
-/// `true` for a member that is there, whatever its value (`null` included).
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    IgnoredAny::deserialize(d).map(|_| true)
 }
 
 /// The frame as a JSON value first and a shred second: slower, and it tells an error from a frame

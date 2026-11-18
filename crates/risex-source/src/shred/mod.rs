@@ -27,7 +27,8 @@ mod stream;
     clippy::nursery,
     clippy::unwrap_used
 )]
-mod wire;
+#[doc(hidden)]
+pub mod wire;
 
 #[cfg(feature = "shred")]
 pub use stream::{

@@ -168,6 +168,7 @@ expected one.
 | What happens | How it shows | What the caller does |
 |---|---|---|
 | Crash in the middle of an append | Nothing: the torn tail is cut on the next `OpenSegment::open` | Re-applies the block; the writer appends it again. |
+| A record that is not whole in `open.rxl` with a whole one after it | `LogError::DamagedOpen { path, at, whole_after }`; nothing is cut | Look at the file: the blocks after the damage were synced. A torn tail alone is still cut, with a `warn!` |
 | A whole record out of sequence in `open.rxl` | `LogError::Damaged` from `open` or `Reader::open` | Cannot start the writer on this directory until the file is dealt with. |
 | `open.rxl` written for another chain, label or tracked list | `LogError::Meta` | Use another directory, or remove the stale file (audit section 5, "Not covered"). |
 | Queue full or writer stopped | `push` returns `false`; `LogStats.dropped` | Goes on; the blocks are a gap. |

@@ -102,6 +102,8 @@ header field as well as the state.
 | A flipped byte in header or body | `Checksum` | the same |
 | Another layout or another reducer | `Schema`, `Reducer` (names both strings) | the same; history: `HistoryError::Anchor` |
 | The process dies during `write` | `path` holds the old file; `path.tmp` may remain | the next `write` creates it again |
+| The power fails after a `write` returned | none: the file and its directory were synced (`write_atomic`) | nothing |
+| A second writer on the same files | `LockError::Held` from `FileLock::acquire`; the lock is the operating system's and goes with the process | refuse to start, or wait for the first |
 
 ## Tests and proofs
 
@@ -117,4 +119,4 @@ header field as well as the state.
   whoever makes it" (`2026-11-bootstrap-shadow.md` §3).
 - `read_compatible` on an anchor of another crate version or state revision is proven by tests only
   (`2026-11-state-engine.md` §8).
-- `read` and `encode` hold the whole file in memory; `write` syncs the file, not the directory.
+- `read` and `encode` hold the whole file in memory.

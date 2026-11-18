@@ -167,7 +167,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 | The node does not have the block yet; a recording file is missing | `SourceError::NotYetAvailable` | Waits and asks again (`bin/risex-indexer/src/drive.rs`, `ahead.rs`) |
 | A response that does not parse, is for another block, is cut short, or mixes two blocks | `SourceError::Malformed` with the reason and field | The crate does not retry; the caller decides |
 | The HTTP request fails; a file cannot be read for another reason | `SourceError::Transport` | The same |
-| The connection closes, errors, stalls on connect or is silent for 5 s | `StreamItem::Disconnected { bytes, seconds }`, then `Connected` after the backoff | `drive.rs` logs `shred stream disconnected` and `shred stream connected` |
+| The connection fails, closes, errors, stalls on connect or is silent for 5 s | `StreamItem::Disconnected { bytes, seconds, reason }`, then `Connected` after the backoff; the reason has no credentials of the URL | `drive.rs` logs it at `warn` and goes on |
 | Shreds were missed | `StreamItem::Gap` before the next shred | `drive.rs` calls `Orderer::on_gap` |
 | A frame is not a shred | `StreamStats::malformed` or `rpc_errors`; nothing is sent | Reads the counters |
 | The consumer is slow | The task waits on `out.send`, so `recv` of later shreds is taken late | Sizes the channel generously (`stream.rs`, doc of `run_stream_with_stats`) |
@@ -193,7 +193,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 
 There is no `shortcut:` or `Diverges:` comment in this crate.
 
-- **No reorganisation of a sealed block is detected:** `Block` carries no parent hash
+- **A reorganisation is seen only with a source that knows the parent hash:** `Block::parent_hash` is `Some` from `RpcSource` and `None` from the event log and recordings (`bin/risex-indexer/src/sealed.rs` compares it).
   (`2026-11-live-ordering.md`, section 5).
 - **The gap and reconnect paths were not seen on mainnet** in the recorded runs; they rest on the unit
   tests here and on the orderer's tests (`2026-11-live-ordering.md`, section 5).

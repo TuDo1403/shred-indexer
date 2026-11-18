@@ -65,6 +65,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       # librocksdb-sys runs bindgen, which loads libclang; the hosted image does not ship it.
+      # The debug and release trees with RocksDB in each fill the runner's disk; these preinstalled toolchains are not ours.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - name: libclang for the RocksDB build
         run: sudo apt-get update -q && sudo apt-get install -y -q libclang-dev
       - name: Lint

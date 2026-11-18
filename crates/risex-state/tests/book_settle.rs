@@ -4,21 +4,7 @@
 mod common;
 
 use common::*;
-use risex_state::{
-    book::{Book, BookError, Cancelled, Chunk, Level},
-    ids::RestingOrderId,
-};
-
-const fn chunk(maker: RestingOrderId, steps: u32, funding: i128, fully_claimed: bool) -> Chunk {
-    Chunk {
-        maker,
-        tick: TICK,
-        steps,
-        funding,
-        fee_ppm: 0,
-        fully_claimed,
-    }
-}
+use risex_state::book::{Book, BookError, Cancelled, Chunk, Level};
 
 /// Settles the chunks in order, each of which must be the predicted one.
 fn settle(book: &mut Book, chunks: &[Chunk]) {
@@ -31,7 +17,10 @@ fn settle(book: &mut Book, chunks: &[Chunk]) {
 fn one_segment_over_two_makers_gives_two_chunks_in_fifo_order() {
     let mut book = abc();
     book.take(TICK, 6, 7).unwrap();
-    settle(&mut book, &[chunk(A, 5, 7, true), chunk(B, 1, 7, false)]);
+    settle(
+        &mut book,
+        &[resting_chunk(A, 5, 7, true), resting_chunk(B, 1, 7, false)],
+    );
     book.settlement_progressed(1, 1).unwrap();
 
     assert_eq!(book.order(A), None);
@@ -52,10 +41,10 @@ fn a_maker_spanning_two_segments_gets_one_chunk_per_segment() {
     settle(
         &mut book,
         &[
-            chunk(A, 5, 7, true),
-            chunk(B, 1, 7, false),
-            chunk(B, 2, 9, true),
-            chunk(C, 2, 9, false),
+            resting_chunk(A, 5, 7, true),
+            resting_chunk(B, 1, 7, false),
+            resting_chunk(B, 2, 9, true),
+            resting_chunk(C, 2, 9, false),
         ],
     );
     book.settlement_progressed(2, 2).unwrap();
@@ -68,12 +57,15 @@ fn a_maker_spanning_two_segments_gets_one_chunk_per_segment() {
 fn take_inside_a_partly_consumed_order() {
     let mut book = abc();
     book.take(TICK, 2, 0).unwrap();
-    settle(&mut book, &[chunk(A, 2, 0, false)]);
+    settle(&mut book, &[resting_chunk(A, 2, 0, false)]);
     book.settlement_progressed(0, 1).unwrap();
     assert_eq!(book.level(TICK).unwrap().segment_head, 1);
 
     book.take(TICK, 4, 0).unwrap();
-    settle(&mut book, &[chunk(A, 3, 0, true), chunk(B, 1, 0, false)]);
+    settle(
+        &mut book,
+        &[resting_chunk(A, 3, 0, true), resting_chunk(B, 1, 0, false)],
+    );
     book.settlement_progressed(1, 1).unwrap();
 }
 
@@ -86,7 +78,7 @@ fn chunks_follow_match_seq_across_ticks() {
     book.take(TICK + 1, 1, 2).unwrap();
     book.take(TICK, 1, 3).unwrap();
 
-    settle(&mut book, &[chunk(A, 2, 1, false)]);
+    settle(&mut book, &[resting_chunk(A, 2, 1, false)]);
     let second = Chunk {
         maker: other,
         tick: TICK + 1,
@@ -103,7 +95,7 @@ fn chunks_follow_match_seq_across_ticks() {
         }),
         Ok(second)
     );
-    settle(&mut book, &[chunk(A, 1, 3, false)]);
+    settle(&mut book, &[resting_chunk(A, 1, 3, false)]);
     book.settlement_progressed(0, 3).unwrap();
 }
 
@@ -113,19 +105,19 @@ fn a_wrong_chunk_is_a_mismatch_and_changes_nothing() {
     book.take(TICK, 6, 7).unwrap();
     let before = book.clone();
     for wrong in [
-        chunk(A, 4, 7, false),
-        chunk(B, 5, 7, true),
-        chunk(A, 5, 8, true),
-        chunk(A, 5, 7, false),
+        resting_chunk(A, 4, 7, false),
+        resting_chunk(B, 5, 7, true),
+        resting_chunk(A, 5, 8, true),
+        resting_chunk(A, 5, 7, false),
         Chunk {
             tick: TICK + 1,
-            ..chunk(A, 5, 7, true)
+            ..resting_chunk(A, 5, 7, true)
         },
     ] {
         assert_eq!(
             book.settle_chunk(wrong),
             Err(BookError::ChunkMismatch {
-                predicted: Some(chunk(A, 5, 7, true)),
+                predicted: Some(resting_chunk(A, 5, 7, true)),
                 event: wrong
             })
         );
@@ -136,7 +128,7 @@ fn a_wrong_chunk_is_a_mismatch_and_changes_nothing() {
 #[test]
 fn a_chunk_with_nothing_pending_is_a_mismatch() {
     let mut book = abc();
-    let event = chunk(A, 5, 0, true);
+    let event = resting_chunk(A, 5, 0, true);
     assert_eq!(
         book.settle_chunk(event),
         Err(BookError::ChunkMismatch {
@@ -150,7 +142,7 @@ fn a_chunk_with_nothing_pending_is_a_mismatch() {
 fn budget_stop_leaves_a_claimed_head_and_a_dispatched_segment() {
     let mut book = abc();
     book.take(TICK, 5, 0).unwrap();
-    settle(&mut book, &[chunk(A, 5, 0, true)]);
+    settle(&mut book, &[resting_chunk(A, 5, 0, true)]);
     book.settlement_progressed(0, 0).unwrap();
 
     assert_eq!(book.order(A).unwrap().claimed, 5);
@@ -170,7 +162,7 @@ fn budget_stop_leaves_a_claimed_head_and_a_dispatched_segment() {
 fn progress_that_cannot_be_reached_is_a_mismatch() {
     let mut book = abc();
     book.take(TICK, 6, 0).unwrap();
-    settle(&mut book, &[chunk(A, 5, 0, true)]);
+    settle(&mut book, &[resting_chunk(A, 5, 0, true)]);
     // After A's finalization the next operation is B's chunk, not a second finalization.
     assert_eq!(
         book.settlement_progressed(2, 0),
@@ -185,7 +177,10 @@ fn progress_that_cannot_be_reached_is_a_mismatch() {
     // Fewer than the chunks already required.
     let mut book = abc();
     book.take(TICK, 6, 0).unwrap();
-    settle(&mut book, &[chunk(A, 5, 0, true), chunk(B, 1, 0, false)]);
+    settle(
+        &mut book,
+        &[resting_chunk(A, 5, 0, true), resting_chunk(B, 1, 0, false)],
+    );
     assert!(matches!(
         book.settlement_progressed(0, 0),
         Err(BookError::ProgressMismatch { finalized: 1, .. })
@@ -204,7 +199,10 @@ fn retained_cancelled_order_still_gets_its_chunk_and_then_frees_its_slot() {
     let mut book = abc();
     book.take(TICK, 6, 0).unwrap();
     assert_eq!(book.cancel(B), Ok(Cancelled::Retained));
-    settle(&mut book, &[chunk(A, 5, 0, true), chunk(B, 1, 0, true)]);
+    settle(
+        &mut book,
+        &[resting_chunk(A, 5, 0, true), resting_chunk(B, 1, 0, true)],
+    );
     book.settlement_progressed(2, 1).unwrap();
     assert_eq!(book.order(B), None);
 
@@ -220,9 +218,9 @@ fn fully_drained_level_is_reset() {
     settle(
         &mut book,
         &[
-            chunk(A, 5, 0, true),
-            chunk(B, 3, 0, true),
-            chunk(C, 4, 0, true),
+            resting_chunk(A, 5, 0, true),
+            resting_chunk(B, 3, 0, true),
+            resting_chunk(C, 4, 0, true),
         ],
     );
     book.settlement_progressed(3, 1).unwrap();

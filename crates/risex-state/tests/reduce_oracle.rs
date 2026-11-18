@@ -10,10 +10,6 @@ use risex_state::reduce::{Applied, ReduceError};
 fn e18(n: u64) -> U256 {
     U256::from(n) * U256::from(10u64.pow(18))
 }
-fn tenths(n: u64) -> U256 {
-    U256::from(n) * U256::from(10u64.pow(17))
-}
-
 /// Market 1 bound to two feeds at 100 and 100.2 (stamped 850 s), impact prices 99 and 102, EMA +1: at
 /// block time 1000 the mark is 100.5.
 fn seeded() -> risex_state::state::State {

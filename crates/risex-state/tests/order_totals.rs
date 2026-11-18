@@ -7,7 +7,7 @@
 
 mod common;
 
-use alloy::primitives::{B256, U256};
+use alloy::primitives::U256;
 use common::*;
 use proptest::prelude::*;
 use risex_state::{
@@ -279,13 +279,6 @@ fn the_totals_equal_the_loop_after_every_transaction_of_the_start_of_the_replay(
 fn the_totals_equal_the_loop_after_every_transaction() {
     assert!(replay(100) > 0);
 }
-
-fn encoded(state: &State) -> Vec<u8> {
-    risex_store::encode(4153, 1, B256::ZERO, 1, state)
-        .unwrap()
-        .1
-}
-
 #[test]
 fn the_totals_are_not_in_a_snapshot_and_a_loaded_state_rebuilds_them() {
     let (state, _) = fixture(1);

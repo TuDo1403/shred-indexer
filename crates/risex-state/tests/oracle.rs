@@ -1,7 +1,10 @@
 //! The oracle model: one feed read (M§2.2) and the mark (M§2.3), against worked values.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use alloy::primitives::{B256, I256, U256};
+use common::tenths;
 use risex_state::oracle::{Feed, MAX_PRICE, Oracle};
 
 const INDEX: B256 = B256::repeat_byte(1);
@@ -11,10 +14,6 @@ const NOW: u64 = 1000;
 
 fn e18(n: u64) -> U256 {
     U256::from(n) * U256::from(10u64.pow(18))
-}
-/// `n` tenths, WAD.
-fn tenths(n: u64) -> U256 {
-    U256::from(n) * U256::from(10u64.pow(17))
 }
 fn signed(x: U256) -> I256 {
     I256::try_from(x).unwrap()

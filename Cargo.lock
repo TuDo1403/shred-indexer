@@ -3966,6 +3966,7 @@ dependencies = [
  "risex-layout",
  "risex-log",
  "risex-order",
+ "risex-reducer",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -4019,6 +4020,21 @@ dependencies = [
  "risex-testkit",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "risex-reducer"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "eyre",
+ "risex-layout",
+ "risex-order",
+ "risex-source",
+ "risex-state",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

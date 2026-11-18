@@ -11,7 +11,7 @@ use alloy::primitives::U256;
 use eyre::WrapErr;
 use serde::Deserialize;
 
-use crate::resolve::{HopKind, Path};
+use crate::roots::{HopKind, Path};
 
 /// Fixed arrays up to this length keep their element index in the label; longer ones (per-feed or per-tick
 /// tables) print `[·]` so that one table is one field, not thousands.
@@ -340,7 +340,7 @@ fn walk(
     ty: &str,
     mut label: String,
     remaining: u64,
-    hops: &[crate::resolve::Hop],
+    hops: &[crate::roots::Hop],
 ) -> Option<Named> {
     let mut position = Position::In {
         ty: ty.to_owned(),

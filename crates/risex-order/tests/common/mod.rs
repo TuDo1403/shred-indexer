@@ -98,5 +98,6 @@ pub fn tx_item(block: u64, tx_index: u32, seed: u8) -> Ordered {
         block,
         timestamp: block * 10,
         tx: Arc::new(tx(tx_index, seed)),
+        storage: None,
     }
 }

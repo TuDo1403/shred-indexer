@@ -44,6 +44,10 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `collect --dir D --from N --to N [--per-class 3] [--tx H]... --out F` | Samples transactions by event class; one row per storage slot each wrote. | One summary line. Never. |
 | `verify [--tx H]... [--from-rows F] --out F` | Runs the reducer over single transactions and compares with the storage each wrote. | One summary line; verdicts as JSON lines. A mismatch, an error or an uncovered write. |
 | `bootstrap --block N [--relayers F] --out F` | Imports the whole state from storage at one block; writes a snapshot. | JSON `ImportReport`. A book failed to import. |
+| `shreds record --ws U --seconds N --out D` | Writes the shred stream's text frames in arrival order. | JSON counts and the first whole block. |
+| `shreds check ... --frames D --out D [--patch] [--out-snapshot F [--out-hash H]]` | Applies recorded shreds to a snapshot and compares the fields their events name with the words each shred lists. | JSON `CheckReport`, `diff.jsonl`. A word differs, or a changed field is not listed. |
+| `drop-books --snapshot F --largest N --out F` | A snapshot without the books of the N markets with the most open interest. | The market ids. |
+| `whois --snapshot F [--market M] USER...` | The account of each user id, and its gaps in M. | JSON. |
 | `diff-snapshots LEFT RIGHT [--inexact F] --out F` | Compares two snapshots of one block field by field. | JSON summary; differences as JSON lines. Anything differs. |
 | `shadow --snapshot F (--dir D \| --log D) --from N --to N --out-snapshot F --out D` | Applies recorded blocks to a snapshot, with no network. | JSON `ShadowReport`. A reducer error. |
 | `replay --dir D --from N --to N --market M... --out D` | Replays a window against the book mirror, the oracle, the gaps and the margin. | Totals as text; nine JSON-lines files. Anything differs, or a listed book was not held to the end. |
@@ -62,10 +66,11 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `src/ctx.rs` | `ChainArgs`, `VerifyCtx`, the storage namespace names, signed-member decoding. |
 | `src/chain.rs` | `eth_call` at a block (`view`, `view_or_revert`) and `retry`. |
 | `src/trace.rs` | `Preimages`: hash inputs rebuilt from the `MSTORE` steps of a trace, each checked against its hash. |
-| `src/resolve.rs` | `Roots` and `resolve`: a written slot unwound to its ERC-7201 root. |
-| `src/layout.rs` | `Layout` and `name`: a resolved path named from forge's storage layout. |
-| `src/locate.rs` | `locate`: the forward walk from a named field to its slot; `extract`. |
-| `src/decode.rs` | One decoder per stored struct, shared by the verifier and the bootstrap. |
+| `src/resolve.rs` | `resolve`: a written slot unwound to its ERC-7201 root; re-exports `risex-layout`'s `Roots` and path types. |
+| (`risex-layout`) | `layout`, `locate`, `decode`, `roots`, `fields`: naming a slot, the forward walk from a field to its slot, the decoders of the stored structs, and `Slots`. `lib.rs` re-exports `layout`, `locate` and `decode` under their old paths. |
+| `src/shreds/` | `mod.rs` (the command), `recording.rs` and `checking.rs`: `shreds record` and `shreds check`: raw frames in arrival order, and the reducer (with `--patch`, the indexer's settling too) over them against the words each shred lists. |
+| `src/dropbooks.rs` | `drop-books`: a snapshot without the books of the busiest markets, to make marks on purpose. |
+| `src/whois.rs` | `whois`: the accounts of user ids, and their gaps in a market, from a snapshot. |
 | `src/collect.rs` | The `collect` command, `SlotRow`, `class_of`, `PrestateDiff`. |
 | `src/verify.rs` | `verify_tx`, the `verify` command, `Carried`, the in-scope rule for written slots. |
 | `src/verify/seed.rs` | `Entities` (what a transaction's events name) and `Seeder` (the state seeded from a pre-state, one `Check` per field). |

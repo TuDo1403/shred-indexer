@@ -124,6 +124,7 @@ fn options(monitor: Option<MonitorOptions>) -> RunOptions {
         monitor,
         sealed_queue: 1_024,
         pending_thread: false,
+        exact: None,
     }
 }
 
@@ -168,6 +169,7 @@ async fn run_over(
             shred,
             recv,
             parsed: recv,
+            storage: None,
         })
         .await
         .unwrap();

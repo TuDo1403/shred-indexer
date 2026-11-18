@@ -40,6 +40,7 @@ fn pending_tx(block: &Block) -> Ordered {
         block: block.number,
         timestamp: block.timestamp,
         tx: std::sync::Arc::new(block.txs[0].clone()),
+        storage: None,
     }
 }
 

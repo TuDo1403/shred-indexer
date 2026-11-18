@@ -127,6 +127,7 @@ pub fn options() -> RunOptions {
         monitor: None,
         sealed_queue: 1_024,
         pending_thread: false,
+        exact: None,
     }
 }
 
@@ -195,6 +196,7 @@ pub async fn run_started(
             shred,
             recv,
             parsed: recv,
+            storage: None,
         })
         .await
         .unwrap();

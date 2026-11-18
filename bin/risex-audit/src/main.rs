@@ -10,15 +10,18 @@ use clap::{Parser, Subcommand};
 use risex_audit::{
     bootstrap::{self, BootstrapArgs},
     collect::{self, CollectArgs},
+    dropbooks::{self, DropBooksArgs},
     history::{self, HistoryCommand},
     index::{self, IndexCommand},
     log::{self, LogCommand},
     mirror::{self, MirrorArgs},
     replay::{self, ReplayArgs},
     shadow::{self, ShadowArgs},
+    shreds::{self, ShredsCommand},
     statediff::{self, DiffArgs},
     verify::{self, VerifyArgs},
     views::{self, ViewsArgs},
+    whois::{self, WhoisArgs},
 };
 
 #[derive(Debug, Parser)]
@@ -40,11 +43,20 @@ enum Command {
     /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
     /// book failed to import.
     Bootstrap(BootstrapArgs),
+    /// Write a snapshot without the order books of the markets with the most open interest, and print
+    /// their ids: a start from which the indexer marks what events do not determine.
+    DropBooks(DropBooksArgs),
+    /// Print the accounts that user ids stand for in a snapshot.
+    Whois(WhoisArgs),
     /// Compare two snapshots of one block field by field; exits with 1 when they differ.
     DiffSnapshots(DiffArgs),
     /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
     /// on a reducer error.
     Shadow(ShadowArgs),
+    /// Shred commands: record the shred stream, and check that the storage words its shreds carry equal
+    /// the state the reducer builds from their events.
+    #[command(subcommand)]
+    Shreds(ShredsCommand),
     /// Replay recorded blocks against the order-book mirror and compare it with storage and the views;
     /// exits with 1 when anything differs or a listed book was not held to the end.
     Replay(ReplayArgs),
@@ -86,6 +98,28 @@ async fn main() -> eyre::Result<()> {
             let report = shadow::run(args).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(!report.failed())
+        }
+        Command::Shreds(command) => match command {
+            ShredsCommand::Record(args) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&shreds::record(args).await?)?
+                );
+                Ok(true)
+            }
+            ShredsCommand::Check(args) => {
+                let report = shreds::check(&args)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                Ok(!report.failed())
+            }
+        },
+        Command::DropBooks(args) => {
+            println!("{}", serde_json::to_string(&dropbooks::run(&args)?)?);
+            Ok(true)
+        }
+        Command::Whois(args) => {
+            println!("{}", serde_json::to_string(&whois::run(&args)?)?);
+            Ok(true)
         }
         Command::DiffSnapshots(args) => statediff::run(&args),
         Command::Views(args) => views::run(args).await,

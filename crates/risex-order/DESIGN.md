@@ -33,8 +33,11 @@ beyond the `Apply` trait, and does not handle a reorganisation of a sealed block
 ## Key types and functions
 
 - `Orderer::new(start)`: `start` is the first block not yet in the state.
-- `Orderer::on_shred(shred, &mut out)`: takes the next shred of the stream by value and appends to `out`
-  every transaction pending can now apply.
+- `Orderer::on_shred(shred, storage, &mut out)`: takes the next shred of the stream by value and appends to
+  `out` every transaction pending can now apply. `storage` is the text of the shred's `stateChanges` when the
+  stream kept it, held opaquely as an `Arc<str>`: it comes back on `Ordered::Tx::storage` of the shred's last
+  transaction and on no other, again when a rollback has the block's shreds emitted anew, and never on a
+  transaction applied from receipts.
 - `Orderer::on_gap()`: the stream reported a discontinuity before its next shred; the newest buffer is no
   longer trusted.
 - `Orderer::on_sealed(block, &mut out) -> Result<(), OrderError>`: takes the next sealed block, which must

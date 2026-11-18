@@ -4,6 +4,7 @@ pub mod ahead;
 pub mod backfill;
 pub mod books;
 pub mod drive;
+pub mod exact;
 pub mod follow;
 pub mod latency;
 pub mod monitor;
@@ -13,6 +14,7 @@ pub mod run;
 pub mod scan;
 mod sealed;
 pub mod start;
+mod storage;
 
 /// Writes `rows` to `path` as JSON lines, replacing the file.
 pub fn write_jsonl<'a, T: serde::Serialize + 'a>(

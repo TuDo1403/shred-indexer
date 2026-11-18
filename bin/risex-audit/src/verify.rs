@@ -42,7 +42,7 @@ use crate::{
     locate::extract,
 };
 
-mod seed;
+pub(crate) mod seed;
 
 use self::seed::{Entities, Scope, Seeder, seed};
 

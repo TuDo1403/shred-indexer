@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use alloy::primitives::{Address, B256};
 use risex_order::Apply;
 use risex_source::TxLogs;
-use risex_state::state::State;
+use risex_state::{gaps::Gaps, reduce::Inexact, state::State};
 use serde::{Deserialize, Serialize};
 
 /// One reducer error.
@@ -89,6 +89,13 @@ pub struct Reducer {
     /// Markets an `OpenMarket` event created, as `(market, transaction index, transaction)`, in order.
     /// One per listing, so never trimmed.
     pub opened: Vec<(u16, u32, B256)>,
+    /// The marks raised since the block began, not yet settled: what a patch from storage works on. `apply`
+    /// counts a mark when it is raised and a patch settles it later, at the end of its shred or block, so
+    /// the list outlives the transaction. Cleared when a block begins: a mark nobody settled stays marked.
+    pub open: Vec<(u16, u32, Inexact)>,
+    /// The gaps the state knew of an account before a mark made it forget them, as `(market, user, gaps)`,
+    /// when the state keeps them (`State::report_forgotten`). Cleared with `open`.
+    pub open_gaps: Vec<(u16, u32, Gaps)>,
 }
 
 impl Reducer {
@@ -104,6 +111,8 @@ impl Reducer {
             undecodable: 0,
             undecodable_rows: VecDeque::new(),
             opened: Vec::new(),
+            open: Vec::new(),
+            open_gaps: Vec::new(),
         }
     }
 
@@ -120,6 +129,8 @@ impl Reducer {
             undecodable,
             undecodable_rows,
             opened,
+            open,
+            open_gaps,
         } = from;
         self.state.restore(state);
         self.errors = errors;
@@ -130,6 +141,8 @@ impl Reducer {
         self.undecodable = undecodable;
         self.undecodable_rows = undecodable_rows;
         self.opened = opened;
+        self.open = open;
+        self.open_gaps = open_gaps;
     }
 }
 
@@ -145,6 +158,8 @@ impl Clone for Reducer {
             undecodable: self.undecodable,
             undecodable_rows: self.undecodable_rows.clone(),
             opened: self.opened.clone(),
+            open: self.open.clone(),
+            open_gaps: self.open_gaps.clone(),
         }
     }
 
@@ -160,6 +175,8 @@ impl Clone for Reducer {
         self.undecodable = source.undecodable;
         self.undecodable_rows.clone_from(&source.undecodable_rows);
         self.opened.clone_from(&source.opened);
+        self.open.clone_from(&source.open);
+        self.open_gaps.clone_from(&source.open_gaps);
     }
 }
 
@@ -170,6 +187,8 @@ impl Apply for Reducer {
             self.state.begin_block(timestamp);
             self.last_block = block;
         }
+        self.open.clear();
+        self.open_gaps.clear();
     }
 
     fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
@@ -181,6 +200,8 @@ impl Apply for Reducer {
         if block != self.last_block {
             self.state.begin_block(timestamp);
             self.last_block = block;
+            self.open.clear();
+            self.open_gaps.clear();
         }
         let applied = self.state.apply_tx(&tx.logs);
         for (at, error) in applied.undecodable {
@@ -209,6 +230,7 @@ impl Apply for Reducer {
         let opened = self.state.opened_markets();
         self.opened
             .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
+        self.open_gaps.extend(self.state.take_forgotten());
         for (market, user, why) in self.state.take_inexact() {
             let reason = format!("{why:?}");
             *self.inexact_counts.entry(reason.clone()).or_default() += 1;
@@ -220,6 +242,9 @@ impl Apply for Reducer {
                 reason,
             };
             push_capped(&mut self.inexact, row);
+            if !self.open.contains(&(market, user, why)) {
+                self.open.push((market, user, why));
+            }
         }
     }
 }

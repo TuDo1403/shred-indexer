@@ -90,7 +90,7 @@ pub(super) fn key_word(n: u32) -> B256 {
 }
 
 /// An `i128` as the storage encoding of a signed member of `bytes` bytes.
-pub(super) fn unsigned(value: i128, bytes: u32) -> U256 {
+pub(crate) fn unsigned(value: i128, bytes: u32) -> U256 {
     U256::from((value as u128) & (u128::MAX >> (128 - 8 * bytes)))
 }
 
@@ -487,33 +487,33 @@ impl Seeder<'_> {
 
 /// What a transaction's events name: the entities to seed before applying them.
 #[derive(Default)]
-pub(super) struct Entities {
+pub(crate) struct Entities {
     /// Markets whose config and open interest a fill reads.
-    pub(super) markets: BTreeSet<u16>,
+    pub(crate) markets: BTreeSet<u16>,
     /// Markets whose funding state an event writes.
-    pub(super) funding: BTreeSet<u16>,
+    pub(crate) funding: BTreeSet<u16>,
     /// Positions by user id; `true` when a fill applies to it, which reads every field.
-    pub(super) positions: BTreeMap<(u16, u32), bool>,
+    pub(crate) positions: BTreeMap<(u16, u32), bool>,
     /// Positions named by account address, with the same flag.
-    pub(super) positions_by_account: BTreeMap<(u16, Address), bool>,
+    pub(crate) positions_by_account: BTreeMap<(u16, Address), bool>,
     /// Owners of the resting placements, whose gaps the placement writes. The gaps of every position
     /// above are seeded too.
-    pub(super) resting: BTreeSet<(u16, u32)>,
+    pub(crate) resting: BTreeSet<(u16, u32)>,
     /// Balances an event moves directly.
-    pub(super) balances: BTreeSet<(Address, Address)>,
+    pub(crate) balances: BTreeSet<(Address, Address)>,
     /// `(protocol, token, receiver)` of each liquidation surcharge paid to an account. The contract knows the
     /// receiver by user id, from the protocol's fee storage, and never looks its address up in the registry.
-    pub(super) fee_receivers: BTreeSet<(Address, Address, Address)>,
+    pub(crate) fee_receivers: BTreeSet<(Address, Address, Address)>,
     /// Every account address an event names, to be looked up in the registry.
-    pub(super) accounts: BTreeSet<Address>,
+    pub(crate) accounts: BTreeSet<Address>,
     /// Accounts registered by this transaction.
-    pub(super) registered: HashMap<Address, u32>,
+    pub(crate) registered: HashMap<Address, u32>,
     /// Accounts, markets and relayers whose fee tier in the perps protocol an event sets.
-    pub(super) user_tiers: BTreeSet<Address>,
-    pub(super) market_tiers: BTreeSet<u16>,
-    pub(super) relayer_tiers: BTreeSet<Address>,
+    pub(crate) user_tiers: BTreeSet<Address>,
+    pub(crate) market_tiers: BTreeSet<u16>,
+    pub(crate) relayer_tiers: BTreeSet<Address>,
     /// Whether an event sets the perps protocol's default maker rate, and its default taker rate.
-    pub(super) default_fees: (bool, bool),
+    pub(crate) default_fees: (bool, bool),
 }
 
 impl Entities {
@@ -522,7 +522,7 @@ impl Entities {
         clippy::too_many_lines,
         reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
     )]
-    pub(super) fn collect(c: &Contracts, events: &[(Address, Event)]) -> Self {
+    pub(crate) fn collect(c: &Contracts, events: &[(Address, Event)]) -> Self {
         let mut e = Self::default();
         for (emitter, event) in events {
             let Event::Risex(event) = event else { continue };

@@ -152,6 +152,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         monitor: None,
         sealed_queue: 1_024,
         pending_thread: env("RISEX_PENDING_THREAD").is_some_and(|v| v == "1"),
+        exact: None,
     };
 
     // Shreds of a block go in and are taken by the loop before the block is opened to the source, so
@@ -174,6 +175,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
                     shred,
                     recv,
                     parsed: recv,
+                    storage: None,
                 })
                 .await
                 .unwrap();

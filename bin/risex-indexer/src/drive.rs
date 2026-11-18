@@ -17,7 +17,10 @@ use std::{
 use alloy::primitives::B256;
 use eyre::WrapErr;
 use risex_order::{Ordered, Orderer, Stats};
-use risex_source::{Block, BlockSource, SourceError, shred::StreamItem};
+use risex_source::{
+    Block, BlockSource, SourceError,
+    shred::{RawStorage, StreamItem},
+};
 use serde::Serialize;
 use tokio::{
     sync::mpsc,
@@ -470,7 +473,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 break 'follow;
             }
             item = shreds.recv(), if shreds_open => match item {
-                Some(StreamItem::Shred { shred, recv, parsed }) => {
+                Some(StreamItem::Shred { shred, recv, parsed, storage }) => {
                     let block = shred.block_number;
                     shred_seen = tokio::time::Instant::now();
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
@@ -491,7 +494,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                             let shred_idx = shred.shred_idx;
                             timed = Some((recv, SlowShred { block, shred_idx, txs: 0, queue_us, total_us: 0 }));
                         }
-                        orderer.on_shred(shred, &mut out);
+                        orderer.on_shred(shred, storage.map(RawStorage::into_text), &mut out);
                     } else if block < orderer.next_sealed() {
                         report.late_shreds += 1;
                         if let Some((_, fetched)) = from_receipts.filter(|(n, _)| *n == block) {

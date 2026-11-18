@@ -102,3 +102,54 @@ impl ShredTx {
         )
     }
 }
+
+use std::sync::Arc;
+
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+
+/// The text of a shred's `stateChanges`, kept as it came and decoded only for one contract and only when asked.
+/// Cloning shares the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawStorage(Arc<str>);
+
+impl RawStorage {
+    pub fn new(text: &str) -> Self {
+        Self(text.into())
+    }
+
+    /// The text, for a holder that keeps it without knowing what it is.
+    pub fn into_text(self) -> Arc<str> {
+        self.0
+    }
+
+    /// The storage back from the text `into_text` gave.
+    pub fn from_text(text: Arc<str>) -> Self {
+        Self(text)
+    }
+
+    /// The words one contract's account lists, empty when the shred lists none for it. The other contracts'
+    /// words are passed over, not built.
+    pub fn words(&self, contract: Address) -> Result<HashMap<U256, U256>, serde_json::Error> {
+        struct Pick(Address);
+        impl<'de> Visitor<'de> for Pick {
+            type Value = HashMap<U256, U256>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a map of account changes")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut words = HashMap::new();
+                while let Some(account) = map.next_key::<Address>()? {
+                    if account == self.0 {
+                        words = map.next_value::<AccountChange>()?.storage;
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(words)
+            }
+        }
+        serde_json::Deserializer::from_str(&self.0).deserialize_map(Pick(contract))
+    }
+}

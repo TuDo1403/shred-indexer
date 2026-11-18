@@ -126,6 +126,7 @@ async fn the_state_is_not_settled_before_the_sealed_side_passed_the_block() {
             shred,
             recv,
             parsed: recv,
+            storage: None,
         })
         .await
         .unwrap();
@@ -151,6 +152,7 @@ async fn the_state_is_not_settled_before_the_sealed_side_passed_the_block() {
                 shred,
                 recv,
                 parsed: recv,
+                storage: None,
             })
             .await
             .unwrap();

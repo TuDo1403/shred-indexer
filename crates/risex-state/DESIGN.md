@@ -291,11 +291,17 @@ the state before them), and one `kind/<event>` group per event that occurs at le
 
 - **A market without a book** is reduced from the fill events alone: a placement that ends across zero
   is not applied (`TakerFlip`), every resting gap write is `RestingGap`, and an Isolated maker there is
-  `IsolatedMakerCredit` (`src/reduce.rs`; `mark-margin-verification` §6).
+  `IsolatedMakerCredit` (`src/reduce.rs`; `mark-margin-verification` §6). The state only marks: a run with
+  `--layout` and `--roots` sets what is marked from storage (`bin/risex-indexer/src/exact.rs`), and the state
+  keeps, while asked (`report_forgotten`), the gaps a mark made it forget so that a shred that does not list
+  the gaps word leaves them as they were. What the state does not hold is a lost book itself: positions,
+  balances and gaps come back from storage, the queue of the book does not.
 - **A liquidation settled in slices is applied and still reported `TakerFlip`**: the surcharge goes on
   the last slice where the contract charges each slice and refunds at the flush (`src/taker.rs`).
   **A gap is left unknown** when the account's own order was cancelled earlier in the transaction and
-  emptied a side that has a gap: the order of admission and removal is in no log (`rest_gap`).
+  emptied a side that has a gap: the order of admission and removal is in no log (`rest_gap`); a run with the
+  layout files reads the stored gaps instead (met once on mainnet with the book mirrored, and 1,430 times
+  in 900 recorded blocks: `docs/audit/2026-11-exact-from-storage.md`).
 - **`shortcut:`** `next_operation` scans every level for the earliest head segment; index the dirty
   levels by match sequence if a profile ever shows it (`src/book/settle.rs`).
 - **`Diverges:`** notes: the per-transaction oracle pin is not modelled (`Feed::price`; 0 such

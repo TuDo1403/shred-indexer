@@ -63,7 +63,7 @@ must not be restyled here (`src/shred/mod.rs`, module header).
 - `shred::run_stream_with_stats(cfg, out, stop, stats)`: runs until `stop` turns true, its sender is
   dropped, or the consumer drops `out`. It sends `StreamItem`s: `Connected`, `Shred { shred, recv, parsed }`,
   `Gap { after, next, reason }` (always before the shred that follows the discontinuity), `Disconnected`.
-- `shred::StreamConfig { ws_url, skip_state_changes }`, `shred::StreamStats` (atomic counters: `malformed`,
+- `shred::StreamConfig { ws_url, state_changes: StateChanges }` (`Skip`, `Raw`, `Parsed`), `shred::StreamStats` (atomic counters: `malformed`,
   `rpc_errors`, `first_copies`, `first_copies_differing`, `connection_bytes`), `shred::GapReason`
   (`ShredIdx`, `SkippedBlock`, `Reconnect`).
 - `shred::ShredTx::ok()`: true only when the receipt status is the quantity 1.
@@ -96,7 +96,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 (`Feed::on_text`, `Feed::deliver`):
 
 1. The bytes are counted, then the frame is parsed in one pass straight to a `Shred` (or to a
-   `ShredNoState` when `skip_state_changes` is set, which passes over `stateChanges` without building it).
+   `ShredNoState` for `Skip` and `Raw`, which pass over `stateChanges` without building it; `Raw` also keeps its text as `StreamItem::Shred::storage`, a `RawStorage` that decodes one contract's words on demand).
 2. A frame that is not a shred in that pass is parsed again in two passes, only to classify it: not JSON or
    a payload that is not a shred counts as `malformed`, a frame with an `error` member as `rpc_errors`, the
    subscribe acknowledgement and other frames without a payload as nothing.
@@ -153,7 +153,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 - **A frame is parsed in one pass, and `stateChanges` can be skipped.**
   [`2026-11-first-shred-and-queue.md`](../../docs/audit/2026-11-first-shred-and-queue.md), section 2: 13.7
   to 7.7 µs per frame for the single pass (rule R1), and 3.4 µs without state changes (R2), which are
-  50.5 % of the recorded bytes. `bin/risex-indexer/src/main.rs` sets `skip_state_changes: true`.
+  50.5 % of the recorded bytes. `bin/risex-indexer/src/main.rs` sets `StateChanges::Skip`, and `Raw` for a `run` that has `--layout` and `--roots` (the text is copied once per shred: 1.4 % over `Skip` in `shred_parse`).
 - **A block's first shred is delivered at once.** The same document (rule R4) measured that the hold for a
   later copy replaced nothing; the hold is no longer in this copy of `stream.rs`.
 - **Not done:** a visitor for quantities in `wire.rs` (measured, no gain, not committed) and a digest in
@@ -202,7 +202,7 @@ There is no `shortcut:` or `Diverges:` comment in this crate.
 - **`RpcSource` has no timeout and no retry.** Both are the caller's.
 - **`parse_envelope` goes through a `serde_json::Value`,** which was 77 % of the sampled CPU time of the
   offline replay (`2026-11-build-and-profile.md`, section 5).
-- **With `skip_state_changes`, a shred whose `stateChanges` is not well formed is delivered,** not counted
+- **With `Skip` or `Raw`, a shred whose `stateChanges` is not well formed is delivered,** not counted
   malformed (`src/shred/stream.rs`, doc of `StreamConfig`).
 - **Positional `params` is accepted as a shred** though the node does not send it (`stream.rs`, `Frame`).
 - **Shred transactions carry no log index,** and a sender only when the stream gives one, so `TxLogs` built

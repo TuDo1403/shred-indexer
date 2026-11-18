@@ -28,7 +28,7 @@ futures-util = { version = "0.3", optional = true }
 # compressed answers. A block's receipts are megabytes of JSON at peak and a fifteenth of that compressed.
 reqwest = { version = "0.13", default-features = false, features = ["gzip"], optional = true }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"], optional = true }

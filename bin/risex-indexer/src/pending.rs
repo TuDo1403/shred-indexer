@@ -92,6 +92,10 @@ impl PendingSide {
         let mut told_condemned = false;
         // A monitor shard whose thread ended: the run ends with an error, not with verdicts missing.
         let mut dead_shard = None;
+        // The block the sealed side did not take before the hurry: it and the blocks after it are unsealed.
+        let mut hurried = None;
+        // The hurry is awaited by the loop and by a hand-over that waits on a full channel.
+        let hurry = futures_util::FutureExt::shared(Box::pin(hurry));
         let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
@@ -152,13 +156,20 @@ impl PendingSide {
                         &mut sealed_backlog_max,
                         &mut queue_was_full,
                     );
+                    let number = block.number;
                     let block = ToSealed::Block {
                         block: Arc::clone(block),
                         from_shreds: *from_shreds,
                     };
-                    // Waits while the channel is full: a sealed block is never dropped.
-                    if to.send(block).await.is_err() {
-                        return ControlFlow::Break(());
+                    // Waits while the channel is full: a sealed block is never dropped, but a hurry ends the wait.
+                    tokio::select! {
+                        biased;
+                        sent = to.send(block) => if sent.is_err() { return ControlFlow::Break(()) },
+                        () = hurry.clone() => {
+                            warn!(block = number, "the sealed side did not take the block before the hurry");
+                            hurried = Some(number);
+                            return ControlFlow::Break(());
+                        }
                     }
                 }
                 Ordered::Rollback { block, .. } => {
@@ -190,10 +201,23 @@ impl PendingSide {
         let stop = async {
             tokio::select! { () = stop => {}, () = to.closed() => {}, }
         };
-        let hurry = async {
-            tokio::select! { () = hurry => {}, () = to.closed() => {}, }
+        let hurry_or_closed = async {
+            tokio::select! { () = hurry.clone() => {}, () = to.closed() => {}, }
         };
-        let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
+        let mut followed = drive(
+            start,
+            shreds,
+            sealed,
+            poll,
+            fetch_on,
+            stop,
+            hurry_or_closed,
+            on_item,
+        )
+        .await?;
+        if followed.unsealed.is_none() {
+            followed.unsealed = hurried.map(|number| (number, number));
+        }
         let monitor = monitor
             .map(|monitor| finish_monitor(monitor, &reducer.state, &progress, rollback_incomplete));
         if let Some(shard) = dead_shard {
@@ -373,7 +397,7 @@ mod tests {
     use risex_source::TxLogs;
     use risex_state::state::{Contracts, State};
 
-    use super::{At, Progress, finish_monitor, on_own_thread};
+    use super::{At, PendingSide, Progress, finish_monitor, on_own_thread};
     use crate::{
         monitor::{Monitor, MonitorOptions},
         reducer::Reducer,
@@ -459,5 +483,69 @@ mod tests {
             .unwrap();
         let error = runtime.block_on(ended).unwrap_err();
         assert_eq!(error.to_string(), "the pending thread panicked");
+    }
+
+    /// Blocks that are all there, without transactions.
+    struct EmptyBlocks;
+
+    impl risex_source::BlockSource for EmptyBlocks {
+        async fn block(
+            &mut self,
+            number: u64,
+        ) -> Result<risex_source::Block, risex_source::SourceError> {
+            Ok(risex_source::Block {
+                parent_hash: None,
+                number,
+                hash: B256::repeat_byte(number as u8),
+                timestamp: 1_000 + number,
+                txs: Vec::new(),
+            })
+        }
+    }
+
+    /// The sealed side takes nothing, as one stuck for ever: the channel to it fills, and a pending side that
+    /// waits on it past a stop and a hurry would hold the run. The hurry ends it, and the block it could not
+    /// hand over is reported unsealed.
+    #[tokio::test(start_paused = true)]
+    async fn a_hurry_ends_a_wait_on_a_sealed_side_that_takes_nothing() {
+        let contract = Address::repeat_byte;
+        let state = State::new(Contracts {
+            perps_manager: contract(1),
+            orders_manager: contract(2),
+            collateral_manager: CM,
+            fee_manager: contract(4),
+            funding: contract(5),
+            account_registry: contract(6),
+            oracle: contract(7),
+            stork: contract(8),
+        });
+        let (to, _held) = tokio::sync::mpsc::channel(1);
+        let side = PendingSide {
+            reducer: Reducer::new(state),
+            monitor: None,
+            to,
+            progress: std::sync::Arc::new(Progress::new(99)),
+            exact: None,
+        };
+        let (_shreds_to, shreds) = tokio::sync::mpsc::channel(1);
+        let handle = tokio::runtime::Handle::current();
+        let run = side.run(
+            100,
+            shreds,
+            EmptyBlocks,
+            std::time::Duration::from_millis(10),
+            &handle,
+            tokio::time::sleep(std::time::Duration::from_secs(1)),
+            tokio::time::sleep(std::time::Duration::from_secs(2)),
+        );
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+        let end = ended
+            .expect("the run is held by a sealed side that takes nothing")
+            .unwrap();
+        assert!(
+            end.followed.unsealed.is_some(),
+            "{:?}",
+            end.followed.unsealed
+        );
     }
 }

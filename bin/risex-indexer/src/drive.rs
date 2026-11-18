@@ -430,6 +430,8 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     // After the stop, the last block whose shreds are still taken.
     let mut last_block = u64::MAX;
     let mut shreds_open = true;
+    // Shreds taken since the sealed fetch was last given a turn.
+    let mut streak = 0;
     // When any shred last arrived, and when its absence was last warned about.
     let mut shred_seen = tokio::time::Instant::now();
     let mut silence_warned = None::<tokio::time::Instant>;
@@ -472,8 +474,9 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 report.unsealed = Some((orderer.next_sealed(), orderer.pending_tip()));
                 break 'follow;
             }
-            item = shreds.recv(), if shreds_open => match item {
+            item = shreds.recv(), if shreds_open && streak < FAIR_AFTER => match item {
                 Some(StreamItem::Shred { shred, recv, parsed, storage }) => {
+                    streak += 1;
                     let block = shred.block_number;
                     shred_seen = tokio::time::Instant::now();
                     fetch_stats.tip.fetch_max(block, Ordering::Relaxed);
@@ -524,6 +527,7 @@ pub async fn drive<B: BlockSource + Send + 'static>(
             },
             fetched = &mut fetching => {
                 // The loop never aborts the task while it runs: this is a panic in the source.
+                streak = 0;
                 let (source, block) = fetched.wrap_err("the sealed fetch task failed")?;
                 let fetched = Instant::now();
                 let number = block.number;
@@ -567,6 +571,8 @@ pub async fn drive<B: BlockSource + Send + 'static>(
                 }
                 fetching.inner.set(fetch_task(source, number + 1));
             }
+            // The shreds are held back for this turn, and the fetch above was polled and was not ready.
+            () = std::future::ready(()), if streak >= FAIR_AFTER => streak = 0,
             _ = status.tick() => info!(
                 blocks = report.blocks,
                 pending_tip = orderer.pending_tip(),
@@ -641,6 +647,10 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     report.stalled_seconds_max = fetch_stats.stalled_seconds_max.load(Ordering::Relaxed);
     Ok(report)
 }
+
+/// How many shreds in a row the loop takes before its next turn goes to the sealed fetch: the select takes a
+/// ready shred before anything else, so a stream that is never idle would otherwise keep a seal waiting.
+const FAIR_AFTER: usize = 64;
 
 /// How long after the stop the blocks pending holds may take to seal before the run gives up.
 pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);

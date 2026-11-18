@@ -942,3 +942,65 @@ async fn shreds_after_a_block_sealed_from_receipts_are_timed() {
     assert_eq!(report.late_shreds, 2);
     assert_eq!(report.latency.tail_shred_late.count, 1);
 }
+
+/// A shred channel that is never empty and a sealed block that is ready: the seal is taken within a bounded
+/// number of shreds, not after the stream pauses (a biased select took the shreds first for as long as one
+/// was ready).
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_is_never_idle_does_not_starve_the_sealed_fetch() {
+    const QUEUED: usize = 3_000;
+    let sealed = Block {
+        parent_hash: None,
+        number: START,
+        hash: B256::repeat_byte(1),
+        timestamp: 999,
+        txs: Vec::new(),
+    };
+    let later = Block {
+        parent_hash: None,
+        number: START + 1,
+        hash: B256::repeat_byte(2),
+        timestamp: 1_000,
+        txs: (0..QUEUED as u32)
+            .map(|i| tx(i, (i % 200) as u8 + 1))
+            .collect(),
+    };
+    let (shred_tx, rx) = mpsc::channel(QUEUED);
+    for shred in shreds(std::slice::from_ref(&later)) {
+        shred_tx.send(item(shred)).await.unwrap();
+    }
+    // The shreds the loop had taken when block START was sealed: the free places of the channel.
+    let taken = Arc::new(AtomicU64::new(u64::MAX));
+    let (counter, sender) = (Arc::clone(&taken), shred_tx.clone());
+    let on_item = async |item: &Ordered, _: Option<Instant>, _: bool| {
+        if matches!(item, Ordered::Seal { .. }) {
+            let _ = counter.compare_exchange(
+                u64::MAX,
+                sender.capacity() as u64,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
+        ControlFlow::Continue(())
+    };
+    drive(
+        START,
+        rx,
+        // No latency: the clock is paused and does not move while the loop is busy.
+        VecSource {
+            blocks: vec![sealed],
+            latency: Duration::ZERO,
+        },
+        POLL,
+        &tokio::runtime::Handle::current(),
+        tokio::time::sleep(Duration::from_secs(1)),
+        tokio::time::sleep(Duration::from_secs(2)),
+        on_item,
+    )
+    .await
+    .unwrap();
+    let taken = taken.load(Ordering::Relaxed);
+    // The fetch is a task on this one-thread runtime: it runs when the loop yields, which tokio forces every
+    // 128 operations, and the turn the fetch is given comes every 64 shreds. Without the turn, all of them.
+    assert!(taken <= 256, "{taken} shreds were taken before the seal");
+}

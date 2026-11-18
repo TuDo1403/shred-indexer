@@ -88,8 +88,9 @@ impl PendingSide {
         let mut rollback_incomplete = false;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
-        // The monitor was told of a cause the run went on past.
-        let mut told_condemned = false;
+        // The cause the run went on past, once the monitor was told of it: a rollback restores a state
+        // that cause condemned, so the monitor is told again after one.
+        let mut condemned_at = None::<At>;
         // A monitor shard whose thread ended: the run ends with an error, not with verdicts missing.
         let mut dead_shard = None;
         // The last block whose first reducer error was logged at `warn`.
@@ -156,8 +157,10 @@ impl PendingSide {
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
                         time_moved(monitor, &reducer.state, block.number, progress.cleared());
-                        if !told_condemned && let Some((block, tx)) = progress.condemned() {
-                            told_condemned = true;
+                        if condemned_at.is_none()
+                            && let Some((block, tx)) = progress.condemned()
+                        {
+                            condemned_at = Some(At { block, tx });
                             monitor.stopped(At { block, tx });
                         }
                     }
@@ -197,6 +200,9 @@ impl PendingSide {
                             tx: 0,
                         };
                         monitor.rolled_back(&reducer.state, at);
+                        if let Some(cause) = condemned_at {
+                            monitor.stopped(cause);
+                        }
                     }
                 }
             }

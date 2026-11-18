@@ -340,3 +340,37 @@ async fn a_dead_shard_ends_the_run_with_an_error() {
     let error = result.unwrap_err().to_string();
     assert!(error.contains("monitor shard 1"), "{error}");
 }
+
+/// A rollback after a cause the run went on past: pending is restored from the sealed state, which is
+/// condemned, so the doubt is not ended by it.
+#[tokio::test(start_paused = true)]
+async fn a_rollback_does_not_settle_a_state_the_run_went_on_past_a_cause_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_past_an_error();
+    // The shred of the last block carries another transaction than its receipts.
+    let mut sent = blocks.clone();
+    sent[3].txs = vec![deposit(0x55, ALICE)];
+    let source = common::VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: common::POLL,
+    };
+    let options = monitored(dir.path(), OnError::Continue);
+    let report = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&sent),
+        &options,
+        &OtherGrid,
+        tokio::time::sleep(Duration::from_secs(20)),
+        pending(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stats.rollbacks, 1, "the test needs a rollback");
+    let doubts: Vec<_> = lines(dir.path())
+        .into_iter()
+        .filter_map(|line| line.get("suspect").cloned())
+        .collect();
+    assert!(doubts.last().is_some_and(|d| !d.is_null()), "{doubts:?}");
+}

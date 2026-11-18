@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `risex-source` (features `rpc`, `shred`),
-`risex-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`,
+`risex-monitor`, `risex-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
@@ -29,14 +29,14 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | `--out-snapshot` | | `run`: every `--snapshot-every` sealed blocks and at the end |
 | `--out/errors.jsonl`, `--out/inexact.jsonl` | | `run`, at the end (`run.rs::write_outputs`) |
 | `--log` directory | `run` (start state), `backfill`, `index` | `run`: segments through `risex-log`'s writer, history snapshots, an anchor, a recorded stop. `backfill`: whole sealed segments, never `open.rxl`; with `--replay`, history snapshots and stops. `index`: `<log>/index` only |
-| `--monitor-out` | | `run --monitor`: JSON lines (`monitor/consumer.rs`) |
+| `--monitor-out` | | `run --monitor`: JSON lines (`risex-monitor/src/monitor/consumer.rs`) |
 | `--record` directory; `--out` file | | `scan --rpc`: `<number>.json` per block; `follow`, `backfill`, `index`: a copy of the report |
 
 | Thread (`run`) | Created in | Runs |
 |---|---|---|
 | main runtime (`#[tokio::main]`) | `main.rs` | the shred stream task, the signal task, the sealed fetch and `Ahead`'s read-ahead tasks, the sealed side |
 | `pending` (8 MiB stack, current-thread runtime) | `pending.rs::on_own_thread` | `drive`, the orderer, the pending reducer, the monitor's publisher and a direct shard |
-| `monitor-shard-N` | `monitor.rs::Monitor::start`, when `--shards` is above 1 | one `Shard` each |
+| `monitor-shard-N` | `risex-monitor`, `monitor.rs::Monitor::start`, when `--shards` is above 1 | one `Shard` each |
 | `monitor-consumer` | `Monitor::start` | `consumer.rs::consume` |
 | blocking pool | `main.rs`, `sealed.rs`, `run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
 | event log writer | `risex_log::spawn` | appends and syncs (architecture §7) |
@@ -75,7 +75,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/lib.rs` | The module list and the re-export of `reducer`, `exact` and `write_jsonl` from `risex-reducer`. |
 | `src/start.rs` | `choose_start`: the own snapshot or the newest state the event log reaches. |
 | `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the latency stages, the sealed fetch, the stop and the drain, `FollowReport`. |
-| `src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
+| `risex-monitor/src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 | `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
 | `risex-reducer/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
@@ -84,8 +84,8 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. `RunOptions`, `RunReport`, `OnError`, `BookConfigs`, `confirm_grid`. |
 | `src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |
 | `src/sealed.rs` | `SealedSide`: applies sealed blocks, pushes them to the log, finds causes, records the stop, starts snapshots. `ToSealed`, `Progress`. |
-| `src/monitor.rs` | `Monitor`: publisher, runners (direct or threads), queues, overflow and recovery, `MonitorReport`. |
-| `src/monitor/consumer.rs` | The consumer thread: one JSON line per change or unit, a line when the doubt changes, counts. |
+| `risex-monitor/src/monitor.rs` | `Monitor`: publisher, runners (direct or threads), queues, overflow and recovery, `MonitorReport`. |
+| `risex-monitor/src/monitor/consumer.rs` | The consumer thread: one JSON line per change or unit, a line when the doubt changes, counts. |
 | `src/follow.rs` | `Digest`, `SealCheck` and the `follow` command's run. |
 | `src/backfill.rs` | The fetch pass (`missing`, `run`) and the replay pass (`replay`). |
 | `src/scan.rs` | The `scan` command and its report. |

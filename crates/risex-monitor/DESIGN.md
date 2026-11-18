@@ -1,0 +1,38 @@
+# risex-monitor: design
+
+`risex-monitor` runs the liquidatable monitor around the pure parts in `risex-views`: `Monitor` owns the
+`Publisher`, the runners that hold the `Shard`s (called directly, or one thread each), the bounded queues, the
+overflow and recovery rules and `MonitorReport`; the consumer thread writes one JSON line per change; `Histogram`
+is the latency histogram the loop and the monitor both fill. It was part of `bin/risex-indexer`; it is a library
+so that the service is smaller and the monitor can be run and tested without the rest of the service. The code
+moved unchanged (`docs/audit/2026-11-structure.md`). The mechanism is described in
+[`bin/risex-indexer/DESIGN.md`](../../bin/risex-indexer/DESIGN.md) (§ The monitor) and the pure half in
+[`crates/risex-views/DESIGN.md`](../risex-views/DESIGN.md).
+
+## Boundaries
+
+- **Depends on** `risex-state`, `risex-views`, `eyre`, `serde`, `serde_json` and `tracing` (`Cargo.toml`).
+- **Why it is not part of `risex-views`:** it starts threads, reads a clock and opens a file, which `risex-views`
+  must not (`docs/architecture.md`, layering).
+- **Must not depend on** a binary, on `risex-reducer`, on `risex-order`, or on `risex-source`.
+- **Used by** `bin/risex-indexer` (`drive.rs`, `pending.rs`, `run.rs`, `sealed.rs`), which re-exports `monitor`
+  and `latency` under their old paths (`src/lib.rs`).
+
+## Modules
+
+| File | Responsibility |
+|---|---|
+| `src/monitor.rs` | `Monitor`: publisher, runners (direct or threads), queues, overflow and recovery, `MonitorReport`. |
+| `src/monitor/runner.rs` | The runners: `Direct` and `Fanout`, the shard worker, the `Outbox` that delivers changes. |
+| `src/monitor/consumer.rs` | The consumer thread: one JSON line per change or unit, a line when the doubt changes, counts. |
+| `src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
+
+## Invariants (carried over from `bin/risex-indexer/DESIGN.md`)
+
+- The loop waits for neither the consumer, a shard nor the event log; a full queue or a dead thread is
+  counted and recovered from, not waited on.
+- The monitor's units equal a full pass (`sweep`) for any shard count, after a reset and after a rollback.
+- A batch of notes never spans a block or a change of block time (`Monitor::before_tx`).
+
+The tests that prove them are `bin/risex-indexer/tests/monitor*.rs` and the inline tests of `runner.rs`,
+`consumer.rs` and `latency.rs`, which moved with the code.

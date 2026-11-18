@@ -84,3 +84,96 @@ subtracted, and it was added when it was set. `totals.rs:171`, `account.rs:198`:
 Decision: left. Turning it on is one line (`overflow-checks = true`) to be made when CI's instruction gate allows it, per package
 for `risex-state`, `risex-views` and `risex-order` if only those move; a panic it adds is a crash where a wrap is silent today, and
 the sites above say it would take a broken invariant. The two `U256` sums are a separate small change if the owner wants them checked.
+
+## 6. A dead shard, a dead consumer and a failed write are reported: real, fixed
+
+Reading the code: `Fanout::send_to` took `TrySendError::Disconnected` for a full queue (`behind`), so a shard thread that ended
+was retried at every seal for the rest of the run and its verdicts were gone; the consumer discarded every failed `writeln!` and flushed
+once at the end; a panicked thread made `finish` return zero counts. The tests (a lock a thread panicked holding makes the shard or
+consumer thread panic at its next message: the test locks `hold` and `shard_hold` that were there, with `expect` where they were
+`lock()` dropped) failed to compile before the change (`dead`, `shards_dead`, `panicked`, `write_errors` did not exist). Now: a dead shard is
+`shards_dead` (not an overflow or a reset), `Monitor::dead` names it, and the pending side ends the run with an error that names it
+(`a_dead_shard_ends_the_run_with_an_error`, with a source that waits a real 50 ms so the thread is gone first); a closed consumer queue
+is `consumer_gone`; a failed write or flush is `write_errors` (the first is logged at `error!`) and the consumer goes on, flushing after
+each message (the consumer's unit tests: a failing writer is counted twice; one flush per message); `finish` counts a panicked thread;
+`RunReport::ok` is false unless `MonitorReport::healthy`. Not done as the plan wrote it: `Monitor::dead` returns the shard
+(`Option<usize>`), not a `bool`, since the error names it; and the read-only output file was replaced by a failing writer in a
+unit test because `Monitor::start` creates its file. The unit tests are in `src/` and count: 161 lines added in all (the trailer of
+the commit says 52 and an empty commit after it states the other 109). Open: `RunReport::ok` is not asserted false by a test (the
+fields it reads are).
+
+## 7. Stops and snapshots survive power loss; one writer: real, fixed, with rulings
+
+The coverage tests failed (stops out of order, two for a block); the others failed to compile. `risex_store::write_atomic` is the one
+write (file, sync, rename, directory sync; its steps are recorded in order by a unit test through a private function that reports each
+step); the snapshot write and `write_whole` use it, which removed the copy in `risex-history`. `Coverage::load` sorts the stops and
+rejects two for one block. `risex_store::FileLock` (an operating-system lock, `File::try_lock`) is taken for a run on `<log>/LOCK`
+and `<out-snapshot>.lock` (before the log writer opens its segment: `RunPaths::lock`, called by `main`), and by `backfill` on
+`<log>/backfill.lock`. Rulings against the plan: the lock is on a named file and not on a directory's `LOCK`, because
+`docs/audit/2026-11-backfill.md` §9 runs a standing backfill beside the live writer on one log directory and a shared `LOCK` would
+forbid it; `index` takes none, because `<log>/index` is a RocksDB store that refuses a second writer by its own `LOCK` (a test
+shows it, and passes without a change); `risex-log` keeps its own `sync_dir`, since it does not depend on `risex-store`. Lines
+added: 138. Open: the locks are tested as a type and for `RunPaths`; `main` calling them is not exercised by a test; nothing
+tests a real power loss; `risex-audit` commands that write a data directory take no lock.
+
+## 8. Damage in the middle of the open segment is not a torn tail: real, fixed
+
+`OpenSegment::open` cut at the first record that was not whole. Now it scans every later byte for a start of a whole record (the length
+read, hashed only where it fits and holds a block number; the bound is in the doc comment of `whole_record_after`) and fails with
+`LogError::DamagedOpen { path, at, whole_after }`, cutting nothing, when one is found. A torn tail is cut as before, with a `warn!`.
+Tests: a flipped byte in the second of five records (file unchanged); every truncation point of a three-record file reopens to the whole
+records before it. They failed to compile first. Lines added: 43. Open: a segment whose damaged record is also the last is
+cut as a torn tail, which it cannot be told from.
+
+## 9. The sealed fetch is not starved, and a hurry ends a wait on the sealed side: real, fixed; live round not run
+
+With 3,000 shreds queued and a sealed block ready, 3,000 shreds were taken before the seal (`follow.rs`); with the change 128 (the
+fetch is a task on a one-thread runtime that tokio makes yield every 128 operations; the turn the fetch is given comes every
+`FAIR_AFTER` = 64 shreds). A sealed side that takes nothing held the pending side past the stop and the hurry: the test timed out before
+the change and now ends at the hurry, with the block it could not hand over reported unsealed (`first` and `last` are that block,
+which is all the pending side knows). Cost on the shred path: a counter increment and a compare per shred, nothing allocated; the
+allocation gate is unchanged. Lines added: 98. **The live round of `scripts/live-compare.sh` was not run**: see section 12.
+
+## 10. The reasons are logged: real, fixed
+
+`StreamItem::Disconnected` gains `reason` (connect error, a connect that did not come, subscribe, read error, the 5 s silence, a close),
+with the URL's credentials and query replaced by `<hidden>`; a failed connect now reports a disconnection, which it did not.
+`crates/risex-source/src/shred/stream.rs` is changed by additions only: 94 lines added, none removed. `drive` logs the reason at `warn`
+and its 60 s line carries the monitor's counters and the sealed channel's depth through a closure (`Monitor::live`, atomics the shards and the
+consumer count into beside their reports). The first reducer error of each pending block is logged at `warn`. Tests: a refused
+port gives a reason that names the refusal without the token, user or password; the live counters follow the shards. Not asserted: the
+log lines themselves (no log capture in the tree). Lines added: 181. Open: a connect that keeps failing logs one `warn` per
+backoff (at most every 10 s).
+
+## 11. Two invariants checked in release: real, fixed
+
+`verdicts_from` summed the units it was given when they were fewer than the legs; `Publisher::time_moved` with a note outstanding published
+the new time's rows before the noted account. Both failed in release, and the assertions still fire in a debug build (the tests expect
+that: `should_panic` in debug, the handling checked in release). Fixed as the plan says. Lines added: 7 (the trailer says 6).
+
+## 12. Proofs
+
+Machine: one Mac shared with other sessions; the one-minute load is stated for each run. Nothing was pushed, so the CI half of the gate
+did not run.
+
+| Proof | Result |
+|---|---|
+| The monitor against the full pass, mainnet 27,052,810 to 27,065,178 (12,368 blocks, 2,673,107 transactions), `RISEX_MONITOR_ROLLBACKS=50`, batch 32, wake on, release, on a clone-on-write copy of `data/mainnet` | **0 differences** with 247 rollbacks at 1 shard (load 21.9 before, 8.4 after), 2 shards (8.4, 4.5) and 4 shards (4.5, 4.5); each about 100 s; no shard overflow |
+| The monitor after every transaction on the replay fixture (`monitor_replay.rs`, in the workspace run) | passes |
+| `risex-audit shadow` over `recordings/replay-26946853` (blocks 26,946,853 to 26,947,852, 238,778 transactions), head against `origin/main` (`07f5a72`) | `diff-snapshots`: 0 different (13,860 balances, 93,441 positions, 54 books, 2,210 gaps compared); the files differ in bytes because the state's hash maps serialise in a random order, as they do between two runs of one binary; load 4.3 before, 11.4 after |
+| The gate's allocation half, head against `origin/main` | every case ok: allocations 0 % except `reduce_all` +0.01 %, `sweep` +0.27 % (inexact cases), bytes at most +0.57 % (`reduce_all`) and +0.23 % (`orderer`: `Block` is a field larger); instruction counts n/a (Linux CI) |
+| `scripts/check-loc.sh origin/main` | exit 0: source lines +703, the trailers state 704 |
+| `scripts/check-file-length.sh`, `scripts/check-move.sh --declared origin/main HEAD` | exit 0 (largest file `reduce.rs`, 1,230, untouched; `stream.rs` 766) |
+| `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace` | clean; 998 pass |
+| `scripts/check-commits.sh origin/main..HEAD` | **fails** on two subjects over 100 characters (see below) |
+
+The workspace suite is 998 passed, 16 skipped at the last full run. `typos`, `cargo deny` and `cargo machete` are not installed here
+and did not run.
+
+Two commit subjects are over the limit, and were not changed because the rule is no history rewriting; the owner can reword them:
+
+- `3e404d0` (109): suggested `fix(indexer): seals are fetched under a stream of shreds, and a hurry ends a wait on the sealed side`
+- `eba02cf` (110): suggested `fix(store): renames sync their directory, stops are read in order, a data directory has one writer`
+
+The trailers: task 1's says 8 and its rise is 6; task 6's says 52 and a following empty commit states the other 109; task 11's says 6
+and its rise is 7. The sum (704) is one more than the rise (703).

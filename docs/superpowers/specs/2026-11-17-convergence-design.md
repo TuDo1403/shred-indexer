@@ -76,14 +76,15 @@ example test, mainnet replay, property test, runtime check, type.
 | Nothing is published from a stand-in state | a `bool`, one test | type (`Pending::{Live, Lost}`) |
 | The monitor equals the full pass after every flush | fixture and mainnet replay | + property test over the real monitor with failed sends |
 | The wake filter equals the exact recheck | seeded random test; bound proven by hand | + boundary property test of the bound |
-| A reset shard equals a fresh start, **including doubt** | example; doubt not covered (**likely bug**, §9) | property test; one trust value |
-| A batch is of one block; verdict units match legs | `debug_assert` only | runtime |
+| A reset shard equals a fresh start, **including doubt** | example, and a test that the doubt is sent at the rebuild (was the bug of §9, fixed) | property test; one trust value |
+| A batch is of one block; verdict units match legs | one block per batch: `debug_assert` only; a note at a time move and a short unit list: runtime in release (phase 1) | runtime for the first too |
 | Ported Solidity equals the contracts | 4 functions property-tested on 128-bit inputs; mainnet | every function against a big-integer reference, full range |
-| Log: torn tail cut, a seal crash loses nothing | three examples | every truncation point and crash step |
+| Log: torn tail cut, a seal crash loses nothing | examples, every truncation point of a three-record segment, and damage before a whole record is an error (phase 1) | every crash step |
 | decode(encode(x)) = x; damage is an error | examples | fuzz targets |
 | Index keys sort numerically | two examples | `kani` |
 | Book: every chunk event is the predicted chunk | runtime, mainnet | + differential test against an eager reference |
-| Stops are recorded durably and in order | hoped (no directory sync, no lock, unsorted read) | runtime |
+| Stops are recorded durably and in order | runtime since phase 1: directory sync after the rename, stops read sorted and unique, an operating-system lock per writer; not tested against a power loss | runtime |
+| A sealed block follows the last one applied; a state with a cause counted against it is neither saved nor called settled | nothing | runtime since phase 1 (the parent hash where the source gives one; `condemned`) |
 
 ## 5. Verification: what each tool can do here
 
@@ -162,20 +163,21 @@ line count did not move. A finding that keeps returning becomes a rule in §3 or
 
 ## 9. Defects the reviews found (phase 1)
 
-Each is to be confirmed by a failing test before it is fixed; none was reproduced.
+Each was to be confirmed by a failing test before it was fixed; none had been reproduced. Executed on 2026-11-18; the account of each,
+with the failing test, the lines added and what is left, is `docs/audit/2026-11-correctness.md`.
 
-| Defect | Consequence |
-|---|---|
-| A shard rebuilt after falling behind is not told the state is suspect (`Monitor::recover` resets it; `republish` never sends the doubt) | with more than one shard, verdicts from an untrusted state reported as trusted |
-| `--on-error continue` still writes snapshots, and tells the consumer "settled" when pending merely equals sealed | an untrusted state saved and trusted at the next start |
-| The ABI is pinned to one contracts commit and the storage layout and mirror lock to another | decoding and layout can disagree |
-| No parent-hash check on sealed blocks | a reorganisation or a load balancer mixing forks goes unseen |
-| Release builds do not check integer overflow (to be measured before turning on) | a wrap instead of an error |
-| A dead shard or consumer thread is treated as a full queue; failed writes of verdicts are discarded; verdicts are not flushed per message | verdicts stop with no sign |
-| Snapshot, anchor and coverage writes do not sync the directory; stops are read unsorted; no lock on the data directory | a recorded stop can vanish; two processes corrupt the open segment |
-| The open log segment is truncated at the first bad record wherever it is | damage in the middle silently drops synced blocks |
-| A stream that is never idle starves the sealed fetch; a stuck sealed side holds the stop | liveness |
-| The stream's connection errors are never logged; the monitor has no log line | an outage with no cause shown |
+| Defect | Consequence | Outcome |
+|---|---|---|
+| A shard rebuilt after falling behind is not told the state is suspect (`Monitor::recover` resets it; `republish` never sends the doubt) | with more than one shard, verdicts from an untrusted state reported as trusted | real; fixed (task 1) |
+| `--on-error continue` still writes snapshots, and tells the consumer "settled" when pending merely equals sealed | an untrusted state saved and trusted at the next start | real; fixed (task 2); reverses a ruling of `2026-11-hot-loop-split.md` §8 |
+| The ABI is pinned to one contracts commit and the storage layout and mirror lock to another | decoding and layout can disagree | real; **left**: rebuilt at `v0.1.30` the ABI has 137 events, the committed one 143, and the six extra are `script/legacy/` events; the owner decides |
+| No parent-hash check on sealed blocks | a reorganisation or a load balancer mixing forks goes unseen | real; fixed (task 4), for sources that know the parent hash |
+| Release builds do not check integer overflow (to be measured before turning on) | a wrap instead of an error | measured, **left**: within this machine's noise, the gate's instruction half needs a pushed branch; `U256` sums wrap whatever the profile says |
+| A dead shard or consumer thread is treated as a full queue; failed writes of verdicts are discarded; verdicts are not flushed per message | verdicts stop with no sign | real; fixed (task 6) |
+| Snapshot, anchor and coverage writes do not sync the directory; stops are read unsorted; no lock on the data directory | a recorded stop can vanish; two processes corrupt the open segment | real; fixed (task 7); the lock is per file, and the index store has its own |
+| The open log segment is truncated at the first bad record wherever it is | damage in the middle silently drops synced blocks | real; fixed (task 8) |
+| A stream that is never idle starves the sealed fetch; a stuck sealed side holds the stop | liveness | real; fixed (task 9) |
+| The stream's connection errors are never logged; the monitor has no log line | an outage with no cause shown | real; fixed (task 10) |
 
 ## 10. Decisions for the owner
 

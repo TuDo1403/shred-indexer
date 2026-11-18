@@ -9,7 +9,7 @@
 
 mod count;
 
-use std::{any::Any, hint::black_box, path::Path};
+use std::{any::Any, fmt, hint::black_box, path::Path};
 
 use alloy::primitives::Log;
 use risex_order::Orderer;
@@ -19,8 +19,10 @@ use risex_source::{
 };
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
-use serde_json::Value;
+use serde::{
+    Deserialize, Deserializer,
+    de::{IgnoredAny, Visitor},
+};
 
 pub use count::{Counting, counts};
 
@@ -160,16 +162,30 @@ struct Params<S> {
     result: S,
 }
 
-/// `wire::quantity` of `risex-source`, which is private: a JSON number or a `0x` hex string.
+/// `wire::quantity` of `risex-source`, which is private: a JSON number or a `0x` hex string, read without
+/// building a `Value`. Its error text is shorter; nothing reads it.
+struct Quantity;
+
+impl Visitor<'_> for Quantity {
+    type Value = Option<u64>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a quantity")
+    }
+
+    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
+        Ok(Some(n))
+    }
+
+    fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
+        Ok(s.strip_prefix("0x")
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok()))
+    }
+}
+
 fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
-    let n = match Value::deserialize(d)? {
-        Value::Number(n) => n.as_u64(),
-        Value::String(s) => s
-            .strip_prefix("0x")
-            .and_then(|hex| u64::from_str_radix(hex, 16).ok()),
-        _ => None,
-    };
-    n.and_then(|n| T::try_from(n).ok())
+    d.deserialize_any(Quantity)?
+        .and_then(|n| T::try_from(n).ok())
         .ok_or_else(|| serde::de::Error::custom("not a quantity"))
 }
 

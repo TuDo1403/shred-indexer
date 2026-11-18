@@ -83,3 +83,21 @@ fn a_status_that_is_not_a_quantity_is_not_a_success() {
         assert!(!shred.transactions[0].ok(), "{odd}");
     }
 }
+
+#[test]
+fn a_quantity_reads_a_number_a_hex_string_and_rejects_text() {
+    // An escaped string is not borrowed from the input, and reads the same.
+    for (json, want) in [
+        ("7", Some(7)),
+        (r#""0x7""#, Some(7)),
+        (r#""\u00300x7""#, None),
+        (r#""\u0030x7""#, Some(7)),
+        (r#""0X7""#, None),
+        (r#""seven""#, None),
+    ] {
+        let status = with("0", json).unwrap().transactions[0].receipt.status;
+        assert_eq!(status, want, "{json}");
+        // The same text as an index: a quantity or an error.
+        assert_eq!(with(json, "1").is_ok(), want.is_some(), "{json}");
+    }
+}

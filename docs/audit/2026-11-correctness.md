@@ -170,10 +170,8 @@ did not run.
 The workspace suite is 998 passed, 16 skipped at the last full run. `typos`, `cargo deny` and `cargo machete` are not installed here
 and did not run.
 
-Two commit subjects are over the limit, and were not changed because the rule is no history rewriting; the owner can reword them:
-
-- `3e404d0` (109): suggested `fix(indexer): seals are fetched under a stream of shreds, and a hurry ends a wait on the sealed side`
-- `eba02cf` (110): suggested `fix(store): renames sync their directory, stops are read in order, a data directory has one writer`
+Two commit subjects were over the limit (109 and 110 characters). The owner had them reworded before the branch was first pushed:
+the seal fetch fix and the store durability fix now have shorter subjects, with the same trees.
 
 The trailers: task 1's says 8 and its rise is 6; task 6's says 52 and a following empty commit states the other 109; task 11's says 6
 and its rise is 7. The sum (704) is one more than the rise (703).

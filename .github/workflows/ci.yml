@@ -46,9 +46,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           scripts/check-move.sh --self-test
-          if git log --format=%B "origin/${BASE_REF}..HEAD" | grep -qiE '^Move: yes$'; then
-            scripts/check-move.sh "origin/${BASE_REF}"
-          fi
+          scripts/check-move.sh --declared "origin/${BASE_REF}"
       - uses: dtolnay/rust-toolchain@1.96
         with:
           components: rustfmt, clippy

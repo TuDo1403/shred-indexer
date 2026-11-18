@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # A change declared as a move is only a move: the multiset of source lines is the same before and after.
 #
-#   scripts/check-move.sh <base-ref> [<head-ref>]   exit 1 and print the lines found on one side only (CI)
+#   scripts/check-move.sh <base-ref> [<head-ref>]   exit 1 and print the lines found on one side only
+#   scripts/check-move.sh --declared <base-ref> [<head-ref>]   each commit of the range whose message has the
+#                                                   trailer `Move: yes` against its first parent; nothing to do
+#                                                   when none has it (CI)
 #   scripts/check-move.sh --self-test               the script's own cases, on throwaway commits
 #
 # Compared: every line of every `*.rs` under `crates/` and `bin/`, leading and trailing whitespace stripped,
@@ -44,6 +47,21 @@ check() {
     fi
 }
 
+# Every commit of <base>..<head> that declares itself a move (`Move: yes`) is checked on its own, against its
+# first parent: a pull request that holds a move among other commits is not, as a whole, a move.
+declared() {
+    local base=$1 head=${2:-HEAD} commit failed=0
+    while read -r commit; do
+        if git log -1 --format=%B "$commit" | grep -qiE '^Move: yes$'; then
+            if ! check "${commit}^" "$commit"; then
+                echo "the declared move ${commit} ($(git log -1 --format=%s "$commit")) is not only a move" >&2
+                failed=1
+            fi
+        fi
+    done < <(git rev-list --reverse "${base}..${head}")
+    return "$failed"
+}
+
 self_test() {
     local dir failed=0 base got
     dir=$(mktemp -d)
@@ -66,6 +84,7 @@ RS
     : >crates/b/src/lib.rs
     git add . && git commit -qm "chore: base"
     base=$(git rev-parse HEAD)
+    origin=$base
 
     expect() { # <want ok|bad> <label>
         if check "$base" >"$dir/out.txt" 2>&1; then got=ok; else got=bad; fi
@@ -103,14 +122,43 @@ RS
     printf 'mod tests {\n    fn f() {\n        let x = 99;\n    }\n}\n' >crates/a/src/inline.rs && git commit -qam "refactor: changes the module"
     expect bad "a change inside an inline module"
 
+    # A declared move among other commits: only that commit is checked, and only against its parent.
+    git reset -q --hard "$origin"
+    printf 'pub fn extra() {}\n' >crates/b/src/extra.rs && git add . && git commit -qm "feat: add extra"
+    moved() { # <the operator of the moved function>
+        printf 'use std::fmt;\n\npub fn keep() {}\n' >crates/a/src/lib.rs
+        printf '/// Adds.\npub fn add(a: u64, b: u64) -> u64 {\n    a %s b\n}\n' "$1" >crates/b/src/lib.rs
+        git add . && git commit -q -m "refactor: move add" -m "Move: yes"
+    }
+    other() { printf 'pub fn more() {}\n' >crates/b/src/more.rs && git add . && git commit -qm "feat: add more"; }
+    before=$(git rev-parse HEAD)
+    moved "+" && other
+    declared "$origin" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == ok ]] || { echo "self-test: a clean declared move among other commits: wanted ok, got bad" >&2; failed=1; }
+    check "$origin" >/dev/null 2>&1 && { echo "self-test: the whole range was expected not to be a move" >&2; failed=1; }
+    git reset -q --hard "$before"
+    moved "-" && other
+    declared "$origin" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == bad ]] || { echo "self-test: a declared move with one token changed: wanted bad, got ok" >&2; failed=1; }
+    grep -q 'refactor: move add' "$dir/out.txt" || { echo "self-test: the output does not name the declared commit" >&2; failed=1; }
+    git reset -q --hard "$before"
+    other
+    declared "$origin" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == ok ]] || { echo "self-test: no declared move: wanted ok, got bad" >&2; failed=1; }
+
     if ((failed)); then exit 1; fi
     echo "self-test: ok"
 }
 
 case ${1:-} in
 --self-test) self_test ;;
+--declared)
+    shift
+    cd "$(git rev-parse --show-toplevel)"
+    declared "$@"
+    ;;
 "")
-    echo "usage: $0 <base-ref> [<head-ref>] | --self-test" >&2
+    echo "usage: $0 <base-ref> [<head-ref>] | --declared <base-ref> [<head-ref>] | --self-test" >&2
     exit 2
     ;;
 *)

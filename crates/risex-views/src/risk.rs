@@ -295,6 +295,11 @@ pub fn verdicts_from(
     }
     let cross_at = out.len();
     out.push(UNKNOWN_CROSS);
+    // A short or long list of units is the caller's mistake, which the assertion above names in a debug
+    // build: no partial sum is taken, and the Cross unit stays unknown.
+    if units.len() != record.legs.len() {
+        return;
+    }
     // The sum of the legs' facts; `None` once a leg has none, or the sum overflows.
     let mut total = (table.bookless == 0).then(Facts::default);
     for unit in units {

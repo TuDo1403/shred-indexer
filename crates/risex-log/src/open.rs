@@ -3,7 +3,7 @@
 //! The segment header (see `segment.rs`), then records, each `len u32`, `check [4]` (the first four bytes of
 //! the keccak256 of the record), the record. A record is whole when its length fits the file and its check
 //! matches: a crash can leave only the last one torn, so what is cut off on opening is the tail from the
-//! first record that is not whole.
+//! first record that is not whole, if no whole record follows it. One that does is damage, and opening fails.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -13,6 +13,7 @@ use std::{
 };
 
 use alloy::primitives::keccak256;
+use tracing::warn;
 
 use crate::{
     LogError, damaged,
@@ -66,6 +67,22 @@ pub(crate) fn scan(bytes: &[u8]) -> Result<(Meta, Scan), LogError> {
         pos += FRAME + len;
     }
     Ok((meta, Scan { end: pos, records }))
+}
+
+/// Where the first whole record that starts after `from` begins, if one does. Every byte after `from` is tried
+/// as the start of a record: its length is read, and the record is hashed only where that length fits in the
+/// file and holds a block number, so the scan costs one read per byte of the tail and a hash where the bytes
+/// look like a record. The open segment is bounded by `segment_blocks`, and a check of four bytes lets a
+/// chance match through about once in 4e9 hashes.
+fn whole_record_after(bytes: &[u8], from: usize) -> Option<usize> {
+    (from + 1..bytes.len().saturating_sub(FRAME - 1)).find(|&at| {
+        let frame = &bytes[at..at + FRAME];
+        let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+        len >= 8
+            && bytes
+                .get(at + FRAME..at + FRAME + len)
+                .is_some_and(|record| keccak256(record)[..4] == frame[4..])
+    })
 }
 
 /// The open segment of a log directory.
@@ -126,6 +143,18 @@ impl OpenSegment {
                 return Self::open(dir, meta);
             }
             if scan.end < bytes.len() {
+                if let Some(after) = whole_record_after(&bytes, scan.end) {
+                    return Err(LogError::DamagedOpen {
+                        path,
+                        at: scan.end as u64,
+                        whole_after: after as u64,
+                    });
+                }
+                warn!(
+                    at = scan.end,
+                    cut = bytes.len() - scan.end,
+                    "the open segment ends in a torn record: cut"
+                );
                 file.set_len(scan.end as u64)?;
                 file.sync_all()?;
             }

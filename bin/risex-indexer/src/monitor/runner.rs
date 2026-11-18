@@ -3,7 +3,8 @@
 
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
+        atomic::Ordering,
         mpsc::{Receiver, Sender, SyncSender, TrySendError},
     },
     thread::JoinHandle,
@@ -12,7 +13,7 @@ use std::{
 
 use risex_views::{At, Change, Shard, Update};
 
-use super::{Message, MonitorReport, Unit};
+use super::{Live, Message, MonitorReport, Unit};
 use crate::latency::Histogram;
 
 /// What a shard hands to the consumer: its queue, and whether it has dropped a message.
@@ -20,6 +21,8 @@ use crate::latency::Histogram;
 pub(super) struct Outbox {
     pub(super) shard: usize,
     pub(super) queue: SyncSender<Message>,
+    /// What the status line reads: the overflows and the suspect periods count here as they happen.
+    live: Arc<Live>,
     /// The queue was full: the next message is the full set.
     pub(super) behind: bool,
     pub(super) suspect: Option<At>,
@@ -27,6 +30,8 @@ pub(super) struct Outbox {
     pub(super) overflows: u64,
     pub(super) changes: u64,
     pub(super) suspect_periods: u64,
+    /// The consumer's queue is closed: its thread ended.
+    pub(super) consumer_gone: bool,
     /// The shard was sent an update since its last commit: only such a commit is a check, and a verdict.
     pub(super) touched: bool,
     /// One commit of the shard with its delivery, for a commit that had updates.
@@ -40,16 +45,18 @@ pub(super) struct Outbox {
 }
 
 impl Outbox {
-    pub(super) fn new(shard: usize, queue: SyncSender<Message>) -> Self {
+    pub(super) fn new(shard: usize, queue: SyncSender<Message>, live: Arc<Live>) -> Self {
         Self {
             shard,
             queue,
+            live,
             behind: false,
             suspect: None,
             messages: 0,
             overflows: 0,
             changes: 0,
             suspect_periods: 0,
+            consumer_gone: false,
             touched: false,
             check: Histogram::default(),
             stamps: Vec::new(),
@@ -88,12 +95,9 @@ impl Outbox {
         received: Option<Instant>,
     ) {
         let suspect = shard.suspect();
-        if suspect.is_some() && self.suspect.is_none() {
-            self.suspect_periods += 1;
-        }
         let bookless = shard.take_bookless_change();
         let quiet = changes.is_empty() && bookless.is_none() && suspect == self.suspect;
-        self.suspect = suspect;
+        self.adopt(suspect);
         self.changes += changes.len() as u64;
         if self.behind {
             changes.clear();
@@ -111,7 +115,21 @@ impl Outbox {
         }
     }
 
+    /// Takes the shard's doubt as the one the consumer is told, counting a period that begins.
+    fn adopt(&mut self, suspect: Option<At>) {
+        if suspect.is_some() && self.suspect.is_none() {
+            self.suspect_periods += 1;
+            // One shard's count is the report's, the same for all of them.
+            if self.shard == 0 {
+                self.live.suspect_periods.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        self.suspect = suspect;
+    }
+
     pub(super) fn full(&mut self, shard: &Shard, at: At) {
+        // A rebuilt shard's doubt is what its batch just gave it, which the outbox has not seen.
+        self.adopt(shard.suspect());
         self.behind = false;
         self.push(Message::Full {
             shard: self.shard,
@@ -128,10 +146,11 @@ impl Outbox {
             Ok(()) => self.messages += 1,
             Err(TrySendError::Full(_)) => {
                 self.overflows += 1;
+                self.live.queue_overflows.fetch_add(1, Ordering::Relaxed);
                 self.behind = true;
             }
-            // The consumer ended: nothing to tell.
-            Err(TrySendError::Disconnected(_)) => {}
+            // The consumer ended: nothing to tell, and the run is told at its end.
+            Err(TrySendError::Disconnected(_)) => self.consumer_gone = true,
         }
     }
 
@@ -215,6 +234,8 @@ pub(super) struct Worker {
     pub(super) handle: JoinHandle<WorkerEnd>,
     /// An update was dropped: the shard is stale until it is reset and sent its accounts again.
     pub(super) behind: bool,
+    /// The thread ended (it panicked): its queue is closed, and no rebuild helps.
+    pub(super) dead: bool,
     /// Not before this is the rebuild tried again, and how long the wait grows to if it fails.
     pub(super) retry_at: Instant,
     pub(super) delay: Duration,
@@ -237,7 +258,8 @@ pub(super) fn work(
     let (mut shard, mut changes, mut rechecks) = (Shard::with_wake(wake), Vec::new(), 0);
     while let Ok(message) = rx.recv() {
         // Held by a test while it wants the queue to fill.
-        drop(hold.map(Mutex::lock));
+        // A lock a test poisoned panics this thread.
+        drop(hold.map(|lock| lock.lock().expect("a test poisoned the shard's hold")));
         match message {
             ToShard::Apply(update) => {
                 outbox.touched = true;
@@ -342,6 +364,9 @@ impl<'a> Fanout<'a> {
                 }
             }
             Runner::Thread(worker) => {
+                if worker.dead {
+                    return;
+                }
                 if worker.behind {
                     self.report.shard_overflows += 1;
                     return;
@@ -350,11 +375,52 @@ impl<'a> Fanout<'a> {
                     Update::Commit => ToShard::Commit { at: call, received },
                     update => ToShard::Apply(update),
                 };
-                if worker.to.try_send(message).is_err() {
-                    self.report.shard_overflows += 1;
-                    worker.behind = true;
+                match worker.to.try_send(message) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => {
+                        self.report.shard_overflows += 1;
+                        worker.behind = true;
+                    }
+                    Err(TrySendError::Disconnected(_)) => {
+                        self.report.shards_dead += 1;
+                        worker.dead = true;
+                    }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::{Arc, mpsc::sync_channel};
+
+    use risex_views::{At, Shard, Update};
+
+    use super::{Live, Message, Outbox};
+
+    /// A shard that was just rebuilt during a doubt holds it, and its full set says so: the outbox had not
+    /// seen the doubt, so the set must not repeat what the outbox last told (none).
+    #[test]
+    fn a_full_set_carries_the_doubt_the_shard_holds() {
+        let (queue, taken) = sync_channel(4);
+        let mut outbox = Outbox::new(0, queue, Arc::new(Live::default()));
+        let mut shard = Shard::with_wake(true);
+        let at = At { block: 7, tx: 1 };
+        shard.apply(Update::Suspect(at), &mut Vec::new());
+        outbox.full(&shard, At { block: 8, tx: 0 });
+        let Message::Full { suspect, .. } = taken.recv().unwrap() else {
+            panic!("not a full set");
+        };
+        assert_eq!(suspect, Some(at));
+        assert_eq!(outbox.suspect_periods, 1);
+        // And a doubt that ended while the shard was behind is not repeated.
+        shard.apply(Update::Settled, &mut Vec::new());
+        outbox.full(&shard, At { block: 9, tx: 0 });
+        let Message::Full { suspect, .. } = taken.recv().unwrap() else {
+            panic!("not a full set");
+        };
+        assert_eq!(suspect, None);
     }
 }

@@ -88,6 +88,26 @@ impl PendingSide {
         let mut rollback_incomplete = false;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
+        // The cause the run went on past, once the monitor was told of it: a rollback restores a state
+        // that cause condemned, so the monitor is told again after one.
+        let mut condemned_at = None::<At>;
+        // A monitor shard whose thread ended: the run ends with an error, not with verdicts missing.
+        let mut dead_shard = None;
+        // The last block whose first reducer error was logged at `warn`.
+        let mut warned_block = None;
+        // The block the sealed side did not take before the hurry: it and the blocks after it are unsealed.
+        let mut hurried = None;
+        // The hurry is awaited by the loop and by a hand-over that waits on a full channel.
+        let hurry = futures_util::FutureExt::shared(Box::pin(hurry));
+        // The status line's words about the monitor and the sealed channel, read through shared counters.
+        let live = monitor.as_ref().map(Monitor::live);
+        let status = || {
+            let backlog = to.max_capacity() - to.capacity();
+            live.as_ref().map_or_else(
+                || format!("sealed_backlog={backlog}"),
+                |live| format!("{live} sealed_backlog={backlog}"),
+            )
+        };
         let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
@@ -125,7 +145,7 @@ impl PendingSide {
                     }
                     if failed != 0 {
                         pending_errors += failed;
-                        log_errors(&reducer, failed, *block, tx.tx_hash);
+                        log_errors(&reducer, failed, *block, tx.tx_hash, &mut warned_block);
                     }
                 }
                 Ordered::Seal { block, from_shreds } => {
@@ -137,6 +157,12 @@ impl PendingSide {
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
                         time_moved(monitor, &reducer.state, block.number, progress.cleared());
+                        if condemned_at.is_none()
+                            && let Some((block, tx)) = progress.condemned()
+                        {
+                            condemned_at = Some(At { block, tx });
+                            monitor.stopped(At { block, tx });
+                        }
                     }
                     note_backlog(
                         &to,
@@ -144,13 +170,20 @@ impl PendingSide {
                         &mut sealed_backlog_max,
                         &mut queue_was_full,
                     );
+                    let number = block.number;
                     let block = ToSealed::Block {
                         block: Arc::clone(block),
                         from_shreds: *from_shreds,
                     };
-                    // Waits while the channel is full: a sealed block is never dropped.
-                    if to.send(block).await.is_err() {
-                        return ControlFlow::Break(());
+                    // Waits while the channel is full: a sealed block is never dropped, but a hurry ends the wait.
+                    tokio::select! {
+                        biased;
+                        sent = to.send(block) => if sent.is_err() { return ControlFlow::Break(()) },
+                        () = hurry.clone() => {
+                            warn!(block = number, "the sealed side did not take the block before the hurry");
+                            hurried = Some(number);
+                            return ControlFlow::Break(());
+                        }
                     }
                 }
                 Ordered::Rollback { block, .. } => {
@@ -167,8 +200,15 @@ impl PendingSide {
                             tx: 0,
                         };
                         monitor.rolled_back(&reducer.state, at);
+                        if let Some(cause) = condemned_at {
+                            monitor.stopped(cause);
+                        }
                     }
                 }
+            }
+            if let Some(shard) = monitor.as_ref().and_then(Monitor::dead) {
+                dead_shard = Some(shard);
+                return ControlFlow::Break(());
             }
             ControlFlow::Continue(())
         };
@@ -178,12 +218,29 @@ impl PendingSide {
         let stop = async {
             tokio::select! { () = stop => {}, () = to.closed() => {}, }
         };
-        let hurry = async {
-            tokio::select! { () = hurry => {}, () = to.closed() => {}, }
+        let hurry_or_closed = async {
+            tokio::select! { () = hurry.clone() => {}, () = to.closed() => {}, }
         };
-        let followed = drive(start, shreds, sealed, poll, fetch_on, stop, hurry, on_item).await?;
+        let mut followed = drive(
+            start,
+            shreds,
+            sealed,
+            poll,
+            fetch_on,
+            stop,
+            hurry_or_closed,
+            status,
+            on_item,
+        )
+        .await?;
+        if followed.unsealed.is_none() {
+            followed.unsealed = hurried.map(|number| (number, number));
+        }
         let monitor = monitor
             .map(|monitor| finish_monitor(monitor, &reducer.state, &progress, rollback_incomplete));
+        if let Some(shard) = dead_shard {
+            eyre::bail!("monitor shard {shard} ended: its verdicts stopped");
+        }
         Ok(PendingEnd {
             followed,
             reducer,
@@ -247,12 +304,23 @@ fn note_backlog(to: &mpsc::Sender<ToSealed>, block: u64, max: &mut u64, was_full
     *was_full = full;
 }
 
-/// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`.
-fn log_errors(reducer: &Reducer, failed: u64, block: u64, tx: alloy::primitives::B256) {
+/// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`: the first of each block
+/// at `warn`, the others at `debug` (`pending_errors` counts them all). `warned` is the last block warned of.
+fn log_errors(
+    reducer: &Reducer,
+    failed: u64,
+    block: u64,
+    tx: alloy::primitives::B256,
+    warned: &mut Option<u64>,
+) {
     let rows = &reducer.error_rows;
     let newest = rows.len() - (failed as usize).min(rows.len());
     for row in rows.iter().skip(newest) {
-        debug!(block, %tx, error = %row.error, "reducer error on the pending state");
+        if warned.replace(block) == Some(block) {
+            debug!(block, %tx, error = %row.error, "reducer error on the pending state");
+        } else {
+            warn!(block, %tx, error = %row.error, "reducer error on the pending state (the rest of the block's are counted)");
+        }
     }
 }
 
@@ -358,7 +426,7 @@ mod tests {
     use risex_source::TxLogs;
     use risex_state::state::{Contracts, State};
 
-    use super::{At, Progress, finish_monitor, on_own_thread};
+    use super::{At, PendingSide, Progress, finish_monitor, on_own_thread};
     use crate::{
         monitor::{Monitor, MonitorOptions},
         reducer::Reducer,
@@ -444,5 +512,69 @@ mod tests {
             .unwrap();
         let error = runtime.block_on(ended).unwrap_err();
         assert_eq!(error.to_string(), "the pending thread panicked");
+    }
+
+    /// Blocks that are all there, without transactions.
+    struct EmptyBlocks;
+
+    impl risex_source::BlockSource for EmptyBlocks {
+        async fn block(
+            &mut self,
+            number: u64,
+        ) -> Result<risex_source::Block, risex_source::SourceError> {
+            Ok(risex_source::Block {
+                parent_hash: None,
+                number,
+                hash: B256::repeat_byte(number as u8),
+                timestamp: 1_000 + number,
+                txs: Vec::new(),
+            })
+        }
+    }
+
+    /// The sealed side takes nothing, as one stuck for ever: the channel to it fills, and a pending side that
+    /// waits on it past a stop and a hurry would hold the run. The hurry ends it, and the block it could not
+    /// hand over is reported unsealed.
+    #[tokio::test(start_paused = true)]
+    async fn a_hurry_ends_a_wait_on_a_sealed_side_that_takes_nothing() {
+        let contract = Address::repeat_byte;
+        let state = State::new(Contracts {
+            perps_manager: contract(1),
+            orders_manager: contract(2),
+            collateral_manager: CM,
+            fee_manager: contract(4),
+            funding: contract(5),
+            account_registry: contract(6),
+            oracle: contract(7),
+            stork: contract(8),
+        });
+        let (to, _held) = tokio::sync::mpsc::channel(1);
+        let side = PendingSide {
+            reducer: Reducer::new(state),
+            monitor: None,
+            to,
+            progress: std::sync::Arc::new(Progress::new(99)),
+            exact: None,
+        };
+        let (_shreds_to, shreds) = tokio::sync::mpsc::channel(1);
+        let handle = tokio::runtime::Handle::current();
+        let run = side.run(
+            100,
+            shreds,
+            EmptyBlocks,
+            std::time::Duration::from_millis(10),
+            &handle,
+            tokio::time::sleep(std::time::Duration::from_secs(1)),
+            tokio::time::sleep(std::time::Duration::from_secs(2)),
+        );
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+        let end = ended
+            .expect("the run is held by a sealed side that takes nothing")
+            .unwrap();
+        assert!(
+            end.followed.unsealed.is_some(),
+            "{:?}",
+            end.followed.unsealed
+        );
     }
 }

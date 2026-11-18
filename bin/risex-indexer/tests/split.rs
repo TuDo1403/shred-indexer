@@ -89,8 +89,9 @@ async fn the_split_ends_where_the_follower_does() {
         tx_index: 1,
         ..deposit(0x33, ALICE)
     });
-    // START + 3 has no shreds and a deposit to an account the registry does not know.
-    blocks[3].txs = vec![deposit(0x34, Address::repeat_byte(0xbb))];
+    // START + 3 has no shreds and a deposit. (Not one that fails: a run that goes on past a reducer error
+    // writes no snapshot, and the state it ended with is what this test reads.)
+    blocks[3].txs = vec![deposit(0x34, ALICE)];
     let mut sent = blocks.clone();
     // The shred of START + 1 carries another transaction than its receipts: a rollback.
     sent[1].txs = vec![deposit(0x22, ALICE)];
@@ -106,7 +107,7 @@ async fn the_split_ends_where_the_follower_does() {
     assert_eq!(written(dir.path()), reference.sealed().state);
     assert!(report.states_equal);
     assert_eq!(report.reducer_errors, reference.sealed().errors);
-    assert_eq!(report.reducer_errors, 1);
+    assert_eq!(report.reducer_errors, 0);
     assert_eq!(report.stats.rollbacks, 1);
     assert_eq!(report.stats.completed_blocks, 1);
 }

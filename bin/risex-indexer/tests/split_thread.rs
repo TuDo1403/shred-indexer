@@ -125,7 +125,7 @@ fn written(dir: &Path) -> State {
 }
 
 /// The same blocks and shreds as `the_split_ends_where_the_follower_does` (tests/split.rs), both ways: a
-/// rollback, a block completed from its receipts and a reducer error under `OnError::Continue`.
+/// rollback and a block completed from its receipts, under `OnError::Continue`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_threaded_run_ends_where_a_joined_one_does() {
     let mut blocks = blocks(4);
@@ -133,7 +133,7 @@ async fn a_threaded_run_ends_where_a_joined_one_does() {
         tx_index: 1,
         ..deposit(0x33, ALICE)
     });
-    blocks[3].txs = vec![deposit(0x34, Address::repeat_byte(0xbb))];
+    blocks[3].txs = vec![deposit(0x34, ALICE)];
     let mut sent = blocks.clone();
     sent[1].txs = vec![deposit(0x22, ALICE)];
     let mut shreds = shreds(&sent[..3]);

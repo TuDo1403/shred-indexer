@@ -94,6 +94,9 @@ pub enum StreamItem {
     Disconnected {
         bytes: u64,
         seconds: u64,
+        /// Why, as text: the connect, subscribe or read error, or the silence that ended it. The URL's
+        /// credentials and query are not in it.
+        reason: String,
     },
 }
 
@@ -131,13 +134,51 @@ pub async fn run_stream_with_stats(
 
 async fn reconnect_loop(cfg: &StreamConfig, out: &mpsc::Sender<StreamItem>, stats: &StreamStats) {
     let mut feed = Feed::new(out, cfg.state_changes);
+    feed.url = Some(cfg.ws_url.clone());
     let mut backoff = BACKOFF_MIN;
     loop {
         let seen_before = feed.seen;
+        let sessions_before = feed.sessions;
+        // What the connect said, kept as it passes: the result itself goes on unchanged.
+        let failed = std::sync::Mutex::new(None::<String>);
+        let opened = std::sync::atomic::AtomicBool::new(false);
         // A peer that accepts but stalls the TLS/HTTP upgrade is a failed connect.
         let connect = tokio_tungstenite::connect_async(cfg.ws_url.as_str());
+        let connect = async {
+            let result = connect.await;
+            match &result {
+                Ok(_) => opened.store(true, Ordering::Relaxed),
+                Err(error) => {
+                    *failed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(format!("connecting: {error}"));
+                }
+            }
+            result
+        };
         if let Ok(Ok((ws, _))) = tokio::time::timeout(HEARTBEAT_TIMEOUT, connect).await {
             if feed.session(ws, stats).await.is_none() {
+                return;
+            }
+        }
+        // No session began: the connect failed, timed out, or the subscribe could not be sent.
+        if feed.sessions == sessions_before {
+            let why = failed
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(|| {
+                    if opened.load(Ordering::Relaxed) {
+                        "subscribing: the subscribe message could not be sent".into()
+                    } else {
+                        format!(
+                            "connecting: no answer within {} s",
+                            HEARTBEAT_TIMEOUT.as_secs()
+                        )
+                    }
+                });
+            let reason = feed.hide_secrets(&why);
+            if feed.send_disconnected(0, 0, reason).await.is_none() {
                 return;
             }
         }
@@ -162,6 +203,12 @@ struct Feed<'a> {
     /// Shreds delivered so far, to tell whether a connection made progress.
     seen: u64,
     state_changes: StateChanges,
+    /// The feed's URL, to keep its credentials out of what is reported.
+    url: Option<Url>,
+    /// Connections that got as far as the stream: the subscribe was sent.
+    sessions: u64,
+    /// Why the connection ended, when the read said so.
+    ended: Option<String>,
 }
 
 fn key(s: &Shred) -> (u64, u32) {
@@ -302,7 +349,47 @@ impl<'a> Feed<'a> {
             first: None,
             seen: 0,
             state_changes,
+            url: None,
+            sessions: 0,
+            ended: None,
         }
+    }
+
+    /// `text` without the URL's credentials or query, wherever an error repeats them.
+    fn hide_secrets(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        if let Some(url) = &self.url {
+            let secrets = [
+                Some(url.as_str()),
+                url.query(),
+                Some(url.username()),
+                url.password(),
+            ];
+            for secret in secrets.into_iter().flatten().filter(|s| !s.is_empty()) {
+                text = text.replace(secret, "<hidden>");
+            }
+        }
+        text
+    }
+
+    async fn send_disconnected(&self, bytes: u64, seconds: u64, reason: String) -> Option<()> {
+        self.send(StreamItem::Disconnected {
+            bytes,
+            seconds,
+            reason,
+        })
+        .await
+    }
+
+    /// Why the session that has just ended did: what the read said, else the silence, else a close.
+    fn ended_by(&self, deadline: tokio::time::Instant) -> String {
+        self.ended.clone().unwrap_or_else(|| {
+            if tokio::time::Instant::now() >= deadline {
+                format!("no frame within {} s", HEARTBEAT_TIMEOUT.as_secs())
+            } else {
+                "the connection closed".into()
+            }
+        })
     }
 
     /// One connection, until it closes, errors or goes silent. `None` when the
@@ -311,6 +398,8 @@ impl<'a> Feed<'a> {
         if ws.send(Message::text(SUBSCRIBE)).await.is_err() {
             return Some(());
         }
+        self.sessions += 1;
+        self.ended = None;
         self.resumed = self.last.is_some();
         stats.connection_bytes.store(0, Ordering::Relaxed);
         let connected = Instant::now();
@@ -327,6 +416,10 @@ impl<'a> Feed<'a> {
                         _ => {}
                     }
                 }
+                Ok(Some(Err(error))) => {
+                    self.ended = Some(self.hide_secrets(&format!("reading: {error}")));
+                    break;
+                }
                 Ok(_) => break,
                 Err(_) => break,
             }
@@ -334,6 +427,7 @@ impl<'a> Feed<'a> {
         self.send(StreamItem::Disconnected {
             bytes: stats.connection_bytes.load(Ordering::Relaxed),
             seconds: connected.elapsed().as_secs(),
+            reason: self.ended_by(hb_deadline),
         })
         .await
     }

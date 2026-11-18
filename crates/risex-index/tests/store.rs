@@ -232,3 +232,11 @@ fn a_reader_follows_a_store_that_was_deleted_and_built_again() {
         vec![(20, 29)]
     );
 }
+
+/// One process writes a store: a second writer on the directory is refused by the store's own lock, so the
+/// index builder needs no lock file of its own.
+#[test]
+fn a_second_writer_on_one_store_is_refused() {
+    let (dir, _first) = open();
+    assert!(Index::open(dir.path()).is_err());
+}

@@ -7,7 +7,7 @@ mod common;
 use alloy::primitives::Address;
 use common::*;
 use risex_state::{position::MarginMode, position::Position, state::State};
-use risex_views::{Verdict, market_row, record, verdicts};
+use risex_views::{Verdict, leg_unit, market_row, record, verdicts, verdicts_from};
 
 /// The units of every account a full pass lists, from records and a table, against the full pass; the
 /// first difference is the failure.
@@ -243,4 +243,35 @@ fn a_record_reproduces_the_view_with_fills_pending() {
         }
     }
     assert!(checked > 0, "no pending fills in the fixture");
+}
+
+/// A record with more legs than units has no sound sum: the Cross unit stays unknown, and none of the legs'
+/// facts is added into a partial one. In a debug build the caller's duty is asserted instead.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "assertion `left == right` failed")
+)]
+fn a_short_list_of_units_leaves_the_cross_unit_unknown() {
+    let (state, _) = fixture();
+    let table = table_of(&state);
+    let record = users_of(&state)
+        .into_iter()
+        .map(|user| record(&state, user))
+        .find(|record| record.legs.len() >= 2)
+        .unwrap();
+    let units: Vec<_> = record
+        .legs
+        .iter()
+        .map(|leg| leg_unit(leg, &table))
+        .collect();
+    let mut whole = Vec::new();
+    verdicts_from(&record, &table, &units, &mut whole);
+    // With every unit the Cross unit of this account is known (the fixture's market table is complete).
+    assert_ne!(whole[0].verdict, Verdict::Unknown);
+    let mut short = Vec::new();
+    verdicts_from(&record, &table, &units[..units.len() - 1], &mut short);
+    assert_eq!(short.len(), 1);
+    assert_eq!(short[0].market, None);
+    assert_eq!(short[0].verdict, Verdict::Unknown);
 }

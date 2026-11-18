@@ -333,8 +333,168 @@ async fn on_error_continue_records_and_goes_on() {
     let errors = std::fs::read_to_string(dir.path().join("run/errors.jsonl")).unwrap();
     assert_eq!(errors.lines().count(), 1);
     assert!(errors.contains("no user id"), "{errors}");
+    // A state the run counted a cause against is not one to start from.
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+/// A run that goes on past a cause keeps the periodic snapshots of the blocks before it and writes none from
+/// it on, nor at the end.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_continues_past_a_cause_writes_no_snapshot_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        snapshot_every: 1,
+        ..options()
+    };
+    let mut blocks = blocks_with_an_error();
+    blocks.extend(self::blocks(4).split_off(2));
+    let grids = Grids::new(Err(String::new()));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &grids,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.blocks, 4);
+    assert_eq!(report.snapshots_written, 1, "{report:?}");
+    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START);
+}
+
+/// With no cause, `--on-error continue` writes its snapshots as a stop run does.
+#[tokio::test(start_paused = true)]
+async fn a_continued_run_with_no_cause_writes_its_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        snapshot_every: 1,
+        ..options()
+    };
+    let blocks = blocks(3);
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert!(report.ok());
+    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 2);
+}
+
+/// Two runs on one snapshot path, or one log directory, would share a temporary file and the open segment:
+/// the second is refused while the first holds its locks, and not after.
+#[test]
+fn a_second_run_on_the_same_files_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = RunPaths {
+        out_snapshot: dir.path().join("out.snap"),
+        out: dir.path().join("run"),
+        log: Some(dir.path().join("log")),
+    };
+    let first = paths.lock().unwrap();
+    let error = paths.lock().unwrap_err().to_string();
+    assert!(error.contains("held"), "{error}");
+    drop(first);
+    paths.lock().unwrap();
+}
+
+/// `blocks` with each block's parent hash the hash of the block before it; the first's is the snapshot's.
+fn chained(mut blocks: Vec<Block>) -> Vec<Block> {
+    let mut parent = SNAPSHOT_HASH;
+    for block in &mut blocks {
+        block.parent_hash = Some(parent);
+        parent = block.hash;
+    }
+    blocks
+}
+
+/// A source that serves block START + 2 as the child of another block: another fork. Under `--on-error
+/// continue` too, the run ends there, applies nothing of it, and writes no snapshot.
+#[tokio::test(start_paused = true)]
+async fn a_sealed_block_that_does_not_follow_the_last_one_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = chained(blocks(4));
+    let other = B256::repeat_byte(0x99);
+    blocks[2].parent_hash = Some(other);
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        snapshot_every: 1,
+        ..options()
+    };
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!(stopped.block, START + 2);
+    // Both hashes are named: the block's parent, and the last block applied.
+    assert!(
+        stopped.cause.contains(&other.to_string()),
+        "{}",
+        stopped.cause
+    );
+    assert!(
+        stopped.cause.contains(&B256::repeat_byte(2).to_string()),
+        "{}",
+        stopped.cause
+    );
+    assert_eq!(report.blocks, 2);
+    assert_eq!(report.end_block, START + 1);
+    assert!(!report.ok());
+    // The periodic snapshot of the block before it stands; none was written at the stop.
     let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
     assert_eq!(header.block, START + 1);
+}
+
+/// The first block after the snapshot is compared with the snapshot's hash.
+#[tokio::test(start_paused = true)]
+async fn the_first_block_after_the_snapshot_is_checked_against_its_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = chained(blocks(2));
+    blocks[0].parent_hash = Some(B256::repeat_byte(0x99));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped_on.map(|s| s.block), Some(START));
+    assert_eq!(report.blocks, 0);
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+/// A chain whose every block names the right parent runs to its end.
+#[tokio::test(start_paused = true)]
+async fn a_chain_of_blocks_that_follow_each_other_runs_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = chained(blocks(4));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.blocks, 4);
 }
 
 /// A shred carried a transaction the sealed block does not: pending fails on it, the seal rolls it back.
@@ -469,6 +629,7 @@ async fn snapshot_block_hash_must_match_the_endpoint() {
     let mut blocks = blocks(1);
     let other = B256::repeat_byte(0xdd);
     blocks.push(Block {
+        parent_hash: None,
         number: START - 1,
         hash: other,
         timestamp: 999,
@@ -591,6 +752,7 @@ impl risex_source::BlockSource for SlowSource {
             return Err(risex_source::SourceError::NotYetAvailable(number));
         }
         Ok(Block {
+            parent_hash: None,
             number,
             hash: B256::ZERO,
             timestamp: number,

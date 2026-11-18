@@ -71,6 +71,7 @@ fn blocks() -> Vec<Block> {
                 tx(number as u8, CM, event.encode_log_data())
             };
             Block {
+                parent_hash: None,
                 number,
                 hash: B256::repeat_byte(number as u8),
                 timestamp: 1_000 + number,

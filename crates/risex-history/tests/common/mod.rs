@@ -56,6 +56,7 @@ pub fn deposit(receiver: Address, amount: u64) -> Log {
 /// Block `number` with a deposit of ALICE in each of the transactions `indexes`.
 pub fn block(number: u64, indexes: &[u32]) -> Block {
     Block {
+        parent_hash: None,
         number,
         hash: B256::repeat_byte(number as u8),
         timestamp: 1_000 + number,

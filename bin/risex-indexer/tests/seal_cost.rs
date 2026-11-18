@@ -125,6 +125,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
 
     // The snapshot's block first: the run checks its hash against the endpoint.
     let mut blocks = vec![Block {
+        parent_hash: None,
         number: from,
         hash: at.hash,
         timestamp: at.timestamp,

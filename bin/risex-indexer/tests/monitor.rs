@@ -90,6 +90,7 @@ fn withdrawal(seed: u8, sender: Address) -> TxLogs {
 fn blocks(count: u8) -> Vec<Block> {
     (0..count)
         .map(|i| Block {
+            parent_hash: None,
             number: START + u64::from(i),
             hash: B256::repeat_byte(i + 1),
             timestamp: 1_000 + u64::from(i),
@@ -153,6 +154,7 @@ async fn run_over(
     let start = choose_start(Some(&snapshot), None).unwrap();
     let mut blocks = blocks;
     blocks.push(Block {
+        parent_hash: None,
         number: START - 1,
         hash: SNAPSHOT_HASH,
         timestamp: 999,
@@ -309,9 +311,9 @@ async fn a_rollback_is_followed_by_units_equal_to_a_fresh_start() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pending_error_is_suspect_and_cleared_at_the_seal() {
+async fn a_pending_error_is_suspect_and_no_seal_clears_it_when_the_run_goes_on() {
     let dir = tempfile::tempdir().unwrap();
-    // A third block: the doubt ends at the first seal after the sealed side passed the error block.
+    // A third block: the run goes on past the error (`--on-error continue`), so no seal ends the doubt.
     let mut blocks = blocks(3);
     // A deposit to an account the registry does not know: pending and sealed fail on it alike.
     blocks[1].txs = vec![deposit(9, Address::repeat_byte(0xcc))];
@@ -329,9 +331,8 @@ async fn a_pending_error_is_suspect_and_cleared_at_the_seal() {
         .into_iter()
         .filter_map(|line| line.get("suspect").cloned())
         .collect();
-    assert_eq!(doubts.len(), 2, "{doubts:?}");
+    assert_eq!(doubts.len(), 1, "{doubts:?}");
     assert_eq!(doubts[0]["block"], START + 1);
-    assert!(doubts[1].is_null(), "the doubt must end at the seal");
 }
 
 #[tokio::test(start_paused = true)]
@@ -414,9 +415,9 @@ async fn a_rollback_with_a_batched_monitor_leaves_units_equal_to_a_fresh_start()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pending_error_is_suspect_and_cleared_at_the_seal_with_a_batched_monitor() {
+async fn a_pending_error_is_suspect_and_no_seal_clears_it_when_the_run_goes_on_batched() {
     let dir = tempfile::tempdir().unwrap();
-    // A third block: the doubt ends at the first seal after the sealed side passed the error block.
+    // A third block: the run goes on past the error (`--on-error continue`), so no seal ends the doubt.
     let mut blocks = blocks(3);
     blocks[1].txs = vec![deposit(9, Address::repeat_byte(0xcc))];
     let report = run_over(
@@ -432,9 +433,8 @@ async fn a_pending_error_is_suspect_and_cleared_at_the_seal_with_a_batched_monit
         .into_iter()
         .filter_map(|line| line.get("suspect").cloned())
         .collect();
-    assert_eq!(doubts.len(), 2, "{doubts:?}");
+    assert_eq!(doubts.len(), 1, "{doubts:?}");
     assert_eq!(doubts[0]["block"], START + 1);
-    assert!(doubts[1].is_null());
 }
 
 /// Block 101 of [`blocks`] with three withdrawals, delivered as one shred: three transactions that no

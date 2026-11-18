@@ -42,6 +42,9 @@ pub struct Block {
     pub number: u64,
     /// Block hash.
     pub hash: B256,
+    /// The hash of the block before it, when the source knows it (a node's header does, the event log does not):
+    /// the sealed side stops on a block that does not follow the last one it applied.
+    pub parent_hash: Option<B256>,
     /// Block timestamp in seconds. The contracts' expiry and staleness rules read it.
     pub timestamp: u64,
     /// Every transaction of the block, ordered by `tx_index`.

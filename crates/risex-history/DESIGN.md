@@ -175,7 +175,7 @@ that range, and the fill goes on to the next range.
 | A damaged segment on the way | `HistoryError::Log(LogError::Damaged { .. })` | Replace the segment. |
 | The reducer fails inside a range | `HistoryError::Reducer { block, tx_index, error }` | `state_at` returns the error; a fill also records a stop there. |
 | An anchor unreadable or of another revision, or a conflicting second anchor | `HistoryError::Anchor { path, why }` | Supply a usable anchor. |
-| `coverage.json` does not parse | `HistoryError::Coverage { path, why }` | Repair or remove it by hand. |
+| `coverage.json` does not parse, or holds two stops for one block | `HistoryError::Coverage { path, why }` (stops out of order are read sorted) | Repair or remove it by hand. |
 | A snapshot is damaged or of another build | A `warn!`; an older start is used | Nothing; `fill_snapshots` writes it again. |
 | A snapshot cannot be encoded or written | `HistoryError::Store` or `Io` | Retry; the old file, if any, is intact. |
 
@@ -220,4 +220,3 @@ The crate has no `shortcut:` comment. From the audit documents and the code:
   that stopped a range (`2026-11-backfill.md` section 11, deferred minors).
 - Old snapshots are not deleted or thinned, and anchors are not converted across a change of the state
   encoding (plan 16, "Not in this plan").
-- `write_whole` syncs the file and not its directory (`src/files.rs`).

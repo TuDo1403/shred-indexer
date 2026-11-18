@@ -31,6 +31,8 @@ impl RpcSource {
 #[derive(Deserialize)]
 struct Header {
     hash: B256,
+    #[serde(rename = "parentHash")]
+    parent_hash: B256,
     timestamp: U64,
     number: U64,
     // Only the length is read; the entries are hashes or full objects depending on the request.
@@ -88,6 +90,7 @@ pub fn block_from_rpc(number: u64, receipts: &Value, header: &Value) -> Result<B
     Ok(Block {
         number,
         hash: header.hash,
+        parent_hash: Some(header.parent_hash),
         timestamp: header.timestamp.to(),
         txs,
     })

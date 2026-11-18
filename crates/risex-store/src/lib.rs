@@ -4,13 +4,18 @@
 //! header carries the keccak of itself, encoded with a zero checksum, followed by the body bytes. Not
 //! compressed: the mainnet state is small.
 //!
-//! File I/O and nothing else.
+//! File I/O and nothing else: the snapshot, the durable write the other files of a data directory use, and the
+//! lock a writer holds on them.
 
 use std::{
     fs::{self, File},
-    io::Write,
+    io::{self, Write},
     path::Path,
 };
+
+mod lock;
+
+pub use lock::{FileLock, LockError};
 
 use alloy::primitives::{B256, Keccak256};
 use risex_state::state::State;
@@ -112,13 +117,40 @@ pub fn write(
     state: &State,
 ) -> Result<Header, StoreError> {
     let (header, bytes) = encode(chain_id, block, block_hash, timestamp, state)?;
+    write_atomic(path, &bytes)?;
+    Ok(header)
+}
+
+/// Writes `bytes` to `path` whole or not at all, and durably: to `path` + `.tmp`, synced, renamed, and the
+/// directory synced, since a rename is not on disk until its directory is.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_steps(path, bytes, &mut |_| {})
+}
+
+/// [`write_atomic`], telling `step` what it has done after each step, for a test to see the order.
+fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let mut file = File::create(&tmp)?;
-    file.write_all(&bytes)?;
+    step("create");
+    file.write_all(bytes)?;
+    step("write");
     file.sync_all()?;
+    step("sync_file");
     fs::rename(&tmp, path)?;
-    Ok(header)
+    step("rename");
+    sync_dir(
+        path.parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?;
+    step("sync_dir");
+    Ok(())
+}
+
+/// Makes what was created, renamed or removed in `dir` durable.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
 }
 
 /// The bytes of the snapshot file of `state` as of `block`, and its header: what [`write()`] puts on disk,
@@ -215,4 +247,27 @@ fn decode_checked(bytes: &[u8], compatible: bool) -> Result<(Header, State), Sto
         return Err(StoreError::Decode("bytes left after the state".to_owned()));
     }
     Ok((header, state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_steps;
+
+    /// A rename is not durable until its directory is synced: the file is made whole and synced first, the
+    /// rename comes next and the directory sync is the last step.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_write_syncs_the_file_then_renames_then_syncs_the_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut steps = Vec::new();
+        write_steps(&dir.path().join("a.snap"), b"bytes", &mut |step| {
+            steps.push(step);
+        })
+        .unwrap();
+        assert_eq!(
+            steps,
+            ["create", "write", "sync_file", "rename", "sync_dir"]
+        );
+        assert_eq!(std::fs::read(dir.path().join("a.snap")).unwrap(), b"bytes");
+    }
 }

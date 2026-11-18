@@ -46,6 +46,7 @@ tracked = ["0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "0xa2a2a2a2a2a2a2a2a2a2
 
 fn fake(n: u64) -> Block {
     Block {
+        parent_hash: None,
         number: n,
         hash: B256::repeat_byte(n as u8),
         timestamp: 1_000 + n,

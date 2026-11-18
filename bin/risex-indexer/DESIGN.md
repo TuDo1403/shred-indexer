@@ -283,6 +283,10 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 | What goes wrong | How it shows | What the operator does |
 |---|---|---|
 | A stop cause on the sealed state | `ERROR ... the sealed state cannot be trusted: stopping`; exit 2; `stopped_on`; `errors.jsonl`; the stop in the log directory's coverage | Restart from a fresh `risex-audit bootstrap`; an undecodable log is how a contract upgrade shows (`run.rs`) |
+| A sealed block whose parent is not the last block applied | `ERROR ... the sealed state cannot be trusted: stopping` with both hashes; exit 2, whatever `--on-error` says; nothing of the block is applied or logged | Find out which fork the endpoint serves, then restart from the snapshot |
+| `--on-error continue` past a cause | one `WARN ... no snapshot is written from here`; no periodic or final snapshot, and the monitor is told the state is suspect for good | Restart from the last snapshot (the one before the cause) |
+| A monitor shard or consumer thread ends, or a write of the verdicts fails | `shards_dead`, `consumer_gone`, `panicked`, `write_errors` in the monitor report (`ok()` is false); a dead shard ends the run with an error naming it | Restart; the verdicts had stopped |
+| Another process holds the log directory or the snapshot path | an error naming the lock file; a backfill takes `backfill.lock` and runs beside a live run | Stop the other process |
 | The stop cannot be recorded | `ERROR ... the stop could not be recorded: ending the run`; the run's error | Fix the log directory, then as above |
 | Drain not finished | `ERROR ... the drain ended with blocks unsealed`; exit 3; `unsealed` | Restart from the snapshot, which is of the last sealed block |
 | Sealed endpoint slow or failing | `WARN sealed block fetch failed`, `sealed side stalled at block N`, later `sealed side advances again`; `fetch_timeouts`, `fetch_errors`, `stalled_seconds_max` | Nothing while it recovers; pending goes on from shreds (hardening §2) |
@@ -339,7 +343,7 @@ segments, kill and resume), [index-store](../../docs/audit/2026-11-index-store.m
   at the median of `shred_to_applied`; a flush deferred by a timer is not built (monitor-loop-cost §7).
 - The consumer only writes JSON lines; `suspect_periods` is read from the first shard's outbox only
   (`monitor.rs::finish`); `Publisher::start` folds on one thread (monitor-loop-cost §8).
-- A sealed-block reorg is not handled; nothing re-seeds a stopped run; numbers exist only in the log and
+- A sealed-block reorg is a stop only with a source that gives the parent hash (the node does); nothing re-seeds a stopped run; numbers exist only in the log and
   the exit report; a stream gap marks the newest pending block broken whichever block lost shreds
   (hardening §8).
 - The backfill has no throttle beyond `--concurrency` and slows a catching-up indexer on the same link;

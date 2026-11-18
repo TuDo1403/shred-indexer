@@ -364,6 +364,8 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         out: args.out,
         log: args.log.clone(),
     };
+    // Before the event log's writer opens its segment.
+    let _locks = paths.lock()?;
     let log = args
         .log
         .map(|dir| {
@@ -441,6 +443,9 @@ fn emit_report(report: &impl serde::Serialize, out: Option<&Path>) -> eyre::Resu
 const SHARD_QUEUE: usize = 65_536;
 
 async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
+    // One backfill at a time per log directory; the live writer's own lock is another file, so a backfill runs
+    // beside it as before.
+    let _lock = risex_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     if args.replay {

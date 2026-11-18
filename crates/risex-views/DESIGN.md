@@ -249,9 +249,11 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
 | A market loses its book | every Cross unit unknown; `take_bookless_change` returns the set | tells the consumer the set (`monitor.rs`, `Outbox::deliver`) |
 | A reducer error on pending | `Suspect(at)` first in the flush; `Shard::suspect()` is `Some` | tells the consumer; settles after a cleared seal or a rollback |
 | Pending replaced by sealed | the shards hold records of a state that is gone | calls `rolled_back` with the restored state |
-| A shard misses an update | nothing in the shard shows it: it is only as right as its updates | sends `Reset` and `republish` (`Monitor::recover`) |
+| A shard misses an update | nothing in the shard shows it: it is only as right as its updates | sends `Reset` and `republish`, which carries the monitor's doubt as well (`Monitor::recover`); a thread that ended is `shards_dead`, not a full queue |
 | Arithmetic that fails where the contract's would revert | `Unknown::Projection`, or no verdict; in the wake filter an alert | none needed |
-| Notes spanning two blocks, or time moved with notes pending | `debug_assert` only; not checked in release | flushes first (`Monitor::before_tx`) |
+| Notes spanning two blocks | `debug_assert` only; not checked in release | flushes first (`Monitor::before_tx`) |
+| Time moved with notes pending | `debug_assert` in a debug build; in release `time_moved` flushes them first | the caller flushes first all the same |
+| A record given fewer units than legs | `debug_assert` in a debug build; in release the Cross unit is `Unknown`, no partial sum | none needed |
 | Zero shards | `shard_of` divides by zero | the binary refuses it (`Monitor` construction, `ensure!`) |
 
 ## Tests and proofs

@@ -4,6 +4,9 @@
 use risex_source::{BlockSource, RpcSource, SourceError, block_from_rpc};
 use serde_json::{Value, json};
 
+/// A parent hash for the headers that do not test it.
+const PARENT: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/26708390.json");
 
 fn fixture() -> Value {
@@ -16,7 +19,7 @@ fn hashes(n: usize) -> Value {
 }
 
 fn fixture_header(v: &Value) -> Value {
-    json!({ "hash": v["hash"], "timestamp": "0x6af30fa5", "number": "0x19789a6", "transactions": hashes(39) })
+    json!({ "hash": v["hash"], "parentHash": PARENT, "timestamp": "0x6af30fa5", "number": "0x19789a6", "transactions": hashes(39) })
 }
 
 #[test]
@@ -74,7 +77,7 @@ fn empty_receipts_for_a_block_with_transactions_is_malformed() {
 #[test]
 fn header_without_transactions_is_malformed() {
     let v = fixture();
-    let header = json!({ "hash": v["hash"], "timestamp": "0x6af30fa5", "number": "0x19789a6" });
+    let header = json!({ "hash": v["hash"], "parentHash": PARENT, "timestamp": "0x6af30fa5", "number": "0x19789a6" });
     assert!(is_malformed(block_from_rpc(
         26_708_390,
         &v["receipts"],
@@ -85,7 +88,7 @@ fn header_without_transactions_is_malformed() {
 #[test]
 fn header_for_another_block_is_malformed() {
     let v = fixture();
-    let header = json!({ "hash": v["hash"], "timestamp": "0x1", "number": "0x1", "transactions": hashes(39) });
+    let header = json!({ "hash": v["hash"], "parentHash": PARENT, "timestamp": "0x1", "number": "0x1", "transactions": hashes(39) });
     assert!(matches!(
         block_from_rpc(26_708_390, &v["receipts"], &header),
         Err(SourceError::Malformed {
@@ -101,7 +104,7 @@ fn header_for_another_block_is_malformed() {
 fn receipts_from_another_block_hash_are_malformed() {
     let v = fixture();
     let other = "0x00000000000000000000000000000000000000000000000000000000000000aa";
-    let header = json!({ "hash": other, "timestamp": "0x6af30fa5", "number": "0x19789a6", "transactions": hashes(39) });
+    let header = json!({ "hash": other, "parentHash": PARENT, "timestamp": "0x6af30fa5", "number": "0x19789a6", "transactions": hashes(39) });
     assert!(matches!(
         block_from_rpc(26_708_390, &v["receipts"], &header),
         Err(SourceError::Malformed {
@@ -197,8 +200,7 @@ fn two_receipts(second: [u64; 2]) -> (Value, Value) {
         receipt(0, 1, vec![log(0)]),
         receipt(1, 2, vec![log(second[0]), log(second[1])]),
     ]);
-    let header =
-        json!({ "hash": hash, "timestamp": "0x1", "number": "0x5", "transactions": hashes(2) });
+    let header = json!({ "hash": hash, "parentHash": PARENT, "timestamp": "0x1", "number": "0x5", "transactions": hashes(2) });
     (receipts, header)
 }
 
@@ -221,4 +223,21 @@ fn a_receipt_whose_logs_are_not_consecutive_is_malformed() {
         matches!(r, Err(SourceError::Malformed { block: 5, .. })),
         "{r:?}"
     );
+}
+
+#[test]
+fn the_headers_parent_hash_is_carried_and_required() {
+    let v = fixture();
+    let parent = alloy::primitives::B256::repeat_byte(0x22);
+    let mut header = fixture_header(&v);
+    header["parentHash"] = json!(parent);
+    let block = block_from_rpc(26_708_390, &v["receipts"], &header).unwrap();
+    assert_eq!(block.parent_hash, Some(parent));
+    // A node that gives no parent hash is malformed, not unchecked.
+    header.as_object_mut().unwrap().remove("parentHash");
+    assert!(is_malformed(block_from_rpc(
+        26_708_390,
+        &v["receipts"],
+        &header
+    )));
 }

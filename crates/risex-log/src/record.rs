@@ -94,6 +94,7 @@ impl LoggedBlock {
         Block {
             number: self.number,
             hash: self.hash,
+            parent_hash: None,
             timestamp: self.timestamp,
             txs: self
                 .txs

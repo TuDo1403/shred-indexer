@@ -12,7 +12,8 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        mpsc::{SyncSender, channel, sync_channel},
+        atomic::{AtomicU64, Ordering},
+        mpsc::{SyncSender, TrySendError, channel, sync_channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -113,6 +114,12 @@ pub struct MonitorReport {
     pub shard_resets: u64,
     /// Rollbacks published again.
     pub rollbacks_republished: u64,
+    /// Shard threads that ended while the run went on: their verdicts stopped.
+    pub shards_dead: u64,
+    /// The consumer's thread ended while the run went on: nobody took the verdicts.
+    pub consumer_gone: bool,
+    /// Shard and consumer threads that panicked.
+    pub panicked: u64,
     /// Times the state became suspect (a reducer error on the pending side).
     pub suspect_periods: u64,
     /// Units that are not healthy now.
@@ -151,6 +158,45 @@ pub struct MonitorReport {
     pub market_rows_compared: u64,
 }
 
+impl MonitorReport {
+    /// Whether every verdict reached the consumer's output: no shard or consumer thread ended early and no
+    /// write failed. Dropped messages are not here: they are made up by a full set.
+    pub const fn healthy(&self) -> bool {
+        self.shards_dead == 0
+            && !self.consumer_gone
+            && self.panicked == 0
+            && self.consumed.write_errors == 0
+    }
+}
+
+/// The monitor's counters that the status line reads while the run goes on: the shards and the consumer
+/// count into these as well as into their own reports.
+#[derive(Debug, Default)]
+pub struct Live {
+    /// Messages dropped because the consumer's queue was full.
+    pub queue_overflows: AtomicU64,
+    /// Updates dropped because a shard's queue was full.
+    pub shard_overflows: AtomicU64,
+    /// Times a shard that had fallen behind was rebuilt.
+    pub shard_resets: AtomicU64,
+    /// Times the state became suspect.
+    pub suspect_periods: AtomicU64,
+}
+
+impl std::fmt::Display for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        write!(
+            f,
+            "queue_overflows={} shard_overflows={} shard_resets={} suspect_periods={}",
+            load(&self.queue_overflows),
+            load(&self.shard_overflows),
+            load(&self.shard_resets),
+            load(&self.suspect_periods),
+        )
+    }
+}
+
 /// The least and the most time between two attempts to rebuild a shard that fell behind.
 const RETRY_MIN: Duration = Duration::from_millis(50);
 const RETRY_MAX: Duration = Duration::from_secs(2);
@@ -166,6 +212,7 @@ pub struct Monitor {
     /// rollback.
     suspect: Option<At>,
     report: MonitorReport,
+    live: Arc<Live>,
     max_touched: usize,
     detect: Histogram,
     shred_to_detected: Histogram,
@@ -187,6 +234,7 @@ impl Monitor {
             options.shard_queue > 0,
             "a shard's queue must hold an update"
         );
+        let live = Arc::new(Live::default());
         let (queue, taken) = sync_channel(options.queue);
         let out = options
             .out
@@ -203,7 +251,7 @@ impl Monitor {
             .spawn(move || consume(&taken, out, hold.as_deref()))?;
         let mut runners = Vec::with_capacity(options.shards);
         for shard in 0..options.shards {
-            let outbox = Outbox::new(shard, queue.clone());
+            let outbox = Outbox::new(shard, queue.clone(), Arc::clone(&live));
             runners.push(if options.shards == 1 {
                 Runner::Direct(Box::new(Direct {
                     shard: Shard::with_wake(options.wake),
@@ -225,6 +273,7 @@ impl Monitor {
                     to,
                     handle,
                     behind: false,
+                    dead: false,
                     retry_at: Instant::now(),
                     delay: RETRY_MIN,
                 })
@@ -237,6 +286,7 @@ impl Monitor {
             consumer: Some(consumer),
             suspect: None,
             report: MonitorReport::default(),
+            live,
             max_touched: 0,
             detect: Histogram::default(),
             shred_to_detected: Histogram::default(),
@@ -425,21 +475,35 @@ impl Monitor {
     /// A shard that still has no room is tried again later, after a longer wait each time: the rebuild costs
     /// the loop a record per account of the shard.
     fn recover(&mut self, state: &State, at: At) {
+        self.live
+            .shard_overflows
+            .store(self.report.shard_overflows, Ordering::Relaxed);
         for shard in 0..self.runners.len() {
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
             };
-            if !worker.behind || Instant::now() < worker.retry_at {
+            if worker.dead || !worker.behind || Instant::now() < worker.retry_at {
                 continue;
             }
-            if worker.to.try_send(ToShard::Apply(Update::Reset)).is_err() {
-                worker.retry_at = Instant::now() + worker.delay;
-                worker.delay = (worker.delay * 2).min(RETRY_MAX);
-                continue;
+            match worker.to.try_send(ToShard::Apply(Update::Reset)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    worker.retry_at = Instant::now() + worker.delay;
+                    worker.delay = (worker.delay * 2).min(RETRY_MAX);
+                    continue;
+                }
+                // The thread is gone: no rebuild helps.
+                Err(TrySendError::Disconnected(_)) => {
+                    worker.dead = true;
+                    self.report.shards_dead += 1;
+                    continue;
+                }
             }
             let mut updates = Vec::new();
             self.publisher
-                .republish(state, shard, &mut |_, update| updates.push(update));
+                .republish(state, shard, self.suspect, &mut |_, update| {
+                    updates.push(update)
+                });
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
             };
@@ -447,11 +511,27 @@ impl Monitor {
                 worker.behind = false;
                 worker.delay = RETRY_MIN;
                 self.report.shard_resets += 1;
+                self.live.shard_resets.fetch_add(1, Ordering::Relaxed);
             } else {
                 worker.retry_at = Instant::now() + worker.delay;
                 worker.delay = (worker.delay * 2).min(RETRY_MAX);
             }
         }
+    }
+
+    /// The counters the status line reads while the run goes on.
+    pub fn live(&self) -> Arc<Live> {
+        Arc::clone(&self.live)
+    }
+
+    /// The first shard whose thread ended, if one did: its verdicts stopped, and nothing brings them back.
+    pub fn dead(&self) -> Option<usize> {
+        if self.report.shards_dead == 0 {
+            return None;
+        }
+        self.runners
+            .iter()
+            .position(|runner| matches!(runner, Runner::Thread(worker) if worker.dead))
     }
 
     /// How many units the direct shard has checked so far; 0 for shard threads, which are asked at the end.
@@ -511,6 +591,8 @@ impl Monitor {
                         report.leg_computes += end.leg_computes;
                         report.units_now += end.units.len() as u64;
                         outboxes.push(end.outbox);
+                    } else {
+                        report.panicked += 1;
                     }
                 }
             }
@@ -520,6 +602,7 @@ impl Monitor {
             report.messages += outbox.messages;
             report.queue_overflows += outbox.overflows;
             report.changes += outbox.changes;
+            report.consumer_gone |= outbox.consumer_gone;
         }
         report.check = check.summary();
         report.shred_to_verdict = runner::verdicts(&outboxes).summary();
@@ -528,7 +611,10 @@ impl Monitor {
         let consumer = self.consumer.take();
         drop(self.queue);
         if let Some(consumer) = consumer {
-            report.consumed = consumer.join().unwrap_or_default();
+            report.consumed = consumer.join().unwrap_or_else(|_| {
+                report.panicked += 1;
+                ConsumerReport::default()
+            });
         }
         report
     }

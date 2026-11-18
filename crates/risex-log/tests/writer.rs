@@ -25,6 +25,7 @@ fn config(dir: &std::path::Path, segment_blocks: u64, queue: usize) -> WriterCon
 
 fn block(number: u64) -> Arc<Block> {
     Arc::new(Block {
+        parent_hash: None,
         number,
         hash: B256::repeat_byte(number as u8),
         timestamp: number,

@@ -60,6 +60,20 @@ pub enum LogError {
         /// What did not match.
         why: String,
     },
+    /// The open segment has a record that is not whole with a whole one after it: that is damage, not a torn
+    /// tail, and cutting there would drop synced blocks. Nothing was cut.
+    #[error(
+        "{}: damaged at byte {at} with a whole record at byte {whole_after}: nothing was cut",
+        path.display()
+    )]
+    DamagedOpen {
+        /// The open segment.
+        path: PathBuf,
+        /// Where the first record that is not whole starts.
+        at: u64,
+        /// Where the first whole record after it starts.
+        whole_after: u64,
+    },
     /// A block the layout cannot hold.
     #[error("block cannot be encoded: {0}")]
     Unencodable(String),

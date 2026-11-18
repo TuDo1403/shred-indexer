@@ -197,3 +197,26 @@ fn at_every_flush_of_the_whole_fixture_the_shard_equals_the_full_pass() {
         assert!(replay(batch, usize::MAX, 1) > 100);
     }
 }
+
+/// The block's time moving with a transaction still noted: in release the note is published first, so the
+/// account it names is in the same batch as the rows the time moved. In a debug build the caller's duty is
+/// asserted instead.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "the time moves with notes not flushed")
+)]
+fn a_note_outstanding_at_a_time_move_is_published_before_the_rows() {
+    let (mut s, mut publisher) = started();
+    s.set_balance(USDC, USER, i(-47 * W));
+    publisher.note_tx(&mut s, false, At { block: 1, tx: 1 });
+    let sent = updates(|emit| publisher.time_moved(&s, emit));
+    let record = sent
+        .iter()
+        .position(|(_, update)| matches!(update, Update::Record(_)))
+        .expect("the noted account was not published");
+    assert_eq!(publisher.pending_notes(), 0);
+    let last = sent.len() - 1;
+    assert_eq!(sent[last].1, Update::Commit);
+    assert!(record < last);
+}

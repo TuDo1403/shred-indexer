@@ -7,7 +7,13 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
@@ -43,6 +49,22 @@ pub struct RunPaths {
     /// The event log directory, when the run keeps one: history snapshots are written there, and the stop
     /// when the run ends itself.
     pub log: Option<PathBuf>,
+}
+
+impl RunPaths {
+    /// Takes the locks a run writes under: the log directory's (its open segment has one writer) and the
+    /// snapshot's own (its temporary file is shared). Held until the result is dropped; a second run on the
+    /// same files is refused, and a lock a dead process held is not one.
+    pub fn lock(&self) -> eyre::Result<Vec<risex_store::FileLock>> {
+        let mut held = Vec::new();
+        if let Some(log) = &self.log {
+            held.push(risex_store::FileLock::acquire(&log.join("LOCK"))?);
+        }
+        let mut snapshot = self.out_snapshot.as_os_str().to_owned();
+        snapshot.push(".lock");
+        held.push(risex_store::FileLock::acquire(Path::new(&snapshot))?);
+        Ok(held)
+    }
 }
 
 /// What a run does when the sealed state can no longer be trusted.
@@ -238,6 +260,10 @@ impl RunReport {
             && self.unconfirmed_grids == 0
             && self.unsealed.is_none()
             && self.states_equal
+            && match &self.monitor {
+                Some(monitor) => monitor.healthy(),
+                None => true,
+            }
             && self.receipts_since_shreds < STREAM_LOST_AFTER
             && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }
@@ -456,7 +482,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         books,
         log_ref,
         header,
-        progress,
+        Arc::clone(&progress),
     );
     let fetch_on = tokio::runtime::Handle::current();
     let (pending, sealed_end) = if options.pending_thread {
@@ -525,7 +551,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         );
     }
 
-    write_outputs(paths, options, &report, &sealed, end)?;
+    write_outputs(paths, options, &report, &sealed, end, &progress)?;
     Ok(report)
 }
 
@@ -559,13 +585,14 @@ async fn finish_log(log: Option<LogHandle>) -> eyre::Result<Option<LogStats>> {
 }
 
 /// Writes the error and inexact rows, and the sealed state as the run's snapshot unless the run ended on a
-/// cause. `end` is the block, hash and timestamp the state is as of.
+/// cause or went on past one. `end` is the block, hash and timestamp the state is as of.
 fn write_outputs(
     paths: &RunPaths,
     options: &RunOptions,
     report: &RunReport,
     sealed: &Reducer,
     end: (u64, B256, u64),
+    progress: &Progress,
 ) -> eyre::Result<()> {
     std::fs::create_dir_all(&paths.out)
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
@@ -573,7 +600,7 @@ fn write_outputs(
     write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
     // A state that ended the run is not one to start from: the last good snapshot stays. The chain is the
     // snapshot's, checked at the start.
-    if report.stopped_on.is_none() {
+    if report.stopped_on.is_none() && progress.condemned().is_none() {
         risex_store::write(
             &paths.out_snapshot,
             options.chain_id,

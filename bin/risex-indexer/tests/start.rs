@@ -45,6 +45,7 @@ fn block(number: u64) -> Block {
         amount: U256::from(number * 1_000),
     };
     Block {
+        parent_hash: None,
         number,
         hash: B256::repeat_byte(number as u8),
         timestamp: 1_000 + number,

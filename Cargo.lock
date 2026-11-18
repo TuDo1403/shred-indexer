@@ -3878,7 +3878,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
- "toml",
  "tracing-subscriber",
  "url",
 ]

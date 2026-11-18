@@ -292,7 +292,7 @@ the state before them), and one `kind/<event>` group per event that occurs at le
 - **A market without a book** is reduced from the fill events alone: a placement that ends across zero
   is not applied (`TakerFlip`), every resting gap write is `RestingGap`, and an Isolated maker there is
   `IsolatedMakerCredit` (`src/reduce.rs`; `mark-margin-verification` §6). The state only marks: a run with
-  `--layout` and `--roots` sets what is marked from storage (`bin/risex-indexer/src/exact.rs`), and the state
+  `--layout` and `--roots` sets what is marked from storage (`crates/risex-reducer/src/exact.rs`), and the state
   keeps, while asked (`report_forgotten`), the gaps a mark made it forget so that a shred that does not list
   the gaps word leaves them as they were. What the state does not hold is a lost book itself: positions,
   balances and gaps come back from storage, the queue of the book does not.

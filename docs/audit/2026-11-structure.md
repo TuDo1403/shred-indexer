@@ -82,18 +82,24 @@ Commits without `Move: yes` (all of them are ahead of the move they serve or fol
 | `refactor(audit): the audit tool links the reducer library...` | five `use` paths and, in `shreds/checking.rs`, the call `risex_reducer::write_jsonl(..)` and one doc comment naming `risex_reducer::exact`; the crate doc of `risex-reducer`'s `lib.rs`; manifests and docs | none: every moved item was already `pub` |
 | `docs: the monitor library's crate doc, DESIGN.md and rows` | the crate doc of `risex-monitor`, docs | none |
 | a method of the run's report ... crate-visible | `RunReport::take_followed` | `fn` to `pub(crate)` (called from `run.rs` after the move; reaches only the crate) |
-| the drive loop's report and fetch items are visible to their future siblings | `keep_slowest`, `Stages` and its 13 fields, `SLOWEST`, `SLOWEST_SEALS`, `applied`, `report`, `Timed` and 3 fields, `Task` and its field, `LeadTimes`, `record`, `percentile` | `pub(super)` (crate root in `drive.rs`, the `drive` module after the move) |
+| the drive loop's report and fetch items are visible to their future siblings | `keep_slowest`, `Stages` and 12 of its fields, `SLOWEST`, `SLOWEST_SEALS`, `applied`, `report`, `Timed` and 3 fields, `Task` and its field, `LeadTimes`, `record`, `percentile` | `pub(super)` (crate root in `drive.rs`, the `drive` module after the move) |
 | the sealed side's cause and snapshot methods are impl blocks of their own | `SealedSide`'s one `impl` becomes three (two headers and two closing braces added); `causes`, `snapshots`, `reap` | `pub(super)` |
 | the replay command's rows and comparisons are visible to their future modules | `MarkRow`, `MarginRow`, `BookFailure`, `ProjectionRow` and their fields, `book_events`, `reads_oracle_after_stork`, `compare_projection`, `stored_position`, `compare_margin`; `book_events`' signature wraps to four lines (rustfmt) | `pub(super)` |
 | two helpers of the views comparison are visible ... | `unhealthy_on_chain`, `unknown_reason` | `pub(super)` |
-| the subscribe request is the stream's own | `SUBSCRIBE` in `risex-source` and its re-export; one definition and one `use` in `recording.rs` | `const` to `pub const` (a `pub` item of a public module, now API of `risex-source`'s `shred` feature) |
+| the subscribe request is the stream's own | `SUBSCRIBE` in `risex-source` and its re-export; one definition and one `use` in `recording.rs` | `const` to `pub const` (re-exported from `risex_source::shred`, now API of `risex-source`'s `shred` feature) |
 | docs: the module tables ... | documents only | none |
 | a doc link in `drive/report.rs` ... | one doc-comment line: ``[`FETCH_TIMEOUT`]`` to ``[`FETCH_TIMEOUT`](super::FETCH_TIMEOUT)``, found by the doc build | none |
 
 No item became `pub` that the binary or the audit tool uses from outside its crate except `SUBSCRIBE`. Moved files kept their `pub` items as they were. No `#[doc(hidden)]` was needed.
 
 Pure-move commits also add `use`, `mod` and `pub use` lines (not compared by the move check): they are the reason the counted lines rise (+190, each stated in a `Lines-Added` trailer).
-Three trailers were under-stated at first (options split 20, drive split 14, replay pre-commit 4); later commits state the difference, so the sum is right.
+Three trailers were under-stated at first (options split 20, drive split 14, replay pre-commit 4); later commits state the difference. The trailers sum to 192 for a rise of 190: `26cb4d9` states 0 and its net change is -2.
+
+## 5b. A change that is not a move: log targets
+
+`tracing` uses the module path as the event target. The events of `exact.rs` now log as `risex_reducer::exact` and the consumer's "verdict lines are lost" error as
+`risex_monitor::monitor::consumer`; before, both were under `risex_indexer::...`. The default `info` filter shows them as before, but a `RUST_LOG=risex_indexer=debug`
+directive, or an alert keyed on the target, no longer matches them. Nothing in the repository sets `RUST_LOG`.
 
 ## 6. Left as it is
 
@@ -104,7 +110,7 @@ Three trailers were under-stated at first (options split 20, drive split 14, rep
 
 ## 7. Not verified
 
-- `typos`, `cargo machete` and `cargo deny` are not installed; they run in CI. I checked by hand that every dependency of the two new manifests is used in the crate and that no dependency of the two binaries lost its last user.
+- `typos`, `cargo machete` and `cargo deny` are not installed; they run in CI. I checked by hand that every dependency of the two new manifests is used in the crate. `risex-layout` lost its last use in `bin/risex-indexer/src` and is now a dev-dependency there (the review found it).
 - Instruction counts: no Valgrind here, so the gate compared allocations and bytes only. The per-transaction calls `Reducer::apply` and `Monitor::note_tx` now cross a crate; thin LTO and the `width` bench show no loss, the instruction gate in CI is the check.
 - `cargo doc --document-private-items` fails on two links in `risex-state` and `risex-views` that this change did not touch; CI builds without it.
 - The commit subject of `refactor(indexer): a method of the run's report that the next move's module will call is crate-visible` is 102 characters, over the 100 limit that `scripts/check-commits.sh` enforces. Fixing it needs a reword of that commit, which the instructions did not allow; it will fail the commit check in CI until it is reworded.

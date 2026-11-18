@@ -38,7 +38,7 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | `pending` (8 MiB stack, current-thread runtime) | `pending.rs::on_own_thread` | `drive`, the orderer, the pending reducer, the monitor's publisher and a direct shard |
 | `monitor-shard-N` | `risex-monitor`, `monitor.rs::Monitor::start`, when `--shards` is above 1 | one `Shard` each |
 | `monitor-consumer` | `Monitor::start` | `consumer.rs::consume` |
-| blocking pool | `main.rs`, `sealed.rs`, `run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
+| blocking pool | `main.rs`, `sealed/snapshots.rs`, `run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
 | event log writer | `risex_log::spawn` | appends and syncs (architecture §7) |
 
 `follow` runs on the main runtime only. `RunOptions::pending_thread` is always `true` in the binary; most
@@ -72,9 +72,9 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | File | Responsibility |
 |---|---|
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
-| `src/lib.rs` | The module list and the re-export of `reducer`, `exact` and `write_jsonl` from `risex-reducer`. |
+| `src/lib.rs` | The module list and the re-export of `reducer`, `exact` and `write_jsonl` from `risex-reducer` and of `latency` and `monitor` from `risex-monitor`. |
 | `src/start.rs` | `choose_start`: the own snapshot or the newest state the event log reaches. |
-| `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the latency stages, the sealed fetch, the stop and the drain, `FollowReport`. |
+| `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the stop and the drain; the latency stages and `FollowReport` are in `drive/report.rs` and the sealed fetch in `drive/fetch.rs`. |
 | `src/drive/report.rs` | `LatencyReport`, `Stages`, `LeadTimes`, `SlowCall`, `SlowShred`, `FollowReport`: the loop's report and latency bookkeeping. |
 | `src/drive/fetch.rs` | The sealed fetch: `fetch`, `block_in_time`, the timeout, back-off and stall accounting (`FetchStats`). |
 | `risex-monitor/src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
@@ -83,7 +83,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `risex-reducer/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
 | `risex-reducer/src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
-| `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. `RunOptions`, `RunReport`, `OnError`, `BookConfigs`, `confirm_grid`. |
+| `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. The options and report types are in `options.rs` and re-exported here; `confirm_grid` is in `grid.rs`. |
 | `src/options.rs` | `RunPaths` and its lock, `OnError`, `RunOptions`, `ExactFiles`, `BookConfigs`, `Stopped`, `RunReport`: the types both sides of a run share (re-exported by `run.rs`). |
 | `src/grid.rs` | `confirm_grid` and the `GRID_*` limits: the grid check of a new market, with retries, for the sealed side, the storage read and `backfill`. |
 | `src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |

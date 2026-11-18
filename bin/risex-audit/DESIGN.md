@@ -83,7 +83,7 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `src/replay/rows.rs` | The replay's row types and `ReplayTotals`. |
 | `src/replay/projection.rs` | The projection comparison and the book-event helpers. |
 | `src/replay/margin.rs` | The margin comparison and the storage reads under it. |
-| `src/views.rs` | The `views` command, `compare_account`, `compare_market`, the multicall. |
+| `src/views.rs` | The `views` command, the report, the multicall; `compare_account` and `compare_market` are in `views/compare.rs`. |
 | `src/views/compare.rs` | The pure half of `views`: the chain's answer types and the comparison of an account and of a market. |
 | `src/mirror.rs` | The `mirror` command: citations, extraction, fingerprints, the lock. |
 | `src/log.rs`, `src/history.rs`, `src/index.rs` | The `log`, `history` and `index` command groups; `index` is split into `src/index/{stat,account,tx,check}.rs`. |

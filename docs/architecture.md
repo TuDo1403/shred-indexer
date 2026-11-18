@@ -51,7 +51,7 @@ bin/
 Each crate and binary has a `DESIGN.md` beside its `Cargo.toml`: modules, key types, mechanism, invariants,
 decisions, failure modes, tests and known limits.
 
-Dependencies point one way: `abi → state → views → monitor`, `source → order → reducer`, and the binaries join them
+Dependencies point one way: `abi → state → views → monitor`, `source → order → reducer` (the reducer also reads `state` and `layout`), and the binaries join them
 (`risex-audit` links the reducer and not the service). The pure
 crates (`order`, `state`, `views`) hold all the logic and none of the I/O, which is what lets every proof in
 §8 replay recorded chain data offline. `risex-source` has two features (`rpc`, `shred`) so that the readers
@@ -149,7 +149,7 @@ settlement queue. It costs 0.5 to 0.8 µs a transaction.
 - **What events do not determine is marked, then set from storage.** A taker through zero in a market without a
   book (`TakerFlip`), an Isolated maker's credit with unknown gaps (`IsolatedMakerCredit`) and a gap write
   that cannot be computed (`RestingGap`) are marked `Inexact`, never guessed. With `--layout` and `--roots`,
-  `bin/risex-indexer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
+  `crates/risex-reducer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
   the words of the shred (the stream keeps the text of `stateChanges` and decodes it only when a mark exists;
   a word the shred does not list was not written), the sealed side from the node at the block (`storage.rs`).
   Proof and limits: `docs/audit/2026-11-exact-from-storage.md`. Without the flags the marks stay.

@@ -48,6 +48,7 @@ fn tx(tx_index: u32, seed: u8) -> TxLogs {
 fn blocks() -> Vec<Block> {
     (0..3u8)
         .map(|i| Block {
+            parent_hash: None,
             number: START + u64::from(i),
             hash: B256::repeat_byte(0xb0 + i),
             timestamp: 1_000 + u64::from(i),
@@ -414,6 +415,7 @@ mod fetching {
                 Step::Fail => Err(SourceError::Transport("connection reset".to_owned())),
                 Step::NotYet => Err(SourceError::NotYetAvailable(number)),
                 Step::Serve => Ok(Block {
+                    parent_hash: None,
                     number,
                     hash: B256::ZERO,
                     timestamp: number,
@@ -592,6 +594,7 @@ async fn follow_live_items(mut on: impl FnMut(&Ordered)) -> FollowReport {
     blocks.insert(
         0,
         Block {
+            parent_hash: None,
             number: START,
             hash: B256::repeat_byte(0xaf),
             timestamp: 999,
@@ -852,6 +855,7 @@ async fn the_slowest_calls_are_named() {
 async fn only_the_slowest_calls_are_kept() {
     let blocks: Vec<Block> = (START..START + 20)
         .map(|number| Block {
+            parent_hash: None,
             number,
             hash: B256::ZERO,
             timestamp: number,

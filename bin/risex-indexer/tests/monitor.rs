@@ -90,6 +90,7 @@ fn withdrawal(seed: u8, sender: Address) -> TxLogs {
 fn blocks(count: u8) -> Vec<Block> {
     (0..count)
         .map(|i| Block {
+            parent_hash: None,
             number: START + u64::from(i),
             hash: B256::repeat_byte(i + 1),
             timestamp: 1_000 + u64::from(i),
@@ -153,6 +154,7 @@ async fn run_over(
     let start = choose_start(Some(&snapshot), None).unwrap();
     let mut blocks = blocks;
     blocks.push(Block {
+        parent_hash: None,
         number: START - 1,
         hash: SNAPSHOT_HASH,
         timestamp: 999,

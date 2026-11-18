@@ -82,6 +82,7 @@ pub fn deposit(seed: u8, receiver: Address) -> TxLogs {
 pub fn blocks(count: u8) -> Vec<Block> {
     (0..count)
         .map(|i| Block {
+            parent_hash: None,
             number: START + u64::from(i),
             hash: B256::repeat_byte(i + 1),
             timestamp: 1_000 + u64::from(i),
@@ -214,6 +215,7 @@ pub async fn run_started(
 pub fn with_snapshot_block(mut blocks: Vec<Block>) -> Vec<Block> {
     if !blocks.iter().any(|b| b.number == START - 1) {
         blocks.push(Block {
+            parent_hash: None,
             number: START - 1,
             hash: SNAPSHOT_HASH,
             timestamp: 999,

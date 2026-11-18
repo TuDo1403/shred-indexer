@@ -114,6 +114,7 @@ pub fn parse_envelope(number: u64, json: &[u8]) -> Result<Block, SourceError> {
     Ok(Block {
         number,
         hash: env.hash,
+        parent_hash: None,
         timestamp: env.timestamp,
         txs,
     })

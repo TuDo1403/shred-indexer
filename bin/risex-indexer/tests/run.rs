@@ -389,6 +389,97 @@ async fn a_continued_run_with_no_cause_writes_its_snapshots() {
     assert_eq!(header.block, START + 2);
 }
 
+/// `blocks` with each block's parent hash the hash of the block before it; the first's is the snapshot's.
+fn chained(mut blocks: Vec<Block>) -> Vec<Block> {
+    let mut parent = SNAPSHOT_HASH;
+    for block in &mut blocks {
+        block.parent_hash = Some(parent);
+        parent = block.hash;
+    }
+    blocks
+}
+
+/// A source that serves block START + 2 as the child of another block: another fork. Under `--on-error
+/// continue` too, the run ends there, applies nothing of it, and writes no snapshot.
+#[tokio::test(start_paused = true)]
+async fn a_sealed_block_that_does_not_follow_the_last_one_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = chained(blocks(4));
+    let other = B256::repeat_byte(0x99);
+    blocks[2].parent_hash = Some(other);
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        snapshot_every: 1,
+        ..options()
+    };
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!(stopped.block, START + 2);
+    // Both hashes are named: the block's parent, and the last block applied.
+    assert!(
+        stopped.cause.contains(&other.to_string()),
+        "{}",
+        stopped.cause
+    );
+    assert!(
+        stopped.cause.contains(&B256::repeat_byte(2).to_string()),
+        "{}",
+        stopped.cause
+    );
+    assert_eq!(report.blocks, 2);
+    assert_eq!(report.end_block, START + 1);
+    assert!(!report.ok());
+    // The periodic snapshot of the block before it stands; none was written at the stop.
+    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 1);
+}
+
+/// The first block after the snapshot is compared with the snapshot's hash.
+#[tokio::test(start_paused = true)]
+async fn the_first_block_after_the_snapshot_is_checked_against_its_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = chained(blocks(2));
+    blocks[0].parent_hash = Some(B256::repeat_byte(0x99));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped_on.map(|s| s.block), Some(START));
+    assert_eq!(report.blocks, 0);
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+/// A chain whose every block names the right parent runs to its end.
+#[tokio::test(start_paused = true)]
+async fn a_chain_of_blocks_that_follow_each_other_runs_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = chained(blocks(4));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(report.blocks, 4);
+}
+
 /// A shred carried a transaction the sealed block does not: pending fails on it, the seal rolls it back.
 #[tokio::test(start_paused = true)]
 async fn pending_only_error_does_not_stop() {
@@ -521,6 +612,7 @@ async fn snapshot_block_hash_must_match_the_endpoint() {
     let mut blocks = blocks(1);
     let other = B256::repeat_byte(0xdd);
     blocks.push(Block {
+        parent_hash: None,
         number: START - 1,
         hash: other,
         timestamp: 999,
@@ -643,6 +735,7 @@ impl risex_source::BlockSource for SlowSource {
             return Err(risex_source::SourceError::NotYetAvailable(number));
         }
         Ok(Block {
+            parent_hash: None,
             number,
             hash: B256::ZERO,
             timestamp: number,

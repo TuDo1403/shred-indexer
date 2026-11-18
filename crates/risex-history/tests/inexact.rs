@@ -82,6 +82,7 @@ const fn tx(tx_index: u32, logs: Vec<Log>) -> TxLogs {
 
 fn block() -> Block {
     Block {
+        parent_hash: None,
         number: 101,
         hash: B256::repeat_byte(1),
         timestamp: 1_101,

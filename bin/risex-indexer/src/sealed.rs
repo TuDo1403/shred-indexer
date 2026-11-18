@@ -259,23 +259,22 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// Applies `block`, then hands it to the event log, finds what makes the state untrustworthy, records
     /// and logs it, says when catch-up ended, and writes the snapshots due. `Break` ends the run.
     async fn on_block(&mut self, block: &Arc<Block>, from_shreds: bool) -> ControlFlow<()> {
-        let reported = self.reducer.errors;
-        let undecodable_before = self.reducer.undecodable;
-        self.reducer.begin_block(block.number, block.timestamp);
-        for tx in &block.txs {
-            self.reducer.apply(block.number, block.timestamp, tx);
-        }
-        self.report.blocks += 1;
-        // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
-        // writer and the backfill account for, and costs one clone and one failed send.
-        if let Some(log) = self.log {
-            log.push(Arc::clone(block));
-        }
-        self.end = (block.number, block.hash, block.timestamp);
-        // After the log has the block: a read from the node can take seconds.
-        self.settle_marks(block).await;
-
-        let causes = self.causes(block, reported, undecodable_before).await;
+        // A block that does not follow the last one applied is another fork's: nothing of it is applied or
+        // logged, and the run ends whatever `on_error` says.
+        let forked = block.parent_hash.filter(|parent| *parent != self.end.1);
+        let causes = if let Some(parent) = forked {
+            vec![Stopped {
+                block: block.number,
+                tx_index: 0,
+                tx_hash: B256::ZERO,
+                cause: format!(
+                    "block {} has parent {parent}, but the last block applied is {} ({}): a reorganisation or forks mixed",
+                    block.number, self.end.0, self.end.1
+                ),
+            }]
+        } else {
+            self.apply(block).await
+        };
 
         // Durable before anything else can fail, and whatever `on_error` says: a replay of the log cannot see
         // an unconfirmed grid or a log that does not decode, so state in history must end before the cause.
@@ -296,7 +295,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             }
         }
 
-        let stop = self.options.on_error == OnError::Stop;
+        let stop = self.options.on_error == OnError::Stop || forked.is_some();
         for cause in &causes {
             let Stopped {
                 block,
@@ -346,6 +345,27 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
 
         self.snapshots(block).await;
         ControlFlow::Continue(())
+    }
+
+    /// Applies `block`, hands it to the event log and settles its marks; what makes the state untrustworthy.
+    async fn apply(&mut self, block: &Arc<Block>) -> Vec<Stopped> {
+        let reported = self.reducer.errors;
+        let undecodable_before = self.reducer.undecodable;
+        self.reducer.begin_block(block.number, block.timestamp);
+        for tx in &block.txs {
+            self.reducer.apply(block.number, block.timestamp, tx);
+        }
+        self.report.blocks += 1;
+        // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
+        // writer and the backfill account for, and costs one clone and one failed send.
+        if let Some(log) = self.log {
+            log.push(Arc::clone(block));
+        }
+        self.end = (block.number, block.hash, block.timestamp);
+        // After the log has the block: a read from the node can take seconds.
+        self.settle_marks(block).await;
+
+        self.causes(block, reported, undecodable_before).await
     }
 
     /// Settles the marks `block` raised from the contracts' storage at its end. A block that raised none

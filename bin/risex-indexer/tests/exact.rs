@@ -130,6 +130,7 @@ fn placement_at(number: u64) -> Block {
     e.orderParams.sizeSteps = 2;
     e.orderParams.priceTicks = Uint::from(103 * 100_000u32);
     Block {
+        parent_hash: None,
         number,
         hash: B256::repeat_byte(number as u8),
         timestamp: 1_000 + number,

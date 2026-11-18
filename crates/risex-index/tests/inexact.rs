@@ -84,6 +84,7 @@ fn place(owner: u32) -> Log {
 /// Block `number`; a resting placement of `owner` in its transaction 4 when given.
 fn block(number: u64, owner: Option<u32>) -> Block {
     Block {
+        parent_hash: None,
         number,
         hash: B256::repeat_byte(number as u8),
         timestamp: 1_000 + number,

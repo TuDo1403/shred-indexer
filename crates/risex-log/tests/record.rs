@@ -43,6 +43,7 @@ const fn raw_tx(tx_index: u32, first_log_index: u32, logs: Vec<Log>) -> TxLogs {
 
 const fn raw_block(txs: Vec<TxLogs>) -> Block {
     Block {
+        parent_hash: None,
         number: 5,
         hash: B256::repeat_byte(5),
         timestamp: 50,

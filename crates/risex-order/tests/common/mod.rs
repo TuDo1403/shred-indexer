@@ -73,6 +73,7 @@ pub const fn logless(tx_index: u32, seed: u8) -> TxLogs {
 
 pub const fn sealed_of(block: u64, txs: Vec<TxLogs>) -> Block {
     Block {
+        parent_hash: None,
         number: block,
         hash: B256::repeat_byte(0xb0),
         timestamp: block * 10,

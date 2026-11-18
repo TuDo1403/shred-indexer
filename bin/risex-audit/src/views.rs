@@ -214,7 +214,7 @@ impl Compared {
 }
 
 /// Whether the chain's own numbers put the account below maintenance, as the risk bot derives it.
-fn unhealthy_on_chain(chain: &ChainAccount) -> Option<bool> {
+pub(super) fn unhealthy_on_chain(chain: &ChainAccount) -> Option<bool> {
     let (balance, mm) = chain.cross_balance.zip(chain.mm)?;
     // A margin that does not fit a signed word is above every balance.
     Some(I256::try_from(mm).map_or(true, |mm| balance < mm))
@@ -368,7 +368,7 @@ pub fn compare_market(
 }
 
 /// The first reason a number of the account is unknown.
-fn unknown_reason(view: &AccountView) -> Option<&'static str> {
+pub(super) fn unknown_reason(view: &AccountView) -> Option<&'static str> {
     let leg = view.markets.iter().find_map(|leg| leg.unknown);
     // No stored collateral is the sum's overflow: arithmetic where the contract's reverts.
     let reason = leg.or(view.stored.is_none().then_some(Unknown::Projection))?;

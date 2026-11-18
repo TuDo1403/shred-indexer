@@ -333,8 +333,60 @@ async fn on_error_continue_records_and_goes_on() {
     let errors = std::fs::read_to_string(dir.path().join("run/errors.jsonl")).unwrap();
     assert_eq!(errors.lines().count(), 1);
     assert!(errors.contains("no user id"), "{errors}");
+    // A state the run counted a cause against is not one to start from.
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+/// A run that goes on past a cause keeps the periodic snapshots of the blocks before it and writes none from
+/// it on, nor at the end.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_continues_past_a_cause_writes_no_snapshot_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        snapshot_every: 1,
+        ..options()
+    };
+    let mut blocks = blocks_with_an_error();
+    blocks.extend(self::blocks(4).split_off(2));
+    let grids = Grids::new(Err(String::new()));
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &grids,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.blocks, 4);
+    assert_eq!(report.snapshots_written, 1, "{report:?}");
     let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
-    assert_eq!(header.block, START + 1);
+    assert_eq!(header.block, START);
+}
+
+/// With no cause, `--on-error continue` writes its snapshots as a stop run does.
+#[tokio::test(start_paused = true)]
+async fn a_continued_run_with_no_cause_writes_its_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        snapshot_every: 1,
+        ..options()
+    };
+    let blocks = blocks(3);
+    let report = run_with(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options,
+        &no_grids(),
+    )
+    .await
+    .unwrap();
+    assert!(report.ok());
+    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    assert_eq!(header.block, START + 2);
 }
 
 /// A shred carried a transaction the sealed block does not: pending fails on it, the seal rolls it back.

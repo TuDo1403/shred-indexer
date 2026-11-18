@@ -64,6 +64,9 @@ pub(crate) struct Progress {
     cleared: AtomicU64,
     /// Where the sealed side ended the run on a cause, or could not record one.
     stopped: Mutex<Option<(u64, u32)>>,
+    /// The first cause the run went on past (`OnError::Continue`): from there `cleared` stands still and
+    /// nothing is saved, since the state is not one to start from.
+    condemned: Mutex<Option<(u64, u32)>>,
 }
 
 impl Progress {
@@ -71,6 +74,7 @@ impl Progress {
         Self {
             cleared: AtomicU64::new(snapshot_block),
             stopped: Mutex::new(None),
+            condemned: Mutex::new(None),
         }
     }
 
@@ -85,6 +89,21 @@ impl Progress {
             .stopped
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The block and transaction of the first cause the run went on past, if there was one.
+    pub(crate) fn condemned(&self) -> Option<(u64, u32)> {
+        *self
+            .condemned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn condemn(&self, block: u64, tx_index: u32) {
+        *self
+            .condemned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((block, tx_index));
     }
 
     pub(crate) fn stop_at(&self, block: u64, tx_index: u32) {
@@ -123,6 +142,8 @@ pub(crate) struct SealedSide<'a, G> {
     confirmed: usize,
     /// Set when a cause was seen and recorded in the log directory: no history snapshot is written after it.
     history_stopped: bool,
+    /// A cause was counted against the state and the run went on: see [`Progress::condemned`].
+    condemned: bool,
     /// Why the stop could not be recorded: the run ends, since history would claim state through the cause.
     stop_error: Option<eyre::Report>,
     /// History snapshot writes in flight: they are one an hour, and each has its own temporary file.
@@ -177,6 +198,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             started: Instant::now(),
             confirmed: 0,
             history_stopped: false,
+            condemned: false,
             stop_error: None,
             history_writing: Vec::new(),
             writing: None,
@@ -288,17 +310,26 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                 warn!(block, tx_index, tx = %tx_hash, cause, "the sealed state cannot be trusted");
             }
         }
-        if let Some(first) = causes
-            .into_iter()
-            .min_by_key(|c| c.tx_index)
-            .filter(|_| stop)
-        {
-            self.progress.stop_at(first.block, first.tx_index);
-            self.report.stopped_on = Some(first);
-            return ControlFlow::Break(());
+        if let Some(first) = causes.into_iter().min_by_key(|c| c.tx_index) {
+            if stop {
+                self.progress.stop_at(first.block, first.tx_index);
+                self.report.stopped_on = Some(first);
+                return ControlFlow::Break(());
+            }
+            // With `OnError::Continue` the operator chose to go on, not to trust the state: it is neither
+            // called settled nor saved from here.
+            if !self.condemned {
+                self.condemned = true;
+                self.progress.condemn(first.block, first.tx_index);
+                warn!(
+                    block = first.block,
+                    "the run goes on past a cause: no snapshot is written from here"
+                );
+            }
         }
-        // Not on a stop: with `OnError::Continue` the operator chose to go on past the causes.
-        self.progress.cleared.store(block.number, Ordering::Release);
+        if !self.condemned {
+            self.progress.cleared.store(block.number, Ordering::Release);
+        }
 
         if from_shreds && self.report.catch_up_blocks.is_none() {
             let blocks = block.number - self.report.start_block;
@@ -455,7 +486,10 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         }
 
         self.since_snapshot += 1;
-        if self.options.snapshot_every != 0 && self.since_snapshot >= self.options.snapshot_every {
+        if self.options.snapshot_every != 0
+            && self.since_snapshot >= self.options.snapshot_every
+            && !self.condemned
+        {
             // One write at a time: they share the temporary file. A write still running is not waited
             // for, the next block tries again.
             if self

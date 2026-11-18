@@ -88,6 +88,8 @@ impl PendingSide {
         let mut rollback_incomplete = false;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
+        // The monitor was told of a cause the run went on past.
+        let mut told_condemned = false;
         let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
@@ -137,6 +139,10 @@ impl PendingSide {
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
                         time_moved(monitor, &reducer.state, block.number, progress.cleared());
+                        if !told_condemned && let Some((block, tx)) = progress.condemned() {
+                            told_condemned = true;
+                            monitor.stopped(At { block, tx });
+                        }
                     }
                     note_backlog(
                         &to,

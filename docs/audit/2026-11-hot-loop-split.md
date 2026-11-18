@@ -427,6 +427,10 @@ run with one `suspect` line at the cause's block.
 **Ruling: with `--on-error continue`, a block with causes still advances `cleared`.** The operator chose to go on past them, and
 `main` cleared the doubt at that seal as well. Only a block the run stops on does not.
 
+**2026-11-18, reversed by convergence phase 1 (`docs/audit/2026-11-correctness.md`, Task 2).** Under `--on-error continue` a block
+with causes no longer advances `cleared`, no snapshot (periodic or final) is written from the first cause, and the monitor is told
+`stopped` at it, so the doubt is never settled. The owner was told and did not object.
+
 **Ruling: the doubt ends at the first pending seal after the sealed side passed the block**, not at the next shred. On a live chain
 that is the next block; two tests that had the error in the last block of the run (`a_pending_error_is_suspect_and_cleared_at_the_seal`
 and its batched twin) got a third block for it.

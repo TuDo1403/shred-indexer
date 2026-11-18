@@ -456,7 +456,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         books,
         log_ref,
         header,
-        progress,
+        Arc::clone(&progress),
     );
     let fetch_on = tokio::runtime::Handle::current();
     let (pending, sealed_end) = if options.pending_thread {
@@ -525,7 +525,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         );
     }
 
-    write_outputs(paths, options, &report, &sealed, end)?;
+    write_outputs(paths, options, &report, &sealed, end, &progress)?;
     Ok(report)
 }
 
@@ -559,13 +559,14 @@ async fn finish_log(log: Option<LogHandle>) -> eyre::Result<Option<LogStats>> {
 }
 
 /// Writes the error and inexact rows, and the sealed state as the run's snapshot unless the run ended on a
-/// cause. `end` is the block, hash and timestamp the state is as of.
+/// cause or went on past one. `end` is the block, hash and timestamp the state is as of.
 fn write_outputs(
     paths: &RunPaths,
     options: &RunOptions,
     report: &RunReport,
     sealed: &Reducer,
     end: (u64, B256, u64),
+    progress: &Progress,
 ) -> eyre::Result<()> {
     std::fs::create_dir_all(&paths.out)
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
@@ -573,7 +574,7 @@ fn write_outputs(
     write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
     // A state that ended the run is not one to start from: the last good snapshot stays. The chain is the
     // snapshot's, checked at the start.
-    if report.stopped_on.is_none() {
+    if report.stopped_on.is_none() && progress.condemned().is_none() {
         risex_store::write(
             &paths.out_snapshot,
             options.chain_id,

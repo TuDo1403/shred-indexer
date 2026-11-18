@@ -99,10 +99,10 @@ fn lines(dir: &Path) -> Vec<serde_json::Value> {
 /// Block START + 1 opens a market whose grid check takes the sealed side three seconds, and the next block
 /// has a reducer error: pending is two blocks ahead of the sealed side by the time that block seals, and
 /// goes on. Alice is a closeout after block START + 3, and block START + 4 is served after five seconds.
-/// The sealed side passed the error block at three seconds: the consumer is told the doubt is over at the
-/// first seal after that, and not at the seal of the error block, which the sealed side had not reached.
+/// The sealed side passed the error block at three seconds, and the run goes on past it: the consumer is
+/// never told the doubt is over (`--on-error continue` leaves the state untrusted).
 #[tokio::test(start_paused = true)]
-async fn the_state_is_not_settled_before_the_sealed_side_passed_the_block() {
+async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks = blocks_opening_a_market();
     let mut after = blocks_after();
@@ -164,21 +164,24 @@ async fn the_state_is_not_settled_before_the_sealed_side_passed_the_block() {
     let report = report.unwrap();
     assert_eq!(report.reducer_errors, 1);
     let lines = lines(dir.path());
-    let doubt = |wanted: bool| {
+    let began = lines
+        .iter()
+        .position(|line| line.get("suspect").is_some_and(|s| !s.is_null()))
+        .unwrap();
+    assert_eq!(lines[began]["suspect"]["block"], START + 2);
+    assert!(
         lines
             .iter()
-            .position(|line| line.get("suspect").is_some_and(|s| s.is_null() != wanted))
-            .unwrap()
-    };
-    let (began, ended) = (doubt(true), doubt(false));
-    assert_eq!(lines[began]["suspect"]["block"], START + 2);
-    let closeout = lines
-        .iter()
-        .position(|line| line["block"] == START + 3 && line["verdict"] == "Closeout")
-        .unwrap();
+            .any(|line| line["block"] == START + 3 && line["verdict"] == "Closeout"),
+        "{lines:?}"
+    );
+    // The run went on past the cause, so nothing settles the doubt: neither at the seal of the error block,
+    // which the sealed side had not reached, nor after it passed.
     assert!(
-        closeout < ended,
-        "settled before the sealed side passed the block: {lines:?}"
+        lines
+            .iter()
+            .all(|line| line.get("suspect").is_none_or(|s| !s.is_null())),
+        "settled after a cause the run went on past: {lines:?}"
     );
 }
 
@@ -219,6 +222,69 @@ async fn a_cause_only_the_sealed_side_sees_leaves_the_consumer_told_the_state_is
     let doubts: Vec<_> = lines(dir.path())
         .into_iter()
         .filter_map(|line| line.get("suspect").cloned())
+        .collect();
+    assert_eq!(doubts.len(), 1, "{doubts:?}");
+    assert_eq!(doubts[0]["block"], START + 1);
+}
+
+/// Blocks START to START + 3 with a reducer error in START + 1, under `--on-error continue`.
+fn blocks_past_an_error() -> Vec<Block> {
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![deposit(9, Address::repeat_byte(0xbb))];
+    blocks.extend(self::blocks(4).split_off(2));
+    blocks
+}
+
+async fn continue_past(
+    blocks: Vec<Block>,
+    grids: &impl BookConfigs,
+) -> (Vec<serde_json::Value>, u64) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = common::VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: common::POLL,
+    };
+    let options = monitored(dir.path(), OnError::Continue);
+    let report = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options,
+        grids,
+        tokio::time::sleep(Duration::from_secs(20)),
+        pending(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(report.stopped_on.is_none());
+    (lines(dir.path()), report.blocks)
+}
+
+/// A reducer error the sealed side counts while the run goes on: pending saw it too, and no seal after it
+/// ends the doubt.
+#[tokio::test(start_paused = true)]
+async fn a_continued_run_is_never_told_the_state_is_settled() {
+    let (lines, blocks) = continue_past(blocks_past_an_error(), &OtherGrid).await;
+    assert_eq!(blocks, 4);
+    let doubts: Vec<_> = lines
+        .iter()
+        .filter_map(|line| line.get("suspect"))
+        .collect();
+    assert_eq!(doubts.len(), 1, "{doubts:?}");
+    assert_eq!(doubts[0]["block"], START + 1);
+}
+
+/// A cause only the sealed side sees (the grid), with the run going on: pending is told, once.
+#[tokio::test(start_paused = true)]
+async fn a_cause_only_the_sealed_side_sees_is_told_to_the_consumer_while_the_run_goes_on() {
+    let mut blocks = blocks_opening_a_market();
+    blocks.append(&mut self::blocks(5).split_off(2));
+    let (lines, count) = continue_past(blocks, &OtherGrid).await;
+    assert_eq!(count, 5);
+    let doubts: Vec<_> = lines
+        .iter()
+        .filter_map(|line| line.get("suspect"))
         .collect();
     assert_eq!(doubts.len(), 1, "{doubts:?}");
     assert_eq!(doubts[0]["block"], START + 1);

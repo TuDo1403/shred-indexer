@@ -1,5 +1,5 @@
-//! Step C: a shard that wakes only the accounts a mark move can have changed gives the units of step B, which
-//! are the units of the verdicts, after every update.
+//! The wake filter: a shard that wakes only the accounts a mark move can have changed gives the units of the
+//! exact recheck, which are the units of the verdicts, after every update.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, I256, U256};
@@ -69,10 +69,10 @@ fn row(market: u16, mark: Option<i128>, factor: i128) -> MarketRow {
     }
 }
 
-/// Steps B and C side by side over the same updates, and the verdicts they must both equal.
+/// The exact recheck and the wake filter side by side over the same updates, and the verdicts they must both equal.
 struct Pair {
-    b: Shard,
-    c: Shard,
+    recheck: Shard,
+    wake: Shard,
     records: Vec<RiskRecord>,
     table: MarketTable,
     sink: Vec<risex_views::Change>,
@@ -81,8 +81,8 @@ struct Pair {
 impl Pair {
     fn new() -> Self {
         Self {
-            b: Shard::with_wake(false),
-            c: Shard::with_wake(true),
+            recheck: Shard::with_wake(false),
+            wake: Shard::with_wake(true),
             records: Vec::new(),
             table: MarketTable::new(),
             sink: Vec::new(),
@@ -90,8 +90,8 @@ impl Pair {
     }
 
     fn apply(&mut self, update: Update) {
-        self.b.apply(update.clone(), &mut self.sink);
-        self.c.apply(update, &mut self.sink);
+        self.recheck.apply(update.clone(), &mut self.sink);
+        self.wake.apply(update, &mut self.sink);
     }
 
     fn market(&mut self, row: MarketRow) {
@@ -128,12 +128,12 @@ impl Pair {
             );
         }
         want.sort_unstable_by_key(|&(user, market, _)| (user, market));
-        assert_eq!(self.b.units(), want, "step B, {at}");
-        assert_eq!(self.c.units(), want, "step C, {at}");
+        assert_eq!(self.recheck.units(), want, "recheck, {at}");
+        assert_eq!(self.wake.units(), want, "wake, {at}");
     }
 
     const fn woken(&self) -> (u64, u64) {
-        (self.b.rechecks(), self.c.rechecks())
+        (self.recheck.rechecks(), self.wake.rechecks())
     }
 }
 
@@ -161,7 +161,7 @@ fn started(records: Vec<RiskRecord>, rows: Vec<MarketRow>) -> Pair {
 }
 
 #[test]
-fn a_small_move_wakes_fewer_accounts_than_step_b_rechecks() {
+fn a_small_move_wakes_fewer_accounts_than_are_rechecked() {
     // 200 accounts with 50 in slack each, far from the line, and one mark that ticks by 0.01 %.
     let records = (0..200)
         .map(|user| {
@@ -175,8 +175,12 @@ fn a_small_move_wakes_fewer_accounts_than_step_b_rechecks() {
     pair.market(row(1, Some(100 * W + W / 10_000), 75 * W));
     pair.commit("tick");
     let after = pair.woken();
-    assert_eq!(after.0 - before.0, 200, "step B re-checks every holder");
-    assert_eq!(after.1 - before.1, 0, "step C wakes none of them");
+    assert_eq!(
+        after.0 - before.0,
+        200,
+        "the recheck re-checks every holder"
+    );
+    assert_eq!(after.1 - before.1, 0, "the wake filter wakes none of them");
 }
 
 #[test]
@@ -224,7 +228,7 @@ fn a_zero_slack_unit_wakes_on_any_move() {
     pair.market(row(1, Some(100 * W - 1), 75 * W));
     pair.commit("one unit down");
     assert_eq!(pair.woken().1, before + 1);
-    assert_eq!(pair.c.units().len(), pair.b.units().len());
+    assert_eq!(pair.wake.units().len(), pair.recheck.units().len());
 }
 
 #[test]
@@ -237,13 +241,13 @@ fn rounding_cannot_hide_a_crossing() {
         pair.market(row(1, Some(mark), 75 * W));
         pair.commit(&format!("step {step}"));
     }
-    assert!(!pair.c.units().is_empty());
+    assert!(!pair.wake.units().is_empty());
 }
 
 #[test]
 fn an_unhealthy_unit_is_always_rechecked() {
     let mut pair = started(vec![near_the_line(-W)], vec![row(1, Some(100 * W), 75 * W)]);
-    assert_eq!(pair.c.units().len(), 1);
+    assert_eq!(pair.wake.units().len(), 1);
     let before = pair.woken().1;
     pair.market(row(1, Some(100 * W + 1), 75 * W));
     pair.commit("a tick");
@@ -273,10 +277,10 @@ fn a_mark_that_disappears_and_comes_back_is_checked() {
     );
     pair.market(row(1, None, 75 * W));
     pair.commit("no mark");
-    assert_eq!(pair.c.units().len(), 1);
+    assert_eq!(pair.wake.units().len(), 1);
     pair.market(row(1, Some(100 * W), 75 * W));
     pair.commit("mark back");
-    assert!(pair.c.units().is_empty());
+    assert!(pair.wake.units().is_empty());
 }
 
 #[test]
@@ -314,9 +318,9 @@ fn the_thresholds_of_an_account_checked_again_and_again_do_not_pile_up() {
         pair.commit("republished");
     }
     assert!(
-        pair.c.wake_entries() < 2_200,
+        pair.wake.wake_entries() < 2_200,
         "{} entries held",
-        pair.c.wake_entries()
+        pair.wake.wake_entries()
     );
 }
 
@@ -432,7 +436,7 @@ fn property_case(seed: u64, steps: usize) {
 }
 
 #[test]
-fn step_c_equals_step_b_and_the_verdicts_on_random_populations() {
+fn the_wake_filter_equals_the_recheck_and_the_verdicts_on_random_populations() {
     for seed in 0..1_500u64 {
         property_case(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 40);
     }
@@ -440,7 +444,7 @@ fn step_c_equals_step_b_and_the_verdicts_on_random_populations() {
 
 #[test]
 #[ignore = "20,000 cases: run with `cargo test --release -p risex-views --test wake -- --ignored`"]
-fn step_c_equals_step_b_and_the_verdicts_on_20000_random_populations() {
+fn the_wake_filter_equals_the_recheck_and_the_verdicts_on_20000_random_populations() {
     for seed in 0..20_000u64 {
         property_case(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 60);
     }

@@ -54,7 +54,7 @@ crates (`order`, `state`, `views`) hold all the logic and none of the I/O, which
 §8 replay recorded chain data offline. `risex-source` has two features (`rpc`, `shred`) so that the readers
 of the log link no HTTP or WebSocket client.
 
-## 3. The live path (`risex-indexer run`)
+## 3. The live path (`shred-indexer run`)
 
 ```mermaid
 flowchart LR
@@ -195,7 +195,7 @@ flowchart LR
   it. After a rollback everything published since the last seal is published again from the restored
   state.
 
-`risex-indexer run --monitor [--shards N] [--monitor-batch N] [--monitor-out FILE]`; off by default.
+`shred-indexer run --monitor [--shards N] [--monitor-batch N] [--monitor-out FILE]`; off by default.
 
 ## 6. History (`risex-log`, `risex-history`, `risex-index`)
 

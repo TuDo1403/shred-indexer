@@ -18,7 +18,7 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// Reporting on and everything published, with step C when `wake`.
+    /// Reporting on and everything published, with the wake filter when `wake`.
     pub fn start(mut state: State, wake: bool) -> Self {
         state.report_touched(true);
         state.take_touched();

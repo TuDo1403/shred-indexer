@@ -4,7 +4,7 @@ Three programs on one mainnet population, on one machine: how each keeps its cha
 comparison: cost per transaction, agreement of the resulting state, memory), and, secondary, how fast each finds
 liquidatable accounts:
 
-1. this indexer's liquidatable monitor (`risex_views::Publisher`, `Shard`, steps B and C) and its full pass
+1. this indexer's liquidatable monitor (`risex_views::Publisher`, `Shard`, the exact recheck and the wake filter) and its full pass
    (`risex_views::sweep`);
 2. `risex-liquidator` (Rust), its health monitor;
 3. the Go `risex-app-backend` liquidation service, `DetectUnhealthyCrossAccounts` and
@@ -115,7 +115,7 @@ theirs; the pipe between them is outside every timer.
 
 | | This indexer | Liquidator | Go |
 |---|---|---|---|
-| a. detection after the price transaction | `note_tx`, `flush`, the shard's updates and `Commit`, step B and step C | clone of both worlds, `evaluate` | `DetectUnhealthyCrossAccounts` and `DetectUnhealthyIsolatedPositions` with the transaction's market ids |
+| a. detection after the price transaction | `note_tx`, `flush`, the shard's updates and `Commit`, the exact recheck and the wake filter | clone of both worlds, `evaluate` | `DetectUnhealthyCrossAccounts` and `DetectUnhealthyIsolatedPositions` with the transaction's market ids |
 | b. full pass | `unhealthy(&sweep(state))` | the same as a (its only path) | the same calls with `nil` market ids |
 | c. one account | `account_view` | `health::cross` and each isolated leg | the evaluate functions on one portfolio, with its orders and gaps |
 | d. applying the transaction | `State::apply_tx` | decode, update, clone the price world, per oracle log | `MarkPriceManager.OnTransaction` |

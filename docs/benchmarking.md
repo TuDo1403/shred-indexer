@@ -68,12 +68,12 @@ why each is there:
    stays the same way round. The verdict per metric and percentile is a difference only when every valid round shows it in the same
    direction; otherwise "no difference shown".
 6. **A quiet machine and link.** The script refuses to start above a one-minute load of 3 or when one `eth_blockNumber` takes more than
-   0.3 s (`--force` overrides both and records that it did). Check that no other benchmark is running (`pgrep -fl "risex-indexer|risex-audit"`)
+   0.3 s (`--force` overrides both and records that it did). Check that no other benchmark is running (`pgrep -fl "shred-indexer|risex-audit"`)
    and say the load in the audit document.
 7. **A claimed gain that does not show is reverted**, and the audit document keeps the numbers (spec rule 8).
 
 ```bash
-scripts/live-compare.sh --base ./main/risex-indexer --head ./target/release/risex-indexer \
+scripts/live-compare.sh --base ./main/shred-indexer --head ./target/release/shred-indexer \
   --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json \
   --ws "$WS" --rpc "$RPC" --archive "$ARCHIVE" --seconds 1200 --rounds 3 --out runs/compare
 scripts/live-compare.sh --summarise runs/compare   # the table and verdict again
@@ -81,4 +81,4 @@ scripts/live-compare.sh --summarise runs/compare   # the table and verdict again
 
 The metrics are `shred_to_applied`, `shred_to_detected`, `shred_to_verdict`, `publish` and `check`, each at p50, p90 and p99 in
 microseconds, with the sample counts and the flushes of each run. The script's summary and validity logic has a `--self-test`, on canned
-reports. Each run is started as `risex-indexer run --monitor --shards 2` with whatever follows `--` added.
+reports. Each run is started as `shred-indexer run --monitor --shards 2` with whatever follows `--` added.

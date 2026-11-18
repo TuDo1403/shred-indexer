@@ -1,5 +1,5 @@
 # Which contracts version applies from which block, oldest first. An entry holds from its `from` to the block
-# before the next entry's `from`. A range with no entry is not fetched by `risex-indexer backfill`.
+# before the next entry's `from`. A range with no entry is not fetched by `shred-indexer backfill`.
 # The research behind it is docs/audit/2026-11-backfill.md, section 2.
 
 # The first deployment: the tracked proxies get code at blocks 7,345,352 (authorization) to 7,345,376

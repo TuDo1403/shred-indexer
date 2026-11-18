@@ -105,8 +105,8 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
     let mut group = c.benchmark_group(format!("monitor/{size}"));
     group.sample_size(20);
     for (name, markets) in marks {
-        // Total, then the loop's share alone; step B, then step C.
-        for (part, wake) in [("total", false), ("total/c", true), ("loop", false)] {
+        // Total, then the loop's share alone; the exact recheck, then the wake filter.
+        for (part, wake) in [("total", false), ("total/wake", true), ("loop", false)] {
             let mut rig = Rig::start(base.clone(), wake);
             group.bench_function(format!("{name}/{part}"), |b| {
                 b.iter_custom(|iters| {
@@ -130,8 +130,8 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
         }
     }
     // One transaction that touches one account: its collateral moves.
-    // One tick of a mark, repeated: the real case, since marks move a little every block. B, then C.
-    for (name, wake) in [("ticks/b", false), ("ticks/c", true)] {
+    // One tick of a mark, repeated: the real case, since marks move a little every block. Recheck, then wake.
+    for (name, wake) in [("ticks/recheck", false), ("ticks/wake", true)] {
         let mut rig = Rig::start(base.clone(), wake);
         let market = held.last().unwrap().1;
         let before = rig.shard.rechecks();

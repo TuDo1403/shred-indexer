@@ -3965,6 +3965,7 @@ dependencies = [
  "risex-index",
  "risex-layout",
  "risex-log",
+ "risex-monitor",
  "risex-order",
  "risex-reducer",
  "risex-source",
@@ -4007,6 +4008,18 @@ dependencies = [
  "thiserror",
  "tracing",
  "zstd",
+]
+
+[[package]]
+name = "risex-monitor"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "risex-state",
+ "risex-views",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

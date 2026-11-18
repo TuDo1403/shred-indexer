@@ -482,7 +482,7 @@ impl Monitor {
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
             };
-            if !worker.behind || Instant::now() < worker.retry_at {
+            if worker.dead || !worker.behind || Instant::now() < worker.retry_at {
                 continue;
             }
             match worker.to.try_send(ToShard::Apply(Update::Reset)) {

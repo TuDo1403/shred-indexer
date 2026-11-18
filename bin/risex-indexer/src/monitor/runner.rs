@@ -95,16 +95,9 @@ impl Outbox {
         received: Option<Instant>,
     ) {
         let suspect = shard.suspect();
-        if suspect.is_some() && self.suspect.is_none() {
-            self.suspect_periods += 1;
-            // One shard's count is the report's, the same for all of them.
-            if self.shard == 0 {
-                self.live.suspect_periods.fetch_add(1, Ordering::Relaxed);
-            }
-        }
         let bookless = shard.take_bookless_change();
         let quiet = changes.is_empty() && bookless.is_none() && suspect == self.suspect;
-        self.suspect = suspect;
+        self.adopt(suspect);
         self.changes += changes.len() as u64;
         if self.behind {
             changes.clear();
@@ -122,7 +115,21 @@ impl Outbox {
         }
     }
 
+    /// Takes the shard's doubt as the one the consumer is told, counting a period that begins.
+    fn adopt(&mut self, suspect: Option<At>) {
+        if suspect.is_some() && self.suspect.is_none() {
+            self.suspect_periods += 1;
+            // One shard's count is the report's, the same for all of them.
+            if self.shard == 0 {
+                self.live.suspect_periods.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        self.suspect = suspect;
+    }
+
     pub(super) fn full(&mut self, shard: &Shard, at: At) {
+        // A rebuilt shard's doubt is what its batch just gave it, which the outbox has not seen.
+        self.adopt(shard.suspect());
         self.behind = false;
         self.push(Message::Full {
             shard: self.shard,
@@ -381,5 +388,39 @@ impl<'a> Fanout<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::{Arc, mpsc::sync_channel};
+
+    use risex_views::{At, Shard, Update};
+
+    use super::{Live, Message, Outbox};
+
+    /// A shard that was just rebuilt during a doubt holds it, and its full set says so: the outbox had not
+    /// seen the doubt, so the set must not repeat what the outbox last told (none).
+    #[test]
+    fn a_full_set_carries_the_doubt_the_shard_holds() {
+        let (queue, taken) = sync_channel(4);
+        let mut outbox = Outbox::new(0, queue, Arc::new(Live::default()));
+        let mut shard = Shard::with_wake(true);
+        let at = At { block: 7, tx: 1 };
+        shard.apply(Update::Suspect(at), &mut Vec::new());
+        outbox.full(&shard, At { block: 8, tx: 0 });
+        let Message::Full { suspect, .. } = taken.recv().unwrap() else {
+            panic!("not a full set");
+        };
+        assert_eq!(suspect, Some(at));
+        assert_eq!(outbox.suspect_periods, 1);
+        // And a doubt that ended while the shard was behind is not repeated.
+        shard.apply(Update::Settled, &mut Vec::new());
+        outbox.full(&shard, At { block: 9, tx: 0 });
+        let Message::Full { suspect, .. } = taken.recv().unwrap() else {
+            panic!("not a full set");
+        };
+        assert_eq!(suspect, None);
     }
 }

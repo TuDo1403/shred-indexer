@@ -389,6 +389,23 @@ async fn a_continued_run_with_no_cause_writes_its_snapshots() {
     assert_eq!(header.block, START + 2);
 }
 
+/// Two runs on one snapshot path, or one log directory, would share a temporary file and the open segment:
+/// the second is refused while the first holds its locks, and not after.
+#[test]
+fn a_second_run_on_the_same_files_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = RunPaths {
+        out_snapshot: dir.path().join("out.snap"),
+        out: dir.path().join("run"),
+        log: Some(dir.path().join("log")),
+    };
+    let first = paths.lock().unwrap();
+    let error = paths.lock().unwrap_err().to_string();
+    assert!(error.contains("held"), "{error}");
+    drop(first);
+    paths.lock().unwrap();
+}
+
 /// `blocks` with each block's parent hash the hash of the block before it; the first's is the snapshot's.
 fn chained(mut blocks: Vec<Block>) -> Vec<Block> {
     let mut parent = SNAPSHOT_HASH;

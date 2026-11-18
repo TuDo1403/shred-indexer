@@ -89,11 +89,11 @@ impl Coverage {
         }
         anchors.sort_unstable();
         let path = coverage_path(dir);
-        let stops = match fs::read(&path) {
+        let mut stops = match fs::read(&path) {
             Ok(bytes) => {
                 let file: File =
                     serde_json::from_slice(&bytes).map_err(|error| HistoryError::Coverage {
-                        path,
+                        path: path.clone(),
                         why: error.to_string(),
                     })?;
                 file.stops
@@ -101,6 +101,14 @@ impl Coverage {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error.into()),
         };
+        // The earliest stop ends a range, so the order must not be the file's.
+        stops.sort_by_key(|stop| stop.block);
+        if let Some(pair) = stops.windows(2).find(|pair| pair[0].block == pair[1].block) {
+            return Err(HistoryError::Coverage {
+                path,
+                why: format!("two stops for block {}", pair[0].block),
+            });
+        }
         Ok(Self { anchors, stops })
     }
 

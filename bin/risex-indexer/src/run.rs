@@ -7,7 +7,13 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
@@ -43,6 +49,22 @@ pub struct RunPaths {
     /// The event log directory, when the run keeps one: history snapshots are written there, and the stop
     /// when the run ends itself.
     pub log: Option<PathBuf>,
+}
+
+impl RunPaths {
+    /// Takes the locks a run writes under: the log directory's (its open segment has one writer) and the
+    /// snapshot's own (its temporary file is shared). Held until the result is dropped; a second run on the
+    /// same files is refused, and a lock a dead process held is not one.
+    pub fn lock(&self) -> eyre::Result<Vec<risex_store::FileLock>> {
+        let mut held = Vec::new();
+        if let Some(log) = &self.log {
+            held.push(risex_store::FileLock::acquire(&log.join("LOCK"))?);
+        }
+        let mut snapshot = self.out_snapshot.as_os_str().to_owned();
+        snapshot.push(".lock");
+        held.push(risex_store::FileLock::acquire(Path::new(&snapshot))?);
+        Ok(held)
+    }
 }
 
 /// What a run does when the sealed state can no longer be trusted.

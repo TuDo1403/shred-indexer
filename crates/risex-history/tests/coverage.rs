@@ -120,3 +120,33 @@ fn stops_are_kept_across_loads_in_order_and_once_per_block() {
         .collect();
     assert_eq!(stops, [(150, "earlier block"), (180, "first cause")]);
 }
+
+/// A `coverage.json` as a hand or an older writer left it: the stops in any order.
+fn with_stops(dir: &Path, stops: &[(u64, &str)]) {
+    let stops: Vec<_> = stops
+        .iter()
+        .map(|(block, cause)| serde_json::json!({ "block": block, "cause": cause }))
+        .collect();
+    fs::write(
+        dir.join("coverage.json"),
+        serde_json::to_vec(&serde_json::json!({ "stops": stops })).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn stops_out_of_order_are_read_sorted_and_the_earliest_ends_the_range() {
+    let dir = dir_with_anchors(&[99]);
+    with_stops(dir.path(), &[(200, "later"), (150, "earlier")]);
+    let coverage = Coverage::load(dir.path()).unwrap();
+    let blocks: Vec<_> = coverage.stops().iter().map(|s| s.block).collect();
+    assert_eq!(blocks, [150, 200]);
+    assert_eq!(ranges(dir.path(), &[(100, 250)]), [(99, 149)]);
+}
+
+#[test]
+fn two_stops_for_one_block_are_an_error() {
+    let dir = dir_with_anchors(&[99]);
+    with_stops(dir.path(), &[(150, "one"), (150, "two")]);
+    assert!(Coverage::load(dir.path()).is_err());
+}

@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -25,15 +24,9 @@ pub fn snapshots_dir(dir: &Path) -> PathBuf {
     dir.join("snapshots")
 }
 
-/// Writes `bytes` to `path` whole or not at all: to a temporary name, synced, then renamed.
+/// Writes `bytes` to `path` whole or not at all, durably (see [`risex_store::write_atomic`]).
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(risex_store::write_atomic(path, bytes)?)
 }
 
 /// Keeps `snapshot`, a state imported from the chain, as the anchor of its block in the log directory

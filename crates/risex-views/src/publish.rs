@@ -288,8 +288,8 @@ impl Publisher {
             .collect();
         // What was noted and not flushed was never published: the shards hold its accounts as they were before
         // it, which is what the restored state holds unless it differs, and then it is published as the rest.
-        users.extend(self.noted.users.drain(..));
-        markets.extend(self.noted.markets.drain(..));
+        users.append(&mut self.noted.users);
+        markets.append(&mut self.noted.markets);
         if std::mem::take(&mut self.noted.oracle) {
             markets.extend(state.markets().map(|(market, _)| market));
         }

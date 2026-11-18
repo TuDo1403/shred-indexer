@@ -632,7 +632,7 @@ mod tests {
     /// A rollback replaces pending's state by a copy of the sealed one: the copy keeps what pending asked its
     /// state to report and to remember, or the settling of the gaps stops working after the first rollback.
     #[test]
-    fn the_copy_for_pending_keeps_pendings_settings() {
+    fn the_copy_for_pending_keeps_the_pending_settings() {
         let sealed = reducer();
         let mut old = reducer();
         old.state.report_touched(true);

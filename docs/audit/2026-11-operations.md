@@ -8,7 +8,7 @@ public endpoints. The run book is `docs/operations.md`.
 
 - `shred-indexer run --metrics <addr>`: `GET /metrics` (Prometheus text 0.0.4) and `GET /healthz`. Off unless given.
 - `Dockerfile` (140 MB), `deploy/compose.yaml` (indexer, Prometheus, Grafana provisioned from files),
-  `deploy/env/mainnet.env` and a template, 17 alert rules, a 29-panel dashboard, `scripts/check-metrics.sh`.
+  `deploy/env/mainnet.env` and a template, 18 alert rules, a 29-panel dashboard, `scripts/check-metrics.sh`.
 - `out/report.json` after every run, an error report when the run ended in an error, a log line for a dead monitor
   shard, and a corrected `DESIGN.md`.
 - `docs/operations.md`: first start, exit codes and what to do after each, the metrics and alerts and what a bad
@@ -26,7 +26,7 @@ Prometheus histogram needs `_sum`. `alloc-count` is equal to `origin/main` on al
 `sweep` -0.28 %, which is noise on a case that is not stable). **Instruction counts were not measured**: Valgrind
 runs on Linux only, so the gate reports `n/a` for every case here.
 
-`Lines-Added`: 1,213 in total (486, 319, 309, 71, 24, 4), against about 400 expected. Most of it is the metrics text
+`Lines-Added`: 1,300 in total (486, 319, 309, 71, 24, 4, 87), against about 400 expected. Most of it is the metrics text
 (one line per metric), the verdict and listener, and the unit tests that sit in `src`.
 
 ## 3. Metrics and where each number comes from
@@ -37,7 +37,7 @@ Counters end in `_total`. A value that can fall or reset (connection bytes, back
 | Metric | Source |
 |---|---|
 | `stream_malformed_total`, `stream_rpc_errors_total`, `stream_first_copies_total`, `stream_first_copies_differing_total`, `stream_connection_bytes` (gauge) | live: `StreamStats` atomics |
-| `stream_gaps_total`, `since_shred_seconds` (gauge), `blocks_sealed_total` | tick: `FollowReport` in `drive` |
+| `stream_gaps_total`, `since_shred_seconds` (gauge), `since_sealed_seconds` (gauge), `blocks_sealed_total` | tick: `FollowReport` in `drive`; `since_sealed` is when the block count last changed, seen at the tick |
 | `orderer_{shred_txs,seals_from_shreds,seals_from_receipts,rollbacks,completed_blocks,broken_blocks,timestamp_mismatches}_total` | tick: `Orderer::stats()` |
 | `pending_tip_block`, `next_sealed_block` | tick: the orderer |
 | `cleared_block`, `stopped`, `stopped_block`, `condemned`, `condemned_block` | live: `Progress`, which the sealed side writes |
@@ -54,16 +54,19 @@ Counters end in `_total`. A value that can fall or reset (connection bytes, back
 ## 4. What health checks
 
 `/healthz`: 200 `ok`; 200 `starting: N blocks behind` while the run has had no block sealed from shreds yet; 503 with
-reasons one per line. Reasons: stopped; condemned; the event log failed; a monitor shard dead; the pending thread has
-not copied for 30 s; no shred for `--health-shred-silence` (30 s) while blocks seal from receipts; the sealed side
-more than 1,000 blocks behind pending. Each state is a test (`bin/risex-indexer/tests/serve.rs`). The last three
-are judged only after the first block sealed from shreds.
+reasons one per line. Reasons: stopped; condemned; the event log failed; a monitor shard dead; no shred for
+`--health-shred-silence` (30 s) while blocks seal from receipts (from the first tick: shreds arrive during a
+catch-up, so a `--ws` that never delivers is unhealthy at once); the sealed side took no block for 60 s while
+shreds arrive (its node is behind or hung; a halted chain is not a fault); the pending thread has not copied for
+30 s (judged only after the first block sealed from shreds). Each state is a test (`bin/risex-indexer/tests/serve.rs`).
 
-Rulings that shape it: the sealed-fetch stall maximum never falls, so it cannot be a verdict (a single stall would
-make the run unhealthy until restart): "far behind pending" stands in for it, and the maximum is a dashboard
-panel. A stuck pending thread is not seen while the run is still catching up, because a catch-up may keep the
-loop from reaching its tick; in the mainnet run below the tick did arrive during catch-up (`ticked_age_seconds`
-never above 4), so this may be needlessly cautious.
+Rulings that shape it: the sealed-fetch stall maximum never falls, so it is no verdict. A first version used "the
+sealed side is more than 1,000 blocks behind pending", which the review showed unreachable (the orderer buffers at
+most 64 blocks past the sealed side); it was replaced by the stall above. A stuck pending thread is not seen
+while the run is still catching up, because a catch-up may keep the loop from reaching its tick; in the mainnet
+run below the tick did arrive during catch-up (`ticked_age_seconds` never above 4), so this may be needlessly
+cautious. "N blocks behind" is 0 during catch-up (a seal from receipts sets pending's tip to the sealed block):
+use `since_shred` and the chain tip until that is fixed.
 
 ## 5. The two invariant gauges
 
@@ -97,26 +100,28 @@ was only read) in a throwaway volume, for ten minutes, then stopped and removed.
 
 - The image's first start **failed**: `--monitor-out /data/out/verdicts.jsonl` needs `/data/out`, which the run
   only made at its end. Fixed (the run's locks create `--out`, with a test that failed first), image rebuilt.
-- Ten minutes: 11,260 blocks from receipts (about 19 a second; the snapshot was about 440,000 blocks behind the
+- Ten minutes (the listener then ran on the main runtime, section 9a): 11,260 blocks from receipts (about 19 a second; the snapshot was about 440,000 blocks behind the
   chain, so the run never caught up and never took a shred: **`/healthz` said `starting` throughout**), 54 markets,
   0 without a mark, `/metrics` scraped every 5 s by Prometheus and by a `curl` loop (not every second), Prometheus
-  target `up`, 17 rules loaded and healthy, Grafana's dashboard provisioned (29 panels).
+  target `up`, 17 rules loaded and healthy (18 now), Grafana's dashboard provisioned (29 panels).
 - `docker compose stop`: 1 s, exit 1 (a run that stopped before a block sealed from shreds is exit 1 by design),
   `out/report.json` written, final snapshot written at the end block.
-- **Hostile clients against the real container** (`docker/hostile.log` in the ledger): a client that sends nothing
-  was closed at 2.0 s; one that sends a byte a second was reset; 10 MB: the server stopped taking input after 2.7
-  MB (kernel buffers) and answered `400`; 2,000 idle connections: a real client during the flood was dropped (the
-  cap of 16), and was served after the 2 s timeout. Blocks sealed during the test: 12.8 a second against about 19
-  before and after over the whole run; the flood may account for part of that, which was not isolated. The run
-  was not affected otherwise (container stayed healthy, no error).
+- **Hostile clients against the real container**, twice (`docker/hostile.log` and `hostile2.log` in the ledger; the
+  second after the listener moved to its own thread): a client that sends nothing was closed at 2.0 s; one that
+  sends a byte a second was reset; 10 MB: the server stopped taking input after 2.5 to 2.7 MB (kernel buffers) and
+  answered `400`; 2,000 idle connections: a real client during the flood was dropped (the cap of 16) and was served
+  after the 2 s timeout. Blocks sealed during the test: 12.8 a second with the listener on the main runtime
+  against about 19 over the whole run (the flood may account for part, not isolated: the review's finding I3);
+  47.7 a second with the listener on its own thread during the early part of a fresh catch-up. The container
+  stayed healthy with no error in both.
 - `promtool check rules` (17 rules) and `check config` pass from the Prometheus image; `docker compose config`
-  is valid.
+  is valid (18 rules after the review's fix, checked again).
 
 ## 8. Checks
 
-`cargo fmt --check`, clippy `-D warnings` on the workspace, `cargo nextest run --workspace` (1,111 passed,
+`cargo fmt --check`, clippy `-D warnings` on the workspace, `cargo nextest run --workspace` (1,115 passed,
 20 skipped; 1,082 before this plan), doc tests, doc build with warnings as errors, `cargo bench --workspace
---no-run`, `scripts/check-loc.sh origin/main` (rise 1,213, all stated), `scripts/check-file-length.sh`,
+--no-run`, `scripts/check-loc.sh origin/main` (rose 1,300, all stated), `scripts/check-file-length.sh`,
 `scripts/check-commits.sh origin/main..HEAD`, `scripts/check-metrics.sh`: all clean. `typos`, `cargo machete` and
 `cargo deny` are not installed here and were **not run**; no dependency was added (`Cargo.lock` is unchanged).
 
@@ -125,12 +130,25 @@ was only read) in a throwaway volume, for ten minutes, then stopped and removed.
 different fields**. A run with and without a status over the same blocks (a test) ends with the same report
 (counts, not timings) and the same periodic snapshot file.
 
+## 9a. The whole-branch review
+
+A fresh-context reviewer (Opus) read the branch against the plan's Review Focus. Findings and what was done:
+
+| | Finding | Done |
+|---|---|---|
+| Critical C1 | `/healthz` could never report a stalled sealed side (the "far behind" reason was unreachable); no alert caught a hung node within minutes | fixed: `since_sealed_seconds`, a health reason, alert `SealedSideStalled`; test |
+| Important I1 | a stream that never delivers read as `starting` for ever; two alerts waited for a first seal from shreds | fixed: silence judged from the first tick; the alert no longer waits; tests |
+| Important I2 | the pending thread and the listener shared `Progress`'s mutex (taken at every seal with `--monitor`) | fixed: lock-free cells; the pending thread's per-seal lock became an atomic load |
+| Important I3 | a flood is accepted and closed on the main runtime; the trial's throughput drop was unexplained | fixed: the listener has a thread and runtime of its own. Accepting only when a permit is free was tried and rejected: idle clients queue first-in first-out in the kernel and starve a real scrape for up to backlog x 2 s / 16 |
+| Important I4 | `AccountsBelowZero` fires today on mainnet (6 accounts) | not changed: the rule is the plan's (`> 0` for 5 m) and it is a real condition; the owner decides between investigating the six and alerting on a rise over a baseline |
+| Minor (deferred) | "N blocks behind" is 0 in catch-up; `RunStopped` and `MonitorDead` practically never fire (the process exits first; `IndexerDown` does); the sum add in `Histogram::record` is one new per-sample operation even without `--metrics`; the account sweep is inside the awaited snapshot-write future, so shutdown waits for it and a sweep panic counts as a snapshot failure; every accept error sleeps 100 ms; one non-UTF-8 byte gives a 400; the port is bound after the snapshot load; `report.json` can be stale after an error before the run starts; run book details (chain rate, "catch-up does not feed the monitor" is wrong, `0.0.0.0` is compose's, no Alertmanager is configured) | listed, not fixed |
+
 ## 9. Built and not run
 
 - The stack against mainnet **caught up to the live tip**: the run never left `starting`, so no shred was applied in
-  the container, `NoShredWhileBlocksSeal`, `PendingThreadStuck` and `Rollbacks` never had their state, and the
+  the container, `NoShredWhileBlocksSeal`, `SealedSideStalled`, `PendingThreadStuck` and `Rollbacks` never had their state, and the
   healthy-and-following verdict was only tested on built snapshots.
-- Alerts firing for a real fault: only `AccountsBelowZero` fired (a real condition). The rest were checked
+- Alerts firing for a real fault (and there is no Alertmanager: the rules notify nobody): only `AccountsBelowZero` fired (a real condition). The rest were checked
   with `promtool` and read against the metric names.
 - A scrape every second for a whole run (it was every 5 s), and hostile clients over a long run.
 - Instruction counts (no Valgrind on this machine); `typos`, `machete`, `deny`; the image on Linux and any CI

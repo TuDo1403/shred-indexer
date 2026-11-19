@@ -17,6 +17,42 @@ use risex_source::shred::StreamStats;
 
 use crate::{drive::DriveTick, monitor::Live, sealed::Progress};
 
+/// What the verdict tolerates before it says unhealthy.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// No shred for this long while sealed blocks arrive from their receipts.
+    pub shred_silence: Duration,
+    /// The pending thread has not made its copy for this long: it is stuck.
+    pub tick_stall: Duration,
+    /// Sealed blocks the sealed side may be behind pending before the run counts as unhealthy.
+    pub behind_blocks: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            shred_silence: Duration::from_secs(30),
+            tick_stall: Duration::from_secs(30),
+            behind_blocks: 1_000,
+        }
+    }
+}
+
+/// What a health check says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    /// Following the chain.
+    Ok,
+    /// Catching up from the snapshot, which is not a fault: still healthy. `behind` is how many blocks the
+    /// sealed side lags pending, when that is known.
+    Starting {
+        /// Blocks between the sealed side and the block pending is in.
+        behind: u64,
+    },
+    /// What is wrong, one reason per entry.
+    Unhealthy(Vec<&'static str>),
+}
+
 /// What the pending thread copies at its status tick: the loop's own figures (`drive`) and what the pending
 /// side owns besides.
 #[derive(Debug, Clone)]
@@ -111,6 +147,53 @@ pub struct Snapshot {
     pub unknown: u64,
     /// The block the two above were counted at; 0 while no state was checked yet.
     pub checked_block: u64,
+}
+
+impl Snapshot {
+    /// The verdict. The reasons that hold at any time (stopped, condemned, a dead shard, a failed log) are
+    /// checked always. The rest need a run that has left catch-up (its first seal from shreds): until then
+    /// the run is `Starting`, which is healthy, so an old snapshot is not an alarm. During catch-up a pending
+    /// thread that is stuck is not seen by its copy's age, because the loop may not reach its tick while
+    /// every block it asks for is ready; the stopped and condemned reasons still are.
+    pub fn health(&self, limits: &Limits) -> Health {
+        let mut why = Vec::new();
+        if self.stopped.is_some() {
+            why.push("the run stopped on a cause");
+        }
+        if self.condemned.is_some() {
+            why.push("the run went on past a cause: its state is condemned");
+        }
+        if self.log.is_some_and(|log| log.failed) {
+            why.push("the event log failed");
+        }
+        let ticked = self.ticked.as_deref();
+        if ticked.is_some_and(|t| t.monitor_dead.is_some()) {
+            why.push("a monitor shard is dead");
+        }
+        let live = ticked.filter(|t| t.drive.orderer.seals_from_shreds > 0);
+        if let Some(t) = live {
+            if self.ticked_age.is_some_and(|age| age > limits.tick_stall) {
+                why.push("the pending thread has not ticked: it is stuck");
+            }
+            let silent = t.drive.seconds_since_shred;
+            if silent > limits.shred_silence.as_secs() && t.drive.receipts_since_shreds > 0 {
+                why.push("no shred while sealed blocks advance");
+            }
+            if t.drive.pending_tip.saturating_sub(t.drive.next_sealed) > limits.behind_blocks {
+                why.push("the sealed side is far behind pending");
+            }
+        }
+        if !why.is_empty() {
+            Health::Unhealthy(why)
+        } else if live.is_none() {
+            let behind = ticked.map_or(0, |t| {
+                t.drive.pending_tip.saturating_sub(t.drive.next_sealed)
+            });
+            Health::Starting { behind }
+        } else {
+            Health::Ok
+        }
+    }
 }
 
 impl Status {

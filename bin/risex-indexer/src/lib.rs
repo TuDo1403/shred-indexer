@@ -12,6 +12,7 @@ mod pending;
 pub mod run;
 pub mod scan;
 mod sealed;
+pub mod serve;
 pub mod start;
 pub mod status;
 mod storage;

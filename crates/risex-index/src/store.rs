@@ -181,7 +181,7 @@ fn descriptors() -> Vec<ColumnFamilyDescriptor> {
     .collect()
 }
 
-/// A key of a table has the length its layout says (`keys.rs`): one that has not came from another layout or
+/// A key of a table has the length its layout says (`keys.rs`): one that has not comes from another layout or
 /// from damage, and its position would be read out of the wrong bytes, or past its end.
 const fn whole<'a>(key: &'a [u8], len: usize, what: &'static str) -> Result<&'a [u8], IndexError> {
     if key.len() == len {

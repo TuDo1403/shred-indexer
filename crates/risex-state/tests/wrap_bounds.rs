@@ -1,5 +1,5 @@
 //! The sums that `U256` and `I256` do not check (ruint's `+` wraps in every profile, alloy's `I256 +` in
-//! release), and the bounds that make each unreachable (register row 86; `docs/audit/2026-11-correctness.md`
+//! release), and the bounds that make each unreachable (register rows 81 to 87 touch it only through the sums named here; `docs/audit/2026-11-correctness.md`
 //! section 5). Each test drives its sum to the largest values the reducer can hand it, with margin to spare,
 //! and none wraps: so the sums stay as they are, and the bound each stands on is stated here and held.
 //!

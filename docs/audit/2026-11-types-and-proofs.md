@@ -8,14 +8,14 @@ on this machine (macOS, no Valgrind): the instruction half of the gate runs only
 
 | | |
 |---|---|
-| Real defects found by a new test, each fixed with its failing input kept | **7**, in 7 commits (section 3) |
-| Found and not fixed | 4 (section 4): the open file's header has no checksum; one documented divergence is wider than its comment; a brief false "settled" while the sealed side is concurrently condemning; serde's preallocation cap under a right checksum |
+| Real defects found by a new test, each fixed with its failing input kept | **8**, in 8 commits (section 3; the eighth was found by the final review) |
+| Found and not fixed | 3 (section 4): the open file's header has no checksum; one documented divergence is wider than its comment; serde's preallocation cap under a right checksum |
 | Register rows moved | 15 of 17 (section 2) |
 | Tests | 1,008 to 1,082 (74 added, none removed or changed); suite 105 s to 97.5 s by `nextest`'s own clock, under the 3-minute limit |
 | `alloc-count` (`scripts/check-gate.sh`, ten cases) | all `ok`; only `sweep` differs (+0.14 % allocations, +0.06 % bytes; an unstable case with a 6 % slack); the nine others are equal |
 | `risex-audit shadow` of head and `origin/main` over `fixtures/replay` (100 blocks, 13,023 transactions) | 0 errors both sides; `diff-snapshots`: **0 different fields** (13,860 balances, 54 books, 405 fees, 2,154 gap entries, 54 markets, 54 oracles, 93,434 positions, 25,100 registry entries) |
 | Mainnet monitor equality (`monitor_log`, blocks 27,052,810 to 27,053,310 of a copy of `data/mainnet`, rollbacks every 37 blocks, marks perturbed every 211, batch of 4, the full pass compared after every block) | passes at 1, 2 and 4 shards |
-| Source lines (`scripts/check-loc.sh origin/main`) | +186, all stated in the `Lines-Added` trailers (119 + 9 + 4 + 12 + 15 + 2 + 4 + 21) |
+| Source lines (`scripts/check-loc.sh origin/main`) | +193, all stated in the `Lines-Added` trailers (119 + 9 + 4 + 12 + 15 + 2 + 4 + 21 + 7) |
 
 ## 2. The register, row by row
 
@@ -26,20 +26,20 @@ Row numbers are the lines 71 to 87 of the spec's table. "Bound" is what the chec
 | 71 | Pending equals sealed once everything is sealed | `crates/risex-order/tests/model.rs`: the real `Orderer` and `Follower` through every interleaving of shreds (delivered, dropped, twice, a changed log, a changed time), gaps and seals | 2 blocks of 2 shreds: 2,265 states, 0.2 s (debug); 3 blocks of 2 shreds, behind `#[ignore]`: 84,497 states, 12.3 s debug, 1.9 s release |
 | 72 | A faultless stream never rolls back | the same model, a second model with in-order whole shreds and any time for the seal | 3 blocks of 3 shreds: 245 states |
 | 73 | `pending_tip >= next_sealed`; buffers within 64 blocks; pending begins with sealed | `always` properties of the model | as 71; the 64-block window is not reached (a bound of 3 blocks) and is covered by `tests/shreds.rs` only |
-| 74 | A copy is of the blocks sent before the request | `bin/risex-indexer/tests/trust_model.rs`, over a **stand-in** for the sealed side (section 5) | 2 blocks of 1 and of 2 shreds, 3 blocks of 1 shred, five chains (no cause, a cause in block 1 or 2, `Stop` or `Continue`): 1,245 to 22,362 states each, 0.01 to 0.9 s |
+| 74 | A copy is of the blocks sent before the request | **assumed, not checked**: `bin/risex-indexer/tests/trust_model.rs` runs over a **stand-in** for the sealed side that answers a copy only when every block sent is applied, so its copy property cannot fail (section 5) | 2 blocks of 1 and of 2 shreds, 3 blocks of 1 shred, five chains (no cause, a cause in block 1 or 2, `Stop` or `Continue`): 1,245 to 22,362 states each, 0.01 to 0.9 s |
 | 75 | Not "settled" before the sealed side passed the block | `Trust` (one pure value, `crates/risex-monitor/src/trust.rs`), its property test (2,000 sequences of its six calls with a reference kept beside it) and the same model; **found a defect** (section 3, finding 1) | as 74 |
 | 76 | Nothing is published from a stand-in state | `Trust::may_publish`, in the model (a stop that ends the run with a copy unanswered) and the property test; the `bool` the pending side kept is gone | as 74 |
 | 77 | The monitor equals the full pass after every flush | `crates/risex-views/tests/monitor_property.rs`: random populations (1 to 3 markets, 1 to 6 accounts, 1, 2 or 4 shards, wake on and off) and histories of mark moves, balance and position changes, flushes, seals, rollbacks, resets, stale reads and settles; ten counters assert every branch was reached | 256 cases, 0.7 s; 20,000, 1.8 s release; a reset that forgets the doubt, tried on purpose, fails it |
 | 78 | The wake filter equals the exact recheck | **not in this phase's plan**; `tests/wake.rs` is unchanged (1,500 seeds, 20,000 ignored) | unchanged |
 | 79 | A reset shard equals a fresh start, including doubt | the same property (resets with and without a doubt held; a rollback equals a fresh start from the restored state) and `Trust` (a completed rollback with nothing condemned leaves a value equal to a fresh one) | as 77 |
-| 80 | A batch is of one block; verdict units match legs | `crates/risex-views/tests/monitor_batch_span.rs`; **no error added, by ruling** (section 6) | the case, both profiles |
+| 80 | A batch is of one block; verdict units match legs | `crates/risex-views/tests/monitor_batch_span.rs`; **no error added, by ruling** (section 6): the plan asked for an error, so no runtime check is new and the owner should confirm | the case, both profiles |
 | 81 | Ported Solidity equals the contracts | `crates/risex-state/tests/sol.rs`, module `full_range`: **29 functions** (the commit message of `dac4ff2` says 31, a miscount) in 24 properties against references in 512-bit integers written from the Solidity at `v0.1.30` and Solady 0.1.26: the value where the contract returns one, an error exactly where it reverts, over inputs weighted to 0, 1, the maximum, powers of two, multiples of WAD and the neighbourhoods of 2^64, 2^128, 2^255 and 2^256. No mismatch. A wrong round-up and a wrapping sum, tried on purpose, fail them. `audit/mirror.lock` untouched | 256 cases, 0.4 s with the rest of the file; 20,000, 0.6 s release |
 | 82 | Log: torn tail cut, a seal crash loses nothing | `crates/risex-log/tests/damaged.rs`: the open file cut at any length keeps its whole records and takes the next block; a seal crashed after each step (open file only, with the temporary file at every 97th byte and whole, renamed, and done), read by a reader before and by the writer after: each block once | 256 cases, 3 s with the rest of the file; 20,000, 246 s release (every case syncs files) |
 | 83 | `decode(encode(x)) = x`; damage is an error | the same file for the record and the sealed segment; `crates/risex-source/tests/damaged.rs` for the envelope and the three readings of a shred frame (they agree); `crates/risex-store/tests/damaged.rs` for the snapshot; `crates/risex-index/tests/damaged.rs` for planted values. **Found six defects** (section 3, findings 2 to 7) | 256 cases each; 20,000 run once, all pass |
 | 84 | Index keys sort numerically | `crates/risex-index/tests/damaged.rs`: byte order of every key builder against the order of its parts, with the edges of each part (not `kani`) | 256 cases |
 | 85 | Book: every chunk event is the predicted chunk | `crates/risex-state/tests/book_reference.rs`: an eager queue of 184 lines written from `docs/research/2026-11-order-book-queue.md`, compared with the lazy book after every operation (per order open, consumed and unpaid steps; per level depth; per user the projected chunks, the totals with each order's own rounding and the owner index; at each settlement the walk's chunk against the oldest fill). Ten counters assert each branch. The stop condition was not reached | 256 cases, 0.6 s; 20,000, 0.95 s release; a wrong `fully_claimed`, tried on purpose, fails it |
 | 86 | Stops durable and in order | **not in this phase's plan** | |
-| 87 | A state with a cause counted against it is not called settled | `Trust::condemned` and the model (a cause passed over by `OnError::Continue`: never settled, and the doubt told again after a rollback) | as 74 |
+| 87 | A state with a cause counted against it is not called settled | `Trust::condemned` and the model (a cause passed over by `OnError::Continue`: never settled, and the doubt told again after a rollback; the model found the false settled of finding 8; the `Trust` guard itself is held by `tests/trust.rs`, since the model's frozen `cleared` also upholds it) | as 74 |
 
 Not in the plan and not done: newtypes for ids, `kani`, TLA+, `shuttle`, `cargo fuzz`, a model of the sealed side's real code, and the u64 accumulators of
 the book (the release overflow checks already panic on them).
@@ -81,6 +81,16 @@ refuse. Each commit states `alloc-count`.
    lengths, three fillers, both directions) had 38 reads panic or read an entry. Each read now checks the length after the prefix test and returns
    `IndexError::Corrupt`.
 
+8. **(final review) A doubt was settled by a step that could already read the sealed side's condemnation.** Under `OnError::Continue`:
+   in the seal arm `pending.rs` asked `sealed_through(cleared)` before it read `progress.condemned()`, so a doubt at or below `cleared` was
+   settled and `Suspect` followed in the same step; in the rollback arm the sealed side's copy is answered after every block sent is applied,
+   so its condemnation was readable when `restore` returned, but `Publisher::rolled_back` told `Settled` and republished verdicts from the
+   condemned state, and `Suspect` came only at the next seal (up to a block). Found by the reviewer, not by the model, because the model
+   mirrored the same order; the model now has two properties (`settled` is never told by a step that can read the condemnation; a rollback
+   answered by a condemned sealed side leaves the consumer suspicious), failing before the change and passing after. Fixed: the condemnation is
+   read and told before the settling and before `rolled_back`. The chain that mixes a settle with a condemnation (3 blocks of 1 shred, a cause
+   in block 2) moved from the ignored bound into the suite.
+
 ## 4. Found and not fixed
 
 - **The open file's header is not checksummed.** A changed byte in its tracked-contract list is read by `Reader` as another contract (the logs
@@ -91,10 +101,6 @@ refuse. Each commit states `alloc-count`.
 - **`skewSize` differs from the contract on a wider set than its comment says.** The comment says an order size above `type(int256).max` is an
   error here; in fact the port errors wherever the result is above 2^255 - 2^127 (for example `buy = 2^255 - 1` with a position of 5 gives 2^255 + 4,
   which the contract returns and the port refuses). Order sizes are below 2^128, so it cannot be reached; the comment was not changed (the test states the bound).
-- **A brief false "settled" is inherent to the split.** The pending side reads `Progress::condemned` at a seal, after it has asked `sealed_through`;
-  a doubt whose block the checks passed can be settled in the same step in which the sealed side's condemnation is read, and `Suspect` follows in
-  that step. The sealed side acts concurrently, so any order has the window; the model records it (`SETTLED_PAST_A_CAUSE`) and does not call it a
-  defect.
 - **A snapshot body damaged under a right checksum reserves up to serde's cautious cap**, a megabyte a container (2.1 MB for a 1,314-byte file at
   the worst case found), not what the damaged length claims. Only a crafted file can do it: a flipped byte fails the checksum.
 
@@ -153,8 +159,9 @@ channel the model assumes, not one it proves. The model is not a proof of `seale
 cargo nextest run --workspace                                   # 1,082 tests
 cargo test --release -p risex-order --test model -- --ignored   # 3 blocks of 2 shreds
 cargo test --release -p risex-indexer --test trust_model -- --ignored
-PROPTEST_CASES=20000 cargo test --release -p risex-state --test sol --test book_reference --test wrap_bounds
-PROPTEST_CASES=20000 cargo test --release -p risex-views --test monitor_property
+PROPTEST_CASES=20000 cargo test --release -p risex-state --test sol --test wrap_bounds
+cargo test --release -p risex-state --test book_reference -- --ignored   # 20,000 cases
+cargo test --release -p risex-views --test monitor_property -- --ignored   # 20,000 cases
 PROPTEST_CASES=20000 cargo test --release -p risex-log --test damaged   # 4 minutes
 RISEX_MONITOR_LOG=<copy of data/mainnet> RISEX_MONITOR_FROM=27052810 RISEX_MONITOR_TO=27053310 RISEX_MONITOR_ROLLBACKS=37 \
   RISEX_MONITOR_PERTURB=211 RISEX_MONITOR_SHARDS=<1|2|4> RISEX_MONITOR_BATCH=4 \

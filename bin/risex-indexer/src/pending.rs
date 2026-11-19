@@ -151,11 +151,13 @@ impl PendingSide {
                     // Pending is told too: a block without transactions gave it nothing to apply.
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
-                        time_moved(monitor, &reducer.state, block.number, progress.cleared());
-                        // The monitor keeps the cause: a rollback restores a state that cause condemned.
+                        // Before the settling: a doubt is not settled by a step that can read a cause the
+                        // run went on past. The monitor keeps the cause: a rollback restores a state it
+                        // condemned.
                         if let Some((block, tx)) = progress.condemned() {
                             monitor.condemned(At { block, tx });
                         }
+                        time_moved(monitor, &reducer.state, block.number, progress.cleared());
                     }
                     note_backlog(
                         &to,
@@ -195,6 +197,11 @@ impl PendingSide {
                             block: *block,
                             tx: 0,
                         };
+                        // The sealed side answered after applying every block sent: a cause it went on past
+                        // is readable now, and told before the copy's verdicts are.
+                        if let Some((block, tx)) = progress.condemned() {
+                            monitor.condemned(At { block, tx });
+                        }
                         monitor.rolled_back(&reducer.state, at);
                     }
                 }

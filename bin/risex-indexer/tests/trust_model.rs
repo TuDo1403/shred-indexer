@@ -18,9 +18,8 @@
 //! the run (`OnError::Stop`) or the run goes on (`OnError::Continue`). The copy is answered only once every
 //! block sent before the request is applied, which is what the channel's order gives the real code.
 //!
-//! Left out: the reducer and its state (a pending transaction fails when its block carries a cause, or
-//! when the model says it fails of itself, which stands for a pending state that differs from the sealed
-//! one); storage reads, files and snapshots; the channel's capacity (the hand-over never waits) and the
+//! Left out: the reducer and its state (a pending transaction fails only when the model says it does, independently of the chain's cause: it stands for a pending state that differs from the sealed
+//! one, and a cause only the sealed side checks); storage reads, files and snapshots; the channel's capacity (the hand-over never waits) and the
 //! hurry; a stop that could not be recorded; more than one shard; time. The `MAX_AHEAD` window is not
 //! reached (see `risex-order/tests/model.rs`).
 #![allow(
@@ -136,7 +135,6 @@ const BY_CONDEMNATION: u8 = 3;
 const BY_STOP: u8 = 4;
 const AFTER_ROLLBACK: u8 = 5;
 const ROLLED_BACK_QUIETLY: u8 = 6;
-const SETTLED_PAST_A_CAUSE: u8 = 7;
 
 struct World {
     orderer: Orderer,
@@ -163,6 +161,10 @@ struct World {
     open_failure: Option<u64>,
     bad_settle: bool,
     bad_copy: bool,
+    /// Settled was told in a step that could read the sealed side's condemnation.
+    bad_past_cause: bool,
+    /// A step that could read the condemnation left the consumer unsuspecting.
+    bad_unaware: bool,
     last: (u8, u64),
 }
 
@@ -188,6 +190,8 @@ impl World {
             open_failure: None,
             bad_settle: false,
             bad_copy: false,
+            bad_past_cause: false,
+            bad_unaware: false,
             last: (NOTHING, 0),
         }
     }
@@ -248,11 +252,19 @@ impl World {
                 // `Publisher::rolled_back` republishes from the restored state and tells the shards the
                 // doubt is over; a condemned run's doubt is told again after it.
                 self.belief_suspect = false;
+                // `pending.rs` reads the condemnation the sealed side answered with before `rolled_back`.
+                if let Some(block) = self.condemned {
+                    self.told_condemned = true;
+                    self.trust.condemned(At { block, tx: 0 });
+                }
                 let told = self.trust.rolled_back(true);
                 self.tell(told, AFTER_ROLLBACK);
                 if told == Told::Nothing {
                     self.last = (ROLLED_BACK_QUIETLY, 0);
                 }
+                // The sealed side answered after applying every block sent, so its condemnation, if any,
+                // is readable now.
+                self.bad_unaware |= self.condemned.is_some() && !self.belief_suspect;
             }
             Act::Notice => self.finish(),
         }
@@ -275,22 +287,23 @@ impl World {
                 }
             }
             Ordered::Seal { .. } => {
+                // `pending.rs` reads the condemnation before it settles.
+                if let Some(block) = self.condemned {
+                    self.told_condemned = true;
+                    let told = self.trust.condemned(At { block, tx: 0 });
+                    self.tell(told, BY_CONDEMNATION);
+                }
                 let told = self.trust.sealed_through(self.cleared);
                 if told == Told::Settled {
                     // A doubt is over while a failed transaction of a block the sealed side has not passed
                     // is still in pending's state.
                     self.bad_settle |= self.open_failure.is_some_and(|b| b > self.passed_block());
                     self.open_failure = None;
+                    if self.condemned.is_some() {
+                        self.bad_past_cause = true;
+                    }
                 }
                 self.tell(told, BY_FAILURE);
-                if told == Told::Settled && self.condemned.is_some() {
-                    self.last = (SETTLED_PAST_A_CAUSE, 0);
-                }
-                if let Some(block) = self.condemned {
-                    self.told_condemned = true;
-                    let told = self.trust.condemned(At { block, tx: 0 });
-                    self.tell(told, BY_CONDEMNATION);
-                }
                 self.sent += 1;
             }
             Ordered::Rollback { .. } => {
@@ -359,6 +372,10 @@ struct Seen {
     open_failure: Option<u64>,
     bad_settle: bool,
     bad_copy: bool,
+    /// Settled was told in a step that could read the sealed side's condemnation.
+    bad_past_cause: bool,
+    /// A step that could read the condemnation left the consumer unsuspecting.
+    bad_unaware: bool,
     last: (u8, u64),
     trust: u64,
     trust_suspect: bool,
@@ -387,6 +404,8 @@ impl World {
             open_failure: self.open_failure,
             bad_settle: self.bad_settle,
             bad_copy: self.bad_copy,
+            bad_past_cause: self.bad_past_cause,
+            bad_unaware: self.bad_unaware,
             last: self.last,
             trust: hashed(&format!("{:?}", self.trust)),
             trust_suspect: self.trust.suspect().is_some(),
@@ -416,7 +435,8 @@ impl Hash for State {
 struct Chain {
     blocks: Vec<Block>,
     shreds: u32,
-    /// The block (index) whose transactions the reducer fails on, and that the sealed side finds a cause in.
+    /// The block (index) in which the sealed side finds a cause. A pending transaction failing is a separate
+    /// choice of the model (`Act::StepFailing`).
     bad: Option<usize>,
     /// A cause ends the run (`OnError::Stop`) instead of the run going on past it.
     stop: bool,
@@ -523,6 +543,14 @@ impl Model for Chain {
                 |_: &Self, s: &State| s.seen.may_publish != (s.seen.finished && s.seen.stand_in),
             ),
             Property::always(
+                "settled is never told by a step that can read the sealed side's condemnation",
+                |_: &Self, s: &State| !s.seen.bad_past_cause,
+            ),
+            Property::always(
+                "a rollback answered by a condemned sealed side leaves the consumer suspicious",
+                |_: &Self, s: &State| !s.seen.bad_unaware,
+            ),
+            Property::always(
                 "a copy is of exactly the blocks sent before the request",
                 |_: &Self, s: &State| !s.seen.bad_copy,
             ),
@@ -608,7 +636,8 @@ fn the_consumer_is_never_told_settled_too_early_on_a_clean_chain() {
 #[test]
 fn the_consumer_is_never_told_settled_too_early_when_a_cause_is_passed_over() {
     assert!(check(3, 1, Some(0), false) > 100);
-    assert!(check(2, 1, Some(1), false) > 100);
+    // The one chain in which a settle and a condemnation meet: a failure at block 10, a cause at 11.
+    assert!(check(3, 1, Some(1), false) > 100);
 }
 
 #[test]

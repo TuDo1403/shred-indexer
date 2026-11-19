@@ -3985,6 +3985,7 @@ name = "risex-index"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "proptest",
  "risex-abi",
  "risex-history",
  "risex-log",

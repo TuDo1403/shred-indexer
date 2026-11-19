@@ -25,3 +25,4 @@ risex-source.workspace = true
 risex-store.workspace = true
 alloy = { workspace = true, features = ["std", "sol-types"] }
 tempfile.workspace = true
+proptest = "1"

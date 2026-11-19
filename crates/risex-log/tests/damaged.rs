@@ -362,6 +362,57 @@ fn header_of_open(file: &[u8]) -> usize {
     open_file(&[]).len().min(file.len())
 }
 
+/// The framed record of block 0 renumbered: `block(n)` adds to `n`, which the largest number cannot take.
+fn frame_numbered(number: u64) -> Vec<u8> {
+    let mut record = encoded(&block(0));
+    record[..8].copy_from_slice(&number.to_le_bytes());
+    let mut out = (record.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&keccak256(&record)[..4]);
+    out.extend_from_slice(&record);
+    out
+}
+
+#[test]
+fn a_block_numbered_u64_max_followed_by_another_record_is_damage_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = open_file(&[]);
+    file.extend(frame_numbered(u64::MAX));
+    file.extend(frame_numbered(0));
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    assert!(OpenSegment::open(dir.path(), &meta()).is_err());
+    // A reader of the same directory says the same.
+    assert!(Reader::open(dir.path()).is_err());
+}
+
+#[test]
+fn nothing_can_be_appended_after_a_block_numbered_u64_max() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = open_file(&[]);
+    file.extend(frame_numbered(u64::MAX));
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    // Whether it opens or not, appending after it is an error, not an overflow.
+    if let Ok(mut open) = OpenSegment::open(dir.path(), &meta()) {
+        assert!(open.append(&block(0)).is_err());
+    }
+}
+
+#[test]
+fn a_block_numbered_u64_max_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = OpenSegment::open(dir.path(), &meta()).unwrap();
+    let last = LoggedBlock {
+        number: u64::MAX,
+        ..block(0)
+    };
+    assert!(
+        open.append(&last).is_err(),
+        "a first block numbered u64::MAX"
+    );
+    assert!(write_segment(dir.path(), &meta(), &[last.clone(), last], 3).is_err());
+}
+
 proptest! {
     /// The file cut at any length is what a crash leaves: it opens, holds the whole records before the cut and
     /// nothing else, and takes the next block.

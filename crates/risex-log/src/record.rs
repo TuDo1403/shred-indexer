@@ -139,6 +139,10 @@ fn encode_into(
     tracked: &[Address],
     out: &mut Vec<u8>,
 ) -> Result<(), LogError> {
+    // The segments count on a block having a successor.
+    if block.number == u64::MAX {
+        return Err(LogError::Unencodable("block number u64::MAX".into()));
+    }
     out.extend_from_slice(&block.number.to_le_bytes());
     out.extend_from_slice(block.hash.as_slice());
     out.extend_from_slice(&block.timestamp.to_le_bytes());

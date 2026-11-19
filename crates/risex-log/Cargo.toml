@@ -19,6 +19,7 @@ zstd.workspace = true
 
 [dev-dependencies]
 criterion = "0.7"
+proptest = "1"
 tempfile.workspace = true
 
 [[bench]]

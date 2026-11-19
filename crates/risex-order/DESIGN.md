@@ -196,6 +196,7 @@ The crate logs nothing. `Stats` is the only signal besides the output.
   injected rollbacks, and the one harness run in which the gap passed `MAX_AHEAD`.
 - [`2026-11-first-shred-and-queue.md`](../../docs/audit/2026-11-first-shred-and-queue.md): rollback counts
   before completion existed.
+- `tests/model.rs`: the real `Orderer` and `Follower` through every interleaving of shreds (delivered, dropped, twice, with a changed log or time), gaps and seals: 2 blocks of 2 shreds in the suite (2,265 states), 3 of 2 behind `#[ignore]` (84,497 states); the properties are those of the Invariants above, and each cause of a rollback and a completion without one are asserted reachable. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

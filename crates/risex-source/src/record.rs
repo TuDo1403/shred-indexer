@@ -60,15 +60,19 @@ pub(crate) fn txs_from_receipts(block: u64, receipts: &Value) -> Result<Vec<TxLo
             if let Some(i) = r
                 .logs
                 .iter()
-                .zip(first..)
-                .position(|(l, want)| l.log_index.to::<u64>() != want)
+                .enumerate()
+                .position(|(i, l)| first.checked_add(i as u64) != Some(l.log_index.to::<u64>()))
             {
                 return Err(malformed(
                     block,
                     format!("logIndex is not consecutive at log {i} of transaction {tx_index}"),
                 ));
             }
+            // The first is what a `TxLogs` keeps, and its readers count up from it in 32 bits: the last must
+            // fit too.
+            let last = r.logs.last().map_or(0, |l| l.log_index.to::<u64>());
             let first_log_index = u32::try_from(first)
+                .and_then(|first| u32::try_from(last).map(|_| first))
                 .map_err(|_| malformed(block, "logIndex does not fit in u32"))?;
             let logs = r
                 .logs

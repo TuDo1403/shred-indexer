@@ -181,6 +181,16 @@ fn descriptors() -> Vec<ColumnFamilyDescriptor> {
     .collect()
 }
 
+/// A key of a table has the length its layout says (`keys.rs`): one that has not comes from another layout or
+/// from damage, and its position would be read out of the wrong bytes, or past its end.
+const fn whole<'a>(key: &'a [u8], len: usize, what: &'static str) -> Result<&'a [u8], IndexError> {
+    if key.len() == len {
+        Ok(key)
+    } else {
+        Err(IndexError::Corrupt(what))
+    }
+}
+
 fn block32(block: u64) -> u32 {
     u32::try_from(block).unwrap_or(u32::MAX)
 }
@@ -415,9 +425,10 @@ impl Index {
             IteratorMode::From(&from, Direction::Forward),
         ) {
             let (k, v) = item?;
-            if k[..20] != *address.as_slice() {
+            if k.get(..20) != Some(address.as_slice()) {
                 break;
             }
+            whole(&k, 26, "pend key")?;
             out.push((keys::pend_pos(&k), v.into_vec()));
         }
         Ok(out)
@@ -482,9 +493,10 @@ impl Index {
             .iterator_cf_opt(self.cf(ACCT), ro, IteratorMode::From(&from, dir))
         {
             let (k, v) = item?;
-            if k[..4] != user.to_be_bytes() || out.len() == limit {
+            if k.get(..4) != Some(&user.to_be_bytes()[..]) || out.len() == limit {
                 break;
             }
+            whole(&k, 10, "acct key")?;
             let pos = keys::acct_pos(&k);
             if cursor == Some(pos) {
                 continue;
@@ -507,9 +519,10 @@ impl Index {
             IteratorMode::From(&from, Direction::Forward),
         ) {
             let (k, _) = item?;
-            if k[..8] != hash[..8] {
+            if k.get(..8) != Some(&hash[..8]) {
                 break;
             }
+            whole(&k, 14, "txh key")?;
             out.push(keys::txh_pos(&k));
         }
         Ok(out)
@@ -534,8 +547,12 @@ impl Index {
             IteratorMode::From(&start, Direction::Forward),
         ) {
             let (k, v) = item?;
+            if k.get(..4) != Some(&topic0[..4]) {
+                break;
+            }
+            whole(&k, 8, "kind key")?;
             let block = u64::from(keys::kind_block(&k));
-            if k[..4] != topic0[..4] || block > to || out.len() == limit {
+            if block > to || out.len() == limit {
                 break;
             }
             let count: [u8; 2] = v
@@ -568,11 +585,15 @@ impl Index {
             IteratorMode::From(&start, Direction::Forward),
         ) {
             let (k, _) = item?;
+            if k.get(..4) != Some(&user.to_be_bytes()[..]) {
+                break;
+            }
+            whole(&k, 13, "inex key")?;
             let pos = Pos {
                 block: u32::from_be_bytes([k[4], k[5], k[6], k[7]]),
                 tx: u16::from_be_bytes([k[8], k[9]]),
             };
-            if k[..4] != user.to_be_bytes() || u64::from(pos.block) > to {
+            if u64::from(pos.block) > to {
                 break;
             }
             out.push(InexactMark {

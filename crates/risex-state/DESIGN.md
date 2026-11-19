@@ -286,6 +286,7 @@ the state before them), and one `kind/<event>` group per event that occurs at le
   the `Diverges:` table and the drift report against the contracts' HEAD.
 - Linked above: `monitor-loop-cost` §2, §3 (the derived values), `liquidatable-monitor` §1 (the touched
   lists), `refactor` §5 (hot-path changes), `hardening` §3, §4 (fee tiers, a market opened later).
+- `tests/sol.rs`, module `full_range`: every ported function (29) against a 512-bit reference written from the Solidity at the pin, over the full input width, a value where the contract returns one and an error exactly where it reverts. `tests/book_reference.rs`: the lazy book against an eager queue after every operation of random sequences. `tests/wrap_bounds.rs`: the bounds that keep the five unchecked `U256` and `I256` sums from wrapping. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

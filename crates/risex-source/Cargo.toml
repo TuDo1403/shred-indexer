@@ -36,6 +36,7 @@ url = { version = "2", optional = true }
 
 [dev-dependencies]
 criterion = "0.7"
+proptest = "1"
 
 [[bench]]
 name = "shred_parse"

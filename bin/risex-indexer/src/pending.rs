@@ -84,13 +84,8 @@ impl PendingSide {
         } = self;
         let contracts = reducer.state.contracts();
         let mut pending_errors = 0;
-        // Set when the sealed side ended before a rollback's copy came: `reducer` is not pending's state then.
-        let mut rollback_incomplete = false;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
-        // The cause the run went on past, once the monitor was told of it: a rollback restores a state
-        // that cause condemned, so the monitor is told again after one.
-        let mut condemned_at = None::<At>;
         // A monitor shard whose thread ended: the run ends with an error, not with verdicts missing.
         let mut dead_shard = None;
         // The last block whose first reducer error was logged at `warn`.
@@ -156,13 +151,13 @@ impl PendingSide {
                     // Pending is told too: a block without transactions gave it nothing to apply.
                     reducer.begin_block(block.number, block.timestamp);
                     if let Some(monitor) = monitor.as_mut() {
-                        time_moved(monitor, &reducer.state, block.number, progress.cleared());
-                        if condemned_at.is_none()
-                            && let Some((block, tx)) = progress.condemned()
-                        {
-                            condemned_at = Some(At { block, tx });
-                            monitor.stopped(At { block, tx });
+                        // Before the settling: a doubt is not settled by a step that can read a cause the
+                        // run went on past. The monitor keeps the cause: a rollback restores a state it
+                        // condemned.
+                        if let Some((block, tx)) = progress.condemned() {
+                            monitor.condemned(At { block, tx });
                         }
+                        time_moved(monitor, &reducer.state, block.number, progress.cleared());
                     }
                     note_backlog(
                         &to,
@@ -188,7 +183,10 @@ impl PendingSide {
                 }
                 Ordered::Rollback { block, .. } => {
                     if restore(&mut reducer, &to, contracts).await.is_break() {
-                        rollback_incomplete = true;
+                        // `reducer` is not pending's state: nothing is published from it.
+                        if let Some(monitor) = monitor.as_mut() {
+                            monitor.rollback_lost();
+                        }
                         return ControlFlow::Break(());
                     }
                     // No flush before the wait for the copy: that would publish verdicts from a state the
@@ -199,10 +197,12 @@ impl PendingSide {
                             block: *block,
                             tx: 0,
                         };
-                        monitor.rolled_back(&reducer.state, at);
-                        if let Some(cause) = condemned_at {
-                            monitor.stopped(cause);
+                        // The sealed side answered after applying every block sent: a cause it went on past
+                        // is readable now, and told before the copy's verdicts are.
+                        if let Some((block, tx)) = progress.condemned() {
+                            monitor.condemned(At { block, tx });
                         }
+                        monitor.rolled_back(&reducer.state, at);
                     }
                 }
             }
@@ -236,8 +236,10 @@ impl PendingSide {
         if followed.unsealed.is_none() {
             followed.unsealed = hurried.map(|number| (number, number));
         }
-        let monitor = monitor
-            .map(|monitor| finish_monitor(monitor, &reducer.state, &progress, rollback_incomplete));
+        let monitor = monitor.map(|monitor| {
+            let incomplete = !monitor.may_publish();
+            finish_monitor(monitor, &reducer.state, &progress, incomplete)
+        });
         if let Some(shard) = dead_shard {
             eyre::bail!("monitor shard {shard} ended: its verdicts stopped");
         }

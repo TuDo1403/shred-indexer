@@ -22,6 +22,7 @@ risex-source.workspace = true
 criterion = "0.7"
 risex-store.workspace = true
 risex-testkit.workspace = true
+proptest = "1"
 
 [[bench]]
 name = "views"

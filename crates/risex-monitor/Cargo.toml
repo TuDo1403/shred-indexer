@@ -16,3 +16,6 @@ risex-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing = "0.1"
+
+[dev-dependencies]
+proptest = "1"

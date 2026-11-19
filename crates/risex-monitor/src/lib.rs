@@ -3,3 +3,4 @@
 
 pub mod latency;
 pub mod monitor;
+pub mod trust;

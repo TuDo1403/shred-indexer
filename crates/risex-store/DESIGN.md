@@ -111,6 +111,7 @@ header field as well as the state.
   crate version and refusing another state revision or contracts tag. The crate has no benchmarks.
 - Documents: [`2026-11-bootstrap-shadow.md`](../../docs/audit/2026-11-bootstrap-shadow.md) §3 (the format and
   its size); [`2026-11-state-engine.md`](../../docs/audit/2026-11-state-engine.md) (anchors).
+- `tests/damaged.rs`: a snapshot with one byte changed, removed or added, or cut, is never read; arbitrary bytes and a garbage body under a right checksum are errors with a bounded reservation. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

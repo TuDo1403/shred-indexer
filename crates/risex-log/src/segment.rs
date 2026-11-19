@@ -21,6 +21,9 @@ const SEALED_MAGIC: &[u8; 4] = b"RXLS";
 const FORMAT: u16 = 1;
 /// More than any header and the four counts after it: enough to read a sealed segment's head.
 const HEAD_MAX: u64 = 8192;
+/// What is reserved for a segment's records, in bodies: the segments on mainnet are ten to eleven times their
+/// compressed size, so the reservation fits them in one allocation; a ratio past it only grows the buffer.
+const RAW_RESERVE_RATIO: usize = 32;
 
 /// What a segment was written for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +90,14 @@ impl Meta {
     }
 }
 
+/// A segment ending at `u64::MAX` is damage: the readers count past the last block.
+fn no_block_after_the_last(last: u64) -> Result<(), LogError> {
+    if last == u64::MAX {
+        return Err(damaged("a segment that ends at block u64::MAX"));
+    }
+    Ok(())
+}
+
 /// `<first>-<last>.rxl`
 pub(crate) fn sealed_name(first: u64, last: u64) -> String {
     format!("{first}-{last}.rxl")
@@ -119,11 +130,9 @@ pub(crate) fn read_head(path: &Path) -> Result<Head, LogError> {
     let parse = || -> Result<Head, LogError> {
         let mut src = Src::new(&prefix);
         let meta = Meta::parse(SEALED_MAGIC, &mut src)?;
-        Ok(Head {
-            meta,
-            first: src.u64()?,
-            last: src.u64()?,
-        })
+        let (first, last) = (src.u64()?, src.u64()?);
+        no_block_after_the_last(last)?;
+        Ok(Head { meta, first, last })
     };
     parse().map_err(|e| e.at(path))
 }
@@ -172,6 +181,7 @@ pub(crate) fn read_sealed(path: &Path) -> Result<(Head, Vec<u8>), LogError> {
         let mut src = Src::new(data);
         let meta = Meta::parse(SEALED_MAGIC, &mut src)?;
         let (first, last) = (src.u64()?, src.u64()?);
+        no_block_after_the_last(last)?;
         let raw_len =
             usize::try_from(src.u64()?).map_err(|_| damaged("the raw length does not fit"))?;
         let body_len =
@@ -180,8 +190,17 @@ pub(crate) fn read_sealed(path: &Path) -> Result<(Head, Vec<u8>), LogError> {
             return Err(damaged("the body length does not match the file"));
         }
         let body = src.take(body_len)?;
-        let raw =
-            zstd::bulk::decompress(body, raw_len).map_err(|e| damaged(format!("zstd: {e}")))?;
+        // The file's `raw_len` is a limit on what is read, not a size to reserve: a file that claims
+        // terabytes and holds a few bytes would otherwise ask for them. Output past the limit is cut off and
+        // fails the length check below.
+        let mut raw = Vec::with_capacity(raw_len.min(body.len().saturating_mul(RAW_RESERVE_RATIO)));
+        zstd::stream::read::Decoder::new(body)
+            .and_then(|decoder| {
+                decoder
+                    .take((raw_len as u64).saturating_add(1))
+                    .read_to_end(&mut raw)
+            })
+            .map_err(|e| damaged(format!("zstd: {e}")))?;
         if raw.len() != raw_len {
             return Err(damaged("the body does not decompress to its raw length"));
         }

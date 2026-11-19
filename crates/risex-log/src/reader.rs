@@ -138,6 +138,7 @@ impl Reader {
             next: from,
             to,
             cur: None,
+            done: false,
         }
     }
 
@@ -166,6 +167,8 @@ pub struct Blocks<'a> {
     next: u64,
     to: u64,
     cur: Option<Cur>,
+    /// After an error, or past `u64::MAX`: `next` cannot say so when `to` is `u64::MAX`.
+    done: bool,
 }
 
 impl std::fmt::Debug for Cur {
@@ -266,16 +269,15 @@ impl Iterator for Blocks<'_> {
     type Item = Result<LoggedBlock, LogError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next > self.to {
+        if self.done || self.next > self.to {
             return None;
         }
         let item = self.step();
         // After an error the position is unknown: end rather than skip a block.
-        self.next = if item.is_ok() {
-            self.next + 1
-        } else {
-            u64::MAX
-        };
+        match (&item, self.next.checked_add(1)) {
+            (Ok(_), Some(next)) => self.next = next,
+            _ => self.done = true,
+        }
         Some(item)
     }
 }

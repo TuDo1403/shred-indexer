@@ -184,6 +184,7 @@ otherwise opens the secondary again (`Index::refresh` doc).
   (section 4); rebuild and `kill -9` (section 5); a growing log (section 6); sizes and query times
   (sections 3 and 7).
 - Design: [plan 18](../../docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md).
+- `tests/damaged.rs`: byte order of every key builder against the order of its parts; planted values that do not parse and keys of the wrong length are `IndexError::Corrupt`, never a panic. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

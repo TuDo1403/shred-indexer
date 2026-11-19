@@ -57,6 +57,10 @@ pub(crate) fn scan(bytes: &[u8]) -> Result<(Meta, Scan), LogError> {
             .get(..8)
             .map(|n| u64::from_le_bytes([n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]]))
             .ok_or_else(|| damaged("a record is shorter than a block number"))?;
+        // A block with no successor: the writer refuses it, and what counts from it would overflow.
+        if number == u64::MAX {
+            return Err(damaged("a record is block u64::MAX"));
+        }
         if let Some((last, _)) = records.last()
             && number != last + 1
         {
@@ -262,9 +266,9 @@ pub fn write_segment(
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no blocks").into());
     };
     for pair in blocks.windows(2) {
-        if pair[1].number != pair[0].number + 1 {
+        if pair[0].number.checked_add(1) != Some(pair[1].number) {
             return Err(LogError::OutOfOrder {
-                expected: pair[0].number + 1,
+                expected: pair[0].number.saturating_add(1),
                 got: pair[1].number,
             });
         }

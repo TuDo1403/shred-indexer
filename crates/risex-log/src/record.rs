@@ -63,10 +63,14 @@ impl LoggedBlock {
                 let logs: Vec<_> = tx
                     .logs
                     .iter()
-                    .zip(tx.first_log_index..)
-                    .filter(|(log, _)| tracked.contains(&log.address))
-                    .map(|(log, log_index)| LoggedLog {
-                        log_index,
+                    .enumerate()
+                    .filter(|(_, log)| tracked.contains(&log.address))
+                    .map(|(i, log)| LoggedLog {
+                        // shortcut: past u32::MAX the index saturates; no chain has a block of 2^32 logs, and
+                        // the source parsers refuse such an index, so only a block built by hand gets here.
+                        log_index: tx
+                            .first_log_index
+                            .saturating_add(u32::try_from(i).unwrap_or(u32::MAX)),
                         address: log.address,
                         topics: log.data.topics().to_vec(),
                         data: log.data.data.clone(),
@@ -135,6 +139,10 @@ fn encode_into(
     tracked: &[Address],
     out: &mut Vec<u8>,
 ) -> Result<(), LogError> {
+    // The segments count on a block having a successor.
+    if block.number == u64::MAX {
+        return Err(LogError::Unencodable("block number u64::MAX".into()));
+    }
     out.extend_from_slice(&block.number.to_le_bytes());
     out.extend_from_slice(block.hash.as_slice());
     out.extend_from_slice(&block.timestamp.to_le_bytes());

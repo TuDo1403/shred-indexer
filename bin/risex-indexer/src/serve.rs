@@ -153,6 +153,60 @@ pub async fn serve(
     }
 }
 
+/// Stops [`serve_on_thread`]'s listener when dropped, and waits for its thread.
+#[derive(Debug)]
+pub struct ListenerGuard {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for ListenerGuard {
+    fn drop(&mut self) {
+        // The listener also ends when the sender is dropped unsent, so a failed send is no loss.
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// [`serve`] on a thread and a current-thread runtime of its own, named "metrics", so that what a hostile
+/// client costs (an accept, a registration and a close for each connection it opens) is paid by that thread
+/// and not by the runtime that decodes sealed blocks and reads the shred stream. `listener` is bound by the
+/// caller, so an address in use is an error before the run starts.
+pub fn serve_on_thread(
+    listener: std::net::TcpListener,
+    status: Arc<Status>,
+    limits: Limits,
+) -> std::io::Result<ListenerGuard> {
+    listener.set_nonblocking(true)?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let thread = std::thread::Builder::new()
+        .name("metrics".into())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                warn!("the metrics listener could not build its runtime");
+                return;
+            };
+            runtime.block_on(async move {
+                let Ok(listener) = TcpListener::from_std(listener) else {
+                    return;
+                };
+                serve(listener, status, limits, async {
+                    let _ = stopped.await;
+                })
+                .await;
+            });
+        })?;
+    Ok(ListenerGuard {
+        stop: Some(stop),
+        thread: Some(thread),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -25,7 +25,7 @@ use risex_indexer::{
     monitor::MonitorOptions,
     run::{OnError, RunOptions},
     scan::{ScanArgs, scan},
-    serve::serve,
+    serve::{ListenerGuard, serve_on_thread},
     start::choose_start,
     status::{Limits, Status},
 };
@@ -354,16 +354,15 @@ fn live(
     ))
 }
 
-/// Binds the metrics address and serves it, when there is one. Bound before the run starts: an address in
-/// use is an error now, not a warning later.
-async fn start_metrics(
+/// Binds the metrics address and serves it on a thread of its own, when there is one. Bound before the run
+/// starts: an address in use is an error now, not a warning later. The guard ends the listener when dropped.
+fn start_metrics(
     addr: Option<std::net::SocketAddr>,
     stats: &Arc<StreamStats>,
     shred_silence: u64,
-) -> eyre::Result<Option<(Arc<Status>, tokio::task::JoinHandle<()>)>> {
+) -> eyre::Result<Option<(Arc<Status>, ListenerGuard)>> {
     let Some(addr) = addr else { return Ok(None) };
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
+    let listener = std::net::TcpListener::bind(addr)
         .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
     info!(%addr, "serving /metrics and /healthz");
     let status = Arc::new(Status::new(Arc::clone(stats)));
@@ -371,13 +370,9 @@ async fn start_metrics(
         shred_silence: Duration::from_secs(shred_silence),
         ..Limits::default()
     };
-    let task = tokio::spawn(serve(
-        listener,
-        Arc::clone(&status),
-        limits,
-        std::future::pending(),
-    ));
-    Ok(Some((status, task)))
+    let guard = serve_on_thread(listener, Arc::clone(&status), limits)
+        .wrap_err("starting the metrics listener")?;
+    Ok(Some((status, guard)))
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
@@ -450,7 +445,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     } else {
         StateChanges::Skip
     };
-    let status = start_metrics(args.metrics, &stats, args.health_shred_silence).await?;
+    let status = start_metrics(args.metrics, &stats, args.health_shred_silence)?;
     let (items, stop, hurry, close) =
         live(args.ws, args.seconds, Arc::clone(&stats), state_changes)?;
     let source = risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
@@ -460,10 +455,8 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     )
     .await;
     close().await;
-    // The listener answers through the drain and ends with the run.
-    if let Some(task) = listener {
-        task.abort();
-    }
+    // The listener answered through the drain and ends with the run.
+    drop(listener);
     // An ended run leaves its report in `--out` whatever way it ended.
     let mut report = match report {
         Ok(report) => report,

@@ -15,10 +15,15 @@ groups:
         annotations:
           summary: "The pending thread has not made its copy for 30 s: it is stuck. Take a stack of the process, then restart."
       - alert: NoShredWhileBlocksSeal
-        expr: shred_indexer_since_shred_seconds > 30 and shred_indexer_orderer_seals_from_shreds_total > 0 and rate(shred_indexer_blocks_sealed_total[1m]) > 0
+        expr: shred_indexer_since_shred_seconds > 30 and rate(shred_indexer_blocks_sealed_total[1m]) > 0
         for: 1m
         annotations:
-          summary: "No shred for 30 s while sealed blocks arrive: pending is not ahead. Check the WebSocket endpoint."
+          summary: "No shred for 30 s while sealed blocks arrive: pending is not ahead (also a --ws that never delivers, from the start). Check the WebSocket endpoint."
+      - alert: SealedSideStalled
+        expr: shred_indexer_since_sealed_seconds > 60 and shred_indexer_since_shred_seconds < 30
+        for: 1m
+        annotations:
+          summary: "The sealed side took no block for 60 s while shreds arrive: its JSON-RPC node is behind or hung (a hung one gives about one error per 15 s, below SealedFetchErrors). Check the endpoint."
       - alert: ShredStreamGaps
         expr: increase(shred_indexer_stream_gaps_total[10m]) > 5
         for: 5m

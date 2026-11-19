@@ -29,6 +29,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_stream_gaps_total", "counter"),
     ("shred_indexer_stream_connection_bytes", "gauge"),
     ("shred_indexer_since_shred_seconds", "gauge"),
+    ("shred_indexer_since_sealed_seconds", "gauge"),
     ("shred_indexer_orderer_shred_txs_total", "counter"),
     ("shred_indexer_orderer_seals_from_shreds_total", "counter"),
     ("shred_indexer_orderer_seals_from_receipts_total", "counter"),
@@ -138,6 +139,7 @@ fn ticked(applied: Histogram) -> Ticked {
             fetch_timeouts: 4,
             fetch_errors: 6,
             stalled_seconds_max: 9,
+            seconds_since_sealed: 8,
         },
         sealed_backlog: 11,
         sealed_backlog_max: 12,
@@ -237,4 +239,5 @@ fn values_come_from_the_snapshot() {
     assert_eq!(get("shred_indexer_monitor_dead"), 1.0);
     assert_eq!(get("shred_indexer_markets_without_mark"), 1.0);
     assert_eq!(get("shred_indexer_fetch_stalled_max_seconds"), 9.0);
+    assert_eq!(get("shred_indexer_since_sealed_seconds"), 8.0);
 }

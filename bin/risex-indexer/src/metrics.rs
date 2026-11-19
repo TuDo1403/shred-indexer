@@ -102,6 +102,7 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Seconds since any shred arrived. Up to five seconds old.",
         d.map_or(0, |d| d.seconds_since_shred),
     );
+    m.gauge("shred_indexer_since_sealed_seconds", "Seconds since the sealed side last took a block, to within one tick. Large while shreds arrive means the sealed node is behind or hung.", d.map_or(0, |d| d.seconds_since_sealed));
     m.counter(
         "shred_indexer_orderer_shred_txs_total",
         "Transactions taken from shreds into a buffer.",

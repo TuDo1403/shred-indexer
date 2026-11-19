@@ -62,6 +62,8 @@ pub struct DriveTick {
     pub fetch_errors: u64,
     /// The longest a block took to arrive, whole seconds.
     pub stalled_seconds_max: u64,
+    /// Seconds since the sealed side last took a block, as the ticks saw it (to within one tick).
+    pub seconds_since_sealed: u64,
 }
 
 /// What the loop hands its caller.
@@ -157,6 +159,9 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
     let period = if ticks { TICK } else { Duration::from_secs(60) };
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     let mut ticked = 0u32;
+    // The block count at the last tick and when it last changed: a sealed side that stands still is seen
+    // here, at the tick, and not by anything per block.
+    let (mut seen_blocks, mut sealed_moved) = (0u64, Instant::now());
 
     'follow: loop {
         // The shred this turn took, if it is one to time: when it was read from the socket, and what
@@ -281,7 +286,11 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
             _ = status.tick() => {
                 ticked += 1;
                 if ticks {
+                    if report.blocks != seen_blocks {
+                        (seen_blocks, sealed_moved) = (report.blocks, Instant::now());
+                    }
                     let tick = DriveTick {
+                        seconds_since_sealed: sealed_moved.elapsed().as_secs(),
                         blocks: report.blocks,
                         pending_tip: orderer.pending_tip(),
                         next_sealed: orderer.next_sealed(),

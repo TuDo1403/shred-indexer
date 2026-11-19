@@ -25,8 +25,9 @@ pub struct Limits {
     pub shred_silence: Duration,
     /// The pending thread has not made its copy for this long: it is stuck.
     pub tick_stall: Duration,
-    /// Sealed blocks the sealed side may be behind pending before the run counts as unhealthy.
-    pub behind_blocks: u64,
+    /// The sealed side has taken no block for this long while shreds keep arriving: its node answers "not yet"
+    /// or hangs.
+    pub sealed_stall: Duration,
 }
 
 impl Default for Limits {
@@ -34,7 +35,7 @@ impl Default for Limits {
         Self {
             shred_silence: Duration::from_secs(30),
             tick_stall: Duration::from_secs(30),
-            behind_blocks: 1_000,
+            sealed_stall: Duration::from_secs(60),
         }
     }
 }
@@ -188,9 +189,9 @@ impl SealedCounters {
 impl Snapshot {
     /// The verdict. The reasons that hold at any time (stopped, condemned, a dead shard, a failed log) are
     /// checked always. The rest need a run that has left catch-up (its first seal from shreds): until then
-    /// the run is `Starting`, which is healthy, so an old snapshot is not an alarm. During catch-up a pending
-    /// thread that is stuck is not seen by its copy's age, because the loop may not reach its tick while
-    /// every block it asks for is ready; the stopped and condemned reasons still are.
+    /// the run is `Starting`, which is healthy, so an old snapshot is not an alarm. A stuck pending thread is
+    /// judged by its copy's age only after that: the loop may not reach its tick while every block it asks for
+    /// is ready. Silence of the stream and a standing sealed side are judged from the first tick.
     pub fn health(&self, limits: &Limits) -> Health {
         let mut why = Vec::new();
         if self.stopped.is_some() {
@@ -206,18 +207,23 @@ impl Snapshot {
         if ticked.is_some_and(|t| t.monitor_dead.is_some()) {
             why.push("a monitor shard is dead");
         }
-        let live = ticked.filter(|t| t.drive.orderer.seals_from_shreds > 0);
-        if let Some(t) = live {
-            if self.ticked_age.is_some_and(|age| age > limits.tick_stall) {
-                why.push("the pending thread has not ticked: it is stuck");
-            }
+        // Shreds are taken whether or not they are of a block the run applies yet, so silence is a fault from the
+        // start: a stream that never delivers must not read as a start that never ends.
+        if let Some(t) = ticked {
             let silent = t.drive.seconds_since_shred;
             if silent > limits.shred_silence.as_secs() && t.drive.receipts_since_shreds > 0 {
                 why.push("no shred while sealed blocks advance");
             }
-            if t.drive.pending_tip.saturating_sub(t.drive.next_sealed) > limits.behind_blocks {
-                why.push("the sealed side is far behind pending");
+            // A halted chain stops the shreds too: only a sealed side that stands still while they arrive is stuck.
+            if t.drive.seconds_since_sealed > limits.sealed_stall.as_secs()
+                && silent < limits.shred_silence.as_secs()
+            {
+                why.push("the sealed side has not advanced while shreds arrive");
             }
+        }
+        let live = ticked.filter(|t| t.drive.orderer.seals_from_shreds > 0);
+        if live.is_some() && self.ticked_age.is_some_and(|age| age > limits.tick_stall) {
+            why.push("the pending thread has not ticked: it is stuck");
         }
         if !why.is_empty() {
             Health::Unhealthy(why)
@@ -329,6 +335,7 @@ mod tests {
                 fetch_timeouts: 0,
                 fetch_errors: 0,
                 stalled_seconds_max: 0,
+                seconds_since_sealed: 0,
             },
             sealed_backlog: 0,
             sealed_backlog_max: 0,

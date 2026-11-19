@@ -11,7 +11,7 @@ use std::{
 use risex_indexer::{
     drive::DriveTick,
     latency::Histogram,
-    serve::{READ_TIMEOUT, serve},
+    serve::{READ_TIMEOUT, serve, serve_on_thread},
     status::{Health, Limits, Snapshot, Status, Ticked},
 };
 use risex_source::shred::StreamStats;
@@ -38,6 +38,7 @@ fn ticked(edit: impl FnOnce(&mut Ticked)) -> Ticked {
             fetch_timeouts: 0,
             fetch_errors: 0,
             stalled_seconds_max: 0,
+            seconds_since_sealed: 0,
         },
         sealed_backlog: 0,
         sealed_backlog_max: 0,
@@ -77,7 +78,8 @@ fn catch_up_is_starting_not_unhealthy() {
         t.drive.orderer.seals_from_shreds = 0;
         t.drive.pending_tip = 5_000;
         t.drive.next_sealed = 100;
-        t.drive.seconds_since_shred = 900;
+        // Shreds arrive during a catch-up too: the stream is up, only not yet used.
+        t.drive.seconds_since_shred = 2;
         t.drive.receipts_since_shreds = 4_000;
     });
     assert_eq!(
@@ -129,8 +131,41 @@ fn each_unhealthy_reason_stands_alone() {
         t.drive.receipts_since_shreds = 3;
     });
     assert_eq!(why(&silent), ["no shred while sealed blocks advance"]);
-    let behind = following(|t| t.drive.pending_tip = 2_000);
-    assert_eq!(why(&behind), ["the sealed side is far behind pending"]);
+    // The orderer never buffers more than 64 blocks past the sealed side, so "behind" cannot be told by
+    // block numbers: a sealed side that stands still while shreds arrive is what shows it.
+    let stalled = following(|t| t.drive.seconds_since_sealed = 61);
+    assert_eq!(
+        why(&stalled),
+        ["the sealed side has not advanced while shreds arrive"]
+    );
+}
+
+/// Review finding C1: a node that answers "not yet" for ever, or hangs, leaves the sealed side standing while
+/// shreds keep coming: that is unhealthy. A halted chain (no shreds either) is not.
+#[test]
+fn a_stalled_sealed_side_is_unhealthy_only_while_shreds_arrive() {
+    let halted = following(|t| {
+        t.drive.seconds_since_sealed = 600;
+        t.drive.seconds_since_shred = 600;
+    });
+    assert_eq!(halted.health(&Limits::default()), Health::Ok);
+    let stalled = following(|t| t.drive.seconds_since_sealed = 600);
+    assert_eq!(
+        why(&stalled),
+        ["the sealed side has not advanced while shreds arrive"]
+    );
+}
+
+/// Review finding I1: a stream that never delivers (wrong --ws) while every block seals from receipts is
+/// unhealthy from the start, not `Starting` for ever.
+#[test]
+fn a_stream_that_never_delivers_is_unhealthy_during_catch_up_too() {
+    let silent = following(|t| {
+        t.drive.orderer.seals_from_shreds = 0;
+        t.drive.seconds_since_shred = 900;
+        t.drive.receipts_since_shreds = 4_000;
+    });
+    assert_eq!(why(&silent), ["no shred while sealed blocks advance"]);
 }
 
 #[test]
@@ -284,9 +319,15 @@ async fn a_request_of_ten_megabytes_is_refused_and_closed() {
 async fn idle_connections_are_capped_and_do_not_slow_the_tick() {
     let (addr, status, _task) = listening().await;
     let mut idle = Vec::new();
+    // Past the kernel's queue a connect is refused or times out: that is the flood being turned away.
     for _ in 0..1_000 {
-        idle.push(TcpStream::connect(addr).await.unwrap());
+        if let Ok(Ok(conn)) =
+            tokio::time::timeout(Duration::from_millis(50), TcpStream::connect(addr)).await
+        {
+            idle.push(conn);
+        }
     }
+    assert!(idle.len() > 16, "{}", idle.len());
     // The cap's worth are held; a real client now is dropped or waits: it must not get a wrong answer.
     let during = ask(addr, "GET /healthz HTTP/1.1\r\n\r\n").await;
     assert!(
@@ -302,6 +343,26 @@ async fn idle_connections_are_capped_and_do_not_slow_the_tick() {
             .await
             .starts_with("HTTP/1.1 200")
     );
+}
+
+/// Review finding I3: a flood is accepted and closed, which costs a thread; it must not be a thread of the runtime
+/// that decodes sealed blocks and reads the shred stream. The listener has a thread and a runtime of its own,
+/// and ends when its guard is dropped.
+#[test]
+fn the_listener_runs_on_a_thread_of_its_own_and_ends_with_its_guard() {
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    // No tokio runtime on this thread: the listener brings its own.
+    let guard = serve_on_thread(listener, status, Limits::default()).unwrap();
+    let mut conn = std::net::TcpStream::connect(addr).unwrap();
+    std::io::Write::write_all(&mut conn, b"GET /healthz HTTP/1.1\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    std::io::Read::read_to_string(&mut conn, &mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    drop(guard);
+    // Dropping joined the thread: nobody listens any more.
+    assert!(std::net::TcpStream::connect(addr).is_err());
 }
 
 #[tokio::test]

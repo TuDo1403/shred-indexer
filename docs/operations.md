@@ -122,7 +122,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `stream_first_copies_differing_total` | the endpoint sent two different first shreds of one block |
 | `stream_gaps_total` *(tick)* | the stream skipped or reconnected |
 | `stream_connection_bytes` (gauge) | bytes on this connection; resets at every connect, so a gauge |
-| `since_shred_seconds` *(tick)* | no shred for that long: the stream is silent, or the chain is |
+| `since_shred_seconds`, `since_sealed_seconds` *(tick)* | no shred for that long: the stream is silent, or the chain is; no sealed block for that long while shreds arrive: the sealed node is behind or hung |
 | `orderer_*_total` *(tick)* | `rollbacks`: pending differed from a sealed block; `broken_blocks`: a shred was missing; `timestamp_mismatches`; `seals_from_receipts` rising while `seals_from_shreds` is flat: pending is not ahead |
 | `blocks_sealed_total` *(tick)*, `pending_tip_block`, `next_sealed_block`, `cleared_block` | the three blocks: pending is at the tip, the sealed side at `next_sealed`, its checks passed `cleared`. `cleared` flat while `next_sealed` moves: the run is condemned |
 | `stopped`, `stopped_block`, `condemned`, `condemned_block` | 1: see section 6 |
@@ -141,21 +141,23 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 
 `200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
 the run stopped on a cause; the run is condemned; the event log failed; a monitor shard is dead; the pending
-thread has not made its copy for 30 s (stuck); no shred for `--health-shred-silence` while blocks seal from
-receipts; the sealed side is more than 1,000 blocks behind pending. The last three are judged only after the
-first block sealed from shreds. A silent chain with no sealed blocks arriving is not a fault.
+thread has not made its copy for 30 s (stuck, judged only after the first block sealed from shreds); no shred for
+`--health-shred-silence` while blocks seal from receipts (judged from the start: shreds arrive during a
+catch-up too, so a `--ws` that never delivers is unhealthy at once); the sealed side took no block for 60 s while
+shreds arrive (its node is behind or hung). A halted chain, with no shreds and no sealed blocks, is not a fault.
 
 ## 10. The alerts (`deploy/prometheus/alerts.yml`)
 
-Each has a `for:`. What a normal start looks like: the run catches up from its snapshot, `since_shred_seconds` is
-large and receipts are applied (the rules for shreds need a first seal from shreds), the account check shows 0
-until the first periodic snapshot, and `/healthz` says `starting`.
+Each has a `for:`. What a normal start looks like: the run catches up from its snapshot, receipts are applied while
+shreds already arrive (`since_shred_seconds` is small), the account check shows 0 until the first periodic
+snapshot, and `/healthz` says `starting`.
 
 | Alert | First thing to check | On a normal start |
 |---|---|---|
 | `IndexerDown` (1 m) | `docker compose ps`; the exit code | the compose start period is 120 s; Prometheus scrapes every 5 s, so a start slower than a minute fires it: check the snapshot is of this chain |
 | `PendingThreadStuck` (1 m) | a stack of the process; CPU | not judged before the first block from shreds |
-| `NoShredWhileBlocksSeal` (1 m) | the WebSocket endpoint | not judged before the first block from shreds |
+| `NoShredWhileBlocksSeal` (1 m) | the WebSocket endpoint | none: shreds arrive during catch-up; fires at once for a `--ws` that never delivers |
+| `SealedSideStalled` (1 m) | the JSON-RPC endpoint: behind or hung | none |
 | `ShredStreamGaps` (5 m) | endpoint and network | none |
 | `Rollbacks` (5 m) | the `rollback:` lines; shred and receipt sources | none |
 | `RunStopped`, `RunCondemned` (1 m) | section 6 | none |

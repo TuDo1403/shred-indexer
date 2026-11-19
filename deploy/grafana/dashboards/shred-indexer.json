@@ -524,6 +524,15 @@
       "type": "prometheus",
       "uid": "prometheus"
      }
+    },
+    {
+     "refId": "D",
+     "expr": "shred_indexer_since_sealed_seconds",
+     "legendFormat": "since the sealed side last advanced (s)",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
     }
    ]
   },

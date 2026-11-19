@@ -32,6 +32,50 @@ use report::{LeadTimes, Stages, keep_slowest};
 /// stream is lost: pending is not ahead of the chain any more.
 pub const STREAM_LOST_AFTER: u64 = 60;
 
+/// How often the loop makes its [`DriveTick`] when the caller wants one, and how many of those pass between two
+/// status lines: the line stays at one a minute.
+const TICK: Duration = Duration::from_secs(5);
+const TICKS_PER_LINE: u32 = 12;
+
+/// What the loop holds that a status reader cannot reach: copied at the tick (see [`Step::Tick`]).
+#[derive(Debug, Clone)]
+pub struct DriveTick {
+    /// Sealed blocks the loop took.
+    pub blocks: u64,
+    /// The block pending is in.
+    pub pending_tip: u64,
+    /// The next block to seal.
+    pub next_sealed: u64,
+    /// The orderer's counters.
+    pub orderer: risex_order::Stats,
+    /// Gaps in the shred stream.
+    pub stream_gaps: u64,
+    /// Seconds since any shred arrived.
+    pub seconds_since_shred: u64,
+    /// Blocks in a row applied from receipts.
+    pub receipts_since_shreds: u64,
+    /// Shred to applied, cumulative.
+    pub applied: Histogram,
+    /// Sealed fetch requests given up after their timeout.
+    pub fetch_timeouts: u64,
+    /// Failed sealed fetch requests.
+    pub fetch_errors: u64,
+    /// The longest a block took to arrive, whole seconds.
+    pub stalled_seconds_max: u64,
+}
+
+/// What the loop hands its caller.
+#[derive(Debug)]
+pub enum Step<'a> {
+    /// A step in the order a `Follower` must apply it: with the time the shred that produced it arrived, when
+    /// there is one, and whether it is the last of those that are ready now (the end of a burst: a caller that
+    /// batches its work flushes there).
+    Item(&'a Ordered, Option<Instant>, bool),
+    /// The loop's figures, every few seconds, only when the caller asked for them (`ticks`). The caller's
+    /// reply is not looked at: a tick never ends the run.
+    Tick(Box<DriveTick>),
+}
+
 /// How long without any shred, while sealed blocks arrive, before the log says so; and how often after.
 const STREAM_SILENT: Duration = Duration::from_secs(10);
 
@@ -51,6 +95,9 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
 /// The sealed fetch, and with it the source's own tasks, runs on `fetch_on`: a block's receipts are
 /// megabytes of JSON to decode, and the runtime `drive` is polled by may be a thread kept for the shreds.
 ///
+/// With `ticks`, `on_item` also gets a [`Step::Tick`] every five seconds and the status line comes at every
+/// twelfth, with the same fields; without, nothing is built and the line comes every 60 s as before.
+///
 /// `extra` is read for the status line every 60 s: what the caller wants said beside the loop's own counters,
 /// so that the loop need not know the monitor. The digest fields of the report are left for the caller.
 #[expect(
@@ -59,7 +106,7 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
 )]
 // Eight because where the fetch runs is the caller's choice; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
-pub async fn drive<B: BlockSource + Send + 'static>(
+pub async fn drive_steps<B: BlockSource + Send + 'static>(
     start: u64,
     mut shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
@@ -68,7 +115,8 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     extra: impl Fn() -> String,
-    mut on_item: impl AsyncFnMut(&Ordered, Option<Instant>, bool) -> ControlFlow<()>,
+    ticks: bool,
+    mut on_item: impl AsyncFnMut(Step<'_>) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
     // The last block that rolled back, to tell a shred that came too late from one that never came,
@@ -106,8 +154,9 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     // Armed at the stop.
     let give_up = tokio::time::sleep(DRAIN_TIMEOUT);
     tokio::pin!(stop, hurry, give_up);
-    let period = Duration::from_secs(60);
+    let period = if ticks { TICK } else { Duration::from_secs(60) };
     let mut status = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    let mut ticked = 0u32;
 
     'follow: loop {
         // The shred this turn took, if it is one to time: when it was read from the socket, and what
@@ -229,20 +278,41 @@ pub async fn drive<B: BlockSource + Send + 'static>(
             }
             // The shreds are held back for this turn, and the fetch above was polled and was not ready.
             () = std::future::ready(()), if streak >= FAIR_AFTER => streak = 0,
-            _ = status.tick() => info!(
-                blocks = report.blocks,
-                pending_tip = orderer.pending_tip(),
-                stats = ?orderer.stats(),
-                stream_gaps = report.stream_gaps,
-                seconds_since_shred = shred_seen.elapsed().as_secs(),
-                receipts_since_shreds = report.receipts_since_shreds,
-                receipts_after_catch_up = report.receipts_after_catch_up,
-                shreds_after_rollback = report.shreds_after_rollback,
-                monitor = %extra(),
-                applied_p50_us = stages.shred_to_applied.quantile_us(500),
-                applied_p99_us = stages.shred_to_applied.quantile_us(990),
-                "following"
-            ),
+            _ = status.tick() => {
+                ticked += 1;
+                if ticks {
+                    let tick = DriveTick {
+                        blocks: report.blocks,
+                        pending_tip: orderer.pending_tip(),
+                        next_sealed: orderer.next_sealed(),
+                        orderer: *orderer.stats(),
+                        stream_gaps: report.stream_gaps,
+                        seconds_since_shred: shred_seen.elapsed().as_secs(),
+                        receipts_since_shreds: report.receipts_since_shreds,
+                        applied: stages.shred_to_applied.clone(),
+                        fetch_timeouts: fetch_stats.timeouts.load(Ordering::Relaxed),
+                        fetch_errors: fetch_stats.errors.load(Ordering::Relaxed),
+                        stalled_seconds_max: fetch_stats.stalled_seconds_max.load(Ordering::Relaxed),
+                    };
+                    let _ = on_item(Step::Tick(Box::new(tick))).await;
+                }
+                if !ticks || ticked.is_multiple_of(TICKS_PER_LINE) {
+                    info!(
+                        blocks = report.blocks,
+                        pending_tip = orderer.pending_tip(),
+                        stats = ?orderer.stats(),
+                        stream_gaps = report.stream_gaps,
+                        seconds_since_shred = shred_seen.elapsed().as_secs(),
+                        receipts_since_shreds = report.receipts_since_shreds,
+                        receipts_after_catch_up = report.receipts_after_catch_up,
+                        shreds_after_rollback = report.shreds_after_rollback,
+                        monitor = %extra(),
+                        applied_p50_us = stages.shred_to_applied.quantile_us(500),
+                        applied_p99_us = stages.shred_to_applied.quantile_us(990),
+                        "following"
+                    );
+                }
+            }
         }
         let items = out.len();
         for (at, item) in out.drain(..).enumerate() {
@@ -258,7 +328,12 @@ pub async fn drive<B: BlockSource + Send + 'static>(
             let began = Instant::now();
             // The shred whose turn this is, when it is one to time: what its transactions are measured from.
             let last = at + 1 == items;
-            let flow = on_item(&item, timed.as_ref().map(|(recv, _)| *recv), last).await;
+            let flow = on_item(Step::Item(
+                &item,
+                timed.as_ref().map(|(recv, _)| *recv),
+                last,
+            ))
+            .await;
             let took = began.elapsed();
             match item {
                 Ordered::Tx { .. } => {
@@ -303,6 +378,31 @@ pub async fn drive<B: BlockSource + Send + 'static>(
     report.fetch_errors = fetch_stats.errors.load(Ordering::Relaxed);
     report.stalled_seconds_max = fetch_stats.stalled_seconds_max.load(Ordering::Relaxed);
     Ok(report)
+}
+
+/// [`drive_steps`] for a caller that wants the steps only: no tick is made, and `on_item` is called as it
+/// always was.
+// Eight as `drive_steps`.
+#[allow(clippy::too_many_arguments)]
+pub async fn drive<B: BlockSource + Send + 'static>(
+    start: u64,
+    shreds: mpsc::Receiver<StreamItem>,
+    sealed: B,
+    poll: Duration,
+    fetch_on: &tokio::runtime::Handle,
+    stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
+    extra: impl Fn() -> String,
+    mut on_item: impl AsyncFnMut(&Ordered, Option<Instant>, bool) -> ControlFlow<()>,
+) -> eyre::Result<FollowReport> {
+    let steps = async |step: Step<'_>| match step {
+        Step::Item(item, received, last) => on_item(item, received, last).await,
+        Step::Tick(_) => ControlFlow::Continue(()),
+    };
+    drive_steps(
+        start, shreds, sealed, poll, fetch_on, stop, hurry, extra, false, steps,
+    )
+    .await
 }
 
 /// How many shreds in a row the loop takes before its next turn goes to the sealed fetch: the select takes a

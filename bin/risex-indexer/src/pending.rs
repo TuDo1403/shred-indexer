@@ -23,11 +23,12 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
 
 use crate::{
-    drive::{FollowReport, drive},
+    drive::{FollowReport, Step, drive_steps},
     exact::Exact,
     monitor::{Monitor, MonitorReport},
     reducer::Reducer,
     sealed::{Progress, ToSealed},
+    status::{Status, Ticked},
 };
 
 /// The pending side, from the snapshot the run started at to the end of the run.
@@ -42,6 +43,8 @@ pub(crate) struct PendingSide {
     pub(crate) progress: Arc<Progress>,
     /// Sets the marks a shred's storage words settle, when the run has the layout files.
     pub(crate) exact: Option<Exact>,
+    /// Where the copy of what only this side owns is left at the status tick; none without `--metrics`.
+    pub(crate) status: Option<Arc<Status>>,
 }
 
 /// How the pending side ended.
@@ -81,6 +84,7 @@ impl PendingSide {
             to,
             progress,
             mut exact,
+            status: readers,
         } = self;
         let contracts = reducer.state.contracts();
         let mut pending_errors = 0;
@@ -103,7 +107,26 @@ impl PendingSide {
                 |live| format!("{live} sealed_backlog={backlog}"),
             )
         };
-        let on_item = async |item: &Ordered, received: Option<Instant>, last: bool| {
+        let on_item = async |step: Step<'_>| {
+            let (item, received, last) = match step {
+                Step::Item(item, received, last) => (item, received, last),
+                // The only thing done for a reader, and only at the tick: nothing is added per step.
+                Step::Tick(drive) => {
+                    if let Some(readers) = &readers {
+                        readers.tick(Ticked {
+                            at: Instant::now(),
+                            drive: *drive,
+                            sealed_backlog: to.max_capacity() - to.capacity(),
+                            sealed_backlog_max,
+                            pending_errors,
+                            markets: 0,
+                            markets_without_mark: 0,
+                            monitor_dead: monitor.as_ref().and_then(Monitor::dead),
+                        });
+                    }
+                    return ControlFlow::Continue(());
+                }
+            };
             // The sealed side ended the run: nothing more is applied. With no item coming, the stop below
             // ends the loop.
             if to.is_closed() {
@@ -221,7 +244,7 @@ impl PendingSide {
         let hurry_or_closed = async {
             tokio::select! { () = hurry.clone() => {}, () = to.closed() => {}, }
         };
-        let mut followed = drive(
+        let mut followed = drive_steps(
             start,
             shreds,
             sealed,
@@ -230,6 +253,7 @@ impl PendingSide {
             stop,
             hurry_or_closed,
             status,
+            readers.is_some(),
             on_item,
         )
         .await?;
@@ -557,6 +581,7 @@ mod tests {
             to,
             progress: std::sync::Arc::new(Progress::new(99)),
             exact: None,
+            status: None,
         };
         let (_shreds_to, shreds) = tokio::sync::mpsc::channel(1);
         let handle = tokio::runtime::Handle::current();

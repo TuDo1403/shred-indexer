@@ -15,6 +15,8 @@ pub struct Histogram {
     counts: [u64; BUCKETS],
     count: u64,
     max_us: u64,
+    /// Every sample added up, for the `_sum` of a Prometheus histogram: one add per `record`.
+    sum_us: u64,
 }
 
 impl Default for Histogram {
@@ -23,6 +25,7 @@ impl Default for Histogram {
             counts: [0; BUCKETS],
             count: 0,
             max_us: 0,
+            sum_us: 0,
         }
     }
 }
@@ -69,6 +72,27 @@ impl Histogram {
         self.counts[bucket(us)] += 1;
         self.count += 1;
         self.max_us = self.max_us.max(us);
+        self.sum_us = self.sum_us.saturating_add(us);
+    }
+
+    /// The sum of every duration recorded, in microseconds.
+    pub const fn sum_us(&self) -> u64 {
+        self.sum_us
+    }
+
+    /// Every bucket as its upper bound in microseconds and its count, in rising order. The last bucket takes
+    /// everything above the range, so its bound is `u64::MAX`.
+    pub fn buckets(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.counts.iter().enumerate().map(|(i, n)| {
+            (
+                if i == BUCKETS - 1 {
+                    u64::MAX
+                } else {
+                    upper_bound(i)
+                },
+                *n,
+            )
+        })
     }
 
     /// Adds what `other` counted.
@@ -77,6 +101,7 @@ impl Histogram {
             *mine += theirs;
         }
         self.count += other.count;
+        self.sum_us = self.sum_us.saturating_add(other.sum_us);
         self.max_us = self.max_us.max(other.max_us);
     }
 
@@ -163,6 +188,31 @@ mod tests {
             assert!(got >= exact && got * 8 <= exact * 9, "{got} for {exact}");
         }
         assert_eq!(s.p999_us, 1000); // capped at the largest value recorded
+    }
+
+    #[test]
+    fn the_buckets_add_up_to_the_count_and_the_sum_is_exact() {
+        let mut h = Histogram::default();
+        for us in [0, 3, 40, 900, 900, 12_000] {
+            h.record(Duration::from_micros(us));
+        }
+        h.record(Duration::from_secs(48 * 3600));
+        let buckets: Vec<_> = h.buckets().collect();
+        assert_eq!(buckets.len(), BUCKETS);
+        assert_eq!(
+            buckets.iter().map(|(_, n)| n).sum::<u64>(),
+            h.summary().count
+        );
+        // Bounds rise, and a sample is counted in the first bucket whose bound holds it.
+        assert!(buckets.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(
+            buckets.iter().find(|(_, n)| *n == 2).map(|b| b.0 >= 900),
+            Some(true)
+        );
+        assert_eq!(
+            h.sum_us(),
+            3 + 40 + 900 + 900 + 12_000 + 48 * 3600 * 1_000_000
+        );
     }
 
     #[test]

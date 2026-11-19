@@ -12,6 +12,7 @@ pub mod run;
 pub mod scan;
 mod sealed;
 pub mod start;
+pub mod status;
 mod storage;
 
 pub use risex_monitor::{latency, monitor};

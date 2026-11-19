@@ -1,6 +1,6 @@
 //! The index's keys and the reads of what the store holds (register row 84): keys sort as the numbers they
 //! hold, for every value; a value that does not parse is `IndexError::Corrupt`.
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(clippy::unwrap_used, clippy::type_complexity, missing_docs)]
 
 use std::path::Path;
 
@@ -144,4 +144,105 @@ fn a_coverage_that_is_not_whole_ranges_is_corrupt() {
         index.coverage(Table::Kind),
         Err(IndexError::Corrupt("coverage"))
     ));
+}
+
+// ---- keys of a length the tables do not have
+
+/// Every read that walks a table's keys, on a store that holds one key of the wrong length under the prefix
+/// the read looks for: an error, never a panic and never a position read out of the wrong bytes. The extra
+/// bytes of a key are 0x00, 0x80 or 0xff, so that the key lies where the walk goes, in either direction.
+#[test]
+fn a_key_of_the_wrong_length_is_corrupt_and_never_a_panic() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    type Read = fn(&Index) -> Result<usize, IndexError>;
+    let user = 5u32;
+    let hash = B256::repeat_byte(0x33);
+    let topic = B256::repeat_byte(0x44);
+    let address = Address::repeat_byte(0x55);
+    // The table, its covered table if any, the bytes every key of it starts with, the right length, and the
+    // reads that walk it.
+    let cases: Vec<(&str, Option<Table>, Vec<u8>, usize, Vec<(&str, Read)>)> = vec![
+        (
+            "acct",
+            None,
+            user.to_be_bytes().to_vec(),
+            10,
+            vec![
+                ("oldest first", |i| {
+                    i.account_txs(5, None, false, 10).map(|v| v.len())
+                }),
+                ("newest first", |i| {
+                    i.account_txs(5, None, true, 10).map(|v| v.len())
+                }),
+            ],
+        ),
+        (
+            "txh",
+            None,
+            hash[..8].to_vec(),
+            14,
+            vec![("candidates", |i| {
+                i.tx_candidates(B256::repeat_byte(0x33)).map(|v| v.len())
+            })],
+        ),
+        (
+            "kind",
+            Some(Table::Kind),
+            topic[..4].to_vec(),
+            8,
+            vec![("blocks with", |i| {
+                i.blocks_with(B256::repeat_byte(0x44), 0, 1_000, 10)
+                    .map(|v| v.len())
+            })],
+        ),
+        (
+            "inex",
+            Some(Table::Inex),
+            user.to_be_bytes().to_vec(),
+            13,
+            vec![("inexact", |i| i.inexact(5, 0, 1_000).map(|v| v.len()))],
+        ),
+        (
+            "pend",
+            None,
+            address.as_slice().to_vec(),
+            26,
+            vec![("pending", |i| {
+                i.pending(Address::repeat_byte(0x55)).map(|v| v.len())
+            })],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (table, covered, prefix, right, reads) in &cases {
+        for len in [prefix.len(), right - 1, right + 1, right + 6] {
+            for filler in [0x00u8, 0x80, 0xff] {
+                for (read_name, read) in reads {
+                    let (dir, index) = open();
+                    if let Some(covered) = covered {
+                        index.write(index.batch(), &[(*covered, 0, 1_000)]).unwrap();
+                    }
+                    drop(index);
+                    let mut key = prefix.clone();
+                    key.resize(len, filler);
+                    let index = plant(dir.path(), table, &key, &[1]);
+                    let outcome = catch_unwind(AssertUnwindSafe(|| read(&index)));
+                    match outcome {
+                        Err(_) => failures.push(format!("{table}, {len} bytes of 0x{filler:02x}, {read_name}: a panic")),
+                        // A key that the walk does not reach says nothing; one it reads is an error.
+                        Ok(Ok(found)) if found > 0 => failures.push(format!(
+                            "{table}, {len} bytes of 0x{filler:02x}, {read_name}: read as {found} entries"
+                        )),
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} reads:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

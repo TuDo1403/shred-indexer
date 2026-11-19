@@ -96,3 +96,17 @@ fn an_unwritable_report_is_a_warning() {
     std::fs::write(&file, "x").unwrap();
     write_report_file(&file.join("under"), "{}");
 }
+
+/// The monitor opens its output under `--out` before the run writes anything there: taking the run's locks
+/// makes the directory, so a first start in an empty volume does not fail on it (found running the image).
+#[test]
+fn taking_the_locks_makes_the_out_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = risex_indexer::run::RunPaths {
+        out_snapshot: dir.path().join("state.snap"),
+        out: dir.path().join("out"),
+        log: None,
+    };
+    let _held = paths.lock().unwrap();
+    assert!(dir.path().join("out").is_dir());
+}

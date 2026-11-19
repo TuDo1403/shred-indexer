@@ -56,6 +56,8 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
     // The reference: where the current doubt began, how many times it was announced, whether the run went on
     // past a cause, whether pending's state is a stand-in.
     let (mut since, mut announced, mut condemned, mut lost) = (None::<u64>, 0, false, false);
+    // The newest block of a failure or stop in the doubt: the checks must reach it to settle.
+    let mut until = 0;
     for op in ops {
         match *op {
             Op::Failed(b) | Op::Stopped(b) | Op::Condemned(b) => {
@@ -74,9 +76,14 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                         Told::Nothing,
                         "a doubt already told is not told again"
                     );
+                    // A first condemnation also raises it, but nothing settles a condemned run.
+                    if !matches!(op, Op::Condemned(_)) {
+                        until = until.max(b);
+                    }
                 } else {
                     prop_assert_eq!(told, Told::Suspect(at(b)));
                     since = Some(b);
+                    until = b;
                     announced += 1;
                     prop_assert_eq!(announced, 1, "a doubt is announced once");
                     hit(match op {
@@ -89,13 +96,13 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
             Op::SealedThrough(cleared) => {
                 let told = trust.sealed_through(cleared);
                 match (since, condemned) {
-                    (Some(b), false) if b <= cleared => {
+                    (Some(_), false) if until <= cleared => {
                         prop_assert_eq!(told, Told::Settled);
                         hit(&SETTLED);
                         since = None;
                         announced = 0;
                     }
-                    (Some(b), true) if b <= cleared => {
+                    (Some(_), true) if until <= cleared => {
                         prop_assert_eq!(told, Told::Nothing, "never settled after a condemnation");
                         hit(&REFUSED_WHILE_CONDEMNED);
                     }
@@ -113,6 +120,7 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                         let cause = trust.suspect().unwrap();
                         prop_assert_eq!(told, Told::Suspect(cause));
                         since = Some(cause.block);
+                        until = cause.block;
                         announced = 1;
                         hit(&TOLD_AGAIN_AFTER_ROLLBACK);
                     } else {
@@ -164,6 +172,23 @@ fn a_doubt_is_settled_only_once_the_checks_passed_its_block() {
     assert_eq!(trust.sealed_through(4), Told::Nothing);
     assert_eq!(trust.sealed_through(5), Told::Settled);
     assert_eq!(trust.sealed_through(6), Told::Nothing);
+    assert_eq!(trust, Trust::default());
+}
+
+/// Found by the model of `bin/risex-indexer/tests/trust_model.rs`: a transaction fails at block 10 and another
+/// at block 11 (pending runs ahead of the sealed side), then the sealed side passes block 10. The doubt began
+/// at 10, but the failure at 11 is in pending's state and the sealed side has not looked at it: the consumer
+/// is not told the doubt is over before the checks reach block 11. Before the fix it was told at block 10,
+/// and a failure that the sealed side then finds clean (the pending state differing from the sealed one) was
+/// never told again.
+#[test]
+fn a_doubt_is_not_settled_while_a_later_failure_is_unchecked() {
+    let mut trust = Trust::default();
+    assert_eq!(trust.failed(at(10)), Told::Suspect(at(10)));
+    assert_eq!(trust.failed(at(11)), Told::Nothing);
+    assert_eq!(trust.sealed_through(10), Told::Nothing);
+    assert_eq!(trust.suspect(), Some(at(10)), "the doubt still began at 10");
+    assert_eq!(trust.sealed_through(11), Told::Settled);
     assert_eq!(trust, Trust::default());
 }
 

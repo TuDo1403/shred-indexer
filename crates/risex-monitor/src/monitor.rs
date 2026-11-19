@@ -454,7 +454,7 @@ impl Monitor {
 
     /// The sealed side ended before it answered a rollback: pending's state is a stand-in, and nothing is
     /// published from it ([`Monitor::may_publish`]).
-    pub const fn rollback_lost(&mut self) {
+    pub fn rollback_lost(&mut self) {
         self.trust.rolled_back(false);
     }
 

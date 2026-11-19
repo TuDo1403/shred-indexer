@@ -4024,6 +4024,7 @@ dependencies = [
  "risex-views",
  "serde",
  "serde_json",
+ "stateright",
  "tempfile",
  "tokio",
  "tracing",

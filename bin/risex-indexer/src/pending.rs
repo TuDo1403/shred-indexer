@@ -20,7 +20,7 @@ use risex_source::{BlockSource, shred::StreamItem};
 use risex_state::state::{Contracts, State};
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 use crate::{
     drive::{FollowReport, Step, drive_steps},
@@ -231,6 +231,8 @@ impl PendingSide {
                 }
             }
             if let Some(shard) = monitor.as_ref().and_then(Monitor::dead) {
+                // Logged where it is found: the run's error text only comes after the drain.
+                error!("monitor shard {shard} ended: its verdicts stopped");
                 dead_shard = Some(shard);
                 return ControlFlow::Break(());
             }

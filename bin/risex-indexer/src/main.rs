@@ -464,10 +464,20 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     if let Some(task) = listener {
         task.abort();
     }
-    let mut report = report?;
+    // An ended run leaves its report in `--out` whatever way it ended.
+    let mut report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            let json = serde_json::json!({ "error": format!("{error:#}") });
+            risex_indexer::run::write_report_file(&paths.out, &json.to_string());
+            return Err(error);
+        }
+    };
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);
     report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    let json = serde_json::to_string_pretty(&report)?;
+    println!("{json}");
+    risex_indexer::run::write_report_file(&paths.out, &json);
     Ok(ExitCode::from(report.exit_code()))
 }
 

@@ -262,6 +262,18 @@ fn fill_report(report: &mut RunReport, pending: PendingEnd, sealed: &Reducer, en
     report.states_equal = pending.reducer.state == sealed.state;
 }
 
+/// Writes the run's report, as the JSON printed on stdout or `{"error": ...}` when the run ended in an error, to
+/// `<out>/report.json`. Best effort: the run's own result and exit code do not depend on it, so a failure is a
+/// warning. A report of a run that ended in an error holds that error only: the sealed side's report is
+/// not handed back with it.
+pub fn write_report_file(out: &std::path::Path, json: &str) {
+    let written =
+        std::fs::create_dir_all(out).and_then(|()| std::fs::write(out.join("report.json"), json));
+    if let Err(error) = written {
+        tracing::warn!(%error, out = %out.display(), "the report could not be written");
+    }
+}
+
 /// The layout files of the run, read, when it has them.
 fn load_exact(
     options: &RunOptions,

@@ -18,7 +18,7 @@ use std::{
     path::Path,
 };
 
-use alloy::primitives::{Address, B256, Bytes, keccak256};
+use alloy::primitives::{Address, B256, Bytes, Log, keccak256};
 use common::{TRACKED, block, meta};
 use proptest::prelude::*;
 use risex_log::{
@@ -60,6 +60,8 @@ fn asked<R>(f: impl FnOnce() -> R) -> (R, usize) {
     let result = f();
     (result, ASKED.with(Cell::get))
 }
+
+use risex_source::{Block, TxLogs};
 
 // ---- generated blocks
 
@@ -175,6 +177,39 @@ proptest! {
         prop_assert!(within(reserved, bytes.len()), "{reserved} bytes for {}", bytes.len());
         if let Ok(read) = result {
             prop_assert_eq!(encoded(&read), bytes);
+        }
+    }
+}
+
+// ---- from a block of the source
+
+proptest! {
+    /// A log's index counts from the transaction's first, which a node can put anywhere in 32 bits: the
+    /// logs are kept, with an index that does not wrap, or refused, and nothing panics.
+    #[test]
+    fn a_transaction_that_starts_near_the_top_of_the_log_indexes_does_not_panic(
+        first in prop_oneof![Just(u32::MAX), Just(u32::MAX - 1), Just(u32::MAX - 3), any::<u32>()],
+        logs in 0..5usize,
+    ) {
+        let block = Block {
+            parent_hash: None,
+            number: 1,
+            hash: B256::ZERO,
+            timestamp: 1,
+            txs: vec![TxLogs {
+                tx_index: 0,
+                tx_hash: B256::ZERO,
+                from: Address::ZERO,
+                first_log_index: first,
+                logs: (0..logs)
+                    .map(|_| Log::new_unchecked(TRACKED[0], vec![], Bytes::new()))
+                    .collect(),
+            }],
+        };
+        let stored = LoggedBlock::from_block(&block, &TRACKED);
+        prop_assert_eq!(stored.txs.len(), usize::from(logs > 0));
+        for tx in &stored.txs {
+            prop_assert_eq!(tx.logs.first().map(|l| l.log_index), Some(first));
         }
     }
 }

@@ -4052,6 +4052,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "criterion",
+ "proptest",
  "risex-source",
  "serde",
  "tempfile",

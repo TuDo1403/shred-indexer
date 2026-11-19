@@ -28,7 +28,7 @@ use crate::{
     monitor::{Monitor, MonitorReport},
     reducer::Reducer,
     sealed::{Progress, ToSealed},
-    status::{Status, Ticked},
+    status::{Status, Ticked, marks},
 };
 
 /// The pending side, from the snapshot the run started at to the end of the run.
@@ -113,14 +113,15 @@ impl PendingSide {
                 // The only thing done for a reader, and only at the tick: nothing is added per step.
                 Step::Tick(drive) => {
                     if let Some(readers) = &readers {
+                        let (markets, markets_without_mark) = marks(&reducer.state);
                         readers.tick(Ticked {
                             at: Instant::now(),
                             drive: *drive,
                             sealed_backlog: to.max_capacity() - to.capacity(),
                             sealed_backlog_max,
                             pending_errors,
-                            markets: 0,
-                            markets_without_mark: 0,
+                            markets,
+                            markets_without_mark,
                             monitor_dead: monitor.as_ref().and_then(Monitor::dead),
                         });
                     }

@@ -7,15 +7,15 @@ use std::{future::pending, ops::ControlFlow, sync::Arc, time::Duration};
 
 use alloy::primitives::B256;
 use common::{
-    SNAPSHOT_HASH, START, VecSource, blocks, capture, options, own_snapshot, paths, state,
-    with_snapshot_block,
+    ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, options, own_snapshot, paths,
+    state, with_snapshot_block,
 };
 use risex_indexer::{
     drive::{Step, drive, drive_steps},
     run::BookConfigs,
     run::run_with_status,
     start::choose_start,
-    status::Status,
+    status::{Status, check_accounts, marks},
 };
 use risex_source::shred::StreamStats;
 use tokio::sync::mpsc;
@@ -146,4 +146,93 @@ async fn a_run_leaves_its_figures_in_the_status_and_its_report_is_unchanged() {
     assert_eq!(ticked.drive.orderer.seals_from_receipts, 2);
     assert_eq!(read.cleared, START + 1);
     assert_eq!((read.stopped, read.condemned), (None, None));
+}
+
+/// A state with a market that has no mark counts it, one that has not been seeded at all included.
+#[test]
+fn a_market_without_a_mark_is_counted() {
+    let mut state = state();
+    assert_eq!(marks(&state), (0, 0));
+    state.set_market(
+        2,
+        risex_state::state::Market {
+            step_size: 1,
+            step_price: 1,
+            max_leverage: 10,
+            maintenance_margin_factor: alloy::primitives::U256::ZERO,
+            quote_token: TOKEN,
+            open_interest: 0,
+            funding: Default::default(),
+        },
+    );
+    assert_eq!(marks(&state), (1, 1), "no feed has ever priced it");
+}
+
+/// An account below zero is counted, one at zero is not, and the count touches nothing in the state.
+#[test]
+fn an_account_below_zero_is_counted() {
+    let mut state = state();
+    state.register(ALICE, 9);
+    state.set_token_decimals(TOKEN, 6);
+    assert_eq!(check_accounts(&state), (0, 0));
+    state.set_balance(
+        TOKEN,
+        9,
+        alloy::primitives::I256::try_from(-3_000_000).unwrap(),
+    );
+    let before = state.clone();
+    assert_eq!(check_accounts(&state), (1, 0));
+    assert!(state == before);
+}
+
+/// The periodic snapshot checks the copy it writes on its own thread and leaves the result in the status;
+/// the file it writes is the file a run without a status writes.
+#[tokio::test(start_paused = true)]
+async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
+    async fn run_with(status: Option<Arc<Status>>) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = own_snapshot(dir.path());
+        let mut start_state = state();
+        start_state.register(ALICE, 9);
+        start_state.set_token_decimals(TOKEN, 6);
+        start_state.set_balance(
+            TOKEN,
+            9,
+            alloy::primitives::I256::try_from(-30_000_000_000_000_000_000_i128).unwrap(),
+        );
+        risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &start_state).unwrap();
+        let start = choose_start(Some(&snapshot), None).unwrap();
+        let mut options = options();
+        options.snapshot_every = 1;
+        let (_keep, shreds) = mpsc::channel(1);
+        Box::pin(run_with_status(
+            &paths(dir.path()),
+            &options,
+            start,
+            shreds,
+            VecSource {
+                blocks: with_snapshot_block(blocks(2)),
+                latency: Duration::ZERO,
+            },
+            &NoBook,
+            tokio::time::sleep(Duration::from_secs(2)),
+            pending(),
+            None,
+            status,
+        ))
+        .await
+        .unwrap();
+        std::fs::read(paths(dir.path()).out_snapshot).unwrap()
+    }
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let with = run_with(Some(Arc::clone(&status))).await;
+    let without = run_with(None).await;
+    assert!(with == without, "the snapshot differs");
+    let read = status.read();
+    assert!(
+        read.checked_block >= START,
+        "the check never ran: {}",
+        read.checked_block
+    );
+    assert_eq!((read.negative_collateral, read.unknown), (1, 0));
 }

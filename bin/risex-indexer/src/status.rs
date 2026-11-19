@@ -14,6 +14,7 @@ use std::{
 
 use risex_log::LogStats;
 use risex_source::shred::StreamStats;
+use risex_state::state::State;
 
 use crate::{drive::DriveTick, monitor::Live, sealed::Progress};
 
@@ -147,6 +148,41 @@ pub struct Snapshot {
     pub unknown: u64,
     /// The block the two above were counted at; 0 while no state was checked yet.
     pub checked_block: u64,
+}
+
+/// The markets `state` holds and those among them with no mark at the state's time: a feed older than its
+/// maximum age, or never seeded. A loop over tens of markets, made at the tick.
+pub fn marks(state: &State) -> (u32, u32) {
+    let (mut markets, mut without) = (0, 0);
+    for (id, _) in state.markets() {
+        markets += 1;
+        without += u32::from(state.prices(id).is_none());
+    }
+    (markets, without)
+}
+
+/// Accounts of `state` whose total collateral is below zero, and accounts whose risk facts are unknown.
+/// One pass over every account (`risex_views::sweep`): it runs where a copy of the state is already being
+/// written, never on either loop.
+pub fn check_accounts(state: &State) -> (u64, u64) {
+    let (mut negative, mut unknown) = (0, 0);
+    for view in risex_views::sweep(state) {
+        match view.balances {
+            Some(balances) => negative += u64::from(balances.collateral.is_negative()),
+            None => unknown += 1,
+        }
+    }
+    (negative, unknown)
+}
+
+impl SealedCounters {
+    /// Leaves the result of [`check_accounts`] on `state` as of `block`.
+    pub(crate) fn checked(&self, state: &State, block: u64) {
+        let (negative, unknown) = check_accounts(state);
+        self.negative_collateral.store(negative, Relaxed);
+        self.unknown.store(unknown, Relaxed);
+        self.checked_block.store(block, Relaxed);
+    }
 }
 
 impl Snapshot {

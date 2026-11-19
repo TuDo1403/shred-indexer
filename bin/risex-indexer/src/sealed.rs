@@ -29,6 +29,7 @@ use crate::{
     latency::Histogram,
     options::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped},
     reducer::Reducer,
+    status::Status,
     storage::read_words,
 };
 
@@ -151,6 +152,8 @@ pub(crate) struct SealedSide<'a, G> {
     since_snapshot: u64,
     /// The copies of the sealed state handed to periodic snapshot writes.
     snapshot_copy: Histogram,
+    /// Where the periodic snapshot's check of the accounts and its failures are left, when the run has one.
+    status: Option<Arc<Status>>,
 }
 
 /// How the sealed side ended.
@@ -202,7 +205,14 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             writing: None,
             since_snapshot: 0,
             snapshot_copy: Histogram::default(),
+            status: None,
         }
+    }
+
+    /// The run's status, where the periodic snapshot leaves its figures.
+    pub(crate) fn with_status(mut self, status: Option<Arc<Status>>) -> Self {
+        self.status = status;
+        self
     }
 
     /// Ends when the channel closes (the pending side ended) or when the run ends itself: a stop cause with

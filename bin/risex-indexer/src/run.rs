@@ -166,7 +166,8 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         log_ref,
         header,
         Arc::clone(&progress),
-    );
+    )
+    .with_status(status.clone());
     let fetch_on = tokio::runtime::Handle::current();
     let both = async {
         if options.pending_thread {

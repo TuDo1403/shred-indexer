@@ -1,0 +1,218 @@
+# Running the indexer
+
+How to start, watch, restart and upgrade `shred-indexer run`. Written from the code (`bin/risex-indexer/src`)
+and from running the image against mainnet (`docs/audit/2026-11-operations.md`). The design notes in
+`bin/risex-indexer/DESIGN.md` are the longer story.
+
+## 1. What it is, in operating terms
+
+One process, `shred-indexer run`, follows RISE mainnet from a state snapshot: it catches up from sealed blocks,
+then applies shreds as they arrive. Every `--snapshot-every` sealed blocks (600) it writes the sealed state to
+`--out-snapshot`. With `--log` it also keeps an event log (the logs of the tracked contracts of every sealed
+block) and history snapshots. `--metrics <addr>` serves `GET /metrics` (Prometheus) and `GET /healthz`.
+
+It is a single instance: two runs on the same `--out-snapshot` or `--log` are refused (a lock file).
+The process never restarts itself; whoever supervises it decides (section 6).
+
+## 2. First start
+
+1. **A state snapshot** is needed: `--snapshot` (or, with `--log`, the event log's own history). Make one with
+   `risex-audit bootstrap`, which reads the whole state from an archive node at one block. It takes 15 to 25 minutes.
+   Pick a recent block (`cast block-number --rpc-url https://rpc.risechain.com`):
+
+   ```bash
+   docker build -t shred-indexer:local .
+   docker run --rm -v shred-indexer-mainnet:/data --entrypoint risex-audit shred-indexer:local bootstrap \
+     --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json \
+     --rpc https://archive.rpc.risechain.com --block <BLOCK> --out /data/state.snap
+   ```
+
+   It exits 1 when a book failed to import: do not use that snapshot.
+2. **Start the stack** (the indexer, Prometheus, Grafana):
+
+   ```bash
+   docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d
+   ```
+
+3. **A normal start** logs `starting state chosen`, `serving /metrics and /healthz`, `running from the snapshot`,
+   `shred stream connected`. `/healthz` answers `200 starting: N blocks behind` while it catches up from the
+   snapshot, then `200 ok` from the first block sealed from shreds. Catch-up applies sealed blocks from their
+   receipts: about 16 blocks a second over the public endpoint (measured), against a chain that makes about five, so
+   a snapshot a day old takes most of a day to catch up. Bootstrap a recent block, or start with `--log` over a log
+   that is current (replaying a log is about a second an hour). The first
+   figures for the two invariant gauges (below) appear after the first periodic snapshot, 600 sealed blocks in.
+   The compose health check allows 120 s before it counts failures.
+
+## 3. What must exist on disk
+
+| Path (in the image) | What | Made by |
+|---|---|---|
+| `config/<env>.toml`, `config/versions.toml` | chain id and tracked addresses; which contracts version from which block | in the repository (mainnet only) |
+| `audit/roots.toml`, `audit/layout/layout.json` | storage roots and layout, so marks the reducer cannot know are set from storage | in the repository |
+| `/data/state.snap` | the state to start from, and where the run writes its periodic and final snapshots | `risex-audit bootstrap`, then the run |
+
+## 4. The data directory (`/data`)
+
+| Path | What | Grows |
+|---|---|---|
+| `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
+| `out/report.json` | the report: the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
+| `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
+| `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`) | with liquidation changes |
+| `log/segments/*.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written | see section 12 |
+| `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
+| `log/anchors/*.snap` | the state the log can replay from; the run registers its own start snapshot | one per start |
+| `log/LOCK`, `log/index/` | the writer's lock; the index store, if `shred-indexer index` is run | see section 12 |
+
+## 5. The flags that matter
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--snapshot`, `--out-snapshot` | | where to start from, where to write |
+| `--snapshot-every` | 600 | sealed blocks between snapshot writes; also how old the account check gets |
+| `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved): for verification only |
+| `--log`, `--history-every` | none, 3,600 | the event log; history snapshots |
+| `--monitor`, `--shards`, `--monitor-out` | off, 1 | the liquidatable-account monitor |
+| `--layout`, `--roots` | none | together: marks set from storage |
+| `--metrics <addr>` | off | the endpoint; `0.0.0.0:9184` in the image, published on localhost only |
+| `--health-shred-silence` | 30 | seconds without a shred, while blocks seal from receipts, before `/healthz` says 503 |
+| `--seconds` | none | stop after this long (tests) |
+
+The endpoint has no authentication and no TLS: it binds `127.0.0.1` unless told otherwise, reads at most 4,096
+bytes of a request within 2 s, serves 16 connections at once and closes after each answer. Do not publish it.
+
+## 6. Restart: what to do after each way a run ends
+
+Stopping: SIGTERM or Ctrl-C asks for a stop; the run keeps applying the shreds of the block pending is in and
+fetches sealed blocks until what pending holds is sealed (up to 60 s), then writes the snapshot. A second signal
+ends the wait (exit 3). Compose waits 90 s.
+
+| How it ended | Exit | What is on disk | What to do |
+|---|---|---|---|
+| Clean stop | 0 | final snapshot at the last sealed block | start again |
+| Errors were recorded, pending differed from sealed at the end, the stream was lost, or the run stopped before a block sealed from shreds | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`); usually start again |
+| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the `stop` line in the log and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 11 for an upgrade) |
+| The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
+| Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead monitor shard, a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
+| Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
+| **Condemned** (`--on-error continue` went on past a cause) | whatever the end gives | no snapshot is written from the first cause on (`cleared` stands still) | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
+
+The compose file sets `restart: "no"`: a stop on a cause must not restart into the same cause, and a restart
+loop would hide it. A supervisor that restarts on exit 0, 1 (not an error line you have not read) and 3 only is
+reasonable; never on 2.
+
+A restart from a snapshot of an old block is not a fault: `/healthz` says `starting` until the first block seals
+from shreds.
+
+## 7. Exit codes
+
+0 clean; 1 errors recorded, pending differed from the sealed state, the stream was lost, or the run failed to
+start or ended in an error; 2 stopped on a cause, no snapshot written; 3 the drain did not finish (the snapshot is
+of the last sealed block). `follow`, `backfill` and `index` have their own (see `--help`).
+
+## 8. The metrics
+
+All `shred_indexer_*`; the list is a table in `bin/risex-indexer/tests/metrics.rs`, and
+`scripts/check-metrics.sh` fails when the dashboard or the rules name one that is not there. Figures from the
+pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
+
+| Metric | Bad value means |
+|---|---|
+| `stream_malformed_total`, `stream_rpc_errors_total` | the endpoint sends frames that are not shreds, or rejects the subscription |
+| `stream_first_copies_differing_total` | the endpoint sent two different first shreds of one block |
+| `stream_gaps_total` *(tick)* | the stream skipped or reconnected |
+| `stream_connection_bytes` (gauge) | bytes on this connection; resets at every connect, so a gauge |
+| `since_shred_seconds` *(tick)* | no shred for that long: the stream is silent, or the chain is |
+| `orderer_*_total` *(tick)* | `rollbacks`: pending differed from a sealed block; `broken_blocks`: a shred was missing; `timestamp_mismatches`; `seals_from_receipts` rising while `seals_from_shreds` is flat: pending is not ahead |
+| `blocks_sealed_total` *(tick)*, `pending_tip_block`, `next_sealed_block`, `cleared_block` | the three blocks: pending is at the tip, the sealed side at `next_sealed`, its checks passed `cleared`. `cleared` flat while `next_sealed` moves: the run is condemned |
+| `stopped`, `stopped_block`, `condemned`, `condemned_block` | 1: see section 6 |
+| `sealed_backlog_messages`, `sealed_backlog_max_messages` *(tick)* | the sealed side is behind; 1,024 is a full queue, which stops pending |
+| `pending_errors_total` | transactions in shreds that pending could not apply (they may roll back) |
+| `fetch_timeouts_total`, `fetch_errors_total`, `fetch_stalled_max_seconds` | the JSON-RPC endpoint; the stall maximum never falls until restart |
+| `log_written_total`, `log_dropped_total`, `log_skipped_known_total`, `log_segments_sealed_total`, `log_gaps_total`, `log_failed` | `dropped`: the writer's queue was full; `failed` 1: the writer hit an I/O error and stopped |
+| `monitor_queue_overflows_total`, `monitor_shard_overflows_total`, `monitor_shard_resets_total`, `monitor_suspect_periods_total`, `monitor_dead` | the monitor dropped updates or lost a shard; `dead` 1 ends the run with an error |
+| `snapshot_failures_total` | a periodic snapshot write failed |
+| `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
+| `accounts_negative_collateral`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts below zero, accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
+| `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
+| `ticked_age_seconds`, `uptime_seconds`, `build_info` | how stale the *(tick)* figures are; the version and contracts tag |
+
+## 9. `/healthz`
+
+`200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
+the run stopped on a cause; the run is condemned; the event log failed; a monitor shard is dead; the pending
+thread has not made its copy for 30 s (stuck); no shred for `--health-shred-silence` while blocks seal from
+receipts; the sealed side is more than 1,000 blocks behind pending. The last three are judged only after the
+first block sealed from shreds. A silent chain with no sealed blocks arriving is not a fault.
+
+## 10. The alerts (`deploy/prometheus/alerts.yml`)
+
+Each has a `for:`. What a normal start looks like: the run catches up from its snapshot, `since_shred_seconds` is
+large and receipts are applied (the rules for shreds need a first seal from shreds), the account check shows 0
+until the first periodic snapshot, and `/healthz` says `starting`.
+
+| Alert | First thing to check | On a normal start |
+|---|---|---|
+| `IndexerDown` (1 m) | `docker compose ps`; the exit code | the compose start period is 120 s; Prometheus scrapes every 5 s, so a start slower than a minute fires it: check the snapshot is of this chain |
+| `PendingThreadStuck` (1 m) | a stack of the process; CPU | not judged before the first block from shreds |
+| `NoShredWhileBlocksSeal` (1 m) | the WebSocket endpoint | not judged before the first block from shreds |
+| `ShredStreamGaps` (5 m) | endpoint and network | none |
+| `Rollbacks` (5 m) | the `rollback:` lines; shred and receipt sources | none |
+| `RunStopped`, `RunCondemned` (1 m) | section 6 | none |
+| `SealedBacklog` (2 m) | CPU, snapshot writes | the catch-up may fill it briefly: that is why it waits 2 m |
+| `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
+| `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data` | none |
+| `SnapshotFailures` (1 m) | disk space | none |
+| `MonitorOverflows` (5 m), `MonitorDead` (1 m) | the monitor's consumer; shard count | the catch-up does not feed the monitor |
+| `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
+| `AccountsBelowZero` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | 0 until the first check |
+| `AccountCheckOld` (5 m) | periodic snapshots: `snapshot_failures_total`, `--snapshot-every` | needs 30 m of uptime |
+
+## 11. Log lines to search for
+
+`RUST_LOG=info` by default. Since phase 4 the reducer and the monitor have targets of their own:
+`RUST_LOG=info,risex_reducer=debug` shows every reducer error of the pending state (the first of each block is
+at `warn`), `risex_monitor=debug` the monitor.
+
+| Line | Meaning |
+|---|---|
+| `stop:` / `the run goes on past a cause` | a cause; stopped (exit 2) or condemned |
+| `rollback: pending did not match the sealed block` | pending was wrong for a block and was restored |
+| `monitor shard N ended: its verdicts stopped` | a monitor shard thread died; the run ends with an error |
+| `the sealed queue is full: pending waits for the sealed side` | pending is held |
+| `no shred arrived while sealed blocks advance`, `pending is not ahead` | the stream is silent or lost |
+| `sealed block fetch failed`, `sealed side stalled at block N` | the JSON-RPC endpoint |
+| `snapshot write failed`, `history snapshot write failed` | disk |
+| `the drain ended with blocks unsealed` | exit 3 |
+| `following` | the status line, once a minute: counters, p50 and p99 of shred to applied |
+
+## 12. Disk growth, measured
+
+From the development log (`data/mainnet`, read only): 69 segments of 1,000 blocks take 899 MB, so about
+**13 MB per 1,000 blocks** (the segments are 15 to 17 MB each; a ten-minute run of the image wrote 11 of 14 to 16 MB). History snapshots are 2.5 MB each (zstd) every
+3,600 blocks, about **0.7 MB per 1,000 blocks**; 17 of them are 41 MB. Anchors are 4.2 MB each (3: 12.7 MB).
+The index store, `shred-indexer index`, took 776 MB for 74 segments in `data/index-live`: about **10.5 MB per
+1,000 blocks**. At the rate the audits saw (about one block a second) that is roughly 1.1 GB, 60 MB and 0.9 GB a
+day; check the real rate before sizing a disk.
+
+What can be removed by hand, with the run stopped: history snapshots older than the oldest block anyone will
+ask for state at (`log/snapshots/*.snap.zst`: the history reader replays from the nearest earlier one, so
+removing old ones only lengthens a replay, and keep the newest); anchors other than the newest one and the ones
+a segment range you keep starts from. **Never** remove segments the index or a query still needs, `open.rxl`,
+`state.snap` or `LOCK`. No pruning code exists.
+
+## 13. Adding an environment
+
+None exists for testnet, staging or shadow: only `config/mainnet.toml` has addresses. A new environment needs,
+and `deploy/env/example.env` lists: a config with its chain id and addresses; `versions.toml` entries; roots and a
+layout for its contracts version; its own endpoints; its own volume (a snapshot is of one chain: a run refuses
+another chain's). Copy `example.env` to `deploy/env/<name>.env` and fill it in.
+
+## 14. A contracts upgrade
+
+A log of a tracked contract that does not decode stops the run on a cause (exit 2). To follow an upgrade:
+regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh`) and the roots
+(`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
+`config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at
+the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
+procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `build_info`).

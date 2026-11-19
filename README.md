@@ -87,6 +87,18 @@ other exchanges: [docs/health-detection.md](docs/health-detection.md). Each crat
 Libraries are under `crates/`, the two binaries (`shred-indexer`, `risex-audit`) under `bin/`, plans and
 results under `docs/`.
 
+## Run
+
+An image, a compose stack (the indexer, Prometheus, Grafana) and alert rules are under `deploy/`, built from the
+`Dockerfile`:
+
+```bash
+docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d
+```
+
+`shred-indexer run --metrics 127.0.0.1:9184` serves `/metrics` and `/healthz`. How to start (a snapshot is
+needed first), watch, restart after each kind of exit, and upgrade: [`docs/operations.md`](docs/operations.md).
+
 ## Build and test
 
 ```bash

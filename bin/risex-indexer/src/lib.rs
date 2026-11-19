@@ -6,6 +6,7 @@ pub mod books;
 pub mod drive;
 pub mod follow;
 mod grid;
+pub mod metrics;
 mod options;
 mod pending;
 pub mod run;

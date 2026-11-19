@@ -1,0 +1,240 @@
+//! The metrics text: its names and types are an interface, so one table lists them all.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use risex_indexer::{
+    drive::DriveTick,
+    latency::Histogram,
+    metrics::render,
+    status::{Snapshot, Ticked},
+};
+
+/// Every metric the service exposes. Renaming one breaks a dashboard and a rule: do it on purpose, here.
+const FAMILIES: &[(&str, &str)] = &[
+    ("shred_indexer_build_info", "gauge"),
+    ("shred_indexer_uptime_seconds", "gauge"),
+    ("shred_indexer_ticked_age_seconds", "gauge"),
+    ("shred_indexer_stream_malformed_total", "counter"),
+    ("shred_indexer_stream_rpc_errors_total", "counter"),
+    ("shred_indexer_stream_first_copies_total", "counter"),
+    (
+        "shred_indexer_stream_first_copies_differing_total",
+        "counter",
+    ),
+    ("shred_indexer_stream_gaps_total", "counter"),
+    ("shred_indexer_stream_connection_bytes", "gauge"),
+    ("shred_indexer_since_shred_seconds", "gauge"),
+    ("shred_indexer_orderer_shred_txs_total", "counter"),
+    ("shred_indexer_orderer_seals_from_shreds_total", "counter"),
+    ("shred_indexer_orderer_seals_from_receipts_total", "counter"),
+    ("shred_indexer_orderer_rollbacks_total", "counter"),
+    ("shred_indexer_orderer_completed_blocks_total", "counter"),
+    ("shred_indexer_orderer_broken_blocks_total", "counter"),
+    (
+        "shred_indexer_orderer_timestamp_mismatches_total",
+        "counter",
+    ),
+    ("shred_indexer_blocks_sealed_total", "counter"),
+    ("shred_indexer_pending_tip_block", "gauge"),
+    ("shred_indexer_next_sealed_block", "gauge"),
+    ("shred_indexer_cleared_block", "gauge"),
+    ("shred_indexer_stopped", "gauge"),
+    ("shred_indexer_stopped_block", "gauge"),
+    ("shred_indexer_condemned", "gauge"),
+    ("shred_indexer_condemned_block", "gauge"),
+    ("shred_indexer_sealed_backlog_messages", "gauge"),
+    ("shred_indexer_sealed_backlog_max_messages", "gauge"),
+    ("shred_indexer_pending_errors_total", "counter"),
+    ("shred_indexer_fetch_timeouts_total", "counter"),
+    ("shred_indexer_fetch_errors_total", "counter"),
+    ("shred_indexer_fetch_stalled_max_seconds", "gauge"),
+    ("shred_indexer_log_written_total", "counter"),
+    ("shred_indexer_log_dropped_total", "counter"),
+    ("shred_indexer_log_skipped_known_total", "counter"),
+    ("shred_indexer_log_segments_sealed_total", "counter"),
+    ("shred_indexer_log_gaps_total", "counter"),
+    ("shred_indexer_log_failed", "gauge"),
+    ("shred_indexer_monitor_queue_overflows_total", "counter"),
+    ("shred_indexer_monitor_shard_overflows_total", "counter"),
+    ("shred_indexer_monitor_shard_resets_total", "counter"),
+    ("shred_indexer_monitor_suspect_periods_total", "counter"),
+    ("shred_indexer_monitor_dead", "gauge"),
+    ("shred_indexer_markets", "gauge"),
+    ("shred_indexer_markets_without_mark", "gauge"),
+    ("shred_indexer_snapshot_failures_total", "counter"),
+    ("shred_indexer_accounts_negative_collateral", "gauge"),
+    ("shred_indexer_accounts_unknown", "gauge"),
+    ("shred_indexer_accounts_checked_block", "gauge"),
+    ("shred_indexer_shred_to_applied_seconds", "histogram"),
+];
+
+/// What the text says: the `# TYPE` of each family, and its samples as (full name, labels, value).
+struct Parsed {
+    types: BTreeMap<String, String>,
+    samples: Vec<(String, String, f64)>,
+}
+
+/// Reads `text` as the Prometheus text format: `# HELP` then `# TYPE` before the samples of a family, no
+/// family twice, every sample a name, optional labels and a number.
+fn parse(text: &str) -> Parsed {
+    let mut types = BTreeMap::new();
+    let mut helped = None::<String>;
+    let mut samples = Vec::new();
+    assert!(text.ends_with('\n'));
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("# HELP ") {
+            helped = Some(rest.split_once(' ').unwrap().0.to_owned());
+        } else if let Some(rest) = line.strip_prefix("# TYPE ") {
+            let (name, kind) = rest.split_once(' ').unwrap();
+            assert_eq!(
+                helped.as_deref(),
+                Some(name),
+                "TYPE without its HELP: {line}"
+            );
+            assert!(
+                types.insert(name.to_owned(), kind.to_owned()).is_none(),
+                "{name} twice"
+            );
+        } else {
+            let (head, value) = line.rsplit_once(' ').unwrap();
+            let (name, labels) = head
+                .split_once('{')
+                .map_or((head, ""), |(n, l)| (n, l.strip_suffix('}').unwrap()));
+            let family = ["_bucket", "_sum", "_count"]
+                .iter()
+                .find_map(|suffix| {
+                    name.strip_suffix(suffix)
+                        .filter(|f| types.get(*f).is_some_and(|t| t == "histogram"))
+                })
+                .unwrap_or(name);
+            assert!(types.contains_key(family), "sample before its TYPE: {line}");
+            samples.push((name.to_owned(), labels.to_owned(), value.parse().unwrap()));
+        }
+    }
+    Parsed { types, samples }
+}
+
+fn ticked(applied: Histogram) -> Ticked {
+    Ticked {
+        at: Instant::now(),
+        drive: DriveTick {
+            blocks: 7,
+            pending_tip: 120,
+            next_sealed: 118,
+            orderer: risex_order::Stats {
+                shred_txs: 5,
+                rollbacks: 1,
+                ..Default::default()
+            },
+            stream_gaps: 2,
+            seconds_since_shred: 3,
+            receipts_since_shreds: 0,
+            applied,
+            fetch_timeouts: 4,
+            fetch_errors: 6,
+            stalled_seconds_max: 9,
+        },
+        sealed_backlog: 11,
+        sealed_backlog_max: 12,
+        pending_errors: 13,
+        markets: 14,
+        markets_without_mark: 1,
+        monitor_dead: Some(0),
+    }
+}
+
+#[test]
+fn every_metric_is_listed_with_its_type() {
+    let mut applied = Histogram::default();
+    applied.record(Duration::from_micros(30));
+    let snapshot = Snapshot {
+        ticked: Some(Arc::new(ticked(applied))),
+        ticked_age: Some(Duration::from_secs(2)),
+        ..Snapshot::default()
+    };
+    let got = parse(&render(&snapshot)).types;
+    let want: BTreeMap<_, _> = FAMILIES
+        .iter()
+        .map(|(n, t)| ((*n).to_owned(), (*t).to_owned()))
+        .collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_snapshot_of_zeros_renders_every_metric() {
+    let parsed = parse(&render(&Snapshot::default()));
+    assert_eq!(parsed.types.len(), FAMILIES.len());
+    // No tick yet: the histogram is empty, and says so.
+    let count = parsed
+        .samples
+        .iter()
+        .find(|s| s.0 == "shred_indexer_shred_to_applied_seconds_count")
+        .unwrap();
+    assert_eq!(count.2, 0.0);
+}
+
+#[test]
+fn the_histogram_is_cumulative_ends_at_its_count_and_has_a_sum() {
+    let mut applied = Histogram::default();
+    for us in [3, 9, 30, 30, 700, 5_000, 90_000, 9_000_000] {
+        applied.record(Duration::from_micros(us));
+    }
+    let snapshot = Snapshot {
+        ticked: Some(Arc::new(ticked(applied))),
+        ..Snapshot::default()
+    };
+    let parsed = parse(&render(&snapshot));
+    let name = "shred_indexer_shred_to_applied_seconds";
+    let buckets: Vec<_> = parsed
+        .samples
+        .iter()
+        .filter(|s| s.0 == format!("{name}_bucket"))
+        .collect();
+    assert!(buckets.windows(2).all(|w| w[0].2 <= w[1].2), "{buckets:?}");
+    assert!(buckets.last().unwrap().1 == r#"le="+Inf""#);
+    let value = |suffix: &str| {
+        parsed
+            .samples
+            .iter()
+            .find(|s| s.0 == format!("{name}{suffix}"))
+            .unwrap()
+            .2
+    };
+    assert_eq!(buckets.last().unwrap().2, 8.0);
+    assert_eq!(value("_count"), 8.0);
+    assert!(
+        (value("_sum") - 9_095_772e-6).abs() < 1e-9,
+        "{}",
+        value("_sum")
+    );
+    // The bounds are powers of two from 8 µs to 4 s: 8 µs holds the 3 and the 9 lands above it.
+    assert_eq!(buckets[0].1, r#"le="0.000008""#);
+    assert_eq!(buckets[0].2, 1.0);
+    let four_seconds = buckets.iter().find(|b| b.1 == r#"le="4.194304""#).unwrap();
+    assert_eq!(four_seconds.2, 7.0);
+}
+
+#[test]
+fn values_come_from_the_snapshot() {
+    let snapshot = Snapshot {
+        ticked: Some(Arc::new(ticked(Histogram::default()))),
+        malformed: 21,
+        stopped: Some((500, 3)),
+        ..Snapshot::default()
+    };
+    let parsed = parse(&render(&snapshot));
+    let get = |name: &str| parsed.samples.iter().find(|s| s.0 == name).unwrap().2;
+    assert_eq!(get("shred_indexer_stream_malformed_total"), 21.0);
+    assert_eq!(get("shred_indexer_stopped"), 1.0);
+    assert_eq!(get("shred_indexer_stopped_block"), 500.0);
+    assert_eq!(get("shred_indexer_condemned"), 0.0);
+    assert_eq!(get("shred_indexer_orderer_rollbacks_total"), 1.0);
+    assert_eq!(get("shred_indexer_monitor_dead"), 1.0);
+    assert_eq!(get("shred_indexer_markets_without_mark"), 1.0);
+    assert_eq!(get("shred_indexer_fetch_stalled_max_seconds"), 9.0);
+}

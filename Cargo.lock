@@ -4165,6 +4165,7 @@ dependencies = [
  "alloy",
  "criterion",
  "foldhash",
+ "proptest",
  "risex-abi",
  "risex-source",
  "risex-state",

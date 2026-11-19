@@ -188,6 +188,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
   [`2026-11-live-ordering.md`](../../docs/audit/2026-11-live-ordering.md) (shred logs equal receipt logs in
   1,194 blocks; no gap, reconnect or malformed frame in those runs),
   [`2026-11-build-and-profile.md`](../../docs/audit/2026-11-build-and-profile.md) (where parse time goes).
+- `tests/damaged.rs`: the envelope and the three readings of a shred frame on arbitrary and damaged bytes; the readings agree on what they all read. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

@@ -68,23 +68,23 @@ example test, mainnet replay, property test, runtime check, type.
 
 | Invariant | Today | Target |
 |---|---|---|
-| Pending equals sealed once everything is sealed | property test | + model check of every interleaving (small bounds) |
-| A faultless stream never rolls back | property test | same |
-| `pending_tip ≥ next_sealed`, buffers within 64 blocks | nothing direct | model check |
-| A sealed block is never skipped; a copy is of the blocks sent before | structure, example | TLA+ or `shuttle` model |
-| Not "settled" before the sealed side passed the block | runtime, example; two swappable `u64` | type (`BlockNumber`), model |
-| Nothing is published from a stand-in state | a `bool`, one test | type (`Pending::{Live, Lost}`) |
-| The monitor equals the full pass after every flush | fixture and mainnet replay | + property test over the real monitor with failed sends |
+| Pending equals sealed once everything is sealed | property test; model check at 2 blocks of 2 shreds, and ignored at 3 of 2 (phase 5) | + model check of every interleaving (small bounds) |
+| A faultless stream never rolls back | property test; model check (phase 5) | same |
+| `pending_tip ≥ next_sealed`, buffers within 64 blocks | nothing direct; model check at 3 blocks (phase 5; the 64-block window is not reached) | model check |
+| A sealed block is never skipped; a copy is of the blocks sent before | structure, example; a model of the pending side against a stand-in for the sealed one (phase 5) | TLA+ or `shuttle` model |
+| Not "settled" before the sealed side passed the block | runtime, example; two swappable `u64`; `Trust`, a property test and the model (phase 5; one defect fixed) | type (`BlockNumber`), model |
+| Nothing is published from a stand-in state | a `bool`, one test; `Trust::may_publish` in the model and a property test (phase 5) | type (`Pending::{Live, Lost}`) |
+| The monitor equals the full pass after every flush | fixture and mainnet replay; property test over random histories with resets, rollbacks and doubt (phase 5) | + property test over the real monitor with failed sends |
 | The wake filter equals the exact recheck | seeded random test; bound proven by hand | + boundary property test of the bound |
-| A reset shard equals a fresh start, **including doubt** | example, and a test that the doubt is sent at the rebuild (was the bug of §9, fixed) | property test; one trust value |
-| A batch is of one block; verdict units match legs | one block per batch: `debug_assert` only; a note at a time move and a short unit list: runtime in release (phase 1) | runtime for the first too |
-| Ported Solidity equals the contracts | 4 functions property-tested on 128-bit inputs; mainnet | every function against a big-integer reference, full range |
-| Log: torn tail cut, a seal crash loses nothing | examples, every truncation point of a three-record segment, and damage before a whole record is an error (phase 1) | every crash step |
-| decode(encode(x)) = x; damage is an error | examples | fuzz targets |
-| Index keys sort numerically | two examples | `kani` |
-| Book: every chunk event is the predicted chunk | runtime, mainnet | + differential test against an eager reference |
+| A reset shard equals a fresh start, **including doubt** | example, and a test that the doubt is sent at the rebuild (was the bug of §9, fixed); property test with resets and rollbacks, one trust value (phase 5) | property test; one trust value |
+| A batch is of one block; verdict units match legs | one block per batch: `debug_assert` only; a note at a time move and a short unit list: runtime in release (phase 1); the first: a test of what release does, no error added (phase 5) | runtime for the first too |
+| Ported Solidity equals the contracts | 4 functions property-tested on 128-bit inputs; mainnet; every function against a 512-bit reference over the full range (phase 5) | every function against a big-integer reference, full range |
+| Log: torn tail cut, a seal crash loses nothing | examples, every truncation point of a three-record segment, and damage before a whole record is an error (phase 1); every crash step of a seal and every cut of an open file (phase 5) | every crash step |
+| decode(encode(x)) = x; damage is an error | examples; property tests on arbitrary and damaged bytes (phase 5; six defects fixed) | fuzz targets |
+| Index keys sort numerically | two examples; property test over the key builders (phase 5) | `kani` |
+| Book: every chunk event is the predicted chunk | runtime, mainnet; differential test against an eager reference (phase 5) | + differential test against an eager reference |
 | Stops are recorded durably and in order | runtime since phase 1: directory sync after the rename, stops read sorted and unique, an operating-system lock per writer; not tested against a power loss | runtime |
-| A sealed block follows the last one applied; a state with a cause counted against it is neither saved nor called settled | nothing | runtime since phase 1 (the parent hash where the source gives one; `condemned`) |
+| A sealed block follows the last one applied; a state with a cause counted against it is neither saved nor called settled | nothing; `Trust::condemned` in the model (phase 5) | runtime since phase 1 (the parent hash where the source gives one; `condemned`) |
 
 ## 5. Verification: what each tool can do here
 

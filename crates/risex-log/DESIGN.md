@@ -196,6 +196,7 @@ expected one.
   byte-for-byte equal to the live writer's; section 5: SIGKILL leaves no partial segment.
 - Design: [plan 15](../../docs/superpowers/plans/2026-11-13-risex-indexer-15-event-log.md),
   [plan 17](../../docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md) (`write_segment`).
+- `tests/damaged.rs`: the record, the sealed segment and the open file on arbitrary and damaged bytes (no panic, a bounded reservation, an error or what was written), the open file cut at every length, and a seal crashed after every step. The header of the open file has no checksum of its own (a changed byte is refused by the writer and read as another contract by a reader): [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md), section 4.
 
 ## Known limits
 

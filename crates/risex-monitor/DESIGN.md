@@ -25,6 +25,7 @@ moved unchanged (`docs/audit/2026-11-structure.md`). The mechanism is described 
 | `src/monitor.rs` | `Monitor`: publisher, runners (direct or threads), queues, overflow and recovery, `MonitorReport`. |
 | `src/monitor/runner.rs` | The runners: `Direct` and `Fanout`, the shard worker, the `Outbox` that delivers changes. |
 | `src/monitor/consumer.rs` | The consumer thread: one JSON line per change or unit, a line when the doubt changes, counts. |
+| `src/trust.rs` | `Trust`: what the consumer may believe of the pending state (a doubt, a condemnation, a stand-in), one pure value. |
 | `src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 
 ## Invariants (carried over from `bin/risex-indexer/DESIGN.md`)
@@ -33,6 +34,7 @@ moved unchanged (`docs/audit/2026-11-structure.md`). The mechanism is described 
   counted and recovered from, not waited on.
 - The monitor's units equal a full pass (`sweep`) for any shard count, after a reset and after a rollback.
 - A batch of notes never spans a block or a change of block time (`Monitor::before_tx`).
+- The consumer's trust in the pending state is one value, `Trust`: a doubt lasts until the sealed side's checks pass the newest failed block in it, a run that went on past a cause is never settled and is suspect again after a rollback, and nothing is published from a stand-in. Proven by `tests/trust.rs` and `bin/risex-indexer/tests/trust_model.rs`.
 
 The tests that prove them are `bin/risex-indexer/tests/monitor*.rs` and the inline tests of `runner.rs`,
 `consumer.rs` and `latency.rs`, which moved with the code.

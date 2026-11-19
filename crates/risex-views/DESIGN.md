@@ -280,6 +280,7 @@ Documents:
   equality over two mainnet ranges, the review fixes.
 - [`2026-11-monitor-loop-cost.md`](../../docs/audit/2026-11-monitor-loop-cost.md): where the cost went,
   batching, and §5: 0 differences over 12,368 blocks with 247 injected rollbacks, 1 and 4 shards.
+- `tests/monitor_property.rs`: the monitor equals the full pass after every flush over random populations and histories of changes, flushes, seals, rollbacks, resets of one shard (with and without a doubt held) and stale reads, for 1, 2 and 4 shards, wake on and off; counters assert every branch was reached. `tests/monitor_batch_span.rs`: what a release build does with a batch that spans two blocks. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

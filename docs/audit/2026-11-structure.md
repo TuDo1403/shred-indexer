@@ -93,7 +93,7 @@ Commits without `Move: yes` (all of them are ahead of the move they serve or fol
 No item became `pub` that the binary or the audit tool uses from outside its crate except `SUBSCRIBE`. Moved files kept their `pub` items as they were. No `#[doc(hidden)]` was needed.
 
 Pure-move commits also add `use`, `mod` and `pub use` lines (not compared by the move check): they are the reason the counted lines rise (+190, each stated in a `Lines-Added` trailer).
-Three trailers were under-stated at first (options split 20, drive split 14, replay pre-commit 4); later commits state the difference. The trailers sum to 192 for a rise of 190: `26cb4d9` states 0 and its net change is -2.
+Three trailers were under-stated at first (options split 20, drive split 14, replay pre-commit 4); later commits state the difference. The trailers sum to 192 for a rise of 190: `4d02f82` states 0 and its net change is -2.
 
 ## 5b. A change that is not a move: log targets
 
@@ -113,5 +113,5 @@ directive, or an alert keyed on the target, no longer matches them. Nothing in t
 - `typos`, `cargo machete` and `cargo deny` are not installed; they run in CI. I checked by hand that every dependency of the two new manifests is used in the crate. `risex-layout` lost its last use in `bin/risex-indexer/src` and is now a dev-dependency there (the review found it).
 - Instruction counts: no Valgrind here, so the gate compared allocations and bytes only. The per-transaction calls `Reducer::apply` and `Monitor::note_tx` now cross a crate; thin LTO and the `width` bench show no loss, the instruction gate in CI is the check.
 - `cargo doc --document-private-items` fails on two links in `risex-state` and `risex-views` that this change did not touch; CI builds without it.
-- The commit subject of `refactor(indexer): a method of the run's report that the next move's module will call is crate-visible` is 102 characters, over the 100 limit that `scripts/check-commits.sh` enforces. Fixing it needs a reword of that commit, which the instructions did not allow; it will fail the commit check in CI until it is reworded.
+- One commit subject was 102 characters, over the 100 limit that `scripts/check-commits.sh` enforces. The owner had it reworded before the branch was first pushed (`refactor(indexer): a method of the run's report the next move's module calls is crate-visible`), with the same trees.
 - Mainnet data (`data/mainnet`) was not used; the shadow run is over the 100-block fixture.

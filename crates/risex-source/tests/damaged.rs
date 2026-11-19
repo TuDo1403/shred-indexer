@@ -96,6 +96,19 @@ fn tx_spec() -> impl Strategy<Value = TxSpec> {
         .prop_map(|(hash, from, logs)| TxSpec { hash, from, logs })
 }
 
+/// Where the block's log indexes begin: where a chain puts them, and the edges of 32 and 64 bits.
+fn base() -> impl Strategy<Value = u64> {
+    prop_oneof![
+        4 => 0..1_000u64,
+        1 => Just(u64::from(u32::MAX) - 2),
+        1 => Just(u64::from(u32::MAX) - 1),
+        1 => Just(u64::from(u32::MAX)),
+        1 => Just(u64::from(u32::MAX) + 1),
+        1 => Just(u64::MAX - 1),
+        1 => Just(u64::MAX),
+    ]
+}
+
 /// `eth_getBlockReceipts` for the transactions, log indexes counting up from `base` across the block.
 fn receipts(txs: &[TxSpec], base: u64) -> Value {
     let mut next = base;
@@ -132,6 +145,15 @@ fn envelope(txs: &[TxSpec], base: u64) -> Vec<u8> {
     write_envelope(9, B256::repeat_byte(9), 1_000, &receipts(txs, base))
 }
 
+/// Whether every log index of the block fits 32 bits, which the block's `first_log_index` counts in.
+fn indexes_fit(txs: &[TxSpec], base: u64) -> bool {
+    let logs = txs.iter().map(|tx| tx.logs.len() as u64).sum::<u64>();
+    logs == 0
+        || base
+            .checked_add(logs - 1)
+            .is_some_and(|last| last <= u64::from(u32::MAX))
+}
+
 fn consistent(block: &Block) -> Result<(), TestCaseError> {
     for (i, tx) in block.txs.iter().enumerate() {
         prop_assert_eq!(tx.tx_index as usize, i, "transaction indexes run 0..n");
@@ -140,6 +162,32 @@ fn consistent(block: &Block) -> Result<(), TestCaseError> {
 }
 
 proptest! {
+    /// What `write_envelope` wrote reads back as the block it was written from; a block whose log indexes
+    /// leave 32 bits, the width the block keeps them in, is an error and not a panic.
+    #[test]
+    fn an_envelope_reads_back_what_was_written(
+        txs in prop::collection::vec(tx_spec(), 0..4),
+        base in base(),
+    ) {
+        let parsed = parse_envelope(9, &envelope(&txs, base));
+        if indexes_fit(&txs, base) {
+            let block = parsed.unwrap();
+            prop_assert_eq!(block.txs.len(), txs.len());
+            let mut next = base;
+            for (tx, spec) in block.txs.iter().zip(&txs) {
+                prop_assert_eq!(tx.tx_hash, B256::from(spec.hash));
+                prop_assert_eq!(tx.from, Address::from(spec.from));
+                prop_assert_eq!(tx.logs.len(), spec.logs.len());
+                if !spec.logs.is_empty() {
+                    prop_assert_eq!(u64::from(tx.first_log_index), next);
+                }
+                next += spec.logs.len() as u64;
+            }
+        } else {
+            prop_assert!(parsed.is_err(), "a log index past 32 bits was accepted");
+        }
+    }
+
     #[test]
     fn arbitrary_bytes_are_an_error_or_a_block_and_reserve_little(
         bytes in prop::collection::vec(any::<u8>(), 0..400),
@@ -341,4 +389,17 @@ proptest! {
         });
         prop_assert!(within(reserved, text.len()), "{reserved} bytes for {}", text.len());
     }
+}
+
+/// The input the property above found: a receipt whose only log is indexed `u64::MAX`.
+#[test]
+fn a_log_index_of_u64_max_is_an_error_not_a_panic() {
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::ZERO,
+        "from": Address::ZERO,
+        "logs": [{ "logIndex": "0xffffffffffffffff", "address": Address::ZERO, "topics": [], "data": "0x" }],
+    }]);
+    let bytes = write_envelope(9, B256::ZERO, 1, &receipts);
+    assert!(parse_envelope(9, &bytes).is_err());
 }

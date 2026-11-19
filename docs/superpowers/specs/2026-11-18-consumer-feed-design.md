@@ -140,10 +140,12 @@ and the exactness the monitor is proven to (`docs/audit/2026-11-liquidatable-mon
 Each step is its own plan, written against the code as it then stands, and each passes the gates of the
 convergence program.
 
-## 10. Open questions for the owner
+## 10. The owner's answers (2026-11-19)
 
-- Which language are the bots in? A Rust reader library is direct; another language needs a C interface or
-  tier 1.
-- Do the bots run on the indexer's host? That decides tier 0 or tier 1 for them.
-- What should a bot do when a rollback undoes a transaction it already acted on?
-- Where do statistics live (which store), and is `risescreener.com` the model for the views wanted?
+- **Language:** the bots are in Rust, so the reader library is used directly; no C interface.
+- **Host:** a bot that needs the speed runs on the indexer's host and reads the shared-memory ring (tier 0); every
+  other consumer uses the relay over WebSocket or gRPC (tier 1). Both tiers are built.
+- **Rollback:** a bot acts on pending state and accepts that an action is sometimes wasted. The feed still marks a
+  rollback, so a reader's state stays right, but no "undone" protocol is owed to the bots.
+- **Statistics:** no store is fixed. The store is chosen per requirement and must scale with it; the feed and the
+  event log are the only contract, so a store can be added or replaced without touching the indexer.

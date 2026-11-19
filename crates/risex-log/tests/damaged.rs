@@ -413,6 +413,27 @@ fn a_block_numbered_u64_max_is_not_written() {
     assert!(write_segment(dir.path(), &meta(), &[last.clone(), last], 3).is_err());
 }
 
+#[test]
+fn a_range_that_ends_at_u64_max_ends_after_the_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("segments");
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("5-14.rxl"), sealed_bytes()).unwrap();
+    let read: Vec<_> = Reader::open(dir.path())
+        .unwrap()
+        .blocks(5, u64::MAX)
+        .take(50)
+        .collect();
+    // Ten blocks, then the gap at 15, and nothing after the error.
+    assert_eq!(
+        read.len(),
+        11,
+        "{:?}",
+        read.iter().skip(10).take(3).collect::<Vec<_>>()
+    );
+    assert!(read[10].is_err());
+}
+
 proptest! {
     /// The file cut at any length is what a crash leaves: it opens, holds the whole records before the cut and
     /// nothing else, and takes the next block.

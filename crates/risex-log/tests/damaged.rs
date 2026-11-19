@@ -118,6 +118,12 @@ fn within(asked: usize, input: usize) -> bool {
     asked <= 16 * input + 4096
 }
 
+/// [`within`] for what goes through zstd, whose decoder holds a window and buffers of its own (about 150 KiB)
+/// whatever the input: still nowhere near what a damaged length can claim.
+fn within_zstd(asked: usize, input: usize) -> bool {
+    asked <= 16 * input + 512 * 1024
+}
+
 // ---- the record
 
 proptest! {
@@ -246,6 +252,30 @@ fn sealed_with(dir: &Path, field: usize, value: u64) -> std::path::PathBuf {
 }
 
 #[test]
+fn a_raw_length_the_file_claims_is_not_reserved_whole() {
+    // Field 2 of the four after the header is the raw length.
+    for claimed in [1u64 << 34, 1 << 40, 1 << 62, u64::MAX] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = sealed_with(dir.path(), 2, claimed);
+        let size = fs::metadata(&path).unwrap().len() as usize;
+        let (blocks, reserved) = asked(|| {
+            Reader::open(dir.path())
+                .unwrap()
+                .blocks(5, 14)
+                .collect::<Result<Vec<_>, _>>()
+        });
+        assert!(
+            blocks.is_err(),
+            "a raw length of {claimed} is not the segment's"
+        );
+        assert!(
+            within_zstd(reserved, size),
+            "a raw length of {claimed}: {reserved} bytes reserved for a file of {size}"
+        );
+    }
+}
+
+#[test]
 fn a_sealed_segment_with_a_wrong_length_field_is_an_error() {
     for (field, value) in [
         (2, 0),
@@ -286,7 +316,7 @@ proptest! {
             Reader::open(dir.path())
                 .and_then(|reader| reader.blocks(5, 14).collect::<Result<Vec<_>, _>>())
         });
-        prop_assert!(within(reserved, bytes.len()), "{reserved} bytes for {}", bytes.len());
+        prop_assert!(within_zstd(reserved, bytes.len()), "{reserved} bytes for {}", bytes.len());
         if let Ok(read) = read {
             prop_assert_eq!(read, blocks);
         }

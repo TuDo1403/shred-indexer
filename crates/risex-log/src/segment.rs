@@ -21,6 +21,9 @@ const SEALED_MAGIC: &[u8; 4] = b"RXLS";
 const FORMAT: u16 = 1;
 /// More than any header and the four counts after it: enough to read a sealed segment's head.
 const HEAD_MAX: u64 = 8192;
+/// What is reserved for a segment's records, in bodies: the segments on mainnet are ten to eleven times their
+/// compressed size, so the reservation fits them in one allocation; a ratio past it only grows the buffer.
+const RAW_RESERVE_RATIO: usize = 32;
 
 /// What a segment was written for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,8 +183,17 @@ pub(crate) fn read_sealed(path: &Path) -> Result<(Head, Vec<u8>), LogError> {
             return Err(damaged("the body length does not match the file"));
         }
         let body = src.take(body_len)?;
-        let raw =
-            zstd::bulk::decompress(body, raw_len).map_err(|e| damaged(format!("zstd: {e}")))?;
+        // The file's `raw_len` is a limit on what is read, not a size to reserve: a file that claims
+        // terabytes and holds a few bytes would otherwise ask for them. Output past the limit is cut off and
+        // fails the length check below.
+        let mut raw = Vec::with_capacity(raw_len.min(body.len().saturating_mul(RAW_RESERVE_RATIO)));
+        zstd::stream::read::Decoder::new(body)
+            .and_then(|decoder| {
+                decoder
+                    .take((raw_len as u64).saturating_add(1))
+                    .read_to_end(&mut raw)
+            })
+            .map_err(|e| damaged(format!("zstd: {e}")))?;
         if raw.len() != raw_len {
             return Err(damaged("the body does not decompress to its raw length"));
         }

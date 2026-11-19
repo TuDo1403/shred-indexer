@@ -21,6 +21,8 @@ use std::{
 
 use risex_state::state::State;
 use risex_views::{At, Change, Publisher, Shard, Update, Verdict};
+
+use crate::trust::{Told, Trust};
 use serde::Serialize;
 
 use crate::latency::{Histogram, Summary};
@@ -208,9 +210,9 @@ pub struct Monitor {
     runners: Vec<Runner>,
     queue: SyncSender<Message>,
     consumer: Option<JoinHandle<ConsumerReport>>,
-    /// The first pending transaction with a reducer error not yet confirmed by a seal or put right by a
-    /// rollback.
-    suspect: Option<At>,
+    /// What the consumer may believe of the pending state: the doubt a reducer error not yet confirmed by a
+    /// seal or put right by a rollback leaves, and what a cause the run went on past condemns it to.
+    trust: Trust,
     report: MonitorReport,
     live: Arc<Live>,
     max_touched: usize,
@@ -284,7 +286,7 @@ impl Monitor {
             runners,
             queue,
             consumer: Some(consumer),
-            suspect: None,
+            trust: Trust::default(),
             report: MonitorReport::default(),
             live,
             max_touched: 0,
@@ -347,7 +349,7 @@ impl Monitor {
     pub fn note_tx(&mut self, state: &mut State, errors: bool, at: At, received: Option<Instant>) {
         let began = Instant::now();
         if errors {
-            self.suspect.get_or_insert(at);
+            self.trust.failed(at);
         }
         self.publisher.note_tx(state, errors, at);
         self.max_touched = self.max_touched.max(self.publisher.last_touched());
@@ -398,7 +400,7 @@ impl Monitor {
                 self.shred_to_detected.record(received.elapsed());
             }
         }
-        self.recover(state, at);
+        self.recover(state, at, self.trust.suspect());
     }
 
     /// The pending state's time moved at a seal.
@@ -411,7 +413,7 @@ impl Monitor {
         } = self;
         let mut fan = Fanout::new(runners, report, at, None);
         publisher.time_moved(state, &mut |to, update| fan.send(to, update));
-        self.recover(state, at);
+        self.recover(state, at, self.trust.suspect());
     }
 
     /// Block `block` sealed, and pending agreed with it: what pending did before it is confirmed.
@@ -423,8 +425,7 @@ impl Monitor {
     /// `cleared`: a doubt is over only once they passed the block it began at.
     pub fn sealed_through(&mut self, block: u64, cleared: u64) {
         self.publisher.sealed(block);
-        if self.suspect.is_some_and(|since| since.block <= cleared) {
-            self.suspect = None;
+        if self.trust.sealed_through(cleared) == Told::Settled {
             let at = At { block, tx: 0 };
             let Self {
                 publisher,
@@ -440,10 +441,33 @@ impl Monitor {
     /// The run ended on a cause at `at` that the state's own errors did not announce: the state is suspect from
     /// there for good. Nothing is done when it already is.
     pub fn stopped(&mut self, at: At) {
-        if self.suspect.is_some() {
+        let told = self.trust.stopped(at);
+        self.tell(told);
+    }
+
+    /// The run goes on past a cause at `at`: the state is suspect from there for good, whatever the sealed
+    /// side's checks come to, and again after every rollback. Only the first cause counts.
+    pub fn condemned(&mut self, at: At) {
+        let told = self.trust.condemned(at);
+        self.tell(told);
+    }
+
+    /// The sealed side ended before it answered a rollback: pending's state is a stand-in, and nothing is
+    /// published from it ([`Monitor::may_publish`]).
+    pub const fn rollback_lost(&mut self) {
+        self.trust.rolled_back(false);
+    }
+
+    /// Whether anything may be published from pending's state: false after [`Monitor::rollback_lost`].
+    pub const fn may_publish(&self) -> bool {
+        self.trust.may_publish()
+    }
+
+    /// Tells the shards of a doubt that began.
+    fn tell(&mut self, told: Told) {
+        let Told::Suspect(at) = told else {
             return;
-        }
-        self.suspect = Some(at);
+        };
         let Self {
             publisher,
             runners,
@@ -456,7 +480,7 @@ impl Monitor {
 
     /// Pending was replaced by the sealed state.
     pub fn rolled_back(&mut self, state: &State, at: At) {
-        self.suspect = None;
+        let told = self.trust.rolled_back(true);
         let Self {
             publisher,
             runners,
@@ -468,13 +492,16 @@ impl Monitor {
         // The publisher took what was noted and not published into the republish.
         self.noted.clear();
         self.report.rollbacks_republished += 1;
-        self.recover(state, at);
+        // A shard rebuilt here is sent the state without the doubt a condemned run has again, which is told
+        // after it to every shard, as it was before `Trust`.
+        self.recover(state, at, None);
+        self.tell(told);
     }
 
     /// A shard thread that fell behind and has room again is reset and sent its accounts again, as one batch.
     /// A shard that still has no room is tried again later, after a longer wait each time: the rebuild costs
     /// the loop a record per account of the shard.
-    fn recover(&mut self, state: &State, at: At) {
+    fn recover(&mut self, state: &State, at: At, suspect: Option<At>) {
         self.live
             .shard_overflows
             .store(self.report.shard_overflows, Ordering::Relaxed);
@@ -501,9 +528,7 @@ impl Monitor {
             }
             let mut updates = Vec::new();
             self.publisher
-                .republish(state, shard, self.suspect, &mut |_, update| {
-                    updates.push(update)
-                });
+                .republish(state, shard, suspect, &mut |_, update| updates.push(update));
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
             };

@@ -4064,6 +4064,7 @@ name = "risex-monitor"
 version = "0.1.0"
 dependencies = [
  "eyre",
+ "proptest",
  "risex-state",
  "risex-views",
  "serde",

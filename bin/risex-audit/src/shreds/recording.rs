@@ -6,14 +6,11 @@ use std::{
 
 use eyre::WrapErr;
 use futures_util::{SinkExt, StreamExt};
+use risex_source::shred::SUBSCRIBE;
 use serde::Serialize;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::FRAMES;
-
-/// The subscription the indexer makes: state changes and receipts with every shred.
-const SUBSCRIBE: &str =
-    r#"{"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["shreds",true]}"#;
 
 /// A connection that sends nothing for this long ends the recording.
 const SILENCE: Duration = Duration::from_secs(10);

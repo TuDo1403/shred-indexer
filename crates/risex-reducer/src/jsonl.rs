@@ -1,0 +1,17 @@
+/// Writes `rows` to `path` as JSON lines, replacing the file.
+pub fn write_jsonl<'a, T: serde::Serialize + 'a>(
+    path: &std::path::Path,
+    rows: impl IntoIterator<Item = &'a T>,
+) -> eyre::Result<()> {
+    use eyre::WrapErr;
+    use std::io::Write;
+
+    let file =
+        std::fs::File::create(path).wrap_err_with(|| format!("creating {}", path.display()))?;
+    let mut out = std::io::BufWriter::new(file);
+    for row in rows {
+        serde_json::to_writer(&mut out, row)?;
+        out.write_all(b"\n")?;
+    }
+    Ok(out.flush()?)
+}

@@ -8,7 +8,7 @@ use alloy::{
 use eyre::WrapErr;
 use serde_json::json;
 
-use crate::run::BookConfigs;
+use crate::options::BookConfigs;
 
 alloy::sol! {
     struct BookConfig {

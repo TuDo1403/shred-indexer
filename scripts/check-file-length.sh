@@ -8,8 +8,7 @@ readonly LIMIT=800
 readonly ENFORCE=1
 
 # path:reason, one per line.
-readonly ALLOW="crates/risex-state/src/reduce.rs: the reducer's exhaustive event match and the helpers it calls: one job, kept whole
-bin/risex-audit/src/replay.rs: the replay command's comparisons, 1,132 lines after plan 19 took out diff.rs and chain.rs; its split is left for a later change"
+readonly ALLOW="crates/risex-state/src/reduce.rs: the reducer's exhaustive event match and the helpers it calls: one job, kept whole"
 
 cd "$(git rev-parse --show-toplevel)"
 failed=0

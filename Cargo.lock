@@ -3865,10 +3865,10 @@ dependencies = [
  "risex-config",
  "risex-history",
  "risex-index",
- "risex-indexer",
  "risex-layout",
  "risex-log",
  "risex-order",
+ "risex-reducer",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -3965,7 +3965,9 @@ dependencies = [
  "risex-index",
  "risex-layout",
  "risex-log",
+ "risex-monitor",
  "risex-order",
+ "risex-reducer",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -4009,6 +4011,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-monitor"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "risex-state",
+ "risex-views",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "risex-order"
 version = "0.1.0"
 dependencies = [
@@ -4019,6 +4033,21 @@ dependencies = [
  "risex-testkit",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "risex-reducer"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "eyre",
+ "risex-layout",
+ "risex-order",
+ "risex-source",
+ "risex-state",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

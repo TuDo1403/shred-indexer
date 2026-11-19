@@ -33,7 +33,9 @@ crates/
   risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
   risex-config    tracked contracts, token decimals, which contracts version applies from which block
   risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
+  risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
   risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
+  risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
   risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
   risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
   risex-store     the snapshot file of one state
@@ -49,7 +51,8 @@ bin/
 Each crate and binary has a `DESIGN.md` beside its `Cargo.toml`: modules, key types, mechanism, invariants,
 decisions, failure modes, tests and known limits.
 
-Dependencies point one way: `abi → state → views`, `source → order`, and the binaries join them. The pure
+Dependencies point one way: `abi → state → views → monitor`, `source → order → reducer` (the reducer also reads `state` and `layout`), and the binaries join them
+(`risex-audit` links the reducer and not the service). The pure
 crates (`order`, `state`, `views`) hold all the logic and none of the I/O, which is what lets every proof in
 §8 replay recorded chain data offline. `risex-source` has two features (`rpc`, `shred`) so that the readers
 of the log link no HTTP or WebSocket client.
@@ -146,7 +149,7 @@ settlement queue. It costs 0.5 to 0.8 µs a transaction.
 - **What events do not determine is marked, then set from storage.** A taker through zero in a market without a
   book (`TakerFlip`), an Isolated maker's credit with unknown gaps (`IsolatedMakerCredit`) and a gap write
   that cannot be computed (`RestingGap`) are marked `Inexact`, never guessed. With `--layout` and `--roots`,
-  `bin/risex-indexer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
+  `crates/risex-reducer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
   the words of the shred (the stream keeps the text of `stateChanges` and decodes it only when a mark exists;
   a word the shred does not list was not written), the sealed side from the node at the block (`storage.rs`).
   Proof and limits: `docs/audit/2026-11-exact-from-storage.md`. Without the flags the marks stay.

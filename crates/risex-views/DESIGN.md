@@ -5,7 +5,7 @@ account's margin, balances and health, a market's prices, funding and depth, and
 (`sweep`). It also holds the pure half of the liquidatable monitor: risk records, market rows, `verdicts`,
 the `Publisher`, the `Shard` and the thresholds of the wake filter. It deliberately holds no formula of its own
 (the arithmetic is `risex_state::margin`), no I/O, no clock, no thread and no queue: shard threads, delivery
-to a consumer and the decision when to flush are in `bin/risex-indexer/src/monitor.rs`. A number that depends
+to a consumer and the decision when to flush are in `crates/risex-monitor/src/monitor.rs`. A number that depends
 on something the state does not know is `None` with a reason, never a guess (`src/lib.rs`). The system around
 it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" below is the monitor's design,
 [`2026-11-15-liquidatable-monitor-design.md`](../../docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md).
@@ -14,7 +14,7 @@ it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" be
 
 - **Depends on** `risex-state` and `alloy` primitives only (`Cargo.toml`). `risex-abi`,
   `risex-source`, `risex-store`, `risex-testkit` and `criterion` are test and benchmark dependencies.
-- **Used by** `bin/risex-indexer` (`src/monitor.rs`, `src/monitor/consumer.rs`, `src/pending.rs`) and
+- **Used by** `risex-monitor` (`src/monitor.rs`, `src/monitor/consumer.rs`), `bin/risex-indexer` (`src/pending.rs`) and
   `bin/risex-audit` (`src/views.rs`, the comparison with the chain's views).
 - **Pure.** Every function reads a `&State` or its own data. The one `&mut State` is
   `Publisher::note_tx` and `after_tx`, which drain the state's touched lists (`State::take_touched_into`);

@@ -10,7 +10,7 @@ it is described in [`docs/architecture.md`](../../docs/architecture.md).
 
 - **Depends on** `risex-state` (`State`, `VERSION`, `STATE_REVISION`), `bincode`, `serde`, `alloy` (`B256`,
   `Keccak256`) and `thiserror` (`Cargo.toml`).
-- **Used by** `bin/risex-indexer` (`src/start.rs` reads the run's own snapshot; `src/sealed.rs` and
+- **Used by** `bin/risex-indexer` (`src/start.rs` reads the run's own snapshot; `src/sealed/snapshots.rs` and
   `src/run.rs` write), `crates/risex-history` (`src/engine.rs`, `src/files.rs`: anchors and derived snapshots,
   kept compressed through `encode` and `decode`), `bin/risex-audit`, and tests and benchmarks of other crates
   that load a fixture state.

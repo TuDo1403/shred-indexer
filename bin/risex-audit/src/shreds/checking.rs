@@ -7,9 +7,9 @@ use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
-use risex_indexer::{exact::Exact, reducer::Reducer};
 use risex_layout::fields::Slots;
 use risex_order::{Apply, tx_logs};
+use risex_reducer::{exact::Exact, reducer::Reducer};
 use risex_source::shred::Shred;
 use risex_state::{
     reduce::Inexact,
@@ -222,7 +222,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Settles each shred's marks from its words, as the live run does (`risex_indexer::exact`).
+    /// Settles each shred's marks from its words, as the live run does (`risex_reducer::exact`).
     #[must_use]
     pub fn with_exact(mut self, exact: Exact) -> Self {
         self.reducer.state.report_forgotten(true);
@@ -578,7 +578,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     }
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    risex_indexer::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
+    risex_reducer::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
     std::fs::write(
         args.out.join("report.json"),
         serde_json::to_string_pretty(&report)?,

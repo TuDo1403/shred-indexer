@@ -164,7 +164,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 
 | What | How it shows | What the caller does |
 |---|---|---|
-| The node does not have the block yet; a recording file is missing | `SourceError::NotYetAvailable` | Waits and asks again (`bin/risex-indexer/src/drive.rs`, `ahead.rs`) |
+| The node does not have the block yet; a recording file is missing | `SourceError::NotYetAvailable` | Waits and asks again (`bin/risex-indexer/src/drive/fetch.rs`, `ahead.rs`) |
 | A response that does not parse, is for another block, is cut short, or mixes two blocks | `SourceError::Malformed` with the reason and field | The crate does not retry; the caller decides |
 | The HTTP request fails; a file cannot be read for another reason | `SourceError::Transport` | The same |
 | The connection fails, closes, errors, stalls on connect or is silent for 5 s | `StreamItem::Disconnected { bytes, seconds, reason }`, then `Connected` after the backoff; the reason has no credentials of the URL | `drive.rs` logs it at `warn` and goes on |

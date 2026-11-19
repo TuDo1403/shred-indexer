@@ -19,7 +19,7 @@ use url::Url;
 use super::wire::{Frame, RawStorage, Shred, ShredNoState, ShredRaw};
 
 /// `true` asks for state changes and receipts with every shred.
-const SUBSCRIBE: &str =
+pub const SUBSCRIBE: &str =
     r#"{"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["shreds",true]}"#;
 
 /// How long a connection may stay silent, or take to open, before it is dropped and opened again.

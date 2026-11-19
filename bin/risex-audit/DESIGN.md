@@ -10,8 +10,8 @@ nothing live, repairs nothing, and never fills in a value it could not read.
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `risex-source` (`rpc`, `shred`),
-`risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`, `risex-index`, and the library
-half of `risex-indexer` (`write_jsonl`, `ErrorRow`, `InexactRow`). The allocator is mimalloc (`src/main.rs`).
+`risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`, `risex-index`, and
+`risex-reducer` (`write_jsonl`, `ErrorRow`, `InexactRow`, `Reducer`, `Exact`). It does not link `risex-indexer`. The allocator is mimalloc (`src/main.rs`).
 
 **Network.** One JSON-RPC endpoint (`--rpc`) that serves historical state and, where a command traces,
 `debug_traceTransaction` (`ctx.rs::ChainArgs`):
@@ -80,9 +80,13 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `src/statediff.rs` | `diff_states` and the `diff-snapshots` command. |
 | `src/shadow.rs` | The `shadow` command. |
 | `src/replay.rs` | The `replay` command: carried books, oracle and gaps; projection, marks and margin against views. |
-| `src/views.rs` | The `views` command, `compare_account`, `compare_market`, the multicall. |
+| `src/replay/rows.rs` | The replay's row types and `ReplayTotals`. |
+| `src/replay/projection.rs` | The projection comparison and the book-event helpers. |
+| `src/replay/margin.rs` | The margin comparison and the storage reads under it. |
+| `src/views.rs` | The `views` command, the report, the multicall; `compare_account` and `compare_market` are in `views/compare.rs`. |
+| `src/views/compare.rs` | The pure half of `views`: the chain's answer types and the comparison of an account and of a market. |
 | `src/mirror.rs` | The `mirror` command: citations, extraction, fingerprints, the lock. |
-| `src/log.rs`, `src/history.rs`, `src/index.rs` | The `log`, `history` and `index` command groups. |
+| `src/log.rs`, `src/history.rs`, `src/index.rs` | The `log`, `history` and `index` command groups; `index` is split into `src/index/{stat,account,tx,check}.rs`. |
 
 ## How it works
 

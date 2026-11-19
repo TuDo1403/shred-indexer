@@ -60,7 +60,7 @@ beyond the `Apply` trait, and does not handle a reorganisation of a sealed block
   transaction has no logs.
 - `Apply`: `apply(block, timestamp, tx)` and `begin_block(block, timestamp)` (nothing by default). Errors
   are the implementor's to record.
-- `Follower<S: Apply + Clone>`: `new(state)`, `on(&Ordered)`, `pending()`, `pending_mut()`, `sealed()`.
+- `Follower<S: Apply + Clone>`: `new(state)`, `on(&Ordered)`, `pending()`, `sealed()`.
 
 ## How it works
 

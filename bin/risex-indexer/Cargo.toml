@@ -24,9 +24,10 @@ risex-abi.workspace = true
 risex-config.workspace = true
 risex-history.workspace = true
 risex-index.workspace = true
-risex-layout.workspace = true
 risex-log.workspace = true
+risex-monitor.workspace = true
 risex-order.workspace = true
+risex-reducer.workspace = true
 risex-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
 risex-store.workspace = true
@@ -40,6 +41,7 @@ url = "2"
 
 [dev-dependencies]
 criterion = "0.7"
+risex-layout.workspace = true
 risex-testkit.workspace = true
 tempfile.workspace = true
 zstd.workspace = true

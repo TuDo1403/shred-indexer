@@ -210,6 +210,16 @@ struct RunArgs {
     /// before a seal, before a rollback and before the block's time moves.
     #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     monitor_batch: u64,
+    /// With `--monitor`, also write every update the monitor's publisher emits into a ring in this file, for
+    /// readers in other processes (`feed-watch`). The file is created (or a new run begins in it) at the
+    /// start; an error creating it ends the start, and nothing about it fails the run afterwards. Put it on
+    /// a local file system both sides can map, not on a network one.
+    #[arg(long, requires = "monitor")]
+    feed: Option<PathBuf>,
+    /// With `--feed`, the ring's size in bytes (rounded up to a power of two, and to at least four of the
+    /// largest frames). A reader that falls this far behind is told it was lapped.
+    #[arg(long, default_value_t = 64 << 20, requires = "feed", value_parser = clap::value_parser!(u64).range(1..=(1 << 40)))]
+    feed_size: u64,
     /// Storage layout file (`audit/layout/layout.json`). With `--roots`, a field the reducer marks inexact
     /// is set from the storage words of its shred (pending) or read from the node at its block (sealed).
     /// Without both, marks stay as the reducer leaves them.
@@ -434,6 +444,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
             out: args.monitor_out.clone(),
             hold: None,
             shard_hold: None,
+            feed: args.feed.clone().map(|path| (path, args.feed_size)),
         }),
         sealed_queue: SEALED_QUEUE,
         pending_thread: true,

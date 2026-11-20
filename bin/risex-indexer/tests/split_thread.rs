@@ -243,6 +243,7 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
             out: Some(threaded_dir.path().join("changes.jsonl")),
             hold: None,
             shard_hold: None,
+            feed: None,
         }),
         ..options_with(true)
     };
@@ -495,6 +496,7 @@ async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
                 out: Some(dir.join("changes.jsonl")),
                 hold: None,
                 shard_hold: None,
+                feed: None,
             }),
             ..options_with(thread)
         };

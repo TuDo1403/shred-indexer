@@ -367,5 +367,6 @@ pub const fn monitor_options() -> MonitorOptions {
         out: None,
         hold: None,
         shard_hold: None,
+        feed: None,
     }
 }

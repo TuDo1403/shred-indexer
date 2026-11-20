@@ -4036,6 +4036,7 @@ dependencies = [
  "mimalloc",
  "risex-abi",
  "risex-config",
+ "risex-feed",
  "risex-history",
  "risex-index",
  "risex-layout",
@@ -4093,10 +4094,13 @@ version = "0.1.0"
 dependencies = [
  "eyre",
  "proptest",
+ "risex-feed",
  "risex-state",
+ "risex-testkit",
  "risex-views",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

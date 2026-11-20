@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 eyre = "0.6"
+risex-feed.workspace = true
 risex-state.workspace = true
 risex-views.workspace = true
 serde.workspace = true
@@ -19,3 +20,5 @@ tracing = "0.1"
 
 [dev-dependencies]
 proptest = "1"
+risex-testkit.workspace = true
+tempfile.workspace = true

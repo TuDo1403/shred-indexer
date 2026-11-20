@@ -28,10 +28,12 @@ use serde::Serialize;
 use crate::latency::{Histogram, Summary};
 
 mod consumer;
+mod feed;
 mod runner;
 
 pub use consumer::ConsumerReport;
 use consumer::consume;
+use feed::Feed;
 use runner::{Direct, Fanout, Outbox, Runner, ToShard, Worker, work};
 
 /// How the monitor runs.
@@ -57,6 +59,10 @@ pub struct MonitorOptions {
     /// A test holds this lock to keep shard threads from taking updates, so that their queues fill: the one
     /// shard it is for, or every shard when that is `None`.
     pub shard_hold: Option<(Arc<Mutex<()>>, Option<usize>)>,
+    /// The feed: the path of the ring file and its size in bytes. Every update the publisher emits is also
+    /// written there, once, for readers in other processes (`risex-feed`). `None`: no ring, and nothing is paid
+    /// for one but a branch per update.
+    pub feed: Option<(PathBuf, u64)>,
 }
 
 /// One unit that is not healthy.
@@ -158,6 +164,20 @@ pub struct MonitorReport {
     pub leg_computes: u64,
     /// Market rows the publisher compared with the last published, at flushes.
     pub market_rows_compared: u64,
+    /// Frames written to the feed, and their words: absent from the report when there is no feed.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub feed_frames: u64,
+    /// See [`MonitorReport::feed_frames`].
+    #[serde(skip_serializing_if = "is_zero")]
+    pub feed_words: u64,
+    /// Updates the feed could not carry (a record of more legs than a frame takes): readers stop at the marker
+    /// that took their place. See [`MonitorReport::feed_frames`] for when it is absent.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub feed_lost: u64,
+}
+
+const fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl MonitorReport {
@@ -183,6 +203,14 @@ pub struct Live {
     pub shard_resets: AtomicU64,
     /// Times the state became suspect.
     pub suspect_periods: AtomicU64,
+    /// Whether the monitor has a feed, which the status line then reports.
+    pub feed: bool,
+    /// Frames and words written to the feed, and updates it lost.
+    pub feed_frames: AtomicU64,
+    /// See [`Live::feed_frames`].
+    pub feed_words: AtomicU64,
+    /// See [`Live::feed_frames`].
+    pub feed_lost: AtomicU64,
 }
 
 impl std::fmt::Display for Live {
@@ -195,7 +223,17 @@ impl std::fmt::Display for Live {
             load(&self.shard_overflows),
             load(&self.shard_resets),
             load(&self.suspect_periods),
-        )
+        )?;
+        if self.feed {
+            write!(
+                f,
+                " feed_frames={} feed_words={} feed_lost={}",
+                load(&self.feed_frames),
+                load(&self.feed_words),
+                load(&self.feed_lost),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -208,6 +246,8 @@ const RETRY_MAX: Duration = Duration::from_secs(2);
 pub struct Monitor {
     publisher: Publisher,
     runners: Vec<Runner>,
+    /// The ring every emission of the publisher is also written to, when one was asked for.
+    feed: Option<Feed>,
     queue: SyncSender<Message>,
     consumer: Option<JoinHandle<ConsumerReport>>,
     /// What the consumer may believe of the pending state: the doubt a reducer error not yet confirmed by a
@@ -236,7 +276,17 @@ impl Monitor {
             options.shard_queue > 0,
             "a shard's queue must hold an update"
         );
-        let live = Arc::new(Live::default());
+        // Before any thread starts: a ring that cannot be made is an error at start, and after it nothing the
+        // ring does can fail the run.
+        let feed = options
+            .feed
+            .as_ref()
+            .map(|(path, size)| Feed::create(path, *size))
+            .transpose()?;
+        let live = Arc::new(Live {
+            feed: feed.is_some(),
+            ..Live::default()
+        });
         let (queue, taken) = sync_channel(options.queue);
         let out = options
             .out
@@ -284,6 +334,7 @@ impl Monitor {
         let mut monitor = Self {
             publisher: Publisher::new(options.shards),
             runners,
+            feed,
             queue,
             consumer: Some(consumer),
             trust: Trust::default(),
@@ -299,18 +350,32 @@ impl Monitor {
             batch_delay: Histogram::default(),
         };
         monitor.report.batch = monitor.batch as u64;
+        monitor.publish_start(state);
+        Ok(monitor)
+    }
+
+    /// Turns reporting on in `state` and publishes everything: into the ring, once each, and to the shards as one
+    /// batch each.
+    fn publish_start(&mut self, state: &mut State) {
         state.report_touched(true);
         let at = At { block: 0, tx: 0 };
         // The start is one batch per shard: what it finds is the state of the market, not changes.
-        let shards = monitor.runners.len();
+        let shards = self.runners.len();
         let mut batches: Vec<Vec<Update>> = vec![Vec::new(); shards];
-        monitor.publisher.start(state, &mut |to, update| match to {
-            Some(shard) => batches[shard % shards].push(update),
-            None => batches
-                .iter_mut()
-                .for_each(|batch| batch.push(update.clone())),
+        self.publisher.start(state, &mut |to, update| {
+            // Each emission once into the ring, before it is routed.
+            if let Some(feed) = &mut self.feed {
+                feed.write(&update, at);
+            }
+            match to {
+                Some(shard) => batches[shard % shards].push(update),
+                None => batches
+                    .iter_mut()
+                    .for_each(|batch| batch.push(update.clone())),
+            }
         });
-        for (runner, updates) in monitor.runners.iter_mut().zip(batches) {
+        self.sync_feed();
+        for (runner, updates) in self.runners.iter_mut().zip(batches) {
             match runner {
                 Runner::Direct(direct) => {
                     for update in updates {
@@ -325,7 +390,6 @@ impl Monitor {
                 }
             }
         }
-        Ok(monitor)
     }
 
     /// After one pending transaction, published at once: [`Monitor::note_tx`] and [`Monitor::flush`].
@@ -387,9 +451,10 @@ impl Monitor {
             publisher,
             runners,
             report,
+            feed,
             ..
         } = self;
-        let mut fan = Fanout::new(runners, report, at, received);
+        let mut fan = Fanout::new(runners, report, feed.as_mut(), at, received);
         let began = Instant::now();
         publisher.flush(state, &mut |to, update| fan.send(to, update));
         let took = began.elapsed().saturating_sub(fan.checked);
@@ -409,9 +474,10 @@ impl Monitor {
             publisher,
             runners,
             report,
+            feed,
             ..
         } = self;
-        let mut fan = Fanout::new(runners, report, at, None);
+        let mut fan = Fanout::new(runners, report, feed.as_mut(), at, None);
         publisher.time_moved(state, &mut |to, update| fan.send(to, update));
         self.recover(state, at, self.trust.suspect());
     }
@@ -431,9 +497,10 @@ impl Monitor {
                 publisher,
                 runners,
                 report,
+                feed,
                 ..
             } = self;
-            let mut fan = Fanout::new(runners, report, at, None);
+            let mut fan = Fanout::new(runners, report, feed.as_mut(), at, None);
             publisher.settled(&mut |to, update| fan.send(to, update));
         }
     }
@@ -472,9 +539,10 @@ impl Monitor {
             publisher,
             runners,
             report,
+            feed,
             ..
         } = self;
-        let mut fan = Fanout::new(runners, report, at, None);
+        let mut fan = Fanout::new(runners, report, feed.as_mut(), at, None);
         publisher.suspect(at, &mut |to, update| fan.send(to, update));
     }
 
@@ -485,9 +553,10 @@ impl Monitor {
             publisher,
             runners,
             report,
+            feed,
             ..
         } = self;
-        let mut fan = Fanout::new(runners, report, at, None);
+        let mut fan = Fanout::new(runners, report, feed.as_mut(), at, None);
         publisher.rolled_back(state, &mut |to, update| fan.send(to, update));
         // The publisher took what was noted and not published into the republish.
         self.noted.clear();
@@ -505,6 +574,7 @@ impl Monitor {
         self.live
             .shard_overflows
             .store(self.report.shard_overflows, Ordering::Relaxed);
+        self.sync_feed();
         for shard in 0..self.runners.len() {
             let Runner::Thread(worker) = &mut self.runners[shard] else {
                 continue;
@@ -542,6 +612,24 @@ impl Monitor {
                 worker.delay = (worker.delay * 2).min(RETRY_MAX);
             }
         }
+    }
+
+    /// Copies the feed's counts to what the status line reads: three stores at the end of a publish, not an atomic
+    /// per frame. The first update the feed could not carry is logged, once.
+    fn sync_feed(&self) {
+        let Some(feed) = &self.feed else {
+            return;
+        };
+        let live = &self.live;
+        if feed.lost > 0 && live.feed_lost.load(Ordering::Relaxed) == 0 {
+            tracing::error!(
+                "the feed could not carry an update (a record of more legs than a frame takes): \
+                 readers stop at the marker; the run goes on"
+            );
+        }
+        live.feed_frames.store(feed.frames, Ordering::Relaxed);
+        live.feed_words.store(feed.words(), Ordering::Relaxed);
+        live.feed_lost.store(feed.lost, Ordering::Relaxed);
     }
 
     /// The counters the status line reads while the run goes on.
@@ -597,6 +685,10 @@ impl Monitor {
         report.shred_to_detected = self.shred_to_detected.summary();
         report.publish = self.publish.summary();
         report.market_rows_compared = self.publisher.rows_compared();
+        if let Some(feed) = &self.feed {
+            (report.feed_frames, report.feed_words, report.feed_lost) =
+                (feed.frames, feed.words(), feed.lost);
+        }
         let mut check = Histogram::default();
         let mut outboxes = Vec::new();
         for runner in std::mem::take(&mut self.runners) {

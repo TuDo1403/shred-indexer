@@ -8,5 +8,5 @@ mod map;
 mod mirror;
 pub mod ring;
 
-pub use mirror::{Mirror, Step};
+pub use mirror::{Mirror, Opened, Step};
 pub use ring::{Entry, Pushed, ReadError, Reader, Writer};

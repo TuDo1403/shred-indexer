@@ -369,6 +369,9 @@ pub enum ReadError {
     /// What is in the file contradicts the format.
     #[error("the ring holds something that is not a frame")]
     Malformed,
+    /// No full set and block entry the reader could join from were usable within the time it had.
+    #[error("nothing to join from: no usable full set with a block entry above it")]
+    NoJoin,
     /// The writer lost a frame: a mirror that went on would be missing an account.
     #[error("the writer lost a frame")]
     Lost,

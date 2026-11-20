@@ -1,6 +1,6 @@
 # `run --import`: starting from an empty disk
 
-Plan 36 (`docs/superpowers/plans/2026-11-20-risex-indexer-36-start-from-scratch.md`). RISE mainnet, chain id 4153,
+Plan 37 (`docs/superpowers/plans/2026-11-20-risex-indexer-37-start-from-scratch.md`). RISE mainnet, chain id 4153,
 2026-11-20, release build of this branch, one macOS host. Endpoints: `--rpc https://archive.rpc.risechain.com`,
 `--ws wss://rpc.risechain.com/ws`. Nothing was written to `data/mainnet`.
 

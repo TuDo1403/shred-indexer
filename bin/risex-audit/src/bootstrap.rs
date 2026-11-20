@@ -7,7 +7,10 @@ use alloy::primitives::Address;
 use eyre::WrapErr;
 use risex_config::load_tokens;
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
-use risex_import::{import::ImportCtx, state::Patient};
+use risex_import::{
+    import::ImportCtx,
+    state::{Patient, read_relayers},
+};
 use risex_source::{BlockSource, RpcSource};
 
 use crate::ctx::{ChainArgs, VerifyCtx};
@@ -37,13 +40,7 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     let contracts = VerifyCtx::new(&roots, &layout, &emitters, &token_decimals)?.contracts;
     let tokens: Vec<(Address, u8)> = token_decimals.iter().map(|(t, d)| (*t, *d)).collect();
     let relayers = match &args.relayers {
-        Some(path) => std::fs::read_to_string(path)
-            .wrap_err_with(|| format!("reading {}", path.display()))?
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(|line| line.parse().wrap_err_with(|| format!("relayer `{line}`")))
-            .collect::<eyre::Result<Vec<Address>>>()?,
+        Some(path) => read_relayers(path)?,
         None => Vec::new(),
     };
     let header = RpcSource::new(args.chain.rpc.clone())

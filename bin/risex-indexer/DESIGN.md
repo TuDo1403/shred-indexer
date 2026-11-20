@@ -4,7 +4,7 @@ The `risex-indexer` package builds the service binary, `shred-indexer`. It joins
 monitor, the event log and the snapshots into the commands `run`, `follow`, `backfill`, `index` and `scan`.
 It holds no contract logic: formulas, ordering rules, views and file formats live in the library crates, and
 this crate decides what runs on which thread, what may wait for what, and when a run must end. It
-deliberately does not import state from the chain (`start.rs` sends the operator to `risex-audit bootstrap`),
+imports state from the chain only when asked to (`run --import`, below) and then only when nothing is on disk,
 does not handle a reorg of a sealed block, does not repair or re-seed a state it stopped trusting, exports no
 metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-hardening.md),
 [architecture §9](../../docs/architecture.md)).
@@ -26,7 +26,8 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 |---|---|---|
 | `--config`, `--versions` (default `config/versions.toml`) | `run`, `follow`, `backfill`, `scan` | never |
 | `--snapshot` | `run` (`start.rs`) | never |
-| `--out-snapshot` | | `run`: every `--snapshot-every` sealed blocks and at the end |
+| `--layout`, `--roots`, `--relayers` | `run --import` (`import.rs`) | never |
+| `--out-snapshot` | | `run`: every `--snapshot-every` sealed blocks and at the end; with `--import`, first the imported state |
 | `--out/errors.jsonl`, `--out/inexact.jsonl` | | `run`, at the end (`run.rs::write_outputs`) |
 | `--log` directory | `run` (start state), `backfill`, `index` | `run`: segments through `risex-log`'s writer, history snapshots, an anchor, a recorded stop. `backfill`: whole sealed segments, never `open.rxl`; with `--replay`, history snapshots and stops. `index`: `<log>/index` only |
 | `--monitor-out` | | `run --monitor`: JSON lines (`risex-monitor/src/monitor/consumer.rs`) |
@@ -73,7 +74,8 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 |---|---|
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
 | `src/lib.rs` | The module list and the re-export of `reducer`, `exact` and `write_jsonl` from `risex-reducer` and of `latency` and `monitor` from `risex-monitor`. |
-| `src/start.rs` | `choose_start`: the own snapshot or the newest state the event log reaches. |
+| `src/start.rs` | `find_start` and `choose_start`: the own snapshot or the newest state the event log reaches. |
+| `src/import.rs` | `run --import`: `start_or_import`, `import_at_tip`, `import_start`, `save_and_start`, `refuse_failed_books`. |
 | `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the stop and the drain; the latency stages and `FollowReport` are in `drive/report.rs` and the sealed fetch in `drive/fetch.rs`. |
 | `src/drive/report.rs` | `LatencyReport`, `Stages`, `LeadTimes`, `SlowCall`, `SlowShred`, `FollowReport`: the loop's report and latency bookkeeping. |
 | `src/drive/fetch.rs` | The sealed fetch: `fetch`, `block_in_time`, the timeout, back-off and stall accounting (`FetchStats`). |
@@ -107,8 +109,26 @@ the log directory (no `segments/` means a new log). An own snapshot inside a sta
 history as a replay base. The own snapshot is taken when history reaches no later block: it wins a tie
 because it costs no replay. Otherwise history's newest state is taken. An own snapshot that no state range
 holds is registered as an anchor; failing to register it is logged and does not stop the run. With neither,
-the error names `risex-audit bootstrap`. `run.rs::check_start` then refuses a snapshot of another chain, a
-sealed queue of 0, and a snapshot whose block hash is not the endpoint's.
+`find_start` returns `None`, unless the log is there and cannot be read, which is an error naming why. A run
+then fails, naming `risex-audit bootstrap`, or with `--import` imports the chain's state. `run.rs::check_start`
+then refuses a snapshot of another chain, a sealed queue of 0, and a snapshot whose block hash is not the
+endpoint's.
+
+### Starting from the chain (`import.rs`, `run --import`)
+
+Off unless asked: an import is 30,000 requests and minutes, and a mistyped `--log` path must not turn into
+one. It happens only when `find_start` found nothing, never over a log that exists and cannot be read (move
+the log aside first), and never when any state was found. It needs `--layout` and `--roots`; `--relayers`
+gives the relayer fee tier addresses, which storage cannot list, and without it one `WARN` says so.
+
+`import_at_tip` reads the newest block number of `--rpc`, that block's header, and the whole state at it
+through `risex-import` (storage reads, so `--rpc` must serve that block's storage: the public endpoint did
+50,000 blocks back, a pruning one needs an archive node). A market whose book failed to import refuses the
+start (`refuse_failed_books`): nothing is written. Otherwise the state is written to `--out-snapshot` and the
+run starts from that file through `find_start`, which with `--log` registers it as an anchor. A crash during
+catch-up therefore restarts from that file and does not import again, provided `--snapshot` names the same
+path as `--out-snapshot` (with `--log` alone a restart finds the anchor). A crash between writing the file
+and registering the anchor, with `--log` alone, imports again: correct, and slow.
 
 ### `drive` and the latency stages (`drive.rs`)
 
@@ -307,7 +327,8 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 | A snapshot write fails | `ERROR ... write failed`; `snapshot_failures`, `history_snapshot_failures` | Check the disk; the snapshot before it stays and the next interval tries again |
 | The event log cannot take a block | counted in `RunReport::log`; not part of `ok()` | Run a standing `backfill`, which fills the gap (backfill §9) |
 | A side panics | error `the sealed side panicked` or `the pending thread panicked` | Restart from the last snapshot |
-| Start refused | an error naming the chain, the block hash, or `nothing to start from` | Give the right endpoint or snapshot, or bootstrap |
+| Start refused | an error naming the chain, the block hash, or `nothing to start from` | Give the right endpoint or snapshot, or run with `--import` |
+| `--import` refused or failed | `the import has no order book for market N: why`, or the storage read error after up to an hour of retries; nothing written | Fix the endpoint (an archive node), or inspect with `risex-audit bootstrap` |
 | Consumer or shard too slow | `queue_overflows`, `shard_overflows`, `shard_resets`; full sets in the output | Raise `--monitor-queue` or `--shards` |
 | A backfill block cannot be fetched | `WARN ... the segment is left unwritten`; `failed_segments`; exit 1 | Run again; finished segments are not fetched again |
 | The replay stops in a range | `stops` in `ReplayReport`; exit 1 | State in that range ends before the stop, which stays in `coverage.json` until removed by hand (backfill §11) |
@@ -323,7 +344,8 @@ Unit tests in `src/`: `main.rs` (a SIGTERM stops, a second hurries, the time lim
 | `follow.rs` | `drive` and `SealCheck`: seals from shreds, a corrupted shred rolled back, catch-up without shreds, the drain, stream gaps, late shreds, fetch counters, each latency stage, a slow or panicking source. |
 | `run.rs` | The reducer in the follower; every stop cause with `stop` and `continue`; the start checks; grid calls that differ, fail or hang; `Ahead`; periodic and final snapshots; signals; `ok()`; the event log and history snapshots; a start from history. |
 | `split.rs`, `split_thread.rs` | The two sides against a reference follower, joined and threaded (invariants 1 to 6, 13); signals reaching the thread; a stop cause on a silent chain; a sealed-side panic. |
-| `start.rs` | Every branch of `choose_start`, including a damaged log and a stop that is not replayed through. |
+| `start.rs` | Every branch of `choose_start`, including a damaged log and a stop that is not replayed through; `find_start` with nothing on disk and with a damaged log. |
+| `import.rs` | The import on an empty chain written, anchored and read back; a failed book writes nothing; an import is never reached when a state is found. The live import is `docs/audit/2026-11-start-from-scratch.md`. |
 | `monitor.rs`, `monitor_batch.rs`, `monitor_shards.rs`, `monitor_split.rs` | The monitor inside a run and alone (invariants 8 to 11). |
 | `monitor_log.rs`, `monitor_touched.rs` (ignored, need a log) | The monitor against the full pass over a recorded log, with injected rollbacks; what a stretch touches. |
 | `seal_cost.rs` (needs `RISEX_LOG_DIR`) | What a seal costs the loop: the harness of hot-loop-split. |

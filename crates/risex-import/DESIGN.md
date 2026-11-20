@@ -12,7 +12,8 @@ there). The `bootstrap` command stays in `risex-audit` and is now a thin caller.
   stored struct decodes) and `risex-state` (the state it builds).
 - **Used by** `bin/risex-audit` (the `bootstrap`, `replay` and `verify` commands, which re-export
   `import`, `bootstrap::{BootstrapCtx, ImportReport, import_state}` and the namespace constants under their old
-  paths) and, from the on-start import plan, `bin/risex-indexer`.
+  paths) and `bin/risex-indexer` (`run --import`, `import.rs`), which also reads the relayers file through
+  `state::read_relayers`.
 - **Never traces.** It calls `eth_getStorageAt` only; `debug_traceTransaction` stays in `risex-audit`.
 - **Threads.** `RpcStorage::words` is a synchronous trait method that blocks its thread with
   `block_in_place`, so it needs a multi-thread tokio runtime.

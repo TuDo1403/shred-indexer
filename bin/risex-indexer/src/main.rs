@@ -22,11 +22,12 @@ use eyre::{WrapErr, bail};
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
     books::OrderBook,
+    import::{ImportFiles, Next, import_at_tip, start_or_import},
     monitor::MonitorOptions,
     run::{OnError, RunOptions},
     scan::{ScanArgs, scan},
     serve::{ListenerGuard, serve_on_thread},
-    start::choose_start,
+    start::{Start, find_start},
     status::{Limits, Status},
 };
 use risex_source::{
@@ -141,9 +142,9 @@ struct RunArgs {
     /// Config file naming the chain the endpoints must serve.
     #[arg(long)]
     config: PathBuf,
-    /// The indexer's own snapshot to start from. Without it, `--log` must be given and the run starts
-    /// from the newest state the event log can reach. With both, the newer of the two is taken.
-    #[arg(long, required_unless_present = "log")]
+    /// The indexer's own snapshot to start from. Without it, `--log` or `--import` must be given and the
+    /// run starts from the newest state the event log can reach. With both, the newer of the two is taken.
+    #[arg(long, required_unless_present_any = ["log", "import"])]
     snapshot: Option<PathBuf>,
     /// WebSocket endpoint serving the `shreds` subscription.
     #[arg(long)]
@@ -228,6 +229,16 @@ struct RunArgs {
     /// Storage roots file (`audit/roots.toml`), with `--layout`.
     #[arg(long, requires = "layout")]
     roots: Option<PathBuf>,
+    /// When there is no snapshot and the log has no state, import the chain's state at the newest block of
+    /// `--rpc` (about 30,000 requests, 4 to 20 minutes), save it to `--out-snapshot` and start from it. Without
+    /// this such a run fails. Ignored when a state is found. Needs `--layout` and `--roots`. `--rpc` must
+    /// serve the storage of that block (an archive node does).
+    #[arg(long, requires_all = ["layout", "roots"])]
+    import: bool,
+    /// With `--import`, a file of addresses, one per line, that may hold a relayer fee tier. Storage cannot
+    /// list them, so without it the import has no relayer tiers.
+    #[arg(long, requires = "import")]
+    relayers: Option<PathBuf>,
     /// Serve `GET /metrics` (Prometheus text) and `GET /healthz` on this address, for as long as the run
     /// lasts. Off unless given; bind `127.0.0.1` unless something else must reach it. Without it the run is
     /// exactly what it was: nothing is copied for a reader. An address that cannot be bound ends the start.
@@ -385,6 +396,34 @@ fn start_metrics(
     Ok(Some((status, guard)))
 }
 
+/// The state a run starts from: the newer of its own snapshot and the log's, or with `--import` and neither,
+/// the chain's own storage.
+async fn starting_state(
+    args: &RunArgs,
+    provider: &RootProvider,
+    emitters: &Emitters,
+) -> eyre::Result<Start> {
+    // Reads and replays on a blocking thread, before the shred stream starts: an hour of log is a second.
+    let (own, dir) = (args.snapshot.clone(), args.log.clone());
+    let found = tokio::task::spawn_blocking(move || find_start(own.as_deref(), dir.as_deref()))
+        .await
+        .wrap_err("choosing the starting state")??;
+    match start_or_import(found, args.import) {
+        Next::Start(start) => Ok(*start),
+        Next::Fail(message) => bail!(message),
+        Next::Import => {
+            let (roots, layout) = (args.roots.as_deref(), args.layout.as_deref());
+            let files = ImportFiles {
+                roots: roots.expect("--import requires --roots"),
+                layout: layout.expect("--import requires --layout"),
+                relayers: args.relayers.as_deref(),
+            };
+            let kept = (args.out_snapshot.as_path(), args.log.as_deref());
+            import_at_tip(provider, &args.rpc, emitters, &args.config, files, kept).await
+        }
+    }
+}
+
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let contracts = emitters.contracts()?;
@@ -393,13 +432,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         orders_manager: contracts.orders_manager,
         perps_manager: contracts.perps_manager,
     };
-    // Reads and replays on a blocking thread, before the shred stream starts: an hour of log is a second.
-    let start = {
-        let (own, dir) = (args.snapshot, args.log.clone());
-        tokio::task::spawn_blocking(move || choose_start(own.as_deref(), dir.as_deref()))
-            .await
-            .wrap_err("choosing the starting state")??
-    };
+    let start = starting_state(&args, &books.provider, &emitters).await?;
     let paths = risex_indexer::run::RunPaths {
         out_snapshot: args.out_snapshot,
         out: args.out,

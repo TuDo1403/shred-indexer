@@ -20,3 +20,6 @@ serde.workspace = true
 tokio.workspace = true
 tracing = "0.1"
 url = "2"
+
+[dev-dependencies]
+tempfile.workspace = true

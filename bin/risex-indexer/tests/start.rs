@@ -245,3 +245,36 @@ fn a_damaged_log_does_not_keep_an_own_snapshot_from_starting() {
     let start = choose_start(Some(&own), Some(dir.path())).unwrap();
     assert_eq!((start.header.block, start.from), (105, StartFrom::Own));
 }
+
+#[test]
+fn find_start_with_nothing_on_disk_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        risex_indexer::start::find_start(None, None)
+            .unwrap()
+            .is_none()
+    );
+    // Nor does a log with no anchor, or an own snapshot that is not there.
+    log(dir.path(), 101, 110);
+    let found =
+        risex_indexer::start::find_start(Some(&dir.path().join("none.snap")), Some(dir.path()));
+    assert!(found.unwrap().is_none());
+}
+
+#[test]
+fn find_start_with_a_broken_log_and_no_snapshot_is_an_error() {
+    let dir = history();
+    let segments = dir.path().join("segments");
+    let name = fs::read_dir(&segments)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&name, b"damaged").unwrap();
+    let error = risex_indexer::start::find_start(None, Some(dir.path()))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("nothing to start from"), "{error}");
+    assert!(error.contains("the log:"), "{error}");
+}

@@ -3,10 +3,13 @@
 //! Every read is at the one block the [`Storage`] is bound to. What cannot be read is left absent in a way
 //! the reducer reports, never filled in: a market whose book fails to import gets no book.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use alloy::primitives::{Address, B256, U256};
-use eyre::{ensure, eyre};
+use eyre::{WrapErr, ensure, eyre};
 use risex_layout::{
     decode::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
@@ -49,6 +52,18 @@ pub struct BootstrapCtx<'a> {
     /// Addresses that may hold a relayer fee tier. The tiers are keyed by address, so storage cannot list
     /// them: the set comes from event history, and a relayer missing from it has no tier in the state.
     pub relayers: &'a [Address],
+}
+
+/// The addresses of a relayers file: one a line, blank lines skipped. Relayer fee tiers are keyed by address,
+/// so storage cannot list them: this file is where the set comes from.
+pub fn read_relayers(path: &Path) -> eyre::Result<Vec<Address>> {
+    std::fs::read_to_string(path)
+        .wrap_err_with(|| format!("reading {}", path.display()))?
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| line.parse().wrap_err_with(|| format!("relayer `{line}`")))
+        .collect()
 }
 
 /// What one import read.
@@ -490,4 +505,3 @@ impl Storage for Patient {
         Ok(words)
     }
 }
-

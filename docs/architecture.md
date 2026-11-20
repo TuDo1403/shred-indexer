@@ -202,6 +202,15 @@ flowchart LR
 
 `shred-indexer run --monitor [--shards N] [--monitor-batch N] [--monitor-out FILE]`; off by default.
 
+**The feed (`risex-feed`).** With `--feed FILE` the publisher's emission stream is also written, once and before
+routing, into a ring in a file that other processes on the host map (`feed-watch` is the first; the design is
+[`2026-11-18-consumer-feed-design.md`](superpowers/specs/2026-11-18-consumer-feed-design.md) §11). The writer is one
+copy per update on the pending thread: it never waits for a reader, never allocates, and cannot fail the run once
+the file exists. A reader (`Mirror`) feeds the frames to the same `Shard` the monitor runs, so it holds every
+account's record in its own memory and computes the same verdicts. A reader that is lapped, late or on another run
+stops with an error: resynchronising is the next slice. `crates/risex-feed/DESIGN.md` has the format, the rule that
+tells a reader it was lapped, and what an operator must not do.
+
 ## 6. History (`risex-log`, `risex-history`, `risex-index`)
 
 ```mermaid

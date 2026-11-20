@@ -65,7 +65,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
   `--log`; 0 writes none); `--log-segment-blocks N` (default 1,000); `--log-queue N` (default 600).
 - `--seconds N`: a time limit; it counts as the first stop signal, never as the second (`main.rs::signals`).
 - `--monitor`, with `--shards N` (default 1, at most 256), `--monitor-batch N` (default 32),
-  `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`.
+  `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`, and `--feed F` with `--feed-size N` (default 64 MiB; both need `--monitor`): every update the monitor's publisher emits is also written into a ring in F for readers in other processes (`crates/risex-feed/DESIGN.md`).
 
 ## Modules
 

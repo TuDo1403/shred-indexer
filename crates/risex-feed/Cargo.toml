@@ -11,9 +11,12 @@ workspace = true
 
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
+memmap2.workspace = true
 thiserror.workspace = true
 risex-state.workspace = true
 risex-views.workspace = true
 
 [dev-dependencies]
 proptest = "1"
+stateright = "0.31.0"
+tempfile.workspace = true

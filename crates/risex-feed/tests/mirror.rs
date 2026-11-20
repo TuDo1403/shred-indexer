@@ -13,6 +13,9 @@ struct Harness {
     writer: Writer,
     /// The changes the in-process shard made at each commit.
     commits: Vec<(At, Vec<Change>)>,
+    /// The users whose records were emitted since the last commit, and for each commit those of it.
+    users: Vec<u32>,
+    touched: Vec<(At, Vec<u32>)>,
     at: At,
     clock: u64,
 }
@@ -24,17 +27,26 @@ impl Harness {
             self.writer.push_commit(self.at, self.clock);
         } else {
             self.writer.push_update(&update);
+            if let Update::Record(record) = &update {
+                self.users.push(record.user);
+            }
         }
         let mut changes = Vec::new();
         self.shard.apply(update.clone(), &mut changes);
         if matches!(update, Update::Commit) {
             self.commits.push((self.at, changes));
+            self.touched
+                .push((self.at, std::mem::take(&mut self.users)));
         }
     }
 }
 
 /// What the mirror made of the ring, to compare with the harness.
-fn drain(mirror: &mut Mirror, commits: &mut Vec<(At, Vec<Change>)>) -> usize {
+fn drain(
+    mirror: &mut Mirror,
+    commits: &mut Vec<(At, Vec<Change>)>,
+    touched: &mut Vec<(At, Vec<u32>)>,
+) -> usize {
     let mut applied = 0;
     loop {
         match mirror.step().expect("a healthy ring") {
@@ -47,6 +59,7 @@ fn drain(mirror: &mut Mirror, commits: &mut Vec<(At, Vec<Change>)>) -> usize {
             } => {
                 assert!(wall_ns > 0);
                 commits.push((at, changes.to_vec()));
+                touched.push((at, mirror.records().to_vec()));
                 applied += 1;
             }
         }
@@ -61,6 +74,8 @@ fn start(state: &mut State, path: &std::path::Path) -> Harness {
         shard: Shard::new(),
         writer: Writer::create(path, 4 << 20).unwrap(),
         commits: Vec::new(),
+        users: Vec::new(),
+        touched: Vec::new(),
         at: At { block: 0, tx: 0 },
         clock: 0,
     }
@@ -86,8 +101,8 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
     publisher.start(&state, &mut |_, update| harness.emit(update));
     harness.publisher = publisher;
 
-    let mut seen = Vec::new();
-    drain(&mut mirror, &mut seen);
+    let (mut seen, mut users) = (Vec::new(), Vec::new());
+    drain(&mut mirror, &mut seen, &mut users);
     assert_eq!(
         seen, harness.commits,
         "the opening set and its commit, with the changes a fresh shard makes"
@@ -145,7 +160,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
             });
         }
         harness.publisher = publisher;
-        drain(&mut mirror, &mut seen);
+        drain(&mut mirror, &mut seen, &mut users);
         assert_eq!(
             mirror.shard().units(),
             harness.shard.units(),
@@ -154,6 +169,11 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
         );
     }
     assert_eq!(seen, harness.commits, "the changes of every commit");
+    assert_eq!(
+        users, harness.touched,
+        "the users whose records each commit carried"
+    );
+    assert!(users.iter().any(|(_, users)| !users.is_empty()));
     for user in 0..2000u32 {
         assert_eq!(
             mirror.shard().record(user),

@@ -1,0 +1,49 @@
+# risex-watch: design
+
+`feed-watch` is the first consumer of the feed (`docs/superpowers/specs/2026-11-18-consumer-feed-design.md` §11):
+a separate process that follows the ring `shred-indexer run --monitor --feed <path>` writes, keeps its own
+`Shard` through `risex_feed::Mirror`, and prints one JSON line per change. It is the fast signal the slow gauge
+`accounts_negative_equity` is the backstop of.
+
+## What it prints
+
+One line per unit that changed at a commit, in the order of the commits:
+
+- **A verdict change**, from the shard's own `Change`s: `{"at":{"block","tx"},"user","address","market","verdict",
+  "balance","margin","lag_us"}`. `market` is `null` for the Cross unit. `balance` and `margin` are decimal strings
+  (WAD), `null` when unknown.
+- **A balance crossing zero**: `{"at",...,"user","address","market","below_zero":true|false,"balance","lag_us"}`,
+  for the Cross balance or an Isolated position's own balance. `true` when it goes below zero, `false` when it
+  comes back to zero or above or the account is gone.
+
+`lag_us` is the reader's wall clock minus the writer's at the commit (`Frame::Commit::wall_ns`), in microseconds.
+Both are `CLOCK_REALTIME` of one host, so the figure is a lag and not a skew; a clock stepped between the two shows
+as a wrong figure for a moment.
+
+## Why a balance below zero is computed here
+
+A shard reports a verdict only when it changes, and "liquidatable" or "closeout" does not say the balance is
+negative. `src/watch.rs` computes the balance of each unit of an account from the shard's record and rows with
+`risex_views::verdicts` (the arithmetic the monitor uses) for the accounts that can have changed: those whose
+records came with the commit (`Mirror::records`), those the shard lists as not healthy (a healthy unit has
+`balance >= margin >= 0`, so an account a mark move takes below zero is unhealthy first or at once), and those
+last seen below zero (so that a return is seen without a record). It keeps the set of units below zero and
+reports the transitions. The module is pure, and `tests/watch.rs` runs it on records and rows built by hand.
+
+## The program
+
+`feed-watch --feed <path> [--spin | --poll-us <n>, default 200] [--out <file>] [--until-idle-ms <n>]`.
+Each loop is `Mirror::step`; at idle it spins or sleeps. Lines are flushed at the commit that made them.
+
+| Exit | When |
+|---|---|
+| 0 | `--until-idle-ms`: the ring has had nothing new for that long after at least one frame. A ring has no end marker in this slice, so this is how a test or a recorded run ends; a service runs until it is stopped, and a signal ends it as it would any process |
+| 1 | the ring says the reader cannot go on: lapped, too late, another run's, a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which |
+| 2 | a usage error |
+
+An error is final: no resynchronisation in this slice (the snapshot service of the next slice brings a way to join
+late). A reader must start with the indexer: the opening set is the first frames of the ring.
+
+## Not done
+
+A wake-up across processes (the reader polls or spins); output other than JSON lines; reading more than one ring.

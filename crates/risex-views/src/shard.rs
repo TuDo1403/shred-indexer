@@ -175,6 +175,11 @@ impl Shard {
         self.table.get(market)
     }
 
+    /// The market rows the shard holds, which [`crate::verdicts`] joins a record with.
+    pub const fn table(&self) -> &MarketTable {
+        &self.table
+    }
+
     /// How many times an account's units were checked, for a test or a report that counts the work.
     pub const fn rechecks(&self) -> u64 {
         self.rechecks

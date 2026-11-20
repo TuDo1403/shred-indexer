@@ -50,6 +50,15 @@ fn a_market_row_set_is_read_back_and_an_unknown_market_is_none() {
 }
 
 #[test]
+fn the_table_holds_the_rows_applied() {
+    let mut shard = Shard::new();
+    let mut changes = Vec::new();
+    assert!(shard.table().is_empty());
+    shard.apply(Update::Market(row(3)), &mut changes);
+    assert_eq!(shard.table().get(3), Some(&row(3)));
+}
+
+#[test]
 fn a_reset_forgets_both() {
     let mut shard = Shard::new();
     let mut changes = Vec::new();

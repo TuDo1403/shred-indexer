@@ -34,6 +34,9 @@ pub struct Mirror {
     shard: Shard,
     scratch: Vec<u8>,
     changes: Vec<Change>,
+    /// The users whose record frames were applied since the last commit, and the commit just applied.
+    records: Vec<u32>,
+    committed: bool,
 }
 
 impl Mirror {
@@ -45,6 +48,8 @@ impl Mirror {
             shard: Shard::with_wake(wake),
             scratch: Vec::new(),
             changes: Vec::new(),
+            records: Vec::new(),
+            committed: false,
         })
     }
 
@@ -52,14 +57,21 @@ impl Mirror {
     /// account, and is to be replaced (the next slice brings a way to join late).
     pub fn step(&mut self) -> Result<Step<'_>, ReadError> {
         self.changes.clear();
+        if std::mem::take(&mut self.committed) {
+            self.records.clear();
+        }
         Ok(match self.reader.next(&mut self.scratch)? {
             None => Step::Idle,
             Some(Frame::Update(update)) => {
+                if let Update::Record(record) = &update {
+                    self.records.push(record.user);
+                }
                 self.shard.apply(update, &mut self.changes);
                 Step::Applied
             }
             Some(Frame::Commit { at, wall_ns }) => {
                 self.shard.apply(Update::Commit, &mut self.changes);
+                self.committed = true;
                 Step::Committed {
                     at,
                     wall_ns,
@@ -69,6 +81,12 @@ impl Mirror {
             // `Reader::next` turns a lost frame into an error.
             Some(Frame::Lost) => return Err(ReadError::Lost),
         })
+    }
+
+    /// After a [`Step::Committed`]: the users whose records the commit carried (until the next step), repeats
+    /// included. A reader that wants the accounts a commit touched asks here.
+    pub fn records(&self) -> &[u32] {
+        &self.records
     }
 
     /// The shard the frames were applied to.

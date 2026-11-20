@@ -47,6 +47,7 @@ crates/
 bin/
   risex-indexer   the service: run, follow, backfill, index, scan
   risex-audit     everything that checks the above against the chain
+  risex-watch     feed-watch: the first consumer of the feed, reports health changes and accounts below zero
 ```
 
 Each crate and binary has a `DESIGN.md` beside its `Cargo.toml`: modules, key types, mechanism, invariants,

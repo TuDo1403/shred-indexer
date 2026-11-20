@@ -161,14 +161,14 @@ not run here and the two-process lag figures are not that acceptance.
 
 Also not run: the compose stack with the `watch` service up (`docker build` and `docker compose config` were run, the
 containers were not started: no snapshot near the tip); `typos`, `cargo machete` and `cargo deny` (not installed
-here; no dependency is unused by construction and `memmap2`'s licence is in `deny.toml`'s list); instruction counts
+here; `memmap2`'s licence is in `deny.toml`'s list; one dev-dependency the review found unused was removed, so `machete` should pass, which is not shown); instruction counts
 (no Valgrind); `shred-indexer run --feed` against the live chain.
 
 ## 9. Checks
 
 `cargo fmt --all --check`, clippy `-D warnings` on the workspace with all targets, `cargo nextest run --workspace`
-(1,165 passed, 22 skipped; 1,116 before; 93.6 s in the runner, under the 3 minutes), doc tests, doc build with
-warnings as errors, `cargo bench --workspace --no-run`, `scripts/check-loc.sh origin/main` (rose 1,789, all stated;
+(1,168 passed, 22 skipped; 1,116 before; 96.4 s in the runner, under the 3 minutes), doc tests, doc build with
+warnings as errors, `cargo bench --workspace --no-run`, `scripts/check-loc.sh origin/main` (rose 1,890, all stated;
 the plan expected about 900: the format and its tests' comments, the ring, the mirror, the monitor's writer, two gate
 cases and a new binary), `scripts/check-file-length.sh` (`monitor.rs` is 738 lines, a warning under the 800 limit),
 `scripts/check-metrics.sh`, `scripts/check-commits.sh origin/main..HEAD`: clean. `scripts/check-gate.sh`: the ten old
@@ -176,3 +176,24 @@ cases `ok`, the two new ones `new`. `risex-audit shadow` of `origin/main` (built
 directory) and of the head over `fixtures/replay` (100 blocks, 13,023 transactions): 0 errors both, `diff-snapshots`:
 **0 different fields** (13,860 balances, 54 books, 405 fees, 2,154 gap entries, 54 markets, 54 oracles, 93,434
 positions, 25,100 registry entries).
+
+## 10. The whole-branch review
+
+A fresh-context reviewer (Opus, not Fable: the owner's usage rule) read the branch against the plan's Review Focus. It
+derived the lapping bound independently and found the rule, the fences, the emission wiring and the format correct.
+No Critical finding. What it found and what was done:
+
+| | Finding | Done |
+|---|---|---|
+| Important 1 | acquire loads on a read-only mapping are not defined by the language (only relaxed ones are): the `SAFETY` comment was true but not the condition | fixed: the reader's mapping is a type (`ReadOnly`) that can only do a relaxed load of one word; the acquire is a relaxed load and a fence. No test could fail first (not observable on aarch64 or x86); the type enforces it |
+| Important 2 | a ring replaced for another size left attached readers idle for ever (no error, no restart) | fixed: the old ring is retired first (new run id, a counter no position equals), readers get `OtherRun`; test failed first |
+| Important 3 | pages not reserved: on tmpfs a ring above the volume dies with a bus error mid-run, and the first lap takes first-touch faults on the pending thread | fixed: a new file is written whole with zeros at create (an error at start). The test (`blocks() * 512 >= len`) did **not** fail first on macOS, where `set_len` already reports blocks; the tmpfs behaviour is from the reviewer's reading of the kernel, not run here |
+| Important 4 | the compose file and docs said a restart re-attaches; after a lap or a late start it cannot | fixed in the docs and the compose comment: a restart cures `OtherRun` only; catch-up can lap the default ring in seconds |
+| Important 5 | an unused dev-dependency (`risex-source` in `risex-feed`) would fail `cargo machete` | removed (machete not run) |
+| Minor, graded up | `--feed` aimed at a file that is not a ring deleted or overwrote it | fixed: refused, nothing touched; test failed first |
+| Minor, graded up | `feed-watch` printed `below_zero:false` then `true` when a mark vanished and returned | fixed: an unknown balance keeps the unit in the set; test failed first |
+| Minor (deferred) | the header and counter are loaded without a fence pair in `open`, so a reader opening during an in-place new run can pair the new run id with the old counter (a nanosecond window); the full-speed thread test returns at the first lapped reader and would probably not catch a missing reader `fence(Acquire)` (the model does not check fences); some tests assume timing (a paced reader not descheduled for 30 to 45 ms, a child process opening the ring within 700 ms, a shard rebuild landing in blocks 16 to 19); the mirror test compares records for users 0 to 1,999 only and never rows (the mainnet proof compares units); small claims (spec §11 says the counter is in bytes, the code counts words; "exactly where the rule says" is not asserted; `next` returns `None` before it looks at the run id; the per-push fence and the first-touch faults are not in the cost list) | listed, not fixed |
+
+The reviewer also advised that the live ring-on against ring-off comparison include one and several spinning
+readers: on ARM the writer's per-push fence can wait on cross-core invalidations of lines the readers hold, so
+"a tenth consumer costs the indexer nothing" is not shown by a run without readers.

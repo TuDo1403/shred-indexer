@@ -121,6 +121,7 @@ pub fn options() -> RunOptions {
         on_error: OnError::Stop,
         snapshot_every: 0,
         history_every: 0,
+        feed_full_every: 0,
         poll: POLL,
         tracked: Emitters::parse(&format!(
             "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""

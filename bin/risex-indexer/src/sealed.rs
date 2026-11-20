@@ -6,6 +6,7 @@
 
 use std::{
     ops::ControlFlow,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -162,6 +163,8 @@ pub(crate) struct SealedSide<'a, G> {
     since_snapshot: u64,
     /// The copies of the sealed state handed to periodic snapshot writes.
     snapshot_copy: Histogram,
+    /// The full set written beside the feed's ring, when the run has a feed and asks for one.
+    feed_full: Option<FeedFull>,
     /// Where the periodic snapshot's check of the accounts and its failures are left, when the run has one.
     status: Option<Arc<Status>>,
 }
@@ -215,8 +218,18 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             writing: None,
             since_snapshot: 0,
             snapshot_copy: Histogram::default(),
+            feed_full: None,
             status: None,
         }
+    }
+
+    /// Writes the full set beside the ring at `ring`, which the writer began as run `run`, every
+    /// `options.feed_full_every` sealed blocks (none when that is 0).
+    pub(crate) fn with_feed_full(mut self, ring: Option<(&Path, u64)>) -> Self {
+        self.feed_full = ring
+            .filter(|_| self.options.feed_full_every != 0)
+            .map(|(ring, run)| FeedFull::new(risex_feed::full::full_path(ring), run));
+        self
     }
 
     /// The run's status, where the periodic snapshot leaves its figures.
@@ -253,6 +266,10 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         // Before the last write: the two would share the temporary file.
         if let Some(write) = self.writing.take() {
             reap(write, &mut self.report).await;
+        }
+        if let Some(write) = self.feed_full.as_mut().and_then(|full| full.writing.take()) {
+            // Its own counters say how it went.
+            drop(write.await);
         }
         for write in self.history_writing {
             if write.await.unwrap_or(false) {
@@ -361,6 +378,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             self.report.catch_up_seconds = Some(seconds);
         }
 
+        self.feed_full(block).await;
         self.snapshots(block).await;
         ControlFlow::Continue(())
     }
@@ -420,7 +438,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
 mod causes;
 mod snapshots;
 
-use snapshots::reap;
+use snapshots::{FeedFull, reap};
 
 /// The copy of the sealed state that replaces the pending state `old` after a rollback: it never reports
 /// or remembers on its own (a copy starts with both off), so it takes what `old` was asked to do, which is

@@ -220,6 +220,11 @@ struct RunArgs {
     /// largest frames). A reader that falls this far behind is told it was lapped.
     #[arg(long, default_value_t = 64 << 20, requires = "feed", value_parser = clap::value_parser!(u64).range(1..=(1 << 40)))]
     feed_size: u64,
+    /// With `--feed`, the sealed side writes every market's row and every active account's record, as of its
+    /// own sealed state, beside the ring every this many sealed blocks (about this many seconds), for readers
+    /// that start late or were lapped. A write still running when the next is due skips that one. 0 writes none.
+    #[arg(long, default_value_t = 10, requires = "feed")]
+    feed_full_every: u64,
     /// Storage layout file (`audit/layout/layout.json`). With `--roots`, a field the reducer marks inexact
     /// is set from the storage words of its shred (pending) or read from the node at its block (sealed).
     /// Without both, marks stay as the reducer leaves them.
@@ -433,6 +438,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         on_error: args.on_error,
         snapshot_every: args.snapshot_every,
         history_every: args.history_every,
+        feed_full_every: args.feed_full_every,
         poll: SEALED_POLL,
         tracked: emitters,
         monitor: args.monitor.then(|| MonitorOptions {

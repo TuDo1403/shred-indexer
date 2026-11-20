@@ -4095,6 +4095,7 @@ dependencies = [
  "eyre",
  "proptest",
  "risex-feed",
+ "risex-source",
  "risex-state",
  "risex-testkit",
  "risex-views",

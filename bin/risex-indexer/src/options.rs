@@ -72,6 +72,9 @@ pub struct RunOptions {
     /// Sealed blocks between two history snapshots, written at every block whose number is a multiple of
     /// it, to the event log directory. 0, or no log directory, writes none.
     pub history_every: u64,
+    /// With a feed (`MonitorOptions::feed`), sealed blocks between two full sets written beside its ring, for
+    /// readers that start late (`risex_feed::full`). 0 writes none.
+    pub feed_full_every: u64,
     /// How often the next sealed block is asked for while the node does not have it yet.
     pub poll: Duration,
     /// The tracked contracts: a log of one of them that does not decode is an error.

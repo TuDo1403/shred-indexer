@@ -188,8 +188,9 @@ frames, a reader made slow on purpose, a wrap at every offset), and a model of t
 margins and verdicts from its own memory.
 
 **Start and recovery.** A reader attaches when the indexer starts and gets the publisher's opening full set
-through the ring like any shard. A reader that starts late, or is lapped, stops with an error in this slice.
-Joining late needs the snapshot service, which is the next slice.
+through the ring like any shard. In this first slice a reader that started late, or was lapped, stopped with an error,
+and the documents said the indexer had to be restarted for it; the second slice (section 12) removed that: a late or
+lapped reader joins without touching the indexer.
 
 **Rollbacks.** As the owner decided: a consumer acts on pending state and accepts a wasted action. The stream
 already republishes what a rollback changed and carries `Suspect` and `Settled`, so a reader's state stays
@@ -206,3 +207,43 @@ rollbacks; a lapped reader always knows it; the gate shows the writer's cost in 
 
 **What cannot be shown on this machine.** The added latency live, ring on against ring off: that needs
 `scripts/live-compare.sh` on a quiet host. Until it runs, the cost is known from the gate only.
+
+## 12. The second slice: joining late (decided 2026-11-20)
+
+The owner chose a full set written by the sealed side, plus a block index in the ring, over a rolling full set
+written by the pending thread (which would delay every commit for everyone) and over readers rebuilding from the
+state snapshots (minutes to join, and a reader would need the whole reducer). **Built** (plan 36,
+`docs/audit/2026-11-feed-join.md`): ring format version 2 with the block index (`crates/risex-feed/src/ring.rs`), the
+full-set file (`src/full.rs`, written from `bin/risex-indexer/src/sealed/snapshots.rs`, `--feed-full-every`),
+`Mirror::join`/`open`/`rejoin`, and `feed-watch` joining and rejoining. Two details differ from the text below: an
+entry's block word is stored last (busy first), so a reader needs no sequence word, which makes it four stores a
+block, three relaxed and one release; and a rejoin reports the blocks missed, not the commits, since the ring has
+no commit counter.
+
+**The full-set file.** Every `--feed-full-every` sealed blocks (default 10, about 10 s at one block a second) the
+sealed side clones its state, as it already does for snapshots, and on a blocking thread runs a fresh
+`Publisher::start` over the clone: every market row and every active account's record, in the ring's own frame
+format. It writes them, with the ring's run id and the block B, to a file beside the ring, atomically (temporary
+file, sync, rename). One write at a time; a write still running when the next is due skips that one. No file is
+written while the run is condemned.
+
+**The block index.** The ring's header grows (format version 2) by a circular table of recent block starts. When
+the pending thread starts applying a block, the writer stores the block number, the ring position at that moment
+and the doubt then in force (the `At` of the open `Suspect`, or none). One entry per block, three words, no
+allocation. Frames after that position are of that block or later blocks, or are seal and rollback frames
+computed from the pending state at the time, so all of them are as new as or newer than block B's sealed state.
+
+**Joining.** A reader that starts late, or is lapped, loads the newest full-set file of the ring's run, finds the
+first index entry for a block above B, applies the full set to a fresh shard, applies the doubt recorded with that
+entry, and follows the ring from its position. If the position has already been overwritten (the sealed side
+trailed the pending side by more than the ring holds), or no entry above B exists yet, it waits for the next file
+or the next entry. A reader that is lapped rejoins the same way and reports how many commits it missed.
+
+**What a joined reader holds.** Every record is a whole replacement, so after the replay a joined reader holds
+the pending state's records for every account touched since block B, and the sealed state's records for the
+rest. Those two are equal except where the pending side left an inexact mark the sealed side settled from node
+storage (a block applied from receipts: catch-up, or the block after a rollback). There, the joined reader is the
+more exact of the two. The proof measures how many accounts that is.
+
+**Cost.** Nothing new per commit, and one comparison per transaction, on the pending thread: four word stores (three relaxed, one release) per block. On the
+sealed side, a state clone every 10 blocks (2 to 8 ms recorded) and the full set computed on a blocking thread.

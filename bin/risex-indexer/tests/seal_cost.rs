@@ -144,6 +144,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         on_error: OnError::Continue,
         snapshot_every: env("RISEX_SNAPSHOT_EVERY").map_or(600, |n| n.parse().unwrap()),
         history_every: 0,
+        feed_full_every: 0,
         poll: Duration::from_millis(1),
         tracked: Emitters::empty(),
         monitor: None,

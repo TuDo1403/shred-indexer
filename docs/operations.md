@@ -131,6 +131,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `fetch_timeouts_total`, `fetch_errors_total`, `fetch_stalled_max_seconds` | the JSON-RPC endpoint; the stall maximum never falls until restart |
 | `log_written_total`, `log_dropped_total`, `log_skipped_known_total`, `log_segments_sealed_total`, `log_gaps_total`, `log_failed` | `dropped`: the writer's queue was full; `failed` 1: the writer hit an I/O error and stopped |
 | `monitor_queue_overflows_total`, `monitor_shard_overflows_total`, `monitor_shard_resets_total`, `monitor_suspect_periods_total`, `monitor_dead` | the monitor dropped updates or lost a shard; `dead` 1 ends the run with an error |
+| `feed_frames_total`, `feed_words_total`, `feed_lost_total` | the feed's ring (`--feed`): frames and words written (0 without a feed); `lost` above 0: an update did not fit a frame, and every reader stops at its marker (the run goes on) |
 | `snapshot_failures_total` | a periodic snapshot write failed |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |

@@ -139,6 +139,12 @@ pub struct Snapshot {
     pub shard_resets: u64,
     /// Times the monitor state became suspect.
     pub suspect_periods: u64,
+    /// Frames and words written to the feed, and updates it could not carry; 0 without a feed.
+    pub feed_frames: u64,
+    /// See [`Snapshot::feed_frames`].
+    pub feed_words: u64,
+    /// See [`Snapshot::feed_frames`].
+    pub feed_lost: u64,
     /// The event log's counters; `None` when the run has no log.
     pub log: Option<LogStats>,
     /// Periodic snapshot writes that failed.
@@ -318,6 +324,9 @@ impl Status {
             shard_overflows: load(live, |l| &l.shard_overflows),
             shard_resets: load(live, |l| &l.shard_resets),
             suspect_periods: load(live, |l| &l.suspect_periods),
+            feed_frames: load(live, |l| &l.feed_frames),
+            feed_words: load(live, |l| &l.feed_words),
+            feed_lost: load(live, |l| &l.feed_lost),
             log: self.log.lock().ok().and_then(|log| *log),
             snapshot_failures: self.sealed.snapshot_failures.load(Relaxed),
             negative_equity: self.sealed.negative_equity.load(Relaxed),

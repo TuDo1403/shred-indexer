@@ -258,6 +258,21 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Times the monitor's state became suspect.",
         snapshot.suspect_periods,
     );
+    m.counter(
+        "shred_indexer_feed_frames_total",
+        "Frames written to the feed's ring; 0 without a feed.",
+        snapshot.feed_frames,
+    );
+    m.counter(
+        "shred_indexer_feed_words_total",
+        "Eight-byte words written to the feed's ring, frames and padding.",
+        snapshot.feed_words,
+    );
+    m.counter(
+        "shred_indexer_feed_lost_total",
+        "Updates the feed could not carry: readers stop at the marker that took their place.",
+        snapshot.feed_lost,
+    );
     m.gauge(
         "shred_indexer_monitor_dead",
         "1 when a monitor shard's thread ended.",

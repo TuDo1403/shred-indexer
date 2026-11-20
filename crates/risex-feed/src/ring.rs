@@ -547,6 +547,11 @@ impl Reader {
         self.run
     }
 
+    /// The next word to read, counted from the start of the run: the boundary of the frame the reader is at.
+    pub const fn position(&self) -> u64 {
+        self.position
+    }
+
     /// The next frame, or `None` when the reader has caught up. `scratch` is where the frame's bytes are
     /// copied; keep it between calls so that it does not allocate once it is big enough.
     pub fn next(&mut self, scratch: &mut Vec<u8>) -> Result<Option<Frame>, ReadError> {

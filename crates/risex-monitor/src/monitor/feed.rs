@@ -19,6 +19,8 @@ pub(super) struct Feed {
     writer: Writer,
     pub(super) frames: u64,
     pub(super) lost: u64,
+    /// The last block recorded in the ring's index.
+    last_block: Option<u64>,
 }
 
 impl Feed {
@@ -30,6 +32,7 @@ impl Feed {
             writer,
             frames: 0,
             lost: 0,
+            last_block: None,
         })
     }
 
@@ -47,6 +50,15 @@ impl Feed {
         };
         self.frames += 1;
         self.lost += u64::from(pushed == Pushed::TooLarge);
+    }
+
+    /// The pending state is about to apply a transaction of `block`: a new block, above the last, is recorded in
+    /// the ring's index with the doubt in force. One comparison for every other transaction.
+    pub(super) fn block_starts(&mut self, block: u64, doubt: Option<At>) {
+        if self.last_block.is_none_or(|last| block > last) {
+            self.last_block = Some(block);
+            self.writer.block_starts(block, doubt);
+        }
     }
 
     /// The words written so far.

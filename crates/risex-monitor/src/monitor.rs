@@ -400,10 +400,15 @@ impl Monitor {
 
     /// Before a pending transaction of `block` is applied: the transactions noted so far that are of another
     /// block are published now, from the state as it is, which the new block's time has not reached. A batch
-    /// is never of two blocks.
+    /// is never of two blocks. A block above the last the feed's index holds is recorded there.
     pub fn before_tx(&mut self, state: &State, block: u64) {
         if !self.noted.is_empty() && self.last_at.block != block {
             self.flush(state);
+        }
+        // After that flush, so that the entry's place is after every frame of the blocks before it, and the
+        // doubt is the one those frames left. Seal, time-moved, settled and rollback frames never come here.
+        if let Some(feed) = &mut self.feed {
+            feed.block_starts(block, self.trust.suspect());
         }
     }
 

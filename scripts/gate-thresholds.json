@@ -1,5 +1,5 @@
 {
-  "_note": "From the gate-calibrate run of 2026-11-17 on a shared runner (ten runs of one commit, AMD EPYC 9V74, Valgrind 3.26; docs/audit/2026-11-gates.md section 2). instr_spread is the relative spread of the instruction count; a case fails above max(instr_floor_pct, instr_factor x its spread). The allocation slack of the four cases that iterate a randomly seeded map is four times the larger of the Linux and the macOS spread.",
+  "_note": "feed_write and feed_read are provisional: their entries are monitor_replay's, not measured (no gate-calibrate run yet; both are new cases, which the gate reports and passes). The rest is from the gate-calibrate run of 2026-11-17 on a shared runner (ten runs of one commit, AMD EPYC 9V74, Valgrind 3.26; docs/audit/2026-11-gates.md section 2). instr_spread is the relative spread of the instruction count; a case fails above max(instr_floor_pct, instr_factor x its spread). The allocation slack of the four cases that iterate a randomly seeded map is four times the larger of the Linux and the macOS spread.",
   "instr_floor_pct": 2,
   "instr_factor": 4,
   "bytes_limit_pct": 5,
@@ -41,6 +41,16 @@
     },
     "state_clone": {
       "instr_spread": 0.000191
+    },
+    "feed_write": {
+      "instr_spread": 0.004819,
+      "allocs_stable": false,
+      "allocs_slack_pct": 0.02
+    },
+    "feed_read": {
+      "instr_spread": 0.004819,
+      "allocs_stable": false,
+      "allocs_slack_pct": 0.02
     }
   }
 }

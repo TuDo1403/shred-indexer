@@ -266,7 +266,7 @@ documentation with warnings as errors.
 
 Three more checks run on pull requests and keep a change from slipping: source lines may not rise against the merge
 base without a stated reason (`scripts/check-loc.sh`), a change declared as a move must be only a move
-(`scripts/check-move.sh`), and ten benchmark cases (`crates/risex-gate`) are counted in instructions and allocations
+(`scripts/check-move.sh`), and twelve benchmark cases (`crates/risex-gate`) are counted in instructions and allocations
 on the merge base and on the head, failing on a rise beyond the measured spread (`scripts/check-gate.sh`). Live
 latency cannot be gated in CI and has a protocol of its own (`docs/benchmarking.md`). What each checks and where its
 thresholds come from is in `docs/audit/2026-11-gates.md`.

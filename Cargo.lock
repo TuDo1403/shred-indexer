@@ -3976,6 +3976,7 @@ dependencies = [
  "alloy",
  "gungraun",
  "risex-abi",
+ "risex-feed",
  "risex-order",
  "risex-source",
  "risex-state",

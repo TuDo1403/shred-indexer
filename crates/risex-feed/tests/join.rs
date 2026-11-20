@@ -149,7 +149,7 @@ fn a_damaged_or_missing_full_set_is_an_error_after_the_wait_and_never_a_partial_
     rig.writer.block_starts(11, None);
     let refused = Mirror::join(&rig.ring, true, Duration::from_millis(200));
     assert!(
-        matches!(refused, Err(ReadError::Io(_))),
+        matches!(refused, Err(ReadError::NoJoin)),
         "no file: {refused:?}"
     );
     rig.full(10);

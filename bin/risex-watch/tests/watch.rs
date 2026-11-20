@@ -115,6 +115,89 @@ fn kinds(lines: &[Line]) -> Vec<String> {
         .collect()
 }
 
+/// A shard in which user 7 (a long of 10 with 500 behind it, which a mark of 940 takes below zero) is below zero.
+fn below_zero_shard(collateral: i128) -> Run {
+    let mut run = Run::new();
+    run.commit(vec![
+        Update::Market(row(1000)),
+        Update::Record(account(7, MarginMode::Cross, collateral)),
+    ]);
+    run.commit(vec![Update::Market(row(940))]);
+    run
+}
+
+/// A watcher that joined late starts from the joined state: the accounts already below zero are not crossings.
+#[test]
+fn a_seeded_watcher_does_not_report_what_is_already_below_zero_and_reports_what_changes_after() {
+    let mut run = below_zero_shard(500);
+    let mut fresh = Watcher::default();
+    fresh.seed(&run.shard);
+    // The account is touched again, still below zero: nothing new.
+    let records = [7];
+    let mut changes = Vec::new();
+    run.shard.apply(
+        Update::Record(account(7, MarginMode::Cross, 500)),
+        &mut changes,
+    );
+    run.shard.apply(Update::Commit, &mut changes);
+    let at = At { block: 9, tx: 0 };
+    assert!(
+        fresh
+            .commit(&run.shard, &records, &changes, at)
+            .iter()
+            .all(|line| !matches!(line.kind, Kind::BelowZero { .. })),
+        "already below zero at the join"
+    );
+    // An unseeded watcher, in the same place, calls it a crossing: what seeding is for.
+    let mut unseeded = Watcher::default();
+    let lines = unseeded.commit(&run.shard, &records, &changes, at);
+    assert!(
+        lines
+            .iter()
+            .any(|line| matches!(line.kind, Kind::BelowZero { below: true, .. }))
+    );
+    // And a return above zero after the join is a line.
+    let mut changes = Vec::new();
+    run.shard.apply(Update::Market(row(1000)), &mut changes);
+    run.shard.apply(Update::Commit, &mut changes);
+    let lines = fresh.commit(&run.shard, &[], &changes, At { block: 10, tx: 0 });
+    assert_eq!(
+        kinds(&lines)
+            .iter()
+            .filter(|kind| kind.contains("below_zero"))
+            .collect::<Vec<_>>(),
+        ["7:None:below_zero=false"]
+    );
+}
+
+/// A mirror that rejoined holds a state that may differ from what the watcher believed: what changed below zero
+/// across the gap is reported, and what did not is not.
+#[test]
+fn a_reseeded_watcher_reports_only_what_changed_below_zero_across_the_gap() {
+    let before = below_zero_shard(500);
+    let mut watcher = Watcher::default();
+    watcher.seed(&before.shard);
+    // After the gap: user 7 is healthy again and user 8 is below zero.
+    let mut after = below_zero_shard(9_999);
+    let mut changes = Vec::new();
+    after.shard.apply(
+        Update::Record(account(8, MarginMode::Cross, 500)),
+        &mut changes,
+    );
+    after.shard.apply(Update::Commit, &mut changes);
+    let lines = watcher.reseed(&after.shard, At { block: 50, tx: 0 });
+    assert_eq!(
+        kinds(&lines),
+        ["7:None:below_zero=false", "8:None:below_zero=true"]
+    );
+    // Seeding again with the same state says nothing.
+    assert!(
+        watcher
+            .reseed(&after.shard, At { block: 51, tx: 0 })
+            .is_empty()
+    );
+}
+
 #[test]
 fn a_unit_that_turns_liquidatable_gives_one_line() {
     let mut run = Run::new();
@@ -428,14 +511,22 @@ fn a_reader_that_cannot_go_on_exits_1_with_the_reason() {
         "{:?}",
         ran
     );
-    // Too late: the opening frames are overwritten.
+    // Too late: the opening frames are overwritten, and there is no full set to join from (changed from "too
+    // late": a late reader now joins, and says there is nothing to join from after its wait).
     for n in 0..200_000u64 {
         writer.push_commit(At { block: n, tx: 0 }, n);
     }
-    let ran = feed_watch(&["--feed", path, "--until-idle-ms", "10"]);
+    let ran = feed_watch(&[
+        "--feed",
+        path,
+        "--until-idle-ms",
+        "10",
+        "--join-wait-ms",
+        "100",
+    ]);
     assert_eq!(ran.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&ran.stderr).contains("too late"),
+        String::from_utf8_lossy(&ran.stderr).contains("nothing to join from"),
         "{:?}",
         ran
     );
@@ -457,7 +548,13 @@ fn a_reader_that_is_lapped_while_it_sleeps_exits_1() {
     let mut writer = Writer::create(&ring, 1 << 10).unwrap();
     // The reader attaches to an empty ring and sleeps two seconds between polls.
     let child = Command::new(env!("CARGO_BIN_EXE_feed-watch"))
-        .args(["--feed", ring.to_str().unwrap(), "--poll-us", "2000000"])
+        .args([
+            "--feed",
+            ring.to_str().unwrap(),
+            "--poll-us",
+            "2000000",
+            "--no-rejoin",
+        ])
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();

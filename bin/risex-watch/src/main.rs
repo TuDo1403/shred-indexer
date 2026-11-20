@@ -1,15 +1,22 @@
 //! `feed-watch`: follows the feed's ring and writes one JSON line for each unit whose verdict changed and each
 //! account whose balance crossed zero (`DESIGN.md`).
 //!
+//! It starts from the ring's first frame when that is still there and otherwise joins from the full set the
+//! sealed side writes beside the ring (`risex_feed::Mirror::open`); when the writer laps it, it rejoins the same
+//! way, says so with one line `{"rejoined":{"block":..,"missed_blocks":..}}`, and goes on (`--no-rejoin` exits
+//! 1 instead). After a join the units already below zero are the starting set and make no line; commits read
+//! while catching up to the ring's head are not lag samples.
+//!
 //! Exit codes: 0 when `--until-idle-ms` ended the run (the ring was idle that long after at least one frame);
-//! 1 when the ring says the reader cannot go on (lapped, too late, another run's, a lost frame, malformed,
-//! not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end is not visible in
+//! 1 when the ring says the reader cannot go on (lapped with `--no-rejoin`, nothing to join from, another run's, a
+//! lost frame, malformed, not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end is not visible in
 //! the ring in this slice: a service runs until it is stopped, and a signal ends it as it would any process
 //! (every line is flushed as its commit is written). At the clean end one JSON line on stderr summarises the lag
 //! of every commit read: how many, and the median, 99th and 99.9th percentile and maximum, in microseconds.
 
 use clap::Parser;
-use risex_feed::{Mirror, Step};
+use risex_feed::{Mirror, Opened, ReadError, Step};
+use risex_views::At;
 use risex_watch::watch::{Lag, Watcher};
 use std::{
     fs::File,
@@ -38,6 +45,14 @@ struct Args {
     /// ring that is complete (a test, a recorded run).
     #[arg(long)]
     until_idle_ms: Option<u64>,
+    /// Exit 1 when the writer laps the reader, as a reader that cannot rejoin would, instead of rejoining from
+    /// the full set.
+    #[arg(long)]
+    no_rejoin: bool,
+    /// Milliseconds a join, at the start or after a lap, waits for a full set and a block entry it can join
+    /// from (the sealed side writes a full set every ten blocks or so) before the program gives up and exits 1.
+    #[arg(long, default_value_t = 60_000)]
+    join_wait_ms: u64,
 }
 
 fn now_ns() -> u64 {
@@ -58,17 +73,49 @@ fn main() -> ExitCode {
 }
 
 fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let mut mirror = Mirror::open(&args.feed, true)?;
+    let patience = Duration::from_millis(args.join_wait_ms);
+    let mut mirror = Mirror::open_within(&args.feed, true, patience)?;
     let mut out: Box<dyn Write> = match &args.out {
         Some(path) => Box::new(BufWriter::new(File::create(path)?)),
         None => Box::new(BufWriter::new(io::stdout())),
     };
     let mut watcher = Watcher::default();
+    // A join starts from the state it holds: what is below zero then is not news.
+    let mut catching_up = matches!(mirror.opened(), Opened::Joined { .. });
+    if catching_up {
+        watcher.seed(mirror.shard());
+    }
     let mut lag = Lag::default();
     let (mut seen, mut idle_since) = (false, None::<Instant>);
     loop {
-        match mirror.step()? {
+        let step = match mirror.step() {
+            Ok(step) => step,
+            Err(ReadError::Lapped { .. }) if !args.no_rejoin => {
+                mirror.rejoin(patience)?;
+                let Opened::Joined {
+                    block,
+                    missed_blocks,
+                } = *mirror.opened()
+                else {
+                    unreachable!("a rejoin is a join");
+                };
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::json!({"rejoined": {"block": block, "missed_blocks": missed_blocks}})
+                )?;
+                for line in watcher.reseed(mirror.shard(), At { block, tx: 0 }) {
+                    writeln!(out, "{}", line.json(0))?;
+                }
+                out.flush()?;
+                (catching_up, seen, idle_since) = (true, true, None);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        match step {
             Step::Idle => {
+                catching_up = false;
                 if let (Some(ms), true) = (args.until_idle_ms, seen)
                     && idle_since.get_or_insert_with(Instant::now).elapsed()
                         >= Duration::from_millis(ms)
@@ -92,7 +139,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                 // The lag at the moment the commit was read, before anything is computed from it.
                 let lag_us = now_ns().saturating_sub(wall_ns) / 1_000;
                 // The opening set's commit is read as the reader catches up, not as it follows: no lag.
-                if at.block != 0 {
+                if at.block != 0 && !catching_up {
                     lag.record(lag_us);
                 }
                 (seen, idle_since) = (true, None);

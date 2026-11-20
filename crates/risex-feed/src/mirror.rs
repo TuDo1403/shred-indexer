@@ -104,6 +104,11 @@ impl Mirror {
     /// ([`Mirror::join`]), waiting up to a minute for a full set and an entry to join from. `wake` is the
     /// shard's wake filter, which the in-process monitor uses too.
     pub fn open(path: &Path, wake: bool) -> Result<Self, ReadError> {
+        Self::open_within(path, wake, OPEN_PATIENCE)
+    }
+
+    /// [`Mirror::open`], waiting `patience` (not a minute) for something to join from when it must join.
+    pub fn open_within(path: &Path, wake: bool, patience: Duration) -> Result<Self, ReadError> {
         match Reader::open(path) {
             Ok(reader) => Ok(Self::new(
                 reader,
@@ -112,7 +117,7 @@ impl Mirror {
                 wake,
                 Opened::FromStart,
             )),
-            Err(ReadError::TooLate) => Self::join(path, wake, OPEN_PATIENCE),
+            Err(ReadError::TooLate) => Self::join(path, wake, patience),
             Err(error) => Err(error),
         }
     }
@@ -125,7 +130,8 @@ impl Mirror {
     /// It never guesses. A full set of another run, one that is damaged or absent, no entry above its block
     /// yet, and an entry whose place in the ring is already overwritten all wait, looking again every 50 ms, for
     /// a newer file or entry; when `patience` has passed the error of the last look is returned
-    /// ([`ReadError::OtherRun`], [`ReadError::Malformed`], [`ReadError::Io`], [`ReadError::NoJoin`]). A ring
+    /// ([`ReadError::OtherRun`], [`ReadError::Malformed`], [`ReadError::NoJoin`] for no file, no entry and an
+    /// overwritten place). A ring
     /// that is not a ring is an error at once.
     pub fn join(path: &Path, wake: bool, patience: Duration) -> Result<Self, ReadError> {
         let deadline = Instant::now() + patience;
@@ -144,6 +150,8 @@ impl Mirror {
             Err(ReadError::Io(error)) if error.kind() != io::ErrorKind::NotFound => {
                 return Err(Attempt::Fatal(ReadError::Io(error)));
             }
+            // No file yet: the sealed side has not written one.
+            Err(ReadError::Io(_)) => return Err(Attempt::Wait(ReadError::NoJoin)),
             Err(error) => return Err(Attempt::Wait(error)),
         };
         let index = Reader::attach(path).map_err(Attempt::Fatal)?;

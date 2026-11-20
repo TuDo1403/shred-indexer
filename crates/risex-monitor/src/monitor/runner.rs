@@ -13,7 +13,7 @@ use std::{
 
 use risex_views::{At, Change, Shard, Update};
 
-use super::{Live, Message, MonitorReport, Unit};
+use super::{Live, Message, MonitorReport, Unit, feed::Feed};
 use crate::latency::Histogram;
 
 /// What a shard hands to the consumer: its queue, and whether it has dropped a message.
@@ -306,6 +306,8 @@ pub(super) enum Runner {
 pub(super) struct Fanout<'a> {
     pub(super) runners: &'a mut [Runner],
     pub(super) report: &'a mut MonitorReport,
+    /// The feed, when there is one: every emission is written to it once, before it is routed.
+    pub(super) feed: Option<&'a mut Feed>,
     pub(super) at: At,
     pub(super) received: Option<Instant>,
     /// What the direct shard spent checking: the loop's time that is not the hand-over.
@@ -316,12 +318,14 @@ impl<'a> Fanout<'a> {
     pub(super) const fn new(
         runners: &'a mut [Runner],
         report: &'a mut MonitorReport,
+        feed: Option<&'a mut Feed>,
         at: At,
         received: Option<Instant>,
     ) -> Self {
         Self {
             runners,
             report,
+            feed,
             at,
             received,
             checked: Duration::ZERO,
@@ -329,6 +333,10 @@ impl<'a> Fanout<'a> {
     }
 
     pub(super) fn send(&mut self, to: Option<usize>, update: Update) {
+        // Once, here, before the update is routed: a broadcast is one frame, not one per shard.
+        if let Some(feed) = &mut self.feed {
+            feed.write(&update, self.at);
+        }
         match (&update, to) {
             (Update::Record(_), _) => self.report.records += 1,
             (Update::Market(_), None) => self.report.market_rows += 1,
@@ -398,7 +406,7 @@ mod tests {
 
     use risex_views::{At, Shard, Update};
 
-    use super::{Live, Message, Outbox};
+    use super::{Direct, Fanout, Feed, Live, Message, MonitorReport, Outbox, Runner};
 
     /// A shard that was just rebuilt during a doubt holds it, and its full set says so: the outbox had not
     /// seen the doubt, so the set must not repeat what the outbox last told (none).
@@ -422,5 +430,51 @@ mod tests {
             panic!("not a full set");
         };
         assert_eq!(suspect, None);
+    }
+
+    /// A record of more legs than a frame takes goes through the fan-out: the run goes on (the shard got it and
+    /// the commit), the feed counts it lost, and a mirror stops at the marker instead of missing the account.
+    #[test]
+    fn a_record_of_300_legs_is_lost_to_the_feed_and_not_to_the_run() {
+        use risex_feed::{Mirror, ReadError};
+        use risex_state::position::MarginMode;
+        use risex_views::{Leg, RiskRecord};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("updates.ring");
+        let mut feed = Feed::create(&path, 1 << 20).unwrap();
+        let mut mirror = Mirror::open(&path, true).unwrap();
+        let (queue, _taken) = sync_channel(4);
+        let mut runners = vec![Runner::Direct(Box::new(Direct {
+            shard: Shard::new(),
+            outbox: Outbox::new(0, queue, Arc::new(Live::default())),
+            changes: Vec::new(),
+        }))];
+        let mut report = MonitorReport::default();
+        let at = At { block: 1, tx: 1 };
+        let mut fan = Fanout::new(&mut runners, &mut report, Some(&mut feed), at, None);
+        let record = RiskRecord {
+            user: 9,
+            address: Default::default(),
+            active: true,
+            stored: None,
+            legs: vec![
+                Leg {
+                    market: 1,
+                    margin_mode: MarginMode::Cross,
+                    input: Err(risex_views::Unknown::NoBook),
+                };
+                300
+            ],
+        };
+        fan.send(Some(0), Update::Record(record));
+        fan.send(None, Update::Commit);
+        assert_eq!((feed.frames, feed.lost), (2, 1));
+        assert_eq!(report.records, 1, "the run routed it all the same");
+        assert!(matches!(mirror.step(), Err(ReadError::Lost)));
+        assert!(
+            matches!(mirror.step(), Err(ReadError::Lost)),
+            "and stays stopped"
+        );
     }
 }

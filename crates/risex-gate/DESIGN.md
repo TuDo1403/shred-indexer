@@ -1,6 +1,6 @@
 # risex-gate
 
-The ten cases the speed gate counts (`docs/superpowers/specs/2026-11-17-convergence-design.md` section 6,
+The twelve cases the speed gate counts (`docs/superpowers/specs/2026-11-17-convergence-design.md` section 6,
 `docs/benchmarking.md`). Wall-clock time cannot be gated on a shared runner, so each case is counted twice:
 
 - **Instructions**, by Valgrind through `gungraun` (`benches/instructions.rs`). Linux only; on other systems the
@@ -27,10 +27,14 @@ starts a thread could not be gated. `setup` builds the input and is not counted.
 | `flush_widest` | `record`, `Update::Record` and `Update::Commit` for the account with the most legs at the start | the fixture's start state |
 | `sweep` | `unhealthy(&sweep(&state))` | the fixture's start state |
 | `state_clone` | `State::clone` | the fixture's start state |
+| `feed_write` | `monitor_replay`'s pass with every emission of the publisher also written to a ring (`risex_feed::Writer`, a file under the temporary directory named for the process and thread, removed when the case is dropped), a commit with one clock read as the monitor writes it | the fixture |
+| `feed_read` | a `Mirror` stepped from the first frame of a ring `setup` filled with that pass to the end: the reader's decode and the shard's apply | the same |
 
-Two are checked against an end state known from elsewhere (`tests/cases.rs`): `reduce_all` ends in
+Three are checked against an end state known from elsewhere (`tests/cases.rs`): `reduce_all` ends in
 `fixtures/replay/end.snap.zst`, and `monitor_replay`'s shard ends with the units of the full pass over its own
-end state. A case that did the wrong work would otherwise be counted just as happily.
+end state, and `feed_write`'s ring, read back by a mirror, gives that same shard's units. A case that did the wrong work would otherwise be counted just as happily.
+
+`feed_write` against `monitor_replay` is the writer's cost per pass, in allocations (equal: the writer allocates nothing; 20,323 in both) and, in CI, in instructions. `feed_read` is the reader's. Both are new cases: the gate reports them and passes them until a base has them, and `scripts/gate-thresholds.json` holds provisional entries for them (copied from `monitor_replay`).
 
 ## What is not counted, and what moves
 
@@ -41,4 +45,4 @@ end state. A case that did the wrong work would otherwise be counted just as hap
   next, and executes a slightly different number of instructions. That cannot be fixed from here without
   changing the state crate, so the gate compares against a measured spread, not against equality
   (`docs/audit/2026-11-gates.md`). The other six are exact over twenty runs.
-- `unsafe`: `src/count.rs` is the one `unsafe impl` in the repository, forwarding to the system allocator.
+- `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/risex-feed/src/map.rs`.)

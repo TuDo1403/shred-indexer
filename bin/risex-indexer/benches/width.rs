@@ -47,6 +47,7 @@ fn width(c: &mut Criterion) {
                         out: None,
                         hold: None,
                         shard_hold: None,
+                        feed: None,
                     },
                     &mut state,
                 )

@@ -1,0 +1,31 @@
+[package]
+name = "risex-watch"
+description = "The first consumer of the feed: follows the ring and reports health changes and accounts below zero"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "risex_watch"
+path = "src/lib.rs"
+
+# The executable is `feed-watch`; the package and the library keep their names.
+[[bin]]
+name = "feed-watch"
+path = "src/main.rs"
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+clap = { version = "4", features = ["derive"] }
+risex-feed.workspace = true
+risex-views.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+risex-state.workspace = true
+risex-testkit.workspace = true
+tempfile.workspace = true

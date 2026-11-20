@@ -34,6 +34,7 @@ crates/
   risex-config    tracked contracts, token decimals, which contracts version applies from which block
   risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
   risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
+  risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
   risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
   risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
   risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
@@ -46,6 +47,7 @@ crates/
 bin/
   risex-indexer   the service: run, follow, backfill, index, scan
   risex-audit     everything that checks the above against the chain
+  risex-watch     feed-watch: the first consumer of the feed, reports health changes and accounts below zero
 ```
 
 Each crate and binary has a `DESIGN.md` beside its `Cargo.toml`: modules, key types, mechanism, invariants,
@@ -200,6 +202,15 @@ flowchart LR
 
 `shred-indexer run --monitor [--shards N] [--monitor-batch N] [--monitor-out FILE]`; off by default.
 
+**The feed (`risex-feed`).** With `--feed FILE` the publisher's emission stream is also written, once and before
+routing, into a ring in a file that other processes on the host map (`feed-watch` is the first; the design is
+[`2026-11-18-consumer-feed-design.md`](superpowers/specs/2026-11-18-consumer-feed-design.md) §11). The writer is one
+copy per update on the pending thread: it never waits for a reader, never allocates, and cannot fail the run once
+the file exists. A reader (`Mirror`) feeds the frames to the same `Shard` the monitor runs, so it holds every
+account's record in its own memory and computes the same verdicts. A reader that is lapped, late or on another run
+stops with an error: resynchronising is the next slice. `crates/risex-feed/DESIGN.md` has the format, the rule that
+tells a reader it was lapped, and what an operator must not do.
+
 ## 6. History (`risex-log`, `risex-history`, `risex-index`)
 
 ```mermaid
@@ -265,7 +276,7 @@ documentation with warnings as errors.
 
 Three more checks run on pull requests and keep a change from slipping: source lines may not rise against the merge
 base without a stated reason (`scripts/check-loc.sh`), a change declared as a move must be only a move
-(`scripts/check-move.sh`), and ten benchmark cases (`crates/risex-gate`) are counted in instructions and allocations
+(`scripts/check-move.sh`), and twelve benchmark cases (`crates/risex-gate`) are counted in instructions and allocations
 on the merge base and on the head, failing on a rise beyond the measured spread (`scripts/check-gate.sh`). Live
 latency cannot be gated in CI and has a protocol of its own (`docs/benchmarking.md`). What each checks and where its
 thresholds come from is in `docs/audit/2026-11-gates.md`.

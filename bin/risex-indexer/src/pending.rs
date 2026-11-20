@@ -489,6 +489,7 @@ mod tests {
             out: None,
             hold: None,
             shard_hold: None,
+            feed: None,
         };
         let mut reducer = Reducer::new(state);
         let mut monitor = Monitor::start(&options, &mut reducer.state).unwrap();

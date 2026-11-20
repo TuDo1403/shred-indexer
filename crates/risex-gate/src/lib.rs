@@ -1,4 +1,4 @@
-//! The ten cases of the speed gate (`DESIGN.md`).
+//! The twelve cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on one thread. `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
@@ -9,9 +9,15 @@
 
 mod count;
 
-use std::{any::Any, hint::black_box};
+use std::{
+    any::Any,
+    hint::black_box,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use alloy::primitives::Log;
+use risex_feed::{Mirror, Step, Writer};
 use risex_order::Orderer;
 use risex_source::{
     Block,
@@ -201,6 +207,130 @@ impl Default for MonitorReplay {
     }
 }
 
+/// Cases 11 and 12: [`MonitorReplay`] with every emission of the publisher also written to a feed ring, as the
+/// monitor writes it. The ring is a file under the temporary directory named for this process, removed when
+/// the case is dropped; it holds the whole pass, so it is sparse and large.
+#[derive(Debug)]
+pub struct FeedReplay {
+    state: State,
+    /// The shard the publisher feeds; after [`FeedReplay::run`], its units are those of the end state.
+    pub shard: Shard,
+    publisher: Publisher,
+    blocks: Vec<Block>,
+    writer: Writer,
+    path: PathBuf,
+}
+
+/// The ring's size: more than the opening set and the pass write.
+const FEED_BYTES: u64 = 256 << 20;
+
+/// One emission into the ring: a commit with the position and the clock, as `risex-monitor` writes it.
+fn feed(writer: &mut Writer, update: &Update, at: At) {
+    if matches!(update, Update::Commit) {
+        let wall_ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos() as u64);
+        writer.push_commit(at, wall_ns);
+    } else {
+        writer.push_update(update);
+    }
+}
+
+impl FeedReplay {
+    /// The start state published whole to a shard and to the ring.
+    pub fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "risex-gate-feed-{}-{:?}.ring",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let mut writer =
+            Writer::create(&path, FEED_BYTES).expect("the temporary directory is writable");
+        let mut state = start_state();
+        state.report_touched(true);
+        state.take_touched();
+        let mut publisher = Publisher::new(1);
+        let mut shard = Shard::with_wake(true);
+        let mut changes = Vec::new();
+        let start = At { block: 0, tx: 0 };
+        publisher.start(&state, &mut |_, update| {
+            feed(&mut writer, &update, start);
+            shard.apply(update, &mut changes);
+        });
+        Self {
+            state,
+            shard,
+            publisher,
+            blocks: blocks(),
+            writer,
+            path,
+        }
+    }
+
+    /// One pass: [`MonitorReplay::run`], each emission written to the ring before the shard gets it.
+    pub fn run(&mut self) {
+        let mut changes = Vec::new();
+        for block in &self.blocks {
+            self.state.begin_block(block.timestamp);
+            for (index, tx) in block.txs.iter().enumerate() {
+                let clean = apply(&mut self.state, &tx.logs);
+                let at = At {
+                    block: block.number,
+                    tx: u32::try_from(index).expect("a block has fewer than 2^32 transactions"),
+                };
+                self.publisher.note_tx(&mut self.state, !clean, at);
+                let (shard, writer) = (&mut self.shard, &mut self.writer);
+                self.publisher.flush(&self.state, &mut |_, update| {
+                    feed(writer, &update, at);
+                    shard.apply(update, &mut changes)
+                });
+                changes.clear();
+            }
+            self.publisher.sealed(block.number);
+        }
+    }
+
+    /// A mirror attached to the ring, at its first frame.
+    pub fn mirror(&self) -> Mirror {
+        Mirror::open(&self.path, true).expect("the ring holds the opening set and the pass")
+    }
+
+    /// The ring's file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Default for FeedReplay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for FeedReplay {
+    fn drop(&mut self) {
+        // The file is the case's own: nothing is left in the temporary directory.
+        drop(std::fs::remove_file(&self.path));
+    }
+}
+
+/// Case 12: a ring [`FeedReplay`] filled in `setup`, and a mirror that steps to its end.
+#[derive(Debug)]
+struct FeedRead {
+    mirror: Mirror,
+    /// Keeps the ring's file until the case is dropped.
+    _ring: FeedReplay,
+}
+
+fn feed_read() -> FeedRead {
+    let mut ring = FeedReplay::new();
+    ring.run();
+    FeedRead {
+        mirror: ring.mirror(),
+        _ring: ring,
+    }
+}
+
 /// Case 8: the widest account's record into a shard that holds the start state.
 #[derive(Debug)]
 struct Flush {
@@ -226,7 +356,7 @@ fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's ten cases, in the order of the gate's tables.
+/// The gate's twelve cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -326,6 +456,20 @@ pub const CASES: &[Case] = &[
         setup: || Box::new(start_state()),
         run: |data| {
             black_box(downcast::<State>(data).clone());
+        },
+    },
+    Case {
+        name: "feed_write",
+        setup: || Box::new(FeedReplay::new()),
+        run: |data| downcast::<FeedReplay>(data).run(),
+    },
+    Case {
+        name: "feed_read",
+        setup: || Box::new(feed_read()),
+        run: |data| {
+            let read = downcast::<FeedRead>(data);
+            while !matches!(read.mirror.step().expect("the ring is whole"), Step::Idle) {}
+            black_box(read.mirror.shard().units().len());
         },
     },
 ];

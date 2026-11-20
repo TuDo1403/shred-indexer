@@ -1,0 +1,452 @@
+//! A ring of frames in a file that one process writes and any number read.
+//!
+//! The file is a header of 16 words and `capacity` words of data, `capacity` a power of two. The header's
+//! words: the magic `RISEFEED`, the format version, the capacity, the run id (random, new for each run of a
+//! writer), and, on a line of its own so a reader's load does not share a cache line with the words above,
+//! `written`: how many data words the writer has published since the run began. Word `n` of the run lives at
+//! data index `n % capacity`.
+//!
+//! # The rule
+//!
+//! A frame is always whole in the ring. When one does not fit between the writer's place and the end, the
+//! writer stores one filler header there that says how many words to skip, and puts the frame at index 0:
+//! the counter moves past both with one store.
+//!
+//! Let `M` be the words of the largest frame ([`MAX_FRAME`]) and `GUARD = 2 * M`. One push stores at most a
+//! filler word and a frame, and the frame starts less than `M` words past the counter (it did not fit in the
+//! words left, which are fewer than the frame's), so a push writes nothing further than `GUARD` words past the
+//! counter as it was before the push, and the first word it overwrites is one the counter had passed by
+//! `capacity` less that.
+//!
+//! - **Writer.** Fence (release), store the filler and the frame's words, store `written` (release).
+//! - **Reader at position `p`.** Load `written` (acquire) as `w0`. Nothing new if `w0 == p`. If
+//!   `w0 - p > capacity - GUARD`, the writer may already be on words the reader has not read: lapped. Else copy
+//!   the header and then the frame's words (loads, relaxed), fence (acquire), load `written` as `w1`. If
+//!   `w1 - p > capacity - GUARD`, a store of the writer may have landed in the copy: discard it, lapped. Else
+//!   every store that landed in the copy was one of a frame already published, so the copy is whole.
+//!
+//! The second check is what a reader must not leave out: the writer does not wait, so the words a reader is
+//! copying can be overwritten while it copies, and only a counter read after the copy says whether they were.
+//! The fences are the ordinary ones of a sequence lock: a release store of the counter orders what came
+//! before it, not the stores that come after it, so the writer's fence keeps the next push's stores behind
+//! the counter store they follow, and the reader's fence keeps its copy ahead of the counter load that checks
+//! it. `tests/ring_model.rs` checks the rule over every interleaving of word stores and loads (and shows
+//! that dropping the second check, or `GUARD = M`, breaks it); `tests/ring.rs` runs it between threads.
+//!
+//! A reader never writes to the file and the writer never reads anything a reader did.
+
+use crate::{
+    frame::{self, Frame, MAX_FRAME, Malformed, decode},
+    map::{Map, ReadOnly},
+};
+use risex_views::{At, Update};
+use std::{
+    collections::hash_map::RandomState,
+    fs::{self, File, OpenOptions},
+    hash::{BuildHasher, Hasher},
+    io::{self, Read, Write},
+    path::Path,
+    sync::atomic::{Ordering, fence},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const MAGIC: u64 = u64::from_le_bytes(*b"RISEFEED");
+const VERSION: u64 = 1;
+const W_MAGIC: usize = 0;
+const W_VERSION: usize = 1;
+const W_CAPACITY: usize = 2;
+const W_RUN: usize = 3;
+/// On its own 64-byte line, the 128 bytes before the data being two of them.
+const W_WRITTEN: usize = 8;
+const HEADER_WORDS: usize = 16;
+
+/// The words of the largest frame.
+const M: u64 = (MAX_FRAME / 8) as u64;
+/// The most words a push reaches past the counter.
+const GUARD: u64 = 2 * M;
+/// The kind of the filler word.
+const FILLER: u8 = 0;
+
+/// The smallest ring, in bytes.
+const MIN_BYTES: u64 = 4 * MAX_FRAME as u64;
+
+/// What [`Writer::push`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pushed {
+    /// The frame is in the ring.
+    Written,
+    /// The frame could not be a frame (a record of more than [`frame::MAX_LEGS`] legs); a `Lost` frame was
+    /// written in its place, which every reader stops at.
+    TooLarge,
+}
+
+/// The one writer of a ring.
+#[derive(Debug)]
+pub struct Writer {
+    map: Map,
+    /// Words of data.
+    capacity: u64,
+    /// `written`, as this thread knows it: nobody else writes it.
+    written: u64,
+    run: u64,
+    /// One frame's bytes, built before they are stored.
+    scratch: Box<[u8; MAX_FRAME]>,
+}
+
+impl Writer {
+    /// Creates the ring at `path`, or begins a new run in the file that is there when it is a ring of the right size
+    /// (readers attached to the old run then find another run id and stop). A ring of another size is retired
+    /// (its run id is changed in the old file, so that readers attached to it stop with an error instead of waiting
+    /// for frames that never come), removed and made again, because a file that shrinks under a mapping faults
+    /// its readers. A file that is not a ring is never touched: the error says so. The capacity is `capacity_bytes`
+    /// rounded up to a power of two, at least four of the largest frames. A new file is written whole with zeros
+    /// (a file system that cannot hold it fails here, not as a bus error in the run, and the pending thread
+    /// never takes the first touch of a page). Nothing in an existing ring is read except its run id, to choose
+    /// another.
+    ///
+    /// One writer per path: a second process creating the same ring corrupts it.
+    pub fn create(path: &Path, capacity_bytes: u64) -> io::Result<Self> {
+        let capacity = capacity_bytes.max(MIN_BYTES).next_power_of_two() / 8;
+        let len = (HEADER_WORDS as u64 + capacity) * 8;
+        let (old_run, reuse) = match fs::metadata(path) {
+            Ok(meta) if meta.is_file() && meta.len() == 0 => (None, false),
+            Ok(meta) if meta.is_file() => {
+                if !is_ring(path)? {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "{} exists and is not a feed ring: not touched",
+                            path.display()
+                        ),
+                    ));
+                }
+                if meta.len() == len {
+                    (old_run(path), true)
+                } else {
+                    retire(path)?;
+                    fs::remove_file(path)?;
+                    (None, false)
+                }
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not a file", path.display()),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, false),
+            Err(error) => return Err(error),
+        };
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        if reuse {
+            // The same size: a no-op, never a shrink.
+            file.set_len(len)?;
+        } else {
+            let zeros = vec![0u8; 1 << 20];
+            let mut left = len;
+            while left > 0 {
+                let n = left.min(zeros.len() as u64) as usize;
+                file.write_all(&zeros[..n])?;
+                left -= n as u64;
+            }
+        }
+        let map = Map::read_write(&file)?;
+        let run = new_run_id(old_run);
+        let words = map.words();
+        // A reader that attaches while this runs must see a header that is whole or the magic missing.
+        words[W_MAGIC].store(0, Ordering::Relaxed);
+        words[W_VERSION].store(VERSION, Ordering::Relaxed);
+        words[W_CAPACITY].store(capacity, Ordering::Relaxed);
+        words[W_RUN].store(run, Ordering::Relaxed);
+        words[W_WRITTEN].store(0, Ordering::Release);
+        words[W_MAGIC].store(MAGIC, Ordering::Release);
+        Ok(Self {
+            map,
+            capacity,
+            written: 0,
+            run,
+            scratch: Box::new([0; MAX_FRAME]),
+        })
+    }
+
+    /// This run's id.
+    pub const fn run_id(&self) -> u64 {
+        self.run
+    }
+
+    /// The data words published so far.
+    pub const fn written_words(&self) -> u64 {
+        self.written
+    }
+
+    /// Writes `frame`. Never blocks, never allocates, never reads a reader's doing.
+    pub fn push(&mut self, frame: &Frame) -> Pushed {
+        match frame::encode(frame, &mut self.scratch) {
+            Ok(bytes) => self.store(bytes),
+            Err(_) => self.lost(),
+        }
+    }
+
+    /// Writes `update` as a frame, without taking it.
+    pub fn push_update(&mut self, update: &Update) -> Pushed {
+        match frame::encode_update(update, &mut self.scratch) {
+            Ok(bytes) => self.store(bytes),
+            Err(_) => self.lost(),
+        }
+    }
+
+    /// Writes a commit frame.
+    pub fn push_commit(&mut self, at: At, wall_ns: u64) -> Pushed {
+        let bytes = frame::encode_commit(at, wall_ns, &mut self.scratch);
+        self.store(bytes)
+    }
+
+    fn lost(&mut self) -> Pushed {
+        let bytes = frame::encode_lost(&mut self.scratch);
+        self.store(bytes);
+        Pushed::TooLarge
+    }
+
+    /// Stores the first `bytes` of the scratch as the next frame and publishes it.
+    fn store(&mut self, bytes: usize) -> Pushed {
+        let words = (bytes / 8) as u64;
+        let ring = self.map.words();
+        let data = &ring[HEADER_WORDS..];
+        let at = (self.written & (self.capacity - 1)) as usize;
+        let room = self.capacity - at as u64;
+        // Keeps these stores behind the store of the counter that published the push before.
+        fence(Ordering::Release);
+        let (start, advance) = if words > room {
+            data[at].store(frame::header_word(room as u32, FILLER), Ordering::Relaxed);
+            (0, room + words)
+        } else {
+            (at, words)
+        };
+        for (word, chunk) in data[start..]
+            .iter()
+            .zip(self.scratch[..bytes].chunks_exact(8))
+        {
+            let mut le = [0; 8];
+            le.copy_from_slice(chunk);
+            word.store(u64::from_le_bytes(le), Ordering::Relaxed);
+        }
+        self.written += advance;
+        ring[W_WRITTEN].store(self.written, Ordering::Release);
+        Pushed::Written
+    }
+}
+
+/// Whether the file at `path` starts with the ring's magic.
+fn is_ring(path: &Path) -> io::Result<bool> {
+    let mut magic = [0u8; 8];
+    let mut file = File::open(path)?;
+    Ok(file.read_exact(&mut magic).is_ok() && u64::from_le_bytes(magic) == MAGIC)
+}
+
+/// Ends the run in an old ring file that is about to be replaced: a new run id, and a counter no reader's
+/// position can equal, so that every reader attached to it (one idle included) gets `OtherRun`. The mapping is the
+/// old file's own size, which no one changes.
+fn retire(path: &Path) -> io::Result<()> {
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    let map = Map::read_write(&file)?;
+    let words = map.words();
+    if words.len() > W_WRITTEN {
+        let old = words[W_RUN].load(Ordering::Relaxed);
+        words[W_RUN].store(new_run_id(Some(old)), Ordering::Relaxed);
+        words[W_WRITTEN].store(u64::MAX, Ordering::Release);
+    }
+    Ok(())
+}
+
+/// The run id of a ring file that is there, to not reuse it.
+fn old_run(path: &Path) -> Option<u64> {
+    ReadOnly::open(&File::open(path).ok()?).ok()?.load(W_RUN)
+}
+
+/// A random, non-zero run id that is not `old`.
+fn new_run_id(old: Option<u64>) -> u64 {
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u128(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos()),
+    );
+    hasher.write_u32(std::process::id());
+    let id = hasher.finish().max(1);
+    if Some(id) == old {
+        id.wrapping_add(1).max(1)
+    } else {
+        id
+    }
+}
+
+/// Why a reader stopped. No path resumes: a reader that gets any of these is to be replaced.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    /// The writer got more than a ring's room ahead of the reader.
+    #[error("lapped: the reader was at word {at}, the writer at {written}")]
+    Lapped {
+        /// Where the reader was.
+        at: u64,
+        /// The writer's counter when it noticed.
+        written: u64,
+    },
+    /// The opening frames are already overwritten: the reader started too late to have them.
+    #[error("too late: the ring's opening frames are overwritten")]
+    TooLate,
+    /// The file belongs to another run of the writer.
+    #[error("the ring is another run's")]
+    OtherRun,
+    /// The file is not a ring of this format and version.
+    #[error("not a ring of this format and version")]
+    Unsupported,
+    /// What is in the file contradicts the format.
+    #[error("the ring holds something that is not a frame")]
+    Malformed,
+    /// The writer lost a frame: a mirror that went on would be missing an account.
+    #[error("the writer lost a frame")]
+    Lost,
+    /// The file could not be opened or mapped.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl From<Malformed> for ReadError {
+    fn from(_: Malformed) -> Self {
+        Self::Malformed
+    }
+}
+
+/// A reader of a ring. It maps the file read-only and keeps its place in its own memory.
+#[derive(Debug)]
+pub struct Reader {
+    map: ReadOnly,
+    capacity: u64,
+    run: u64,
+    /// The next word to read, counted from the start of the run.
+    position: u64,
+}
+
+impl Reader {
+    /// Attaches at the first frame of the run that is in the file. [`ReadError::TooLate`] when the opening
+    /// frames may be overwritten already.
+    pub fn open(path: &Path) -> Result<Self, ReadError> {
+        let map = ReadOnly::open(&File::open(path)?).map_err(|error| match error.kind() {
+            io::ErrorKind::InvalidData => ReadError::Malformed,
+            _ => ReadError::Io(error),
+        })?;
+        // The file is at least one word and a whole number of words long; a header needs more.
+        if map.len() < HEADER_WORDS {
+            return Err(ReadError::Malformed);
+        }
+        let word = |index: usize| map.load(index).unwrap_or(0);
+        let magic = word(W_MAGIC);
+        // An acquire load of the magic, as a relaxed load and a fence: the mapping is read-only.
+        fence(Ordering::Acquire);
+        if magic != MAGIC || word(W_VERSION) != VERSION {
+            return Err(ReadError::Unsupported);
+        }
+        let capacity = word(W_CAPACITY);
+        if !capacity.is_power_of_two()
+            || capacity < 4 * M
+            || (map.len() - HEADER_WORDS) as u64 != capacity
+        {
+            return Err(ReadError::Malformed);
+        }
+        let run = word(W_RUN);
+        let written = word(W_WRITTEN);
+        fence(Ordering::Acquire);
+        if written > capacity - GUARD {
+            return Err(ReadError::TooLate);
+        }
+        Ok(Self {
+            map,
+            capacity,
+            run,
+            position: 0,
+        })
+    }
+
+    /// The run this reader attached to.
+    pub const fn run_id(&self) -> u64 {
+        self.run
+    }
+
+    /// The next frame, or `None` when the reader has caught up. `scratch` is where the frame's bytes are
+    /// copied; keep it between calls so that it does not allocate once it is big enough.
+    pub fn next(&mut self, scratch: &mut Vec<u8>) -> Result<Option<Frame>, ReadError> {
+        // Every word the reader loads is relaxed (the mapping is read-only): the acquire of the counter is a
+        // fence after its load, and the one before the second load is the one of the rule.
+        let word = |index: usize| self.map.load(index).unwrap_or(0);
+        let written = word(W_WRITTEN);
+        fence(Ordering::Acquire);
+        if written == self.position {
+            return Ok(None);
+        }
+        if word(W_RUN) != self.run {
+            return Err(ReadError::OtherRun);
+        }
+        // Counters only grow within a run.
+        if written < self.position {
+            return Err(ReadError::Malformed);
+        }
+        if self.lapped(written) {
+            return Err(self.lapped_error(written));
+        }
+        loop {
+            let at = (self.position & (self.capacity - 1)) as usize;
+            let (len, kind) = frame::split_header(word(HEADER_WORDS + at));
+            let len_words = u64::from(len);
+            // What a torn header can say: it is only trusted after the second check below.
+            let sane = (1..=M).contains(&len_words)
+                && at as u64 + len_words <= self.capacity
+                && self.position + len_words <= written;
+            scratch.clear();
+            if sane && kind != FILLER {
+                for index in at..at + len as usize {
+                    scratch.extend_from_slice(&word(HEADER_WORDS + index).to_le_bytes());
+                }
+            }
+            // The copy is read before this load of the counter, whatever the machine reorders.
+            fence(Ordering::Acquire);
+            let after = word(W_WRITTEN);
+            if word(W_RUN) != self.run || after < self.position {
+                return Err(ReadError::OtherRun);
+            }
+            if self.lapped(after) {
+                return Err(self.lapped_error(after));
+            }
+            if !sane {
+                return Err(ReadError::Malformed);
+            }
+            if kind == FILLER {
+                self.position += len_words;
+                continue;
+            }
+            return match decode(scratch)? {
+                Frame::Lost => Err(ReadError::Lost),
+                frame => {
+                    self.position += len_words;
+                    Ok(Some(frame))
+                }
+            };
+        }
+    }
+
+    /// Whether the writer, at counter `written`, may have reached the words from the reader's place on.
+    const fn lapped(&self, written: u64) -> bool {
+        written - self.position > self.capacity - GUARD
+    }
+
+    const fn lapped_error(&self, written: u64) -> ReadError {
+        ReadError::Lapped {
+            at: self.position,
+            written,
+        }
+    }
+}

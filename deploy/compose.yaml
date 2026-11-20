@@ -22,11 +22,15 @@ services:
       - --roots=${RISEX_ROOTS}
       - --monitor
       - --monitor-out=/data/out/verdicts.jsonl
+      - --feed=/feed/updates.ring
+      - --feed-size=${RISEX_FEED_SIZE:-67108864}
       - --metrics=0.0.0.0:9184
     environment:
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
       - state:/data
+      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15).
+      - feed:/feed
     # Published on this machine only: the endpoint has no authentication.
     ports:
       - "127.0.0.1:9184:9184"
@@ -43,6 +47,22 @@ services:
     # contracts upgrade, an unconfirmed grid): restarting would run into the same cause and may overwrite
     # the evidence. Exit 3 and 1 need a person to look too. docs/operations.md says what to do for each.
     restart: "no"
+
+  # The feed's first consumer: follows the ring and logs one JSON line per health change and per account that
+  # crosses zero. It reads only: the volume is mounted read-only. An exit 1 means it must attach again: the
+  # restart cures a new run of the indexer; a ring that was lapped or is too old to start from stays an exit 1
+  # until the indexer is restarted with it (docs/operations.md section 15).
+  watch:
+    image: shred-indexer:local
+    entrypoint: ["feed-watch"]
+    command:
+      - --feed=/feed/updates.ring
+      - --poll-us=${RISEX_WATCH_POLL_US:-200}
+    volumes:
+      - feed:/feed:ro
+    restart: on-failure
+    depends_on:
+      - indexer
 
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -74,5 +94,15 @@ services:
 volumes:
   state:
     name: ${RISEX_VOLUME}
+  # Memory, not disk: the ring is rewritten at the indexer's pace and nothing in it must outlive a stop. The size
+  # is a ceiling, not a reservation (it takes memory for what is written); it bounds --feed-size. Owned by the
+  # indexer's user (uid 10001).
+  feed:
+    name: ${RISEX_VOLUME}-feed
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=2g,uid=10001,mode=0755
   prometheus: {}
   grafana: {}

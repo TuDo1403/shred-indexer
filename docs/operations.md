@@ -73,6 +73,7 @@ The process never restarts itself; whoever supervises it decides (section 6).
 | `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved): for verification only |
 | `--log`, `--history-every` | none, 3,600 | the event log; history snapshots |
 | `--monitor`, `--shards`, `--monitor-out` | off, 1 | the liquidatable-account monitor |
+| `--feed`, `--feed-size` | off, 64 MiB | with `--monitor`: every update the monitor publishes is also written once into a ring in this file, for readers in other processes (section 15) |
 | `--layout`, `--roots` | none | together: marks set from storage |
 | `--metrics <addr>` | off | the endpoint; `0.0.0.0:9184` in the image, published on localhost only |
 | `--health-shred-silence` | 30 | seconds without a shred, while blocks seal from receipts, before `/healthz` says 503 |
@@ -131,6 +132,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `fetch_timeouts_total`, `fetch_errors_total`, `fetch_stalled_max_seconds` | the JSON-RPC endpoint; the stall maximum never falls until restart |
 | `log_written_total`, `log_dropped_total`, `log_skipped_known_total`, `log_segments_sealed_total`, `log_gaps_total`, `log_failed` | `dropped`: the writer's queue was full; `failed` 1: the writer hit an I/O error and stopped |
 | `monitor_queue_overflows_total`, `monitor_shard_overflows_total`, `monitor_shard_resets_total`, `monitor_suspect_periods_total`, `monitor_dead` | the monitor dropped updates or lost a shard; `dead` 1 ends the run with an error |
+| `feed_frames_total`, `feed_words_total`, `feed_lost_total` | the feed's ring (`--feed`): frames and words written (0 without a feed); `lost` above 0: an update did not fit a frame, and every reader stops at its marker (the run goes on) |
 | `snapshot_failures_total` | a periodic snapshot write failed |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
@@ -218,3 +220,46 @@ regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh`
 `config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at
 the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `build_info`).
+
+## 15. The feed
+
+`--feed <path>` (with `--monitor`) makes the monitor write every update its publisher emits into a ring in a
+shared-memory file; another process on the same host reads it with no cost to the indexer beyond one copy of each
+update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (`<RISEX_VOLUME>-feed`) that the
+`watch` service mounts read-only. The format and the rule are in `crates/risex-feed/DESIGN.md`.
+
+- **The writer never waits and cannot fail the run.** The file is created before any thread starts: an error
+  creating it ends the start. After that a frame that cannot be written (an account in more than 256 markets) is
+  counted (`shred_indexer_feed_lost_total`, logged once) and marked in the ring: every reader stops at the marker,
+  the run goes on. Without `--feed` nothing changes: the report and the status line do not mention a feed.
+- **Counters:** `feed_frames_total`, `feed_words_total`, `feed_lost_total` (section 8); the status line adds
+  `feed_frames= feed_words= feed_lost=` when a feed is on.
+- **Size:** `--feed-size` (default 64 MiB, rounded up to a power of two). On the mainnet replay the default flush
+  (every 32 transactions) wrote 194 KB a second, so 64 MiB holds about six minutes; flushing after every
+  transaction is nine times that. A reader that falls that far behind is lapped.
+- **A reader must start with the indexer in this slice.** The first frames of a run are the opening set; a reader
+  that attaches after they were overwritten gets `TooLate`, and one that is lapped or finds another run gets an
+  error. None resynchronises. A reader restarted after the indexer started a new run (`OtherRun`) attaches to the
+  new run's first frames; one that was lapped, or that is started later than the ring holds (`TooLate`), finds
+  the opening set overwritten and fails again until the indexer is restarted with it. Catch-up after a restart
+  from an old snapshot publishes at catch-up speed and can lap the default ring in seconds. The next slice (a
+  snapshot service) lets a reader join late.
+- **Do not** truncate or shrink the ring file under a running process (a bus error), run two writers on one path,
+  or put it on a network file system. A ring of another size is retired (its readers get `OtherRun`) and replaced;
+  a file that is not a ring makes the indexer refuse to start. The file is written whole at start: a volume too
+  small for `--feed-size` fails there.
+
+### `feed-watch`
+
+`feed-watch --feed <path> [--spin | --poll-us <n>] [--out <file>] [--until-idle-ms <n>]` follows the ring and
+prints one JSON line per unit whose verdict changed and one per account whose Cross balance (or an Isolated
+position's) goes below zero or comes back, each with `lag_us`: the reader's clock minus the writer's at the commit.
+It is the fast signal the gauge `accounts_negative_equity` (up to 600 blocks old) is the backstop of. `--spin`
+uses a core for the lowest lag; `--poll-us` (default 200) sleeps between polls. In the compose file the `watch`
+service logs the lines (`docker compose logs watch`) and restarts on failure.
+
+| Exit | Meaning |
+|---|---|
+| 0 | `--until-idle-ms`: the ring was idle that long after at least one frame (the ring has no end marker; a service runs until stopped) |
+| 1 | the ring says it cannot go on: lapped, too late, another run's (the indexer restarted), a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which; `restart: on-failure` cures `OtherRun` only (see above) |
+| 2 | a usage error |

@@ -4,13 +4,14 @@
 
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-use risex_gate::{CASES, MonitorReplay, Reduce};
+use risex_feed::Step;
+use risex_gate::{CASES, FeedReplay, MonitorReplay, Reduce};
 use risex_state::margin::Health;
 use risex_views::{Verdict, sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {
-    assert_eq!(CASES.len(), 10);
+    assert_eq!(CASES.len(), 12);
     for case in CASES {
         let mut data = (case.setup)();
         (case.run)(&mut *data);
@@ -61,6 +62,32 @@ fn monitor_replay_ends_with_the_units_of_the_full_pass() {
     got.sort_unstable_by_key(|unit| (unit.0, unit.1));
     want.sort_unstable_by_key(|unit| (unit.0, unit.1));
     assert_eq!(got, want);
+}
+
+/// The feed's two cases: what the writer's pass leaves in the ring is, read back by a mirror, the units the
+/// shard it fed alongside ended with, and what the other case reads is the same ring.
+#[test]
+fn feed_write_leaves_a_ring_that_a_mirror_reads_back_to_the_same_units() {
+    let mut replay = FeedReplay::new();
+    replay.run();
+    let mut mirror = replay.mirror();
+    let mut frames = 0u64;
+    while !matches!(mirror.step().unwrap(), Step::Idle) {
+        frames += 1;
+    }
+    assert!(frames > 1_000, "{frames} frames: the pass wrote little");
+    assert_eq!(mirror.shard().units(), replay.shard.units());
+}
+
+#[test]
+fn the_feed_write_ring_file_is_removed_with_the_case() {
+    let path = {
+        let replay = FeedReplay::new();
+        let path = replay.path().to_owned();
+        assert!(path.exists());
+        path
+    };
+    assert!(!path.exists());
 }
 
 /// One line per case from one run of the counting binary: `(allocs, bytes)` by name.

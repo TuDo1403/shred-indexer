@@ -8,7 +8,9 @@
 use crate::{
     HashMap, HashSet,
     publish::{At, Update},
-    risk::{LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from},
+    risk::{
+        LegUnit, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from,
+    },
     wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
@@ -161,6 +163,21 @@ impl Shard {
     /// How many accounts the shard holds a record of.
     pub fn accounts(&self) -> usize {
         self.records.len()
+    }
+
+    /// The record of `user` as last applied, if the shard holds one.
+    pub fn record(&self, user: u32) -> Option<&RiskRecord> {
+        self.records.get(&user)
+    }
+
+    /// The row of `market` as last applied, if the shard holds one.
+    pub fn row(&self, market: u16) -> Option<&MarketRow> {
+        self.table.get(market)
+    }
+
+    /// The market rows the shard holds, which [`crate::verdicts`] joins a record with.
+    pub const fn table(&self) -> &MarketTable {
+        &self.table
     }
 
     /// How many times an account's units were checked, for a test or a report that counts the work.

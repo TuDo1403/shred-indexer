@@ -31,6 +31,8 @@ fn setup(case: usize) -> (usize, Box<dyn Any>) {
 #[bench::flush_widest(args = (7), setup = setup)]
 #[bench::sweep(args = (8), setup = setup)]
 #[bench::state_clone(args = (9), setup = setup)]
+#[bench::feed_write(args = (10), setup = setup)]
+#[bench::feed_read(args = (11), setup = setup)]
 fn case((index, mut data): (usize, Box<dyn Any>)) -> Box<dyn Any> {
     (CASES[index].run)(&mut *data);
     data

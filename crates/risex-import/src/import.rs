@@ -46,6 +46,10 @@ const BATCH: usize = 100;
 /// node answers a batch in about two seconds whatever the load, so throughput is this over two per second
 /// (measured 2026-11-12 at 8, 32 and 64).
 const CONCURRENT_BATCHES: usize = 32;
+/// A batch the node has not answered in this long has failed, and is tried again. The HTTP client has no
+/// timeout of its own: a node that accepts the connection and never answers would otherwise hold the whole
+/// import, and a service's start, for good. A batch takes about two seconds.
+pub const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
 /// requests and the archive node resets a connection now and then.
@@ -82,6 +86,7 @@ pub struct RpcStorage {
     provider: RootProvider,
     block: u64,
     requests: u32,
+    batch_timeout: Duration,
 }
 
 impl RpcStorage {
@@ -91,7 +96,15 @@ impl RpcStorage {
             provider: RootProvider::<alloy::network::Ethereum>::new_http(rpc),
             block,
             requests: 0,
+            batch_timeout: BATCH_TIMEOUT,
         }
+    }
+
+    /// The same, with a batch given up on after `timeout` instead of [`BATCH_TIMEOUT`].
+    #[must_use]
+    pub const fn with_batch_timeout(mut self, timeout: Duration) -> Self {
+        self.batch_timeout = timeout;
+        self
     }
 
     /// HTTP requests sent so far.
@@ -103,20 +116,28 @@ impl RpcStorage {
 impl Storage for RpcStorage {
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
         let block = BlockNumberOrTag::Number(self.block);
-        let provider = &self.provider;
+        let (provider, limit) = (&self.provider, self.batch_timeout);
         // `buffered` keeps the batches, and so the words, in slot order.
         let batches = stream::iter(slots.chunks(BATCH))
             .map(|chunk| {
                 retry(move || async move {
-                    let mut batch = BatchRequest::new(provider.client());
-                    let calls = chunk
-                        .iter()
-                        .map(|slot| {
-                            batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slot, block))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    batch.send().await?;
-                    Ok(try_join_all(calls).await?)
+                    let read = async {
+                        let mut batch = BatchRequest::new(provider.client());
+                        let calls = chunk
+                            .iter()
+                            .map(|slot| {
+                                batch.add_call::<_, U256>(
+                                    "eth_getStorageAt",
+                                    &(contract, slot, block),
+                                )
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        batch.send().await?;
+                        eyre::Ok(try_join_all(calls).await?)
+                    };
+                    tokio::time::timeout(limit, read)
+                        .await
+                        .wrap_err_with(|| format!("no answer within {limit:?}"))?
                 })
             })
             .buffered(CONCURRENT_BATCHES)

@@ -425,6 +425,14 @@ async fn starting_state(
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
+    let paths = risex_indexer::run::RunPaths {
+        out_snapshot: args.out_snapshot.clone(),
+        out: args.out.clone(),
+        log: args.log.clone(),
+    };
+    // First, before the start: an import writes `--out-snapshot`, which another run may be writing. Also
+    // before the event log's writer opens its segment.
+    let _locks = paths.lock()?;
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let contracts = emitters.contracts()?;
     let books = OrderBook {
@@ -433,13 +441,6 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         perps_manager: contracts.perps_manager,
     };
     let start = starting_state(&args, &books.provider, &emitters).await?;
-    let paths = risex_indexer::run::RunPaths {
-        out_snapshot: args.out_snapshot,
-        out: args.out,
-        log: args.log.clone(),
-    };
-    // Before the event log's writer opens its segment.
-    let _locks = paths.lock()?;
     let log = args
         .log
         .map(|dir| {

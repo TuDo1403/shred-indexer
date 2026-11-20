@@ -130,6 +130,17 @@ catch-up therefore restarts from that file and does not import again, provided `
 path as `--out-snapshot` (with `--log` alone a restart finds the anchor). A crash between writing the file
 and registering the anchor, with `--log` alone, imports again: correct, and slow.
 
+Operator notes. (1) The import takes the run's file locks first, before it asks the node anything, so a second
+run on the same `--out-snapshot` is refused before it can write it. (2) An own snapshot that exists but cannot
+be read (written by another build: `risex-store` reads only its own reducer version) counts as nothing on
+disk, so with `--import` and no readable log it is replaced by the import, after the usual `WARN` naming it.
+That is what makes a deployment self-starting across upgrades, and it costs a re-import per upgrade when
+`--log` is not given: keep `--log`, whose anchors any build of the same contracts tag and state revision reads.
+(3) Nothing is served during the import: `/healthz` and `/metrics` start with the run, so a liveness probe
+must allow the import (25 minutes is more than any measured) or use a separate startup probe. (4) A batch the
+node has not answered in 60 s is retried, so a node that accepts connections and answers none cannot hang the
+start; after three retries `Patient` waits 30 s and tries again, for an hour, and then the run fails.
+
 ### `drive` and the latency stages (`drive.rs`)
 
 `drive` owns an `Orderer` starting at the snapshot's block + 1 and one biased `select!`: the stop, the end of

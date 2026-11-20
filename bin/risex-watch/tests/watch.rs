@@ -156,6 +156,38 @@ fn a_balance_that_crosses_below_zero_by_a_mark_move_gives_a_line_and_back_above_
     assert_eq!(kinds(&lines), ["7:None:Healthy", "7:None:below_zero=false"]);
 }
 
+/// A mark that disappears makes the balance unknown, not zero or above: the account is still below zero as far as
+/// anything knows, and a mark that comes back is not a second crossing.
+#[test]
+fn an_unknown_balance_is_neither_a_return_nor_a_second_crossing() {
+    let mut run = Run::new();
+    run.commit(vec![
+        Update::Market(row(1000)),
+        Update::Record(account(7, MarginMode::Cross, 1_000)),
+    ]);
+    let lines = run.commit(vec![Update::Market(row(800))]);
+    assert!(kinds(&lines).contains(&"7:None:below_zero=true".to_owned()));
+    let no_mark = MarketRow {
+        mark: None,
+        ..row(800)
+    };
+    let lines = run.commit(vec![Update::Market(no_mark)]);
+    assert!(
+        !kinds(&lines).iter().any(|k| k.contains("below_zero")),
+        "{lines:?}"
+    );
+    let lines = run.commit(vec![Update::Market(row(800))]);
+    assert!(
+        !kinds(&lines).iter().any(|k| k.contains("below_zero")),
+        "{lines:?}"
+    );
+    let lines = run.commit(vec![Update::Market(row(1000))]);
+    assert!(
+        kinds(&lines).contains(&"7:None:below_zero=false".to_owned()),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn nothing_changes_gives_nothing() {
     let mut run = Run::new();

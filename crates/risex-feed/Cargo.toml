@@ -17,7 +17,6 @@ risex-state.workspace = true
 risex-views.workspace = true
 
 [dev-dependencies]
-risex-source.workspace = true
 risex-testkit.workspace = true
 proptest = "1"
 stateright = "0.31.0"

@@ -241,16 +241,66 @@ fn a_new_run_in_the_same_file_has_a_new_id_and_an_old_reader_stops() {
 }
 
 #[test]
-fn a_file_of_another_size_is_replaced_not_resized_under_its_readers() {
+fn a_file_of_another_size_is_replaced_and_its_readers_are_told_not_left_waiting() {
     let (_dir, path) = dir();
     let mut writer = Writer::create(&path, SMALL).unwrap();
     let mut reader = Reader::open(&path).unwrap();
+    let mut idle = Reader::open(&path).unwrap();
     push(&mut writer, &commit(1));
     let mut bigger = Writer::create(&path, 4 * SMALL).unwrap();
     push(&mut bigger, &commit(2));
-    // The old reader still maps the old, whole file: it reads what it was written, and nothing faults.
-    assert_eq!(next(&mut reader), Some(commit(1)));
+    // The old readers still map the old, whole file (nothing faults), and the old run is retired in it: a
+    // reader that had read, and one that had not, are both told, instead of waiting for frames that never come.
+    assert!(matches!(
+        reader.next(&mut Vec::new()),
+        Err(ReadError::OtherRun)
+    ));
+    assert!(matches!(
+        idle.next(&mut Vec::new()),
+        Err(ReadError::OtherRun)
+    ));
     assert_eq!(next(&mut Reader::open(&path).unwrap()), Some(commit(2)));
+}
+
+/// The ring is allocated whole at the start: a ring on a full memory file system is an error then, not a bus
+/// error in the run hours later, and the pending thread never takes the first touch of a page.
+#[test]
+fn a_ring_is_allocated_whole_at_create() {
+    use std::os::unix::fs::MetadataExt;
+    let (_dir, path) = dir();
+    let writer = Writer::create(&path, SMALL).unwrap();
+    let meta = std::fs::metadata(&path).unwrap();
+    assert!(
+        meta.blocks() * 512 >= meta.len(),
+        "{} blocks for {} bytes",
+        meta.blocks(),
+        meta.len()
+    );
+    drop(writer);
+}
+
+/// `--feed` given a file that is not a ring (a snapshot, by a slip) leaves it alone, whatever its size.
+#[test]
+fn a_file_that_is_not_a_ring_is_never_replaced() {
+    let (_dir, path) = dir();
+    std::fs::write(&path, b"a state snapshot, not a ring").unwrap();
+    assert!(Writer::create(&path, SMALL).is_err());
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"a state snapshot, not a ring"
+    );
+    // The same size: a ring-sized file that is not a ring.
+    let writer = Writer::create(&path.with_extension("size"), SMALL).unwrap();
+    let len = std::fs::metadata(path.with_extension("size"))
+        .unwrap()
+        .len();
+    drop(writer);
+    std::fs::write(&path, vec![7u8; len as usize]).unwrap();
+    assert!(Writer::create(&path, SMALL).is_err());
+    assert!(std::fs::read(&path).unwrap().iter().all(|&b| b == 7));
+    // An empty file (a placeholder) and a missing one are fine.
+    std::fs::write(&path, b"").unwrap();
+    assert!(Writer::create(&path, SMALL).is_ok());
 }
 
 fn header_of(path: &PathBuf) -> Vec<u8> {

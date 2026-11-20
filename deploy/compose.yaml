@@ -49,8 +49,9 @@ services:
     restart: "no"
 
   # The feed's first consumer: follows the ring and logs one JSON line per health change and per account that
-  # crosses zero. It reads only: the volume is mounted read-only. An exit 1 means it must attach again (the
-  # indexer started a new run, or the ring was lapped): the restart does that.
+  # crosses zero. It reads only: the volume is mounted read-only. An exit 1 means it must attach again: the
+  # restart cures a new run of the indexer; a ring that was lapped or is too old to start from stays an exit 1
+  # until the indexer is restarted with it (docs/operations.md section 15).
   watch:
     image: shred-indexer:local
     entrypoint: ["feed-watch"]

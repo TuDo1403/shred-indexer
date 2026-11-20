@@ -164,10 +164,12 @@ impl Watcher {
             .range((user, None)..=(user, Some(u16::MAX)))
             .map(|(&key, &address)| (key, address))
             .filter(|&((_, market), _)| {
-                !self
-                    .units
+                // A unit whose balance is unknown now (its mark went) is not known to have come back: it
+                // stays in the set. Only a unit known to be at or above zero, or no unit at all, leaves it.
+                self.units
                     .iter()
-                    .any(|unit| unit.market == market && negative(unit))
+                    .find(|unit| unit.market == market)
+                    .is_none_or(|unit| unit.balance.is_some_and(|balance| !balance.is_negative()))
             })
             .collect();
         for ((_, market), address) in gone {

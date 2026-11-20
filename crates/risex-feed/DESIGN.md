@@ -81,10 +81,16 @@ read at the second load may have had its words overwritten.
 
 ## What an operator must not do
 
-- **Truncate, shrink or replace the file under a running process.** The writer and every reader hold it mapped; a
-  process that touches a page past the new end gets a bus error (the process dies; no wrong value is read). The
-  writer itself never shrinks a file it maps: given a path where a file of another size is, it removes it and
-  makes a new one, so readers attached to the old file keep a whole, frozen file and do not fault.
+- **Truncate or shrink the file under a running process.** The writer and every reader hold it mapped; a process
+  that touches a page past the new end gets a bus error (the process dies; no wrong value is read). The writer
+  itself never shrinks a file it maps: given a path where a ring of another size is, it retires that ring (a new
+  run id and a counter no position can equal in the old file, so every reader attached to it gets `OtherRun`),
+  removes it and makes a new one. Given a file that is not a ring it refuses and touches nothing, so a flag
+  pointed at a snapshot by a slip does not destroy it.
+- **Put the file on storage that is not memory.** A new file is written whole with zeros at create, so that a file
+  system too small for it is an error at start and not a bus error hours into the run, and the pending thread
+  does not take the first touch of a page. On a disk file system the kernel still writes dirty pages back; the
+  compose file mounts tmpfs, whose `size=` bounds `--feed-size`.
 - **Run two writers on one path.** The second corrupts the first's ring. There is no lock.
 - **Put the file on a network file system.** The words are shared through the page cache of one host. The compose
   file mounts a tmpfs volume.

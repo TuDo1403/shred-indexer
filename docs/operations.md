@@ -239,9 +239,15 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
   transaction is nine times that. A reader that falls that far behind is lapped.
 - **A reader must start with the indexer in this slice.** The first frames of a run are the opening set; a reader
   that attaches after they were overwritten gets `TooLate`, and one that is lapped or finds another run gets an
-  error. None resynchronises: restart it. The next slice (a snapshot service) lets a reader join late.
-- **Do not** truncate, shrink or replace the ring file under a running process (a bus error), run two writers on one
-  path, or put it on a network file system.
+  error. None resynchronises. A reader restarted after the indexer started a new run (`OtherRun`) attaches to the
+  new run's first frames; one that was lapped, or that is started later than the ring holds (`TooLate`), finds
+  the opening set overwritten and fails again until the indexer is restarted with it. Catch-up after a restart
+  from an old snapshot publishes at catch-up speed and can lap the default ring in seconds. The next slice (a
+  snapshot service) lets a reader join late.
+- **Do not** truncate or shrink the ring file under a running process (a bus error), run two writers on one path,
+  or put it on a network file system. A ring of another size is retired (its readers get `OtherRun`) and replaced;
+  a file that is not a ring makes the indexer refuse to start. The file is written whole at start: a volume too
+  small for `--feed-size` fails there.
 
 ### `feed-watch`
 
@@ -255,5 +261,5 @@ service logs the lines (`docker compose logs watch`) and restarts on failure.
 | Exit | Meaning |
 |---|---|
 | 0 | `--until-idle-ms`: the ring was idle that long after at least one frame (the ring has no end marker; a service runs until stopped) |
-| 1 | the ring says it cannot go on: lapped, too late, another run's (the indexer restarted), a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which; `restart: on-failure` attaches again |
+| 1 | the ring says it cannot go on: lapped, too late, another run's (the indexer restarted), a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which; `restart: on-failure` cures `OtherRun` only (see above) |
 | 2 | a usage error |

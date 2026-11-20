@@ -130,16 +130,18 @@ the monitor alone, the machine was not quiet, and the figures were taken once.
 - A reader must start with the indexer: it attaches at the first frame and gets `TooLate` if those are overwritten.
   Late join and resync are the next slice (the snapshot service).
 - A lapped reader, a reader on another run, a `Lost` marker and a malformed frame are errors that stop it: nothing
-  resynchronises, by design. A reader that restarts gets the new run's first frames (the compose service restarts
-  on failure).
+  resynchronises, by design. A reader that restarts after a new run of the indexer gets its first frames (the compose service restarts on
+  failure); one that was lapped, or is late, fails again until the indexer is restarted with it, and catch-up
+  after a restart can lap the default ring in seconds.
 - The ring does not say that the writer ended. `feed-watch` ends clean only with `--until-idle-ms`.
 - The default ring (64 MiB) holds about six minutes at the default flush; a reader that falls behind further is lapped.
 - An account in more than 256 markets (none on mainnet: the most seen was 53) is not published: a `Lost` frame
   replaces it, every reader stops, the run goes on and the loss is counted and logged once.
 - The same host only: the file must be on a file system both sides map and share (tmpfs in the compose file); not a
-  network file system; one writer per path; nobody may truncate or replace the file under a running process (a bus
-  error in that process). The writer replaces a file of another size by a new file and reuses one of the same size in
-  place (the old readers then see another run).
+  network file system; one writer per path; nobody may truncate or shrink the file under a running process (a bus
+  error in that process). The writer retires a ring of another size (its readers get `OtherRun`) and replaces it,
+  reuses one of the same size in place (the old readers then see another run), and refuses a file that is not a
+  ring. A new file is written whole at create.
 - No wake-up across processes: a reader spins or polls. The two figures in section 6 are the two ways.
 - Only the monitor's update stream: no `Event`, `Level` or `Seal` messages, no relay, no Windows.
 - `unsafe` exists in one module (`map.rs`); the model checks the rule under sequential consistency, not the fences.

@@ -37,14 +37,14 @@
 
 use crate::{
     frame::{self, Frame, MAX_FRAME, Malformed, decode},
-    map::Map,
+    map::{Map, ReadOnly},
 };
 use risex_views::{At, Update};
 use std::{
     collections::hash_map::RandomState,
     fs::{self, File, OpenOptions},
     hash::{BuildHasher, Hasher},
-    io,
+    io::{self, Read, Write},
     path::Path,
     sync::atomic::{Ordering, fence},
     time::{SystemTime, UNIX_EPOCH},
@@ -94,33 +94,67 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Creates the ring at `path`, or begins a new run in the file that is there when it is of the right size
-    /// (readers attached to the old run then find another run id and stop; a file of another size is removed
-    /// and made again, because a file that shrinks under a mapping faults its readers). The capacity is
-    /// `capacity_bytes` rounded up to a power of two, at least four of the largest frames. Nothing in an
-    /// existing file is read except its run id, to choose another.
+    /// Creates the ring at `path`, or begins a new run in the file that is there when it is a ring of the right size
+    /// (readers attached to the old run then find another run id and stop). A ring of another size is retired
+    /// (its run id is changed in the old file, so that readers attached to it stop with an error instead of waiting
+    /// for frames that never come), removed and made again, because a file that shrinks under a mapping faults
+    /// its readers. A file that is not a ring is never touched: the error says so. The capacity is `capacity_bytes`
+    /// rounded up to a power of two, at least four of the largest frames. A new file is written whole with zeros
+    /// (a file system that cannot hold it fails here, not as a bus error in the run, and the pending thread
+    /// never takes the first touch of a page). Nothing in an existing ring is read except its run id, to choose
+    /// another.
     ///
     /// One writer per path: a second process creating the same ring corrupts it.
     pub fn create(path: &Path, capacity_bytes: u64) -> io::Result<Self> {
         let capacity = capacity_bytes.max(MIN_BYTES).next_power_of_two() / 8;
         let len = (HEADER_WORDS as u64 + capacity) * 8;
-        let old_run = match fs::metadata(path) {
-            Ok(meta) if meta.is_file() && meta.len() == len => old_run(path),
-            Ok(_) => {
-                fs::remove_file(path)?;
-                None
+        let (old_run, reuse) = match fs::metadata(path) {
+            Ok(meta) if meta.is_file() && meta.len() == 0 => (None, false),
+            Ok(meta) if meta.is_file() => {
+                if !is_ring(path)? {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "{} exists and is not a feed ring: not touched",
+                            path.display()
+                        ),
+                    ));
+                }
+                if meta.len() == len {
+                    (old_run(path), true)
+                } else {
+                    retire(path)?;
+                    fs::remove_file(path)?;
+                    (None, false)
+                }
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not a file", path.display()),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, false),
             Err(error) => return Err(error),
         };
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
-        // The same size (a no-op) or a new file; never a shrink.
-        file.set_len(len)?;
+        if reuse {
+            // The same size: a no-op, never a shrink.
+            file.set_len(len)?;
+        } else {
+            let zeros = vec![0u8; 1 << 20];
+            let mut left = len;
+            while left > 0 {
+                let n = left.min(zeros.len() as u64) as usize;
+                file.write_all(&zeros[..n])?;
+                left -= n as u64;
+            }
+        }
         let map = Map::read_write(&file)?;
         let run = new_run_id(old_run);
         let words = map.words();
@@ -207,11 +241,31 @@ impl Writer {
     }
 }
 
+/// Whether the file at `path` starts with the ring's magic.
+fn is_ring(path: &Path) -> io::Result<bool> {
+    let mut magic = [0u8; 8];
+    let mut file = File::open(path)?;
+    Ok(file.read_exact(&mut magic).is_ok() && u64::from_le_bytes(magic) == MAGIC)
+}
+
+/// Ends the run in an old ring file that is about to be replaced: a new run id, and a counter no reader's
+/// position can equal, so that every reader attached to it (one idle included) gets `OtherRun`. The mapping is the
+/// old file's own size, which no one changes.
+fn retire(path: &Path) -> io::Result<()> {
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    let map = Map::read_write(&file)?;
+    let words = map.words();
+    if words.len() > W_WRITTEN {
+        let old = words[W_RUN].load(Ordering::Relaxed);
+        words[W_RUN].store(new_run_id(Some(old)), Ordering::Relaxed);
+        words[W_WRITTEN].store(u64::MAX, Ordering::Release);
+    }
+    Ok(())
+}
+
 /// The run id of a ring file that is there, to not reuse it.
 fn old_run(path: &Path) -> Option<u64> {
-    let file = File::open(path).ok()?;
-    let map = Map::read_only(&file).ok()?;
-    Some(map.words().get(W_RUN)?.load(Ordering::Relaxed))
+    ReadOnly::open(&File::open(path).ok()?).ok()?.load(W_RUN)
 }
 
 /// A random, non-zero run id that is not `old`.
@@ -271,7 +325,7 @@ impl From<Malformed> for ReadError {
 /// A reader of a ring. It maps the file read-only and keeps its place in its own memory.
 #[derive(Debug)]
 pub struct Reader {
-    map: Map,
+    map: ReadOnly,
     capacity: u64,
     run: u64,
     /// The next word to read, counted from the start of the run.
@@ -282,30 +336,32 @@ impl Reader {
     /// Attaches at the first frame of the run that is in the file. [`ReadError::TooLate`] when the opening
     /// frames may be overwritten already.
     pub fn open(path: &Path) -> Result<Self, ReadError> {
-        let map = Map::read_only(&File::open(path)?).map_err(|error| match error.kind() {
+        let map = ReadOnly::open(&File::open(path)?).map_err(|error| match error.kind() {
             io::ErrorKind::InvalidData => ReadError::Malformed,
             _ => ReadError::Io(error),
         })?;
-        let words = map.words();
-        if words.len() < HEADER_WORDS
-            || words[W_MAGIC].load(Ordering::Acquire) != MAGIC
-            || words[W_VERSION].load(Ordering::Relaxed) != VERSION
-        {
-            return if words.len() < HEADER_WORDS {
-                Err(ReadError::Malformed)
-            } else {
-                Err(ReadError::Unsupported)
-            };
+        // The file is at least one word and a whole number of words long; a header needs more.
+        if map.len() < HEADER_WORDS {
+            return Err(ReadError::Malformed);
         }
-        let capacity = words[W_CAPACITY].load(Ordering::Relaxed);
+        let word = |index: usize| map.load(index).unwrap_or(0);
+        let magic = word(W_MAGIC);
+        // An acquire load of the magic, as a relaxed load and a fence: the mapping is read-only.
+        fence(Ordering::Acquire);
+        if magic != MAGIC || word(W_VERSION) != VERSION {
+            return Err(ReadError::Unsupported);
+        }
+        let capacity = word(W_CAPACITY);
         if !capacity.is_power_of_two()
             || capacity < 4 * M
-            || (words.len() - HEADER_WORDS) as u64 != capacity
+            || (map.len() - HEADER_WORDS) as u64 != capacity
         {
             return Err(ReadError::Malformed);
         }
-        let run = words[W_RUN].load(Ordering::Relaxed);
-        if words[W_WRITTEN].load(Ordering::Acquire) > capacity - GUARD {
+        let run = word(W_RUN);
+        let written = word(W_WRITTEN);
+        fence(Ordering::Acquire);
+        if written > capacity - GUARD {
             return Err(ReadError::TooLate);
         }
         Ok(Self {
@@ -324,13 +380,15 @@ impl Reader {
     /// The next frame, or `None` when the reader has caught up. `scratch` is where the frame's bytes are
     /// copied; keep it between calls so that it does not allocate once it is big enough.
     pub fn next(&mut self, scratch: &mut Vec<u8>) -> Result<Option<Frame>, ReadError> {
-        let ring = self.map.words();
-        let data = &ring[HEADER_WORDS..];
-        let written = ring[W_WRITTEN].load(Ordering::Acquire);
+        // Every word the reader loads is relaxed (the mapping is read-only): the acquire of the counter is a
+        // fence after its load, and the one before the second load is the one of the rule.
+        let word = |index: usize| self.map.load(index).unwrap_or(0);
+        let written = word(W_WRITTEN);
+        fence(Ordering::Acquire);
         if written == self.position {
             return Ok(None);
         }
-        if ring[W_RUN].load(Ordering::Relaxed) != self.run {
+        if word(W_RUN) != self.run {
             return Err(ReadError::OtherRun);
         }
         // Counters only grow within a run.
@@ -342,7 +400,7 @@ impl Reader {
         }
         loop {
             let at = (self.position & (self.capacity - 1)) as usize;
-            let (len, kind) = frame::split_header(data[at].load(Ordering::Relaxed));
+            let (len, kind) = frame::split_header(word(HEADER_WORDS + at));
             let len_words = u64::from(len);
             // What a torn header can say: it is only trusted after the second check below.
             let sane = (1..=M).contains(&len_words)
@@ -350,14 +408,14 @@ impl Reader {
                 && self.position + len_words <= written;
             scratch.clear();
             if sane && kind != FILLER {
-                for word in &data[at..at + len as usize] {
-                    scratch.extend_from_slice(&word.load(Ordering::Relaxed).to_le_bytes());
+                for index in at..at + len as usize {
+                    scratch.extend_from_slice(&word(HEADER_WORDS + index).to_le_bytes());
                 }
             }
             // The copy is read before this load of the counter, whatever the machine reorders.
             fence(Ordering::Acquire);
-            let after = ring[W_WRITTEN].load(Ordering::Relaxed);
-            if ring[W_RUN].load(Ordering::Relaxed) != self.run || after < self.position {
+            let after = word(W_WRITTEN);
+            if word(W_RUN) != self.run || after < self.position {
                 return Err(ReadError::OtherRun);
             }
             if self.lapped(after) {

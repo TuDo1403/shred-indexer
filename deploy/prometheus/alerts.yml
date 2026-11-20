@@ -1,0 +1,96 @@
+# Every rule has a `for:` so a restart or a catch-up at start does not page: a normal start has the
+# indexer catching up from its snapshot (no shreds used yet, markets and accounts not yet checked), which
+# docs/operations.md lists per rule. The `summary` says what to do first.
+groups:
+  - name: shred-indexer
+    rules:
+      - alert: IndexerDown
+        expr: up{job="shred-indexer"} == 0
+        for: 1m
+        annotations:
+          summary: "The metrics endpoint does not answer: check `docker compose ps` and the exit code (2 is a stop on a cause)."
+      - alert: PendingThreadStuck
+        expr: shred_indexer_ticked_age_seconds > 30 and shred_indexer_orderer_seals_from_shreds_total > 0
+        for: 1m
+        annotations:
+          summary: "The pending thread has not made its copy for 30 s: it is stuck. Take a stack of the process, then restart."
+      - alert: NoShredWhileBlocksSeal
+        expr: shred_indexer_since_shred_seconds > 30 and rate(shred_indexer_blocks_sealed_total[1m]) > 0
+        for: 1m
+        annotations:
+          summary: "No shred for 30 s while sealed blocks arrive: pending is not ahead (also a --ws that never delivers, from the start). Check the WebSocket endpoint."
+      - alert: SealedSideStalled
+        expr: shred_indexer_since_sealed_seconds > 60 and shred_indexer_since_shred_seconds < 30
+        for: 1m
+        annotations:
+          summary: "The sealed side took no block for 60 s while shreds arrive: its JSON-RPC node is behind or hung (a hung one gives about one error per 15 s, below SealedFetchErrors). Check the endpoint."
+      - alert: ShredStreamGaps
+        expr: increase(shred_indexer_stream_gaps_total[10m]) > 5
+        for: 5m
+        annotations:
+          summary: "The shred stream keeps reconnecting or skipping: check the endpoint and the network."
+      - alert: Rollbacks
+        expr: increase(shred_indexer_orderer_rollbacks_total[10m]) > 3
+        for: 5m
+        annotations:
+          summary: "Pending keeps differing from sealed blocks: look for 'rollback' in the log and compare the shred and receipt sources."
+      - alert: RunStopped
+        expr: shred_indexer_stopped == 1
+        for: 1m
+        annotations:
+          summary: "The run stopped on a cause and is draining or ended with exit 2: read the last 'stop' line and errors.jsonl; do not restart before."
+      - alert: RunCondemned
+        expr: shred_indexer_condemned == 1
+        for: 1m
+        annotations:
+          summary: "The run went on past a cause (--on-error continue): its state is condemned and nothing is saved. Restart from the last good snapshot."
+      - alert: SealedBacklog
+        expr: shred_indexer_sealed_backlog_messages > 512
+        for: 2m
+        annotations:
+          summary: "The sealed side is more than half a queue behind: look at its CPU and at snapshot writes."
+      - alert: SealedFetchErrors
+        expr: rate(shred_indexer_fetch_errors_total[5m]) > 0.1
+        for: 5m
+        annotations:
+          summary: "Sealed block requests keep failing: check the JSON-RPC endpoint."
+      - alert: EventLogDropping
+        expr: increase(shred_indexer_log_dropped_total[10m]) > 0
+        for: 1m
+        annotations:
+          summary: "The event log dropped blocks: its queue was full or the disk is slow. The log has gaps; backfill fills them."
+      - alert: EventLogFailed
+        expr: shred_indexer_log_failed == 1
+        for: 1m
+        annotations:
+          summary: "The event log writer stopped on an I/O error: check the disk space of the volume."
+      - alert: SnapshotFailures
+        expr: increase(shred_indexer_snapshot_failures_total[1h]) > 0
+        for: 1m
+        annotations:
+          summary: "A periodic snapshot could not be written: check the disk space. The one before it stands."
+      - alert: MonitorOverflows
+        expr: increase(shred_indexer_monitor_queue_overflows_total[10m]) + increase(shred_indexer_monitor_shard_overflows_total[10m]) + increase(shred_indexer_monitor_shard_resets_total[10m]) > 0
+        for: 5m
+        annotations:
+          summary: "The liquidation monitor dropped updates or rebuilt a shard: its consumer or a shard is too slow."
+      - alert: MonitorDead
+        expr: shred_indexer_monitor_dead == 1
+        for: 1m
+        annotations:
+          summary: "A monitor shard thread ended: verdicts stopped. The run ends with an error; restart it."
+      - alert: MarketWithoutMark
+        expr: shred_indexer_markets_without_mark > 0
+        for: 1m
+        annotations:
+          summary: "A market has no usable mark: its oracle feeds are stale. Check the oracle publisher; the monitor cannot rate that market."
+      - alert: AccountsNegativeEquity
+        expr: shred_indexer_accounts_negative_equity > 0
+        for: 5m
+        annotations:
+          summary: "An account's Cross balance or an Isolated position's balance is below zero in the last checked state: bad debt, or a state error. Read verdicts.jsonl."
+      - alert: AccountCheckOld
+        expr: changes(shred_indexer_accounts_checked_block[30m]) == 0 and shred_indexer_uptime_seconds > 1800
+        for: 5m
+        annotations:
+          summary: "The accounts check has not run for 30 minutes: periodic snapshots are not being written (--snapshot-every) or are failing."

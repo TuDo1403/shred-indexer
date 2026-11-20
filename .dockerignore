@@ -1,0 +1,11 @@
+target/
+data/
+.git/
+.claude/
+.serena/
+.superpowers/
+docs/
+fixtures/
+deploy/
+Dockerfile
+.dockerignore

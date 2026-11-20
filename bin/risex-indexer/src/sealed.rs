@@ -7,7 +7,7 @@
 use std::{
     ops::ControlFlow,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::Instant,
@@ -29,6 +29,7 @@ use crate::{
     latency::Histogram,
     options::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped},
     reducer::Reducer,
+    status::Status,
     storage::read_words,
 };
 
@@ -53,6 +54,28 @@ pub(crate) enum ToSealed {
     },
 }
 
+/// A block and a transaction index that are set once, by the sealed side, and read by anyone without waiting:
+/// the pending thread reads them at every seal, and the status listener at every scrape, and neither may hold
+/// the other. The block is kept plus one, so zero means none; the index is written first and the block
+/// after it with `Release`, so a reader that sees the block sees its index.
+#[derive(Debug, Default)]
+struct Cause {
+    block_plus_one: AtomicU64,
+    tx_index: std::sync::atomic::AtomicU32,
+}
+
+impl Cause {
+    fn get(&self) -> Option<(u64, u32)> {
+        let block = self.block_plus_one.load(Ordering::Acquire).checked_sub(1)?;
+        Some((block, self.tx_index.load(Ordering::Relaxed)))
+    }
+
+    fn set(&self, block: u64, tx_index: u32) {
+        self.tx_index.store(tx_index, Ordering::Relaxed);
+        self.block_plus_one.store(block + 1, Ordering::Release);
+    }
+}
+
 /// What the sealed side tells the pending side beyond the channel: how far its checks have come. The
 /// pending side runs ahead, so a seal it sees may be of a block the sealed side has not looked at yet.
 #[derive(Debug)]
@@ -61,18 +84,18 @@ pub(crate) struct Progress {
     /// book did not confirm. Starts at the snapshot's block.
     cleared: AtomicU64,
     /// Where the sealed side ended the run on a cause, or could not record one.
-    stopped: Mutex<Option<(u64, u32)>>,
+    stopped: Cause,
     /// The first cause the run went on past (`OnError::Continue`): from there `cleared` stands still and
     /// nothing is saved, since the state is not one to start from.
-    condemned: Mutex<Option<(u64, u32)>>,
+    condemned: Cause,
 }
 
 impl Progress {
-    pub(crate) const fn new(snapshot_block: u64) -> Self {
+    pub(crate) fn new(snapshot_block: u64) -> Self {
         Self {
             cleared: AtomicU64::new(snapshot_block),
-            stopped: Mutex::new(None),
-            condemned: Mutex::new(None),
+            stopped: Cause::default(),
+            condemned: Cause::default(),
         }
     }
 
@@ -83,32 +106,20 @@ impl Progress {
 
     /// The block and transaction of the cause the sealed side ended the run on, if it did.
     pub(crate) fn stopped(&self) -> Option<(u64, u32)> {
-        *self
-            .stopped
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.stopped.get()
     }
 
     /// The block and transaction of the first cause the run went on past, if there was one.
     pub(crate) fn condemned(&self) -> Option<(u64, u32)> {
-        *self
-            .condemned
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.condemned.get()
     }
 
     pub(crate) fn condemn(&self, block: u64, tx_index: u32) {
-        *self
-            .condemned
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((block, tx_index));
+        self.condemned.set(block, tx_index);
     }
 
     pub(crate) fn stop_at(&self, block: u64, tx_index: u32) {
-        *self
-            .stopped
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((block, tx_index));
+        self.stopped.set(block, tx_index);
     }
 }
 
@@ -151,6 +162,8 @@ pub(crate) struct SealedSide<'a, G> {
     since_snapshot: u64,
     /// The copies of the sealed state handed to periodic snapshot writes.
     snapshot_copy: Histogram,
+    /// Where the periodic snapshot's check of the accounts and its failures are left, when the run has one.
+    status: Option<Arc<Status>>,
 }
 
 /// How the sealed side ended.
@@ -202,7 +215,14 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             writing: None,
             since_snapshot: 0,
             snapshot_copy: Histogram::default(),
+            status: None,
         }
+    }
+
+    /// The run's status, where the periodic snapshot leaves its figures.
+    pub(crate) fn with_status(mut self, status: Option<Arc<Status>>) -> Self {
+        self.status = status;
+        self
     }
 
     /// Ends when the channel closes (the pending side ended) or when the run ends itself: a stop cause with
@@ -417,8 +437,21 @@ mod tests {
     use alloy::primitives::Address;
     use risex_state::state::{Contracts, State};
 
-    use super::copy_for_pending;
+    use super::{Progress, copy_for_pending};
     use crate::reducer::Reducer;
+
+    /// The causes are read without a lock (the pending thread must never wait on a status reader): none until
+    /// set, then exactly what was set, block zero included.
+    #[test]
+    fn a_cause_is_none_until_set_and_then_what_was_set() {
+        let progress = Progress::new(99);
+        assert_eq!((progress.stopped(), progress.condemned()), (None, None));
+        progress.condemn(0, 7);
+        progress.stop_at(27_000_000, u32::MAX);
+        assert_eq!(progress.condemned(), Some((0, 7)));
+        assert_eq!(progress.stopped(), Some((27_000_000, u32::MAX)));
+        assert_eq!(progress.cleared(), 99);
+    }
 
     fn reducer() -> Reducer {
         let c = Address::repeat_byte;

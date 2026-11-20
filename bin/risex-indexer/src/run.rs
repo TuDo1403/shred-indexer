@@ -24,10 +24,11 @@ use crate::{
     drive::block_in_time,
     exact::Exact,
     monitor::Monitor,
-    pending::{PendingSide, forward, on_thread},
+    pending::{PendingEnd, PendingSide, forward, on_thread},
     reducer::Reducer,
     sealed::{Progress, SealedEnd, SealedSide},
     start::Start,
+    status::Status,
     write_jsonl,
 };
 
@@ -97,11 +98,32 @@ pub async fn run<B: BlockSource + Send + 'static>(
     options: &RunOptions,
     start: Start,
     shreds: mpsc::Receiver<StreamItem>,
+    sealed: B,
+    books: &impl BookConfigs,
+    stop: impl Future<Output = ()>,
+    hurry: impl Future<Output = ()>,
+    log: Option<LogHandle>,
+) -> eyre::Result<RunReport> {
+    run_with_status(
+        paths, options, start, shreds, sealed, books, stop, hurry, log, None,
+    )
+    .await
+}
+
+/// [`run`], with the run's figures readable through `status` while it goes on. With `None` it is `run`.
+// Ten as `run`, and the status.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_status<B: BlockSource + Send + 'static>(
+    paths: &RunPaths,
+    options: &RunOptions,
+    start: Start,
+    shreds: mpsc::Receiver<StreamItem>,
     mut sealed: B,
     books: &impl BookConfigs,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
+    status: Option<Arc<Status>>,
 ) -> eyre::Result<RunReport> {
     let Start {
         header,
@@ -119,6 +141,9 @@ pub async fn run<B: BlockSource + Send + 'static>(
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
     let progress = Arc::new(Progress::new(header.block));
+    if let Some(status) = &status {
+        status.attach(Arc::clone(&progress), monitor.as_ref().map(Monitor::live));
+    }
     // What a shred's words cannot say, the state remembers: the gaps a mark made it forget.
     pending_state
         .state
@@ -129,6 +154,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         monitor,
         to,
         progress: Arc::clone(&progress),
+        status: status.clone(),
     };
     let log_ref = log.as_ref();
     let side = SealedSide::new(
@@ -140,33 +166,41 @@ pub async fn run<B: BlockSource + Send + 'static>(
         log_ref,
         header,
         Arc::clone(&progress),
-    );
+    )
+    .with_status(status.clone());
     let fetch_on = tokio::runtime::Handle::current();
-    let (pending, sealed_end) = if options.pending_thread {
-        let (stop_to, stop_from) = oneshot::channel();
-        let (hurry_to, hurry_from) = oneshot::channel();
-        let thread = on_thread(
-            pending,
-            start,
-            shreds,
-            sealed,
-            options.poll,
-            fetch_on,
-            stop_from,
-            hurry_from,
-        );
-        // The senders are kept until the pending side has ended: one dropped unsent is no signal there.
-        let pending = async {
-            tokio::select! {
-                ended = thread => ended,
-                never = forward(stop, stop_to) => match never {},
-                never = forward(hurry, hurry_to) => match never {},
-            }
-        };
-        tokio::join!(pending, guarded(side.run(from)))
-    } else {
-        let pending = pending.run(start, shreds, sealed, options.poll, &fetch_on, stop, hurry);
-        tokio::join!(pending, guarded(side.run(from)))
+    let both = async {
+        if options.pending_thread {
+            let (stop_to, stop_from) = oneshot::channel();
+            let (hurry_to, hurry_from) = oneshot::channel();
+            let thread = on_thread(
+                pending,
+                start,
+                shreds,
+                sealed,
+                options.poll,
+                fetch_on,
+                stop_from,
+                hurry_from,
+            );
+            // The senders are kept until the pending side has ended: one dropped unsent is no signal there.
+            let pending = async {
+                tokio::select! {
+                    ended = thread => ended,
+                    never = forward(stop, stop_to) => match never {},
+                    never = forward(hurry, hurry_to) => match never {},
+                }
+            };
+            tokio::join!(pending, guarded(side.run(from)))
+        } else {
+            let pending = pending.run(start, shreds, sealed, options.poll, &fetch_on, stop, hurry);
+            tokio::join!(pending, guarded(side.run(from)))
+        }
+    };
+    // The event log's counters are read where the handle is, on this task, every few seconds.
+    let (pending, sealed_end) = tokio::select! {
+        both = both => both,
+        never = publish_log(status.as_deref(), log_ref) => match never {},
     };
     // The handle is this function's, so that a panic of the sealed side leaves it to finish.
     // The last block is in the queue: wait for the writer to take what it holds, also when the run failed:
@@ -185,19 +219,7 @@ pub async fn run<B: BlockSource + Send + 'static>(
         return Err(error);
     }
 
-    report.end_block = end.0;
-    report.take_followed(pending.followed);
-    report.pending_errors = pending.pending_errors;
-    if let Some(exact) = &pending.exact {
-        report.exact_patched = exact.patched;
-        report.exact_unpatched = exact.unpatched;
-        report.exact_from_prior = exact.from_prior;
-    }
-    report.monitor = pending.monitor;
-    report.sealed_backlog_max = pending.sealed_backlog_max;
-    report.reducer_errors = sealed.errors;
-    report.inexact.clone_from(&sealed.inexact_counts);
-    report.states_equal = pending.reducer.state == sealed.state;
+    fill_report(&mut report, pending, &sealed, end.0);
     // After a stop cause no snapshot is written, and blocks unsealed are no news: the cause is the news.
     if let (Some((first, last)), None) = (report.unsealed, &report.stopped_on) {
         error!(
@@ -210,6 +232,46 @@ pub async fn run<B: BlockSource + Send + 'static>(
 
     write_outputs(paths, options, &report, &sealed, end, &progress)?;
     Ok(report)
+}
+
+/// Hands the event log's counters to `status` every five seconds, for as long as it is polled. Never resolves.
+async fn publish_log(status: Option<&Status>, log: Option<&LogHandle>) -> std::convert::Infallible {
+    let (Some(status), Some(log)) = (status, log) else {
+        std::future::pending().await
+    };
+    loop {
+        status.set_log(log.stats());
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+/// The sealed side's report with what the pending side ended with, and the end block.
+fn fill_report(report: &mut RunReport, pending: PendingEnd, sealed: &Reducer, end_block: u64) {
+    report.end_block = end_block;
+    report.take_followed(pending.followed);
+    report.pending_errors = pending.pending_errors;
+    if let Some(exact) = &pending.exact {
+        report.exact_patched = exact.patched;
+        report.exact_unpatched = exact.unpatched;
+        report.exact_from_prior = exact.from_prior;
+    }
+    report.monitor = pending.monitor;
+    report.sealed_backlog_max = pending.sealed_backlog_max;
+    report.reducer_errors = sealed.errors;
+    report.inexact.clone_from(&sealed.inexact_counts);
+    report.states_equal = pending.reducer.state == sealed.state;
+}
+
+/// Writes the run's report, as the JSON printed on stdout or `{"error": ...}` when the run ended in an error, to
+/// `<out>/report.json`. Best effort: the run's own result and exit code do not depend on it, so a failure is a
+/// warning. A report of a run that ended in an error holds that error only: the sealed side's report is
+/// not handed back with it.
+pub fn write_report_file(out: &std::path::Path, json: &str) {
+    let written =
+        std::fs::create_dir_all(out).and_then(|()| std::fs::write(out.join("report.json"), json));
+    if let Err(error) = written {
+        tracing::warn!(%error, out = %out.display(), "the report could not be written");
+    }
 }
 
 /// The layout files of the run, read, when it has them.

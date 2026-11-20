@@ -1,0 +1,78 @@
+# The indexer with Prometheus and Grafana. From the repository root:
+#   docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d
+# A state snapshot must be at /data/state.snap in the volume before the first start (docs/operations.md).
+name: shred-indexer
+
+services:
+  indexer:
+    build:
+      context: ..
+    image: shred-indexer:local
+    command:
+      - run
+      - --config=${RISEX_CONFIG}
+      - --versions=${RISEX_VERSIONS}
+      - --ws=${RISEX_WS}
+      - --rpc=${RISEX_RPC}
+      - --snapshot=/data/state.snap
+      - --out-snapshot=/data/state.snap
+      - --out=/data/out
+      - --log=/data/log
+      - --layout=${RISEX_LAYOUT}
+      - --roots=${RISEX_ROOTS}
+      - --monitor
+      - --monitor-out=/data/out/verdicts.jsonl
+      - --metrics=0.0.0.0:9184
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - state:/data
+    # Published on this machine only: the endpoint has no authentication.
+    ports:
+      - "127.0.0.1:9184:9184"
+    healthcheck:
+      # 200 is ok or starting (catching up); 503 lists what is wrong.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9184 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 120s
+    # The drain after a stop takes up to 60 s.
+    stop_grace_period: 90s
+    # Not restarted on failure. Exit 2 is a stop on a cause (a reducer error, an undecodable log after a
+    # contracts upgrade, an unconfirmed grid): restarting would run into the same cause and may overwrite
+    # the evidence. Exit 3 and 1 need a person to look too. docs/operations.md says what to do for each.
+    restart: "no"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - indexer
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  state:
+    name: ${RISEX_VOLUME}
+  prometheus: {}
+  grafana: {}

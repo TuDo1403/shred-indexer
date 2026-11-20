@@ -25,7 +25,9 @@ use risex_indexer::{
     monitor::MonitorOptions,
     run::{OnError, RunOptions},
     scan::{ScanArgs, scan},
+    serve::{ListenerGuard, serve_on_thread},
     start::choose_start,
+    status::{Limits, Status},
 };
 use risex_source::{
     BlockSource, RpcSource, SourceError,
@@ -216,6 +218,14 @@ struct RunArgs {
     /// Storage roots file (`audit/roots.toml`), with `--layout`.
     #[arg(long, requires = "layout")]
     roots: Option<PathBuf>,
+    /// Serve `GET /metrics` (Prometheus text) and `GET /healthz` on this address, for as long as the run
+    /// lasts. Off unless given; bind `127.0.0.1` unless something else must reach it. Without it the run is
+    /// exactly what it was: nothing is copied for a reader. An address that cannot be bound ends the start.
+    #[arg(long)]
+    metrics: Option<std::net::SocketAddr>,
+    /// With `--metrics`, seconds without a shred, while sealed blocks arrive, before `/healthz` says unhealthy.
+    #[arg(long, default_value_t = 30)]
+    health_shred_silence: u64,
 }
 
 #[derive(Debug, Args)]
@@ -344,6 +354,27 @@ fn live(
     ))
 }
 
+/// Binds the metrics address and serves it on a thread of its own, when there is one. Bound before the run
+/// starts: an address in use is an error now, not a warning later. The guard ends the listener when dropped.
+fn start_metrics(
+    addr: Option<std::net::SocketAddr>,
+    stats: &Arc<StreamStats>,
+    shred_silence: u64,
+) -> eyre::Result<Option<(Arc<Status>, ListenerGuard)>> {
+    let Some(addr) = addr else { return Ok(None) };
+    let listener = std::net::TcpListener::bind(addr)
+        .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
+    info!(%addr, "serving /metrics and /healthz");
+    let status = Arc::new(Status::new(Arc::clone(stats)));
+    let limits = Limits {
+        shred_silence: Duration::from_secs(shred_silence),
+        ..Limits::default()
+    };
+    let guard = serve_on_thread(listener, Arc::clone(&status), limits)
+        .wrap_err("starting the metrics listener")?;
+    Ok(Some((status, guard)))
+}
+
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let contracts = emitters.contracts()?;
@@ -414,18 +445,32 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     } else {
         StateChanges::Skip
     };
+    let status = start_metrics(args.metrics, &stats, args.health_shred_silence)?;
     let (items, stop, hurry, close) =
         live(args.ws, args.seconds, Arc::clone(&stats), state_changes)?;
     let source = risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
-    let report = risex_indexer::run::run(
-        &paths, &options, start, items, source, &books, stop, hurry, log,
+    let (readers, listener) = status.unzip();
+    let report = risex_indexer::run::run_with_status(
+        &paths, &options, start, items, source, &books, stop, hurry, log, readers,
     )
     .await;
     close().await;
-    let mut report = report?;
+    // The listener answered through the drain and ends with the run.
+    drop(listener);
+    // An ended run leaves its report in `--out` whatever way it ended.
+    let mut report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            let json = serde_json::json!({ "error": format!("{error:#}") });
+            risex_indexer::run::write_report_file(&paths.out, &json.to_string());
+            return Err(error);
+        }
+    };
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);
     report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    let json = serde_json::to_string_pretty(&report)?;
+    println!("{json}");
+    risex_indexer::run::write_report_file(&paths.out, &json);
     Ok(ExitCode::from(report.exit_code()))
 }
 

@@ -1,4 +1,8 @@
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
 
 use alloy::primitives::B256;
 use risex_source::Block;
@@ -7,7 +11,10 @@ use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use super::SealedSide;
-use crate::options::{BookConfigs, RunReport};
+use crate::{
+    options::{BookConfigs, RunReport},
+    status::Status,
+};
 
 impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// Starts the history snapshot and the periodic snapshot of the sealed state as of `block`, when due.
@@ -53,6 +60,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                 self.header.chain_id,
                 (block.number, block.hash, block.timestamp),
                 copy,
+                self.status.clone(),
             ));
         }
     }
@@ -83,15 +91,30 @@ fn spawn_write<E: std::fmt::Display + Send + 'static>(
     })
 }
 
-/// Writes the sealed state as of `block` to `path`. Whether it was written.
+/// Writes the sealed state as of `block` to `path`. Whether it was written. With a `status`, the copy is then
+/// checked on this same blocking thread (see [`crate::status::check_accounts`]) and a failed write is counted
+/// there: the file is written before the check, so the check delays nothing but the next write.
 fn write_snapshot(
     path: PathBuf,
     chain_id: u64,
     (block, hash, timestamp): (u64, B256, u64),
     state: State,
+    status: Option<Arc<Status>>,
 ) -> JoinHandle<bool> {
     spawn_write("snapshot", block, move || {
-        risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ())
+        let written =
+            risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ());
+        if let Some(status) = &status {
+            if written.is_ok() {
+                status.sealed.checked(&state, block);
+            } else {
+                status
+                    .sealed
+                    .snapshot_failures
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        written
     })
 }
 

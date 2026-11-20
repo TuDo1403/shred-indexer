@@ -6,6 +6,7 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256, U256};
+use eyre::WrapErr;
 use risex_config::Emitters;
 use risex_log::LogStats;
 use risex_order::Stats;
@@ -34,6 +35,9 @@ impl RunPaths {
     /// snapshot's own (its temporary file is shared). Held until the result is dropped; a second run on the
     /// same files is refused, and a lock a dead process held is not one.
     pub fn lock(&self) -> eyre::Result<Vec<risex_store::FileLock>> {
+        // The monitor opens its output here before the run writes anything: a first start must not fail on it.
+        std::fs::create_dir_all(&self.out)
+            .wrap_err_with(|| format!("creating {}", self.out.display()))?;
         let mut held = Vec::new();
         if let Some(log) = &self.log {
             held.push(risex_store::FileLock::acquire(&log.join("LOCK"))?);

@@ -400,6 +400,11 @@ Known limits:
   (`docs/audit/2026-11-shard-handover.md`). The two shard verdict figure of plan 25 (55 µs) counted idle shards and is
   superseded by the row above.
 - The monitor is off by default and has no consumer yet beyond a JSON-lines file.
+- Operations (plan 34, `docs/audit/2026-11-operations.md`, run book `docs/operations.md`): with `--metrics` the run's
+  counters are scrapeable and `/healthz` answers; an image, a compose stack, a dashboard and alert rules are under
+  `deploy/`. Built and run for ten minutes against mainnet from a snapshot copy; not run: the alerts firing
+  under a real fault, a run caught up to the live tip with the stack, JSON logs, pruning, the conservation
+  residual, other environments.
 - The log on the development machine covers about 69,000 blocks; the full backfill waits for a deployment
   host.
 - No query API yet; it is planned over the index store and history.

@@ -137,7 +137,8 @@ names the 16 slowest shreds and transactions and the 8 slowest seals.
 
 **A transaction** (pending side): the monitor publishes notes of an earlier block, the reducer applies the
 transaction, the monitor notes what it touched and flushes if the item was the last of its burst. A reducer
-error here is counted in `pending_errors` and logged at `debug`; it never stops the run.
+error here is counted in `pending_errors` and logged (the first of each block at `warn`, the rest at
+`debug`); it never stops the run.
 
 **A seal.** The pending side flushes the monitor, moves its block time (`begin_block`), tells the monitor
 the time moved and how far the sealed side has cleared, and sends `ToSealed::Block`; the send waits while the
@@ -164,7 +165,8 @@ does not decode, and a market opened on a grid the order book does not store (`r
 5 `getBookConfig` calls at the sealing block's hash, 10 s in all). With `stop` the first cause by
 transaction index becomes `RunReport::stopped_on` and the sealed side ends; dropping its receiver ends the
 pending side at its next item and ends the drain; no snapshot is written. With `continue` each cause is
-logged at `warn` and counted, and `cleared` still advances. If the stop cannot be recorded, the run ends
+logged at `warn` and counted, the run is condemned from the first one (`Progress::condemn`), and `cleared`
+stands still from there: nothing after it is checked or saved. If the stop cannot be recorded, the run ends
 with that error.
 
 ### The monitor (`monitor.rs`)
@@ -262,7 +264,8 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
   was measured and not kept: it drops the old state before answering (hot-loop-split §8).
 - **Stop by default.** "A state that can no longer be trusted is not followed further and not saved";
   `continue` is "for a verification run that has to see everything that goes wrong" (`run.rs` header). With
-  `continue` a block with causes still advances `cleared`, by ruling (hot-loop-split §8). The stop is
+  `continue` the first cause condemns the run and `cleared` stands still from there (`Progress::condemn`);
+  hot-loop-split §8 first ruled that it advances, and the code does not. The stop is
   recorded either way, because a replay of the log cannot see an unconfirmed grid or an undecodable log
   (`sealed.rs::on_block`).
 - **The grid is read by block hash**, so it is the grid of the block applied (`books.rs`), and the call is

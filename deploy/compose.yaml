@@ -24,6 +24,8 @@ services:
       - --monitor-out=/data/out/verdicts.jsonl
       - --feed=/feed/updates.ring
       - --feed-size=${RISEX_FEED_SIZE:-67108864}
+      # The full set beside the ring, for readers that start late or are lapped: every this many sealed blocks.
+      - --feed-full-every=${RISEX_FEED_FULL_EVERY:-10}
       - --metrics=0.0.0.0:9184
     environment:
       RUST_LOG: ${RUST_LOG:-info}
@@ -49,9 +51,12 @@ services:
     restart: "no"
 
   # The feed's first consumer: follows the ring and logs one JSON line per health change and per account that
-  # crosses zero. It reads only: the volume is mounted read-only. An exit 1 means it must attach again: the
-  # restart cures a new run of the indexer; a ring that was lapped or is too old to start from stays an exit 1
-  # until the indexer is restarted with it (docs/operations.md section 15).
+  # crosses zero. It reads only: the volume is mounted read-only, and the full set it joins from is on that
+  # volume beside the ring, so it needs no state volume of its own. It starts at any time and rejoins when the
+  # writer laps it (it says so in a `rejoined` line); it needs nothing from the indexer's restart but the new
+  # run. An exit 1 means it cannot go on: the indexer began a new run (the restart attaches to it), or there
+  # was nothing to join from within a minute (`--join-wait-ms`: the sealed side is far behind, see
+  # docs/operations.md section 15). `on-failure` tries again.
   watch:
     image: shred-indexer:local
     entrypoint: ["feed-watch"]

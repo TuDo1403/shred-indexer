@@ -22,7 +22,8 @@ what the slice cost and what it did not show is in
 |---|---|
 | `src/frame.rs` | The format of a frame, byte for byte; `encode` and `decode` |
 | `src/map.rs` | A mapped file as `&[AtomicU64]`: the only `unsafe` in the crate |
-| `src/ring.rs` | The ring: `Writer`, `Reader`, and the rule that tells a reader it was lapped |
+| `src/ring.rs` | The ring: `Writer`, `Reader`, the block index and the rule that tells a reader it was lapped |
+| `src/full.rs` | The full-set file the sealed side writes beside the ring, and its reader |
 | `src/mirror.rs` | A `Reader` and the `Shard` it feeds: `Mirror::step` |
 
 ## The format
@@ -81,9 +82,44 @@ read at the second load may have had its words overwritten.
 - **Why `unsafe` is sound.** `map.rs` documents it: the pointer is the start of a mapping (page aligned, so 8-byte
   aligned) whose length is a multiple of 8, owned by the `Map` that the slice borrows; the memory is only ever
   accessed through atomics, here and in the other process; a read-only mapping is only loaded from.
-- **No resynchronisation.** A reader that is lapped, late (`TooLate`: the opening frames are overwritten before it
-  attached), on another run (`OtherRun`: the run id changed or the counter went back), or meets `Lost` returns an
-  error and keeps returning it. Guessing where to go on is how a mirror silently diverges.
+- **A `Reader` never resynchronises by itself.** A reader that is lapped, late (`TooLate`: the opening frames are
+  overwritten before it attached), on another run (`OtherRun`: the run id changed or the counter went back), or
+  meets `Lost` returns an error and keeps returning it. Guessing where to go on is how a mirror silently diverges.
+  A `Mirror` joins late and rejoins after a lap, which is a decision it takes from the full set and the block
+  index (below), never from where it happens to be.
+
+## Joining late
+
+**The full set** (`src/full.rs`): the magic `RISEFULL`, the version, the ring's run id, the block `B`, the number of
+frames, the frames as the ring carries them (the publisher's start: a `Reset`, every market's row, the record of
+every active account, a `Commit` that carries `B`), and an FNV-1a checksum of every byte before it. It is written
+under a temporary name, synced, renamed, and the directory synced; `read_full` checks the magic, the version and the
+checksum before it decodes a frame, so a damaged or truncated file is an error and no frame of it is applied (a
+test flips a bit in 120 places and cuts the file at nine lengths).
+
+**The join** (`Mirror::join`): read the file; refuse a file of another run; ask the index for the first entry above
+`B` (`Reader::entry_after`: an entry read while the writer overwrote it is never used, and an index that has
+wrapped without any entry at or below `B` answers `TooLate`, since it cannot show that nothing above `B` was lost);
+apply the full set to a fresh `Shard`, the entry's doubt as a `Suspect`, and one `Commit` whose changes are not
+reported; follow the ring from the entry (`Reader::at`, which refuses a place already overwritten). Every way it
+cannot be exact (another run, a damaged or absent file, no entry above `B` yet, an overwritten place) waits for a
+newer file or entry, looking every 50 ms, and returns the last error when the patience is over (`NoJoin` for no
+file, no entry or an overwritten place). `Mirror::open` joins when the first frame is gone; `Mirror::rejoin`
+replaces a lapped mirror and says how many blocks lie between its last commit and the join (the ring has no
+commit counter: one would cost the pending thread a store per commit).
+
+**The cut.** The pending thread records an entry when it starts a block above the last one recorded, after the
+flush of the earlier block and before this block's first frame; seal, time-moved, settled and rollback frames
+make none, and a replay after a rollback makes none until it is past where it had been. So every frame from an
+entry on is of that block or a later one, or a seal, time or rollback frame that pending computed since, which is
+as new as the sealed state of any block below the entry's.
+
+**What a joined reader holds.** The pending side's last record for every account it published since the cut and
+the full set's record for the rest. The two agree except where the sealed record at `B` is not what the pending
+side last published for the account (a mark the pending side left inexact and the sealed side settled from node
+storage). `crates/risex-monitor/tests/feed_join.rs` computes that set itself and checks the reader equals the one
+that followed from the start on every other account, every market row, the units and the doubt, after every block;
+`docs/audit/2026-11-feed-join.md` says what was found.
 
 ## What a reader may assume
 
@@ -111,8 +147,9 @@ read at the second load may have had its words overwritten.
 - **Run two writers on one path.** The second corrupts the first's ring. There is no lock.
 - **Put the file on a network file system.** The words are shared through the page cache of one host. The compose
   file mounts a tmpfs volume.
-- **Expect a reader to start late.** In this slice it attaches before the opening set is overwritten or it stops
-  (`TooLate`). Joining late is the next slice (the snapshot service).
+- **Expect the full set to be there.** A reader that starts late joins from `<ring>.full`, which the sealed side
+  writes only when the indexer runs with `--feed` and `--feed-full-every` above 0. A ring without one, or with
+  one that is far behind, keeps a late reader waiting, then makes it exit.
 
 ## Sizing
 

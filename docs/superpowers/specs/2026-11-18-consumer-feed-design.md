@@ -188,8 +188,9 @@ frames, a reader made slow on purpose, a wrap at every offset), and a model of t
 margins and verdicts from its own memory.
 
 **Start and recovery.** A reader attaches when the indexer starts and gets the publisher's opening full set
-through the ring like any shard. A reader that starts late, or is lapped, stops with an error in this slice.
-Joining late needs the snapshot service, which is the next slice.
+through the ring like any shard. In this first slice a reader that started late, or was lapped, stopped with an error,
+and the documents said the indexer had to be restarted for it; the second slice (section 12) removed that: a late or
+lapped reader joins without touching the indexer.
 
 **Rollbacks.** As the owner decided: a consumer acts on pending state and accepts a wasted action. The stream
 already republishes what a rollback changed and carries `Suspect` and `Settled`, so a reader's state stays
@@ -211,7 +212,13 @@ rollbacks; a lapped reader always knows it; the gate shows the writer's cost in 
 
 The owner chose a full set written by the sealed side, plus a block index in the ring, over a rolling full set
 written by the pending thread (which would delay every commit for everyone) and over readers rebuilding from the
-state snapshots (minutes to join, and a reader would need the whole reducer). Nothing here is built yet.
+state snapshots (minutes to join, and a reader would need the whole reducer). **Built** (plan 36,
+`docs/audit/2026-11-feed-join.md`): ring format version 2 with the block index (`crates/risex-feed/src/ring.rs`), the
+full-set file (`src/full.rs`, written from `bin/risex-indexer/src/sealed/snapshots.rs`, `--feed-full-every`),
+`Mirror::join`/`open`/`rejoin`, and `feed-watch` joining and rejoining. Two details differ from the text below: an
+entry's block word is stored last (busy first), so a reader needs no sequence word, which makes it four stores a
+block, three relaxed and one release; and a rejoin reports the blocks missed, not the commits, since the ring has
+no commit counter.
 
 **The full-set file.** Every `--feed-full-every` sealed blocks (default 10, about 10 s at one block a second) the
 sealed side clones its state, as it already does for snapshots, and on a blocking thread runs a fresh

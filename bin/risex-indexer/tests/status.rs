@@ -234,5 +234,37 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
         "the check never ran: {}",
         read.checked_block
     );
-    assert_eq!((read.negative_collateral, read.unknown), (1, 0));
+    assert_eq!((read.negative_equity, read.unknown), (1, 0));
+}
+
+/// Settled collateral below zero is not a loss while the open positions' unsettled value covers it: the
+/// account is counted only when its Cross balance, or an Isolated position's own balance, is below zero.
+#[test]
+fn an_account_is_below_zero_by_its_margin_balance_not_its_settled_collateral() {
+    use alloy::primitives::{I256, U256};
+    use risex_indexer::status::below_zero;
+    use risex_state::margin::Balances;
+    let view = |collateral: i64, cross: i64| risex_views::AccountView {
+        user: 9,
+        markets: Vec::new(),
+        stored: Some(I256::try_from(collateral).unwrap()),
+        total: None,
+        balances: Some(Balances {
+            collateral: I256::try_from(collateral).unwrap(),
+            cross_balance: I256::try_from(cross).unwrap(),
+            free_cross: U256::ZERO,
+        }),
+        cross_health: None,
+    };
+    assert_eq!(
+        below_zero(&view(-5, 7)),
+        Some(false),
+        "covered by its positions"
+    );
+    assert_eq!(below_zero(&view(5, -7)), Some(true));
+    assert_eq!(
+        below_zero(&view(-5, 0)),
+        Some(false),
+        "at zero is not below"
+    );
 }

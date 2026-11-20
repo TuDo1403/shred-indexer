@@ -84,11 +84,11 @@ groups:
         for: 1m
         annotations:
           summary: "A market has no usable mark: its oracle feeds are stale. Check the oracle publisher; the monitor cannot rate that market."
-      - alert: AccountsBelowZero
-        expr: shred_indexer_accounts_negative_collateral > 0
+      - alert: AccountsNegativeEquity
+        expr: shred_indexer_accounts_negative_equity > 0
         for: 5m
         annotations:
-          summary: "Accounts have collateral below zero in the last checked state: bad debt, or a state error. Read verdicts.jsonl."
+          summary: "An account's Cross balance or an Isolated position's balance is below zero in the last checked state: bad debt, or a state error. Read verdicts.jsonl."
       - alert: AccountCheckOld
         expr: changes(shred_indexer_accounts_checked_block[30m]) == 0 and shred_indexer_uptime_seconds > 1800
         for: 5m

@@ -80,6 +80,8 @@ use `since_shred` and the chain tip until that is fixed.
   mainnet-size state was not measured separately; it delays only the next periodic write.
 - **Conservation residual**: not built (out of scope: it needs a chain read per check).
 
+**Corrected after the review (2026-11-20).** The gauge first counted settled collateral below zero (`stored + pnl - funding`). The six accounts it found on mainnet are all healthy, with a positive Cross balance: their open positions' unsettled value covers the settled figure, and the contract's views agree (201,264 numbers compared at block 27,065,797, 0 different, 0 unhealthy on chain). The gauge now counts an account whose Cross balance, or an Isolated position's own balance, is below zero, and is named `accounts_negative_equity`; the alert is `AccountsNegativeEquity`. On that state it reads 0. The paragraph below is what the first version showed.
+
 On the real mainnet state the equity gauge reported **6 accounts with negative collateral** from the first check
 (block 27,066,397) to the end, and the `AccountsBelowZero` alert fired. Not investigated: it may be bad debt that
 exists on chain, or a state error; the first thing to do with this branch is look at those six.

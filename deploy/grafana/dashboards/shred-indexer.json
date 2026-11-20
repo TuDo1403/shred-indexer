@@ -968,8 +968,8 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "shred_indexer_accounts_negative_collateral",
-     "legendFormat": "negative collateral",
+     "expr": "shred_indexer_accounts_negative_equity",
+     "legendFormat": "negative margin balance",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"

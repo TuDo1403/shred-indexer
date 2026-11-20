@@ -68,7 +68,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_markets", "gauge"),
     ("shred_indexer_markets_without_mark", "gauge"),
     ("shred_indexer_snapshot_failures_total", "counter"),
-    ("shred_indexer_accounts_negative_collateral", "gauge"),
+    ("shred_indexer_accounts_negative_equity", "gauge"),
     ("shred_indexer_accounts_unknown", "gauge"),
     ("shred_indexer_accounts_checked_block", "gauge"),
     ("shred_indexer_shred_to_applied_seconds", "histogram"),

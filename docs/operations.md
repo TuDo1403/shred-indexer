@@ -133,7 +133,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `monitor_queue_overflows_total`, `monitor_shard_overflows_total`, `monitor_shard_resets_total`, `monitor_suspect_periods_total`, `monitor_dead` | the monitor dropped updates or lost a shard; `dead` 1 ends the run with an error |
 | `snapshot_failures_total` | a periodic snapshot write failed |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
-| `accounts_negative_collateral`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts below zero, accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
+| `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
 | `ticked_age_seconds`, `uptime_seconds`, `build_info` | how stale the *(tick)* figures are; the version and contracts tag |
 
@@ -167,7 +167,7 @@ snapshot, and `/healthz` says `starting`.
 | `SnapshotFailures` (1 m) | disk space | none |
 | `MonitorOverflows` (5 m), `MonitorDead` (1 m) | the monitor's consumer; shard count | the catch-up does not feed the monitor |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
-| `AccountsBelowZero` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | 0 until the first check |
+| `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | 0 until the first check |
 | `AccountCheckOld` (5 m) | periodic snapshots: `snapshot_failures_total`, `--snapshot-every` | needs 30 m of uptime |
 
 ## 11. Log lines to search for

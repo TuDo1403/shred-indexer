@@ -278,7 +278,7 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Periodic snapshot writes that failed.",
         snapshot.snapshot_failures,
     );
-    m.gauge("shred_indexer_accounts_negative_collateral", "Accounts with collateral below zero in the last state the periodic snapshot copied: as old as that snapshot.", snapshot.negative_collateral);
+    m.gauge("shred_indexer_accounts_negative_equity", "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.", snapshot.negative_equity);
     m.gauge(
         "shred_indexer_accounts_unknown",
         "Accounts whose risk verdict is unknown in that same state.",

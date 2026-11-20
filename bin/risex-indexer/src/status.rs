@@ -82,9 +82,9 @@ pub struct Ticked {
 pub struct SealedCounters {
     /// Periodic snapshot writes that ended in error.
     pub snapshot_failures: AtomicU64,
-    /// Accounts with collateral below zero, and with a verdict that is `Unknown`, in the last state the
+    /// Accounts whose margin balance is below zero (`below_zero`), and with a verdict that is `Unknown`, in the last state the
     /// periodic snapshot copied; and the block that state is of, 0 until the first copy is checked.
-    pub negative_collateral: AtomicU64,
+    pub negative_equity: AtomicU64,
     /// Accounts whose verdict is unknown in the last checked state.
     pub unknown: AtomicU64,
     /// The block they were counted at.
@@ -143,8 +143,8 @@ pub struct Snapshot {
     pub log: Option<LogStats>,
     /// Periodic snapshot writes that failed.
     pub snapshot_failures: u64,
-    /// Accounts below zero in the last checked state.
-    pub negative_collateral: u64,
+    /// Accounts whose margin balance is below zero in the last checked state.
+    pub negative_equity: u64,
     /// Accounts whose verdict is unknown in the last checked state.
     pub unknown: u64,
     /// The block the two above were counted at; 0 while no state was checked yet.
@@ -162,14 +162,28 @@ pub fn marks(state: &State) -> (u32, u32) {
     (markets, without)
 }
 
-/// Accounts of `state` whose total collateral is below zero, and accounts whose risk facts are unknown.
+/// Whether the account owes more than it holds: its Cross balance, or an Isolated position's own balance, is
+/// below zero. Settled collateral alone is not the test: it is below zero for a healthy account whose open
+/// positions' unsettled value covers it. `None` when the balances are unknown.
+pub fn below_zero(view: &risex_views::AccountView) -> Option<bool> {
+    let balances = view.balances?;
+    Some(
+        balances.cross_balance.is_negative()
+            || view
+                .markets
+                .iter()
+                .any(|leg| leg.isolated.is_some_and(|own| own.balance.is_negative())),
+    )
+}
+
+/// Accounts of `state` that are [`below_zero`], and accounts whose risk facts are unknown.
 /// One pass over every account (`risex_views::sweep`): it runs where a copy of the state is already being
 /// written, never on either loop.
 pub fn check_accounts(state: &State) -> (u64, u64) {
     let (mut negative, mut unknown) = (0, 0);
     for view in risex_views::sweep(state) {
-        match view.balances {
-            Some(balances) => negative += u64::from(balances.collateral.is_negative()),
+        match below_zero(&view) {
+            Some(below) => negative += u64::from(below),
             None => unknown += 1,
         }
     }
@@ -180,7 +194,7 @@ impl SealedCounters {
     /// Leaves the result of [`check_accounts`] on `state` as of `block`.
     pub(crate) fn checked(&self, state: &State, block: u64) {
         let (negative, unknown) = check_accounts(state);
-        self.negative_collateral.store(negative, Relaxed);
+        self.negative_equity.store(negative, Relaxed);
         self.unknown.store(unknown, Relaxed);
         self.checked_block.store(block, Relaxed);
     }
@@ -306,7 +320,7 @@ impl Status {
             suspect_periods: load(live, |l| &l.suspect_periods),
             log: self.log.lock().ok().and_then(|log| *log),
             snapshot_failures: self.sealed.snapshot_failures.load(Relaxed),
-            negative_collateral: self.sealed.negative_collateral.load(Relaxed),
+            negative_equity: self.sealed.negative_equity.load(Relaxed),
             unknown: self.sealed.unknown.load(Relaxed),
             checked_block: self.sealed.checked_block.load(Relaxed),
         }

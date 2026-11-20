@@ -149,3 +149,57 @@ convergence program.
   rollback, so a reader's state stays right, but no "undone" protocol is owed to the bots.
 - **Statistics:** no store is fixed. The store is chosen per requirement and must scale with it; the feed and the
   event log are the only contract, so a store can be added or replaced without touching the indexer.
+
+## 11. The first slice: decisions (2026-11-20)
+
+The owner chose to publish the monitor's update stream (against verdicts only, which carry no positions, and
+against moving the checking out of the indexer, which removes the reference the proof compares with). This
+section fixes what section 9 step 1 builds. Nothing here is built yet.
+
+**What is published.** Every update the monitor's publisher emits, in its order: an account's risk record, a
+market's row, `Suspect`, `Settled`, `Reset`, `Commit`. No new message class in this slice: `Event`, `Level` and
+`Seal` as a message come later. The in-process shards, the JSON-lines consumer and the metrics stay as they are.
+
+**The ring.** A file mapped into memory, one writer, any number of readers, on a path both sides can open (a
+shared volume between containers).
+
+- A header: a magic number, the format version, the capacity, a run id chosen at start, and one atomic counter,
+  the number of bytes ever written.
+- Frames of variable length (a record's size follows its legs): a length, a kind, the payload, little-endian,
+  fixed layout written by hand so the format does not depend on a library's encoding.
+- The writer copies a frame in and then publishes the counter. It never reads a reader's position, never waits
+  and never fails because of a reader.
+- A reader keeps its own position in its own memory. It copies a frame out and then checks the counter again: if
+  the writer has come within one maximum frame of overwriting what was copied, the copy is discarded and the
+  reader is lapped. A reader that finds a run id other than the one it attached to stops.
+- A reader chooses how to wait: spin for the lowest latency, or poll with a short sleep. No wake-up call across
+  processes in this slice.
+
+**What it needs that the repository has not had.** One new dependency, `memmap2`, to map the file; and one small
+module of `unsafe` code, because reading memory another process writes cannot be expressed otherwise. That
+module is the only place with `unsafe`, has its own tests (a writer and readers at full speed with checksummed
+frames, a reader made slow on purpose, a wrap at every offset), and a model of the lapping rule.
+
+**The reader library.** A crate a Rust consumer links: open the ring, follow it, hand each update to a `Shard`
+(the same code the in-process monitor runs), and report being lapped. A consumer reads accounts, positions,
+margins and verdicts from its own memory.
+
+**Start and recovery.** A reader attaches when the indexer starts and gets the publisher's opening full set
+through the ring like any shard. A reader that starts late, or is lapped, stops with an error in this slice.
+Joining late needs the snapshot service, which is the next slice.
+
+**Rollbacks.** As the owner decided: a consumer acts on pending state and accepts a wasted action. The stream
+already republishes what a rollback changed and carries `Suspect` and `Settled`, so a reader's state stays
+right; nothing more is owed to a bot.
+
+**The first consumer.** A small program that follows the ring and writes one line per change: a unit that became
+liquidatable or closeout, or returned to healthy, and an account whose Cross balance or an Isolated position's
+balance is below zero. It replaces the slow gauge of the operations work as the fast signal; the gauge stays as
+a backstop.
+
+**Proof.** The reader's units equal the in-process monitor's over the mainnet range at 1, 2 and 4 shards, with
+rollbacks; a lapped reader always knows it; the gate shows the writer's cost in instructions and allocations
+(expected: no allocation, a copy per update); with the ring off the service is unchanged.
+
+**What cannot be shown on this machine.** The added latency live, ring on against ring off: that needs
+`scripts/live-compare.sh` on a quiet host. Until it runs, the cost is known from the gate only.

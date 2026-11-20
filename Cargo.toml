@@ -45,6 +45,7 @@ risex-abi = { path = "crates/risex-abi" }
 risex-config = { path = "crates/risex-config" }
 risex-feed = { path = "crates/risex-feed" }
 risex-history = { path = "crates/risex-history" }
+risex-import = { path = "crates/risex-import" }
 risex-index = { path = "crates/risex-index" }
 risex-layout = { path = "crates/risex-layout" }
 risex-log = { path = "crates/risex-log" }

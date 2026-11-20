@@ -1,7 +1,5 @@
 //! Calls to the archive node that every audit command makes: a view call at a block, with retries.
 
-use std::{future::Future, time::Duration};
-
 use alloy::{
     eips::BlockNumberOrTag,
     primitives::{Address, Bytes},
@@ -9,6 +7,7 @@ use alloy::{
     sol_types::SolCall,
 };
 use eyre::{WrapErr, eyre};
+pub(crate) use risex_import::import::retry;
 use serde_json::json;
 
 /// [`view`] of a call that may revert: `None` when the node answers that the execution reverted.
@@ -61,24 +60,4 @@ pub(crate) async fn view<C: SolCall>(
     view_or_revert(provider, to, call, block)
         .await?
         .ok_or_else(|| eyre!("{} on {to} at block {block} reverted", C::SIGNATURE))
-}
-
-/// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
-/// requests and the archive node resets a connection now and then.
-pub(crate) async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = eyre::Result<T>>,
-{
-    let mut failures = 0;
-    loop {
-        match call().await {
-            Ok(value) => return Ok(value),
-            Err(e) if failures == 3 => return Err(e),
-            Err(_) => {
-                failures += 1;
-                tokio::time::sleep(Duration::from_millis(500 * failures)).await;
-            }
-        }
-    }
 }

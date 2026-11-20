@@ -3922,6 +3922,7 @@ dependencies = [
  "risex-abi",
  "risex-config",
  "risex-history",
+ "risex-import",
  "risex-index",
  "risex-layout",
  "risex-log",
@@ -4003,6 +4004,22 @@ dependencies = [
  "thiserror",
  "tracing",
  "zstd",
+]
+
+[[package]]
+name = "risex-import"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "eyre",
+ "futures-util",
+ "risex-config",
+ "risex-layout",
+ "risex-state",
+ "serde",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

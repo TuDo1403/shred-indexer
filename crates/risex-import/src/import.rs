@@ -5,7 +5,11 @@
 //! bitmaps, so an entry no bitmap names is still read. What the mirror does not port fails the import:
 //! an entry without metadata (a legacy entry) and the sentinel claimed counter.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    future::Future,
+    time::Duration,
+};
 
 use alloy::{
     eips::BlockNumberOrTag,
@@ -24,13 +28,13 @@ use risex_state::{
 };
 use url::Url;
 
-use crate::{
-    chain::retry,
-    ctx::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed},
+use risex_layout::{
     layout::Layout,
     locate::{Location, Step, extract, locate},
-    resolve::Roots,
+    roots::Roots,
 };
+
+use crate::ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed};
 
 /// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
 /// `quantizedValue << 64 | timestampNs`.
@@ -42,6 +46,26 @@ const BATCH: usize = 100;
 /// node answers a batch in about two seconds whatever the load, so throughput is this over two per second
 /// (measured 2026-11-12 at 8, 32 and 64).
 const CONCURRENT_BATCHES: usize = 32;
+
+/// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
+/// requests and the archive node resets a connection now and then.
+pub async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = eyre::Result<T>>,
+{
+    let mut failures = 0;
+    loop {
+        match call().await {
+            Ok(value) => return Ok(value),
+            Err(e) if failures == 3 => return Err(e),
+            Err(_) => {
+                failures += 1;
+                tokio::time::sleep(Duration::from_millis(500 * failures)).await;
+            }
+        }
+    }
+}
 
 /// Reads storage words. The importer never sees the network.
 pub trait Storage {

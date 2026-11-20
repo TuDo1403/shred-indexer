@@ -1,0 +1,22 @@
+[package]
+name = "risex-import"
+description = "The reducer state read out of raw contract storage at one block"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "providers", "provider-http", "reqwest-rustls-tls", "rpc-client"] }
+eyre = "0.6"
+futures-util = "0.3"
+risex-config.workspace = true
+risex-layout.workspace = true
+risex-state.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing = "0.1"
+url = "2"

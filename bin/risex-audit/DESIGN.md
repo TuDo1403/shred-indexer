@@ -63,8 +63,8 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 |---|---|
 | `src/main.rs` | The clap surface and the pass/fail exit. |
 | `src/lib.rs` | The module list and the rule that this crate is verification tooling only. |
-| `src/ctx.rs` | `ChainArgs`, `VerifyCtx`, the storage namespace names, signed-member decoding. |
-| `src/chain.rs` | `eth_call` at a block (`view`, `view_or_revert`) and `retry`. |
+| `src/ctx.rs` | `ChainArgs`, `VerifyCtx`; re-exports the storage namespace names and signed-member decoding from `risex-import`. |
+| `src/chain.rs` | `eth_call` at a block (`view`, `view_or_revert`); re-exports `retry` from `risex-import`. |
 | `src/trace.rs` | `Preimages`: hash inputs rebuilt from the `MSTORE` steps of a trace, each checked against its hash. |
 | `src/resolve.rs` | `resolve`: a written slot unwound to its ERC-7201 root; re-exports `risex-layout`'s `Roots` and path types. |
 | (`risex-layout`) | `layout`, `locate`, `decode`, `roots`, `fields`: naming a slot, the forward walk from a field to its slot, the decoders of the stored structs, and `Slots`. `lib.rs` re-exports `layout`, `locate` and `decode` under their old paths. |
@@ -74,8 +74,8 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `src/collect.rs` | The `collect` command, `SlotRow`, `class_of`, `PrestateDiff`. |
 | `src/verify.rs` | `verify_tx`, the `verify` command, `Carried`, the in-scope rule for written slots. |
 | `src/verify/seed.rs` | `Entities` (what a transaction's events name) and `Seeder` (the state seeded from a pre-state, one `Check` per field). |
-| `src/import.rs` | `Storage`, `RpcStorage`, `MapStorage`; `import_book`, `import_oracle`, `import_gaps`. |
-| `src/bootstrap.rs` | `import_state` and the `bootstrap` command. |
+| (`risex-import`) | `import` (`Storage`, `RpcStorage`, `MapStorage`; `import_book`, `import_oracle`, `import_gaps`), `state` (`import_state`, `ImportReport`, `Patient`) and `ns`. `lib.rs` re-exports `import` under its old path. |
+| `src/bootstrap.rs` | The `bootstrap` command; re-exports `BootstrapCtx`, `ImportReport` and `import_state`. |
 | `src/diff.rs` | `diff_books`, `diff_gaps`, `diff_oracle`. |
 | `src/statediff.rs` | `diff_states` and the `diff-snapshots` command. |
 | `src/shadow.rs` | The `shadow` command. |

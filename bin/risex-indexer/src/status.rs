@@ -89,6 +89,15 @@ pub struct SealedCounters {
     pub unknown: AtomicU64,
     /// The block they were counted at.
     pub checked_block: AtomicU64,
+    /// Full sets written beside the feed's ring, writes skipped because the one before still ran, writes that
+    /// failed, and the block of the last one written (0 before the first).
+    pub feed_full_written: AtomicU64,
+    /// See [`SealedCounters::feed_full_written`].
+    pub feed_full_skipped: AtomicU64,
+    /// See [`SealedCounters::feed_full_written`].
+    pub feed_full_failures: AtomicU64,
+    /// See [`SealedCounters::feed_full_written`].
+    pub feed_full_block: AtomicU64,
 }
 
 /// A run's figures, readable from another task. Built from handles already shared and one copy the pending
@@ -155,6 +164,14 @@ pub struct Snapshot {
     pub unknown: u64,
     /// The block the two above were counted at; 0 while no state was checked yet.
     pub checked_block: u64,
+    /// Full sets written beside the feed's ring; 0 without a feed.
+    pub feed_full_written: u64,
+    /// Full-set writes skipped because the one before was still running.
+    pub feed_full_skipped: u64,
+    /// Full-set writes that failed.
+    pub feed_full_failures: u64,
+    /// The block of the last full set written; 0 before the first.
+    pub feed_full_block: u64,
 }
 
 /// The markets `state` holds and those among them with no mark at the state's time: a feed older than its
@@ -329,6 +346,10 @@ impl Status {
             feed_lost: load(live, |l| &l.feed_lost),
             log: self.log.lock().ok().and_then(|log| *log),
             snapshot_failures: self.sealed.snapshot_failures.load(Relaxed),
+            feed_full_written: self.sealed.feed_full_written.load(Relaxed),
+            feed_full_skipped: self.sealed.feed_full_skipped.load(Relaxed),
+            feed_full_failures: self.sealed.feed_full_failures.load(Relaxed),
+            feed_full_block: self.sealed.feed_full_block.load(Relaxed),
             negative_equity: self.sealed.negative_equity.load(Relaxed),
             unknown: self.sealed.unknown.load(Relaxed),
             checked_block: self.sealed.checked_block.load(Relaxed),

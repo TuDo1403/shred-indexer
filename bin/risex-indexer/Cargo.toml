@@ -20,6 +20,7 @@ clap = { version = "4", features = ["derive"] }
 eyre = "0.6"
 futures-util = "0.3"
 mimalloc = { version = "0.1", default-features = false }
+risex-feed.workspace = true
 risex-abi.workspace = true
 risex-config.workspace = true
 risex-history.workspace = true
@@ -41,7 +42,6 @@ url = "2"
 
 [dev-dependencies]
 criterion = "0.7"
-risex-feed.workspace = true
 risex-layout.workspace = true
 risex-testkit.workspace = true
 tempfile.workspace = true

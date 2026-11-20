@@ -510,16 +510,18 @@ impl Reader {
             io::ErrorKind::InvalidData => ReadError::Malformed,
             _ => ReadError::Io(error),
         })?;
-        // The file is at least one word and a whole number of words long; a header needs more.
-        if map.len() < HEADER_WORDS {
-            return Err(ReadError::Malformed);
-        }
         let word = |index: usize| map.load(index).unwrap_or(0);
         let magic = word(W_MAGIC);
         // An acquire load of the magic, as a relaxed load and a fence: the mapping is read-only.
         fence(Ordering::Acquire);
+        // Before the length: a file that is not a ring, or one of another version (whose header is another
+        // size), is said to be that, not damaged.
         if magic != MAGIC || word(W_VERSION) != VERSION {
             return Err(ReadError::Unsupported);
+        }
+        // The file is at least one word and a whole number of words long; a header needs more.
+        if map.len() < HEADER_WORDS {
+            return Err(ReadError::Malformed);
         }
         let capacity = word(W_CAPACITY);
         if !capacity.is_power_of_two()

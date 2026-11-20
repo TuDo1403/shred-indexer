@@ -61,6 +61,11 @@ impl Feed {
         }
     }
 
+    /// The ring's run id: what a full set written for it carries.
+    pub(super) const fn run(&self) -> u64 {
+        self.writer.run_id()
+    }
+
     /// The words written so far.
     pub(super) const fn words(&self) -> u64 {
         self.writer.written_words()

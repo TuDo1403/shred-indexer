@@ -637,6 +637,11 @@ impl Monitor {
         live.feed_lost.store(feed.lost, Ordering::Relaxed);
     }
 
+    /// The run id of the feed's ring, when there is one: what a full set written for it must carry.
+    pub fn feed_run(&self) -> Option<u64> {
+        self.feed.as_ref().map(Feed::run)
+    }
+
     /// The counters the status line reads while the run goes on.
     pub fn live(&self) -> Arc<Live> {
         Arc::clone(&self.live)

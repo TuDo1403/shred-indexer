@@ -16,7 +16,85 @@ use crate::{
     status::Status,
 };
 
+/// The full set the sealed side writes beside the feed's ring: where, for which run, how many sealed blocks
+/// since the last write began, and the write in flight (one at a time: they share the temporary file).
+pub(super) struct FeedFull {
+    path: PathBuf,
+    run: u64,
+    since: u64,
+    pub(super) writing: Option<JoinHandle<bool>>,
+}
+
+impl FeedFull {
+    pub(super) const fn new(path: PathBuf, run: u64) -> Self {
+        Self {
+            path,
+            run,
+            since: 0,
+            writing: None,
+        }
+    }
+}
+
 impl<'a, G: BookConfigs> SealedSide<'a, G> {
+    /// Writes the full set of the sealed state as of `block`, when one is due: the state is copied here and the
+    /// records are computed and written on a blocking thread. Not while the run is condemned, and not while the
+    /// write before is still running (counted; the next block tries again).
+    pub(super) async fn feed_full(&mut self, block: &Block) {
+        let every = self.options.feed_full_every;
+        let Some(full) = self.feed_full.as_mut() else {
+            return;
+        };
+        full.since += 1;
+        if full.since < every || self.condemned {
+            return;
+        }
+        if full
+            .writing
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            if let Some(status) = &self.status {
+                status
+                    .sealed
+                    .feed_full_skipped
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            return;
+        }
+        if let Some(done) = full.writing.take() {
+            drop(done.await);
+        }
+        full.since = 0;
+        let (path, run, number) = (full.path.clone(), full.run, block.number);
+        let state = self.reducer.state.clone();
+        let status = self.status.clone();
+        full.writing = Some(spawn_write("feed full set", number, move || {
+            let written = risex_feed::full::write_full(&path, run, number, &state);
+            if let Some(status) = &status {
+                match &written {
+                    Ok(_) => {
+                        status
+                            .sealed
+                            .feed_full_written
+                            .fetch_add(1, Ordering::Relaxed);
+                        status
+                            .sealed
+                            .feed_full_block
+                            .store(number, Ordering::Relaxed);
+                    }
+                    Err(_) => {
+                        status
+                            .sealed
+                            .feed_full_failures
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+            written.map(|_| ())
+        }));
+    }
+
     /// Starts the history snapshot and the periodic snapshot of the sealed state as of `block`, when due.
     pub(super) async fn snapshots(&mut self, block: &Block) {
         if let Some(log_dir) = &self.paths.log

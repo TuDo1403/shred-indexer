@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 
 pub mod frame;
+pub mod full;
 #[allow(unsafe_code)]
 mod map;
 mod mirror;

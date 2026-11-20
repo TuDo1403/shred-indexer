@@ -5,11 +5,12 @@
 //! 1 when the ring says the reader cannot go on (lapped, too late, another run's, a lost frame, malformed,
 //! not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end is not visible in
 //! the ring in this slice: a service runs until it is stopped, and a signal ends it as it would any process
-//! (every line is flushed as its commit is written).
+//! (every line is flushed as its commit is written). At the clean end one JSON line on stderr summarises the lag
+//! of every commit read: how many, and the median, 99th and 99.9th percentile and maximum, in microseconds.
 
 use clap::Parser;
 use risex_feed::{Mirror, Step};
-use risex_watch::watch::Watcher;
+use risex_watch::watch::{Lag, Watcher};
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
@@ -63,6 +64,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         None => Box::new(BufWriter::new(io::stdout())),
     };
     let mut watcher = Watcher::default();
+    let mut lag = Lag::default();
     let (mut seen, mut idle_since) = (false, None::<Instant>);
     loop {
         match mirror.step()? {
@@ -72,6 +74,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                         >= Duration::from_millis(ms)
                 {
                     out.flush()?;
+                    eprintln!("{}", lag.summary());
                     return Ok(());
                 }
                 if args.spin {
@@ -86,11 +89,16 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                 wall_ns,
                 changes,
             } => {
+                // The lag at the moment the commit was read, before anything is computed from it.
+                let lag_us = now_ns().saturating_sub(wall_ns) / 1_000;
+                // The opening set's commit is read as the reader catches up, not as it follows: no lag.
+                if at.block != 0 {
+                    lag.record(lag_us);
+                }
                 (seen, idle_since) = (true, None);
                 let changes = changes.to_vec();
                 let lines = watcher.commit(mirror.shard(), mirror.records(), &changes, at);
                 if !lines.is_empty() {
-                    let lag_us = now_ns().saturating_sub(wall_ns) / 1_000;
                     for line in &lines {
                         writeln!(out, "{}", line.json(lag_us))?;
                     }

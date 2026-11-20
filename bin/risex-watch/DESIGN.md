@@ -33,7 +33,12 @@ reports the transitions. The module is pure, and `tests/watch.rs` runs it on rec
 ## The program
 
 `feed-watch --feed <path> [--spin | --poll-us <n>, default 200] [--out <file>] [--until-idle-ms <n>]`.
-Each loop is `Mirror::step`; at idle it spins or sleeps. Lines are flushed at the commit that made them.
+Each loop is `Mirror::step`; at idle it spins or sleeps. Lines are flushed at the commit that made them. At a clean
+end one JSON line on stderr gives the lag of every commit read (how many, median, 99th, 99.9th percentile and
+maximum, in microseconds, the top of a bucket of an eighth of a power of two), `lag_us` taken when the commit is
+read, before anything is computed from it. The opening set's commit is not counted (it is read as the reader
+catches up), and a reader that attached late carries the backlog's lag in its first commits: the figure means
+something only for a reader that is caught up.
 
 | Exit | When |
 |---|---|

@@ -441,3 +441,37 @@ fn a_reader_that_is_lapped_while_it_sleeps_exits_1() {
         "{ran:?}"
     );
 }
+
+// The lag the program reports about itself at a clean end.
+
+use risex_watch::watch::Lag;
+
+#[test]
+fn the_lag_summary_is_the_percentiles_of_what_was_recorded_to_within_a_bucket() {
+    let mut lag = Lag::default();
+    assert_eq!(lag.summary()["commits"], 0);
+    assert_eq!(lag.summary()["lag_us_max"], 0);
+    // 1 to 1,000 microseconds, one commit each.
+    for us in 1..=1_000u64 {
+        lag.record(us);
+    }
+    let summary = lag.summary();
+    assert_eq!(summary["commits"], 1_000);
+    assert_eq!(summary["lag_us_max"], 1_000, "the maximum is exact");
+    // A percentile is the top of its bucket: never below the truth, and within an eighth above it.
+    for (name, truth) in [
+        ("lag_us_p50", 500u64),
+        ("lag_us_p99", 990),
+        ("lag_us_p999", 999),
+    ] {
+        let got = summary[name].as_u64().unwrap();
+        assert!(
+            got >= truth && got <= truth + truth / 8 + 1,
+            "{name}: {got} for {truth}"
+        );
+    }
+    // A huge lag lands in the last bucket and still counts.
+    lag.record(u64::MAX);
+    assert_eq!(lag.summary()["commits"], 1_001);
+    assert_eq!(lag.summary()["lag_us_max"], u64::MAX);
+}

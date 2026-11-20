@@ -189,3 +189,73 @@ impl Watcher {
         }
     }
 }
+
+/// The lag of every commit, in microseconds, in a fixed set of buckets: eight to each power of two (an exact
+/// bucket for each of 0 to 7), so that a percentile is at most an eighth above the truth and the cost of a
+/// record and of memory are fixed whatever the length of the run.
+#[derive(Debug)]
+pub struct Lag {
+    buckets: [u64; 496],
+    commits: u64,
+    max: u64,
+}
+
+impl Default for Lag {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 496],
+            commits: 0,
+            max: 0,
+        }
+    }
+}
+
+impl Lag {
+    const fn bucket(us: u64) -> usize {
+        if us < 8 {
+            return us as usize;
+        }
+        let exp = 63 - us.leading_zeros() as usize;
+        8 + (exp - 3) * 8 + ((us >> (exp - 3)) & 7) as usize
+    }
+
+    /// The largest value that lands in bucket `index`.
+    const fn top(index: usize) -> u64 {
+        if index < 8 {
+            return index as u64;
+        }
+        let (exp, sub) = ((index - 8) / 8 + 3, ((index - 8) % 8) as u64);
+        ((8 + sub) << (exp - 3)) + ((1 << (exp - 3)) - 1)
+    }
+
+    /// Records one commit's lag.
+    pub fn record(&mut self, us: u64) {
+        self.buckets[Self::bucket(us)] += 1;
+        self.commits += 1;
+        self.max = self.max.max(us);
+    }
+
+    /// The top of the bucket the `per_mille` thousandth of the commits falls in, never above the maximum.
+    fn percentile(&self, per_mille: u64) -> u64 {
+        let rank = (self.commits * per_mille).div_ceil(1000).max(1);
+        let mut seen = 0;
+        for (index, &n) in self.buckets.iter().enumerate() {
+            seen += n;
+            if seen >= rank {
+                return Self::top(index).min(self.max);
+            }
+        }
+        self.max
+    }
+
+    /// The commits counted and the lag's median, 99th and 99.9th percentile and maximum, as a JSON object.
+    pub fn summary(&self) -> serde_json::Value {
+        serde_json::json!({
+            "commits": self.commits,
+            "lag_us_p50": self.percentile(500),
+            "lag_us_p99": self.percentile(990),
+            "lag_us_p999": self.percentile(999),
+            "lag_us_max": self.max,
+        })
+    }
+}

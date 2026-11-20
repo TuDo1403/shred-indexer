@@ -422,7 +422,7 @@ fn a_join_between_a_failure_and_its_settling_starts_suspect() {
 }
 
 #[test]
-fn a_sealed_record_that_is_not_pendings_differs_exactly_on_the_accounts_not_republished() {
+fn a_sealed_record_unlike_the_pending_one_differs_exactly_on_the_accounts_not_republished() {
     let (state, blocks) = fixture();
     let outcome = run(
         state,
@@ -443,7 +443,7 @@ fn a_sealed_record_that_is_not_pendings_differs_exactly_on_the_accounts_not_repu
 /// The doubt of a join that comes from the entry alone: the `Suspect` frame is before the cut, so a reader that
 /// ignored the entry's doubt would start trusting a state the follower does not.
 #[test]
-fn a_join_after_a_condemning_cause_starts_suspect_from_the_entrys_doubt_alone() {
+fn a_join_after_a_condemning_cause_starts_suspect_from_the_doubt_of_the_entry_alone() {
     let (state, blocks) = fixture();
     let outcome = run(
         state,

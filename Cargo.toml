@@ -43,6 +43,7 @@ use_self = "warn"
 # internal
 risex-abi = { path = "crates/risex-abi" }
 risex-config = { path = "crates/risex-config" }
+risex-feed = { path = "crates/risex-feed" }
 risex-history = { path = "crates/risex-history" }
 risex-index = { path = "crates/risex-index" }
 risex-layout = { path = "crates/risex-layout" }
@@ -60,6 +61,8 @@ risex-views = { path = "crates/risex-views" }
 alloy = { version = "2", default-features = false }
 # Snapshot encoding (serde mode).
 bincode = { version = "2", default-features = false, features = ["std", "serde"] }
+# The feed's ring: one file mapped into memory by the writer and by each reader (crates/risex-feed/DESIGN.md).
+memmap2 = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

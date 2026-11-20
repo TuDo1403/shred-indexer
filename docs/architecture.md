@@ -34,6 +34,7 @@ crates/
   risex-config    tracked contracts, token decimals, which contracts version applies from which block
   risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
   risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
+  risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
   risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
   risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
   risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)

@@ -3945,6 +3945,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-feed"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "proptest",
+ "risex-state",
+ "risex-views",
+ "thiserror",
+]
+
+[[package]]
 name = "risex-gate"
 version = "0.1.0"
 dependencies = [

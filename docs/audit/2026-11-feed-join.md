@@ -62,13 +62,15 @@ Measured on the mainnet range, release build, an Apple silicon laptop:
 
 | | median | max |
 |---|---|---|
-| Sealed side: write the full set (compute, encode, write, sync, rename), on a blocking thread, every 10 blocks | 70 ms | 352 ms |
-| Reader: read, check and apply the full set, find the entry, attach (`Mirror::join`) | 13 ms | 58 ms |
-| Reader: catch up from the cut to the head (3 blocks) | 10 ms | 71 ms |
+| Sealed side: write the full set (compute, encode, write, sync, rename), on a blocking thread, every 10 blocks | 26 ms | 33 ms |
+| Reader: read, check and apply the full set, find the entry, attach (`Mirror::join`) | 7.2 ms | 14.5 ms |
+| Reader: catch up from the cut to the head (3 blocks) | 4.9 ms | 31 ms |
 
 The state clone on the sealed task: 0.4 to 0.7 ms on the replay fixture (first call 1.9 ms). On that fixture one full
 set is 13,916 frames and 2,388,424 bytes; `Publisher::start` plus the encode takes 14.5 to 16.4 ms. A reader that
-starts at a random time waits for the next full set (up to ten blocks) and then about 25 ms.
+starts at a random time waits for the next full set (up to ten blocks) and then about 12 ms (median). The first run of
+the range, made while two builds ran on the machine, gave 70, 13 and 10 ms medians; the figures above are the rerun after
+the review's fix, on a quiet machine (59 s for the whole range).
 
 Pending thread: per block, four word stores (three relaxed, one release) into the mapped header and no allocation;
 per transaction, one comparison of the block against the last recorded (`Feed::block_starts`), only with a feed.
@@ -96,15 +98,33 @@ per transaction, one comparison of the block against the last recorded (`Feed::b
   `feed_join.rs`, `feed_full.rs`, `bin/risex-watch/tests/join.rs`, and the ignored `feed_join_log.rs` for a log).
   The one existing ring test changed only its version numbers.
 
+## 5a. The whole-branch review
+
+A fresh-context reviewer (Opus) read the branch against the plan's Review Focus. **Important 1** (fixed, test first):
+a block pending saw no transaction of is sealed before a newer block starts, and its seal publishes a time move that is
+newer than the sealed state of the block before it, but before any entry: a joiner from that block would keep a stale
+mark. `Monitor::time_moved` now records an entry for a seal above every entry (`feed_index.rs`, an empty block in both
+orders; failed first). **Test gap closed:** nothing exercised the entry's own doubt (every join was before or after the
+failure's settling, so the `Suspect` frame came after the cut or the doubt was over): a run condemned at block 10 gives
+joins whose doubt is the entry's alone, and a reader that ignores it fails (checked by mutation). **Docs:** the spec's
+cost line, and the condemned case in operations (no new full set is written, so no reader can join once the ring has
+gone round). **Minors, not fixed:** `entry_after`'s scan is not a snapshot (a preempted scan across two entries
+recorded while it runs could skip a block; the ring position check usually refuses it); a waiting join redoes the read
+and apply on every 50 ms poll (about a quarter of a core while it waits); `feed_full_skipped_total` counts deferred
+blocks, not skipped writes; the `info!` line for each full set written (8,600 a day); the rollback tests replay the
+same blocks so a misplaced cut around a rollback would pass; the log test prints rather than asserts the class of a
+record difference. Declined to judge by the reviewer: restart races that return `Malformed`/`Unsupported` once (exit 1,
+`on-failure` recovers), `Writer::create` clearing the index without the busy marker (the run id checks contain it).
+
 ## 6. Checks
 
 `cargo fmt --check`, clippy `-D warnings` on the workspace with all targets, `cargo nextest run --workspace`
-(1,210 tests, 42 more than before; 124 s), doc tests, doc build with warnings as errors, `cargo bench --workspace
+(1,212 tests, 44 more than before; 94 s), doc tests, doc build with warnings as errors, `cargo bench --workspace
 --no-run`, `scripts/check-loc.sh origin/main` (rose 810, all stated), `check-file-length.sh`, `check-metrics.sh`,
-`check-commits.sh`: clean. **One test failed in the whole-workspace run, twice:** `risex-feed::ring
+`check-commits.sh`: clean. **One test failed in two of three whole-workspace runs before the final one:** `risex-feed::ring
 a_paced_writer_and_a_spinning_reader_lose_nothing`, a wall-clock test (a spinning reader on a 236 KB ring is lapped if
-it is descheduled for a few milliseconds) under the load of 1,210 tests in parallel; it passes alone and in the crate's
-own run, three times in three. The first slice's review listed it among the tests that assume timing. `risex-audit
+it is descheduled for a few milliseconds) under the load of the tests in parallel; it passes alone, in the crate's own
+run (three times in three) and in the final whole run. The first slice's review listed it among the tests that assume timing. `risex-audit
 shadow` of `origin/main` (a `git archive` built in a scratch directory) and of the head over `fixtures/replay` (100
 blocks): `diff-snapshots` **0 different fields** (93,434 positions, 13,860 balances, 25,100 registry entries).
 `docker build` and `docker compose config` succeed (nothing was run or pushed).

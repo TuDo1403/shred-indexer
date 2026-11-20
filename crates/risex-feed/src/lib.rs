@@ -4,6 +4,8 @@
 pub mod frame;
 #[allow(unsafe_code)]
 mod map;
+mod mirror;
 pub mod ring;
 
+pub use mirror::{Mirror, Step};
 pub use ring::{Pushed, ReadError, Reader, Writer};

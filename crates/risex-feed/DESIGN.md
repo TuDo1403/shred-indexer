@@ -18,6 +18,7 @@ reads them back and hands them to a `Shard`, the same code the in-process monito
 | `src/frame.rs` | The format of a frame, byte for byte; `encode` and `decode` |
 | `src/map.rs` | A mapped file as `&[AtomicU64]`: the only `unsafe` in the crate |
 | `src/ring.rs` | The ring: `Writer`, `Reader`, and the rule that tells a reader it was lapped |
+| `src/mirror.rs` | A `Reader` and the `Shard` it feeds: `Mirror::step` |
 
 ## The format
 

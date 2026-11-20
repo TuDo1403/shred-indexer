@@ -47,6 +47,9 @@ struct Plan {
     rollback_at: Option<usize>,
     /// A reducer error in the last transaction of this block, settled by its seal.
     doubt_at: Option<usize>,
+    /// The run goes on past a cause at this block (index): the state is suspect from there for good, whatever the
+    /// seals say, so a join after the failure's own block starts suspect from the entry's doubt alone.
+    condemn_at: Option<usize>,
     /// The sealed state the full set is made from has one account's position changed by hand (a different
     /// account for each join): a sealed record that is not what pending published, to show what the test
     /// measures. Everything else about the join is as it is.
@@ -244,6 +247,12 @@ fn run(start: State, blocks: &[Block], plan: Plan) -> Outcome {
             }
         }
         apply_pending(&mut monitor, &mut state, block, plan.doubt_at == Some(i));
+        if plan.condemn_at == Some(i) {
+            monitor.condemned(At {
+                block: block.number,
+                tx: 0,
+            });
+        }
         if i >= plan.lag {
             let sealed_block = &blocks[i - plan.lag];
             apply_plain(&mut sealed, sealed_block);
@@ -429,4 +438,23 @@ fn a_sealed_record_that_is_not_pendings_differs_exactly_on_the_accounts_not_repu
         outcome.differing.values().sum::<usize>() > 0,
         "the made difference must show: {outcome:?}"
     );
+}
+
+/// The doubt of a join that comes from the entry alone: the `Suspect` frame is before the cut, so a reader that
+/// ignored the entry's doubt would start trusting a state the follower does not.
+#[test]
+fn a_join_after_a_condemning_cause_starts_suspect_from_the_entrys_doubt_alone() {
+    let (state, blocks) = fixture();
+    let outcome = run(
+        state,
+        &blocks,
+        Plan {
+            lag: 3,
+            join_every: 4,
+            condemn_at: Some(10),
+            ..Plan::default()
+        },
+    );
+    assert!(outcome.suspect_joins >= 5, "{outcome:?}");
+    assert!(outcome.differing.is_empty(), "{outcome:?}");
 }

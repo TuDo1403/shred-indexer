@@ -245,5 +245,5 @@ rest. Those two are equal except where the pending side left an inexact mark the
 storage (a block applied from receipts: catch-up, or the block after a rollback). There, the joined reader is the
 more exact of the two. The proof measures how many accounts that is.
 
-**Cost.** Nothing new per transaction or per commit on the pending thread: three word stores per block. On the
+**Cost.** Nothing new per commit, and one comparison per transaction, on the pending thread: four word stores (three relaxed, one release) per block. On the
 sealed side, a state clone every 10 blocks (2 to 8 ms recorded) and the full set computed on a blocking thread.

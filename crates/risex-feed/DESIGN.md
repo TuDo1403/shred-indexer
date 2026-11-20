@@ -43,8 +43,9 @@ header's (`Malformed`).
 After the counter's line the header holds 1,024 entries of three words, used round: the block (as `block + 1`; 0 is
 a slot never written, `u64::MAX` one being written), the ring position, and the doubt in force (the open
 `Suspect`'s `At` as `block << 32 | tx`, or `u64::MAX`). The pending thread records one when it starts a block above
-the last it recorded, before that block's first frame: seal, time-moved, settled and rollback frames never make
-one, and a replay after a rollback makes none until it is past where it had been. That is three relaxed stores and
+the last it recorded, before that block's first frame (a seal of a block above every entry, a block pending saw no transaction of, also
+makes one, before its time frames); other seals, settlings and rollbacks make none, and a replay after a rollback
+makes none until it is past where it had been. That is three relaxed stores and
 one release store per block, and nothing per transaction.
 
 A reader that holds the sealed state of block `B` asks `Reader::entry_after(B)` for the first entry above `B` and
@@ -110,7 +111,9 @@ commit counter: one would cost the pending thread a store per commit).
 
 **The cut.** The pending thread records an entry when it starts a block above the last one recorded, after the
 flush of the earlier block and before this block's first frame; seal, time-moved, settled and rollback frames
-make none, and a replay after a rollback makes none until it is past where it had been. So every frame from an
+make none (but a seal of a block above every entry makes one before its time frames: the move of time it publishes
+is newer than the sealed state of the block before), and a replay after a rollback makes none until it is past where
+it had been. So every frame from an
 entry on is of that block or a later one, or a seal, time or rollback frame that pending computed since, which is
 as new as the sealed state of any block below the entry's.
 

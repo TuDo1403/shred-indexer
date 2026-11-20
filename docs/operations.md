@@ -254,7 +254,8 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
   suspect. **When a join cannot succeed:** the sealed side trails the pending one by more than the ring holds (it
   may trail by up to the sealed queue of 1,024 blocks, which at the default size is far more than the ring), so
   every entry above the newest full set's block is already overwritten; or the full set is of another run (the
-  indexer restarted), damaged, or absent. The reader then keeps waiting for the next file (`--join-wait-ms`, a
+  indexer restarted), damaged, or absent; or the run is condemned (a cause it went on past), which writes no new
+  full set, so once the ring has gone round no reader can join or rejoin and a `watch` service loops on exit 1. The reader then keeps waiting for the next file (`--join-wait-ms`, a
   minute by default) and exits 1 with "nothing to join from"; what the operator sees is `feed_full_block` far behind
   the sealed block, or `feed_full_failures_total` rising. The cure is a bigger `--feed-size`, or time, not a restart.
   A reader restarted after the indexer started a new run (`OtherRun`) attaches to the new run's first frames.

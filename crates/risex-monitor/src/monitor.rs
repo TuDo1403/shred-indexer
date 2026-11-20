@@ -475,6 +475,12 @@ impl Monitor {
 
     /// The pending state's time moved at a seal.
     pub fn time_moved(&mut self, state: &State, at: At) {
+        // A seal of a block above every one the index holds is a block pending saw no transaction of: its time
+        // move below is newer than the sealed state of the block before, so the cut goes before it. A seal
+        // behind a newer entry (pending is ahead) makes none.
+        if let Some(feed) = &mut self.feed {
+            feed.block_starts(at.block, self.trust.suspect());
+        }
         let Self {
             publisher,
             runners,

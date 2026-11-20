@@ -211,9 +211,8 @@ impl Writer {
 
     /// Records that the pending state starts applying `block` at the ring's place now: a reader joining from the
     /// sealed state of a block below `block` can follow from here. `doubt` is the `At` of the open `Suspect`, if
-    /// there is one. Ignored unless `block` is above the last one recorded (a replay after a rollback, a seal and
-    /// every other frame that carries an older block makes no entry). Three relaxed stores and one release, no
-    /// allocation.
+    /// there is one. Ignored unless `block` is above the last one recorded (a replay after a rollback, a seal behind
+    /// a newer block). Three relaxed stores and one release, no allocation.
     ///
     /// shortcut: a doubt's block above 2^32 does not fit its word, which no chain reaches for a century.
     pub fn block_starts(&mut self, block: u64, doubt: Option<At>) {

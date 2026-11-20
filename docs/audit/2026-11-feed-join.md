@@ -11,7 +11,9 @@ commit on the pending thread.
   `Writer::block_starts`, `Reader::attach`, `Reader::at`, `Reader::entry_after`. The frame format and its golden
   bytes did not change.
 - **The cut** (`Monitor::before_tx`): the entry is stored after the flush of the earlier block and before the new
-  block's first frame. Seal, time-moved, settled and rollback frames never make one.
+  block's first frame; `time_moved` makes one too when the seal is of a block above every entry (a block pending saw no
+  transaction of, whose time move is newer than the sealed state before it: found by the whole-branch review). Settled
+  and rollback frames and a seal behind a newer entry make none.
 - **The full set** (`crates/risex-feed/src/full.rs`): every market row and every active account's record, in the
   ring's frame format, with the ring's run id, the block and an FNV-1a checksum, written by the sealed side every
   `--feed-full-every` blocks (default 10) on a blocking thread through a temporary file, sync, rename and directory

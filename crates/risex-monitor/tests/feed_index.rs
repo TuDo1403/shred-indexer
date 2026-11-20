@@ -34,13 +34,17 @@ struct Run {
     rollback_at: Option<usize>,
     /// A reducer error in the last transaction of this block (index), settled by the seal of that block.
     doubt_at: Option<usize>,
+    /// This block (index) has no transactions in the pending stream: its seal moves the time on its own.
+    empty: Option<usize>,
 }
 
 /// What a run left: the blocks that had transactions, in order, and the ring's file.
 struct Left {
     _dir: tempfile::TempDir,
     path: std::path::PathBuf,
-    blocks_with_txs: Vec<u64>,
+    /// The blocks an entry is due for: those the pending state starts with a transaction, and a block it
+    /// never saw one of, when its seal moves the pending time into a block above the last entry.
+    expected: Vec<u64>,
     /// The `At` of the transaction that failed.
     failed: Option<At>,
 }
@@ -89,9 +93,12 @@ fn seal(monitor: &mut Monitor, state: &risex_state::state::State, number: u64) {
 fn drive(run: &Run, blocks: usize) -> Left {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
-    let (mut state, all) = replay_fixture(100);
+    let (mut state, mut all) = replay_fixture(100);
+    if let Some(empty) = run.empty {
+        all[empty].txs.clear();
+    }
     let mut monitor = Monitor::start(&options(&path), &mut state).unwrap();
-    let (mut blocks_with_txs, mut failed) = (Vec::new(), None);
+    let (mut expected, mut failed, mut last_entry) = (Vec::new(), None, 0u64);
     let mut owed: Option<u64> = None;
     for (b, block) in all.iter().take(blocks).enumerate() {
         if run.rollback_at == Some(b) && block.txs.len() > 1 {
@@ -110,26 +117,38 @@ fn drive(run: &Run, blocks: usize) -> Left {
         if let Some(at) = apply_block(&mut monitor, &mut state, block, block.txs.len(), fail_last) {
             failed.get_or_insert(at);
         }
-        if !block.txs.is_empty() {
-            blocks_with_txs.push(block.number);
+        if !block.txs.is_empty() && block.number > last_entry {
+            expected.push(block.number);
+            last_entry = block.number;
         }
         if run.ahead {
             // The seal of the block before comes now, after this block's transactions.
             if let Some(number) = owed.replace(block.number) {
+                if number > last_entry {
+                    expected.push(number);
+                    last_entry = number;
+                }
                 seal(&mut monitor, &state, number);
             }
         } else {
+            if block.number > last_entry {
+                expected.push(block.number);
+                last_entry = block.number;
+            }
             seal(&mut monitor, &state, block.number);
         }
     }
     if let Some(number) = owed {
+        if number > last_entry {
+            expected.push(number);
+        }
         seal(&mut monitor, &state, number);
     }
     monitor.finish();
     Left {
         _dir: dir,
         path,
-        blocks_with_txs,
+        expected,
         failed,
     }
 }
@@ -163,8 +182,8 @@ fn check_cut(left: &Left) {
     let index = entries(&left.path);
     assert_eq!(
         index.iter().map(|e| e.block).collect::<Vec<_>>(),
-        left.blocks_with_txs,
-        "one entry for each block that had transactions, in order, and none for a seal, a time that moved or a replay"
+        left.expected,
+        "one entry for each block the pending state starts, in order, none for a seal behind a newer entry or a replay"
     );
     let frames = frames(&left.path);
     for entry in &index {
@@ -273,4 +292,30 @@ fn an_entry_made_during_a_doubt_carries_it_and_one_after_the_settling_does_not()
         .find(|e| e.block > failed.block)
         .unwrap();
     assert_eq!(during.doubt, Some(failed), "the next block starts suspect");
+}
+
+/// A block pending never saw a transaction of: its seal moves the pending time on its own, and what that publishes
+/// is newer than the sealed state of the block before. A reader joining from that block must find the entry
+/// before it, or it would never see the move.
+#[test]
+fn a_block_without_transactions_sealed_before_a_newer_one_starts_makes_an_entry_before_its_time_frames()
+ {
+    for ahead in [false, true] {
+        let left = drive(
+            &Run {
+                ahead,
+                empty: Some(10),
+                ..Run::default()
+            },
+            25,
+        );
+        check_cut(&left);
+        let empty = entries(&left.path)
+            .iter()
+            .any(|entry| entry.block == risex_testkit::replay_blocks(100)[10].number);
+        assert_eq!(
+            empty, !ahead,
+            "an entry for the empty block only when its seal is the first to reach it"
+        );
+    }
 }

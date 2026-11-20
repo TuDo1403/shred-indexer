@@ -1,10 +1,24 @@
 //! A ring of frames in a file that one process writes and any number read.
 //!
-//! The file is a header of 16 words and `capacity` words of data, `capacity` a power of two. The header's
-//! words: the magic `RISEFEED`, the format version, the capacity, the run id (random, new for each run of a
-//! writer), and, on a line of its own so a reader's load does not share a cache line with the words above,
-//! `written`: how many data words the writer has published since the run began. Word `n` of the run lives at
-//! data index `n % capacity`.
+//! The file is a header of `HEADER_WORDS` words and `capacity` words of data, `capacity` a power of two. The
+//! header's words: the magic `RISEFEED`, the format version (2), the capacity, the run id (random, new for each
+//! run of a writer), and, on a line of its own so a reader's load does not share a cache line with the words
+//! above, `written`: how many data words the writer has published since the run began; then, from word 16, the
+//! block index. Word `n` of the run lives at data index `n % capacity`.
+//!
+//! # The block index
+//!
+//! `INDEX_ENTRIES` entries of three words, used round: the block (as `block + 1`, so that 0 is a slot never
+//! written and `u64::MAX` is one being written), the ring position, and the doubt in force. The writer
+//! records one when the pending state starts a block above the last it recorded ([`Writer::block_starts`]), so a
+//! reader that knows the sealed state at `B` can start from the first entry above `B` ([`Reader::entry_after`],
+//! [`Reader::at`]). The slot is overwritten as: store `u64::MAX` in the block word, fence (release), store the
+//! position and the doubt, store the block word (release). A reader reads the block word, fence (acquire), the
+//! other two, fence (acquire), the block word again, and takes the entry only if both reads are the same, not
+//! `u64::MAX`: a block is never recorded twice in a slot, and an overwrite goes through `u64::MAX`, so the same
+//! value twice means no overwrite began between the two reads (`tests/index_model.rs` shows that dropping the
+//! second read finds a torn entry). A slot that is torn is read again; the scan gives up (and the reader waits)
+//! rather than skip it, since it is the oldest entry, which a reader below it needs.
 //!
 //! # The rule
 //!
@@ -51,14 +65,26 @@ use std::{
 };
 
 const MAGIC: u64 = u64::from_le_bytes(*b"RISEFEED");
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const W_MAGIC: usize = 0;
 const W_VERSION: usize = 1;
 const W_CAPACITY: usize = 2;
 const W_RUN: usize = 3;
-/// On its own 64-byte line, the 128 bytes before the data being two of them.
+/// On its own 64-byte line, the 128 bytes before the index being two of them.
 const W_WRITTEN: usize = 8;
-const HEADER_WORDS: usize = 16;
+/// Where the block index begins.
+const W_INDEX: usize = 16;
+/// The entries of the block index: at a block a second, a little over seventeen minutes.
+const INDEX_ENTRIES: usize = 1024;
+/// The words of an entry: block, position, doubt.
+const ENTRY_WORDS: usize = 3;
+const HEADER_WORDS: usize = W_INDEX + INDEX_ENTRIES * ENTRY_WORDS;
+/// An entry's block word while the entry is being written.
+const BUSY: u64 = u64::MAX;
+/// The doubt word of "no doubt".
+const NO_DOUBT: u64 = u64::MAX;
+/// How many times a scan of the index starts again when it meets an entry being written.
+const SCAN_TRIES: usize = 8;
 
 /// The words of the largest frame.
 const M: u64 = (MAX_FRAME / 8) as u64;
@@ -91,6 +117,9 @@ pub struct Writer {
     run: u64,
     /// One frame's bytes, built before they are stored.
     scratch: Box<[u8; MAX_FRAME]>,
+    /// The entries of the block index written so far, and the last block among them.
+    entries: usize,
+    last_block: Option<u64>,
 }
 
 impl Writer {
@@ -160,6 +189,10 @@ impl Writer {
         let words = map.words();
         // A reader that attaches while this runs must see a header that is whole or the magic missing.
         words[W_MAGIC].store(0, Ordering::Relaxed);
+        // A file that is begun again keeps its old index words otherwise.
+        for word in &words[W_INDEX..HEADER_WORDS] {
+            word.store(0, Ordering::Relaxed);
+        }
         words[W_VERSION].store(VERSION, Ordering::Relaxed);
         words[W_CAPACITY].store(capacity, Ordering::Relaxed);
         words[W_RUN].store(run, Ordering::Relaxed);
@@ -171,7 +204,35 @@ impl Writer {
             written: 0,
             run,
             scratch: Box::new([0; MAX_FRAME]),
+            entries: 0,
+            last_block: None,
         })
+    }
+
+    /// Records that the pending state starts applying `block` at the ring's place now: a reader joining from the
+    /// sealed state of a block below `block` can follow from here. `doubt` is the `At` of the open `Suspect`, if
+    /// there is one. Ignored unless `block` is above the last one recorded (a replay after a rollback, a seal and
+    /// every other frame that carries an older block makes no entry). Three relaxed stores and one release, no
+    /// allocation.
+    ///
+    /// shortcut: a doubt's block above 2^32 does not fit its word, which no chain reaches for a century.
+    pub fn block_starts(&mut self, block: u64, doubt: Option<At>) {
+        if self.last_block.is_some_and(|last| block <= last) || block >= BUSY - 1 {
+            return;
+        }
+        self.last_block = Some(block);
+        let first = W_INDEX + self.entries % INDEX_ENTRIES * ENTRY_WORDS;
+        let slot = &self.map.words()[first..first + ENTRY_WORDS];
+        self.entries += 1;
+        debug_assert!(doubt.is_none_or(|at| at.block <= u64::from(u32::MAX)));
+        slot[0].store(BUSY, Ordering::Relaxed);
+        fence(Ordering::Release);
+        slot[1].store(self.written, Ordering::Relaxed);
+        slot[2].store(
+            doubt.map_or(NO_DOUBT, |at| at.block << 32 | u64::from(at.tx)),
+            Ordering::Relaxed,
+        );
+        slot[0].store(block + 1, Ordering::Release);
     }
 
     /// This run's id.
@@ -322,6 +383,19 @@ impl From<Malformed> for ReadError {
     }
 }
 
+/// Where the pending state started a block, as the writer recorded it ([`Writer::block_starts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// The run of the ring the entry is of: a position means nothing in another.
+    pub run: u64,
+    /// The block the pending state started.
+    pub block: u64,
+    /// The ring position of the first frame the pending state wrote for the block or after.
+    pub position: u64,
+    /// The `At` of the open `Suspect` then, if any.
+    pub doubt: Option<At>,
+}
+
 /// A reader of a ring. It maps the file read-only and keeps its place in its own memory.
 #[derive(Debug)]
 pub struct Reader {
@@ -336,6 +410,102 @@ impl Reader {
     /// Attaches at the first frame of the run that is in the file. [`ReadError::TooLate`] when the opening
     /// frames may be overwritten already.
     pub fn open(path: &Path) -> Result<Self, ReadError> {
+        let (reader, written) = Self::map_header(path)?;
+        if written > reader.capacity - GUARD {
+            return Err(ReadError::TooLate);
+        }
+        Ok(reader)
+    }
+
+    /// Attaches at the writer's place now, whatever it is: for a reader that joins ([`Reader::entry_after`],
+    /// [`Reader::at`]) and cannot have the opening frames. It reads what is written from here on.
+    pub fn attach(path: &Path) -> Result<Self, ReadError> {
+        let (mut reader, written) = Self::map_header(path)?;
+        reader.position = written;
+        Ok(reader)
+    }
+
+    /// Attaches at the frame boundary an index entry names. [`ReadError::OtherRun`] when the entry is of another
+    /// run than the file's, [`ReadError::TooLate`] when the writer is already past the room a reader may be
+    /// behind by.
+    pub fn at(path: &Path, entry: &Entry) -> Result<Self, ReadError> {
+        let (mut reader, written) = Self::map_header(path)?;
+        if reader.run != entry.run {
+            return Err(ReadError::OtherRun);
+        }
+        // Counters only grow within a run, and an entry is recorded at or behind the counter.
+        if written < entry.position {
+            return Err(ReadError::Malformed);
+        }
+        reader.position = entry.position;
+        if reader.lapped(written) {
+            return Err(ReadError::TooLate);
+        }
+        Ok(reader)
+    }
+
+    /// The first recorded entry whose block is above `after`: where a reader that holds the sealed state of block
+    /// `after` follows from. `None` when there is none yet or one is being written (wait and ask again);
+    /// [`ReadError::TooLate`] when the index may have lost entries above `after` (it has wrapped and holds no entry
+    /// at or below `after`, which would show that nothing above it was lost), so that the first it holds could
+    /// skip what a block between did. Never an entry that was read while the writer overwrote it.
+    pub fn entry_after(&self, after: u64) -> Result<Option<Entry>, ReadError> {
+        for _ in 0..SCAN_TRIES {
+            if let Some(found) = self.scan(after) {
+                return found;
+            }
+        }
+        Ok(None)
+    }
+
+    /// One pass over the index; `None` when a slot was being written and the pass is to be made again.
+    fn scan(&self, after: u64) -> Option<Result<Option<Entry>, ReadError>> {
+        let word = |index: usize| self.map.load(index).unwrap_or(0);
+        let mut best: Option<Entry> = None;
+        // An entry at or below `after` that is still there, or a slot never written: nothing above `after` was
+        // overwritten.
+        let mut covered = false;
+        for slot in 0..INDEX_ENTRIES {
+            let first = W_INDEX + slot * ENTRY_WORDS;
+            let tag = word(first);
+            fence(Ordering::Acquire);
+            let position = word(first + 1);
+            let doubt = word(first + 2);
+            fence(Ordering::Acquire);
+            if tag != word(first) || tag == BUSY {
+                return None;
+            }
+            if tag == 0 {
+                covered = true;
+                continue;
+            }
+            let block = tag - 1;
+            if block <= after {
+                covered = true;
+            } else if best.is_none_or(|best| block < best.block) {
+                best = Some(Entry {
+                    run: self.run,
+                    block,
+                    position,
+                    doubt: (doubt != NO_DOUBT).then_some(At {
+                        block: doubt >> 32,
+                        tx: doubt as u32,
+                    }),
+                });
+            }
+        }
+        if word(W_RUN) != self.run {
+            return Some(Err(ReadError::OtherRun));
+        }
+        Some(match best {
+            Some(entry) if covered => Ok(Some(entry)),
+            Some(_) => Err(ReadError::TooLate),
+            None => Ok(None),
+        })
+    }
+
+    /// Maps the file and checks its header; a reader at the first word, and the counter it saw.
+    fn map_header(path: &Path) -> Result<(Self, u64), ReadError> {
         let map = ReadOnly::open(&File::open(path)?).map_err(|error| match error.kind() {
             io::ErrorKind::InvalidData => ReadError::Malformed,
             _ => ReadError::Io(error),
@@ -361,15 +531,15 @@ impl Reader {
         let run = word(W_RUN);
         let written = word(W_WRITTEN);
         fence(Ordering::Acquire);
-        if written > capacity - GUARD {
-            return Err(ReadError::TooLate);
-        }
-        Ok(Self {
-            map,
-            capacity,
-            run,
-            position: 0,
-        })
+        Ok((
+            Self {
+                map,
+                capacity,
+                run,
+                position: 0,
+            },
+            written,
+        ))
     }
 
     /// The run this reader attached to.

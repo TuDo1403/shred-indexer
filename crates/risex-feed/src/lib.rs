@@ -8,4 +8,4 @@ mod mirror;
 pub mod ring;
 
 pub use mirror::{Mirror, Step};
-pub use ring::{Pushed, ReadError, Reader, Writer};
+pub use ring::{Entry, Pushed, ReadError, Reader, Writer};

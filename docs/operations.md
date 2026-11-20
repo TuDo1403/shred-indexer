@@ -133,6 +133,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `log_written_total`, `log_dropped_total`, `log_skipped_known_total`, `log_segments_sealed_total`, `log_gaps_total`, `log_failed` | `dropped`: the writer's queue was full; `failed` 1: the writer hit an I/O error and stopped |
 | `monitor_queue_overflows_total`, `monitor_shard_overflows_total`, `monitor_shard_resets_total`, `monitor_suspect_periods_total`, `monitor_dead` | the monitor dropped updates or lost a shard; `dead` 1 ends the run with an error |
 | `feed_frames_total`, `feed_words_total`, `feed_lost_total` | the feed's ring (`--feed`): frames and words written (0 without a feed); `lost` above 0: an update did not fit a frame, and every reader stops at its marker (the run goes on) |
+| `feed_full_written_total`, `feed_full_skipped_total`, `feed_full_failures_total`, `feed_full_block` | the full set beside the ring (`--feed-full-every`): written, skipped because the write before still ran, failed; and the block of the last one. `block` far behind the sealed block: readers that start late wait (section 15) |
 | `snapshot_failures_total` | a periodic snapshot write failed |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
@@ -237,13 +238,29 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
 - **Size:** `--feed-size` (default 64 MiB, rounded up to a power of two). On the mainnet replay the default flush
   (every 32 transactions) wrote 194 KB a second, so 64 MiB holds about six minutes; flushing after every
   transaction is nine times that. A reader that falls that far behind is lapped.
-- **A reader must start with the indexer in this slice.** The first frames of a run are the opening set; a reader
-  that attaches after they were overwritten gets `TooLate`, and one that is lapped or finds another run gets an
-  error. None resynchronises. A reader restarted after the indexer started a new run (`OtherRun`) attaches to the
-  new run's first frames; one that was lapped, or that is started later than the ring holds (`TooLate`), finds
-  the opening set overwritten and fails again until the indexer is restarted with it. Catch-up after a restart
-  from an old snapshot publishes at catch-up speed and can lap the default ring in seconds. The next slice (a
-  snapshot service) lets a reader join late.
+- **A reader may start at any time, and recovers from a lap, without the indexer restarting.** The first frames
+  of a run are the opening set, so a reader that starts with the indexer reads them; one that starts later joins:
+  the sealed side writes, every `--feed-full-every` sealed blocks (default 10, about ten seconds), every market
+  row and every active account's record, as of its own sealed block `B`, to `<ring>.full` beside the ring (a
+  temporary file, synced, renamed; one write at a time, a write due while the last still runs is skipped and
+  counted; none while the run is condemned). The ring's header holds an index of the blocks the pending side
+  started, so the reader loads the file, finds where the pending side started the first block above `B`, and
+  follows the ring from there. The pending thread's only part is one entry per block (four word stores); a
+  join costs it nothing and costs the sealed side a state clone (under a millisecond on the replay fixture) and
+  about 15 ms of a blocking thread (on the replay fixture) every ten blocks. A reader that is lapped rejoins the same way.
+  What a joined reader holds: the pending side's records for the accounts it touched since `B`, the sealed side's
+  for the rest; they are equal except where the pending side left a mark the sealed side settled from node storage
+  (`docs/audit/2026-11-feed-join.md` counts them). A reader that joins while the pending state is suspect starts
+  suspect. **When a join cannot succeed:** the sealed side trails the pending one by more than the ring holds (it
+  may trail by up to the sealed queue of 1,024 blocks, which at the default size is far more than the ring), so
+  every entry above the newest full set's block is already overwritten; or the full set is of another run (the
+  indexer restarted), damaged, or absent; or the run is condemned (a cause it went on past), which writes no new
+  full set, so once the ring has gone round no reader can join or rejoin and a `watch` service loops on exit 1. The reader then keeps waiting for the next file (`--join-wait-ms`, a
+  minute by default) and exits 1 with "nothing to join from"; what the operator sees is `feed_full_block` far behind
+  the sealed block, or `feed_full_failures_total` rising. The cure is a bigger `--feed-size`, or time, not a restart.
+  A reader restarted after the indexer started a new run (`OtherRun`) attaches to the new run's first frames.
+  The ring's format version is 2 (the header grew); a reader of version 1 gets `Unsupported`, and a version 1 ring
+  is replaced when the indexer starts.
 - **Do not** truncate or shrink the ring file under a running process (a bus error), run two writers on one path,
   or put it on a network file system. A ring of another size is retired (its readers get `OtherRun`) and replaced;
   a file that is not a ring makes the indexer refuse to start. The file is written whole at start: a volume too
@@ -251,15 +268,20 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
 
 ### `feed-watch`
 
-`feed-watch --feed <path> [--spin | --poll-us <n>] [--out <file>] [--until-idle-ms <n>]` follows the ring and
+`feed-watch --feed <path> [--spin | --poll-us <n>] [--out <file>] [--until-idle-ms <n>] [--no-rejoin]
+[--join-wait-ms <n>]` follows the ring and
 prints one JSON line per unit whose verdict changed and one per account whose Cross balance (or an Isolated
 position's) goes below zero or comes back, each with `lag_us`: the reader's clock minus the writer's at the commit.
 It is the fast signal the gauge `accounts_negative_equity` (up to 600 blocks old) is the backstop of. `--spin`
 uses a core for the lowest lag; `--poll-us` (default 200) sleeps between polls. In the compose file the `watch`
-service logs the lines (`docker compose logs watch`) and restarts on failure.
+service logs the lines (`docker compose logs watch`) and restarts on failure. A watcher that starts late, or that
+the writer laps, joins from the full set and, after a lap, writes one line `{"rejoined":{"block","missed_blocks"}}`
+(and a below-zero line for each account that crossed in the gap); the below-zero set starts from the joined state, so
+an account already below zero is not reported as crossing, and verdict changes in a gap are not reported. The commits it
+reads while catching up to the head are not in its lag summary.
 
 | Exit | Meaning |
 |---|---|
 | 0 | `--until-idle-ms`: the ring was idle that long after at least one frame (the ring has no end marker; a service runs until stopped) |
-| 1 | the ring says it cannot go on: lapped, too late, another run's (the indexer restarted), a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which; `restart: on-failure` cures `OtherRun` only (see above) |
+| 1 | the ring says it cannot go on: lapped with `--no-rejoin`, nothing to join from within `--join-wait-ms`, another run's (the indexer restarted), a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which; `restart: on-failure` attaches again to a new run |
 | 2 | a usage error |

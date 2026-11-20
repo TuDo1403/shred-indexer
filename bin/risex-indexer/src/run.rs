@@ -7,7 +7,7 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{future::Future, sync::Arc};
+use std::{future::Future, path::Path, sync::Arc};
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
@@ -113,6 +113,10 @@ pub async fn run<B: BlockSource + Send + 'static>(
 /// [`run`], with the run's figures readable through `status` while it goes on. With `None` it is `run`.
 // Ten as `run`, and the status.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one run, start to report: both sides, joined"
+)]
 pub async fn run_with_status<B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
@@ -140,6 +144,7 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         .map(|monitor| Monitor::start(monitor, &mut pending_state.state))
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
+    let ring = feed_ring(options, monitor.as_ref());
     let progress = Arc::new(Progress::new(header.block));
     if let Some(status) = &status {
         status.attach(Arc::clone(&progress), monitor.as_ref().map(Monitor::live));
@@ -167,7 +172,8 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         header,
         Arc::clone(&progress),
     )
-    .with_status(status.clone());
+    .with_status(status.clone())
+    .with_feed_full(ring);
     let fetch_on = tokio::runtime::Handle::current();
     let both = async {
         if options.pending_thread {
@@ -232,6 +238,12 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
 
     write_outputs(paths, options, &report, &sealed, end, &progress)?;
     Ok(report)
+}
+
+/// The ring's path and run, for the full set the sealed side writes beside it.
+fn feed_ring<'a>(options: &'a RunOptions, monitor: Option<&Monitor>) -> Option<(&'a Path, u64)> {
+    let (path, _) = options.monitor.as_ref()?.feed.as_ref()?;
+    Some((path.as_path(), monitor?.feed_run()?))
 }
 
 /// Hands the event log's counters to `status` every five seconds, for as long as it is polled. Never resolves.

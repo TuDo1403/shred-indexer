@@ -32,7 +32,8 @@ reports the transitions. The module is pure, and `tests/watch.rs` runs it on rec
 
 ## The program
 
-`feed-watch --feed <path> [--spin | --poll-us <n>, default 200] [--out <file>] [--until-idle-ms <n>]`.
+`feed-watch --feed <path> [--spin | --poll-us <n>, default 200] [--out <file>] [--until-idle-ms <n>] [--no-rejoin]
+[--join-wait-ms <n>, default 60,000]`.
 Each loop is `Mirror::step`; at idle it spins or sleeps. Lines are flushed at the commit that made them. At a clean
 end one JSON line on stderr gives the lag of every commit read (how many, median, 99th, 99.9th percentile and
 maximum, in microseconds, the top of a bucket of an eighth of a power of two), `lag_us` taken when the commit is
@@ -43,11 +44,19 @@ something only for a reader that is caught up.
 | Exit | When |
 |---|---|
 | 0 | `--until-idle-ms`: the ring has had nothing new for that long after at least one frame. A ring has no end marker in this slice, so this is how a test or a recorded run ends; a service runs until it is stopped, and a signal ends it as it would any process |
-| 1 | the ring says the reader cannot go on: lapped, too late, another run's, a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which |
+| 1 | the ring says the reader cannot go on: lapped with `--no-rejoin`, nothing to join from, another run's, a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which |
 | 2 | a usage error |
 
-An error is final: no resynchronisation in this slice (the snapshot service of the next slice brings a way to join
-late). A reader must start with the indexer: the opening set is the first frames of the ring.
+**Joining.** `Mirror::open` starts from the ring's first frame when it is still there and otherwise joins from the
+full set the sealed side writes beside the ring (`crates/risex-feed/DESIGN.md`, "Joining late"), waiting up to
+`--join-wait-ms` (60,000) for a full set and a block entry it can join from. After a join the watcher's below-zero
+set starts from the joined state without lines (`Watcher::seed`), so an account already below zero is not reported
+as crossing when it is next touched, and the commits read before the first idle (the catch-up to the head, up to a
+full-set interval old) are not lag samples. When the writer laps the reader the program rejoins, writes
+`{"rejoined":{"block","missed_blocks"}}`, then one below-zero line for each unit whose state differs between the set
+it believed and the joined state (`Watcher::reseed`); verdict changes in the gap are not reported, the mirror was
+not there. `--no-rejoin` exits 1 on a lap, as the first slice did. Other errors are final: another run (the
+indexer restarted; the supervisor attaches again), a lost frame, nothing to join from.
 
 ## Not done
 

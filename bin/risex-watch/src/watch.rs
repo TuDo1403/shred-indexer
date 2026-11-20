@@ -14,7 +14,7 @@
 
 use alloy::primitives::{Address, I256, U256};
 use risex_views::{At, Change, Shard, UnitVerdict, Verdict, verdicts};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a [`Line`] says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +189,91 @@ impl Watcher {
                 },
             });
         }
+    }
+
+    /// The units below zero in `shard` now, with their account's address and balance.
+    fn negatives(&mut self, shard: &Shard) -> BTreeMap<(u32, Option<u16>), (Address, I256)> {
+        let mut found = BTreeMap::new();
+        for user in shard.users() {
+            let Some(record) = shard.record(user) else {
+                continue;
+            };
+            self.units.clear();
+            verdicts(record, shard.table(), &mut self.units);
+            for unit in &self.units {
+                if let Some(balance) = unit.balance.filter(|balance| balance.is_negative()) {
+                    found.insert((user, unit.market), (record.address, balance));
+                }
+            }
+        }
+        found
+    }
+
+    /// Starts from `shard`'s state, which a mirror that joined late holds: the units already below zero are the
+    /// set, with no line, so that a unit that is below zero at the join is not reported as crossing when its
+    /// account is next touched.
+    pub fn seed(&mut self, shard: &Shard) {
+        self.below = self
+            .negatives(shard)
+            .into_iter()
+            .map(|(key, (address, _))| (key, address))
+            .collect();
+    }
+
+    /// Starts again from `shard`'s state, which a mirror that rejoined after a lap holds, and says what changed
+    /// below zero in the gap against the set kept: a unit that is below zero now and was not, and one that is
+    /// not (a unit whose balance is unknown stays, as in [`Watcher::commit`]). Verdict changes in the gap
+    /// are not reported: the mirror was not there to see them.
+    pub fn reseed(&mut self, shard: &Shard, at: At) -> Vec<Line> {
+        let now = self.negatives(shard);
+        let keys: BTreeSet<(u32, Option<u16>)> =
+            self.below.keys().chain(now.keys()).copied().collect();
+        let mut lines = Vec::new();
+        let mut next = BTreeMap::new();
+        for key @ (user, market) in keys {
+            match (self.below.get(&key), now.get(&key)) {
+                (_, Some(&(address, balance))) => {
+                    if !self.below.contains_key(&key) {
+                        lines.push(Line {
+                            at,
+                            user,
+                            address,
+                            market,
+                            kind: Kind::BelowZero {
+                                below: true,
+                                balance: Some(balance),
+                            },
+                        });
+                    }
+                    next.insert(key, address);
+                }
+                (Some(&address), None) => {
+                    self.units.clear();
+                    if let Some(record) = shard.record(user) {
+                        verdicts(record, shard.table(), &mut self.units);
+                    }
+                    match self.units.iter().find(|unit| unit.market == market) {
+                        // Unknown now: not known to have come back.
+                        Some(unit) if unit.balance.is_none() => {
+                            next.insert(key, address);
+                        }
+                        unit => lines.push(Line {
+                            at,
+                            user,
+                            address,
+                            market,
+                            kind: Kind::BelowZero {
+                                below: false,
+                                balance: unit.and_then(|unit| unit.balance),
+                            },
+                        }),
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        self.below = next;
+        lines
     }
 }
 

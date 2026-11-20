@@ -273,6 +273,26 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Updates the feed could not carry: readers stop at the marker that took their place.",
         snapshot.feed_lost,
     );
+    m.counter(
+        "shred_indexer_feed_full_written_total",
+        "Full sets the sealed side wrote beside the feed's ring, for readers that start late.",
+        snapshot.feed_full_written,
+    );
+    m.counter(
+        "shred_indexer_feed_full_skipped_total",
+        "Full-set writes skipped because the one before was still running.",
+        snapshot.feed_full_skipped,
+    );
+    m.counter(
+        "shred_indexer_feed_full_failures_total",
+        "Full-set writes that failed.",
+        snapshot.feed_full_failures,
+    );
+    m.gauge(
+        "shred_indexer_feed_full_block",
+        "The block of the last full set written; 0 before the first. Far behind the sealed block: readers that start late wait.",
+        snapshot.feed_full_block,
+    );
     m.gauge(
         "shred_indexer_monitor_dead",
         "1 when a monitor shard's thread ended.",

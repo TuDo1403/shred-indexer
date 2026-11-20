@@ -208,8 +208,11 @@ routing, into a ring in a file that other processes on the host map (`feed-watch
 [`2026-11-18-consumer-feed-design.md`](superpowers/specs/2026-11-18-consumer-feed-design.md) §11). The writer is one
 copy per update on the pending thread: it never waits for a reader, never allocates, and cannot fail the run once
 the file exists. A reader (`Mirror`) feeds the frames to the same `Shard` the monitor runs, so it holds every
-account's record in its own memory and computes the same verdicts. A reader that is lapped, late or on another run
-stops with an error: resynchronising is the next slice. `crates/risex-feed/DESIGN.md` has the format, the rule that
+account's record in its own memory and computes the same verdicts. A reader that starts late or is lapped joins from
+a full set the sealed side writes beside the ring every ten sealed blocks (`F.full`: every market row and every active
+account's record of its own sealed state) and the index of block starts the pending thread keeps in the ring's header
+(four word stores a block), then follows the ring from the first block above the full set's; one on another run stops
+with an error and attaches to the new run. `crates/risex-feed/DESIGN.md` has the format, the rule that
 tells a reader it was lapped, and what an operator must not do.
 
 ## 6. History (`risex-log`, `risex-history`, `risex-index`)

@@ -273,6 +273,8 @@ impl FeedReplay {
         for block in &self.blocks {
             self.state.begin_block(block.timestamp);
             for (index, tx) in block.txs.iter().enumerate() {
+                // As the monitor does before a transaction: the ring's index gets one entry a block.
+                self.writer.block_starts(block.number, None);
                 let clean = apply(&mut self.state, &tx.logs);
                 let at = At {
                     block: block.number,

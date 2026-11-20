@@ -1,6 +1,6 @@
 # The consumer feed: one writer, any number of independent readers
 
-A design, not yet a plan. Nothing here is built or measured; figures marked "recorded" are from `docs/audit/`.
+A design. Section 11's slice is built (see there); the rest is not built or measured; figures marked "recorded" are from `docs/audit/`.
 
 ## 1. What is wanted
 
@@ -154,7 +154,10 @@ convergence program.
 
 The owner chose to publish the monitor's update stream (against verdicts only, which carry no positions, and
 against moving the checking out of the indexer, which removes the reference the proof compares with). This
-section fixes what section 9 step 1 builds. Nothing here is built yet.
+section fixes what section 9 step 1 builds. **Built** (plan 35, `docs/audit/2026-11-feed-ring.md`): the ring
+(`crates/risex-feed`), the mirror, the monitor's writer (`--feed`), the gate's two cases, the first consumer
+(`bin/risex-watch`, `feed-watch`) and the compose service. Not built: late join and resync, the message classes of
+section 3 beyond the monitor's updates, the relay. The live cost of the writer was not measured.
 
 **What is published.** Every update the monitor's publisher emits, in its order: an account's risk record, a
 market's row, `Suspect`, `Settled`, `Reset`, `Commit`. No new message class in this slice: `Event`, `Level` and

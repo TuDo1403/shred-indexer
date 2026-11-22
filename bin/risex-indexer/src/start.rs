@@ -21,6 +21,8 @@ pub enum StartFrom {
     Own,
     /// The event log's newest state.
     History,
+    /// The chain's storage, imported at the start of this run (`import.rs`).
+    Import,
 }
 
 /// The state a run starts from, as of the end of `header.block`.
@@ -37,28 +39,26 @@ pub struct Start {
     pub replayed: u64,
 }
 
-/// Opens the history of the log directory `log`, or says why it cannot be used and returns `None`. A
-/// directory with no segments yet is a new log, not a problem.
-fn open_history(log: &Path) -> Option<History> {
+/// Opens the history of the log directory `log`: `Ok(None)` for a directory with no segments yet, a new log
+/// and not a problem; `Err` with why when the log is there and cannot be read.
+fn open_history(log: &Path) -> Result<Option<History>, HistoryError> {
     if !log.join(risex_log::SEGMENTS_DIR).exists() {
-        return None;
+        return Ok(None);
     }
-    History::open(log)
-        .map_err(
-            |error| warn!(dir = %log.display(), %error, "the event log cannot be read for a start"),
-        )
-        .ok()
+    History::open(log).map(Some)
 }
 
-/// Chooses the starting state: `own` is the indexer's own snapshot, `log` the event log directory. Either
-/// may be absent; an own snapshot that does not read is set aside with a warning.
+/// The state on disk to start from, or `None` when there is none: `own` is the indexer's own snapshot,
+/// `log` the event log directory. Either may be absent; an own snapshot that does not read is set aside with
+/// a warning. A log that cannot give a state (it is damaged), with no own snapshot to start from instead, is
+/// an error naming why, not `None`: a start must not go on to import over a log that is only broken.
 ///
 /// With both, history is taken when it reaches a later block than the own snapshot, replaying the log
 /// from the own snapshot when that lies in the same state range. An own snapshot taken that no state range
 /// holds is registered as an anchor before the run starts; failing to register it is logged and does not
 /// stop the run, since the run's own state is as exact as before and only history lacks a starting value.
 /// Nothing replays through a stop.
-pub fn choose_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Start> {
+pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option<Start>> {
     let began = Instant::now();
     let held = own.and_then(|path| match risex_store::read(path) {
         Ok(found) => Some(found),
@@ -69,7 +69,14 @@ pub fn choose_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Star
             None
         }
     });
-    let history = log.and_then(open_history);
+    let mut failed = None;
+    let history = log.and_then(|dir| {
+        open_history(dir).unwrap_or_else(|error| {
+            warn!(dir = %dir.display(), %error, "the event log cannot be read for a start");
+            failed = Some(error.to_string());
+            None
+        })
+    });
     let ranges = history
         .as_ref()
         .map(History::state_ranges)
@@ -80,7 +87,6 @@ pub fn choose_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Star
     {
         history.offer(header, state);
     }
-    let mut failed = None;
     let reached = history.as_ref().and_then(|history| match history.latest() {
         Ok(at) => Some(at),
         Err(HistoryError::NoState { .. }) => None,
@@ -127,12 +133,10 @@ pub fn choose_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Star
             from: StartFrom::History,
             replayed: at.replayed,
         }
+    } else if let Some(why) = failed {
+        bail!(nothing_to_start_from(&format!(" (the log: {why})")))
     } else {
-        let why = failed.map_or_else(String::new, |why| format!(" (the log: {why})"));
-        bail!(
-            "nothing to start from: no snapshot of the indexer's own and no state the event log can \
-             reach{why}; import the chain's state with `risex-audit bootstrap` and give it as --snapshot"
-        )
+        return Ok(None);
     };
     info!(
         from = ?start.from,
@@ -141,5 +145,18 @@ pub fn choose_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Star
         millis = began.elapsed().as_millis(),
         "starting state chosen"
     );
-    Ok(start)
+    Ok(Some(start))
+}
+
+/// Chooses the starting state like [`find_start`], and fails when there is none.
+pub fn choose_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Start> {
+    find_start(own, log)?.ok_or_else(|| eyre::eyre!(nothing_to_start_from("")))
+}
+
+/// Why a run cannot start: `why` is what the log said, when it said anything.
+pub(crate) fn nothing_to_start_from(why: &str) -> String {
+    format!(
+        "nothing to start from: no snapshot of the indexer's own and no state the event log can \
+         reach{why}; import the chain's state with `risex-audit bootstrap` and give it as --snapshot"
+    )
 }

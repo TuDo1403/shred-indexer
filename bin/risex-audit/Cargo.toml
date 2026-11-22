@@ -18,6 +18,7 @@ futures-util = "0.3"
 risex-abi.workspace = true
 risex-config.workspace = true
 risex-history.workspace = true
+risex-import.workspace = true
 risex-index.workspace = true
 risex-layout.workspace = true
 risex-log.workspace = true

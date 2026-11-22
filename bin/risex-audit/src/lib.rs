@@ -10,7 +10,7 @@ pub mod ctx;
 pub mod diff;
 pub mod dropbooks;
 pub mod history;
-pub mod import;
+pub use risex_import::import;
 pub mod index;
 pub mod log;
 pub mod mirror;

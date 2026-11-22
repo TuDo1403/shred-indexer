@@ -5,7 +5,11 @@
 //! bitmaps, so an entry no bitmap names is still read. What the mirror does not port fails the import:
 //! an entry without metadata (a legacy entry) and the sentinel claimed counter.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    future::Future,
+    time::Duration,
+};
 
 use alloy::{
     eips::BlockNumberOrTag,
@@ -24,13 +28,13 @@ use risex_state::{
 };
 use url::Url;
 
-use crate::{
-    chain::retry,
-    ctx::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed},
+use risex_layout::{
     layout::Layout,
     locate::{Location, Step, extract, locate},
-    resolve::Roots,
+    roots::Roots,
 };
+
+use crate::ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed};
 
 /// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
 /// `quantizedValue << 64 | timestampNs`.
@@ -42,6 +46,30 @@ const BATCH: usize = 100;
 /// node answers a batch in about two seconds whatever the load, so throughput is this over two per second
 /// (measured 2026-11-12 at 8, 32 and 64).
 const CONCURRENT_BATCHES: usize = 32;
+/// A batch the node has not answered in this long has failed, and is tried again. The HTTP client has no
+/// timeout of its own: a node that accepts the connection and never answers would otherwise hold the whole
+/// import, and a service's start, for good. A batch takes about two seconds.
+pub const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
+/// requests and the archive node resets a connection now and then.
+pub async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = eyre::Result<T>>,
+{
+    let mut failures = 0;
+    loop {
+        match call().await {
+            Ok(value) => return Ok(value),
+            Err(e) if failures == 3 => return Err(e),
+            Err(_) => {
+                failures += 1;
+                tokio::time::sleep(Duration::from_millis(500 * failures)).await;
+            }
+        }
+    }
+}
 
 /// Reads storage words. The importer never sees the network.
 pub trait Storage {
@@ -58,6 +86,7 @@ pub struct RpcStorage {
     provider: RootProvider,
     block: u64,
     requests: u32,
+    batch_timeout: Duration,
 }
 
 impl RpcStorage {
@@ -67,7 +96,15 @@ impl RpcStorage {
             provider: RootProvider::<alloy::network::Ethereum>::new_http(rpc),
             block,
             requests: 0,
+            batch_timeout: BATCH_TIMEOUT,
         }
+    }
+
+    /// The same, with a batch given up on after `timeout` instead of [`BATCH_TIMEOUT`].
+    #[must_use]
+    pub const fn with_batch_timeout(mut self, timeout: Duration) -> Self {
+        self.batch_timeout = timeout;
+        self
     }
 
     /// HTTP requests sent so far.
@@ -79,20 +116,28 @@ impl RpcStorage {
 impl Storage for RpcStorage {
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
         let block = BlockNumberOrTag::Number(self.block);
-        let provider = &self.provider;
+        let (provider, limit) = (&self.provider, self.batch_timeout);
         // `buffered` keeps the batches, and so the words, in slot order.
         let batches = stream::iter(slots.chunks(BATCH))
             .map(|chunk| {
                 retry(move || async move {
-                    let mut batch = BatchRequest::new(provider.client());
-                    let calls = chunk
-                        .iter()
-                        .map(|slot| {
-                            batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slot, block))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    batch.send().await?;
-                    Ok(try_join_all(calls).await?)
+                    let read = async {
+                        let mut batch = BatchRequest::new(provider.client());
+                        let calls = chunk
+                            .iter()
+                            .map(|slot| {
+                                batch.add_call::<_, U256>(
+                                    "eth_getStorageAt",
+                                    &(contract, slot, block),
+                                )
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        batch.send().await?;
+                        eyre::Ok(try_join_all(calls).await?)
+                    };
+                    tokio::time::timeout(limit, read)
+                        .await
+                        .wrap_err_with(|| format!("no answer within {limit:?}"))?
                 })
             })
             .buffered(CONCURRENT_BATCHES)

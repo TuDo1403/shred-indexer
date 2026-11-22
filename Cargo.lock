@@ -3922,6 +3922,7 @@ dependencies = [
  "risex-abi",
  "risex-config",
  "risex-history",
+ "risex-import",
  "risex-index",
  "risex-layout",
  "risex-log",
@@ -4006,6 +4007,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-import"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "eyre",
+ "futures-util",
+ "risex-config",
+ "risex-layout",
+ "risex-state",
+ "serde",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "risex-index"
 version = "0.1.0"
 dependencies = [
@@ -4038,6 +4056,7 @@ dependencies = [
  "risex-config",
  "risex-feed",
  "risex-history",
+ "risex-import",
  "risex-index",
  "risex-layout",
  "risex-log",

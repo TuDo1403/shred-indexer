@@ -3,22 +3,15 @@
 
 use std::collections::HashMap;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::Address;
 use risex_config::Emitters;
 use risex_state::state::Contracts;
 
-use crate::{layout::Layout, locate::Step, resolve::Roots};
+use crate::{layout::Layout, resolve::Roots};
 
-pub(crate) const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
-pub(crate) const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
-pub(crate) const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFundingRate";
-pub(crate) const TOKEN: &str = "risex.storage.shared.token.Token";
-pub(crate) const ACCOUNT_REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
-pub(crate) const FEE: &str = "risex.storage.shared.fee.Fee";
-pub(crate) const PORTFOLIO: &str = "risex.storage.perps.portfolio.Portfolio";
-pub(crate) const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
-pub(crate) const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
-pub(crate) const FEEDS: &str = "risex.storage.oracles.Feed";
+pub(crate) use risex_import::ns::{
+    ACCOUNT_REGISTRY, FEE, FUNDING_RATE, PERPS_MARKET, TOKEN, TRADING_ACCOUNT, key, signed,
+};
 
 /// The fixed inputs of verification.
 #[derive(Debug, Clone, Copy)]
@@ -46,17 +39,6 @@ impl<'a> VerifyCtx<'a> {
             tokens,
         })
     }
-}
-
-/// A signed storage member of `bytes` bytes as `i128`.
-pub(crate) fn signed(raw: U256, bytes: u32) -> i128 {
-    let unused = 128 - 8 * bytes;
-    ((raw.to::<u128>() << unused) as i128) >> unused
-}
-
-/// A mapping key `n` as a locate step: the key word is `n` as a 256-bit number.
-pub(crate) fn key(n: u64) -> Step<'static> {
-    Step::Key(B256::from(U256::from(n)))
 }
 
 /// The arguments the commands that read the contracts' storage share: what is tracked, where its fields

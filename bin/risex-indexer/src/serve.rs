@@ -51,7 +51,7 @@ pub enum Target {
     Bad,
 }
 
-/// Reads the first line of a request from `reader`, at most [`MAX_REQUEST`] bytes of it. Whatever follows
+/// Reads the first line of a request from `reader`, at most 4,096 bytes of it. Whatever follows
 /// the line is not read.
 pub async fn read_target(reader: &mut (impl AsyncRead + Unpin)) -> Target {
     let mut buf = [0u8; MAX_REQUEST];

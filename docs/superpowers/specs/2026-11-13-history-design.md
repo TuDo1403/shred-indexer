@@ -192,6 +192,16 @@ it.
   range; the state of an account or a market at a point; one transaction's events; the service's coverage and
   head.
 
+**As built (plan 37, `shred-indexer api`, `crates/risex-api`).** A read-only HTTP service over the log directory, narrowed
+to account history. Five `GET` routes and `/openapi.json`: `/healthz`; `/v1/status` (head, log and state ranges,
+stops, each index table's coverage, counters); `/v1/accounts/{id}/txs?cursor&limit&order&from_block&to_block` (an
+account's transactions, the open segment's tail included, `covered` and `gaps` stated); `/v1/txs/{hash}` (one
+transaction with its logs, fields decoded when today's ABI decodes them, raw topics and data always);
+`/v1/state/accounts/{id}?block&tx` (`risex_views::account_view` at a point, with the account's inexact marks from
+the index when `inex` covers the range). Cursors are `block:tx`, a position in the log. A question outside coverage is
+`404 not_covered` with the ranges that are; there is no endpoint for events of one kind over a range or for market state
+(left for a statistics plan). Plan 21, which this supersedes, is on hold.
+
 ### 6.5 Contract versions
 
 - A small file lists the boundaries: from which block which contracts version applies, which contract addresses

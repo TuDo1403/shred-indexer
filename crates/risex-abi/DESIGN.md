@@ -15,14 +15,15 @@ interprets no event; what an event means is `risex-state`'s concern.
   `Cargo.toml` files).
 - **Features:** none.
 - **Pure.** No I/O, no clock, no async. `abi/risex_events.json` is embedded at compile time, by the `sol!`
-  macro and by `include_str!`. The one piece of global state is the name table `NAMES`, a `LazyLock` built
-  on first use.
+  macro and by `include_str!`. The global state is the name table `NAMES` and, for readers that show a log's fields without a generated
+  type, the definition table `DEFINITIONS` behind `abi_event(topic0)`: both `LazyLock`s built on first use, the
+  second only by a caller of `abi_event`.
 
 ## Modules
 
 | File | Responsibility |
 |---|---|
-| `src/lib.rs` | The generated bindings, the hand-written Stork event, `Event`, `DecodeError`, `decode`, `decode_raw`, `event_name` |
+| `src/lib.rs` | The generated bindings, the hand-written Stork event, `Event`, `DecodeError`, `decode`, `decode_raw`, `event_name`, `abi_event` |
 | `abi/risex_events.json` | The ABI the bindings are generated from: one entry per distinct event signature |
 | `abi/SOURCE` | The commit of the contracts repository the JSON was built from |
 | `tests/decode.rs` | Decoding against one recorded mainnet block, and the three error cases |

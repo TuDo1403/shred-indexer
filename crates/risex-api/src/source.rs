@@ -1,0 +1,749 @@
+//! [`Source`]: the three read-only handles, swapped whole on refresh, and the three questions asked of them.
+
+use std::{
+    collections::BTreeMap,
+    fmt::Display,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+};
+
+use alloy::primitives::B256;
+use risex_history::{Coverage, History, HistoryError, StateRange};
+use risex_index::{INDEX_DIR, Index, IndexError, Pos, Table};
+use risex_log::{LogError, LoggedBlock, Reader};
+
+use crate::{
+    AccountId, AccountStateOut, ApiError, AsOf, InexactOut, Limits, Page, PageQuery, Point, Replay,
+    Status, TableStatus, TxOut,
+    cache::{Blocks, Key, SegmentCache, size_of},
+    json::{TxOut as Tx, account_view_json, address_text},
+    ranges::{first_outside, intersect, merge, subtract},
+    tail::{Tail, from_tail},
+    work::{HeavyGuard, Permit, Work},
+};
+
+pub(crate) fn internal(e: impl Display) -> ApiError {
+    ApiError::Internal(e.to_string())
+}
+
+pub(crate) fn index_error(e: IndexError) -> ApiError {
+    internal(e)
+}
+
+/// The log, the index and the state engine, for requests. Handles are reopened by [`Self::refresh`] and
+/// swapped in whole, so a request sees one consistent set from start to end.
+#[derive(Debug)]
+pub struct Source {
+    shared: Arc<Shared>,
+    current: RwLock<Arc<Set>>,
+    /// Held while a request that found its set stale opens a new one, so that a burst of such requests opens
+    /// one.
+    reopening: Mutex<()>,
+}
+
+/// A set younger than this is not opened again because a request failed on it: the failure is not the age.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
+
+#[derive(Debug)]
+pub(crate) struct Shared {
+    pub(crate) dir: PathBuf,
+    pub(crate) limits: Limits,
+    /// Behind a lock because a reader catching up needs `&mut`; requests hold it for one call at a time.
+    pub(crate) index: RwLock<Index>,
+    pub(crate) cache: SegmentCache,
+    pub(crate) heavy: AtomicUsize,
+    pub(crate) tail: Mutex<Option<(TailKey, Arc<Tail>)>>,
+    pub(crate) counts: Mutex<BTreeMap<String, u64>>,
+    pub(crate) cold_loads: AtomicU64,
+}
+
+/// What a tail was built from: the open segment's blocks, and the sealed ranges the index covered then (the
+/// addresses it resolves change when the builder runs).
+type TailKey = ((u64, u64), Vec<(u64, u64)>);
+
+/// What one refresh opened.
+#[derive(Debug)]
+struct Set {
+    reader: Reader,
+    history: History,
+    stops: Vec<(u64, String)>,
+    log: Vec<(u64, u64)>,
+    /// The sealed segments as listed: may overlap.
+    sealed: Vec<(u64, u64)>,
+    open: Option<(u64, u64)>,
+    state: Vec<StateRange>,
+    /// When the set was opened.
+    opened: std::time::Instant,
+    /// The `acct` coverage `pending_entries` was counted under.
+    pending_under: Vec<(u64, u64)>,
+    pending_entries: u64,
+}
+
+impl Set {
+    fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {
+        let reader = Reader::open(&shared.dir).map_err(internal)?;
+        let history = History::open(&shared.dir).map_err(internal)?;
+        let stops = Coverage::load(&shared.dir)
+            .map_err(internal)?
+            .stops()
+            .iter()
+            .map(|s| (s.block, s.cause.clone()))
+            .collect();
+        let (log, sealed) = (reader.coverage(), reader.sealed());
+        let open = log.last().and_then(|&(first, end)| {
+            let from = sealed
+                .iter()
+                .map(|s| s.1 + 1)
+                .max()
+                .map_or(first, |s| s.max(first));
+            (from <= end).then_some((from, end))
+        });
+        let index = shared.index.read().map_err(internal)?;
+        let under = index.coverage(Table::Acct).map_err(index_error)?;
+        // Counting the pending entries walks a table: once per change of what the index covers.
+        let pending_entries = match previous {
+            Some(p) if p.pending_under == under => p.pending_entries,
+            _ => {
+                let mut n = 0;
+                index.visit("pend", |_, _| n += 1).map_err(index_error)?;
+                n
+            }
+        };
+        Ok(Self {
+            state: history.state_ranges(),
+            reader,
+            history,
+            stops,
+            log,
+            sealed,
+            open,
+            opened: std::time::Instant::now(),
+            pending_under: under,
+            pending_entries,
+        })
+    }
+}
+
+/// What a request may answer for: the indexed ranges, the open segment, and what the log holds that neither
+/// covers.
+struct Plan {
+    indexed: Vec<(u64, u64)>,
+    tail: Option<(u64, u64)>,
+    covered: Vec<(u64, u64)>,
+    gaps: Vec<(u64, u64)>,
+}
+
+impl Source {
+    /// Opens the log directory `dir`: its segments, its index (which must exist) and its state engine.
+    ///
+    /// # Errors
+    /// [`ApiError::Internal`] when one of them cannot be opened.
+    pub fn open(dir: &std::path::Path, limits: Limits) -> Result<Self, ApiError> {
+        let index = Index::open_read_only(&dir.join(INDEX_DIR)).map_err(index_error)?;
+        let shared = Shared {
+            dir: dir.to_path_buf(),
+            cache: SegmentCache::new(limits.segment_cache_bytes),
+            limits,
+            index: RwLock::new(index),
+            heavy: AtomicUsize::new(0),
+            tail: Mutex::new(None),
+            counts: Mutex::new(BTreeMap::new()),
+            cold_loads: AtomicU64::new(0),
+        };
+        let set = Set::load(&shared, None)?;
+        Ok(Self {
+            shared: Arc::new(shared),
+            current: RwLock::new(Arc::new(set)),
+            reopening: Mutex::new(()),
+        })
+    }
+
+    /// Opens the handles again: the segments, anchors and stops as they are now, and the index caught up with
+    /// its builder. A request already running keeps the set it started with.
+    ///
+    /// # Errors
+    /// [`ApiError::Internal`] when a file cannot be read; the set in use stays.
+    pub fn refresh(&self) -> Result<(), ApiError> {
+        self.reopen(None)
+    }
+
+    /// Opens everything again, one thread at a time and in order, so an older set never replaces a newer one.
+    /// With `seen`, only when the set in use is still that one: a thread that waited behind another's
+    /// refresh does not open the files a third time. The files are read with no lock held; the index lock is
+    /// taken for the index's own catching up and for reading its coverage.
+    fn reopen(&self, seen: Option<&Arc<Set>>) -> Result<(), ApiError> {
+        let _one = self.reopening.lock().map_err(internal)?;
+        let previous = self.current.read().map_err(internal)?.clone();
+        if seen.is_some_and(|seen| !Arc::ptr_eq(seen, &previous)) {
+            return Ok(());
+        }
+        self.shared
+            .index
+            .write()
+            .map_err(internal)?
+            .refresh()
+            .map_err(index_error)?;
+        let set = Set::load(&self.shared, Some(&previous))?;
+        *self.current.write().map_err(internal)? = Arc::new(set);
+        Ok(())
+    }
+
+    /// The set in use now, for requests that must see one set from start to end.
+    ///
+    /// # Panics
+    /// Never in practice: only if a thread panicked while swapping the set, which cannot happen here.
+    pub fn view(&self) -> View {
+        View {
+            shared: Arc::clone(&self.shared),
+            set: self.current.read().map_or_else(
+                |poisoned| Arc::clone(&poisoned.into_inner()),
+                |set| Arc::clone(&set),
+            ),
+        }
+    }
+
+    /// What the service holds and has done.
+    ///
+    /// # Errors
+    /// [`ApiError::Internal`] when the index cannot be read.
+    pub fn status(&self) -> Result<Status, ApiError> {
+        self.counted("status", self.view().status())
+    }
+
+    /// An account's transactions, a page of them. See [`View::account_txs`].
+    ///
+    /// # Errors
+    /// As [`View::account_txs`].
+    pub fn account_txs(&self, id: AccountId, q: PageQuery) -> Result<Page<TxOut>, ApiError> {
+        self.counted("account_txs", self.retrying(|v| v.account_txs(id, q)))
+    }
+
+    /// One transaction by hash. See [`View::tx`].
+    ///
+    /// # Errors
+    /// As [`View::tx`].
+    pub fn tx(&self, hash: B256) -> Result<TxOut, ApiError> {
+        self.counted("tx", self.retrying(|v| v.tx(hash)))
+    }
+
+    /// An account's state at a point. See [`View::account_state`].
+    ///
+    /// # Errors
+    /// As [`View::account_state`].
+    pub fn account_state(&self, id: AccountId, at: Point) -> Result<AccountStateOut, ApiError> {
+        self.counted("account_state", self.retrying(|v| v.account_state(id, at)))
+    }
+
+    /// Runs a question on the set in use. The writer seals the open segment, and that removes its file, between
+    /// two refreshes, so a set can name a file that is gone: when the question fails with an internal error on
+    /// a set that is not new, the set is opened again once, by one thread, and the question is asked again
+    /// on it. An error that is the files' own comes back from the new set the same.
+    fn retrying<T>(&self, run: impl Fn(&View) -> Result<T, ApiError>) -> Result<T, ApiError> {
+        let view = self.view();
+        match run(&view) {
+            Err(ApiError::Internal(_)) if view.set.opened.elapsed() > RETRY_AFTER => {
+                self.reopen(Some(&view.set))?;
+                run(&self.view())
+            }
+            other => other,
+        }
+    }
+
+    /// Takes one of the permits for heavy work and holds it until the guard is dropped, so that a drain or a
+    /// test can leave the others none.
+    ///
+    /// # Errors
+    /// [`ApiError::Busy`] when every permit is out.
+    pub fn try_heavy(&self) -> Result<HeavyGuard<'_>, ApiError> {
+        Permit::try_acquire(
+            &self.shared.heavy,
+            self.shared.limits.heavy_concurrency.max(1),
+        )
+        .map(HeavyGuard::new)
+        .ok_or(ApiError::Busy)
+    }
+
+    /// Counts a request for `endpoint` and, if it failed, its error code.
+    ///
+    /// # Errors
+    /// Returns `result` unchanged.
+    pub fn counted<T>(&self, endpoint: &str, result: Result<T, ApiError>) -> Result<T, ApiError> {
+        self.count(endpoint, result.as_ref().err().map(ApiError::code));
+        result
+    }
+
+    /// Counts an error that no question returned, such as a request that ran out of time in the caller.
+    pub fn count_error(&self, code: &str) {
+        if let Ok(mut counts) = self.shared.counts.lock() {
+            *counts.entry(format!("errors.{code}")).or_default() += 1;
+        }
+    }
+
+    /// Sealed segments decompressed since the start.
+    pub fn cold_loads(&self) -> u64 {
+        self.shared.cold_loads.load(Ordering::Relaxed)
+    }
+
+    /// The limits the source was opened with.
+    pub fn limits(&self) -> &Limits {
+        &self.shared.limits
+    }
+
+    /// Counts a request that never reached a question (a malformed one) under its endpoint and code.
+    pub fn count(&self, endpoint: &str, error: Option<&str>) {
+        if let Ok(mut counts) = self.shared.counts.lock() {
+            *counts.entry(format!("requests.{endpoint}")).or_default() += 1;
+            if let Some(code) = error {
+                *counts.entry(format!("errors.{code}")).or_default() += 1;
+            }
+        }
+    }
+}
+
+/// One set of handles, for the requests that run on it.
+#[derive(Debug, Clone)]
+pub struct View {
+    shared: Arc<Shared>,
+    set: Arc<Set>,
+}
+
+const fn table_name(table: Table) -> &'static str {
+    match table {
+        Table::Acct => "acct",
+        Table::Txh => "txh",
+        Table::Kind => "kind",
+        Table::Inex => "inex",
+    }
+}
+
+impl View {
+    fn head(&self) -> u64 {
+        self.set.log.last().map_or(0, |r| r.1)
+    }
+
+    fn index(&self) -> Result<std::sync::RwLockReadGuard<'_, Index>, ApiError> {
+        self.shared.index.read().map_err(internal)
+    }
+
+    fn plan(&self, table: Table) -> Result<Plan, ApiError> {
+        let coverage = self.index()?.coverage(table).map_err(index_error)?;
+        let indexed = intersect(&coverage, &merge(self.set.sealed.clone()));
+        let tail = self.set.open;
+        let covered = merge(indexed.iter().copied().chain(tail).collect());
+        let gaps = subtract(&self.set.log, &covered);
+        Ok(Plan {
+            indexed,
+            tail,
+            covered,
+            gaps,
+        })
+    }
+
+    fn tail(&self, plan: &Plan, work: &mut Work<'_>) -> Result<Option<Arc<Tail>>, ApiError> {
+        let Some(range) = plan.tail else {
+            return Ok(None);
+        };
+        let key = (range, plan.indexed.clone());
+        let cached = |this: &Self| -> Result<Option<Arc<Tail>>, ApiError> {
+            let slot = this.shared.tail.lock().map_err(internal)?;
+            Ok(slot
+                .as_ref()
+                .filter(|(have, _)| *have == key)
+                .map(|(_, t)| Arc::clone(t)))
+        };
+        if let Some(tail) = cached(self)? {
+            return Ok(Some(tail));
+        }
+        // Built with no lock held, so a request that waits for a permit blocks nobody else; two requests that
+        // both missed may both build, which the permits bound.
+        work.heavy_wait()?;
+        let tail = Arc::new(Tail::build(&self.set.reader, &*self.index()?, range)?);
+        *self.shared.tail.lock().map_err(internal)? = Some((key, Arc::clone(&tail)));
+        Ok(Some(tail))
+    }
+
+    /// What the service holds: the log, the state ranges, what each index table covers, and its counters.
+    ///
+    /// # Errors
+    /// [`ApiError::Internal`] when the index cannot be read.
+    pub fn status(&self) -> Result<Status, ApiError> {
+        let index = self.index()?;
+        let mut tables = Vec::new();
+        for table in [Table::Acct, Table::Txh, Table::Kind, Table::Inex] {
+            tables.push(TableStatus {
+                table: table_name(table),
+                ranges: index.coverage(table).map_err(index_error)?,
+                version: index.stored_version(table).map_err(index_error)?,
+            });
+        }
+        Ok(Status {
+            head: self.set.log.last().map(|r| r.1),
+            log: self.set.log.clone(),
+            open: self.set.open,
+            state: self.set.state.iter().map(|r| (r.anchor, r.last)).collect(),
+            stops: self.set.stops.clone(),
+            index: tables,
+            pending_entries: self.set.pending_entries,
+            cache: self.shared.cache.held(),
+            cold_loads: self.shared.cold_loads.load(Ordering::Relaxed),
+            counts: self
+                .shared
+                .counts
+                .lock()
+                .map(|c| c.clone())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// The decoded blocks of a sealed segment: from the cache, or decompressed now when the request is
+    /// still within its bound; `None` when it is not.
+    fn segment(&self, work: &mut Work<'_>, key: Key) -> Result<Option<Blocks>, ApiError> {
+        if let Some(blocks) = self.shared.cache.get(key) {
+            return Ok(Some(blocks));
+        }
+        if work.cold >= work.cap {
+            return Ok(None);
+        }
+        work.check_time()?;
+        work.heavy_wait()?;
+        let blocks = self
+            .set
+            .reader
+            .blocks(key.0, key.1)
+            .collect::<Result<Vec<LoggedBlock>, LogError>>()
+            .map_err(internal)?;
+        let bytes = size_of(&blocks);
+        let blocks = Arc::new(blocks);
+        self.shared.cache.insert(key, Arc::clone(&blocks), bytes);
+        work.cold += 1;
+        self.shared.cold_loads.fetch_add(1, Ordering::Relaxed);
+        Ok(Some(blocks))
+    }
+
+    /// The transaction at `pos`, out of the tail or a sealed segment; `None` when the segment is past the
+    /// request's bound. `hash` also has to match when given.
+    fn tx_at(
+        &self,
+        work: &mut Work<'_>,
+        tail: Option<&Tail>,
+        pos: Pos,
+        hash: Option<B256>,
+    ) -> Result<Option<Option<TxOut>>, ApiError> {
+        let block = u64::from(pos.block);
+        let (blocks, first) = match (tail, self.set.open) {
+            (Some(t), Some((a, b))) if a <= block && block <= b => (Arc::clone(&t.blocks), t.first),
+            _ => {
+                let Some(&key) = self
+                    .set
+                    .sealed
+                    .iter()
+                    .find(|r| r.0 <= block && block <= r.1)
+                else {
+                    return Err(internal(format!("block {block} is in no sealed segment")));
+                };
+                let Some(blocks) = self.segment(work, key)? else {
+                    return Ok(None);
+                };
+                (blocks, key.0)
+            }
+        };
+        let found = usize::try_from(block - first)
+            .ok()
+            .and_then(|i| blocks.get(i))
+            .and_then(|b| {
+                b.txs
+                    .iter()
+                    .find(|t| t.tx_index == u32::from(pos.tx))
+                    .filter(|t| hash.is_none_or(|h| t.tx_hash == h))
+                    .map(|t| Tx::of(b.number, b.timestamp, t))
+            });
+        Ok(Some(found))
+    }
+
+    /// A page of an account's transactions.
+    ///
+    /// The answer holds the covered part of the timeline and the open segment; the parts of the log neither
+    /// covers are in `gaps`. A cursor, or a requested range, outside what is covered is
+    /// [`ApiError::NotCovered`]; an address no registration resolves is [`ApiError::NotFound`] with the entries
+    /// waiting under it.
+    ///
+    /// # Errors
+    /// [`ApiError::BadRequest`], `NotCovered`, `NotFound`, `Busy`, `Timeout` or `Internal`.
+    pub fn account_txs(&self, id: AccountId, q: PageQuery) -> Result<Page<TxOut>, ApiError> {
+        let limits = &self.shared.limits;
+        let mut work = Work::new(&self.shared, limits.cold_segments_per_request.max(1));
+        let plan = self.plan(Table::Acct)?;
+        let wanted = q.limit.unwrap_or(limits.page_default);
+        if wanted == 0 {
+            return Err(ApiError::BadRequest("limit is 0".to_owned()));
+        }
+        let limit = wanted.min(limits.page_max);
+        let (lo, hi) = (q.from_block.unwrap_or(0), q.to_block.unwrap_or(u64::MAX));
+        if lo > hi {
+            return Err(ApiError::BadRequest(format!(
+                "from_block {lo} is after to_block {hi}"
+            )));
+        }
+        let not_covered = |block| ApiError::NotCovered {
+            block,
+            covered: plan.covered.clone(),
+        };
+        if q.from_block.is_some() || q.to_block.is_some() {
+            // An explicit range is answered whole or refused: clip an open end to the head first.
+            let (from, to) = (lo, hi.min(self.head()));
+            if let Some(block) = first_outside(&plan.covered, from, to.max(from)) {
+                return Err(not_covered(block));
+            }
+        }
+        if let Some(c) = q.cursor
+            && first_outside(&plan.covered, u64::from(c.block), u64::from(c.block)).is_some()
+        {
+            return Err(not_covered(u64::from(c.block)));
+        }
+        let tail = self.tail(&plan, &mut work)?;
+        let user = self.user_of(id, &plan, tail.as_deref())?;
+        let found = self.positions(user, &q, (lo, hi), &plan, tail.as_deref(), limit + 1)?;
+        let more = found.len() > limit;
+        let mut items = Vec::new();
+        let mut partial = false;
+        for &(pos, logs) in found.iter().take(limit) {
+            match self.tx_at(&mut work, tail.as_deref(), pos, None)? {
+                Some(Some(mut tx)) => {
+                    tx.account_logs = Some(logs);
+                    items.push(tx);
+                }
+                Some(None) => {
+                    return Err(internal(format!("the log has no transaction at {pos:?}")));
+                }
+                None => {
+                    partial = true;
+                    break;
+                }
+            }
+        }
+        let next = (more || partial)
+            .then(|| items.last().map(|t| (t.block, t.tx_index)))
+            .flatten()
+            .map(|(block, tx)| format!("{block}:{tx}"));
+        Ok(Page {
+            as_of: AsOf {
+                block: self.head(),
+                tx: None,
+            },
+            items,
+            next,
+            limit,
+            limit_clamped: wanted > limit,
+            partial,
+            covered: plan.covered,
+            gaps: plan.gaps,
+        })
+    }
+
+    /// The user an account id names: a user id as given, an address through the index or the open segment.
+    fn user_of(&self, id: AccountId, plan: &Plan, tail: Option<&Tail>) -> Result<u32, ApiError> {
+        match id {
+            AccountId::User(0) => Err(ApiError::BadRequest("user ids start at 1".to_owned())),
+            AccountId::User(user) => Ok(user),
+            AccountId::Address(a) => {
+                let index = self.index()?;
+                if let Some(user) = index.user_of(a).map_err(index_error)? {
+                    return Ok(user);
+                }
+                if let Some(user) = tail.and_then(|t| t.registered.get(&a)) {
+                    return Ok(*user);
+                }
+                let waiting = index.pending(a).map_err(index_error)?.len() as u64
+                    + tail.and_then(|t| t.pending.get(&a)).copied().unwrap_or(0);
+                Err(ApiError::NotFound {
+                    what: format!("account {}: no registration seen", address_text(&a)),
+                    covered: plan.covered.clone(),
+                    pending: Some(waiting),
+                })
+            }
+        }
+    }
+
+    /// `want` positions of `user` after the cursor in the order asked for, walking the covered pieces from the
+    /// newest (or the oldest) and the tail in its place among them.
+    fn positions(
+        &self,
+        user: u32,
+        q: &PageQuery,
+        (lo, hi): (u64, u64),
+        plan: &Plan,
+        tail: Option<&Tail>,
+        want: usize,
+    ) -> Result<Vec<(Pos, u8)>, ApiError> {
+        let mut pieces: Vec<(u64, u64, bool)> =
+            plan.indexed.iter().map(|r| (r.0, r.1, false)).collect();
+        pieces.extend(plan.tail.map(|r| (r.0, r.1, true)));
+        pieces.sort_unstable();
+        if q.newest_first {
+            pieces.reverse();
+        }
+        let mut out: Vec<(Pos, u8)> = Vec::new();
+        for (from, to, is_tail) in pieces {
+            let (from, to) = (from.max(lo), to.min(hi));
+            if from > to || out.len() == want {
+                continue;
+            }
+            // A piece wholly behind the cursor was visited by an earlier page.
+            if let Some(c) = q.cursor {
+                let at = u64::from(c.block);
+                if (q.newest_first && at < from) || (!q.newest_first && at > to) {
+                    continue;
+                }
+            }
+            let room = want - out.len();
+            if is_tail {
+                if let Some(tail) = tail {
+                    out.extend(from_tail(tail, user, (from, to), q, room));
+                }
+            } else {
+                let got = self
+                    .index()?
+                    .account_txs_in(user, from, to, q.cursor, q.newest_first, room)
+                    .map_err(index_error)?;
+                out.extend(got);
+            }
+        }
+        Ok(out)
+    }
+
+    /// One transaction by its hash, all 32 bytes compared in the log.
+    ///
+    /// # Errors
+    /// [`ApiError::NotFound`] carrying the ranges an absence is proven for; `Busy`, `Timeout` or `Internal`.
+    pub fn tx(&self, hash: B256) -> Result<TxOut, ApiError> {
+        let mut work = Work::new(&self.shared, usize::MAX);
+        let plan = self.plan(Table::Txh)?;
+        let tail = self.tail(&plan, &mut work)?;
+        let candidates = self
+            .index()?
+            .tx_candidates_covered(hash)
+            .map_err(index_error)?;
+        for pos in candidates.positions {
+            let block = u64::from(pos.block);
+            // Only where the plan says the table is answering: a position beyond it is not yet readable.
+            if !plan.indexed.iter().any(|r| r.0 <= block && block <= r.1) {
+                continue;
+            }
+            if let Some(Some(tx)) = self.tx_at(&mut work, tail.as_deref(), pos, Some(hash))? {
+                return Ok(tx);
+            }
+        }
+        if let Some(pos) = tail.as_deref().and_then(|t| t.by_hash.get(&hash)).copied()
+            && let Some(Some(tx)) = self.tx_at(&mut work, tail.as_deref(), pos, Some(hash))?
+        {
+            return Ok(tx);
+        }
+        Err(ApiError::NotFound {
+            what: format!("transaction {hash:#x}"),
+            covered: plan.covered,
+            pending: None,
+        })
+    }
+
+    /// An account's state at the end of `at.block`, or after transaction `at.tx` of it, from the state
+    /// engine: exact, or [`ApiError::NotCovered`] naming the block and listing the ranges that have state.
+    ///
+    /// # Errors
+    /// `NotCovered` before an anchor, in a gap, at or after a stop or past the head; `NotFound` when the
+    /// account is not registered at that point; `Busy` or `Internal`.
+    pub fn account_state(&self, id: AccountId, at: Point) -> Result<AccountStateOut, ApiError> {
+        let mut work = Work::new(&self.shared, usize::MAX);
+        work.heavy()?;
+        let covered = || {
+            self.set
+                .state
+                .iter()
+                .map(|r| (r.anchor, r.last))
+                .collect::<Vec<_>>()
+        };
+        let reached = self
+            .set
+            .history
+            .state_at(at.block, at.tx)
+            .map_err(|e| match e {
+                HistoryError::NoState { block, .. }
+                | HistoryError::Log(LogError::Gap { block }) => ApiError::NotCovered {
+                    block,
+                    covered: covered(),
+                },
+                other => internal(other),
+            })?;
+        let state = &reached.state;
+        let missing = |what: String| ApiError::NotFound {
+            what,
+            covered: covered(),
+            pending: None,
+        };
+        let (user, address) = match id {
+            AccountId::User(0) => {
+                return Err(ApiError::BadRequest("user ids start at 1".to_owned()));
+            }
+            AccountId::User(user) => (
+                user,
+                state.account(user).ok_or_else(|| {
+                    missing(format!(
+                        "user {user} is not registered at block {}",
+                        at.block
+                    ))
+                })?,
+            ),
+            AccountId::Address(a) => (
+                state.user_id(&a).ok_or_else(|| {
+                    missing(format!(
+                        "{} is not registered at block {}",
+                        address_text(&a),
+                        at.block
+                    ))
+                })?,
+                a,
+            ),
+        };
+        let view = risex_views::account_view(state, user);
+        let range = self.set.state.iter().rev().find(|r| r.anchor <= at.block);
+        let inexact = range.and_then(|r| {
+            self.index()
+                .ok()?
+                .inexact(user, r.anchor + 1, at.block)
+                .ok()
+                .map(|marks| {
+                    marks
+                        .iter()
+                        .map(|m| InexactOut {
+                            block: m.pos.block,
+                            tx: m.pos.tx,
+                            market: m.market,
+                            reason: match m.reason {
+                                1 => "taker_flip",
+                                2 => "isolated_maker_credit",
+                                _ => "resting_gap",
+                            },
+                        })
+                        .collect()
+                })
+        });
+        Ok(AccountStateOut {
+            as_of: Point {
+                block: reached.block,
+                tx: reached.tx_index,
+            },
+            block_hash: format!("{:#x}", reached.hash),
+            timestamp: reached.timestamp,
+            user,
+            address: address_text(&address),
+            replay: Replay {
+                from: reached.from,
+                blocks: reached.replayed,
+            },
+            view: account_view_json(&view),
+            inexact,
+        })
+    }
+}

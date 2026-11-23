@@ -40,35 +40,63 @@ enum Request {
     Bad,
 }
 
-/// Reads the first line of a request from `reader`, at most [`MAX_REQUEST`] bytes of it. Whatever follows
+/// A request line as read: the whole target of a `GET`, query included.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Target {
+    /// `GET` of this path and query.
+    Get(String),
+    /// Another method.
+    Other,
+    /// Not a request line, or too long a one.
+    Bad,
+}
+
+/// Reads the first line of a request from `reader`, at most 4,096 bytes of it. Whatever follows
 /// the line is not read.
-async fn read_request(reader: &mut (impl AsyncRead + Unpin)) -> Request {
+pub async fn read_target(reader: &mut (impl AsyncRead + Unpin)) -> Target {
     let mut buf = [0u8; MAX_REQUEST];
     let mut len = 0;
     while !buf[..len].contains(&b'\n') {
         if len == buf.len() {
-            return Request::Bad;
+            return Target::Bad;
         }
         match reader.read(&mut buf[len..]).await {
-            Ok(0) | Err(_) => return Request::Bad,
+            Ok(0) | Err(_) => return Target::Bad,
             Ok(n) => len += n,
         }
     }
     let Ok(line) = std::str::from_utf8(&buf[..len]) else {
-        return Request::Bad;
+        return Target::Bad;
     };
     let mut parts = line.lines().next().unwrap_or("").split(' ');
     match (parts.next(), parts.next(), parts.next()) {
         (Some("GET"), Some(target), Some(version)) if version.starts_with("HTTP/1.") => {
-            Request::Get(target.split('?').next().unwrap_or("").to_owned())
+            Target::Get(target.to_owned())
         }
         (Some(method), Some(_), Some(version))
             if !method.is_empty() && version.starts_with("HTTP/1.") =>
         {
-            Request::Other
+            Target::Other
         }
-        _ => Request::Bad,
+        _ => Target::Bad,
     }
+}
+
+impl From<Target> for Request {
+    /// The request without its query: the metrics endpoint has none.
+    fn from(target: Target) -> Self {
+        match target {
+            Target::Get(target) => Self::Get(target.split('?').next().unwrap_or("").to_owned()),
+            Target::Other => Self::Other,
+            Target::Bad => Self::Bad,
+        }
+    }
+}
+
+/// [`read_target`] as the metrics endpoint's request.
+#[cfg(test)]
+async fn read_request(reader: &mut (impl AsyncRead + Unpin)) -> Request {
+    read_target(reader).await.into()
 }
 
 /// The status, content type and body of the answer to `request`.
@@ -99,22 +127,47 @@ fn answer(
     }
 }
 
-/// Serves one connection: reads the request line, answers, closes. A client that is too slow is closed
-/// without an answer.
-async fn serve_one(
-    mut conn: TcpStream,
-    status: Arc<Status>,
-    limits: Limits,
-    _permit: OwnedSemaphorePermit,
-) {
-    let Ok(request) = tokio::time::timeout(READ_TIMEOUT, read_request(&mut conn)).await else {
+/// What a handler answers with.
+#[derive(Debug)]
+pub struct Reply {
+    /// The status line's code and reason, for example `200 OK`.
+    pub code: &'static str,
+    /// The `Content-Type`.
+    pub content_type: &'static str,
+    /// The body.
+    pub body: String,
+    /// More headers, each a name and a value.
+    pub headers: Vec<(&'static str, String)>,
+}
+
+impl Reply {
+    fn render(&self) -> String {
+        let extra: String = self
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect();
+        format!(
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{}",
+            self.code,
+            self.content_type,
+            self.body.len(),
+            self.body
+        )
+    }
+}
+
+/// Serves one connection: reads the request line, has `handler` answer it, closes. A client that is too slow
+/// is closed without an answer.
+async fn serve_connection<H, Fut>(mut conn: TcpStream, handler: H, _permit: OwnedSemaphorePermit)
+where
+    H: Fn(Target) -> Fut,
+    Fut: Future<Output = Reply>,
+{
+    let Ok(target) = tokio::time::timeout(READ_TIMEOUT, read_target(&mut conn)).await else {
         return;
     };
-    let (code, kind, body) = answer(&request, &status, &limits);
-    let response = format!(
-        "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    let response = handler(target).await.render();
     // A client that does not take the answer is not waited for either.
     let _ = tokio::time::timeout(READ_TIMEOUT, async {
         let _ = conn.write_all(response.as_bytes()).await;
@@ -123,15 +176,19 @@ async fn serve_one(
     .await;
 }
 
-/// Accepts connections on `listener` until `stop` resolves, serving each as above. At most
-/// [`MAX_CONNECTIONS`] at once: one more is closed as it is accepted.
-pub async fn serve(
+/// Accepts connections on `listener` until `stop` resolves, serving each as above with `handler`. At most
+/// `max_connections` at once: one more is closed as it is accepted. The request line, its size and time, the
+/// close after every answer and the cap are the same for every endpoint that uses this.
+pub async fn serve_with<H, Fut>(
     listener: TcpListener,
-    status: Arc<Status>,
-    limits: Limits,
+    max_connections: usize,
     stop: impl Future<Output = ()>,
-) {
-    let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    handler: H,
+) where
+    H: Fn(Target) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Reply> + Send + 'static,
+{
+    let permits = Arc::new(Semaphore::new(max_connections));
     tokio::pin!(stop);
     loop {
         tokio::select! {
@@ -139,18 +196,38 @@ pub async fn serve(
             accepted = listener.accept() => match accepted {
                 Ok((conn, _)) => match Arc::clone(&permits).try_acquire_owned() {
                     Ok(permit) => {
-                        tokio::spawn(serve_one(conn, Arc::clone(&status), limits, permit));
+                        tokio::spawn(serve_connection(conn, handler.clone(), permit));
                     }
                     Err(_) => drop(conn),
                 },
                 Err(error) => {
                     // Out of descriptors, most likely: wait rather than spin on it.
-                    warn!(%error, "the metrics listener could not accept");
+                    warn!(%error, "a listener could not accept");
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
         }
     }
+}
+
+/// The metrics endpoint: [`serve_with`] answering `GET /metrics` and `GET /healthz`, at most
+/// [`MAX_CONNECTIONS`] at once.
+pub async fn serve(
+    listener: TcpListener,
+    status: Arc<Status>,
+    limits: Limits,
+    stop: impl Future<Output = ()>,
+) {
+    serve_with(listener, MAX_CONNECTIONS, stop, move |target| {
+        let (code, content_type, body) = answer(&Request::from(target), &status, &limits);
+        std::future::ready(Reply {
+            code,
+            content_type,
+            body,
+            headers: Vec::new(),
+        })
+    })
+    .await;
 }
 
 /// Stops [`serve_on_thread`]'s listener when dropped, and waits for its thread.

@@ -228,3 +228,87 @@ fn check_finds_no_difference_in_an_index_built_from_the_log_and_finds_a_changed_
     let report = check(&args).unwrap();
     assert!(report.difference_count >= 1);
 }
+
+/// An anchor at block 9 whose registry holds `0x06` as user 6, an address that no event of the log registers.
+fn anchor_with_user_six(dir: &Path) {
+    use risex_state::state::{Contracts, State};
+    let a = |n| Address::repeat_byte(n);
+    let mut state = State::new(Contracts {
+        perps_manager: a(0xa1),
+        orders_manager: a(0xa2),
+        collateral_manager: a(0xa3),
+        fee_manager: a(0xa4),
+        funding: a(0xa5),
+        account_registry: a(0xa6),
+        oracle: a(0xa7),
+        stork: a(0xa8),
+    });
+    state.register(a(6), 6);
+    let path = dir.join("start-9.snap");
+    risex_store::write(&path, 4153, 9, B256::repeat_byte(9), 1_009, &state).unwrap();
+    risex_history::add_anchor(dir, &path).unwrap();
+}
+
+#[test]
+fn check_expects_the_addresses_of_the_newest_anchor() {
+    let dir = tempfile::tempdir().unwrap();
+    write_segment(dir.path(), &meta(), &blocks(), 3).unwrap();
+    anchor_with_user_six(dir.path());
+    build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+    let args = CheckArgs {
+        log: dir.path().into(),
+        accounts: 10,
+        hashes: 10,
+        misses: 5,
+        seed: 1,
+    };
+    let report = check(&args).unwrap();
+    assert_eq!(report.difference_count, 0, "{:?}", report.differences);
+    // `0x06` is user 6 now: its transaction is on the timeline and nothing waits under its address.
+    assert_eq!(report.expected.pend, 0);
+    assert_eq!(report.expected.addr, 2);
+
+    // An address the log registers one way and the anchor another is a difference, not a choice.
+    let conflict = tempfile::tempdir().unwrap();
+    write_segment(conflict.path(), &meta(), &blocks(), 3).unwrap();
+    {
+        use risex_state::state::{Contracts, State};
+        let a = |n| Address::repeat_byte(n);
+        let mut state = State::new(Contracts {
+            perps_manager: a(0xa1),
+            orders_manager: a(0xa2),
+            collateral_manager: a(0xa3),
+            fee_manager: a(0xa4),
+            funding: a(0xa5),
+            account_registry: a(0xa6),
+            oracle: a(0xa7),
+            stork: a(0xa8),
+        });
+        state.register(a(5), 55);
+        let path = conflict.path().join("start-9.snap");
+        risex_store::write(&path, 4153, 9, B256::repeat_byte(9), 1_009, &state).unwrap();
+        risex_history::add_anchor(conflict.path(), &path).unwrap();
+    }
+    // The builder refuses it; the audit reads the index of a build made before the anchor arrived.
+    let plain = tempfile::tempdir().unwrap();
+    built(plain.path());
+    std::fs::create_dir_all(plain.path().join("anchors")).unwrap();
+    std::fs::copy(
+        conflict.path().join("anchors").join("9.snap"),
+        plain.path().join("anchors").join("9.snap"),
+    )
+    .unwrap();
+    let report = check(&CheckArgs {
+        log: plain.path().into(),
+        ..args
+    })
+    .unwrap();
+    assert!(
+        report
+            .differences
+            .iter()
+            .any(|d| d.contains("user 5") && d.contains("user 55")),
+        "{:?}",
+        report.differences
+    );
+}

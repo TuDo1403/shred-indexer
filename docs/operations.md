@@ -285,3 +285,71 @@ reads while catching up to the head are not in its lag summary.
 | 0 | `--until-idle-ms`: the ring was idle that long after at least one frame (the ring has no end marker; a service runs until stopped) |
 | 1 | the ring says it cannot go on: lapped with `--no-rejoin`, nothing to join from within `--join-wait-ms`, another run's (the indexer restarted), a lost frame, malformed, not a ring of this version, unreadable. One line on stderr says which; `restart: on-failure` attaches again to a new run |
 | 2 | a usage error |
+
+## 16. The account history service
+
+`shred-indexer api --log <dir>` answers, over HTTP and read-only, what an auditor asks about an account: every
+transaction it took part in, what a transaction did, and what the account's state was at a sealed block or after a
+transaction. It reads the log directory (segments, `index/`, anchors, snapshots) and nothing else: no chain call,
+no file of the log or the index is written, and it works with the indexer and the index builder (`shred-indexer
+index`) running, stopped or killed. (RocksDB keeps the index reader's own bookkeeping in a `secondary-*` directory
+inside `index/`, which the service removes when it stops.) Design: `crates/risex-api/DESIGN.md`, plan 37.
+
+```
+shred-indexer api --log /data --listen 127.0.0.1:8080
+```
+
+It listens on loopback and has no authentication, quotas, TLS or CORS: put a reverse proxy in front of it. The
+listener is the metrics listener's code: a request line of at most 4,096 bytes within 2 s, a close after every
+answer, at most `--max-connections` (128) at once, `GET` only (any other method is `405`, any other path `404`). It
+stops on SIGTERM or Ctrl-C and exits 0.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--listen` | `127.0.0.1:8080` | where to listen |
+| `--page-default`, `--page-max` | 50, 500 | transactions on a page; a larger limit is clamped and the answer says so (`limit_clamped`) |
+| `--cold-segments` | 4 | sealed segments one request may decompress that the cache lacks, then it answers with a cursor (`partial: true`) |
+| `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
+| `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
+| `--timeout-secs` | 10 | a request over it is `504` |
+| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (the open segment is read in full each time) |
+
+Resident memory is about the cache, plus `--heavy` times one segment's decompression and decoding (several hundred
+MB each), plus the open segment decoded once per refresh that changes it: size `--heavy` and `--cache-mb` to the host
+(`docs/audit/2026-11-account-history.md` has the measured figures).
+
+One request per endpoint (ids are a user id or an address; amounts above 2^53 are decimal strings):
+
+```
+curl -s localhost:8080/healthz
+curl -s localhost:8080/v1/status
+curl -s 'localhost:8080/v1/accounts/1109/txs?limit=50'                          # newest first
+curl -s 'localhost:8080/v1/accounts/0xaaaa…/txs?order=asc&cursor=27000000:3'    # oldest first, after a position
+curl -s 'localhost:8080/v1/accounts/1109/txs?from_block=27060000&to_block=27061000'
+curl -s localhost:8080/v1/txs/0x…                                               # all 32 bytes of the hash
+curl -s 'localhost:8080/v1/state/accounts/1109?block=27060000'                  # the end of a block
+curl -s 'localhost:8080/v1/state/accounts/1109?block=27060000&tx=40'            # after transaction 40
+curl -s localhost:8080/openapi.json
+```
+
+Every answer carries `as_of.block`, the newest block the log holds. A page also lists `covered` (the block ranges it is
+exact for) and `gaps` (blocks the log holds that neither the index nor the open segment answers for: the index builder
+is catching up, and transactions in them are missing from the timeline until it has).
+
+What each refusal means (every body is `{"error", "message", …}`):
+
+| Status, `error` | Meaning | What to do |
+|---|---|---|
+| `400 bad_request` | a malformed id, cursor (`block:tx`), range, limit or order, an unknown or repeated parameter, a missing `block` | fix the request |
+| `404 not_covered` (`block`, `covered`) | a cursor, a range or a state point outside what is covered: before the log or an anchor, past the head, in a gap of the log, at or after a stop | ask inside `covered`; for state, the ranges are the state ranges |
+| `404 not_found` for a hash (`covered`) | no such transaction **inside** `covered`; a hash outside cannot be told from one that does not exist | compare the ranges with what you expect the log to hold |
+| `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log |
+| `404 not_found` for a state | the account is not registered at that point | ask at a later block |
+| `503 busy` + `Retry-After` | every permit for state replays is out | retry |
+| `504 timeout` | the request ran past `--timeout-secs` | retry with a narrower page, or raise the limit |
+
+`/v1/status` shows the log, the open segment, the state ranges and stops, each index table's coverage and builder
+version, the pending address entries, the cache, the segments decompressed so far, and `requests.<endpoint>` and
+`errors.<code>` counts. A request slower than a second is logged at `warn` (`slow request`) with its path, the
+segments opened and, for a state, the blocks replayed. When the indexer and the builder have stopped, `head` stops
+moving and the service goes on answering from what is on disk.

@@ -71,6 +71,10 @@ enum Command {
     /// transactions, transactions by hash, the blocks of each event kind. Never writes the log. Prints a
     /// JSON report. Exits 1 if it could not read the log or write the store.
     Index(IndexArgs),
+    /// Serve the account history over HTTP, read-only: an account's transactions, a transaction by hash and an
+    /// account's state at a sealed block or after a transaction, from the log directory, its index and its
+    /// state engine. Listens on 127.0.0.1:8080 by default; stops on SIGTERM or Ctrl-C.
+    Api(risex_indexer::api::ApiArgs),
 }
 
 #[derive(Debug, Args)]
@@ -664,6 +668,7 @@ async fn main() -> eyre::Result<ExitCode> {
         Command::Run(args) => run(args).await,
         Command::Backfill(args) => backfill(args).await,
         Command::Index(args) => index(args).await,
+        Command::Api(args) => risex_indexer::api::run(args).await,
     }
 }
 

@@ -12,8 +12,8 @@ query takes a range. The system around it is described in
 ## Boundaries
 
 - **Depends on** (`Cargo.toml`): `rocksdb`; `risex-log` (`Reader`); `risex-abi` (`decode_raw`, `Event`);
-  `risex-history` (`History`, `apply_block_reporting`, `anchors_dir`); `risex-state` (`Inexact`, order id
-  types); `alloy` primitives, `serde`, `thiserror`, `tracing`.
+  `risex-history` (`History`, `apply_block_reporting`, `anchors_dir`, `Coverage`); `risex-state` (`Inexact`, order id
+  types); `risex-store` (`read_compatible`, for an anchor's registry); `alloy` primitives, `serde`, `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer/src/main.rs` (the `index` subcommand runs `build::build` on a blocking
   task); `bin/risex-audit/src/index.rs` (`stat`, `account`, `tx`, `check`).
 - **I/O and threads**: the crate starts no thread. One process writes through `Index::open`; any number of
@@ -41,9 +41,14 @@ query takes a range. The system around it is described in
 - `Index::blocks_with(topic0, from, to, limit)` and `Index::inexact(user, from, to)` return
   `IndexError::NotCovered` naming the first block outside coverage unless `from..=to` lies inside one
   covered range.
-- `Index::account_txs(user, cursor, newest_first, limit)` and `Index::tx_candidates(hash)` return what the
-  store holds and do not check coverage; the caller states the table's coverage beside the answer
-  (`account_txs` doc) and compares the full hash in the log (`tx_candidates` doc).
+- `Index::account_txs_in(user, from, to, cursor, newest_first, limit)` pages an account's transactions inside
+  blocks `from..=to` and is `IndexError::NotCovered` unless the `acct` table covers the whole range; a cursor
+  outside the range is clamped to its edge. `Index::tx_candidates_covered(hash)` returns the candidates with
+  the `txh` table's covered ranges (`Candidates`), because a hash has no block to check: a miss proves
+  absence only inside those ranges. A service uses these two.
+- `Index::account_txs(user, cursor, newest_first, limit)` and `Index::tx_candidates(hash)` are the raw
+  lookups the audit tools use: they return what the store holds and do not check coverage (the caller
+  states `coverage` beside the answer, and compares the full hash in the log).
 - `Index::user_of(address)`, `pending(address)`, `acct_count(user, pos)`: lookups the builder and the audit
   use.
 - `Index::refresh(&mut self)`: a reader catches up with the writer.
@@ -75,13 +80,20 @@ prefix extractor (4, 8, 4, 4 and 20 bytes) with a prefix bloom filter (`cf_optio
 ### The build loop
 
 1. `drop_stale` removes the tables whose stored coverage carries another builder version.
+1b. `seed_from_anchor`, at the start of every pass: when the newest anchor is not the one last read by this
+   process, its registry (`State::accounts()`) is read into `addr` in one batch that also moves the entries
+   pending under those addresses (`adopt`). An address the store already holds with another user id is
+   `IndexError::RegistryConflict` naming both ids and where each came from; an anchor that cannot be read is a
+   `warn!` and the addresses come from events only. `anchor_registry` and `newest_anchor` are public so that
+   `risex-audit index check` expects the same table.
 2. The sealed segments are listed (`Reader::sealed`). For each, the parts the `acct` coverage lacks are
    indexed by `index_range`, one atomic write per part.
 3. `index_range` reads the blocks once. Each log is decoded with `decode_raw`; a log that does not decode is
    counted and appears under its topic in `kind` only. `named` lists the accounts; `registers` collects
    registrations.
-4. Registrations are applied first: the first registration of an address stands, `addr` is written, and the
-   address's pending entries move to `acct` in the same batch.
+4. Registrations are applied first: `addr` is written for an address the store does not know, and its pending
+   entries move to `acct` in the same batch (`adopt`); an address known with another user id (an earlier
+   event or an anchor) is `RegistryConflict`, never a silent choice.
 5. For each transaction: one `txh` entry; one `acct` entry per named user with the count of its logs (a log
    that names one account twice counts once); for an address with no user id yet, a `pend` entry.
 6. `Index::write` adds the coverage of `acct`, `txh` and `kind` for the range to the same batch.
@@ -164,7 +176,8 @@ otherwise opens the secondary again (`Index::refresh` doc).
 | The engine or the disk fails | `IndexError::Engine` or `Io` | The build ends; nothing half-written is covered. |
 | A stored value does not parse | `IndexError::Corrupt(table)` | Delete the index and rebuild. |
 | A number does not fit its key | `IndexError::Overflow(what)` | The build stops rather than truncate. |
-| An anchor is unreadable, or history fails | A `warn!`; `acct`, `txh`, `kind` go on; `inex` is retried next pass | Nothing for the other tables. |
+| An anchor is unreadable, or history fails | A `warn!`; `acct`, `txh`, `kind` go on; `inex` is retried next pass; addresses come from events only until another anchor appears | Nothing for the other tables. |
+| A registration disagrees with the index or an anchor | `IndexError::RegistryConflict { address, stored, found, origin }`; the build stops | Find which source is wrong; the registry never changes an id. |
 | A reducer error inside the inexact replay | A `warn!`; `inex` covers up to the block before | `inexact` past it is `NotCovered`. |
 | A long-lived reader does not call `refresh` | It answers from an older view | Call `refresh` before reading coverage. |
 
@@ -176,6 +189,10 @@ otherwise opens the secondary again (`Index::refresh` doc).
   under one prefix, address resolution, a reader following the writer, another version, a rebuilt store.
 - `tests/build.rs`: one entry per account per transaction, undecodable logs, order independence, overlap, a
   failed segment, a version change, idempotence, the open segment, the flush.
+- `tests/anchor_addresses.rs`: an anchor resolves an address registered before the log, one that arrives later
+  moves the pending entries, events and an anchor agree or are a named error, any order gives one store, no
+  anchor means events only, a running builder sees a new anchor.
+- `tests/coverage.rs`: the coverage-checked lookups `account_txs_in` and `tx_candidates_covered`.
 - `tests/inexact.rs`: `inex` inside state ranges, at a stop, on resume, without an anchor, on a version
   change, when an anchor arrives, with an unreadable anchor.
 - No benchmarks in this crate.
@@ -190,10 +207,15 @@ otherwise opens the secondary again (`Index::refresh` doc).
 
 The crate has no `shortcut:` comment. From the code and the audit document:
 
-- Until the log reaches the registry's first block, a timeline lacks transactions that name the account
-  only by an address not yet resolved; seeding `addr` from an anchor was measured and not done (audit
-  section 4).
-- `account_txs` and `tx_candidates` do not check coverage themselves (`src/store.rs`).
+- A timeline lacks transactions that name the account only by an address that neither a registration event
+  in the log nor the newest anchor's registry resolves; those wait in `pend` (audit section 4, and the plan 37
+  audit for what remains on mainnet data). A user id is given once and never reused
+  (`AccountRegistry.getOrRegister`, contracts v0.1.30): the seeding relies on it, and a contracts version that
+  changes it would make this wrong.
+- Two registrations of one address with different user ids, from events or from an anchor, stop the build
+  (`RegistryConflict`); before version 2 the first event stood silently.
+- `account_txs` and `tx_candidates` stay raw (the audit tools and their tests rely on that); the checked
+  forms are `account_txs_in` and `tx_candidates_covered`, and nothing stops a caller from using the raw ones.
 - Two event kinds whose topic0 share their first 4 bytes share one `kind` entry and count (`index_range`).
 - An `acct` count above 255 is stored as 255 (`index_range`).
 - `index check` does not look at `inex`, and no real data produced an inexact mark, so the mechanism is

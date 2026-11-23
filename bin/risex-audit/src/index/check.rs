@@ -7,7 +7,11 @@ use std::{
 use alloy::primitives::{Address, B256};
 use eyre::bail;
 use risex_abi::decode_raw;
-use risex_index::{Named, Pos, Table, keys, named, registers};
+use risex_index::{
+    Named, Pos, Table,
+    build::{anchor_registry, newest_anchor},
+    keys, named, registers,
+};
 use risex_log::Reader;
 use serde::Serialize;
 
@@ -122,6 +126,8 @@ type Pending = (Address, u32, u16);
 /// transaction on its own.
 struct Scan {
     users: HashMap<Address, u32>,
+    /// Registrations that disagree with an earlier source for the same address.
+    conflicts: Vec<String>,
     acct: Vec<(u32, u32, u16, u8)>,
     pend: Vec<Pending>,
     txh: Vec<([u8; 8], u32, u16)>,
@@ -129,9 +135,18 @@ struct Scan {
     blocks: u64,
 }
 
-fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
-    let reader = Reader::open(log)?;
+/// The address table of the log: the registry of the newest anchor first, then the registration events, two
+/// sources of one table, with the registrations that disagree with an earlier source.
+fn registry(
+    log: &Path,
+    reader: &Reader,
+    ranges: &[(u64, u64)],
+) -> eyre::Result<(HashMap<Address, u32>, Vec<String>)> {
     let mut users: HashMap<Address, u32> = HashMap::new();
+    let mut conflicts = Vec::new();
+    if let Some(block) = newest_anchor(log)? {
+        users.extend(anchor_registry(log, block)?);
+    }
     for &(from, to) in ranges {
         for block in reader.blocks(from, to) {
             for tx in &block?.txs {
@@ -141,14 +156,26 @@ fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
                         .as_ref()
                         .and_then(registers)
                     {
-                        users.entry(address).or_insert(user);
+                        let known = *users.entry(address).or_insert(user);
+                        if known != user {
+                            conflicts.push(format!(
+                                "{address} is user {known} in the anchor or an earlier event and user {user} in a registration event"
+                            ));
+                        }
                     }
                 }
             }
         }
     }
+    Ok((users, conflicts))
+}
+
+fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
+    let reader = Reader::open(log)?;
+    let (users, conflicts) = registry(log, &reader, ranges)?;
     let mut s = Scan {
         users,
+        conflicts,
         acct: Vec::new(),
         pend: Vec::new(),
         txh: Vec::new(),
@@ -249,6 +276,9 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         }
     }
     let s = scan(&args.log, &ranges)?;
+    for conflict in &s.conflicts {
+        diffs.add(conflict.clone());
+    }
 
     // Whole tables, entry by entry.
     let expected_acct: Vec<((u32, Pos), u8)> = s

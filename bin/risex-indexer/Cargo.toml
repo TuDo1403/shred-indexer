@@ -22,6 +22,7 @@ futures-util = "0.3"
 mimalloc = { version = "0.1", default-features = false }
 risex-feed.workspace = true
 risex-abi.workspace = true
+risex-api.workspace = true
 risex-config.workspace = true
 risex-history.workspace = true
 risex-import.workspace = true

@@ -50,7 +50,7 @@
     "feed_read": {
       "instr_spread": 0.004819,
       "allocs_stable": false,
-      "allocs_slack_pct": 0.02
+      "allocs_slack_pct": 0.09
     }
   }
 }

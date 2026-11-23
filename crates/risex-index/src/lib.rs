@@ -14,13 +14,14 @@ mod names;
 mod store;
 
 pub use names::{Named, named, registers};
-pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
+pub use store::{Batch, Candidates, Index, IndexError, InexactMark, TABLES, Table};
 
 /// The version of the code that fills the tables. A table written by another version is dropped and rebuilt.
 ///
 /// Raise it with any change that alters what a table holds for the same log: the keys, the accounts `named`
-/// finds (a new ABI event, an old one that now decodes), and the reducer, whose reports `inex` is made of.
-pub const BUILDER_VERSION: u32 = 1;
+/// finds (a new ABI event, an old one that now decodes), where addresses are learned from (events; since
+/// version 2 also the registry of an anchor), and the reducer, whose reports `inex` is made of.
+pub const BUILDER_VERSION: u32 = 2;
 
 /// A transaction's position in the log: its block and its index in the block.
 ///

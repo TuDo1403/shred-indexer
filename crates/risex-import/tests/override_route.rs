@@ -41,7 +41,11 @@ async fn the_override_route_reads_every_slot_in_order() {
     let mut rpc = RpcStorage::new(node.url.clone(), 7);
     let words = rpc.words(CONTRACT, &asked).unwrap();
     assert_eq!(words, expected(&map, &asked));
-    assert_eq!(node.calls(), 3, "50,000 + 50,000 + 30,000 slots");
+    assert_eq!(
+        node.calls(),
+        16,
+        "130,000 slots spread over the 16 calls in flight"
+    );
     assert!(node.max_calls_in_flight() <= 16);
     assert_eq!(rpc.route(), Route::Override);
 }
@@ -61,10 +65,11 @@ async fn calls_that_finish_out_of_order_keep_the_slot_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gas_cap_shrinks_the_chunk_and_the_words_are_complete() {
     let (map, asked) = (storage(), slots(60_000));
-    let node = FakeNode::start(map.clone(), CallMode::GasCap(12_000));
+    // 60,000 slots spread over 16 calls are 3,750 a call, which the cap of 3,000 refuses.
+    let node = FakeNode::start(map.clone(), CallMode::GasCap(3_000));
     let mut rpc = RpcStorage::new(node.url.clone(), 7);
     assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
-    assert_eq!(rpc.chunk(), 6_250, "50,000 halved three times");
+    assert_eq!(rpc.chunk(), 1_875, "the 3,750 sent, halved once");
     assert_eq!(rpc.route(), Route::Override);
     assert!(node.max_calls_in_flight() <= 16);
 }
@@ -108,7 +113,7 @@ async fn a_reply_of_the_wrong_length_is_an_error() {
     let mut rpc = RpcStorage::new(node.url, 7);
     let error = format!("{:#}", rpc.words(CONTRACT, &slots(4_000)).unwrap_err());
     assert!(
-        error.contains("expected 128000 bytes (4000 words), got 127968"),
+        error.contains("expected 102400 bytes (3200 words), got 102368"),
         "{error}"
     );
     assert_eq!(
@@ -151,4 +156,14 @@ async fn a_read_that_one_wave_of_batches_covers_stays_on_batches() {
     let asked = slots(3_200);
     assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
     assert_eq!(node.calls(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_is_not_cut_below_one_wave_of_batches() {
+    // 4,000 slots: past the threshold, and 4,000 / 16 is under 3,200, so calls of 3,200 and 800.
+    let (map, asked) = (storage(), slots(4_000));
+    let node = FakeNode::start(map.clone(), CallMode::Honor);
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(node.calls(), 2);
 }

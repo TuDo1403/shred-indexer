@@ -37,7 +37,7 @@ use risex_layout::{
 
 use crate::{
     ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed},
-    reader::{self, OVERRIDE_CHUNK, OVERRIDE_FLOOR, Outcome},
+    reader::{self, OVERRIDE_CHUNK, OVERRIDE_CONCURRENT, OVERRIDE_FLOOR, Outcome},
 };
 
 /// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
@@ -160,8 +160,12 @@ impl Storage for RpcStorage {
                     "reading storage through eth_call overrides"
                 );
             }
+            // Spread over the calls in flight, but not below one wave of batches a call.
+            let wave = self
+                .chunk
+                .min(slots.len().div_ceil(OVERRIDE_CONCURRENT).max(OVERRIDE_MIN));
             let (provider, block, sizing) =
-                (&self.provider, self.block, (self.chunk, self.batch_timeout));
+                (&self.provider, self.block, (wave, self.batch_timeout));
             let read = tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current()
                     .block_on(reader::read_words(provider, contract, block, slots, sizing))
@@ -172,8 +176,8 @@ impl Storage for RpcStorage {
                     self.requests += read.requests;
                     return Ok(read.words);
                 }
-                Outcome::Rejected(message) if self.chunk > OVERRIDE_FLOOR => {
-                    self.chunk = (self.chunk / 2).max(OVERRIDE_FLOOR);
+                Outcome::Rejected(message) if wave > OVERRIDE_FLOOR => {
+                    self.chunk = (wave / 2).max(OVERRIDE_FLOOR);
                     info!(chunk = self.chunk, %message, "the node rejected an override read: trying fewer slots a call");
                 }
                 Outcome::Rejected(message) => {

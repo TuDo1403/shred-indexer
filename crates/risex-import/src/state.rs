@@ -34,11 +34,13 @@ use crate::{
         ACCOUNT_REGISTRY, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO, TOKEN,
         TRADING_ACCOUNT, key, signed,
     },
+    reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT},
 };
 
 /// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
-/// costs.
-const CHUNK: usize = 20_000;
+/// costs. It is a whole wave of the override route's calls (50,000 slots, 16 in flight), because the calls
+/// of this helper run one after another: asking for fewer leaves calls in flight idle.
+pub const CHUNK: usize = OVERRIDE_CHUNK * OVERRIDE_CONCURRENT;
 
 /// Where the state lives and what cannot be enumerated from storage.
 #[derive(Debug, Clone, Copy)]

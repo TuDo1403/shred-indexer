@@ -44,6 +44,6 @@ async fn patient_by_default_uses_the_override() {
     let words = patient.words(CONTRACT, &slots(4_000)).unwrap();
     assert_eq!(words.len(), 4_000);
     assert_eq!(words[2], U256::from(2));
-    assert_eq!(node.calls(), 1);
-    assert_eq!(node.batches(), 1, "the spot check");
+    assert_eq!(node.calls(), 2, "calls of 3,200 and 800 slots");
+    assert_eq!(node.batches(), 2, "a spot check each");
 }

@@ -43,6 +43,7 @@ crates/
   risex-log       the event log: every sealed block's logs, append-only
   risex-history   the state at any past block, from anchors and the log
   risex-index     lookups over the log (RocksDB), rebuildable
+  risex-api       the read layer of the account history service over the log, the index and the state engine (no HTTP)
   risex-import    the whole state read out of the contracts' raw storage at one block
   risex-testkit   the replay fixture and the builders over it, for tests and benchmarks only
 bin/
@@ -242,8 +243,14 @@ flowchart LR
 - **Indexes** answer where in the log to find an account's transactions, a transaction by hash and the
   blocks of an event kind. They are derived and can be deleted and rebuilt. A range query by event kind is
   answered only inside the ranges the table's coverage lists, and a range not wholly covered is an error,
-  never a short answer; the lookups by account and by hash do not check coverage themselves
-  (`docs/audit/2026-11-index-store.md`).
+  never a short answer; the checked lookups by account (`account_txs_in`) and by hash
+  (`tx_candidates_covered`) do the same, and the raw ones the audit tools use do not
+  (`docs/audit/2026-11-index-store.md`). The index learns addresses from the registry of the newest anchor
+  as well as from registration events.
+- **The read layer** (`risex-api`) answers for an account every transaction it took part in, what a
+  transaction did, and the account's state at a sealed point, from the three read-only handles above, exactly
+  or refused: the open segment's tail is read from the log with the builder's naming rule, a range no source
+  covers is `not_covered`, and a part of the log the index has not caught up on is listed as a gap.
 
 ## 7. Threads and what may block what
 

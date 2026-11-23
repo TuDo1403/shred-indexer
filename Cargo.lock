@@ -3911,6 +3911,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-api"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "risex-abi",
+ "risex-history",
+ "risex-index",
+ "risex-log",
+ "risex-source",
+ "risex-state",
+ "risex-store",
+ "risex-views",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "risex-audit"
 version = "0.1.0"
 dependencies = [

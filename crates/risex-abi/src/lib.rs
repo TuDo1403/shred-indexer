@@ -87,6 +87,28 @@ static NAMES: LazyLock<HashMap<B256, String, RandomState>> = LazyLock::new(|| {
     names
 });
 
+/// The ABI definition of every event [`decode`] accepts, by topic0: the names and types of its fields, for a
+/// reader that shows a log's fields without a generated type. Built on first use, so decoding does not pay
+/// for it.
+static DEFINITIONS: LazyLock<HashMap<B256, AbiEvent, RandomState>> = LazyLock::new(|| {
+    let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
+        .expect("embedded risex_events.json is a list of ABI events");
+    let mut definitions: HashMap<B256, AbiEvent, RandomState> =
+        events.into_iter().map(|e| (e.selector(), e)).collect();
+    let stork = AbiEvent::parse(
+        "event ValueUpdate(bytes32 indexed id, uint64 timestampNs, int192 quantizedValue)",
+    )
+    .expect("the Stork event declaration parses");
+    definitions.insert(ValueUpdate::SIGNATURE_HASH, stork);
+    definitions
+});
+
+/// The ABI definition of the event with this topic0 (its field names, types and which are indexed), for
+/// everything [`decode`] accepts; `None` otherwise.
+pub fn abi_event(topic0: &B256) -> Option<&'static AbiEvent> {
+    DEFINITIONS.get(topic0)
+}
+
 /// Name of the event with this topic0, for example `"PlaceOrder"`. `None` when [`decode`] would report
 /// [`DecodeError::UnknownTopic`].
 pub fn event_name(topic0: &B256) -> Option<&'static str> {

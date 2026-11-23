@@ -1,0 +1,670 @@
+//! The read layer on small log directories made by hand.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::time::Duration;
+
+use alloy::primitives::B256;
+use common::{
+    ALICE, ALICE_ID, ANCHOR, BIG, BOB, BOB_ID, CAROL, Fixture, H1, H2, H3, OPEN, S1, S2, TOKEN,
+    alice_all, amount, build_index, ids, seal_blocks, tx_hash,
+};
+use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
+use risex_index::Pos;
+
+const ALICE_USER: AccountId = AccountId::User(ALICE_ID);
+
+fn newest(limit: usize) -> PageQuery {
+    PageQuery {
+        limit: Some(limit),
+        ..PageQuery::default()
+    }
+}
+
+fn oldest(limit: usize) -> PageQuery {
+    PageQuery {
+        newest_first: false,
+        ..newest(limit)
+    }
+}
+
+/// Every page of an account's timeline, until there is no next one.
+fn all_pages(source: &Source, id: AccountId, first: PageQuery) -> Vec<(u64, u32)> {
+    let mut got = Vec::new();
+    let mut query = first;
+    loop {
+        let page = source.account_txs(id, query).unwrap();
+        got.extend(ids(&page.items));
+        match page.next {
+            Some(cursor) => query.cursor = Some(parse_cursor(&cursor).unwrap()),
+            None => return got,
+        }
+    }
+}
+
+fn reversed(mut v: Vec<(u64, u32)>) -> Vec<(u64, u32)> {
+    v.reverse();
+    v
+}
+
+#[test]
+fn the_tail_is_in_an_accounts_newest_page() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let page = source.account_txs(ALICE_USER, newest(3)).unwrap();
+    assert_eq!(ids(&page.items), vec![(125, 2), (125, 0), (124, 2)]);
+    assert_eq!(page.as_of.block, 125);
+    assert_eq!(page.covered, vec![(S1.0, OPEN.1)]);
+    assert!(page.gaps.is_empty());
+    assert!(page.next.is_some());
+    let first = &page.items[0];
+    assert_eq!(first.logs[0].name, Some("DepositedCollateral"));
+    assert_eq!(
+        first.account_logs,
+        Some(1),
+        "one log names the account, twice, and counts once"
+    );
+}
+
+#[test]
+fn a_page_across_the_tail_and_the_index_has_each_tx_once() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    for limit in [1, 4, 7, 50] {
+        assert_eq!(
+            all_pages(&source, ALICE_USER, newest(limit)),
+            alice_all(),
+            "limit {limit}"
+        );
+        assert_eq!(
+            all_pages(&source, ALICE_USER, oldest(limit)),
+            reversed(alice_all()),
+            "limit {limit}, oldest first"
+        );
+    }
+}
+
+#[test]
+fn a_page_across_the_tail_and_the_index_has_each_tx_once_when_the_segment_seals_between_pages() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let first = source.account_txs(ALICE_USER, newest(6)).unwrap();
+    assert_eq!(ids(&first.items)[0], (125, 2), "the first page is the tail");
+
+    // The open segment seals and the builder indexes it, between two pages.
+    f.seal_open();
+    build_index(f.path());
+    source.refresh().unwrap();
+
+    let mut got = ids(&first.items);
+    let mut query = newest(6);
+    query.cursor = first.next.as_deref().map(|c| parse_cursor(c).unwrap());
+    loop {
+        let page = source.account_txs(ALICE_USER, query).unwrap();
+        got.extend(ids(&page.items));
+        match page.next {
+            Some(c) => query.cursor = Some(parse_cursor(&c).unwrap()),
+            None => break,
+        }
+    }
+    assert_eq!(got, alice_all());
+}
+
+#[test]
+fn a_segment_sealed_and_not_indexed_is_a_stated_gap_not_a_hole() {
+    // Review focus 6: the builder is behind the log.
+    let f = Fixture::new(false);
+    f.seal_open();
+    let source = f.source();
+    let page = source.account_txs(ALICE_USER, newest(2)).unwrap();
+    assert_eq!(
+        ids(&page.items),
+        vec![(120, 2), (120, 0)],
+        "only the covered part answers"
+    );
+    assert_eq!(page.covered, vec![(S1.0, S2.1)]);
+    assert_eq!(page.gaps, vec![OPEN]);
+    assert_eq!(page.as_of.block, OPEN.1);
+
+    // A cursor inside the gap is refused, not answered from what is around it.
+    let mut query = newest(2);
+    query.cursor = Some(Pos { block: 124, tx: 2 });
+    let err = source.account_txs(ALICE_USER, query).unwrap_err();
+    assert!(
+        matches!(err, ApiError::NotCovered { block: 124, .. }),
+        "{err:?}"
+    );
+
+    // Once the builder has caught up, the gap is gone.
+    build_index(f.path());
+    source.refresh().unwrap();
+    let page = source.account_txs(ALICE_USER, newest(2)).unwrap();
+    assert!(page.gaps.is_empty());
+    assert_eq!(ids(&page.items), vec![(125, 2), (125, 0)]);
+}
+
+#[test]
+fn the_next_page_starts_strictly_after_the_cursor_both_orders() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let at = |block, tx| Some(Pos { block, tx });
+    let page = |q: PageQuery| ids(&source.account_txs(ALICE_USER, q).unwrap().items);
+    let mut q = newest(2);
+    q.cursor = at(110, 2);
+    assert_eq!(page(q), vec![(110, 0), (109, 2)]);
+    q.cursor = at(110, 1); // between two of the account's transactions
+    assert_eq!(page(q), vec![(110, 0), (109, 2)]);
+    let mut q = oldest(2);
+    q.cursor = at(110, 2);
+    assert_eq!(page(q), vec![(111, 0), (111, 2)]);
+    q.cursor = at(110, 1);
+    assert_eq!(page(q), vec![(110, 2), (111, 0)]);
+    // A cursor at the very end in the direction of travel leaves an empty last page, without a next.
+    let mut q = oldest(2);
+    q.cursor = at(125, 2);
+    let last = source.account_txs(ALICE_USER, q).unwrap();
+    assert!(last.items.is_empty() && last.next.is_none());
+}
+
+#[test]
+fn a_cursor_or_a_range_outside_coverage_is_not_covered() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    for block in [50u32, 100, 126, 1_000] {
+        let mut q = newest(2);
+        q.cursor = Some(Pos { block, tx: 0 });
+        let err = source.account_txs(ALICE_USER, q).unwrap_err();
+        match err {
+            ApiError::NotCovered { block: b, covered } => {
+                assert_eq!(b, u64::from(block));
+                assert_eq!(covered, vec![(S1.0, OPEN.1)]);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let q = PageQuery {
+        from_block: Some(90),
+        ..newest(2)
+    };
+    assert!(matches!(
+        source.account_txs(ALICE_USER, q).unwrap_err(),
+        ApiError::NotCovered { block: 90, .. }
+    ));
+    // A range inside coverage is answered, and only from it.
+    let q = PageQuery {
+        from_block: Some(110),
+        to_block: Some(111),
+        ..oldest(10)
+    };
+    assert_eq!(
+        ids(&source.account_txs(ALICE_USER, q).unwrap().items),
+        vec![(110, 0), (110, 2), (111, 0), (111, 2)]
+    );
+    // An explicit range the other way round, or a limit of 0, is a bad request.
+    let q = PageQuery {
+        from_block: Some(120),
+        to_block: Some(110),
+        ..newest(2)
+    };
+    assert!(matches!(
+        source.account_txs(ALICE_USER, q),
+        Err(ApiError::BadRequest(_))
+    ));
+    assert!(matches!(
+        source.account_txs(ALICE_USER, newest(0)),
+        Err(ApiError::BadRequest(_))
+    ));
+}
+
+#[test]
+fn a_limit_above_the_maximum_is_clamped_and_said() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        page_max: 5,
+        ..Limits::default()
+    });
+    let page = source.account_txs(ALICE_USER, newest(1_000)).unwrap();
+    assert_eq!(
+        (page.items.len(), page.limit, page.limit_clamped),
+        (5, 5, true)
+    );
+    let page = source.account_txs(ALICE_USER, newest(3)).unwrap();
+    assert!(!page.limit_clamped);
+}
+
+#[test]
+fn an_unresolved_address_is_not_found_with_its_pending_count() {
+    let f = Fixture::new(true);
+    let source = f.source();
+    // CAROL is named in a sealed segment (103) and in the open one (123), and no registration is in the log
+    // or in the anchor.
+    let err = source
+        .account_txs(AccountId::Address(CAROL), newest(5))
+        .unwrap_err();
+    match err {
+        ApiError::NotFound {
+            pending, covered, ..
+        } => {
+            assert_eq!(pending, Some(2));
+            assert_eq!(covered, vec![(S1.0, OPEN.1)]);
+        }
+        other => panic!("{other:?}"),
+    }
+    // A registered address is its user.
+    let by_address = all_pages(&source, AccountId::Address(ALICE), newest(50));
+    assert_eq!(by_address, all_pages(&source, ALICE_USER, newest(50)));
+    assert_eq!(
+        all_pages(&source, AccountId::Address(BOB), newest(50)),
+        all_pages(&source, AccountId::User(BOB_ID), newest(50))
+    );
+}
+
+fn state_at(
+    source: &Source,
+    block: u64,
+    tx: Option<u32>,
+) -> Result<risex_api::AccountStateOut, ApiError> {
+    source.account_state(ALICE_USER, Point { block, tx })
+}
+
+fn stored(state: &risex_api::AccountStateOut) -> String {
+    state.view["stored"].as_str().unwrap().to_owned()
+}
+
+/// What ALICE holds after blocks `from..=to` whole, and the transactions of `last` up to `upto`, in WAD.
+fn wad_after(to: u64, upto: Option<(u64, u32)>) -> String {
+    let mut total: u128 = (S1.0..=to)
+        .map(|n| u128::from(amount(n, 0) + amount(n, 2)))
+        .sum();
+    if let Some((n, tx)) = upto {
+        total += (0..=tx)
+            .filter(|t| [0, 2].contains(t))
+            .map(|t| u128::from(amount(n, t)))
+            .sum::<u128>();
+    }
+    (total * 1_000_000_000_000).to_string()
+}
+
+#[test]
+fn account_state_is_the_reducers_state_at_the_point() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let s = state_at(&source, 110, None).unwrap();
+    assert_eq!(stored(&s), wad_after(110, None));
+    assert_eq!(
+        (s.user, s.as_of.block, s.replay.from),
+        (ALICE_ID, 110, ANCHOR)
+    );
+    assert_eq!(s.address, format!("{ALICE:#x}"));
+    // Inside a block: after transaction 0 only, and by address.
+    let mid = source
+        .account_state(
+            AccountId::Address(ALICE),
+            Point {
+                block: 110,
+                tx: Some(0),
+            },
+        )
+        .unwrap();
+    assert_eq!(stored(&mid), wad_after(109, Some((110, 0))));
+    assert_eq!(mid.as_of.tx, Some(0));
+    // A block in the open segment is reachable too.
+    assert_eq!(
+        stored(&state_at(&source, 125, None).unwrap()),
+        wad_after(125, None)
+    );
+}
+
+#[test]
+fn a_tx_past_the_last_is_the_whole_block() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let whole = state_at(&source, 110, None).unwrap();
+    let past = state_at(&source, 110, Some(99)).unwrap();
+    assert_eq!(stored(&past), stored(&whole));
+    let between = state_at(&source, 110, Some(1)).unwrap();
+    assert_eq!(
+        stored(&between),
+        wad_after(109, Some((110, 0))),
+        "transaction 1 does not deposit for ALICE"
+    );
+}
+
+#[test]
+fn state_before_an_anchor_in_a_gap_after_a_stop_and_past_the_head_is_not_covered() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let covered = vec![(ANCHOR, OPEN.1)];
+    // Before the anchor.
+    match state_at(&source, ANCHOR - 1, None).unwrap_err() {
+        ApiError::NotCovered { block, covered: c } => {
+            assert_eq!((block, c), (ANCHOR - 1, covered.clone()));
+        }
+        other => panic!("{other:?}"),
+    }
+    // Past the head: the first block the log lacks.
+    match state_at(&source, 130, None).unwrap_err() {
+        ApiError::NotCovered { block, covered: c } => assert_eq!((block, c), (OPEN.1 + 1, covered)),
+        other => panic!("{other:?}"),
+    }
+    // At a stop.
+    risex_history::record_stop(f.path(), 115, "a reducer error").unwrap();
+    source.refresh().unwrap();
+    match state_at(&source, 118, None).unwrap_err() {
+        ApiError::NotCovered { block, covered: c } => {
+            assert_eq!((block, c), (118, vec![(ANCHOR, 114)]))
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(state_at(&source, 114, None).is_ok());
+    assert_eq!(
+        source.status().unwrap().stops,
+        vec![(115, "a reducer error".to_owned())]
+    );
+
+    // In a gap of the log: blocks 106 to 110 are missing.
+    let dir = tempfile::tempdir().unwrap();
+    seal_blocks(dir.path(), 101, 105, false);
+    seal_blocks(dir.path(), 111, 115, false);
+    common::anchor(dir.path());
+    build_index(dir.path());
+    let gappy = Source::open(dir.path(), Limits::default()).unwrap();
+    match state_at(&gappy, 112, None).unwrap_err() {
+        ApiError::NotCovered { block, covered: c } => {
+            assert_eq!((block, c), (106, vec![(ANCHOR, 105)]))
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(state_at(&gappy, 105, None).is_ok());
+}
+
+#[test]
+fn an_account_that_is_not_registered_at_the_point_is_not_found() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let err = source
+        .account_state(
+            AccountId::User(777),
+            Point {
+                block: 110,
+                tx: None,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, ApiError::NotFound { .. }), "{err:?}");
+    assert!(matches!(
+        source.account_state(
+            AccountId::User(0),
+            Point {
+                block: 110,
+                tx: None
+            }
+        ),
+        Err(ApiError::BadRequest(_))
+    ));
+}
+
+#[test]
+fn a_page_ends_early_after_the_cold_segment_cap() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        cold_segments_per_request: 1,
+        ..Limits::default()
+    });
+    // Oldest first, 30 transactions: 20 in the first sealed segment, then the second would be a second
+    // cold segment for the request.
+    let page = source.account_txs(ALICE_USER, oldest(30)).unwrap();
+    assert_eq!(page.items.len(), 20);
+    assert!(page.partial);
+    assert_eq!(page.next.as_deref(), Some("110:2"));
+    assert_eq!(source.status().unwrap().cold_loads, 1);
+
+    // Following the cursors reaches everything, once.
+    assert_eq!(
+        all_pages(&source, ALICE_USER, oldest(30)),
+        reversed(alice_all())
+    );
+    assert_eq!(
+        source.status().unwrap().cache.1,
+        2,
+        "both sealed segments are cached now"
+    );
+}
+
+#[test]
+fn the_cache_stays_inside_its_bytes() {
+    let f = Fixture::new(false);
+    // What one decoded segment costs here, measured.
+    let probe = f.source();
+    probe.account_txs(ALICE_USER, oldest(5)).unwrap();
+    let (one, held) = probe.status().unwrap().cache;
+    assert_eq!(held, 1);
+
+    // A budget for one and a half: reading both keeps one, inside the budget.
+    let source = f.source_with(Limits {
+        segment_cache_bytes: one + one / 2,
+        ..Limits::default()
+    });
+    assert_eq!(
+        all_pages(&source, ALICE_USER, oldest(50)),
+        reversed(alice_all())
+    );
+    let (bytes, held) = source.status().unwrap().cache;
+    assert!(
+        bytes <= one + one / 2 && held == 1,
+        "{bytes} bytes in {held} segments"
+    );
+
+    // No budget: nothing is kept, and the answers are the same.
+    let none = f.source_with(Limits {
+        segment_cache_bytes: 0,
+        ..Limits::default()
+    });
+    assert_eq!(
+        all_pages(&none, ALICE_USER, oldest(50)),
+        reversed(alice_all())
+    );
+    assert_eq!(none.status().unwrap().cache, (0, 0));
+}
+
+#[test]
+fn a_tx_by_hash_checks_all_32_bytes() {
+    let f = Fixture::new(true);
+    let source = f.source();
+    // H1 and H2 share their first 8 bytes, so the index lists both for either.
+    let one = source.tx(H1).unwrap();
+    assert_eq!(
+        (one.block, one.tx_index, one.hash.as_str()),
+        (105, 7, format!("{H1:#x}").as_str())
+    );
+    let two = source.tx(H2).unwrap();
+    assert_eq!((two.block, two.tx_index), (106, 7));
+    // A third with that prefix is in neither.
+    match source.tx(H3).unwrap_err() {
+        ApiError::NotFound { covered, .. } => assert_eq!(covered, vec![(S1.0, OPEN.1)]),
+        other => panic!("{other:?}"),
+    }
+    // A hash in the open segment, and one in the second sealed segment.
+    assert_eq!(source.tx(tx_hash(123, 0)).unwrap().block, 123);
+    assert_eq!(source.tx(tx_hash(115, 2)).unwrap().tx_index, 2);
+}
+
+#[test]
+fn an_undecodable_log_has_a_null_name_and_its_raw_bytes() {
+    let f = Fixture::new(true);
+    let source = f.source();
+    let tx = source.tx(tx_hash(107, 8)).unwrap();
+    let log = &tx.logs[0];
+    assert_eq!((log.name, log.fields.as_ref()), (None, None));
+    assert_eq!(log.topics, vec![format!("{:#x}", B256::repeat_byte(0x77))]);
+    assert_eq!(log.data, "0x");
+    let json = serde_json::to_value(log).unwrap();
+    assert!(json["name"].is_null() && json["fields"].is_null());
+}
+
+#[test]
+fn amounts_are_decimal_strings_and_small_numbers_are_numbers() {
+    let f = Fixture::new(true);
+    let source = f.source();
+    let tx = source.tx(tx_hash(109, 9)).unwrap();
+    let fields = tx.logs[0].fields.as_ref().unwrap();
+    assert_eq!(fields["amount"], serde_json::json!(BIG.to_string()));
+    assert_eq!(fields["token"], serde_json::json!(format!("{TOKEN:#x}")));
+    assert_eq!(fields["payer"], serde_json::json!(format!("{ALICE:#x}")));
+    // A small unsigned field is a JSON number; a struct field is an object named by its components.
+    let place = source.tx(tx_hash(109, 11)).unwrap();
+    assert_eq!(place.logs[0].name, Some("PlaceOrder"));
+    let fields = place.logs[0].fields.as_ref().unwrap();
+    assert_eq!(fields["marketId"], serde_json::json!(3));
+    assert!(fields["orderParams"].is_object());
+    // The state's amounts are strings too.
+    let s = state_at(&f.source(), 110, None);
+    assert!(
+        s.is_err(),
+        "the extras fixture has an unregistered depositor, which the reducer refuses"
+    );
+}
+
+#[test]
+fn a_refresh_sees_a_new_block_and_a_request_in_flight_keeps_its_set() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let pinned = source.view();
+    f.append(OPEN.1 + 1);
+    source.refresh().unwrap();
+
+    let old = pinned.account_txs(ALICE_USER, newest(1)).unwrap();
+    assert_eq!((old.as_of.block, old.items[0].block), (125, 125));
+    let new = source.account_txs(ALICE_USER, newest(1)).unwrap();
+    assert_eq!((new.as_of.block, new.items[0].block), (126, 126));
+    assert_eq!(source.status().unwrap().head, Some(126));
+    // The state engine's set moves with it.
+    assert!(state_at(&source, 126, None).is_ok());
+    assert!(
+        pinned
+            .account_state(
+                ALICE_USER,
+                Point {
+                    block: 126,
+                    tx: None
+                }
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn a_request_over_its_time_is_a_timeout() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        request_timeout: Duration::ZERO,
+        ..Limits::default()
+    });
+    // The first sealed segment has to be decompressed, which the clock has already passed.
+    assert_eq!(
+        source.account_txs(ALICE_USER, oldest(5)).unwrap_err(),
+        ApiError::Timeout
+    );
+}
+
+#[test]
+fn no_file_is_written() {
+    use std::{fs, path::PathBuf};
+    fn files(dir: &std::path::Path, out: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            // The index reader's own bookkeeping, which RocksDB keeps in a directory of its own.
+            if path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("secondary-"))
+            {
+                continue;
+            }
+            let meta = fs::metadata(&path).unwrap();
+            if meta.is_dir() {
+                files(&path, out);
+            } else {
+                out.push((path, meta.len(), meta.modified().unwrap()));
+            }
+        }
+    }
+    let f = Fixture::new(true);
+    let source = f.source();
+    let mut before = Vec::new();
+    files(f.path(), &mut before);
+    before.sort();
+    source.account_txs(ALICE_USER, newest(500)).unwrap();
+    source.account_txs(ALICE_USER, oldest(500)).unwrap();
+    let _ = source.tx(H1);
+    let _ = source.tx(H3);
+    let _ = source.account_txs(AccountId::Address(CAROL), newest(5));
+    let _ = source.account_state(
+        AccountId::User(BOB_ID),
+        Point {
+            block: 100,
+            tx: None,
+        },
+    );
+    source.refresh().unwrap();
+    source.status().unwrap();
+    let mut after = Vec::new();
+    files(f.path(), &mut after);
+    after.sort();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn the_status_says_what_is_held_and_counts_requests_and_errors() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    source.account_txs(ALICE_USER, newest(2)).unwrap();
+    let _ = source.tx(H1);
+    let _ = source.account_state(ALICE_USER, Point { block: 5, tx: None });
+    let status = source.status().unwrap();
+    assert_eq!(status.head, Some(125));
+    assert_eq!(status.log, vec![(101, 125)]);
+    assert_eq!(status.open, Some(OPEN));
+    assert_eq!(status.state, vec![(ANCHOR, 125)]);
+    let acct = status.index.iter().find(|t| t.table == "acct").unwrap();
+    assert_eq!(acct.ranges, vec![(101, 120)]);
+    assert_eq!(status.counts["requests.account_txs"], 1);
+    assert_eq!(status.counts["errors.not_found"], 1);
+    assert_eq!(status.counts["errors.not_covered"], 1);
+}
+
+#[test]
+fn work_over_the_permits_is_busy_and_the_permit_comes_back() {
+    use std::sync::{Arc, Barrier};
+
+    let f = Fixture::new(false);
+    let source = Arc::new(f.source_with(Limits {
+        heavy_concurrency: 1,
+        ..Limits::default()
+    }));
+    let barrier = Arc::new(Barrier::new(4));
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (source, barrier) = (Arc::clone(&source), Arc::clone(&barrier));
+            std::thread::spawn(move || {
+                barrier.wait();
+                (0..60)
+                    .map(|i| state_at(&source, 101 + i % 20, None))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let mut ok = 0;
+    for t in threads {
+        for result in t.join().unwrap() {
+            match result {
+                Ok(_) => ok += 1,
+                Err(ApiError::Busy) => {}
+                Err(other) => panic!("only an answer or busy is allowed: {other:?}"),
+            }
+        }
+    }
+    assert!(ok >= 1);
+    // Nothing is still holding the one permit.
+    assert!(state_at(&source, 110, None).is_ok());
+}

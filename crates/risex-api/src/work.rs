@@ -1,0 +1,74 @@
+//! What one request has used against its bounds, and the permits for heavy work.
+
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
+
+use crate::{ApiError, source::Shared};
+
+/// One of the permits for work that decompresses or replays; given back when dropped.
+pub(crate) struct Permit<'a>(&'a AtomicUsize);
+
+impl<'a> Permit<'a> {
+    pub(crate) fn try_acquire(counter: &'a AtomicUsize, max: usize) -> Option<Self> {
+        let mut now = counter.load(Ordering::Acquire);
+        loop {
+            if now >= max {
+                return None;
+            }
+            match counter.compare_exchange(now, now + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(Self(counter)),
+                Err(seen) => now = seen,
+            }
+        }
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// What one request has used, against its bounds.
+pub(crate) struct Work<'a> {
+    shared: &'a Shared,
+    pub(crate) started: Instant,
+    pub(crate) cold: usize,
+    pub(crate) cap: usize,
+    permit: Option<Permit<'a>>,
+}
+
+impl<'a> Work<'a> {
+    pub(crate) fn new(shared: &'a Shared, cap: usize) -> Self {
+        Self {
+            shared,
+            started: Instant::now(),
+            cold: 0,
+            cap,
+            permit: None,
+        }
+    }
+
+    pub(crate) fn check_time(&self) -> Result<(), ApiError> {
+        if self.started.elapsed() > self.shared.limits.request_timeout {
+            return Err(ApiError::Timeout);
+        }
+        Ok(())
+    }
+
+    /// Takes the request's permit, once: `Busy` when every permit is out.
+    pub(crate) fn heavy(&mut self) -> Result<(), ApiError> {
+        if self.permit.is_none() {
+            self.permit = Some(
+                Permit::try_acquire(
+                    &self.shared.heavy,
+                    self.shared.limits.heavy_concurrency.max(1),
+                )
+                .ok_or(ApiError::Busy)?,
+            );
+        }
+        Ok(())
+    }
+}

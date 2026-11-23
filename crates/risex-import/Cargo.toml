@@ -17,6 +17,7 @@ risex-config.workspace = true
 risex-layout.workspace = true
 risex-state.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing = "0.1"
 url = "2"

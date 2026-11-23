@@ -8,7 +8,7 @@ use eyre::WrapErr;
 use risex_config::load_tokens;
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
 use risex_import::{
-    import::ImportCtx,
+    import::{ImportCtx, Route},
     state::{Patient, read_relayers},
 };
 use risex_source::{BlockSource, RpcSource};
@@ -30,6 +30,10 @@ pub struct BootstrapArgs {
     /// Where the snapshot is written.
     #[arg(long)]
     pub out: PathBuf,
+    /// Read storage by `eth_getStorageAt` batches only: the route before the `eth_call` override, kept to
+    /// compare the two (the snapshots must not differ) and for a node that has no overrides.
+    #[arg(long)]
+    pub http_batches: bool,
 }
 
 /// Runs the `bootstrap` command: imports the state at one block, writes it as a snapshot and prints the
@@ -49,7 +53,12 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
         .wrap_err_with(|| format!("header of block {}", args.block))?;
 
     let started = Instant::now();
-    let mut storage = Patient::new(args.chain.rpc, args.block);
+    let route = if args.http_batches {
+        Route::Batches
+    } else {
+        Route::Override
+    };
+    let mut storage = Patient::new(args.chain.rpc, args.block).with_route(route);
     let ctx = BootstrapCtx {
         import: ImportCtx {
             roots: &roots,

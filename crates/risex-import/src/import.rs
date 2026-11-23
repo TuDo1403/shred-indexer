@@ -5,20 +5,10 @@
 //! bitmaps, so an entry no bitmap names is still read. What the mirror does not port fails the import:
 //! an entry without metadata (a legacy entry) and the sentinel claimed counter.
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    future::Future,
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use alloy::{
-    eips::BlockNumberOrTag,
-    primitives::{Address, B256, I256, U256, keccak256},
-    providers::{Provider, RootProvider},
-    rpc::client::BatchRequest,
-};
-use eyre::{WrapErr, bail, ensure, eyre};
-use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
+use alloy::primitives::{Address, B256, I256, U256, keccak256};
+use eyre::{bail, ensure, eyre};
 use risex_config::Emitters;
 use risex_state::{
     book::{Book, Level, Order, Segment},
@@ -26,7 +16,6 @@ use risex_state::{
     ids::RestingOrderId,
     oracle::Oracle,
 };
-use url::Url;
 
 use risex_layout::{
     layout::Layout,
@@ -40,115 +29,13 @@ use crate::ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCO
 /// `quantizedValue << 64 | timestampNs`.
 const STORK_VALUES_SLOT: u8 = 3;
 
-/// `eth_getStorageAt` calls sent as one JSON-RPC batch.
-const BATCH: usize = 100;
-/// Batches in flight at once. A book is tens of thousands of slots, most of them user bitmaps. The archive
-/// node answers a batch in about two seconds whatever the load, so throughput is this over two per second
-/// (measured 2026-11-12 at 8, 32 and 64).
-const CONCURRENT_BATCHES: usize = 32;
-/// A batch the node has not answered in this long has failed, and is tried again. The HTTP client has no
-/// timeout of its own: a node that accepts the connection and never answers would otherwise hold the whole
-/// import, and a service's start, for good. A batch takes about two seconds.
-pub const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
-/// requests and the archive node resets a connection now and then.
-pub async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = eyre::Result<T>>,
-{
-    let mut failures = 0;
-    loop {
-        match call().await {
-            Ok(value) => return Ok(value),
-            Err(e) if failures == 3 => return Err(e),
-            Err(_) => {
-                failures += 1;
-                tokio::time::sleep(Duration::from_millis(500 * failures)).await;
-            }
-        }
-    }
-}
-
 /// Reads storage words. The importer never sees the network.
 pub trait Storage {
     /// The words at `slots` of `contract`, in the same order.
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>>;
 }
 
-/// `eth_getStorageAt` at one block number, in JSON-RPC batches of 100.
-///
-/// The trait is synchronous, so each batch blocks the calling thread: use it from a multi-threaded tokio
-/// runtime only.
-#[derive(Debug)]
-pub struct RpcStorage {
-    provider: RootProvider,
-    block: u64,
-    requests: u32,
-    batch_timeout: Duration,
-}
-
-impl RpcStorage {
-    /// Storage of the chain behind `rpc` as of the end of `block`.
-    pub fn new(rpc: Url, block: u64) -> Self {
-        Self {
-            provider: RootProvider::<alloy::network::Ethereum>::new_http(rpc),
-            block,
-            requests: 0,
-            batch_timeout: BATCH_TIMEOUT,
-        }
-    }
-
-    /// The same, with a batch given up on after `timeout` instead of [`BATCH_TIMEOUT`].
-    #[must_use]
-    pub const fn with_batch_timeout(mut self, timeout: Duration) -> Self {
-        self.batch_timeout = timeout;
-        self
-    }
-
-    /// HTTP requests sent so far.
-    pub const fn requests(&self) -> u32 {
-        self.requests
-    }
-}
-
-impl Storage for RpcStorage {
-    fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
-        let block = BlockNumberOrTag::Number(self.block);
-        let (provider, limit) = (&self.provider, self.batch_timeout);
-        // `buffered` keeps the batches, and so the words, in slot order.
-        let batches = stream::iter(slots.chunks(BATCH))
-            .map(|chunk| {
-                retry(move || async move {
-                    let read = async {
-                        let mut batch = BatchRequest::new(provider.client());
-                        let calls = chunk
-                            .iter()
-                            .map(|slot| {
-                                batch.add_call::<_, U256>(
-                                    "eth_getStorageAt",
-                                    &(contract, slot, block),
-                                )
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        batch.send().await?;
-                        eyre::Ok(try_join_all(calls).await?)
-                    };
-                    tokio::time::timeout(limit, read)
-                        .await
-                        .wrap_err_with(|| format!("no answer within {limit:?}"))?
-                })
-            })
-            .buffered(CONCURRENT_BATCHES)
-            .try_collect::<Vec<_>>();
-        let fetched =
-            tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(batches))
-                .wrap_err_with(|| format!("storage of {contract} at block {}", self.block))?;
-        self.requests += fetched.len() as u32;
-        Ok(fetched.into_iter().flatten().collect())
-    }
-}
+pub use crate::rpc::{BATCH_TIMEOUT, Route, RpcStorage, retry};
 
 /// A fixed map, for tests and for reading a recorded pre-state. A slot it does not hold reads as zero.
 #[derive(Debug, Default)]

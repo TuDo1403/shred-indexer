@@ -18,7 +18,8 @@ nothing live, repairs nothing, and never fills in a value it could not read.
 
 | Call | Used by | Source |
 |---|---|---|
-| `eth_getStorageAt` at one block number, batches of 100, 32 batches in flight | `bootstrap`, `replay` | `import.rs::RpcStorage` |
+| `eth_call` with the 26-byte slot reader as a code override, 50,000 slots a call, 16 calls in flight (falls back to the next row) | `bootstrap`, `replay` | `risex-import`, `reader.rs` |
+| `eth_getStorageAt` at one block number, batches of 100, 32 batches in flight | `bootstrap --http-batches`, the fallback | `risex-import`, `import.rs::RpcStorage` |
 | `debug_traceTransaction`: `prestateTracer` (pre-state), the same with `diffMode` (writes), a struct-log trace without memory | `collect`, `verify`, `replay` | `collect.rs::fetch`, `verify.rs::fetch_states` |
 | `eth_getTransactionReceipt`, `eth_getBlockByNumber` | `collect`, `verify`, `bootstrap` (header) | `collect.rs`, `verify.rs::fetch` |
 | `eth_call` at a block number, alone or through Multicall3 `aggregate3` (250 calls a request, 16 in flight) | `replay`, `views` | `chain.rs`, `views.rs` |
@@ -43,7 +44,7 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 |---|---|---|
 | `collect --dir D --from N --to N [--per-class 3] [--tx H]... --out F` | Samples transactions by event class; one row per storage slot each wrote. | One summary line. Never. |
 | `verify [--tx H]... [--from-rows F] --out F` | Runs the reducer over single transactions and compares with the storage each wrote. | One summary line; verdicts as JSON lines. A mismatch, an error or an uncovered write. |
-| `bootstrap --block N [--relayers F] --out F` | Imports the whole state from storage at one block; writes a snapshot. | JSON `ImportReport`. A book failed to import. |
+| `bootstrap --block N [--relayers F] [--http-batches] --out F` | Imports the whole state from storage at one block; writes a snapshot. | JSON `ImportReport`. A book failed to import. |
 | `shreds record --ws U --seconds N --out D` | Writes the shred stream's text frames in arrival order. | JSON counts and the first whole block. |
 | `shreds check ... --frames D --out D [--patch] [--out-snapshot F [--out-hash H]]` | Applies recorded shreds to a snapshot and compares the fields their events name with the words each shred lists. | JSON `CheckReport`, `diff.jsonl`. A word differs, or a changed field is not listed. |
 | `drop-books --snapshot F --largest N --out F` | A snapshot without the books of the N markets with the most open interest. | The market ids. |

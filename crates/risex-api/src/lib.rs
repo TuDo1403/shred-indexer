@@ -36,6 +36,7 @@ mod work;
 
 pub use json::{LogOut, TxOut};
 pub use source::{Source, View};
+pub use work::HeavyGuard;
 
 /// What bounds a request and the memory the service keeps.
 #[derive(Debug, Clone)]

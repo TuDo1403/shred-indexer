@@ -1,0 +1,80 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "RISEx account history",
+    "version": "1",
+    "description": "Read-only history of an account over the event log, the index store and the state engine. Exact or refused: an answer comes only from covered blocks; outside them the answer is not_covered with the ranges that are. Integers that can pass 2^53 are decimal strings; block numbers, indexes and user ids are numbers."
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "200 and the text ok while the process is up",
+        "responses": { "200": { "description": "ok" } }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "This description",
+        "responses": { "200": { "description": "the OpenAPI document" } }
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "summary": "Head, log ranges, state ranges and stops, each index table's coverage and builder version, pending address entries, cache, and request and error counts",
+        "responses": { "200": { "description": "the status" } }
+      }
+    },
+    "/v1/accounts/{id}/txs": {
+      "get": {
+        "summary": "An account's transactions, a page, newest first by default. The open segment's newest blocks are included; blocks the log holds that neither the index nor the open segment answers for are listed in gaps",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "description": "a user id (decimal, from 1) or an address (0x and 40 hex digits)", "schema": { "type": "string" } },
+          { "name": "cursor", "in": "query", "description": "block:tx; the page starts strictly after it in the order asked for", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "description": "default 50, clamped to the maximum (500) and said so", "schema": { "type": "integer" } },
+          { "name": "order", "in": "query", "description": "desc (default) or asc", "schema": { "type": "string", "enum": ["desc", "asc"] } },
+          { "name": "from_block", "in": "query", "description": "only blocks from here; the whole range must be covered", "schema": { "type": "integer" } },
+          { "name": "to_block", "in": "query", "description": "only blocks up to here; the whole range must be covered", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "a page: as_of, items, next, limit, limit_clamped, partial, covered, gaps" },
+          "400": { "description": "bad_request" },
+          "404": { "description": "not_found (an address no registration resolves, with its pending count) or not_covered (a cursor or range outside coverage, with the first block outside and the covered ranges)" },
+          "503": { "description": "busy, with Retry-After" },
+          "504": { "description": "timeout" }
+        }
+      }
+    },
+    "/v1/txs/{hash}": {
+      "get": {
+        "summary": "One transaction: block, index, timestamp, sender and its logs, each with its decoded fields or null and its raw topics and data",
+        "parameters": [
+          { "name": "hash", "in": "path", "required": true, "description": "0x and 64 hex digits", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "the transaction" },
+          "400": { "description": "bad_request" },
+          "404": { "description": "not_found, with the block ranges an absence is proven for" },
+          "503": { "description": "busy, with Retry-After" },
+          "504": { "description": "timeout" }
+        }
+      }
+    },
+    "/v1/state/accounts/{id}": {
+      "get": {
+        "summary": "An account's view (margin, balances, health per market) at the end of a block, or after a transaction of it, with its inexact marks",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "description": "a user id or an address", "schema": { "type": "string" } },
+          { "name": "block", "in": "query", "required": true, "schema": { "type": "integer" } },
+          { "name": "tx", "in": "query", "description": "the state after this transaction of the block; past the block's last stored transaction it is the whole block", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "the state" },
+          "400": { "description": "bad_request" },
+          "404": { "description": "not_covered (no state at that block: before an anchor, in a gap, at or after a stop, past the head) or not_found (not registered at that point)" },
+          "503": { "description": "busy, with Retry-After" },
+          "504": { "description": "timeout" }
+        }
+      }
+    }
+  }
+}

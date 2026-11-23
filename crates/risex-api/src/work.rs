@@ -8,6 +8,7 @@ use std::{
 use crate::{ApiError, source::Shared};
 
 /// One of the permits for work that decompresses or replays; given back when dropped.
+#[derive(Debug)]
 pub(crate) struct Permit<'a>(&'a AtomicUsize);
 
 impl<'a> Permit<'a> {
@@ -28,6 +29,17 @@ impl<'a> Permit<'a> {
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// One of the permits for heavy work, held until dropped: what a request that decompresses a segment or
+/// replays state holds while it runs.
+#[derive(Debug)]
+pub struct HeavyGuard<'a>(#[allow(dead_code)] Permit<'a>);
+
+impl<'a> HeavyGuard<'a> {
+    pub(crate) const fn new(permit: Permit<'a>) -> Self {
+        Self(permit)
     }
 }
 

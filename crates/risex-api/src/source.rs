@@ -22,7 +22,7 @@ use crate::{
     json::{TxOut as Tx, account_view_json, address_text},
     ranges::{first_outside, intersect, merge, subtract},
     tail::{Tail, from_tail},
-    work::Work,
+    work::{HeavyGuard, Permit, Work},
 };
 
 pub(crate) fn internal(e: impl Display) -> ApiError {
@@ -215,6 +215,20 @@ impl Source {
         self.counted("account_state", self.view().account_state(id, at))
     }
 
+    /// Takes one of the permits for heavy work and holds it until the guard is dropped, so that a drain or a
+    /// test can leave the others none.
+    ///
+    /// # Errors
+    /// [`ApiError::Busy`] when every permit is out.
+    pub fn try_heavy(&self) -> Result<HeavyGuard<'_>, ApiError> {
+        Permit::try_acquire(
+            &self.shared.heavy,
+            self.shared.limits.heavy_concurrency.max(1),
+        )
+        .map(HeavyGuard::new)
+        .ok_or(ApiError::Busy)
+    }
+
     /// Counts a request for `endpoint` and, if it failed, its error code.
     ///
     /// # Errors
@@ -222,6 +236,23 @@ impl Source {
     pub fn counted<T>(&self, endpoint: &str, result: Result<T, ApiError>) -> Result<T, ApiError> {
         self.count(endpoint, result.as_ref().err().map(ApiError::code));
         result
+    }
+
+    /// Counts an error that no question returned, such as a request that ran out of time in the caller.
+    pub fn count_error(&self, code: &str) {
+        if let Ok(mut counts) = self.shared.counts.lock() {
+            *counts.entry(format!("errors.{code}")).or_default() += 1;
+        }
+    }
+
+    /// Sealed segments decompressed since the start.
+    pub fn cold_loads(&self) -> u64 {
+        self.shared.cold_loads.load(Ordering::Relaxed)
+    }
+
+    /// The limits the source was opened with.
+    pub fn limits(&self) -> &Limits {
+        &self.shared.limits
     }
 
     /// Counts a request that never reached a question (a malformed one) under its endpoint and code.

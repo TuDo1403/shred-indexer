@@ -668,3 +668,23 @@ fn work_over_the_permits_is_busy_and_the_permit_comes_back() {
     // Nothing is still holding the one permit.
     assert!(state_at(&source, 110, None).is_ok());
 }
+
+#[test]
+fn a_held_permit_makes_heavy_work_busy_until_it_is_dropped() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        heavy_concurrency: 1,
+        ..Limits::default()
+    });
+    let held = source.try_heavy().unwrap();
+    assert!(matches!(source.try_heavy(), Err(ApiError::Busy)));
+    assert_eq!(state_at(&source, 110, None).unwrap_err(), ApiError::Busy);
+    // Decompressing a sealed segment is heavy too; the cache is empty here.
+    assert_eq!(
+        source.account_txs(ALICE_USER, oldest(5)).unwrap_err(),
+        ApiError::Busy
+    );
+    drop(held);
+    assert!(state_at(&source, 110, None).is_ok());
+    assert!(source.account_txs(ALICE_USER, oldest(5)).is_ok());
+}

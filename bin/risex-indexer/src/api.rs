@@ -1,0 +1,484 @@
+//! The account history service: `shred-indexer api`. Five `GET` routes over `risex-api`'s read layer, on the
+//! hardened listener of [`crate::serve`] (a request line of at most 4,096 bytes within two seconds, a cap on
+//! connections, a close after every answer, `127.0.0.1` unless told otherwise).
+//!
+//! The service reads files and nothing else: it works with the indexer and the index builder running,
+//! stopped or killed. Each read runs on the blocking pool under the request timeout; the read layer bounds
+//! what a request may decompress and replay and answers `503` with `Retry-After` when every permit is out.
+
+use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use alloy::primitives::{Address, B256};
+use clap::Parser;
+use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
+use serde::Serialize;
+use serde_json::json;
+use tokio::net::TcpListener;
+use tracing::{info, warn};
+
+use crate::serve::{Reply, Target, serve_with};
+
+/// The routes, as `openapi.json` writes them: every one is a `GET`.
+pub const ROUTES: &[&str] = &[
+    "/healthz",
+    "/openapi.json",
+    "/v1/accounts/{id}/txs",
+    "/v1/state/accounts/{id}",
+    "/v1/status",
+    "/v1/txs/{hash}",
+];
+
+/// The description of [`ROUTES`], written by hand and served as it is.
+pub const OPENAPI: &str = include_str!("openapi.json");
+
+/// What the listener adds to the read layer's [`Limits`].
+#[derive(Debug, Clone, Copy)]
+pub struct ApiConfig {
+    /// Connections served at once; one more is closed as it is accepted.
+    pub max_connections: usize,
+    /// A request slower than this is logged at `warn` with what it touched.
+    pub slow: Duration,
+}
+
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 128,
+            slow: Duration::from_secs(1),
+        }
+    }
+}
+
+/// `shred-indexer api`.
+#[derive(Debug, Parser)]
+#[command(name = "api")]
+pub struct ApiArgs {
+    /// The log directory: its segments, its `index`, its anchors and snapshots. Never written; work on a copy
+    /// of a directory another process writes only if its files must not be touched at all.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// Where to listen. The service has no authentication, quotas or TLS: leave it on loopback and put a
+    /// reverse proxy in front of it.
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    pub listen: SocketAddr,
+    /// Transactions on a page when a request names no limit.
+    #[arg(long, default_value_t = 50)]
+    pub page_default: usize,
+    /// The most transactions on a page; a larger limit is clamped and the answer says so.
+    #[arg(long, default_value_t = 500)]
+    pub page_max: usize,
+    /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor.
+    #[arg(long, default_value_t = 4)]
+    pub cold_segments: usize,
+    /// Megabytes of decoded segments kept (an estimate that is never below the data).
+    #[arg(long, default_value_t = 512)]
+    pub cache_mb: u64,
+    /// Requests that may decompress a segment or replay state at once; over it the answer is `503`.
+    #[arg(long, default_value_t = default_heavy())]
+    pub heavy: usize,
+    /// Seconds a request may take before it is answered `504`.
+    #[arg(long, default_value_t = 10)]
+    pub timeout_secs: u64,
+    /// Seconds between reopening the log, the index and the state engine.
+    #[arg(long, default_value_t = 2)]
+    pub refresh_secs: u64,
+    /// Connections served at once.
+    #[arg(long, default_value_t = 128)]
+    pub max_connections: usize,
+}
+
+/// Half the cores, at least one.
+fn default_heavy() -> usize {
+    Limits::default().heavy_concurrency
+}
+
+impl ApiArgs {
+    const fn limits(&self) -> Limits {
+        Limits {
+            page_default: self.page_default,
+            page_max: self.page_max,
+            cold_segments_per_request: self.cold_segments,
+            segment_cache_bytes: self.cache_mb << 20,
+            heavy_concurrency: self.heavy,
+            request_timeout: Duration::from_secs(self.timeout_secs),
+            refresh_every: Duration::from_secs(self.refresh_secs),
+        }
+    }
+}
+
+/// What a request asks for, once its path is read.
+enum Route {
+    Healthz,
+    OpenApi,
+    Status,
+    AccountTxs(String),
+    State(String),
+    Tx(String),
+    Unknown,
+}
+
+fn route(path: &str) -> Route {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    match parts.as_slice() {
+        ["healthz"] => Route::Healthz,
+        ["openapi.json"] => Route::OpenApi,
+        ["v1", "status"] => Route::Status,
+        ["v1", "accounts", id, "txs"] => Route::AccountTxs((*id).to_owned()),
+        ["v1", "state", "accounts", id] => Route::State((*id).to_owned()),
+        ["v1", "txs", hash] => Route::Tx((*hash).to_owned()),
+        _ => Route::Unknown,
+    }
+}
+
+fn json_reply(
+    code: &'static str,
+    body: &impl Serialize,
+    headers: Vec<(&'static str, String)>,
+) -> Reply {
+    Reply {
+        code,
+        content_type: "application/json",
+        body: serde_json::to_string(body).unwrap_or_else(|_| "{}".to_owned()),
+        headers,
+    }
+}
+
+/// An error as the service answers it: status, `Retry-After` when busy, and a body with the code, the message
+/// and what the caller needs to act on it (the covered ranges, the block, the pending count).
+fn error_reply(error: &ApiError) -> Reply {
+    let (code, headers) = match error {
+        ApiError::BadRequest(_) => ("400 Bad Request", vec![]),
+        ApiError::NotFound { .. } | ApiError::NotCovered { .. } => ("404 Not Found", vec![]),
+        ApiError::Busy => (
+            "503 Service Unavailable",
+            vec![("Retry-After", "1".to_owned())],
+        ),
+        ApiError::Timeout => ("504 Gateway Timeout", vec![]),
+        ApiError::Internal(_) => ("500 Internal Server Error", vec![]),
+    };
+    let mut body = json!({"error": error.code(), "message": error.to_string()});
+    match error {
+        ApiError::NotFound {
+            covered, pending, ..
+        } => {
+            body["covered"] = json!(covered);
+            if let Some(pending) = pending {
+                body["pending"] = json!(pending);
+            }
+        }
+        ApiError::NotCovered { block, covered } => {
+            body["block"] = json!(block);
+            body["covered"] = json!(covered);
+        }
+        _ => {}
+    }
+    json_reply(code, &body, headers)
+}
+
+fn bad(what: impl Into<String>) -> ApiError {
+    ApiError::BadRequest(what.into())
+}
+
+/// The query's pairs. An unknown name, a repeated one or a pair without `=` is a bad request: nothing a client
+/// sends is quietly ignored.
+fn query_pairs<'a>(
+    query: &'a str,
+    allowed: &[&str],
+) -> Result<BTreeMap<&'a str, &'a str>, ApiError> {
+    let mut pairs = BTreeMap::new();
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (name, value) = pair
+            .split_once('=')
+            .ok_or_else(|| bad(format!("{pair:?} is not name=value")))?;
+        if !allowed.contains(&name) {
+            return Err(bad(format!("unknown parameter {name:?}")));
+        }
+        if pairs.insert(name, value).is_some() {
+            return Err(bad(format!("{name} is given twice")));
+        }
+    }
+    Ok(pairs)
+}
+
+fn number<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, ApiError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad(format!("{name} {value:?} is not a number")));
+    }
+    value
+        .parse()
+        .map_err(|_| bad(format!("{name} {value:?} is out of range")))
+}
+
+/// An address (`0x` and 40 hex digits) or a user id (decimal).
+fn account_id(text: &str) -> Result<AccountId, ApiError> {
+    if text.starts_with("0x") {
+        return text
+            .parse::<Address>()
+            .map(AccountId::Address)
+            .map_err(|_| bad(format!("{text:?} is not an address")));
+    }
+    number("account id", text).map(AccountId::User)
+}
+
+fn tx_hash(text: &str) -> Result<B256, ApiError> {
+    if text.len() != 66 || !text.starts_with("0x") {
+        return Err(bad(format!("{text:?} is not a 32-byte hash")));
+    }
+    text.parse()
+        .map_err(|_| bad(format!("{text:?} is not a 32-byte hash")))
+}
+
+fn page_query(query: &str) -> Result<PageQuery, ApiError> {
+    let pairs = query_pairs(
+        query,
+        &["cursor", "limit", "order", "from_block", "to_block"],
+    )?;
+    let newest_first = match pairs.get("order").copied() {
+        None | Some("desc") => true,
+        Some("asc") => false,
+        Some(other) => return Err(bad(format!("order {other:?} is neither asc nor desc"))),
+    };
+    Ok(PageQuery {
+        cursor: pairs.get("cursor").map(|c| parse_cursor(c)).transpose()?,
+        limit: pairs.get("limit").map(|v| number("limit", v)).transpose()?,
+        newest_first,
+        from_block: pairs
+            .get("from_block")
+            .map(|v| number("from_block", v))
+            .transpose()?,
+        to_block: pairs
+            .get("to_block")
+            .map(|v| number("to_block", v))
+            .transpose()?,
+    })
+}
+
+fn point(query: &str) -> Result<Point, ApiError> {
+    let pairs = query_pairs(query, &["block", "tx"])?;
+    Ok(Point {
+        block: number(
+            "block",
+            pairs.get("block").ok_or_else(|| bad("block is required"))?,
+        )?,
+        tx: pairs.get("tx").map(|v| number("tx", v)).transpose()?,
+    })
+}
+
+/// Runs a read on the blocking pool, and gives up on it when the request's time is over (the read checks the
+/// clock itself before each segment, so it ends soon after).
+async fn read<T: Send + 'static>(
+    source: &Arc<Source>,
+    timeout: Duration,
+    work: impl FnOnce(&Source) -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let runner = Arc::clone(source);
+    match tokio::time::timeout(timeout, tokio::task::spawn_blocking(move || work(&runner))).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
+        Err(_) => {
+            source.count_error("timeout");
+            Err(ApiError::Timeout)
+        }
+    }
+}
+
+/// The answer to one request line.
+async fn handle(
+    source: Arc<Source>,
+    config: ApiConfig,
+    timeout: Duration,
+    target: Target,
+) -> Reply {
+    let began = Instant::now();
+    let segments_before = source.cold_loads();
+    let target = match target {
+        Target::Get(target) => target,
+        Target::Other => {
+            return json_reply(
+                "405 Method Not Allowed",
+                &json!({"error": "method_not_allowed", "message": "GET only"}),
+                vec![("Allow", "GET".to_owned())],
+            );
+        }
+        Target::Bad => return error_reply(&bad("not a request line")),
+    };
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    let mut replayed = 0;
+    let (endpoint, reply) = match route(path) {
+        Route::Healthz => ("healthz", Ok(text_reply("200 OK", "ok\n"))),
+        Route::OpenApi => (
+            "openapi",
+            Ok(Reply {
+                code: "200 OK",
+                content_type: "application/json",
+                body: OPENAPI.to_owned(),
+                headers: Vec::new(),
+            }),
+        ),
+        Route::Status => (
+            "status",
+            read(&source, timeout, |s| s.status())
+                .await
+                .map(|v| json_reply("200 OK", &v, vec![])),
+        ),
+        Route::AccountTxs(id) => (
+            "account_txs",
+            async {
+                let (id, q) = (account_id(&id)?, page_query(query)?);
+                read(&source, timeout, move |s| s.account_txs(id, q))
+                    .await
+                    .map(|page| json_reply("200 OK", &page, vec![]))
+            }
+            .await,
+        ),
+        Route::State(id) => (
+            "account_state",
+            async {
+                let (id, at) = (account_id(&id)?, point(query)?);
+                let out = read(&source, timeout, move |s| s.account_state(id, at)).await?;
+                replayed = out.replay.blocks;
+                Ok(json_reply("200 OK", &out, vec![]))
+            }
+            .await,
+        ),
+        Route::Tx(hash) => (
+            "tx",
+            async {
+                let hash = tx_hash(&hash)?;
+                read(&source, timeout, move |s| s.tx(hash))
+                    .await
+                    .map(|tx| json_reply("200 OK", &tx, vec![]))
+            }
+            .await,
+        ),
+        Route::Unknown => {
+            return json_reply(
+                "404 Not Found",
+                &json!({"error": "not_found", "message": "no such route"}),
+                vec![],
+            );
+        }
+    };
+    // A request that never reached the read layer (a malformed one) is counted here; the others were.
+    if let Err(ApiError::BadRequest(_)) = &reply {
+        source.count(endpoint, Some("bad_request"));
+    }
+    if began.elapsed() > config.slow {
+        warn!(
+            path = %target,
+            millis = began.elapsed().as_millis() as u64,
+            segments_opened = source.cold_loads() - segments_before,
+            blocks_replayed = replayed,
+            "slow request"
+        );
+    }
+    reply.unwrap_or_else(|error| error_reply(&error))
+}
+
+fn text_reply(code: &'static str, body: &str) -> Reply {
+    Reply {
+        code,
+        content_type: "text/plain; charset=utf-8",
+        body: body.to_owned(),
+        headers: Vec::new(),
+    }
+}
+
+/// Serves the API on `listener` until `stop` resolves.
+pub async fn serve_api(
+    listener: TcpListener,
+    source: Arc<Source>,
+    config: ApiConfig,
+    stop: impl std::future::Future<Output = ()>,
+) {
+    let timeout = source.limits().request_timeout;
+    serve_with(listener, config.max_connections, stop, move |target| {
+        handle(Arc::clone(&source), config, timeout, target)
+    })
+    .await;
+}
+
+/// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
+/// `--refresh-secs`.
+pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
+    let limits = args.limits();
+    let dir = args.log.clone();
+    let source = Arc::new(tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await??);
+    let listener = TcpListener::bind(args.listen).await?;
+    info!(addr = %listener.local_addr()?, log = %args.log.display(), "the account history service is listening");
+
+    // The handles are reopened on a thread of their own: it reads the open segment, which is not a thing to
+    // do on the runtime that answers requests.
+    let done = Arc::new(AtomicBool::new(false));
+    let refresher = {
+        let (source, done) = (Arc::clone(&source), Arc::clone(&done));
+        let every = Duration::from_secs(args.refresh_secs);
+        std::thread::Builder::new().name("api-refresh".into()).spawn(move || {
+            let mut waited = Duration::ZERO;
+            while !done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+                waited += Duration::from_millis(100);
+                if waited >= every {
+                    waited = Duration::ZERO;
+                    if let Err(error) = source.refresh() {
+                        warn!(%error, "the handles could not be reopened; the last set stays in use");
+                    }
+                }
+            }
+        })?
+    };
+
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let config = ApiConfig {
+        max_connections: args.max_connections,
+        ..ApiConfig::default()
+    };
+    serve_api(listener, source, config, async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+    .await;
+    info!("stopping");
+    done.store(true, Ordering::Relaxed);
+    let _ = refresher.join();
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn paths_are_routed_and_the_rest_is_unknown() {
+        assert!(matches!(route("/v1/accounts/9/txs"), Route::AccountTxs(id) if id == "9"));
+        assert!(matches!(route("/v1/state/accounts/0xab"), Route::State(_)));
+        assert!(matches!(route("/v1/txs/0x1"), Route::Tx(_)));
+        assert!(matches!(route("/v1/accounts/9"), Route::Unknown));
+        assert!(matches!(route("/v1/accounts/9/txs/extra"), Route::Unknown));
+        assert!(matches!(route("/"), Route::Unknown));
+        assert!(matches!(route("/metrics"), Route::Unknown));
+    }
+
+    #[test]
+    fn a_query_is_strict() {
+        assert!(query_pairs("limit=1&limit=2", &["limit"]).is_err());
+        assert!(query_pairs("nope=1", &["limit"]).is_err());
+        assert!(query_pairs("limit", &["limit"]).is_err());
+        assert_eq!(query_pairs("", &["limit"]).unwrap().len(), 0);
+        assert_eq!(query_pairs("limit=5", &["limit"]).unwrap()["limit"], "5");
+    }
+}

@@ -7,9 +7,9 @@
 //!   100 hashes drawn at random that no transaction has.
 //! - `proof seal <log> <copy> <first> <last>`: blocks `first..=last` of `log` (its open segment) written as one
 //!   sealed segment into `copy`, so that the index can be built over them there. Only `copy` is written.
-//! - `proof replay <log> <copy> <first> <last> <hz>`: blocks `first..=last` of `log` appended to the open segment
+//! - `proof replay <log> <copy> <first> <last> <hz> [segment]`: blocks `first..=last` of `log` appended to the open segment
 //!   of `copy` at `hz` blocks a second (the chain's pace), each append timed (it syncs), the segment sealed at
-//!   1,000 blocks. A stand-in for the indexer's log writer where no live run is possible. Only `copy` is written.
+//!   `segment` blocks (1,000). A stand-in for the indexer's log writer where no live run is possible. Only `copy` is written.
 //! - `proof pending <log>`: the addresses that wait in the index's `pend` table, with their entries.
 //! - `proof view <snapshot> <user>...`: `risex_views::account_view` of each user over a snapshot, as JSON
 //!   lines, read straight from the view's fields.
@@ -25,7 +25,7 @@ use serde_json::json;
 struct Rng(u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    const fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -79,7 +79,7 @@ fn hashes(log: &Path, seed: u64) {
         let block = block.unwrap();
         for tx in &block.txs {
             // About one in 5,000: a few thousand over the mainnet copy.
-            if rng.next() % 5_000 == 0 {
+            if rng.next().is_multiple_of(5_000) {
                 out.push(json!({"block": block.number, "tx": tx.tx_index, "hash": format!("{:#x}", tx.tx_hash)}));
             }
         }
@@ -117,7 +117,7 @@ fn seal(log: &Path, copy: &Path, first: u64, last: u64) {
     println!("{}", path.display());
 }
 
-fn replay(log: &Path, copy: &Path, first: u64, last: u64, hz: f64) {
+fn replay(log: &Path, copy: &Path, first: u64, last: u64, hz: f64, segment: usize) {
     let reader = Reader::open(log).unwrap();
     let blocks: Vec<_> = reader.blocks(first, last).map(Result::unwrap).collect();
     let mut tracked: Vec<Address> = blocks
@@ -145,7 +145,7 @@ fn replay(log: &Path, copy: &Path, first: u64, last: u64, hz: f64) {
         open.append(block).unwrap();
         appends.push(t.elapsed().as_secs_f64() * 1_000.0);
         in_segment += 1;
-        if in_segment == 1_000 {
+        if in_segment == segment {
             let t = std::time::Instant::now();
             open.seal(3).unwrap();
             seal_ms = Some(t.elapsed().as_secs_f64() * 1_000.0);
@@ -217,6 +217,7 @@ fn main() {
             args[3].parse().unwrap(),
             args[4].parse().unwrap(),
             args[5].parse().unwrap(),
+            args.get(6).map_or(1_000, |s| s.parse().unwrap()),
         ),
         Some("pending") => pending(Path::new(&args[1])),
         Some("view") => view(

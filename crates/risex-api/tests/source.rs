@@ -714,3 +714,39 @@ fn a_decompression_that_waits_gets_the_permit_when_it_comes_back() {
     drop(held);
     assert!(waiting.join().unwrap().is_ok());
 }
+
+#[test]
+fn a_set_whose_open_segment_sealed_under_it_still_answers() {
+    // The writer seals the open segment, which removes its file, between two refreshes: a request on the set
+    // opened before that must not fail on the missing file.
+    let f = Fixture::new(false);
+    let source = f.source();
+    std::thread::sleep(Duration::from_millis(200));
+    f.seal_open();
+    build_index(f.path());
+
+    let page = source.account_txs(ALICE_USER, newest(3)).unwrap();
+    assert_eq!(ids(&page.items), vec![(125, 2), (125, 0), (124, 2)]);
+    assert_eq!(source.tx(tx_hash(123, 0)).unwrap().block, 123);
+    assert!(state_at(&source, 124, None).is_ok());
+}
+
+#[test]
+fn a_failure_that_is_the_logs_own_is_still_internal() {
+    // A segment that cannot be read is the service's failure, not a stale set's: the retry opens everything
+    // again once, finds the same file damaged and says so.
+    let f = Fixture::new(false);
+    let source = f.source();
+    std::thread::sleep(Duration::from_millis(200));
+    let sealed = std::fs::read_dir(f.path().join("segments"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().contains("101-110"))
+        .unwrap();
+    let good = std::fs::read(&sealed).unwrap();
+    std::fs::write(&sealed, &good[..good.len() / 2]).unwrap();
+    assert!(matches!(
+        source.account_txs(ALICE_USER, oldest(5)),
+        Err(ApiError::Internal(_))
+    ));
+}

@@ -39,7 +39,13 @@ pub(crate) fn index_error(e: IndexError) -> ApiError {
 pub struct Source {
     shared: Arc<Shared>,
     current: RwLock<Arc<Set>>,
+    /// Held while a request that found its set stale opens a new one, so that a burst of such requests opens
+    /// one.
+    reopening: Mutex<()>,
 }
+
+/// A set younger than this is not opened again because a request failed on it: the failure is not the age.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Debug)]
 pub(crate) struct Shared {
@@ -69,6 +75,8 @@ struct Set {
     sealed: Vec<(u64, u64)>,
     open: Option<(u64, u64)>,
     state: Vec<StateRange>,
+    /// When the set was opened.
+    opened: std::time::Instant,
     /// The `acct` coverage `pending_entries` was counted under.
     pending_under: Vec<(u64, u64)>,
     pending_entries: u64,
@@ -111,6 +119,7 @@ impl Set {
             log,
             sealed,
             open,
+            opened: std::time::Instant::now(),
             pending_under: under,
             pending_entries,
         })
@@ -150,6 +159,7 @@ impl Source {
         Ok(Self {
             shared: Arc::new(shared),
             current: RwLock::new(Arc::new(set)),
+            reopening: Mutex::new(()),
         })
     }
 
@@ -196,7 +206,7 @@ impl Source {
     /// # Errors
     /// As [`View::account_txs`].
     pub fn account_txs(&self, id: AccountId, q: PageQuery) -> Result<Page<TxOut>, ApiError> {
-        self.counted("account_txs", self.view().account_txs(id, q))
+        self.counted("account_txs", self.retrying(|v| v.account_txs(id, q)))
     }
 
     /// One transaction by hash. See [`View::tx`].
@@ -204,7 +214,7 @@ impl Source {
     /// # Errors
     /// As [`View::tx`].
     pub fn tx(&self, hash: B256) -> Result<TxOut, ApiError> {
-        self.counted("tx", self.view().tx(hash))
+        self.counted("tx", self.retrying(|v| v.tx(hash)))
     }
 
     /// An account's state at a point. See [`View::account_state`].
@@ -212,7 +222,28 @@ impl Source {
     /// # Errors
     /// As [`View::account_state`].
     pub fn account_state(&self, id: AccountId, at: Point) -> Result<AccountStateOut, ApiError> {
-        self.counted("account_state", self.view().account_state(id, at))
+        self.counted("account_state", self.retrying(|v| v.account_state(id, at)))
+    }
+
+    /// Runs a question on the set in use. The writer seals the open segment, and that removes its file, between
+    /// two refreshes, so a set can name a file that is gone: when the question fails with an internal error on
+    /// a set that is not new, the set is opened again once, by one thread, and the question is asked again
+    /// on it. An error that is the files' own comes back from the new set the same.
+    fn retrying<T>(&self, run: impl Fn(&View) -> Result<T, ApiError>) -> Result<T, ApiError> {
+        let view = self.view();
+        match run(&view) {
+            Err(ApiError::Internal(_)) if view.set.opened.elapsed() > RETRY_AFTER => {
+                {
+                    let _one = self.reopening.lock().map_err(internal)?;
+                    let stale = self.current.read().map_err(internal)?.clone();
+                    if Arc::ptr_eq(&stale, &view.set) {
+                        self.refresh()?;
+                    }
+                }
+                run(&self.view())
+            }
+            other => other,
+        }
     }
 
     /// Takes one of the permits for heavy work and holds it until the guard is dropped, so that a drain or a

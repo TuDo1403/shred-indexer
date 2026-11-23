@@ -382,6 +382,9 @@ async fn handle(
             "slow request"
         );
     }
+    if let Err(ApiError::Internal(why)) = &reply {
+        warn!(path = %target, error = %why, "internal error");
+    }
     reply.unwrap_or_else(|error| error_reply(&error))
 }
 

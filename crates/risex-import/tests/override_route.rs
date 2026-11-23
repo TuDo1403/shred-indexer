@@ -97,7 +97,7 @@ async fn a_node_that_ignores_the_override_fails_the_spot_check() {
     // Slot 0 holds 1, and a node that ignores the override answers 0 for it.
     let node = FakeNode::start(storage(), CallMode::Ignore);
     let mut rpc = RpcStorage::new(node.url, 7);
-    let error = format!("{:#}", rpc.words(CONTRACT, &slots(500)).unwrap_err());
+    let error = format!("{:#}", rpc.words(CONTRACT, &slots(4_000)).unwrap_err());
     assert!(error.contains("disagrees with eth_getStorageAt"), "{error}");
     assert!(error.contains("0x0"), "{error}");
 }
@@ -106,9 +106,9 @@ async fn a_node_that_ignores_the_override_fails_the_spot_check() {
 async fn a_reply_of_the_wrong_length_is_an_error() {
     let node = FakeNode::start(storage(), CallMode::ShortReply);
     let mut rpc = RpcStorage::new(node.url, 7);
-    let error = format!("{:#}", rpc.words(CONTRACT, &slots(100)).unwrap_err());
+    let error = format!("{:#}", rpc.words(CONTRACT, &slots(4_000)).unwrap_err());
     assert!(
-        error.contains("expected 3200 bytes (100 words), got 3168"),
+        error.contains("expected 128000 bytes (4000 words), got 127968"),
         "{error}"
     );
     assert_eq!(
@@ -123,11 +123,32 @@ async fn a_node_that_never_answers_an_override_call_fails_the_read() {
     let node = FakeNode::start(storage(), CallMode::Hang);
     let mut rpc = RpcStorage::new(node.url, 7).with_batch_timeout(Duration::from_millis(200));
     let started = Instant::now();
-    let error = format!("{:#}", rpc.words(CONTRACT, &slots(100)).unwrap_err());
+    let error = format!("{:#}", rpc.words(CONTRACT, &slots(4_000)).unwrap_err());
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "{:?}",
         started.elapsed()
     );
     assert!(error.contains("no answer within"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_that_one_wave_of_batches_covers_stays_on_batches() {
+    // 3,199 slots are 32 batches of at most 100: one round trip, which an override call and its spot check
+    // (two) cannot beat.
+    let (map, asked) = (storage(), slots(3_199));
+    let node = FakeNode::start(map.clone(), CallMode::Honor);
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(node.calls(), 0);
+    assert_eq!(node.batches(), 32);
+    assert_eq!(
+        rpc.route(),
+        Route::Override,
+        "the route is not given up, the read is just small"
+    );
+    // One slot more is past the wave, and goes by override.
+    let asked = slots(3_200);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(node.calls(), 1);
 }

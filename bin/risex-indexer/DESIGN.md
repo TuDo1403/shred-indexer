@@ -122,8 +122,9 @@ the log aside first), and never when any state was found. It needs `--layout` an
 gives the relayer fee tier addresses, which storage cannot list, and without it one `WARN` says so.
 
 `import_at_tip` reads the newest block number of `--rpc`, that block's header, and the whole state at it
-through `risex-import` (storage reads, so `--rpc` must serve that block's storage: the public endpoint did
-50,000 blocks back, a pruning one needs an archive node). A market whose book failed to import refuses the
+through `risex-import` (storage reads through `eth_call` with a code override, falling back to
+`eth_getStorageAt` batches, so `--rpc` must serve that block's storage: the public endpoint did 50,000
+blocks back, a pruning one needs an archive node). A market whose book failed to import refuses the
 start (`refuse_failed_books`): nothing is written. Otherwise the state is written to `--out-snapshot` and the
 run starts from that file through `find_start`, which with `--log` registers it as an anchor. A crash during
 catch-up therefore restarts from that file and does not import again, provided `--snapshot` names the same

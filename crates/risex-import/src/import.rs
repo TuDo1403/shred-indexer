@@ -54,6 +54,9 @@ const CONCURRENT_BATCHES: usize = 32;
 /// timeout of its own: a node that accepts the connection and never answers would otherwise hold the whole
 /// import, and a service's start, for good. A batch takes about two seconds.
 pub const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// A read of fewer slots than this goes by batches even on [`Route::Override`]: that many slots are one wave
+/// of batches, one round trip, and an override call and its spot check are two.
+const OVERRIDE_MIN: usize = BATCH * CONCURRENT_BATCHES;
 
 /// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
 /// requests and the archive node resets a connection now and then.
@@ -150,7 +153,7 @@ impl RpcStorage {
 
 impl Storage for RpcStorage {
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
-        while self.route == Route::Override {
+        while self.route == Route::Override && slots.len() >= OVERRIDE_MIN {
             if self.requests == 0 {
                 info!(
                     chunk = self.chunk,

@@ -27,8 +27,8 @@ use url::Url;
 
 use crate::{
     import::{
-        ImportCtx, RpcStorage, Storage, import_book, import_oracle, members, oracle_market_count,
-        user_count,
+        ImportCtx, Route, RpcStorage, Storage, import_book, import_oracle, members,
+        oracle_market_count, user_count,
     },
     ns::{
         ACCOUNT_REGISTRY, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO, TOKEN,
@@ -467,6 +467,13 @@ impl Patient {
             words: 0,
             started: Instant::now(),
         }
+    }
+
+    /// The same, reading by `route` (the default is [`Route::Override`], which falls back to batches).
+    #[must_use]
+    pub fn with_route(mut self, route: Route) -> Self {
+        self.inner = self.inner.with_route(route);
+        self
     }
 
     /// HTTP requests sent so far.

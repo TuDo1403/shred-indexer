@@ -83,6 +83,15 @@ pub struct InexactMark {
     pub reason: u8,
 }
 
+/// What [`Index::tx_candidates_covered`] found, with the blocks the `txh` table covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidates {
+    /// The positions whose hash starts with the same 8 bytes, ascending.
+    pub positions: Vec<Pos>,
+    /// The inclusive block ranges the table covers. No position means "no such transaction" only inside them.
+    pub coverage: Vec<(u64, u64)>,
+}
+
 /// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `kind`, `inex`, `pend` and the
 /// coverage, `cov`.
 pub const TABLES: [&str; 7] = ["acct", "addr", "txh", "kind", "inex", "pend", "cov"];
@@ -469,8 +478,10 @@ impl Index {
     }
 
     /// The account's transactions with the number of its logs in each, newest first when `newest_first`,
-    /// starting after `cursor` in that direction, at most `limit`. The answer is what the store holds: the
-    /// caller states the table's [`Self::coverage`] beside it.
+    /// starting after `cursor` in that direction, at most `limit`.
+    ///
+    /// This is the raw walk: it states nothing about coverage, and the table may hold a part of the log only.
+    /// A service uses [`Self::account_txs_in`], which answers only inside a covered range.
     pub fn account_txs(
         &self,
         user: u32,
@@ -478,9 +489,52 @@ impl Index {
         newest_first: bool,
         limit: usize,
     ) -> Result<Vec<(Pos, u8)>, IndexError> {
+        self.walk_acct(user, cursor, newest_first, limit, (0, u32::MAX))
+    }
+
+    /// The account's transactions in blocks `from..=to`, as [`Self::account_txs`] pages them, but only when
+    /// the `acct` table covers the whole range: otherwise [`IndexError::NotCovered`] names the first block
+    /// outside coverage. A `cursor` outside the range is clamped to its edge in the direction of travel, so a
+    /// page never holds a transaction outside `from..=to`.
+    pub fn account_txs_in(
+        &self,
+        user: u32,
+        from: u64,
+        to: u64,
+        cursor: Option<Pos>,
+        newest_first: bool,
+        limit: usize,
+    ) -> Result<Vec<(Pos, u8)>, IndexError> {
+        self.require(Table::Acct, from, to)?;
+        // Covered blocks are `u32` positions (`Pos`); a range past them holds nothing more.
+        let lo = block32(from);
+        let hi = block32(to);
+        self.walk_acct(user, cursor, newest_first, limit, (lo, hi))
+    }
+
+    /// The walk behind both lookups: entries of `user` in blocks `blocks.0..=blocks.1`.
+    fn walk_acct(
+        &self,
+        user: u32,
+        cursor: Option<Pos>,
+        newest_first: bool,
+        limit: usize,
+        blocks: (u32, u32),
+    ) -> Result<Vec<(Pos, u8)>, IndexError> {
+        let (lo, hi) = blocks;
         let mut ro = ReadOptions::default();
         ro.set_total_order_seek(true);
-        let start = cursor.unwrap_or(if newest_first { Pos::MAX } else { Pos::MIN });
+        let first = Pos { block: lo, tx: 0 };
+        let last = Pos {
+            block: hi,
+            tx: u16::MAX,
+        };
+        let start = match (cursor, newest_first) {
+            (Some(c), true) => c.min(last),
+            (Some(c), false) => c.max(first),
+            (None, true) => last,
+            (None, false) => first,
+        };
         let from = keys::acct(user, start);
         let dir = if newest_first {
             Direction::Reverse
@@ -498,6 +552,9 @@ impl Index {
             }
             whole(&k, 10, "acct key")?;
             let pos = keys::acct_pos(&k);
+            if pos < first || pos > last {
+                break;
+            }
             if cursor == Some(pos) {
                 continue;
             }
@@ -526,6 +583,19 @@ impl Index {
             out.push(keys::txh_pos(&k));
         }
         Ok(out)
+    }
+
+    /// [`Self::tx_candidates`] with the ranges the `txh` table covers beside the answer. A hash has no block to
+    /// check coverage against, so the caller compares the ranges with the log: a miss proves absence only
+    /// where they reach.
+    pub fn tx_candidates_covered(&self, hash: B256) -> Result<Candidates, IndexError> {
+        // Coverage first: a build that lands between the two reads can only add to what the answer holds, so
+        // the ranges never claim more than the positions were read under.
+        let coverage = self.coverage(Table::Txh)?;
+        Ok(Candidates {
+            positions: self.tx_candidates(hash)?,
+            coverage,
+        })
     }
 
     /// The blocks of `from..=to` that hold logs of `topic0`, with how many, ascending, at most `limit`.

@@ -41,9 +41,14 @@ query takes a range. The system around it is described in
 - `Index::blocks_with(topic0, from, to, limit)` and `Index::inexact(user, from, to)` return
   `IndexError::NotCovered` naming the first block outside coverage unless `from..=to` lies inside one
   covered range.
-- `Index::account_txs(user, cursor, newest_first, limit)` and `Index::tx_candidates(hash)` return what the
-  store holds and do not check coverage; the caller states the table's coverage beside the answer
-  (`account_txs` doc) and compares the full hash in the log (`tx_candidates` doc).
+- `Index::account_txs_in(user, from, to, cursor, newest_first, limit)` pages an account's transactions inside
+  blocks `from..=to` and is `IndexError::NotCovered` unless the `acct` table covers the whole range; a cursor
+  outside the range is clamped to its edge. `Index::tx_candidates_covered(hash)` returns the candidates with
+  the `txh` table's covered ranges (`Candidates`), because a hash has no block to check: a miss proves
+  absence only inside those ranges. A service uses these two.
+- `Index::account_txs(user, cursor, newest_first, limit)` and `Index::tx_candidates(hash)` are the raw
+  lookups the audit tools use: they return what the store holds and do not check coverage (the caller
+  states `coverage` beside the answer, and compares the full hash in the log).
 - `Index::user_of(address)`, `pending(address)`, `acct_count(user, pos)`: lookups the builder and the audit
   use.
 - `Index::refresh(&mut self)`: a reader catches up with the writer.
@@ -193,7 +198,8 @@ The crate has no `shortcut:` comment. From the code and the audit document:
 - Until the log reaches the registry's first block, a timeline lacks transactions that name the account
   only by an address not yet resolved; seeding `addr` from an anchor was measured and not done (audit
   section 4).
-- `account_txs` and `tx_candidates` do not check coverage themselves (`src/store.rs`).
+- `account_txs` and `tx_candidates` stay raw (the audit tools and their tests rely on that); the checked
+  forms are `account_txs_in` and `tx_candidates_covered`, and nothing stops a caller from using the raw ones.
 - Two event kinds whose topic0 share their first 4 bytes share one `kind` entry and count (`index_range`).
 - An `acct` count above 255 is stored as 255 (`index_range`).
 - `index check` does not look at `inex`, and no real data produced an inexact mark, so the mechanism is

@@ -14,7 +14,7 @@ mod names;
 mod store;
 
 pub use names::{Named, named, registers};
-pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
+pub use store::{Batch, Candidates, Index, IndexError, InexactMark, TABLES, Table};
 
 /// The version of the code that fills the tables. A table written by another version is dropped and rebuilt.
 ///

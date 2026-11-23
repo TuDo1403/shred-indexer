@@ -13,7 +13,7 @@ use alloy::{
     primitives::{Address, Bytes, U256},
     providers::{Provider, RootProvider},
     rpc::client::BatchRequest,
-    transports::RpcError,
+    transports::{RpcError, TransportErrorKind},
 };
 use eyre::{WrapErr, ensure};
 use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
@@ -116,8 +116,19 @@ async fn read_chunk(
     match reply {
         Ok(bytes) => Ok(Answer::Words(decode_words(&bytes, slots.len())?)),
         Err(RpcError::ErrorResp(payload)) => Ok(Answer::Rejected(payload.to_string())),
+        // A proxy in front of the node saying no to this call: a body that is too large (413), a method or
+        // a field it does not pass. Smaller calls, or none, may get past it; trying again as it is will not.
+        Err(RpcError::Transport(TransportErrorKind::HttpError(http))) if refused(http.status) => {
+            Ok(Answer::Rejected(format!("HTTP {}", http.status)))
+        }
         Err(error) => Err(error.into()),
     }
+}
+
+/// Whether an HTTP status is a refusal of the request itself: any 4xx but "try later" (408 timeout, 429 rate
+/// limit). A 5xx and a lost connection are the node's trouble and are tried again.
+const fn refused(status: u16) -> bool {
+    status >= 400 && status < 500 && status != 408 && status != 429
 }
 
 /// Reads again, by `eth_getStorageAt` in one batch, the first slot, the last, and the first two whose word is

@@ -96,6 +96,7 @@ pub struct RpcStorage {
     batch_timeout: Duration,
     route: Route,
     chunk: usize,
+    announced: bool,
 }
 
 /// How [`RpcStorage`] reads.
@@ -118,6 +119,7 @@ impl RpcStorage {
             batch_timeout: BATCH_TIMEOUT,
             route: Route::Override,
             chunk: OVERRIDE_CHUNK,
+            announced: false,
         }
     }
 
@@ -154,7 +156,8 @@ impl RpcStorage {
 impl Storage for RpcStorage {
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
         while self.route == Route::Override && slots.len() >= OVERRIDE_MIN {
-            if self.requests == 0 {
+            if !self.announced {
+                self.announced = true;
                 info!(
                     chunk = self.chunk,
                     "reading storage through eth_call overrides"

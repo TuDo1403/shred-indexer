@@ -167,3 +167,29 @@ async fn a_read_is_not_cut_below_one_wave_of_batches() {
     assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
     assert_eq!(node.calls(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_size_limit_shrinks_the_calls_like_a_gas_cap() {
+    let (map, asked) = (storage(), slots(60_000));
+    // 60,000 slots spread over 16 calls are 3,750 a call, a body of about 250 KB; the proxy takes 100 KB.
+    let node = FakeNode::start(map.clone(), CallMode::BodyLimit(100_000));
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert!(node.refused() > 0);
+    assert_eq!(
+        rpc.chunk(),
+        1_000,
+        "3,750 halved to 1,875, then to the floor of 1,000"
+    );
+    assert_eq!(rpc.route(), Route::Override);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proxy_that_refuses_every_call_falls_back_to_batches() {
+    let (map, asked) = (storage(), slots(5_000));
+    // Even 1,000 slots are a body of about 66 KB.
+    let node = FakeNode::start(map.clone(), CallMode::BodyLimit(1_000));
+    let mut rpc = RpcStorage::new(node.url, 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(rpc.route(), Route::Batches);
+}

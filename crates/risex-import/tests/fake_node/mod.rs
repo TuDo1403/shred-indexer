@@ -39,6 +39,9 @@ pub enum CallMode {
     DelayFirst(Duration),
     /// Honors, but answers one word too few.
     ShortReply,
+    /// A proxy in front: an `eth_call` whose HTTP body is longer than this many bytes is refused with
+    /// `413 Request Entity Too Large` and an HTML page; everything else is honored.
+    BodyLimit(usize),
 }
 
 struct Shared {
@@ -48,6 +51,7 @@ struct Shared {
     batches: AtomicUsize,
     open_calls: AtomicUsize,
     max_open_calls: AtomicUsize,
+    refused: AtomicUsize,
 }
 
 pub struct FakeNode {
@@ -68,6 +72,7 @@ impl FakeNode {
             batches: AtomicUsize::new(0),
             open_calls: AtomicUsize::new(0),
             max_open_calls: AtomicUsize::new(0),
+            refused: AtomicUsize::new(0),
         });
         let served = Arc::clone(&shared);
         thread::spawn(move || {
@@ -87,6 +92,11 @@ impl FakeNode {
     /// HTTP requests that carried `eth_getStorageAt`, alone or in a JSON-RPC batch.
     pub fn batches(&self) -> usize {
         self.shared.batches.load(Ordering::SeqCst)
+    }
+
+    /// Requests refused with a 413 by [`CallMode::BodyLimit`].
+    pub fn refused(&self) -> usize {
+        self.shared.refused.load(Ordering::SeqCst)
     }
 
     /// The most `eth_call`s being answered at once.
@@ -120,6 +130,21 @@ fn serve(stream: TcpStream, shared: &Shared) {
         let mut body = vec![0u8; length];
         reader.read_exact(&mut body).unwrap();
         let request: Value = serde_json::from_slice(&body).unwrap();
+        if let CallMode::BodyLimit(limit) = shared.mode
+            && request["method"] == "eth_call"
+            && body.len() > limit
+        {
+            shared.refused.fetch_add(1, Ordering::SeqCst);
+            let page = "<html><body><h1>413 Request Entity Too Large</h1></body></html>";
+            let reply = format!(
+                "HTTP/1.1 413 Payload Too Large\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\r\n{page}",
+                page.len()
+            );
+            if stream.write_all(reply.as_bytes()).is_err() {
+                return;
+            }
+            continue;
+        }
         let answer = match &request {
             Value::Array(batch) => {
                 if batch.iter().any(|r| r["method"] == "eth_getStorageAt") {

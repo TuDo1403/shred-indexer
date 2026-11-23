@@ -6,8 +6,20 @@
 //! node forgets the code when the call returns. One call carries tens of thousands of slots, where a JSON-RPC
 //! batch of `eth_getStorageAt` carries a hundred.
 
-use alloy::primitives::U256;
-use eyre::ensure;
+use std::time::Duration;
+
+use alloy::{
+    eips::BlockNumberOrTag,
+    primitives::{Address, Bytes, U256},
+    providers::{Provider, RootProvider},
+    rpc::client::BatchRequest,
+    transports::RpcError,
+};
+use eyre::{WrapErr, ensure};
+use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
+use serde_json::json;
+
+use crate::import::retry;
 
 /// Slots in one call. A cold `SLOAD` costs 2,100 gas, so a call of this size costs about 105 million: a node
 /// that caps gas below that rejects the call, and the route asks for smaller ones.
@@ -61,4 +73,139 @@ pub fn decode_words(bytes: &[u8], expected: usize) -> eyre::Result<Vec<U256>> {
         .chunks_exact(32)
         .map(|word| U256::from_be_slice(word))
         .collect())
+}
+
+/// The words of one pass over the slots at one chunk size, and the HTTP requests it took.
+#[derive(Debug)]
+pub(crate) struct Read {
+    pub words: Vec<U256>,
+    pub requests: u32,
+}
+
+/// What a pass came to: the words, or the node's refusal (a JSON-RPC error answer: it is the node's limit that
+/// is in the way, and smaller calls, or none, may get past it).
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    Read(Read),
+    Rejected(String),
+}
+
+/// What one call came to.
+enum Answer {
+    Words(Vec<U256>),
+    Rejected(String),
+}
+
+/// One `eth_call` of the reader on `slots` of `contract` at `block`. A JSON-RPC error answer is
+/// [`Answer::Rejected`]; a lost connection or a reply that is not 32 bytes a slot is an error.
+async fn read_chunk(
+    provider: &RootProvider,
+    contract: Address,
+    block: u64,
+    slots: &[U256],
+) -> eyre::Result<Answer> {
+    let call = json!({"to": contract, "data": Bytes::from(encode_slots(slots))});
+    let overrides = json!({ format!("{contract:#x}"): {"code": Bytes::from_static(&READER_CODE)} });
+    let reply = provider
+        .client()
+        .request::<_, Bytes>(
+            "eth_call",
+            (call, BlockNumberOrTag::Number(block), overrides),
+        )
+        .await;
+    match reply {
+        Ok(bytes) => Ok(Answer::Words(decode_words(&bytes, slots.len())?)),
+        Err(RpcError::ErrorResp(payload)) => Ok(Answer::Rejected(payload.to_string())),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Reads again, by `eth_getStorageAt` in one batch, the first slot, the last, and the first two whose word is
+/// not zero, and fails if any differs from what the override read. A node that ignores the override runs the
+/// contract's own code on the slots as calldata, and what it answers must not be taken for words.
+async fn spot_check(
+    provider: &RootProvider,
+    contract: Address,
+    block: u64,
+    (slots, words): (&[U256], &[U256]),
+    limit: Duration,
+) -> eyre::Result<()> {
+    let mut picks = vec![0, slots.len() - 1];
+    picks.extend(
+        words
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| !word.is_zero())
+            .map(|(i, _)| i)
+            .take(2),
+    );
+    picks.sort_unstable();
+    picks.dedup();
+    let at = BlockNumberOrTag::Number(block);
+    let direct = retry(|| async {
+        let read = async {
+            let mut batch = BatchRequest::new(provider.client());
+            let calls = picks
+                .iter()
+                .map(|&i| batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slots[i], at)))
+                .collect::<Result<Vec<_>, _>>()?;
+            batch.send().await?;
+            eyre::Ok(try_join_all(calls).await?)
+        };
+        tokio::time::timeout(limit, read)
+            .await
+            .wrap_err_with(|| format!("no answer within {limit:?}"))?
+    })
+    .await?;
+    for (&i, direct) in picks.iter().zip(direct) {
+        ensure!(
+            words[i] == direct,
+            "the eth_call override read of {contract:#x} at block {block} disagrees with eth_getStorageAt \
+             at slot {:#x}: {:#x} against {direct:#x}",
+            slots[i],
+            words[i]
+        );
+    }
+    Ok(())
+}
+
+/// Reads `slots` of `contract` at `block` in calls of `chunk` slots, [`OVERRIDE_CONCURRENT`] at a time, the
+/// words in slot order. Each call is cut off after `limit` and tried again on a lost connection, and checked
+/// by [`spot_check`]. `Outcome::Rejected` when the node refused a call.
+pub(crate) async fn read_words(
+    provider: &RootProvider,
+    contract: Address,
+    block: u64,
+    slots: &[U256],
+    (chunk, limit): (usize, Duration),
+) -> eyre::Result<Outcome> {
+    let answers = stream::iter(slots.chunks(chunk))
+        .map(|part| async move {
+            let answer = retry(move || async move {
+                tokio::time::timeout(limit, read_chunk(provider, contract, block, part))
+                    .await
+                    .wrap_err_with(|| format!("no answer within {limit:?}"))?
+            })
+            .await?;
+            if let Answer::Words(words) = &answer {
+                spot_check(provider, contract, block, (part, words), limit).await?;
+            }
+            eyre::Ok(answer)
+        })
+        // `buffered` keeps the calls, and so the words, in slot order.
+        .buffered(OVERRIDE_CONCURRENT)
+        .try_collect::<Vec<_>>()
+        .await?;
+    let (mut words, mut requests) = (Vec::with_capacity(slots.len()), 0);
+    for answer in answers {
+        match answer {
+            Answer::Words(part) => {
+                // The call and its spot check.
+                requests += 2;
+                words.extend(part);
+            }
+            Answer::Rejected(message) => return Ok(Outcome::Rejected(message)),
+        }
+    }
+    Ok(Outcome::Read(Read { words, requests }))
 }

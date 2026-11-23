@@ -1,0 +1,133 @@
+//! `RpcStorage` through an `eth_call` override: against a fake node that runs the reader's bytes, and that
+//! can ignore, reject, cap, stall or shorten its answers.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod fake_node;
+mod mini_evm;
+
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+use alloy::primitives::{Address, U256};
+use fake_node::{CallMode, FakeNode};
+use risex_import::import::{Route, RpcStorage, Storage};
+
+const CONTRACT: Address = Address::repeat_byte(0x11);
+
+/// Slot `i * 3` holds `i + 1` for `i` below 130,000: distinct words, and a third of the slots hold one.
+fn storage() -> BTreeMap<U256, U256> {
+    (0..130_000u64)
+        .map(|i| (U256::from(i * 3), U256::from(i + 1)))
+        .collect()
+}
+
+fn slots(n: u64) -> Vec<U256> {
+    (0..n).map(U256::from).collect()
+}
+
+fn expected(map: &BTreeMap<U256, U256>, slots: &[U256]) -> Vec<U256> {
+    slots
+        .iter()
+        .map(|slot| map.get(slot).copied().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_override_route_reads_every_slot_in_order() {
+    let (map, asked) = (storage(), slots(130_000));
+    let node = FakeNode::start(map.clone(), CallMode::Honor);
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    let words = rpc.words(CONTRACT, &asked).unwrap();
+    assert_eq!(words, expected(&map, &asked));
+    assert_eq!(node.calls(), 3, "50,000 + 50,000 + 30,000 slots");
+    assert!(node.max_calls_in_flight() <= 16);
+    assert_eq!(rpc.route(), Route::Override);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn calls_that_finish_out_of_order_keep_the_slot_order() {
+    let (map, asked) = (storage(), slots(130_000));
+    // The call whose first slot is zero, the first chunk, answers 300 ms after the others.
+    let node = FakeNode::start(
+        map.clone(),
+        CallMode::DelayFirst(Duration::from_millis(300)),
+    );
+    let mut rpc = RpcStorage::new(node.url, 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gas_cap_shrinks_the_chunk_and_the_words_are_complete() {
+    let (map, asked) = (storage(), slots(60_000));
+    let node = FakeNode::start(map.clone(), CallMode::GasCap(12_000));
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(rpc.chunk(), 6_250, "50,000 halved three times");
+    assert_eq!(rpc.route(), Route::Override);
+    assert!(node.max_calls_in_flight() <= 16);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_rejects_the_override_falls_back_to_batches() {
+    let (map, asked) = (storage(), slots(5_000));
+    let node = FakeNode::start(map.clone(), CallMode::Reject);
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(rpc.route(), Route::Batches);
+    assert_eq!(node.batches(), 50, "5,000 slots in batches of 100");
+    // The next read goes straight to batches.
+    let calls = node.calls();
+    rpc.words(CONTRACT, &asked).unwrap();
+    assert_eq!(node.calls(), calls);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batches_alone_never_send_an_eth_call() {
+    let (map, asked) = (storage(), slots(1_000));
+    let node = FakeNode::start(map.clone(), CallMode::Honor);
+    let mut rpc = RpcStorage::new(node.url.clone(), 7).with_route(Route::Batches);
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(node.calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_ignores_the_override_fails_the_spot_check() {
+    // Slot 0 holds 1, and a node that ignores the override answers 0 for it.
+    let node = FakeNode::start(storage(), CallMode::Ignore);
+    let mut rpc = RpcStorage::new(node.url, 7);
+    let error = format!("{:#}", rpc.words(CONTRACT, &slots(500)).unwrap_err());
+    assert!(error.contains("disagrees with eth_getStorageAt"), "{error}");
+    assert!(error.contains("0x0"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_of_the_wrong_length_is_an_error() {
+    let node = FakeNode::start(storage(), CallMode::ShortReply);
+    let mut rpc = RpcStorage::new(node.url, 7);
+    let error = format!("{:#}", rpc.words(CONTRACT, &slots(100)).unwrap_err());
+    assert!(
+        error.contains("expected 3200 bytes (100 words), got 3168"),
+        "{error}"
+    );
+    assert_eq!(
+        rpc.route(),
+        Route::Override,
+        "a wrong answer is not a rejection"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_never_answers_an_override_call_fails_the_read() {
+    let node = FakeNode::start(storage(), CallMode::Hang);
+    let mut rpc = RpcStorage::new(node.url, 7).with_batch_timeout(Duration::from_millis(200));
+    let started = Instant::now();
+    let error = format!("{:#}", rpc.words(CONTRACT, &slots(100)).unwrap_err());
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(error.contains("no answer within"), "{error}");
+}

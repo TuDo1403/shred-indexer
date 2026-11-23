@@ -116,7 +116,7 @@ endpoint's.
 
 ### Starting from the chain (`import.rs`, `run --import`)
 
-Off unless asked: an import is 30,000 requests and minutes, and a mistyped `--log` path must not turn into
+Off unless asked: an import is a minute or four of reads (docs/audit/2026-11-override-reader.md), and a mistyped `--log` path must not turn into
 one. It happens only when `find_start` found nothing, never over a log that exists and cannot be read (move
 the log aside first), and never when any state was found. It needs `--layout` and `--roots`; `--relayers`
 gives the relayer fee tier addresses, which storage cannot list, and without it one `WARN` says so.

@@ -235,7 +235,7 @@ struct RunArgs {
     #[arg(long, requires = "layout")]
     roots: Option<PathBuf>,
     /// When there is no snapshot and the log has no state, import the chain's state at the newest block of
-    /// `--rpc` (about 30,000 requests, 4 to 20 minutes), save it to `--out-snapshot` and start from it. Without
+    /// `--rpc` (about 70 s on an archive node, 4 minutes on the public endpoint), save it to `--out-snapshot` and start from it. Without
     /// this such a run fails. Ignored when a state is found. Needs `--layout` and `--roots`. `--rpc` must
     /// serve the storage of that block (an archive node does).
     #[arg(long, requires_all = ["layout", "roots"])]

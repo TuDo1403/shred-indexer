@@ -35,8 +35,11 @@ there). The `bootstrap` command stays in `risex-audit` and is now a thin caller.
   `BootstrapCtx::relayers` are read.
 - Positions are found by the second position word of every (market, user): 54 markets by about 25,000 users
   is about 1.35 million reads, and about 13,500 of the import's 30,400 requests (docs/audit/2026-11-bootstrap-shadow.md).
-- The batch route takes 259 to 1,308 s measured, set by how fast the archive node answers a batch, and is at
+- The batch route takes 115 to 1,308 s measured, set by how fast the archive node answers a batch, and is at
   its ceiling: 32 batches in flight is the knee (more is slower, with multi-second tails).
+- The override route takes about 70 s on the archive node (paired with 224 to 240 s by batches at that hour),
+  and 230 s on the public endpoint, where the batches did not finish in 540 s (docs/audit/2026-11-override-reader.md).
+  About 50 s of the 70 is the 59 order books, read one market after another in dependent rounds.
 
 ## The override route
 

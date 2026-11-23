@@ -47,10 +47,16 @@ after the one before it, each in a few dependent rounds, so that part is latency
 override route does not change it. Running the markets at the same time is the next lever (not done here: it
 means `import_state` reading through several storages at once).
 
+**The final code, after the review's fixes** (the known-word check, `Untrusted`, `rpc.rs`), same block, same
+node: **87 s**, 1,504 requests, 0 differences against the batches' snapshot. That is slower than the 67 to
+73 s above only because the node was: the same binary took 69 s for the same import of another block an hour
+earlier. **Peak memory of `bootstrap`: 341 MB** (`/usr/bin/time -l`), of which the state is a part; the review
+had estimated 150 to 250 MB for the calls in flight alone and was not measured.
+
 ## Correctness
 
-`risex-audit diff-snapshots <override> <batches>`: **0 differences**, three times (the first override
-version, the final one, and round 2 of the pairs), over 14,147 balances, 59 books, 459 fee tiers, 2,654 gap
+`risex-audit diff-snapshots <override> <batches>`: **0 differences**, four times (the first override
+version, the spread one, round 2 of the pairs, and the final code), over 14,147 balances, 59 books, 459 fee tiers, 2,654 gap
 entries, 59 markets, 59 oracles, 98,132 positions and 25,516 registry entries.
 
 ## `run --import` from an empty directory

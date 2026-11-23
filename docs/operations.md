@@ -310,7 +310,7 @@ stops on SIGTERM or Ctrl-C and exits 0.
 | `--page-default`, `--page-max` | 50, 500 | transactions on a page; a larger limit is clamped and the answer says so (`limit_clamped`) |
 | `--cold-segments` | 4 | sealed segments one request may decompress that the cache lacks, then it answers with a cursor (`partial: true`) |
 | `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
-| `--heavy` | half the cores | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
+| `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
 | `--timeout-secs` | 10 | a request over it is `504` |
 | `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (the open segment is read in full each time) |
 
@@ -343,7 +343,7 @@ What each refusal means (every body is `{"error", "message", …}`):
 | `400 bad_request` | a malformed id, cursor (`block:tx`), range, limit or order, an unknown or repeated parameter, a missing `block` | fix the request |
 | `404 not_covered` (`block`, `covered`) | a cursor, a range or a state point outside what is covered: before the log or an anchor, past the head, in a gap of the log, at or after a stop | ask inside `covered`; for state, the ranges are the state ranges |
 | `404 not_found` for a hash (`covered`) | no such transaction **inside** `covered`; a hash outside cannot be told from one that does not exist | compare the ranges with what you expect the log to hold |
-| `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | add an anchor of an earlier block, or backfill |
+| `404 not_found` for an address (`pending`, `covered`) | no registration of the address has been seen (a log that begins after it, and no anchor holding it); `pending` entries wait under it | the address is not registered in anything the service holds; check it, or backfill an older log |
 | `404 not_found` for a state | the account is not registered at that point | ask at a later block |
 | `503 busy` + `Retry-After` | every permit for state replays is out | retry |
 | `504 timeout` | the request ran past `--timeout-secs` | retry with a narrower page, or raise the limit |

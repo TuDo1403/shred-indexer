@@ -97,7 +97,7 @@ pub struct ApiArgs {
     pub max_connections: usize,
 }
 
-/// Half the cores, at least one.
+/// The read layer's default.
 fn default_heavy() -> usize {
     Limits::default().heavy_concurrency
 }

@@ -750,3 +750,9 @@ fn a_failure_that_is_the_logs_own_is_still_internal() {
         Err(ApiError::Internal(_))
     ));
 }
+
+#[test]
+fn the_default_permits_do_not_scale_with_the_cores() {
+    // Each permit holds about a gigabyte while it decompresses: the default is a constant, not half the cores.
+    assert_eq!(Limits::default().heavy_concurrency, 4);
+}

@@ -34,7 +34,7 @@ killed. The system around it is in [`docs/architecture.md`](../../docs/architect
 ## How it works
 
 **A set and a view.** `Source::refresh` opens the log `Reader`, `History` and the stops again, catches the index
-reader up (`Index::refresh`, behind a lock held for that call only) and swaps the new set in whole. A request
+reader up (`Index::refresh`, behind a lock held for that call only; the files are read with no lock held) and swaps the new set in whole. A request
 takes one `View` (an `Arc` of the set) and keeps it to the end, so a refresh in the middle never gives it a
 mix. The owner of the `Source` calls `refresh` every `Limits::refresh_every`.
 

@@ -66,8 +66,7 @@ impl Default for Limits {
             page_max: 500,
             cold_segments_per_request: 4,
             segment_cache_bytes: 512 << 20,
-            heavy_concurrency: std::thread::available_parallelism()
-                .map_or(2, |n| (n.get() / 2).max(1)),
+            heavy_concurrency: 4,
             request_timeout: Duration::from_secs(10),
             refresh_every: Duration::from_secs(2),
         }

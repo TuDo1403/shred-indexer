@@ -83,7 +83,7 @@ struct Set {
 }
 
 impl Set {
-    fn load(shared: &Shared, index: &Index, previous: Option<&Self>) -> Result<Self, ApiError> {
+    fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {
         let reader = Reader::open(&shared.dir).map_err(internal)?;
         let history = History::open(&shared.dir).map_err(internal)?;
         let stops = Coverage::load(&shared.dir)
@@ -101,6 +101,7 @@ impl Set {
                 .map_or(first, |s| s.max(first));
             (from <= end).then_some((from, end))
         });
+        let index = shared.index.read().map_err(internal)?;
         let under = index.coverage(Table::Acct).map_err(index_error)?;
         // Counting the pending entries walks a table: once per change of what the index covers.
         let pending_entries = match previous {
@@ -152,10 +153,7 @@ impl Source {
             counts: Mutex::new(BTreeMap::new()),
             cold_loads: AtomicU64::new(0),
         };
-        let set = {
-            let index = shared.index.read().map_err(internal)?;
-            Set::load(&shared, &index, None)?
-        };
+        let set = Set::load(&shared, None)?;
         Ok(Self {
             shared: Arc::new(shared),
             current: RwLock::new(Arc::new(set)),
@@ -169,12 +167,26 @@ impl Source {
     /// # Errors
     /// [`ApiError::Internal`] when a file cannot be read; the set in use stays.
     pub fn refresh(&self) -> Result<(), ApiError> {
+        self.reopen(None)
+    }
+
+    /// Opens everything again, one thread at a time and in order, so an older set never replaces a newer one.
+    /// With `seen`, only when the set in use is still that one: a thread that waited behind another's
+    /// refresh does not open the files a third time. The files are read with no lock held; the index lock is
+    /// taken for the index's own catching up and for reading its coverage.
+    fn reopen(&self, seen: Option<&Arc<Set>>) -> Result<(), ApiError> {
+        let _one = self.reopening.lock().map_err(internal)?;
         let previous = self.current.read().map_err(internal)?.clone();
-        let set = {
-            let mut index = self.shared.index.write().map_err(internal)?;
-            index.refresh().map_err(index_error)?;
-            Set::load(&self.shared, &index, Some(&previous))?
-        };
+        if seen.is_some_and(|seen| !Arc::ptr_eq(seen, &previous)) {
+            return Ok(());
+        }
+        self.shared
+            .index
+            .write()
+            .map_err(internal)?
+            .refresh()
+            .map_err(index_error)?;
+        let set = Set::load(&self.shared, Some(&previous))?;
         *self.current.write().map_err(internal)? = Arc::new(set);
         Ok(())
     }
@@ -233,13 +245,7 @@ impl Source {
         let view = self.view();
         match run(&view) {
             Err(ApiError::Internal(_)) if view.set.opened.elapsed() > RETRY_AFTER => {
-                {
-                    let _one = self.reopening.lock().map_err(internal)?;
-                    let stale = self.current.read().map_err(internal)?.clone();
-                    if Arc::ptr_eq(&stale, &view.set) {
-                        self.refresh()?;
-                    }
-                }
+                self.reopen(Some(&view.set))?;
                 run(&self.view())
             }
             other => other,
@@ -341,15 +347,21 @@ impl View {
             return Ok(None);
         };
         let key = (range, plan.indexed.clone());
-        let mut slot = self.shared.tail.lock().map_err(internal)?;
-        if let Some((have, tail)) = slot.as_ref()
-            && *have == key
-        {
-            return Ok(Some(Arc::clone(tail)));
+        let cached = |this: &Self| -> Result<Option<Arc<Tail>>, ApiError> {
+            let slot = this.shared.tail.lock().map_err(internal)?;
+            Ok(slot
+                .as_ref()
+                .filter(|(have, _)| *have == key)
+                .map(|(_, t)| Arc::clone(t)))
+        };
+        if let Some(tail) = cached(self)? {
+            return Ok(Some(tail));
         }
+        // Built with no lock held, so a request that waits for a permit blocks nobody else; two requests that
+        // both missed may both build, which the permits bound.
         work.heavy_wait()?;
         let tail = Arc::new(Tail::build(&self.set.reader, &*self.index()?, range)?);
-        *slot = Some((key, Arc::clone(&tail)));
+        *self.shared.tail.lock().map_err(internal)? = Some((key, Arc::clone(&tail)));
         Ok(Some(tail))
     }
 

@@ -256,7 +256,24 @@ moved from a dev-dependency to a dependency of `risex-index`, and `risex-api` us
 - The index reader's bookkeeping directory (`index/secondary-*`) is the only thing the service writes; `docs/operations.md` says so.
 - Cold performance is the design's limit: it follows from one zstd frame per segment (a format change, outside this plan).
 
-## 11. Reproduce
+## 11. The whole-branch review
+
+A fresh-context review (Opus 5.5, read-only, the plan's Review Focus verbatim) found no Critical issue and approved with fixes.
+**Fixed in one pass:** (1) the open segment's tail was built under a global mutex while waiting for a permit, so one waiting request
+blocked warm ones and a timeout cascaded; it is now looked up under the lock and built outside it; (2) `refresh` read the open segment
+twice while holding the index write lock, stalling every request every 2 s; the files are now read with no lock held, and refreshes
+are serialised so an older set never replaces a newer one; (3) the default `--heavy` scaled with the cores (about a gigabyte a
+permit): it is now 4 (`the_default_permits_do_not_scale_with_the_cores` failed first; 1 and 2 are timing and lock-order changes that
+no deterministic test pins: the suite, 1,285 tests, passes). The latency tables of section 6 were measured at 7 permits before this
+change and the beside-a-writer run before fixes 1 and 2; they were not repeated for lack of usage.
+
+**Not fixed, ruled** (cost if wrong in brackets): the tail leaves out, without a gap, transactions naming an address that is unresolved in
+the sealed segments and registered in the open one, and tail entries for addresses an anchor taught the index stay `pending` until the
+open segment changes [a timeline lacks those transactions for up to one segment; rare, and the index covers them once sealed];
+`to_block` alone is refused on a log not starting at genesis; inexact marks after `tx` in the same block are included; counters double-count
+a few errors; `/v1/txs/{hash}` has no `as_of`; an unknown user id answers an empty page, which does not prove the account exists.
+
+## 12. Reproduce
 
 ```
 cargo build --release -p risex-indexer -p risex-audit -p risex-api --example proof --example api_load

@@ -93,7 +93,7 @@ pub(crate) enum Answer { Words(Vec<U256>), Rejected(String) }   // Rejected: the
 pub(crate) async fn read_chunk(provider: &RootProvider, contract: Address, block: u64, slots: &[U256]) -> eyre::Result<Answer>;
 // tests/fake_node/mod.rs
 pub struct FakeNode { pub url: Url, /* counters */ }
-pub enum CallMode { Honor, Ignore, Reject, GasCap(usize), Hang, DelayFirst(Duration) }
+pub enum CallMode { Honor, Ignore, Reject, GasCap(usize), Hang, DelayFirst(Duration), ShortReply }
 impl FakeNode { pub fn start(storage: BTreeMap<U256, U256>, mode: CallMode) -> Self;
                 pub fn calls(&self) -> usize; pub fn batches(&self) -> usize; pub fn max_calls_in_flight(&self) -> usize; }
 ```
@@ -106,7 +106,7 @@ impl FakeNode { pub fn start(storage: BTreeMap<U256, U256>, mode: CallMode) -> S
   - `a_node_that_rejects_the_override_falls_back_to_batches`: `Reject`; 5,000 slots; the words equal the map's; `route()` is `Batches`; `batches()` is 50; a second `words` call sends no `eth_call`.
   - `batches_alone_never_send_an_eth_call`: `with_route(Route::Batches)`; `calls()` is 0.
   - `a_node_that_ignores_the_override_fails_the_spot_check`: `Ignore`, and slot 0 holds 1; the error text contains `disagrees with eth_getStorageAt` and the slot.
-  - `a_reply_of_the_wrong_length_is_an_error`: unit test of `decode_words` through `read_chunk`'s error text, with a node mode that answers one word too few (add `ShortReply` to `CallMode`); the error contains `expected 32 bytes, got`.
+  - `a_reply_of_the_wrong_length_is_an_error`: `ShortReply` (the node answers one word too few); `words` of 100 slots is an error whose text contains `expected 32 bytes, got`, and `route()` is still `Override` (a wrong answer is not a rejection).
   - `a_node_that_never_answers_an_override_call_fails_the_read`: `Hang`, `with_batch_timeout(200 ms)`; the read returns an error containing `no answer within` in under 30 s.
 - [ ] **Step 3: Run them to see them fail** (`cargo nextest run -p risex-import --test override_route`): they do not compile, `Route` is missing.
 - [ ] **Step 4: Implement** `read_chunk` (one `eth_call` with the three parameters `{to, data}`, the block as hex, and `{contract: {code}}`; a JSON-RPC error response is `Answer::Rejected(message)`, any other error is `Err`); the spot check (one JSON-RPC batch of `eth_getStorageAt` for the first slot, the last slot and up to two slots whose word is not zero, each compared; a mismatch is `Err`); and `RpcStorage::words` for `Route::Override`: slots in chunks of `self.chunk`, `retry` and `tokio::time::timeout(self.batch_timeout, ..)` around each, `buffered(OVERRIDE_CONCURRENT)` to keep the order; on a `Rejected` anywhere, halve `self.chunk` (not below `OVERRIDE_FLOOR`) and redo the whole call, and at the floor set the route to `Batches`, log one `warn!` with the node's message, and redo the call by batches. `self.requests` counts every HTTP request, the spot checks too. Log one `info!` at the first call that names the route and the chunk.

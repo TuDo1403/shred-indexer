@@ -7,4 +7,5 @@
 pub mod import;
 pub mod ns;
 pub mod reader;
+mod rpc;
 pub mod state;

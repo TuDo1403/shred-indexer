@@ -15,7 +15,7 @@ use alloy::{
     rpc::client::BatchRequest,
     transports::{RpcError, TransportErrorKind},
 };
-use eyre::{WrapErr, ensure};
+use eyre::WrapErr;
 use futures_util::{StreamExt, TryStreamExt, future::try_join_all, stream};
 use serde_json::json;
 
@@ -60,15 +60,35 @@ pub fn encode_slots(slots: &[U256]) -> Vec<u8> {
         .collect()
 }
 
-/// The `expected` words of a reply. Fails unless the reply is exactly 32 bytes a word: a short or long reply
-/// is not an answer, whatever it starts with.
+/// An answer that cannot be believed: the wrong length, or words that differ from ones read another way. The
+/// node will answer the same again, so a caller must not retry it.
+#[derive(Debug)]
+pub struct Untrusted(String);
+
+impl std::fmt::Display for Untrusted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Untrusted {}
+
+/// Whether `error`, at any depth of context, is an [`Untrusted`] answer.
+pub fn is_untrusted(error: &eyre::Report) -> bool {
+    error.downcast_ref::<Untrusted>().is_some()
+}
+
+/// The `expected` words of a reply. Fails ([`Untrusted`]) unless the reply is exactly 32 bytes a word: a
+/// short or long reply is not an answer, whatever it starts with.
 pub fn decode_words(bytes: &[u8], expected: usize) -> eyre::Result<Vec<U256>> {
-    ensure!(
-        bytes.len() == 32 * expected,
-        "expected {} bytes ({expected} words), got {}",
-        32 * expected,
-        bytes.len()
-    );
+    if bytes.len() != 32 * expected {
+        return Err(Untrusted(format!(
+            "expected {} bytes ({expected} words), got {}",
+            32 * expected,
+            bytes.len()
+        ))
+        .into());
+    }
     Ok(bytes
         .chunks_exact(32)
         .map(|word| U256::from_be_slice(word))
@@ -169,13 +189,35 @@ async fn spot_check(
     })
     .await?;
     for (&i, direct) in picks.iter().zip(direct) {
-        ensure!(
-            words[i] == direct,
-            "the eth_call override read of {contract:#x} at block {block} disagrees with eth_getStorageAt \
-             at slot {:#x}: {:#x} against {direct:#x}",
-            slots[i],
-            words[i]
-        );
+        if words[i] != direct {
+            return Err(Untrusted(format!(
+                "the eth_call override read of {contract:#x} at block {block} disagrees with \
+                 eth_getStorageAt at slot {:#x}: {:#x} against {direct:#x}",
+                slots[i], words[i]
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Fails ([`Untrusted`]) unless the words at the end of a reply, those of `known` slots appended to the call,
+/// are the words known from earlier reads. A node that runs the reader over empty storage answers zeros
+/// that the spot check cannot tell from a chunk that is truly zero; a word known to be set can.
+fn check_known(
+    contract: Address,
+    block: u64,
+    (words, asked): (&[U256], usize),
+    known: &[(U256, U256)],
+) -> eyre::Result<()> {
+    for ((slot, word), read) in known.iter().zip(&words[asked..]) {
+        if word != read {
+            return Err(Untrusted(format!(
+                "the eth_call override read of {contract:#x} at block {block} disagrees with a word read \
+                 earlier at slot {slot:#x}: {read:#x} against {word:#x}"
+            ))
+            .into());
+        }
     }
     Ok(())
 }
@@ -189,19 +231,29 @@ pub(crate) async fn read_words(
     block: u64,
     slots: &[U256],
     (chunk, limit): (usize, Duration),
+    known: &[(U256, U256)],
 ) -> eyre::Result<Outcome> {
     let answers = stream::iter(slots.chunks(chunk))
         .map(|part| async move {
-            let answer = retry(move || async move {
-                tokio::time::timeout(limit, read_chunk(provider, contract, block, part))
+            // The slots of words known from before ride at the end of every call, and must come back as they were.
+            let asked: Vec<U256> = part
+                .iter()
+                .copied()
+                .chain(known.iter().map(|(slot, _)| *slot))
+                .collect();
+            let answer = retry(|| async {
+                tokio::time::timeout(limit, read_chunk(provider, contract, block, &asked))
                     .await
                     .wrap_err_with(|| format!("no answer within {limit:?}"))?
             })
             .await?;
-            if let Answer::Words(words) = &answer {
-                spot_check(provider, contract, block, (part, words), limit).await?;
-            }
-            eyre::Ok(answer)
+            let Answer::Words(mut words) = answer else {
+                return Ok(answer);
+            };
+            check_known(contract, block, (&words, part.len()), known)?;
+            words.truncate(part.len());
+            spot_check(provider, contract, block, (part, &words), limit).await?;
+            eyre::Ok(Answer::Words(words))
         })
         // `buffered` keeps the calls, and so the words, in slot order.
         .buffered(OVERRIDE_CONCURRENT)

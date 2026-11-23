@@ -24,7 +24,8 @@ there). The `bootstrap` command stays in `risex-audit` and is now a thin caller.
 
 | File | Responsibility |
 |---|---|
-| `src/import.rs` | `Storage` (the one trait the importer reads through), `RpcStorage` and its `Route` (`Override`, or batches of 100, 32 in flight), `MapStorage`, `retry`; `import_book`, `import_oracle`, `import_gaps`. |
+| `src/import.rs` | `Storage` (the one trait the importer reads through), `MapStorage`; `import_book`, `import_oracle`, `import_gaps`; re-exports `rpc`'s items under their old paths. |
+| `src/rpc.rs` | `RpcStorage` and its `Route` (`Override`, or batches of 100, 32 in flight), the sizing and fallback rules, the words remembered for later calls to be checked against, and `retry`. |
 | `src/reader.rs` | The override route: `READER_CODE` (26 bytes, assembly in its doc), the calldata codec, and `read_words`: calls of 50,000 slots, 16 at a time, each retried, timed out and spot-checked. |
 | `src/state.rs` | `import_state`: every field of `State` at the storage's block; `ImportReport`; `Patient`, which retries a failed read for up to an hour. |
 | `src/ns.rs` | The ten storage namespace names, `key` and `signed`. |
@@ -59,6 +60,10 @@ nothing is deployed and no transaction is sent. The reader has no `SSTORE`, no c
   the last slot and the first two whose word is not zero are read again by `eth_getStorageAt` in one request
   and must equal; a mismatch fails the import, naming the contract, the slot and both words. A node that
   ignores the override runs the contract's real code on the slots as calldata and answers with something else.
+  A node that runs the reader over empty storage answers zeros, which that check cannot tell from a chunk that
+  is truly zero (most of the position scan is): so the first two set words of each contract, from any earlier
+  read, ride at the end of every later call and must come back as they were. These failures are `Untrusted`
+  errors, which `Patient` returns at once instead of retrying for an hour.
 - **Needs of the node.** State overrides in `eth_call` at a historical block, request bodies of about 1.6 MB,
   and a gas cap above what a call of 50,000 reads costs, or the route shrinks its calls. `Route::Batches`
   (`bootstrap --http-batches`) needs none of these and is what the snapshots of the override route are

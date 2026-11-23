@@ -34,12 +34,14 @@ use crate::{
         ACCOUNT_REGISTRY, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO, TOKEN,
         TRADING_ACCOUNT, key, signed,
     },
-    reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT},
+    reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT, is_untrusted},
 };
 
 /// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
 /// costs. It is a whole wave of the override route's calls (50,000 slots, 16 in flight), because the calls
-/// of this helper run one after another: asking for fewer leaves calls in flight idle.
+/// of this helper run one after another: asking for fewer leaves calls in flight idle. A failure then costs
+/// about ten seconds of reads on the override route; on the batch route it redoes up to 8,000 batches, which
+/// is minutes, and is rare, since each batch is already tried four times before the call fails.
 pub const CHUNK: usize = OVERRIDE_CHUNK * OVERRIDE_CONCURRENT;
 
 /// Where the state lives and what cannot be enumerated from storage.
@@ -491,6 +493,8 @@ impl Storage for Patient {
         let words = loop {
             match self.inner.words(contract, slots) {
                 Ok(words) => break words,
+                // The node would answer the same again: waiting an hour changes nothing.
+                Err(error) if is_untrusted(&error) => return Err(error),
                 Err(error) if failures == ATTEMPTS => return Err(error),
                 Err(error) => {
                     failures += 1;

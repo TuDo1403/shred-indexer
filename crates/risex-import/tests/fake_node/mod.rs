@@ -42,6 +42,8 @@ pub enum CallMode {
     /// A proxy in front: an `eth_call` whose HTTP body is longer than this many bytes is refused with
     /// `413 Request Entity Too Large` and an HTML page; everything else is honored.
     BodyLimit(usize),
+    /// Runs the reader, but over empty storage: a node that takes a code override for a new account.
+    EmptyStorage,
 }
 
 struct Shared {
@@ -231,7 +233,13 @@ fn run_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
     if code.as_deref() != Some(&READER_CODE[..]) {
         return Err((-32000, "execution reverted".into()));
     }
-    let mut reply = mini_evm::run(&READER_CODE, &calldata, &shared.storage);
+    let empty = BTreeMap::new();
+    let storage = if matches!(shared.mode, CallMode::EmptyStorage) {
+        &empty
+    } else {
+        &shared.storage
+    };
+    let mut reply = mini_evm::run(&READER_CODE, &calldata, storage);
     if matches!(shared.mode, CallMode::ShortReply) {
         reply.truncate(reply.len().saturating_sub(32));
     }

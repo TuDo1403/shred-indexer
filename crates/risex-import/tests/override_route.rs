@@ -12,7 +12,10 @@ use std::{
 
 use alloy::primitives::{Address, U256};
 use fake_node::{CallMode, FakeNode};
-use risex_import::import::{Route, RpcStorage, Storage};
+use risex_import::{
+    import::{Route, RpcStorage, Storage},
+    reader::is_untrusted,
+};
 
 const CONTRACT: Address = Address::repeat_byte(0x11);
 
@@ -192,4 +195,55 @@ async fn a_proxy_that_refuses_every_call_falls_back_to_batches() {
     let mut rpc = RpcStorage::new(node.url, 7);
     assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
     assert_eq!(rpc.route(), Route::Batches);
+}
+
+/// Slots 1, 4, 7, ...: zero in the real storage (it holds words at multiples of 3), so a node that reads empty
+/// storage answers exactly what an honest one does, and only a word known from before can tell them apart.
+fn zero_slots() -> Vec<U256> {
+    (0..4_000u64).map(|i| U256::from(i * 3 + 1)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_reads_empty_storage_is_caught_by_a_word_read_earlier() {
+    let node = FakeNode::start(storage(), CallMode::EmptyStorage);
+    let mut rpc = RpcStorage::new(node.url, 7);
+    // A small read goes by batches and finds slot 3 holding 2: that word is remembered.
+    assert_eq!(
+        rpc.words(CONTRACT, &[U256::from(3)]).unwrap(),
+        [U256::from(2)]
+    );
+    let error = rpc.words(CONTRACT, &zero_slots()).unwrap_err();
+    assert!(format!("{error:#}").contains("disagrees"), "{error:#}");
+    assert!(is_untrusted(&error), "an untrusted answer is not retried");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_word_does_not_trouble_an_honest_node() {
+    let node = FakeNode::start(storage(), CallMode::Honor);
+    let mut rpc = RpcStorage::new(node.url.clone(), 7);
+    assert_eq!(
+        rpc.words(CONTRACT, &[U256::from(3)]).unwrap(),
+        [U256::from(2)]
+    );
+    let zeros = zero_slots();
+    assert_eq!(
+        rpc.words(CONTRACT, &zeros).unwrap(),
+        vec![U256::ZERO; zeros.len()]
+    );
+    assert!(node.calls() > 0, "the read went by override");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_answer_that_cannot_be_trusted_is_untrusted() {
+    // A wrong length is untrusted; a node that never answers is not (it may answer next time).
+    let node = FakeNode::start(storage(), CallMode::ShortReply);
+    let mut rpc = RpcStorage::new(node.url, 7);
+    assert!(is_untrusted(
+        &rpc.words(CONTRACT, &slots(4_000)).unwrap_err()
+    ));
+    let node = FakeNode::start(storage(), CallMode::Hang);
+    let mut rpc = RpcStorage::new(node.url, 7).with_batch_timeout(Duration::from_millis(200));
+    assert!(!is_untrusted(
+        &rpc.words(CONTRACT, &slots(4_000)).unwrap_err()
+    ));
 }

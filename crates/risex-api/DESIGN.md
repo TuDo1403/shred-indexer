@@ -52,8 +52,9 @@ unresolved in the tail, which the gaps say.
 
 **Bounds.** A page is at most `page_max`. A request decompresses at most `cold_segments_per_request` sealed
 segments that the cache lacks, then returns the page it has with a cursor (`partial`). Work that decompresses
-a segment, builds the tail or replays state takes one of `heavy_concurrency` permits for the request, or the
-answer is `Busy`; the request checks `request_timeout` before each segment it opens.
+a segment or builds the tail takes one of `heavy_concurrency` permits for the request and waits for one while the
+request has time (`Timeout` when it has none): a burst of cold pages queues instead of bouncing. A state replay takes
+a permit or is `Busy` at once. The request checks `request_timeout` before each segment it opens.
 
 **State.** `History::state_at` is the engine; the answer is `risex_views::account_view` of the state, with the
 account's `inex` marks from the anchor on when that table covers the range, else `inexact: null`. A block with
@@ -66,7 +67,7 @@ no state is `NotCovered` naming the block and listing the ranges that have state
 | A question about blocks no source covers | `ApiError::NotCovered { block, covered }` |
 | A hash the covered ranges do not hold | `NotFound { covered }`: absence is proven only inside them |
 | An address no registration resolves | `NotFound { pending }`: the entries waiting under it |
-| Every permit is out | `Busy` |
+| Every permit is out | `Busy` for a state replay; a decompression waits, then `Timeout` |
 | A request passes its time | `Timeout` (checked before each segment) |
 | A file cannot be read | `Internal` |
 

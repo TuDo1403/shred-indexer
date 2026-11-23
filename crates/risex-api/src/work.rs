@@ -70,7 +70,8 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
-    /// Takes the request's permit, once: `Busy` when every permit is out.
+    /// Takes the request's permit, once, and refuses at once when every permit is out: `Busy`. For state
+    /// replays, which a burst should not queue behind each other.
     pub(crate) fn heavy(&mut self) -> Result<(), ApiError> {
         if self.permit.is_none() {
             self.permit = Some(
@@ -80,6 +81,22 @@ impl<'a> Work<'a> {
                 )
                 .ok_or(ApiError::Busy)?,
             );
+        }
+        Ok(())
+    }
+
+    /// Takes the request's permit, once, waiting for one while the request has time left: `Timeout` when it
+    /// has none. For decompressing a segment, whose cost is a fixed part of a page: a burst waits its turn
+    /// instead of bouncing.
+    pub(crate) fn heavy_wait(&mut self) -> Result<(), ApiError> {
+        while self.permit.is_none() {
+            let max = self.shared.limits.heavy_concurrency.max(1);
+            if let Some(permit) = Permit::try_acquire(&self.shared.heavy, max) {
+                self.permit = Some(permit);
+            } else {
+                self.check_time()?;
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
         Ok(())
     }

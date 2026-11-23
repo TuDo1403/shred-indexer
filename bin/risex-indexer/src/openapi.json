@@ -39,7 +39,6 @@
           "200": { "description": "a page: as_of, items, next, limit, limit_clamped, partial, covered, gaps" },
           "400": { "description": "bad_request" },
           "404": { "description": "not_found (an address no registration resolves, with its pending count) or not_covered (a cursor or range outside coverage, with the first block outside and the covered ranges)" },
-          "503": { "description": "busy, with Retry-After" },
           "504": { "description": "timeout" }
         }
       }
@@ -54,7 +53,6 @@
           "200": { "description": "the transaction" },
           "400": { "description": "bad_request" },
           "404": { "description": "not_found, with the block ranges an absence is proven for" },
-          "503": { "description": "busy, with Retry-After" },
           "504": { "description": "timeout" }
         }
       }

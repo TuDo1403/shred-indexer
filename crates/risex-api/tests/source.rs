@@ -670,21 +670,47 @@ fn work_over_the_permits_is_busy_and_the_permit_comes_back() {
 }
 
 #[test]
-fn a_held_permit_makes_heavy_work_busy_until_it_is_dropped() {
+fn a_held_permit_makes_a_replay_busy_and_a_decompression_wait_until_the_request_times_out() {
     let f = Fixture::new(false);
     let source = f.source_with(Limits {
         heavy_concurrency: 1,
+        request_timeout: Duration::from_millis(300),
         ..Limits::default()
     });
     let held = source.try_heavy().unwrap();
     assert!(matches!(source.try_heavy(), Err(ApiError::Busy)));
+    // A state replay is refused at once.
     assert_eq!(state_at(&source, 110, None).unwrap_err(), ApiError::Busy);
-    // Decompressing a sealed segment is heavy too; the cache is empty here.
+    // Decompressing a segment (the cache is empty here) waits for a permit, and gives up with the request.
+    let began = std::time::Instant::now();
     assert_eq!(
         source.account_txs(ALICE_USER, oldest(5)).unwrap_err(),
-        ApiError::Busy
+        ApiError::Timeout
+    );
+    assert!(
+        began.elapsed() >= Duration::from_millis(250),
+        "{:?}",
+        began.elapsed()
     );
     drop(held);
     assert!(state_at(&source, 110, None).is_ok());
     assert!(source.account_txs(ALICE_USER, oldest(5)).is_ok());
+}
+
+#[test]
+fn a_decompression_that_waits_gets_the_permit_when_it_comes_back() {
+    let f = Fixture::new(false);
+    let source = std::sync::Arc::new(f.source_with(Limits {
+        heavy_concurrency: 1,
+        request_timeout: Duration::from_secs(10),
+        ..Limits::default()
+    }));
+    let held = source.try_heavy().unwrap();
+    let waiting = {
+        let source = std::sync::Arc::clone(&source);
+        std::thread::spawn(move || source.account_txs(ALICE_USER, oldest(5)))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    drop(held);
+    assert!(waiting.join().unwrap().is_ok());
 }

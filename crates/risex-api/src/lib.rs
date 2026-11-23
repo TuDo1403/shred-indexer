@@ -18,8 +18,9 @@
 //!
 //! **Bounds.** A page is at most [`Limits::page_max`] transactions; a request decompresses at most
 //! [`Limits::cold_segments_per_request`] segments that are not cached, then returns the page it has with a
-//! cursor; work that decompresses or replays takes one of [`Limits::heavy_concurrency`] permits or is
-//! [`ApiError::Busy`]; the decoded segments held never exceed [`Limits::segment_cache_bytes`].
+//! cursor; a state replay takes one of [`Limits::heavy_concurrency`] permits or is [`ApiError::Busy`], and
+//! decompressing a segment (or reading the tail) waits for a permit while the request has time, then is
+//! [`ApiError::Timeout`]; the decoded segments held never exceed [`Limits::segment_cache_bytes`].
 
 use std::time::Duration;
 
@@ -49,7 +50,8 @@ pub struct Limits {
     pub cold_segments_per_request: usize,
     /// Bytes of decoded segments the cache keeps, an estimate that is never below the data.
     pub segment_cache_bytes: u64,
-    /// Requests that may decompress a segment or replay state at once; over it the answer is `Busy`.
+    /// Requests that may decompress a segment or replay state at once: a replay over it is `Busy` at once, a
+    /// decompression waits for a permit within the request's time.
     pub heavy_concurrency: usize,
     /// How long a request may take; a request checks it before each segment it decompresses.
     pub request_timeout: Duration,

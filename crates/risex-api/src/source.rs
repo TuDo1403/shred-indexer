@@ -316,7 +316,7 @@ impl View {
         {
             return Ok(Some(Arc::clone(tail)));
         }
-        work.heavy()?;
+        work.heavy_wait()?;
         let tail = Arc::new(Tail::build(&self.set.reader, &*self.index()?, range)?);
         *slot = Some((key, Arc::clone(&tail)));
         Ok(Some(tail))
@@ -365,7 +365,7 @@ impl View {
             return Ok(None);
         }
         work.check_time()?;
-        work.heavy()?;
+        work.heavy_wait()?;
         let blocks = self
             .set
             .reader

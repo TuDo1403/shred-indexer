@@ -6,4 +6,5 @@
 
 pub mod import;
 pub mod ns;
+pub mod reader;
 pub mod state;

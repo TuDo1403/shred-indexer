@@ -53,6 +53,22 @@ pub enum IndexError {
         /// The first block of the range that the table does not hold.
         block: u64,
     },
+    /// A registration disagrees with what the index already holds for the address: the registry gives an
+    /// address one id and never changes it, so one of the two sources is wrong and neither is preferred.
+    #[error("{address} is user {stored} in the index and user {found} in {origin}")]
+    RegistryConflict {
+        /// The address.
+        address: Address,
+        /// The user id the index holds for it.
+        stored: u32,
+        /// The user id the other source gives it.
+        found: u32,
+        /// Where `found` comes from.
+        origin: String,
+    },
+    /// An anchor could not be listed or read.
+    #[error("anchor: {0}")]
+    Anchor(String),
     /// The engine failed.
     #[error("engine: {0}")]
     Engine(#[from] rocksdb::Error),

@@ -5,6 +5,9 @@
 //! gives the same store: an address whose registration lies in a segment not indexed yet waits among the
 //! pending entries, and moves to the account's timeline in the batch that registers it.
 //!
+//! The registry inside the newest anchor is read into `addr` before the segments: a log that begins after the
+//! registrations names accounts only by address, which events alone cannot resolve.
+//!
 //! The open segment is not indexed: the index trails the head by up to one segment.
 
 use std::{
@@ -21,7 +24,7 @@ use risex_log::Reader;
 use risex_state::reduce::Inexact;
 use serde::Serialize;
 
-use crate::{Index, IndexError, InexactMark, Named, Pos, Table, named, registers};
+use crate::{Batch, Index, IndexError, InexactMark, Named, Pos, Table, named, registers};
 
 /// What a build did.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -37,6 +40,8 @@ pub struct BuildReport {
     pub undecodable: u64,
     /// Logs that name an address with no user id known yet. Their entries wait under the address.
     pub unattributed: u64,
+    /// Addresses learned from an anchor's registry (not counting ones events had already registered).
+    pub seeded: u64,
     /// Entries written to `acct`, pending ones that moved included.
     pub acct: u64,
     /// Entries written to `txh`.
@@ -81,7 +86,9 @@ pub fn build_index(
             "dropped the tables of another builder version; they are rebuilt from the log"
         );
     }
+    let mut seeded = None;
     loop {
+        seed_from_anchor(index, log, &mut seeded, &mut report)?;
         let sealed = sealed_segments(log)?;
         for &(first, last) in &sealed {
             for (from, to) in uncovered((first, last), &index.coverage(Table::Acct)?) {
@@ -258,26 +265,25 @@ fn index_range(
     report.txs += txs.len() as u64;
 
     let mut batch = index.batch();
-    // Addresses registered in this range; a later registration of the same address is the registry's conflict
-    // and the reducer's to report, so the first one stands.
+    // Addresses registered in this range, beside what the store already knows (earlier events, an anchor).
+    // The registry never gives an address a second id, so a registration that disagrees with what is known
+    // is an error naming both, not a choice between them.
     let mut known: HashMap<Address, Option<u32>> = HashMap::new();
     for &(address, user) in &registrations {
-        if resolve(index, &mut known, address)?.is_none() {
-            known.insert(address, Some(user));
-            batch.addr(address, user);
-            // Everything indexed earlier that named this address now belongs to the user.
-            for (pos, value) in index.pending(address)? {
-                let extra = records(&value)?
-                    .iter()
-                    .filter(|users| !users.contains(&user))
-                    .count();
-                if extra > 0 {
-                    let now = usize::from(index.acct_count(user, pos)?) + extra;
-                    batch.acct(user, pos, u8::try_from(now).unwrap_or(u8::MAX));
-                    report.acct += 1;
-                }
-                batch.delete_pend(address, pos);
+        match resolve(index, &mut known, address)? {
+            None => {
+                known.insert(address, Some(user));
+                adopt(index, &mut batch, address, user, report)?;
             }
+            Some(stored) if stored != user => {
+                return Err(IndexError::RegistryConflict {
+                    address,
+                    stored,
+                    found: user,
+                    origin: format!("a registration event in blocks {from}..={to}"),
+                });
+            }
+            Some(_) => {}
         }
     }
     for tx in &txs {
@@ -347,6 +353,114 @@ fn index_range(
         unattributed = report.unattributed - unattributed_before,
         millis = started.elapsed().as_millis() as u64,
         "indexed"
+    );
+    Ok(())
+}
+
+/// Registers `address` as `user` in `batch`, and moves what was pending under it to the user's timeline:
+/// everything indexed earlier that named this address now belongs to the user.
+fn adopt(
+    index: &Index,
+    batch: &mut Batch<'_>,
+    address: Address,
+    user: u32,
+    report: &mut BuildReport,
+) -> Result<(), IndexError> {
+    batch.addr(address, user);
+    for (pos, value) in index.pending(address)? {
+        let extra = records(&value)?
+            .iter()
+            .filter(|users| !users.contains(&user))
+            .count();
+        if extra > 0 {
+            let now = usize::from(index.acct_count(user, pos)?) + extra;
+            batch.acct(user, pos, u8::try_from(now).unwrap_or(u8::MAX));
+            report.acct += 1;
+        }
+        batch.delete_pend(address, pos);
+    }
+    Ok(())
+}
+
+/// The block of the log's newest anchor, if it has one. The registry only grows, so the newest anchor's holds
+/// every address an older one does.
+///
+/// # Errors
+/// The anchors directory or `coverage.json` cannot be read.
+pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
+    let coverage =
+        risex_history::Coverage::load(log).map_err(|e| IndexError::Anchor(e.to_string()))?;
+    Ok(coverage.anchors().last().copied())
+}
+
+/// Every `(address, user id)` of the registry inside the anchor at `block`. A user id is given once and
+/// never reused (`AccountRegistry.getOrRegister`, contracts v0.1.30), so these hold for every later block.
+///
+/// # Errors
+/// The anchor cannot be read or does not match this build's state encoding.
+pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, IndexError> {
+    let path = risex_history::anchors_dir(log).join(format!("{block}.snap"));
+    let (_, state) = risex_store::read_compatible(&path)
+        .map_err(|e| IndexError::Anchor(format!("{}: {e}", path.display())))?;
+    Ok(state.accounts().map(|(user, a)| (a, user)).collect())
+}
+
+/// Learns the addresses of the newest anchor's registry, once per anchor: the log may begin after the
+/// registrations, which events alone then never show. One batch writes the addresses and moves the entries
+/// that were pending under them. An anchor that cannot be read costs the timelines those addresses and
+/// nothing else: it is said, and not tried again until another anchor appears.
+fn seed_from_anchor(
+    index: &Index,
+    log: &Path,
+    seeded: &mut Option<u64>,
+    report: &mut BuildReport,
+) -> Result<(), IndexError> {
+    let newest = match newest_anchor(log) {
+        Ok(Some(block)) => block,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            tracing::warn!(error = %e, "the anchors cannot be listed; addresses come from events only");
+            return Ok(());
+        }
+    };
+    if *seeded == Some(newest) {
+        return Ok(());
+    }
+    *seeded = Some(newest);
+    let registry = match anchor_registry(log, newest) {
+        Ok(registry) => registry,
+        Err(e) => {
+            tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
+            return Ok(());
+        }
+    };
+    let mut batch = index.batch();
+    let mut known: HashMap<Address, Option<u32>> = HashMap::new();
+    let mut learned = 0u64;
+    for &(address, user) in &registry {
+        match resolve(index, &mut known, address)? {
+            None => {
+                known.insert(address, Some(user));
+                adopt(index, &mut batch, address, user, report)?;
+                learned += 1;
+            }
+            Some(stored) if stored != user => {
+                return Err(IndexError::RegistryConflict {
+                    address,
+                    stored,
+                    found: user,
+                    origin: format!("the anchor at block {newest}"),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    index.write(batch, &[])?;
+    report.seeded += learned;
+    tracing::info!(
+        anchor = newest,
+        addresses = learned,
+        "learned addresses from the anchor"
     );
     Ok(())
 }

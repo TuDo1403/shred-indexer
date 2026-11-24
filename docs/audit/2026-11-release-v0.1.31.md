@@ -70,7 +70,12 @@ that the query finds what it looks for.
   `applyFill` and credits the same token balance, so the mirror does too.
 - An `Upgraded` log of a tracked proxy to an implementation the versions file does not list for its block (the
   entry holding it or the one before) stops a run: `contracts upgraded at block N: <proxy> now runs <address>,
-  which config/versions.toml does not list`. Checked on the sealed side only.
+  which config/versions.toml does not list`. Checked on the sealed side only. An upgrade made while nothing was
+  following leaves no log in front of a fresh import, so `run --import` also reads every tracked proxy's EIP-1967
+  slot at the import block and refuses one the file does not list (`at block N <proxy> runs <address>, …`); an import
+  at 27,925,444 passed it.
+- A delisted market's external mark (`getPerpsExternalMarkPrice`, `MarketView.external_mark`) is the settlement price
+  too: the final review found it still read the mark feed.
 
 ## 3. Proof against the chain
 
@@ -137,8 +142,9 @@ reducer did not, the counts are already the new ones, and from `e0568ba` to the 
   tests only (`crates/risex-state/tests/reduce_delist.rs`).
 - `VenueTransferred`: never emitted on mainnet, and its contract is not tracked (its perps legs emit the collateral
   events the reducer reduces).
-- An `Upgraded` of a tracked proxy to an implementation the file does not list: only in tests; on mainnet every
-  `Upgraded` so far is listed.
+- An `Upgraded` of a tracked proxy to an implementation the file does not list, and an import refused for one: only
+  in tests; on mainnet every implementation so far is listed.
+- `risex-audit views` on market 21 after the external-mark fix (unit-tested only).
 - A replay over the local event log (`data/mainnet`), as the plan asked for both questions of section 1 and for the
   upgrade: it holds only blocks 26,996,811 to 27,070,179, so the archive node stood in for it.
 - A `serve` built from this branch alone: `serve` is on `main` only (plan 38 merged during this work).

@@ -16,7 +16,7 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_log::LogHandle;
-use rise_order::Apply;
+use rise_plugin::Dapp;
 use rise_source::Block;
 use rise_store::Header;
 use risex_dapp::{Exact, Risex};
@@ -253,7 +253,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                     // The copy never reports, and pending keeps its own reporting setting. It is sent before
                     // the old state is freed, which is what the pending side waits behind. An answer nobody
                     // waits for any more is dropped.
-                    let copy = copy_for_pending(&self.reducer, &old);
+                    let copy = self.reducer.copy_for(&old);
                     let _ = answer.send(copy);
                     drop(old);
                 }
@@ -388,7 +388,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         let undecodable_before = self.reducer.undecodable;
         self.reducer.begin_block(block.number, block.timestamp);
         for tx in &block.txs {
-            self.reducer.apply(block.number, block.timestamp, tx);
+            self.reducer.apply(block.number, block.timestamp, tx, None);
         }
         self.report.blocks += 1;
         // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
@@ -439,22 +439,13 @@ mod snapshots;
 
 use snapshots::{FeedFull, reap};
 
-/// The copy of the sealed state that replaces the pending state `old` after a rollback: it never reports
-/// or remembers on its own (a copy starts with both off), so it takes what `old` was asked to do, which is
-/// what the monitor and the settling of marks from storage depend on.
-fn copy_for_pending(sealed: &Risex, old: &Risex) -> Risex {
-    let mut copy = sealed.clone();
-    copy.state.report_touched(old.state.reporting());
-    copy.state.report_forgotten(old.state.forgetting());
-    copy
-}
-
 #[cfg(test)]
 mod tests {
     use alloy::primitives::Address;
     use risex_state::state::{Contracts, State};
 
-    use super::{Progress, copy_for_pending};
+    use super::Progress;
+    use rise_plugin::Dapp;
     use risex_dapp::Risex;
 
     /// The causes are read without a lock (the pending thread must never wait on a status reader): none until
@@ -492,10 +483,10 @@ mod tests {
         let mut old = reducer();
         old.state.report_touched(true);
         old.state.report_forgotten(true);
-        let copy = copy_for_pending(&sealed, &old);
+        let copy = sealed.copy_for(&old);
         assert!(copy.state.reporting());
         assert!(copy.state.forgetting());
-        let plain = copy_for_pending(&sealed, &reducer());
+        let plain = sealed.copy_for(&reducer());
         assert!(!plain.state.reporting() && !plain.state.forgetting());
     }
 }

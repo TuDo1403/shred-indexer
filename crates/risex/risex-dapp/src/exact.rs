@@ -18,7 +18,7 @@
 //! - A patch sets state through the state's own setters, so what was touched is reported and the monitor
 //!   publishes the account again.
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use alloy::primitives::{Address, I256, U256};
 use rise_source::shred::RawStorage;
@@ -59,12 +59,19 @@ pub fn shred_words(
     Ok(words)
 }
 
-/// The layout files, and how many marks were settled and how many were left.
+/// What an [`Exact`] reads and never changes: the layout files and the contracts.
 #[derive(Debug)]
-pub struct Exact {
+struct Fixed {
     roots: Roots,
     layout: Layout,
     contracts: Contracts,
+}
+
+/// The layout files, and how many marks were settled and how many were left. A clone shares the layout files
+/// and keeps its own counts: a rollback copies the settling along with the state, and must not copy the files.
+#[derive(Debug, Clone)]
+pub struct Exact {
+    fixed: Arc<Fixed>,
     /// Marks settled from storage words.
     pub patched: u64,
     /// Marks left: a slot could not be placed, or the words did not hold what the mark needs.
@@ -78,21 +85,23 @@ impl Exact {
     /// Reads the roots and the layout the audit tools use (`audit/roots.toml`, `audit/layout/layout.json`).
     pub fn load(roots: &Path, layout: &Path, contracts: Contracts) -> eyre::Result<Self> {
         Ok(Self {
-            roots: Roots::load(roots)?,
-            layout: Layout::load(layout)?,
-            contracts,
+            fixed: Arc::new(Fixed {
+                roots: Roots::load(roots)?,
+                layout: Layout::load(layout)?,
+                contracts,
+            }),
             patched: 0,
             unpatched: 0,
             from_prior: 0,
         })
     }
 
-    const fn slots(&self) -> Slots<'_> {
+    fn slots(&self) -> Slots<'_> {
         Slots {
-            roots: &self.roots,
-            layout: &self.layout,
-            perps_manager: self.contracts.perps_manager,
-            collateral_manager: self.contracts.collateral_manager,
+            roots: &self.fixed.roots,
+            layout: &self.fixed.layout,
+            perps_manager: self.fixed.contracts.perps_manager,
+            collateral_manager: self.fixed.contracts.collateral_manager,
         }
     }
 
@@ -101,8 +110,8 @@ impl Exact {
     pub fn wanted(&self, state: &State, marks: &[(u16, u32, Inexact)]) -> Vec<(Address, U256)> {
         let (slots, pm, cm) = (
             self.slots(),
-            self.contracts.perps_manager,
-            self.contracts.collateral_manager,
+            self.fixed.contracts.perps_manager,
+            self.fixed.contracts.collateral_manager,
         );
         let mut out = Vec::new();
         for &(market, user, why) in marks {
@@ -132,27 +141,16 @@ impl Exact {
         out
     }
 
-    /// Settles `reducer`'s open marks with the words of the shred a transaction ended, when there are marks
-    /// and the run has the layout files and the shred has words. The words are those after the whole shred,
-    /// so the marks of all its transactions are settled together, after the last one and before the monitor
-    /// reads what was touched.
-    pub fn at_shred_end(
-        exact: Option<&mut Self>,
-        reducer: &mut Risex,
-        storage: Option<&std::sync::Arc<str>>,
-    ) {
-        let (Some(exact), Some(storage), false) = (exact, storage, reducer.open.is_empty()) else {
-            return;
-        };
+    /// Settles `reducer`'s open marks with the words of the shred a transaction ended, as the text of its
+    /// `stateChanges`. The words are those after the whole shred, so the marks of all its transactions are
+    /// settled together, after the last one and before the monitor reads what was touched.
+    pub(crate) fn at_shred_end(&mut self, reducer: &mut Risex, storage: &str) {
         // A text that does not decode settles nothing: the marks stay and are counted.
-        match shred_words(
-            &RawStorage::from_text(std::sync::Arc::clone(storage)),
-            &exact.contracts,
-        ) {
-            Ok(words) => exact.patch(reducer, &words),
+        match shred_words(&RawStorage::new(storage), &self.fixed.contracts) {
+            Ok(words) => self.patch(reducer, &words),
             Err(error) => {
                 warn!(%error, "the storage words of a shred do not decode");
-                exact.unpatched += reducer.open.len() as u64;
+                self.unpatched += reducer.open.len() as u64;
                 reducer.open.clear();
             }
         }
@@ -198,8 +196,8 @@ impl Exact {
     ) -> Option<u8> {
         let slots = self.slots();
         let (pm, cm) = (
-            self.contracts.perps_manager,
-            self.contracts.collateral_manager,
+            self.fixed.contracts.perps_manager,
+            self.fixed.contracts.collateral_manager,
         );
         if why == Inexact::RestingGap {
             // A word not listed was not written: the gaps are what the state held before it forgot them.

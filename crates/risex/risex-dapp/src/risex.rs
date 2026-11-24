@@ -5,9 +5,12 @@ use std::collections::{BTreeMap, VecDeque};
 
 use alloy::primitives::{Address, B256};
 use rise_order::Apply;
+use rise_plugin::{Applied, Dapp};
 use rise_source::TxLogs;
-use risex_state::{gaps::Gaps, reduce::Inexact, state::State};
+use risex_state::{gaps::Gaps, reduce::Inexact, state::State, touched::Touched};
 use serde::{Deserialize, Serialize};
+
+use crate::Exact;
 
 /// One reducer error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +99,10 @@ pub struct Risex {
     /// The gaps the state knew of an account before a mark made it forget them, as `(market, user, gaps)`,
     /// when the state keeps them (`State::report_forgotten`). Cleared with `open`.
     pub open_gaps: Vec<(u16, u32, Gaps)>,
+    /// Settles the marks a shred's storage words settle, when the run has the layout files. Like the reporting
+    /// switches of `state`, it belongs to the copy that was set up with it: `clone_from` and [`Self::restore`]
+    /// leave it alone, and [`Dapp::copy_for`] takes the old copy's.
+    pub exact: Option<Exact>,
 }
 
 impl Risex {
@@ -113,7 +120,15 @@ impl Risex {
             opened: Vec::new(),
             open: Vec::new(),
             open_gaps: Vec::new(),
+            exact: None,
         }
+    }
+
+    /// This reducer settles the marks it raises from the words [`Dapp::apply`] is given, with `exact`.
+    #[must_use]
+    pub fn with_exact(mut self, exact: Exact) -> Self {
+        self.exact = Some(exact);
+        self
     }
 
     /// The sealed side's copy becomes this pending state after a rollback (see `State::restore`): what
@@ -131,6 +146,7 @@ impl Risex {
             opened,
             open,
             open_gaps,
+            exact: _,
         } = from;
         self.state.restore(state);
         self.errors = errors;
@@ -160,6 +176,7 @@ impl Clone for Risex {
             opened: self.opened.clone(),
             open: self.open.clone(),
             open_gaps: self.open_gaps.clone(),
+            exact: self.exact.clone(),
         }
     }
 
@@ -246,5 +263,74 @@ impl Apply for Risex {
                 self.open.push((market, user, why));
             }
         }
+    }
+}
+
+impl Dapp for Risex {
+    type State = State;
+    type Touched = Touched;
+
+    fn reducer_version() -> String {
+        risex_state::reducer_version()
+    }
+
+    fn new(state: State) -> Self {
+        Self::new(state)
+    }
+
+    fn state(&self) -> &State {
+        &self.state
+    }
+
+    fn into_state(self) -> State {
+        self.state
+    }
+
+    fn apply(&mut self, block: u64, ts: u64, tx: &TxLogs, words: Option<&str>) -> Applied {
+        let (errors, undecodable) = (self.errors, self.undecodable);
+        Apply::apply(self, block, ts, tx);
+        // The settling is moved out for the call, which borrows the reducer too: a move of a few words.
+        if let Some(words) = words
+            && !self.open.is_empty()
+            && let Some(mut exact) = self.exact.take()
+        {
+            exact.at_shred_end(self, words);
+            self.exact = Some(exact);
+        }
+        // The counters go on past the rows' cap; a transaction cannot add more than `u32::MAX` of either.
+        let since = |now: u64, before: u64| u32::try_from(now - before).unwrap_or(u32::MAX);
+        Applied {
+            errors: since(self.errors, errors),
+            undecodable: since(self.undecodable, undecodable),
+        }
+    }
+
+    fn begin_block(&mut self, block: u64, ts: u64) {
+        Apply::begin_block(self, block, ts);
+    }
+
+    /// Keeps the settling: it is configuration, and what it counted is the run's.
+    fn stand_in(&self) -> Self {
+        let mut stand_in = Self::new(State::new(self.state.contracts()));
+        stand_in.exact.clone_from(&self.exact);
+        stand_in
+    }
+
+    /// A clone starts with both switches off, and the monitor and the settling of the gaps depend on them: the
+    /// copy takes `old`'s, and its settling with the counts it made.
+    fn copy_for(&self, old: &Self) -> Self {
+        let mut copy = self.clone();
+        copy.state.report_touched(old.state.reporting());
+        copy.state.report_forgotten(old.state.forgetting());
+        copy.exact.clone_from(&old.exact);
+        copy
+    }
+
+    fn report_touched(&mut self, on: bool) {
+        self.state.report_touched(on);
+    }
+
+    fn take_touched_into(&mut self, into: &mut Touched) {
+        self.state.take_touched_into(into);
     }
 }

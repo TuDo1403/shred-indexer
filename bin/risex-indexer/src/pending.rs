@@ -15,10 +15,11 @@ use std::{
 };
 
 use eyre::{WrapErr, eyre};
-use rise_order::{Apply, Ordered};
+use rise_order::Ordered;
+use rise_plugin::Dapp;
 use rise_source::{BlockSource, shred::StreamItem};
-use risex_dapp::{Exact, Risex};
-use risex_state::state::{Contracts, State};
+use risex_dapp::Risex;
+use risex_state::state::State;
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, warn};
@@ -40,8 +41,6 @@ pub(crate) struct PendingSide {
     pub(crate) to: mpsc::Sender<ToSealed>,
     /// How far the sealed side's checks have come.
     pub(crate) progress: Arc<Progress>,
-    /// Sets the marks a shred's storage words settle, when the run has the layout files.
-    pub(crate) exact: Option<Exact>,
     /// Where the copy of what only this side owns is left at the status tick; none without `--metrics`.
     pub(crate) status: Option<Arc<Status>>,
 }
@@ -54,8 +53,6 @@ pub(crate) struct PendingEnd {
     /// Reducer errors of the pending state: transactions a shred carried and pending could not apply.
     pub(crate) pending_errors: u64,
     pub(crate) monitor: Option<MonitorReport>,
-    /// Marks settled from storage and marks left, when the run had the layout files.
-    pub(crate) exact: Option<Exact>,
     /// The most messages that waited for the sealed side when one more was sent.
     pub(crate) sealed_backlog_max: u64,
 }
@@ -82,10 +79,8 @@ impl PendingSide {
             mut monitor,
             to,
             progress,
-            mut exact,
             status: readers,
         } = self;
-        let contracts = reducer.state.contracts();
         let mut pending_errors = 0;
         let mut sealed_backlog_max = 0;
         let mut queue_was_full = false;
@@ -143,12 +138,13 @@ impl PendingSide {
                     if let Some(monitor) = monitor.as_mut() {
                         monitor.before_tx(&reducer.state, *block);
                     }
-                    let before = reducer.errors;
-                    reducer.apply(*block, *timestamp, tx);
-                    Exact::at_shred_end(exact.as_mut(), &mut reducer, storage.as_ref());
                     // Pending applies what a rollback may take back: only the sealed side's errors are the
                     // run's.
-                    let failed = reducer.errors - before;
+                    let failed = u64::from(
+                        reducer
+                            .apply(*block, *timestamp, tx, storage.as_deref())
+                            .errors,
+                    );
                     if let Some(monitor) = monitor.as_mut() {
                         let at = At {
                             block: *block,
@@ -205,7 +201,7 @@ impl PendingSide {
                     }
                 }
                 Ordered::Rollback { block, .. } => {
-                    if restore(&mut reducer, &to, contracts).await.is_break() {
+                    if restore(&mut reducer, &to).await.is_break() {
                         // `reducer` is not pending's state: nothing is published from it.
                         if let Some(monitor) = monitor.as_mut() {
                             monitor.rollback_lost();
@@ -274,7 +270,6 @@ impl PendingSide {
             reducer,
             pending_errors,
             monitor,
-            exact,
             sealed_backlog_max,
         })
     }
@@ -285,16 +280,10 @@ impl PendingSide {
 /// there and not here; an empty state stands in for it meanwhile. `Break` when the sealed side ended, and
 /// `reducer` is then not pending's current state: the empty stand-in when the copy never came, or the state
 /// the orderer rejected when the request was refused.
-async fn restore(
-    reducer: &mut Risex,
-    to: &mpsc::Sender<ToSealed>,
-    contracts: Contracts,
-) -> ControlFlow<()> {
+async fn restore(reducer: &mut Risex, to: &mpsc::Sender<ToSealed>) -> ControlFlow<()> {
     let (answer, copy) = oneshot::channel();
-    let old = Box::new(std::mem::replace(
-        reducer,
-        Risex::new(State::new(contracts)),
-    ));
+    let stand_in = reducer.stand_in();
+    let old = Box::new(std::mem::replace(reducer, stand_in));
     if let Err(refused) = to.send(ToSealed::Copy { old, answer }).await {
         if let ToSealed::Copy { old, .. } = refused.0 {
             *reducer = *old;
@@ -581,7 +570,6 @@ mod tests {
             monitor: None,
             to,
             progress: std::sync::Arc::new(Progress::new(99)),
-            exact: None,
             status: None,
         };
         let (_shreds_to, shreds) = tokio::sync::mpsc::channel(1);

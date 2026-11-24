@@ -10,7 +10,7 @@
 //! the sealed side went on past a cause), a rollback (a copy asked of the sealed side, then `rolled_back`),
 //! and the end of the run on a stop (`rolled_back(false)` when the copy never came, then `stopped`).
 //!
-//! Stands in for `sealed.rs` (`SealedSide::on_block`, `Progress`, `copy_for_pending`): a counter of the
+//! Stands in for `sealed.rs` (`SealedSide::on_block`, `Progress`, `Dapp::copy_for`): a counter of the
 //! blocks handed over (`sent`), a counter of those applied (`passed`), and the three facts the pending side
 //! reads: `cleared` (the last block whose checks passed; it stands still once a cause was passed over),
 //! `condemned` (the first cause the run went on past), `stopped` (the cause the run ended on). A block of

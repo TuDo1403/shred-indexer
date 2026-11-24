@@ -1,0 +1,113 @@
+//! `Dapp::apply` with a shred's words does what the reducer's `apply` and then the exact settling did as two
+//! calls.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{collections::BTreeMap, path::Path};
+
+use alloy::primitives::{Address, U256};
+use rise_order::Apply;
+use rise_plugin::{Applied, Dapp};
+use rise_source::shred::RawStorage;
+use risex_dapp::{Exact, Risex, shred_words};
+use risex_state::state::Contracts;
+use risex_testkit::replay_fixture;
+
+fn exact(contracts: Contracts) -> Exact {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../audit");
+    Exact::load(
+        Path::new(&format!("{dir}/roots.toml")),
+        Path::new(&format!("{dir}/layout/layout.json")),
+        contracts,
+    )
+    .unwrap()
+}
+
+/// A shred's `stateChanges` text listing the half of `wanted` whose slot is even, each with a small word that
+/// depends on its slot: the rest is not listed, so a mark that needs it stays and the others settle.
+fn text(wanted: &[(Address, U256)]) -> String {
+    let mut by_contract: BTreeMap<Address, Vec<String>> = BTreeMap::new();
+    for &(contract, slot) in wanted {
+        let low = slot.as_limbs()[0];
+        if low % 2 == 0 {
+            let word = U256::from(low & 0xffff) + U256::ONE;
+            by_contract
+                .entry(contract)
+                .or_default()
+                .push(format!(r#""{slot:#x}":"{word:#x}""#));
+        }
+    }
+    let accounts: Vec<String> = by_contract
+        .iter()
+        .map(|(contract, words)| {
+            format!(r#""{contract:#x}":{{"storage":{{{}}}}}"#, words.join(","))
+        })
+        .collect();
+    format!("{{{}}}", accounts.join(","))
+}
+
+/// Over the replay fixture's 100 blocks, the reducer's apply followed by `Exact::patch` of the words the
+/// shred listed, and `Dapp::apply` given those words, end in the same state, rows and counters.
+#[test]
+fn the_dapp_apply_equals_the_reducer_then_exact() {
+    let (mut state, blocks) = replay_fixture(100);
+    // The fixture's markets all have books, so it raises no mark; without them it raises them in every kind.
+    let markets: Vec<u16> = state.books().map(|(market, _)| market).collect();
+    for market in markets {
+        state.take_book(market);
+    }
+    let contracts = state.contracts();
+    let mut old = Risex::new(state.clone());
+    old.state.report_forgotten(true);
+    let mut old_exact = exact(contracts);
+    let mut new = Risex::new(state).with_exact(exact(contracts));
+    new.state.report_forgotten(true);
+    let mut marks = 0;
+    for block in &blocks {
+        Apply::begin_block(&mut old, block.number, block.timestamp);
+        Dapp::begin_block(&mut new, block.number, block.timestamp);
+        for tx in &block.txs {
+            let (errors, undecodable) = (old.errors, old.undecodable);
+            Apply::apply(&mut old, block.number, block.timestamp, tx);
+            let words =
+                (!old.open.is_empty()).then(|| text(&old_exact.wanted(&old.state, &old.open)));
+            marks += old.open.len();
+            if let Some(words) = &words {
+                let words = shred_words(&RawStorage::new(words), &contracts).unwrap();
+                old_exact.patch(&mut old, &words);
+            }
+            let applied = Dapp::apply(
+                &mut new,
+                block.number,
+                block.timestamp,
+                tx,
+                words.as_deref(),
+            );
+            assert_eq!(
+                applied,
+                Applied {
+                    errors: u32::try_from(old.errors - errors).unwrap(),
+                    undecodable: u32::try_from(old.undecodable - undecodable).unwrap(),
+                }
+            );
+        }
+    }
+    assert!(marks > 0, "no mark was raised: the test proves nothing");
+    // Marks settled from a word, from what the state held, and left marked: all three are compared.
+    assert!(old_exact.patched > 0 && old_exact.unpatched > 0 && old_exact.from_prior > 0);
+    assert!(new.state == old.state);
+    assert_eq!(new.errors, old.errors);
+    assert_eq!(new.last_block, old.last_block);
+    assert_eq!(new.error_rows, old.error_rows);
+    assert_eq!(new.inexact, old.inexact);
+    assert_eq!(new.inexact_counts, old.inexact_counts);
+    assert_eq!(new.undecodable, old.undecodable);
+    assert_eq!(new.undecodable_rows, old.undecodable_rows);
+    assert_eq!(new.opened, old.opened);
+    assert_eq!(new.open, old.open);
+    assert_eq!(new.open_gaps, old.open_gaps);
+    let new_exact = new.exact.as_ref().unwrap();
+    assert_eq!(
+        (new_exact.patched, new_exact.unpatched, new_exact.from_prior),
+        (old_exact.patched, old_exact.unpatched, old_exact.from_prior)
+    );
+}

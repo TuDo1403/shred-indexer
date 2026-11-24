@@ -151,8 +151,9 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
     pending_state
         .state
         .report_forgotten(options.exact.is_some());
+    // Only the pending side settles from a shred's words: the sealed side reads the node's storage.
+    pending_state.exact = load_exact(options, pending_state.state.contracts())?;
     let pending = PendingSide {
-        exact: load_exact(options, pending_state.state.contracts())?,
         reducer: pending_state,
         monitor,
         to,
@@ -260,7 +261,7 @@ fn fill_report(report: &mut RunReport, pending: PendingEnd, sealed: &Risex, end_
     report.end_block = end_block;
     report.take_followed(pending.followed);
     report.pending_errors = pending.pending_errors;
-    if let Some(exact) = &pending.exact {
+    if let Some(exact) = &pending.reducer.exact {
         report.exact_patched = exact.patched;
         report.exact_unpatched = exact.unpatched;
         report.exact_from_prior = exact.from_prior;

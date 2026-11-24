@@ -2,7 +2,8 @@
 
 `risex-dapp` is the step both binaries run over a transaction: `Risex` puts a `State` behind
 `rise_order::Apply`, applies each transaction's logs and keeps capped rows of what went wrong; `Exact` settles
-the marks `Risex` raised from the storage words a shred lists. `write_jsonl` writes those rows. It was part
+the marks `Risex` raised from the storage words a shred lists. `Risex` is also the RISEx `rise_plugin::Dapp`: the
+engine's reducer. `write_jsonl` writes those rows. It was part
 of `bin/risex-indexer`; it is a library so that `bin/risex-audit` can run the same reducer over recorded data
 without linking the service (`cargo tree -p risex-audit -e normal` lists no `risex-indexer`). It was called
 `risex-reducer`, and `Risex` was `Reducer`.
@@ -10,7 +11,7 @@ without linking the service (`cargo tree -p risex-audit -e normal` lists no `ris
 ## Boundaries
 
 - **Depends on** `alloy` primitives, `eyre`, `serde`, `serde_json`, `tracing`, `risex-layout`, `rise-order`,
-  `rise-source` (types only, its features off), `risex-state` (`Cargo.toml`).
+  `rise-plugin`, `rise-source` (types only, its features off), `risex-state` (`Cargo.toml`).
 - **Must not depend on** a binary, on `risex-audit`, on `risex-monitor`, or on anything that starts a thread,
   reads a clock or opens a socket. The files it touches are the one `write_jsonl` is given and, in `Exact::load`, the roots and the layout it is handed.
 - **Used by** `bin/risex-indexer` and `bin/risex-audit` (`replay`, `shadow`, `statediff`, `views`,
@@ -20,7 +21,7 @@ without linking the service (`cargo tree -p risex-audit -e normal` lists no `ris
 
 | File | Responsibility |
 |---|---|
-| `src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
+| `src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply` and `Dapp`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/exact.rs` | `Exact`: sets the marks `Risex` raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/jsonl.rs` | `write_jsonl`: rows to a JSON-lines file, replacing it. |
 
@@ -28,7 +29,12 @@ without linking the service (`cargo tree -p risex-audit -e normal` lists no `ris
 
 - Error, undecodable and inexact rows are capped at `ROWS_KEPT` while the counts go on
   (`tests/run.rs::error_rows_are_capped` in `bin/risex-indexer`).
-- A rollback's copy of a reducer keeps the old state's reporting setting.
+- A rollback's copy of a reducer (`Dapp::copy_for`) keeps the old copy's reporting settings and its `Exact`; a
+  plain clone starts with the state's reporting off, shares the `Exact`'s layout files and copies its
+  counts, so a rollback never copies the files. `stand_in` keeps the `Exact` too: what it counted is the run's.
+- `Dapp::apply` with a shred's words is `Apply::apply` and then `Exact::at_shred_end` (the words are only
+  decoded when a mark is open and an `Exact` is held); `Applied` counts what that one call added
+  (`tests/dapp.rs`).
 - The exact settling only sets marks `Risex` raised; it never invents one.
 
 ## Failure modes and limits

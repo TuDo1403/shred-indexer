@@ -84,9 +84,9 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `risex-monitor/src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 | `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
-| `risex-dapp/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
+| `risex-dapp/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. The pending side's `Risex` holds one (`Risex::exact`); the sealed side keeps its own beside its `Risex`. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
-| `risex-dapp/src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
+| `risex-dapp/src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply` and `rise_plugin::Dapp`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. The options and report types are in `options.rs` and re-exported here; `confirm_grid` is in `grid.rs`. |
 | `src/options.rs` | `RunPaths` and its lock, `OnError`, `RunOptions`, `ExactFiles`, `BookConfigs`, `Stopped`, `RunReport`: the types both sides of a run share (re-exported by `run.rs`). |
 | `src/grid.rs` | `confirm_grid` and the `GRID_*` limits: the grid check of a new market, with retries, for the sealed side, the storage read and `backfill`. |
@@ -170,7 +170,7 @@ names the 16 slowest shreds and transactions and the 8 slowest seals.
 `sealed_queue` messages (`ToSealed`) and a shared `sealed::Progress`.
 
 **A transaction** (pending side): the monitor publishes notes of an earlier block, the reducer applies the
-transaction, the monitor notes what it touched and flushes if the item was the last of its burst. A reducer
+transaction (`Dapp::apply`, with the shred's words, which settle the marks it raised), the monitor notes what it touched and flushes if the item was the last of its burst. A reducer
 error here is counted in `pending_errors` and logged (the first of each block at `warn`, the rest at
 `debug`); it never stops the run.
 
@@ -183,7 +183,7 @@ from shreds, and starts the snapshots that are due.
 
 **A rollback.** The pending side moves its rejected `Risex` into a `ToSealed::Copy`, leaving an empty
 stand-in, and waits on a oneshot. The sealed side reaches the request only after every block sent before it,
-clones its reducer, gives the copy the old state's reporting setting, answers, and then frees the old state.
+clones its reducer, gives the copy the old state's reporting setting and settling (`Dapp::copy_for`), answers, and then frees the old state.
 The monitor is not flushed before the wait; `rolled_back` republishes from the restored state. If the sealed
 side ended meanwhile, `restore` returns `Break` and the stand-in is not pending's state.
 

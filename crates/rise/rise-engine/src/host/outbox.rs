@@ -391,7 +391,7 @@ mod tests {
     }
 
     fn dispatch() -> Dispatch {
-        Dispatch::new(None, Arc::default())
+        Dispatch::new(None, Arc::default(), 0)
     }
 
     #[test]

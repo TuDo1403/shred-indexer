@@ -67,6 +67,7 @@ impl MonitorOptions {
             options: HostOptions {
                 batch: self.batch,
                 effects: None,
+                block: 0,
             },
         })
     }

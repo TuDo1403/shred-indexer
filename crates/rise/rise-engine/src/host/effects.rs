@@ -59,6 +59,8 @@ struct Inner {
     intents: Lines,
     alerts: Lines,
     live: Arc<Live>,
+    /// The block the run started on: no effect is of an earlier one.
+    start: u64,
     /// A failed write was logged: the same disk fails every one after it.
     logged: bool,
     changes: Vec<Transition>,
@@ -75,15 +77,19 @@ fn position(at: At) -> Value {
 
 impl Dispatch {
     /// A dispatch that writes `intents.jsonl` and `alerts.jsonl` under `dir` (none: it writes nothing), and keeps
-    /// the set of alerts that are on in `live`, where the metrics read it.
-    pub fn new(dir: Option<PathBuf>, live: Arc<Live>) -> Self {
+    /// the set of alerts that are on in `live`, where the metrics read it. A run that starts on `block` has its
+    /// start's effects, whose position says block 0, judged and written as of `block`.
+    pub fn new(dir: Option<PathBuf>, live: Arc<Live>, block: u64) -> Self {
         let file = |name: &str| dir.as_ref().map(|dir| dir.join(name));
+        let mut executor = Executor::default();
+        executor.at(block);
         Self(Mutex::new(Inner {
-            executor: Executor::default(),
+            executor,
             sink: Sink::default(),
             intents: Lines::new(file("intents.jsonl")),
             alerts: Lines::new(file("alerts.jsonl")),
             live,
+            start: block,
             logged: false,
             changes: Vec::new(),
         }))
@@ -100,6 +106,10 @@ impl Dispatch {
     ) -> u64 {
         let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let inner = &mut *guard;
+        let at = At {
+            block: at.block.max(inner.start),
+            ..at
+        };
         let mut failed = 0;
         let mut written = |result: std::io::Result<()>| {
             if let Err(why) = result {

@@ -153,6 +153,7 @@ fn started<const C: bool>(batch: usize) -> (Host<Counter>, Counter, Seen) {
         &HostOptions {
             batch,
             effects: None,
+            block: 0,
         },
         &mut dapp,
     )
@@ -259,6 +260,7 @@ fn a_worker_thread_is_told_the_time_before_its_commit() {
         &HostOptions {
             batch: 1,
             effects: None,
+            block: 0,
         },
         &mut dapp,
     )
@@ -339,6 +341,7 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
         &HostOptions {
             batch: 1,
             effects: None,
+            block: 0,
         },
         &mut dapp,
     )
@@ -384,6 +387,7 @@ fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
         &HostOptions {
             batch: 1,
             effects: None,
+            block: 0,
         },
         &mut dapp,
     )
@@ -543,13 +547,14 @@ impl Plugin<Counter> for Raising {
     }
 }
 
-/// A host over `Raising`, started on the state `count`, that writes its effects under `dir`.
-fn raising(dir: &std::path::Path, count: u64) -> (Host<Counter>, Counter) {
+/// A host over `Raising`, started on the state `count` of block `block`, that writes its effects under `dir`.
+fn raising(dir: &std::path::Path, count: u64, block: u64) -> (Host<Counter>, Counter) {
     let mut dapp = Counter::new(count);
     let slot = Slot::<Counter, _>::new(Raising, options(1));
     let options = HostOptions {
         batch: 1,
         effects: Some(dir.to_path_buf()),
+        block,
     };
     let host = Host::start(vec![Box::new(slot)], &options, &mut dapp).unwrap();
     (host, dapp)
@@ -595,13 +600,13 @@ fn keys(lines: &[serde_json::Value]) -> Vec<&str> {
 fn a_rollback_leaves_every_plugin_as_a_fresh_start() {
     for restored in [2, 1] {
         let (rolled, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (mut host, mut dapp) = raising(rolled.path(), 0);
+        let (mut host, mut dapp) = raising(rolled.path(), 0, 0);
         for index in 0..3 {
             tx(&mut dapp, &mut host, 1, index);
         }
         host.rolled_back(&Counter::new(restored), At { block: 2, tx: 0 });
         host.finish();
-        let (host, _) = raising(fresh.path(), restored);
+        let (host, _) = raising(fresh.path(), restored, 0);
         host.finish();
 
         let (rolled_alerts, fresh_alerts) = (
@@ -646,7 +651,7 @@ fn a_rollback_leaves_every_plugin_as_a_fresh_start() {
 #[test]
 fn a_restart_raises_each_active_alert_once() {
     let dir = tempfile::tempdir().unwrap();
-    let (host, _) = raising(dir.path(), 3);
+    let (host, _) = raising(dir.path(), 3, 0);
     host.finish();
     let alerts = written(dir.path(), "alerts.jsonl");
     let lines: Vec<_> = alerts
@@ -667,7 +672,7 @@ fn a_restart_raises_each_active_alert_once() {
     assert_eq!(written(dir.path(), "intents.jsonl").len(), 1);
     // A run that has nothing on writes neither file.
     let quiet = tempfile::tempdir().unwrap();
-    let (host, _) = raising(quiet.path(), 0);
+    let (host, _) = raising(quiet.path(), 0, 0);
     host.finish();
     assert!(
         !quiet.path().join("alerts.jsonl").exists() && !quiet.path().join("intents.jsonl").exists()
@@ -713,6 +718,7 @@ fn one_plugins_full_set_leaves_another_plugins_alerts_on() {
     let options = HostOptions {
         batch: 1,
         effects: Some(dir.path().to_path_buf()),
+        block: 0,
     };
     let plugins: Vec<Box<dyn rise_engine::host::Hosted<Counter>>> = vec![
         Box::new(Slot::<Counter, _>::new(Raising, self::options(1))),
@@ -725,4 +731,21 @@ fn one_plugins_full_set_leaves_another_plugins_alerts_on() {
         "{alerts:?}"
     );
     assert_eq!(on(&alerts).len(), 2, "{alerts:?}");
+}
+
+/// A start's intents are judged at the block it starts on: one whose deadline (100) is already past is
+/// expired and not sent, and the lines of a start say the block they are of.
+#[test]
+fn a_start_judges_its_intents_at_the_block_it_starts_on() {
+    let (late, early) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    raising(late.path(), 3, 150).0.finish();
+    raising(early.path(), 3, 50).0.finish();
+    assert!(written(late.path(), "intents.jsonl").is_empty());
+    assert_eq!(written(early.path(), "intents.jsonl").len(), 1);
+    let alerts = written(late.path(), "alerts.jsonl");
+    assert_eq!(alerts.len(), 2);
+    assert!(
+        alerts.iter().all(|line| line["at"]["block"] == 150),
+        "{alerts:?}"
+    );
 }

@@ -47,6 +47,9 @@ pub struct HostOptions {
     /// The directory `intents.jsonl` and `alerts.jsonl` are written under, each when its first line is: the
     /// dry-run executor's and the alert sink's. None: they write no file.
     pub effects: Option<PathBuf>,
+    /// The block of the state the host starts on: what the start's effects are judged and written at, since the
+    /// start's own position says 0.
+    pub block: u64,
 }
 
 /// What a plugin's workers are told besides the records.
@@ -300,7 +303,11 @@ impl<D: Dapp> Host<D> {
             feed: plugins.iter().any(|plugin| plugin.feed().is_some()),
             ..Live::default()
         });
-        let effects = Arc::new(Dispatch::new(options.effects.clone(), Arc::clone(&live)));
+        let effects = Arc::new(Dispatch::new(
+            options.effects.clone(),
+            Arc::clone(&live),
+            options.block,
+        ));
         d.report_touched(true);
         for plugin in &mut plugins {
             plugin.start(d.state(), &live, &effects)?;

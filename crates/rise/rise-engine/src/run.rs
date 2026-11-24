@@ -142,7 +142,10 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     let mut pending_state = sealed_state.clone();
     let plugins = glue.begin(&mut pending_state, &sealed_state)?;
     let monitor = plugins
-        .map(|plugins| Host::start(plugins.hosted, &plugins.options, &mut pending_state))
+        .map(|mut plugins| {
+            plugins.options.block = header.block;
+            Host::start(plugins.hosted, &plugins.options, &mut pending_state)
+        })
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
     let ring = monitor.as_ref().and_then(Host::feed);

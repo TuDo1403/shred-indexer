@@ -1,6 +1,5 @@
 //! RISEx perps local-state indexer: the library half of the `shred-indexer` binary.
 
-pub mod ahead;
 pub mod api;
 pub mod backfill;
 pub mod books;
@@ -21,5 +20,5 @@ pub mod start;
 pub mod status;
 mod storage;
 
-pub use rise_engine::{drive, latency};
+pub use rise_engine::{ahead, drive, latency};
 pub use risex_monitor::monitor;

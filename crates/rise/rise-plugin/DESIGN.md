@@ -8,7 +8,7 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 
 - **Depends on** `rise-source` for `TxLogs` (features off), `alloy` primitives (`B256`, `Address`, `Bytes`),
   `serde` and `thiserror`.
-- **Depended on by** `risex-views` (re-exports `At`), and later the engine, the dapp and every plugin.
+- **Depended on by** `risex-views` (re-exports `At`), the engine, the dapp and every plugin.
 - Knows no dapp and no plugin; `scripts/check-layers.sh` enforces the direction.
 
 ## The traits
@@ -17,8 +17,9 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 |---|---|
 | `Dapp` | A reducer: `State`, `Touched`, `apply`, `begin_block`, copies for the sealed and pending sides |
 | `Plugin<D>` | A step on the pending thread: `note` a transaction, `extract` records from the state at a flush |
-| `Worker` | Takes `Frame`s in order off the hot path; raises `Effects`; `finish` at shutdown |
+| `Worker` | Takes `Frame`s in order off the hot path; raises `Effects`; `full_output(at)` for all it holds; `finish` at shutdown |
 | `Codec` | A record that goes to the feed: `kind`, `encode` into a bounded buffer, `decode` |
+| `Tap<R>` | A sink the host calls on the pending thread with every frame once, before routing: the feed's ring |
 | `Frame<R>` | `Record`, `Suspect`, `Settled`, `Reset`, `Commit`, `Time` |
 | `Route` | `To(key)` for the worker that owns the key, `All` |
 | `Keys` | The keys one worker owns: `owns(key)`; `worker_of` is the host's routing; `Plugin::full` builds only these |
@@ -32,6 +33,8 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 - **`note` and `extract` only read the state.** Whatever is slow belongs to the `Worker`.
 - **A worker sees frames in the order the pending thread produced them.** `Route::To(k)` always reaches the
   same worker for the same `k`.
+- **A `Tap` never waits and never fails the run** once it is made; it is in this crate, not the engine, because a
+  plugin implements it and may not depend on the engine.
 - **`Codec::encode` never writes past `MAX_BYTES` and `decode` never panics.** Errors are `TooLarge` and
   `Malformed`.
 - **`Touched` is collected only while `report_touched(true)`.** A copy nobody reads pays nothing.

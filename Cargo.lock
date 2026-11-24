@@ -3902,6 +3902,8 @@ dependencies = [
 name = "rise-engine"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "rise-plugin",
  "serde",
 ]
 

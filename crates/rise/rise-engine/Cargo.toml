@@ -10,4 +10,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+rise-plugin.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+proptest = "1"

@@ -2,4 +2,3 @@
 //! histogram.
 
 pub mod monitor;
-pub mod trust;

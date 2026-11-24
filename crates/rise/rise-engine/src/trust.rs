@@ -14,7 +14,7 @@
 //! - a **stand-in**: a rollback the sealed side never answered leaves pending's state replaced by an empty
 //!   one, so nothing may be published from it until a rollback completes.
 
-use risex_views::At;
+use rise_plugin::At;
 
 /// What a call tells the consumer, if anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

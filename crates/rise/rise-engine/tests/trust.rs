@@ -9,8 +9,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use proptest::{prelude::*, test_runner::TestRunner};
-use risex_monitor::trust::{Told, Trust};
-use risex_views::At;
+use rise_engine::trust::{Told, Trust};
+use rise_plugin::At;
 
 #[derive(Debug, Clone, Copy)]
 enum Op {

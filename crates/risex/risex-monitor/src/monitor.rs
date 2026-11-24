@@ -22,7 +22,7 @@ use std::{
 use risex_state::state::State;
 use risex_views::{At, Change, Publisher, Shard, Update, Verdict};
 
-use crate::trust::{Told, Trust};
+use rise_engine::trust::{Told, Trust};
 use serde::Serialize;
 
 use rise_engine::latency::{Histogram, Summary};

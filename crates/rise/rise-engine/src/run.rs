@@ -7,11 +7,18 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{future::Future, sync::Arc};
+use std::{
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use crate::start::Start;
 use crate::{
     glue::{Glue, Observer},
+    phase::Event,
     progress::Progress,
 };
 use alloy::primitives::B256;
@@ -168,6 +175,15 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     )
     .with_status(status.clone())
     .with_feed_full(ring.as_ref().map(|(path, run)| (path.as_path(), *run)));
+    // Whether the stop signal came: the run's last phase says so.
+    let told = Arc::new(AtomicBool::new(false));
+    let stop = {
+        let told = Arc::clone(&told);
+        async move {
+            stop.await;
+            told.store(true, Ordering::Relaxed);
+        }
+    };
     let fetch_on = tokio::runtime::Handle::current();
     let both = async {
         if options.pending_thread {
@@ -210,6 +226,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     let SealedEnd {
         reducer: sealed,
         end,
+        phase,
         mut report,
         stop_error,
     } = sealed_end?;
@@ -229,6 +246,19 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
             "the drain ended with blocks unsealed: the snapshot is of the last sealed block"
         );
     }
+
+    let phase = if told.load(Ordering::Relaxed) {
+        phase.on(Event::Stop)
+    } else {
+        phase
+    };
+    let phase = phase.on(Event::Finished(report.exit()));
+    info!(
+        ?phase,
+        blocks = report.blocks,
+        end_block = end.0,
+        "the run ended"
+    );
 
     write_outputs::<D, G>(paths, options, &report, &sealed, &glue, end, &progress)?;
     Ok(report)

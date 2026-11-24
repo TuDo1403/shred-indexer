@@ -446,6 +446,8 @@ pub async fn forward(signal: impl Future<Output = ()>, to: oneshot::Sender<()>) 
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::on_own_thread;
 
     /// Review Focus 3: what the thread returns never comes when it panics; that is the error, not a hang.

@@ -18,6 +18,7 @@ use serde::Serialize;
 use crate::{
     drive::{FollowReport, LatencyReport, STREAM_LOST_AFTER},
     latency::Summary,
+    phase::Exit,
 };
 
 /// Where a run reads and writes.
@@ -59,6 +60,13 @@ pub enum OnError {
     Stop,
     /// Record it and go on: a verification run has to see everything that goes wrong.
     Continue,
+}
+
+impl OnError {
+    /// Whether a cause ends the run: the one place `--on-error` is read.
+    pub const fn stops(self) -> bool {
+        matches!(self, Self::Stop)
+    }
 }
 
 /// How a run behaves.
@@ -198,19 +206,22 @@ impl<R: Sound, M: Sound> RunReport<R, M> {
             && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }
 
-    /// The process exit code: 0 when [`Self::ok`]; 2 when the run ended itself and wrote no state; 3
-    /// when the drain did not finish, so the state written is of the last sealed block and pending held
-    /// more; 1 otherwise.
-    pub fn exit_code(&self) -> u8 {
+    /// How the run ended: on a cause, with the drain unfinished, proved, or none of those.
+    pub fn exit(&self) -> Exit {
         if self.stopped_on.is_some() {
-            2
+            Exit::Cause
         } else if self.unsealed.is_some() {
-            3
+            Exit::Unsealed
         } else if self.ok() {
-            0
+            Exit::Proved
         } else {
-            1
+            Exit::Unproven
         }
+    }
+
+    /// The process exit code, from [`Exit::code`].
+    pub fn exit_code(&self) -> u8 {
+        self.exit().code()
     }
 
     /// Takes what the follow loop counted. Its count of blocks is not taken: after a stop cause it holds

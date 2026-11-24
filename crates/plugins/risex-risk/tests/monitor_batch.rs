@@ -33,11 +33,11 @@ fn an_account_touched_ten_times_in_a_batch_is_folded_once() {
         s.set_balance(USDC, USER, I256::try_from((100 - n) * W).unwrap());
         monitor.note_tx(&mut s, false, 1);
     }
-    assert_eq!(monitor.publisher.pending_notes(), 10);
+    assert_eq!(monitor.risk.pending_notes(), 10);
     assert_eq!(monitor.folds, 0, "noting publishes nothing");
     monitor.flush(&s);
     assert_eq!(monitor.folds, 1, "one record for ten transactions");
-    assert_eq!(monitor.publisher.pending_notes(), 0);
+    assert_eq!(monitor.risk.pending_notes(), 0);
     assert_equals_sweep(&monitor, &s);
     // The old way folds it ten times.
     let mut s = base(100 * W);
@@ -108,12 +108,12 @@ fn a_rollback_with_notes_unflushed_republishes_them() {
     assert_eq!(monitor.units().len(), 1);
     scale_mark(&mut s, M, 80, 100);
     monitor.note_tx(&mut s, false, 1);
-    assert_eq!(monitor.publisher.pending_notes(), 1);
+    assert_eq!(monitor.risk.pending_notes(), 1);
     // Pending is replaced by sealed.
     let mut restored = sealed;
     restored.report_touched(true);
     monitor.rolled_back(&restored);
-    assert_eq!(monitor.publisher.pending_notes(), 0);
+    assert_eq!(monitor.risk.pending_notes(), 0);
     assert_equals_sweep(&monitor, &restored);
     assert!(monitor.units().is_empty());
 }
@@ -163,7 +163,7 @@ fn replay(batch: usize, blocks: usize, stride: usize) -> usize {
         // A batch never spans a block.
         monitor.flush(&state);
         at_flush = 0;
-        monitor.publisher.sealed(block.number);
+        monitor.sealed(block.number);
         if b % 3 == 2 && pushed < pushes.len() {
             let (target, from) = pushes[pushed];
             scale_mark(&mut state, largest, target, from);
@@ -178,7 +178,7 @@ fn replay(batch: usize, blocks: usize, stride: usize) -> usize {
             checks += 1;
         }
     }
-    assert_eq!(monitor.publisher.pending_notes(), 0);
+    assert_eq!(monitor.risk.pending_notes(), 0);
     println!("batch {batch}: {flushes} flushes, {checks} comparisons");
     checks
 }

@@ -22,7 +22,7 @@ use risex_state::{
     position::{MarginMode, Position},
     state::State,
 };
-use risex_views::{At, Shard, Update, shard_of};
+use risex_views::At;
 
 #[derive(Debug, Clone)]
 struct Setup {
@@ -159,19 +159,6 @@ fn hit(counter: &AtomicUsize) {
     counter.fetch_add(1, Relaxed);
 }
 
-/// Applies an update to a shard, the way a shard thread does.
-fn deliver(shards: &mut [Shard], to: Option<usize>, update: Update) {
-    let mut changes = Vec::new();
-    match to {
-        Some(shard) => shards[shard].apply(update, &mut changes),
-        None => {
-            for shard in shards {
-                shard.apply(update.clone(), &mut changes);
-            }
-        }
-    }
-}
-
 struct Run {
     state: State,
     /// Pending and sealed agree at the last seal.
@@ -212,14 +199,19 @@ impl Run {
         self.noted = false;
         hit(&FLUSHES);
         if self.doubt && self.doubt_at.is_none() {
-            self.doubt_at = self.monitor.shards[0].suspect();
+            self.doubt_at = self.monitor.workers[0].shard().suspect();
         }
     }
 
     fn check(&self, at: &str) {
         assert_equals_sweep(&self.monitor, &self.state);
         assert_rows(&self.monitor, &self.state, at);
-        let doubts: Vec<_> = self.monitor.shards.iter().map(Shard::suspect).collect();
+        let doubts: Vec<_> = self
+            .monitor
+            .workers
+            .iter()
+            .map(|worker| worker.shard().suspect())
+            .collect();
         assert!(
             doubts.iter().all(|d| d.is_some() == self.doubt),
             "{at}: shards hold {doubts:?}, a doubt is {}",
@@ -302,20 +294,8 @@ impl Run {
                 if self.doubt {
                     hit(&RESETS_IN_DOUBT);
                 }
-                let mut changes = Vec::new();
-                self.monitor.shards[shard].apply(Update::Reset, &mut changes);
-                let mut updates = Vec::new();
                 let suspect = self.doubt.then_some(self.doubt_at).flatten();
-                let shards = self.shards;
-                self.monitor.publisher.republish(
-                    &self.state,
-                    |user| shard_of(user, shards) == shard,
-                    suspect,
-                    &mut |_, update| updates.push(update),
-                );
-                for update in updates {
-                    self.monitor.shards[shard].apply(update, &mut changes);
-                }
+                self.monitor.rebuild(&self.state, shard, suspect);
                 self.check("after a shard was reset");
             }
             Op::Settle => {
@@ -323,10 +303,7 @@ impl Run {
                     self.flush();
                 }
                 if self.doubt {
-                    let monitor = &mut self.monitor;
-                    monitor
-                        .publisher
-                        .settled(&mut |to, update| deliver(&mut monitor.shards, to, update));
+                    self.monitor.settled();
                     self.doubt = false;
                     self.doubt_at = None;
                     hit(&SETTLES);
@@ -343,7 +320,7 @@ impl Run {
         self.time += advance;
         self.state.begin_block(NOW + self.time);
         self.monitor.time_moved(&self.state);
-        self.monitor.publisher.sealed(self.block);
+        self.monitor.sealed(self.block);
         self.sealed = self.state.clone();
         self.block += 1;
         hit(&SEALS);

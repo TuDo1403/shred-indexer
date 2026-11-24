@@ -189,15 +189,18 @@ fn a_dropped_book_is_one_market_not_every_unit() {
     let changes = monitor.after_tx(&mut s, false);
     // No unit is reported: the market is.
     assert!(changes.iter().all(|c| c.market.is_some()), "{changes:?}");
-    assert_eq!(monitor.shards[0].bookless(), [2]);
-    assert_eq!(monitor.shards[0].take_bookless_change(), Some(vec![2]));
-    assert_eq!(monitor.shards[0].take_bookless_change(), None);
+    assert_eq!(monitor.workers[0].shard().bookless(), [2]);
+    assert_eq!(
+        monitor.workers[0].shard_mut().take_bookless_change(),
+        Some(vec![2])
+    );
+    assert_eq!(monitor.workers[0].shard_mut().take_bookless_change(), None);
     assert_equals_sweep(&monitor, &s);
     // The book comes back: each Cross unit has a verdict again, and the unhealthy one is reported.
     s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
     let back = monitor.after_tx(&mut s, false);
     assert_eq!(unhealthy(&back), [(7, None)], "{back:?}");
-    assert!(monitor.shards[0].bookless().is_empty());
+    assert!(monitor.workers[0].shard().bookless().is_empty());
     assert_equals_sweep(&monitor, &s);
 }
 
@@ -205,18 +208,28 @@ fn a_dropped_book_is_one_market_not_every_unit() {
 fn a_reducer_error_marks_suspect_until_settled() {
     let mut s = base(100 * W);
     let mut monitor = Monitor::start(&mut s, 2);
-    assert!(monitor.shards.iter().all(|shard| shard.suspect().is_none()));
+    assert!(
+        monitor
+            .workers
+            .iter()
+            .all(|worker| worker.shard().suspect().is_none())
+    );
     s.set_balance(USDC, USER, i(90 * W));
     monitor.after_tx(&mut s, true);
-    let at = monitor.shards[0].suspect().unwrap();
-    assert_eq!(monitor.shards[1].suspect(), Some(at));
+    let at = monitor.workers[0].shard().suspect().unwrap();
+    assert_eq!(monitor.workers[1].shard().suspect(), Some(at));
     // A second error does not move the start of the doubt.
     monitor.after_tx(&mut s, true);
-    assert_eq!(monitor.shards[0].suspect(), Some(at));
+    assert_eq!(monitor.workers[0].shard().suspect(), Some(at));
     let sealed = base(100 * W);
     s.restore_from(&sealed);
     monitor.rolled_back(&s);
-    assert!(monitor.shards.iter().all(|shard| shard.suspect().is_none()));
+    assert!(
+        monitor
+            .workers
+            .iter()
+            .all(|worker| worker.shard().suspect().is_none())
+    );
 }
 
 #[test]
@@ -280,7 +293,7 @@ fn a_seal_leaves_what_pending_published_for_later_blocks_to_a_rollback() {
     s.set_balance(USDC, 8, i(-60 * W));
     monitor.after_tx_at(&mut s, false, 2);
     assert!(!monitor.units().is_empty());
-    monitor.publisher.sealed(1);
+    monitor.sealed(1);
     // The sealed block 2 does not hold that withdrawal: pending is put back to the sealed state.
     s.restore_from(&sealed);
     monitor.rolled_back(&s);

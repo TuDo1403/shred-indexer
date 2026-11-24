@@ -1,0 +1,30 @@
+[package]
+name = "risex-risk"
+description = "The liquidatable monitor as a plugin: the records it extracts, the worker that keeps the verdicts, and the feed's sink"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+eyre = "0.6"
+rise-plugin.workspace = true
+risex-feed.workspace = true
+risex-state.workspace = true
+risex-views.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The fixtures the moved tests share with `risex-views`' own are read from there (`tests/common/mod.rs`).
+alloy = { workspace = true, features = ["std"] }
+proptest = "1"
+rise-source.workspace = true
+risex-abi.workspace = true
+risex-dapp.workspace = true
+risex-testkit.workspace = true
+rise-store.workspace = true
+tempfile.workspace = true

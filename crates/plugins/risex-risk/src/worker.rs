@@ -1,0 +1,198 @@
+//! The off-thread half: a shard of the accounts and the verdicts it keeps, as a worker.
+
+use rise_plugin::{At, Effects, Frame, Worker};
+use risex_views::{Change, Shard, Update, Verdict};
+use serde::{Serialize, Serializer};
+
+use crate::plugin::RiskItem;
+
+/// One unit that is not healthy.
+pub type Unit = (u32, Option<u16>, Verdict);
+
+/// What a worker raises: one line of the verdicts' output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RiskOut {
+    /// A unit whose verdict changed with one commit.
+    Change {
+        /// The worker.
+        shard: usize,
+        /// The transaction.
+        at: At,
+        /// The change.
+        change: Change,
+    },
+    /// One unit of a full set: everything the worker holds that is not healthy.
+    Unit {
+        /// The worker.
+        shard: usize,
+        /// The transaction after which this is the state.
+        at: At,
+        /// The unit.
+        unit: Unit,
+    },
+}
+
+impl Serialize for RiskOut {
+    /// The lines the verdicts' output has always had; built here, on the consumer's thread, and not where the
+    /// verdict is found.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let line = match self {
+            Self::Change { shard, at, change } => serde_json::json!({
+                "shard": shard, "block": at.block, "tx": at.tx, "user": change.user,
+                "address": change.address.to_string(), "market": change.market,
+                "verdict": format!("{:?}", change.verdict),
+                "balance": change.balance.map(|v| v.to_string()),
+                "margin": change.margin.map(|v| v.to_string()),
+            }),
+            Self::Unit {
+                shard,
+                at,
+                unit: (user, market, verdict),
+            } => serde_json::json!({
+                "full": true, "shard": shard, "block": at.block, "tx": at.tx, "user": user,
+                "market": market, "verdict": format!("{verdict:?}"),
+            }),
+        };
+        line.serialize(serializer)
+    }
+}
+
+/// The accounts of one shard and what they owe the monitor's output.
+#[derive(Debug)]
+pub struct RiskWorker {
+    index: usize,
+    shard: Shard,
+    /// What the last commit changed, reused.
+    changes: Vec<Change>,
+    /// Verdict changes found, whether or not they reached the output.
+    found: u64,
+    /// Units checked by shards this worker had before its last reset.
+    rechecks: u64,
+    /// A reset came and no commit has: what the next one finds is the state, not changes, and the host sends
+    /// the state as a full set.
+    rebuilding: bool,
+}
+
+impl RiskWorker {
+    /// Worker `index`, with the wake filter when `wake`.
+    pub fn new(index: usize, wake: bool) -> Self {
+        Self {
+            index,
+            shard: Shard::with_wake(wake),
+            changes: Vec::new(),
+            found: 0,
+            rechecks: 0,
+            rebuilding: false,
+        }
+    }
+
+    /// The shard: the records, the rows and the verdicts the worker holds.
+    pub const fn shard(&self) -> &Shard {
+        &self.shard
+    }
+
+    /// The shard, for a test that drives it by hand.
+    pub const fn shard_mut(&mut self) -> &mut Shard {
+        &mut self.shard
+    }
+
+    /// Verdict changes found.
+    pub const fn changes(&self) -> u64 {
+        self.found
+    }
+
+    /// Units checked so far, resets included.
+    pub fn rechecks(&self) -> u64 {
+        self.rechecks + self.shard.rechecks()
+    }
+
+    fn commit(&mut self, at: At, fx: &mut Effects<RiskOut>) {
+        self.shard.apply(Update::Commit, &mut self.changes);
+        if std::mem::take(&mut self.rebuilding) {
+            self.changes.clear();
+            return;
+        }
+        self.found += self.changes.len() as u64;
+        let shard = self.index;
+        fx.out.extend(
+            self.changes
+                .drain(..)
+                .map(|change| RiskOut::Change { shard, at, change }),
+        );
+    }
+}
+
+impl Worker for RiskWorker {
+    type Record = RiskItem;
+    type Output = RiskOut;
+
+    fn on(&mut self, frame: Frame<RiskItem>, fx: &mut Effects<RiskOut>) {
+        let update = match frame {
+            Frame::Record(item) => item.0,
+            Frame::Suspect(at) => Update::Suspect(at),
+            Frame::Settled => Update::Settled,
+            Frame::Reset => {
+                // The new shard counts from zero.
+                self.rechecks += self.shard.rechecks();
+                self.rebuilding = true;
+                Update::Reset
+            }
+            Frame::Commit(at) => return self.commit(at, fx),
+            Frame::Time { .. } => return,
+        };
+        self.shard.apply(update, &mut self.changes);
+    }
+
+    fn full_output(&self, at: At, fx: &mut Effects<RiskOut>) {
+        let shard = self.index;
+        fx.out.extend(
+            self.shard
+                .units()
+                .into_iter()
+                .map(|unit| RiskOut::Unit { shard, at, unit }),
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use rise_plugin::At;
+    use risex_views::{Change, Verdict};
+
+    use super::RiskOut;
+
+    /// The verdicts' output has always had these lines: one object per row, with these keys.
+    #[test]
+    fn a_change_and_a_unit_are_the_lines_the_output_has_always_had() {
+        let at = At { block: 7, tx: 2 };
+        let change = RiskOut::Change {
+            shard: 1,
+            at,
+            change: Change {
+                user: 9,
+                address: Default::default(),
+                market: None,
+                verdict: Verdict::Liquidatable,
+                balance: None,
+                margin: None,
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&change).unwrap(),
+            concat!(
+                r#"{"address":"0x0000000000000000000000000000000000000000","balance":null,"block":7,"#,
+                r#""margin":null,"market":null,"shard":1,"tx":2,"user":9,"verdict":"Liquidatable"}"#
+            )
+        );
+        let unit = RiskOut::Unit {
+            shard: 0,
+            at,
+            unit: (9, Some(3), Verdict::Closeout),
+        };
+        assert_eq!(
+            serde_json::to_string(&unit).unwrap(),
+            r#"{"block":7,"full":true,"market":3,"shard":0,"tx":2,"user":9,"verdict":"Closeout"}"#
+        );
+    }
+}

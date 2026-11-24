@@ -58,6 +58,7 @@ risex-monitor = { path = "crates/risex/risex-monitor" }
 rise-order = { path = "crates/rise/rise-order" }
 rise-plugin = { path = "crates/rise/rise-plugin" }
 rise-source = { path = "crates/rise/rise-source", default-features = false }
+risex-risk = { path = "crates/plugins/risex-risk" }
 risex-state = { path = "crates/risex/risex-state" }
 rise-store = { path = "crates/rise/rise-store" }
 risex-testkit = { path = "crates/dev/risex-testkit" }

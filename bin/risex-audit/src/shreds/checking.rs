@@ -529,8 +529,11 @@ fn words_of(shred: &Shred, contracts: &Contracts) -> HashMap<(Address, U256), U2
 pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     let emitters = Emitters::load(&args.config)?;
     let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
-    let (header, state) = risex_store::read(&args.snapshot)
-        .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let (header, state) = risex_store::read::<risex_state::state::State>(
+        &args.snapshot,
+        &risex_state::reducer_version(),
+    )
+    .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     let text = std::fs::read_to_string(args.frames.join(FRAMES))
         .wrap_err_with(|| format!("reading the frames in {}", args.frames.display()))?;
     let contracts = state.contracts();
@@ -569,6 +572,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     if let Some(path) = &args.out_snapshot {
         risex_store::write(
             path,
+            &risex_state::reducer_version(),
             header.chain_id,
             block,
             args.out_hash.unwrap_or_default(),

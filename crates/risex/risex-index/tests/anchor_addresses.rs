@@ -141,6 +141,7 @@ fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
     let path = dir.join(format!("start-{at}.snap"));
     risex_store::write(
         &path,
+        &risex_state::reducer_version(),
         4153,
         at,
         B256::repeat_byte(at as u8),

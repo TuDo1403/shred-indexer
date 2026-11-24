@@ -76,6 +76,7 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     report.seconds = started.elapsed().as_secs();
     risex_store::write(
         &args.out,
+        &risex_state::reducer_version(),
         emitters.chain_id(),
         args.block,
         header.hash,

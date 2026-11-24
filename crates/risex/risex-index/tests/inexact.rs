@@ -115,7 +115,16 @@ fn segment(dir: &Path, first: u64, last: u64, owners: &[(u64, u32)]) {
 fn anchor(dir: &Path, at: u64) {
     let path = dir.join(format!("start-{at}.snap"));
     let b = block(at, None);
-    risex_store::write(&path, 4153, at, b.hash, b.timestamp, &state()).expect("snapshot");
+    risex_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        at,
+        b.hash,
+        b.timestamp,
+        &state(),
+    )
+    .expect("snapshot");
     add_anchor(dir, &path).expect("anchor");
 }
 

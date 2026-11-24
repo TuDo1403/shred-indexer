@@ -112,7 +112,11 @@ fn risk_by_size(c: &mut Criterion) {
         println!("RISEX_SNAPSHOT not set: nothing measured by size");
         return;
     };
-    let (header, state) = risex_store::read(Path::new(&path)).unwrap();
+    let (header, state) = risex_store::read::<risex_state::state::State>(
+        Path::new(&path),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     // (user, resting orders, pending fills) of every account with an order in a book.
     let mut sizes: std::collections::BTreeMap<u32, (usize, usize)> =
         std::collections::BTreeMap::new();

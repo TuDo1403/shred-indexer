@@ -11,7 +11,11 @@ fn views(c: &mut Criterion) {
         println!("RISEX_SNAPSHOT not set: nothing measured");
         return;
     };
-    let (header, state) = risex_store::read(Path::new(&path)).unwrap();
+    let (header, state) = risex_store::read::<risex_state::state::State>(
+        Path::new(&path),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     let markets: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     let all = sweep(&state);
     let legs: usize = all.iter().map(|view| view.markets.len()).sum();

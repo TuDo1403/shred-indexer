@@ -187,7 +187,16 @@ pub fn seal_blocks(dir: &Path, first: u64, last: u64, extras: bool) {
 pub fn anchor(dir: &Path) {
     let path = dir.join("start.snap");
     let b = block(ANCHOR, false);
-    risex_store::write(&path, 4153, ANCHOR, b.hash, b.timestamp, &start()).unwrap();
+    risex_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        ANCHOR,
+        b.hash,
+        b.timestamp,
+        &start(),
+    )
+    .unwrap();
     risex_history::add_anchor(dir, &path).unwrap();
 }
 

@@ -66,8 +66,11 @@ fn rest_cancel_take_and_finalize_keep_the_index() {
 fn the_index_is_rebuilt_when_the_snapshot_is_read() {
     let mut s = state();
     s.set_book(M, abc());
-    let (_, bytes) = risex_store::encode(1, 1, B256::ZERO, 0, &s).unwrap();
-    let (_, decoded) = risex_store::decode(&bytes).unwrap();
+    let (_, bytes) =
+        risex_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, &s).unwrap();
+    let (_, decoded) =
+        risex_store::decode::<risex_state::state::State>(&bytes, &risex_state::reducer_version())
+            .unwrap();
     assert_index(decoded.book(M).unwrap(), &USERS);
     assert!(decoded.book(M).unwrap().has_orders(2));
     assert_eq!(decoded, s);

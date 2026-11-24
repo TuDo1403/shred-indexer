@@ -76,7 +76,7 @@ fn the_reducer_entry_label_is_the_store_tag() {
     let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters()).unwrap();
     let reducer: Vec<_> = v.iter().filter(|v| v.reducer).collect();
     assert_eq!(reducer.len(), 1);
-    assert_eq!(reducer[0].contracts, risex_store::CONTRACTS_TAG);
+    assert_eq!(reducer[0].contracts, risex_state::CONTRACTS_TAG);
     assert_eq!(reducer[0].from, 26_616_862);
 }
 
@@ -87,7 +87,7 @@ fn the_live_meta_is_unchanged() {
     let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters).unwrap();
     let meta = v.meta(v.at(u64::MAX).unwrap(), emitters.chain_id());
     assert_eq!(meta.chain_id, emitters.chain_id());
-    assert_eq!(meta.contracts, risex_store::CONTRACTS_TAG);
+    assert_eq!(meta.contracts, risex_state::CONTRACTS_TAG);
     assert_eq!(meta.tracked, emitters.addresses());
 }
 

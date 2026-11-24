@@ -10,8 +10,9 @@ use std::{path::Path, time::Instant};
 use alloy::primitives::B256;
 use eyre::bail;
 use risex_history::{History, HistoryError};
+use risex_state::reducer_version;
 use risex_state::state::State;
-use risex_store::{Header, SCHEMA_VERSION, StoreError, reducer_version};
+use risex_store::{Header, SCHEMA_VERSION, StoreError};
 use tracing::{error, info, warn};
 
 /// Where the starting state came from.
@@ -60,13 +61,15 @@ fn open_history(log: &Path) -> Result<Option<History>, HistoryError> {
 /// Nothing replays through a stop.
 pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option<Start>> {
     let began = Instant::now();
-    let held = own.and_then(|path| match risex_store::read(path) {
-        Ok(found) => Some(found),
-        // A first start has no snapshot of its own yet.
-        Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
-            None
+    let held = own.and_then(|path| {
+        match risex_store::read::<State>(path, &risex_state::reducer_version()) {
+            Ok(found) => Some(found),
+            // A first start has no snapshot of its own yet.
+            Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
+                None
+            }
         }
     });
     let mut failed = None;

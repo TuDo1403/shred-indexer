@@ -238,7 +238,16 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
     let blocks = blocks(10);
     let shreds = shreds(&blocks);
     let snapshot = own_snapshot(dir.path());
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
     let options = RunOptions {
         snapshot_every: 3,
@@ -287,11 +296,19 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
     let history = risex_history::snapshots_dir(&dir.path().join("log"));
     for block in [102, 105, 108] {
         let file = std::fs::read(history.join(format!("{block}.snap.zst"))).unwrap();
-        let (header, held) = risex_store::decode(&zstd::decode_all(&file[..]).unwrap()).unwrap();
+        let (header, held) = risex_store::decode::<risex_state::state::State>(
+            &zstd::decode_all(&file[..]).unwrap(),
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
         assert_eq!(header.block, block);
         assert_eq!(held, at(block), "history snapshot {block}");
     }
-    let (header, last) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, last) = risex_store::read::<risex_state::state::State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, START + 9);
     assert_eq!(last, at(START + 9));
 }

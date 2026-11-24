@@ -79,7 +79,8 @@ fn imports_writes_and_anchors() {
             (start.header.block_hash, start.header.timestamp),
             (at.hash, at.timestamp)
         );
-        let (header, state) = risex_store::read(&out).unwrap();
+        let (header, state) =
+            risex_store::read::<State>(&out, &risex_state::reducer_version()).unwrap();
         assert_eq!(
             (
                 header.chain_id,
@@ -137,7 +138,16 @@ fn import_is_not_reached_when_a_start_is_found() {
     let own = dir.path().join("own.snap");
     with_ctx(|ctx, _, at| {
         let state = State::new(ctx.contracts);
-        risex_store::write(&own, at.chain_id, at.block, at.hash, at.timestamp, &state).unwrap();
+        risex_store::write(
+            &own,
+            &risex_state::reducer_version(),
+            at.chain_id,
+            at.block,
+            at.hash,
+            at.timestamp,
+            &state,
+        )
+        .unwrap();
     });
     let found = || find_start(Some(&own), None).unwrap().unwrap();
     for flag in [true, false] {

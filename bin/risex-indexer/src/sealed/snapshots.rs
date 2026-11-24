@@ -180,8 +180,16 @@ fn write_snapshot(
     status: Option<Arc<Status>>,
 ) -> JoinHandle<bool> {
     spawn_write("snapshot", block, move || {
-        let written =
-            risex_store::write(&path, chain_id, block, hash, timestamp, &state).map(|_| ());
+        let written = risex_store::write(
+            &path,
+            &risex_state::reducer_version(),
+            chain_id,
+            block,
+            hash,
+            timestamp,
+            &state,
+        )
+        .map(|_| ());
         if let Some(status) = &status {
             if written.is_ok() {
                 status.sealed.checked(&state, block);

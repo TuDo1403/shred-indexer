@@ -23,9 +23,12 @@ fn replay_dir() -> &'static Path {
 
 /// The replay fixture's state before its first block.
 pub fn replay_state() -> State {
-    risex_store::read(&replay_dir().join("anchors/26946852.snap"))
-        .unwrap()
-        .1
+    risex_store::read::<risex_state::state::State>(
+        &replay_dir().join("anchors/26946852.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap()
+    .1
 }
 
 /// The replay fixture's first `blocks` blocks (at most 100).

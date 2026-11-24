@@ -5,8 +5,8 @@ use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
 use alloy::primitives::B256;
 use rise_log::{LogError, Reader};
 use rise_source::Block;
+use risex_state::CONTRACTS_TAG;
 use risex_state::state::State;
-use risex_store::CONTRACTS_TAG;
 use tracing::warn;
 
 use crate::{
@@ -190,7 +190,7 @@ impl History {
         let raw = zstd::decode_all(&bytes[..])
             .map_err(|error| skipped(&error))
             .ok()?;
-        let (header, state) = risex_store::decode(&raw)
+        let (header, state) = risex_store::decode::<State>(&raw, &risex_state::reducer_version())
             .map_err(|error| skipped(&error))
             .ok()?;
         if header.block != block {
@@ -259,10 +259,12 @@ impl History {
     fn anchor_end(&self, range: StateRange) -> Result<End, HistoryError> {
         let path = anchors_dir(&self.dir).join(format!("{}.snap", range.anchor));
         let (header, state) =
-            risex_store::read_compatible(&path).map_err(|error| HistoryError::Anchor {
-                path: path.clone(),
-                why: error.to_string(),
-            })?;
+            risex_store::read_compatible::<State>(&path, &risex_state::reducer_version()).map_err(
+                |error| HistoryError::Anchor {
+                    path: path.clone(),
+                    why: error.to_string(),
+                },
+            )?;
         Ok(End {
             chain_id: header.chain_id,
             block: header.block,

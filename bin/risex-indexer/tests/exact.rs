@@ -195,7 +195,16 @@ async fn follow_blocks(
     chain: &Chain,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &start).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &start,
+    )
+    .unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
     let (tx, rx) = mpsc::channel(8);
     for shred in shreds(&blocks) {

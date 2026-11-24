@@ -62,7 +62,7 @@ fn an_anchor_of_another_crate_version_of_the_same_revision_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("older.snap");
     snapshot(&src, 100, &start());
-    let current = risex_store::reducer_version();
+    let current = risex_state::reducer_version();
     let (_, encoding) = current.split_once('+').unwrap();
     rewritten_by(&src, &format!("0.0.1+{encoding}"));
     let log = dir.path().join("log");
@@ -93,7 +93,9 @@ fn a_history_snapshot_is_written_whole_under_its_block_and_reads_back() {
         .collect();
     assert_eq!(names, ["120.snap.zst"]);
     let raw = zstd::decode_all(&fs::read(&path).unwrap()[..]).unwrap();
-    let (header, state) = risex_store::decode(&raw).unwrap();
+    let (header, state) =
+        risex_store::decode::<risex_state::state::State>(&raw, &risex_state::reducer_version())
+            .unwrap();
     assert_eq!((header.block, header.block_hash), (120, b.hash));
     assert_eq!(state, start());
 }

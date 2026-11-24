@@ -1,11 +1,13 @@
-//! The snapshot file: one reducer [`State`] as of the end of one block.
+//! The snapshot file: one reducer state as of the end of one block.
 //!
 //! Layout: a `u32` little-endian header length, the bincode [`Header`], the bincode body (the state). The
 //! header carries the keccak of itself, encoded with a zero checksum, followed by the body bytes. Not
 //! compressed: the mainnet state is small.
 //!
 //! File I/O and nothing else: the snapshot, the durable write the other files of a data directory use, and the
-//! lock a writer holds on them.
+//! lock a writer holds on them. The state is any serde type: the caller names the reducer that wrote it with a
+//! string, which a reader must equal (or, for [`read_compatible`], equal after the first `+`), so a state
+//! written by one reducer is not read as another's.
 
 use std::{
     fs::{self, File},
@@ -18,8 +20,7 @@ mod lock;
 pub use lock::{FileLock, LockError};
 
 use alloy::primitives::{B256, Keccak256};
-use risex_state::state::State;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Version of the file layout and of the state's encoding.
 pub const SCHEMA_VERSION: u32 = 2;
@@ -28,15 +29,12 @@ pub const SCHEMA_VERSION: u32 = 2;
 /// being trusted.
 const MAX_HEADER_LEN: usize = 4096;
 
-/// The contracts tag the reducer implements.
-pub const CONTRACTS_TAG: &str = "v0.1.30";
-
 /// What a snapshot holds and what wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
     /// [`SCHEMA_VERSION`] of the writer.
     pub schema: u32,
-    /// [`reducer_version`] of the writer.
+    /// The reducer string of the writer.
     pub reducer: String,
     /// Chain the state belongs to.
     pub chain_id: u64,
@@ -69,10 +67,12 @@ pub enum StoreError {
         found: u32,
     },
     /// Written by another reducer version: its state may mean something else. Re-bootstrap.
-    #[error("snapshot of reducer {found}, this binary is {}", reducer_version())]
+    #[error("snapshot of reducer {found}, this binary is {expected}")]
     Reducer {
         /// The file's reducer version.
         found: String,
+        /// The reducer version the caller reads.
+        expected: String,
     },
     /// The header or the body is not what was written.
     #[error("snapshot does not match its checksum")]
@@ -83,16 +83,6 @@ impl From<bincode::error::DecodeError> for StoreError {
     fn from(error: bincode::error::DecodeError) -> Self {
         Self::Decode(error.to_string())
     }
-}
-
-/// The reducer this binary links: the `risex-state` crate version, the contracts tag it implements and the
-/// revision of its state.
-pub fn reducer_version() -> String {
-    format!(
-        "{}+contracts-{CONTRACTS_TAG}+state-{}",
-        risex_state::VERSION,
-        risex_state::STATE_REVISION
-    )
 }
 
 /// The checksum of a snapshot: keccak of `header`, which must hold a zero checksum, and `body`.
@@ -106,17 +96,18 @@ fn checksum(header: &Header, body: &[u8]) -> Result<B256, bincode::error::Encode
     Ok(hasher.finalize())
 }
 
-/// Writes `state` as the snapshot of `block`. The file appears at `path` whole or not at all: it is
-/// written to `path` + `.tmp` and renamed.
-pub fn write(
+/// Writes `state`, which `reducer` produced, as the snapshot of `block`. The file appears at `path` whole or
+/// not at all: it is written to `path` + `.tmp` and renamed.
+pub fn write<S: Serialize>(
     path: &Path,
+    reducer: &str,
     chain_id: u64,
     block: u64,
     block_hash: B256,
     timestamp: u64,
-    state: &State,
+    state: &S,
 ) -> Result<Header, StoreError> {
-    let (header, bytes) = encode(chain_id, block, block_hash, timestamp, state)?;
+    let (header, bytes) = encode(reducer, chain_id, block, block_hash, timestamp, state)?;
     write_atomic(path, &bytes)?;
     Ok(header)
 }
@@ -155,18 +146,19 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 
 /// The bytes of the snapshot file of `state` as of `block`, and its header: what [`write()`] puts on disk,
 /// for a caller that keeps the file another way (compressed, say). [`decode`] reads it back.
-pub fn encode(
+pub fn encode<S: Serialize>(
+    reducer: &str,
     chain_id: u64,
     block: u64,
     block_hash: B256,
     timestamp: u64,
-    state: &State,
+    state: &S,
 ) -> Result<(Header, Vec<u8>), StoreError> {
     let config = bincode::config::standard();
     let body = bincode::serde::encode_to_vec(state, config)?;
     let mut header = Header {
         schema: SCHEMA_VERSION,
-        reducer: reducer_version(),
+        reducer: reducer.to_owned(),
         chain_id,
         block,
         block_hash,
@@ -182,33 +174,41 @@ pub fn encode(
     Ok((header, bytes))
 }
 
-/// Reads a snapshot written by this exact build. Schema, reducer version and checksum are checked, in that
+/// Reads a snapshot written by `reducer`. Schema, reducer version and checksum are checked, in that
 /// order, before the body is decoded. Nothing of the file is trusted before the checksum, so the header is
 /// decoded within a size limit: a corrupt length inside it is an error, not an allocation.
-pub fn read(path: &Path) -> Result<(Header, State), StoreError> {
-    decode_checked(&fs::read(path)?, false)
+pub fn read<S: DeserializeOwned>(path: &Path, reducer: &str) -> Result<(Header, S), StoreError> {
+    decode_checked(&fs::read(path)?, reducer, false)
 }
 
 /// [`read`] over bytes already in memory: a snapshot file that was kept compressed and has been
 /// decompressed.
-pub fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
-    decode_checked(bytes, false)
+pub fn decode<S: DeserializeOwned>(bytes: &[u8], reducer: &str) -> Result<(Header, S), StoreError> {
+    decode_checked(bytes, reducer, false)
 }
 
-/// Reads a snapshot written by any build of the same contracts tag and state revision: the crate version
-/// in front of the reducer string may differ, since it changes with releases that leave the encoding and
-/// the meaning of the state alone. Everything else is checked as [`read`] does, and the header is returned
-/// as written (its `reducer` names the writer).
-pub fn read_compatible(path: &Path) -> Result<(Header, State), StoreError> {
-    decode_checked(&fs::read(path)?, true)
+/// Reads a snapshot written by any build of the same reducer but for the part of its string before the first
+/// `+` (the crate version, for RISEx; the contracts tag and the state revision follow it): that part changes
+/// with releases that leave the encoding and the meaning of the state alone. A string with no `+` has no
+/// such part and is compatible with nothing. Everything else is checked as [`read`] does, and the header is
+/// returned as written (its `reducer` names the writer).
+pub fn read_compatible<S: DeserializeOwned>(
+    path: &Path,
+    reducer: &str,
+) -> Result<(Header, S), StoreError> {
+    decode_checked(&fs::read(path)?, reducer, true)
 }
 
-/// What a reducer string says after the crate version: the contracts tag and the state revision.
+/// What a reducer string says after its first `+`.
 fn encoding(reducer: &str) -> Option<&str> {
     reducer.split_once('+').map(|(_, rest)| rest)
 }
 
-fn decode_checked(bytes: &[u8], compatible: bool) -> Result<(Header, State), StoreError> {
+fn decode_checked<S: DeserializeOwned>(
+    bytes: &[u8],
+    reducer: &str,
+    compatible: bool,
+) -> Result<(Header, S), StoreError> {
     let config = bincode::config::standard();
     let cut = || StoreError::Decode("file is cut short".to_owned());
     let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(cut)?;
@@ -226,15 +226,15 @@ fn decode_checked(bytes: &[u8], compatible: bool) -> Result<(Header, State), Sto
             found: header.schema,
         });
     }
-    let current = reducer_version();
     let same = if compatible {
-        encoding(&header.reducer) == encoding(&current)
+        encoding(&header.reducer).is_some() && encoding(&header.reducer) == encoding(reducer)
     } else {
-        header.reducer == current
+        header.reducer == reducer
     };
     if !same {
         return Err(StoreError::Reducer {
             found: header.reducer,
+            expected: reducer.to_owned(),
         });
     }
     let claimed = std::mem::take(&mut header.checksum);
@@ -242,7 +242,7 @@ fn decode_checked(bytes: &[u8], compatible: bool) -> Result<(Header, State), Sto
         return Err(StoreError::Checksum);
     }
     header.checksum = claimed;
-    let (state, used): (State, usize) = bincode::serde::decode_from_slice(body, config)?;
+    let (state, used): (S, usize) = bincode::serde::decode_from_slice(body, config)?;
     if used != body.len() {
         return Err(StoreError::Decode("bytes left after the state".to_owned()));
     }
@@ -251,7 +251,25 @@ fn decode_checked(bytes: &[u8], compatible: bool) -> Result<(Header, State), Sto
 
 #[cfg(test)]
 mod tests {
-    use super::write_steps;
+    use super::{StoreError, read, read_compatible, write, write_steps};
+
+    /// A reducer string with no `+` has no crate-version part to ignore: `read_compatible` does not read
+    /// such a file under any other string, whether that has a `+` or not.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn read_compatible_needs_a_plus_in_both_strings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.snap");
+        write(&path, "a", 1, 2, Default::default(), 3, &[7u32, 8]).unwrap();
+        assert_eq!(read::<[u32; 2]>(&path, "a").unwrap().1, [7, 8]);
+        for other in ["b", "a+x"] {
+            let error = read_compatible::<[u32; 2]>(&path, other).unwrap_err();
+            assert!(
+                matches!(&error, StoreError::Reducer { found, expected } if found == "a" && expected == other),
+                "{error}"
+            );
+        }
+    }
 
     /// A rename is not durable until its directory is synced: the file is made whole and synced first, the
     /// rename comes next and the directory sync is the last step.

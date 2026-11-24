@@ -4023,7 +4023,6 @@ dependencies = [
  "alloy",
  "rise-log",
  "risex-state",
- "risex-store",
  "serde",
  "thiserror",
  "toml",
@@ -4226,7 +4225,6 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "bincode",
- "risex-state",
  "serde",
  "tempfile",
  "thiserror",

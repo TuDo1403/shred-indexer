@@ -5,13 +5,53 @@
 use std::{fs, path::Path};
 
 use alloy::primitives::B256;
-use risex_state::state::State;
-use risex_store::{
-    Header, SCHEMA_VERSION, StoreError, decode, encode, read, read_compatible, reducer_version,
-    write,
-};
+use risex_state::{reducer_version, state::State};
+use risex_store::{Header, SCHEMA_VERSION, StoreError};
 
 const HASH: B256 = B256::repeat_byte(0xb1);
+
+// The store's functions with this build's reducer string and the RISEx state.
+
+fn write(
+    path: &Path,
+    chain_id: u64,
+    block: u64,
+    hash: B256,
+    timestamp: u64,
+    state: &State,
+) -> Result<Header, StoreError> {
+    risex_store::write(
+        path,
+        &reducer_version(),
+        chain_id,
+        block,
+        hash,
+        timestamp,
+        state,
+    )
+}
+
+fn encode(
+    chain_id: u64,
+    block: u64,
+    hash: B256,
+    timestamp: u64,
+    state: &State,
+) -> Result<(Header, Vec<u8>), StoreError> {
+    risex_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
+}
+
+fn read(path: &Path) -> Result<(Header, State), StoreError> {
+    risex_store::read(path, &reducer_version())
+}
+
+fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
+    risex_store::decode(bytes, &reducer_version())
+}
+
+fn read_compatible(path: &Path) -> Result<(Header, State), StoreError> {
+    risex_store::read_compatible(path, &reducer_version())
+}
 
 /// One of everything the state holds, every field with a value of its own.
 fn state() -> State {
@@ -98,7 +138,9 @@ fn other_reducer_version_is_refused() {
     let (mut header, body) = split(&bytes);
     header.reducer = "0.0.0+other".to_owned();
     fs::write(&path, join(&header, body)).unwrap();
-    assert!(matches!(read(&path), Err(StoreError::Reducer { found }) if found == "0.0.0+other"));
+    assert!(
+        matches!(read(&path), Err(StoreError::Reducer { found, .. }) if found == "0.0.0+other")
+    );
 }
 
 /// The snapshot at `path` as another reducer build would have written it: `reducer` in the header and the
@@ -142,7 +184,7 @@ fn read_compatible_refuses_another_state_revision_naming_both() {
     rewritten_by(&path, &older);
     let error = read_compatible(&path).unwrap_err();
     assert!(
-        matches!(&error, StoreError::Reducer { found } if *found == older),
+        matches!(&error, StoreError::Reducer { found, .. } if *found == older),
         "{error}"
     );
     let message = error.to_string();

@@ -97,6 +97,7 @@ pub fn save_and_start(
     refuse_failed_books(&report)?;
     risex_store::write(
         out_snapshot,
+        &risex_state::reducer_version(),
         at.chain_id,
         at.block,
         at.hash,

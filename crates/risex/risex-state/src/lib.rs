@@ -29,6 +29,15 @@ pub(crate) type HashSet<T> = std::collections::HashSet<T, foldhash::fast::Random
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Bumped by hand whenever the encoding or the meaning of [`state::State`] changes. A snapshot records it
-/// beside [`VERSION`], which alone would not change between two commits; a test in `risex-store` pins the
-/// encoding of a fixed state to it.
+/// beside [`VERSION`], which alone would not change between two commits; a test of this crate
+/// (`tests/snapshot.rs`) pins the encoding of a fixed state to it.
 pub const STATE_REVISION: u32 = 4;
+
+/// The contracts tag the reducer implements.
+pub const CONTRACTS_TAG: &str = "v0.1.30";
+
+/// The reducer this build links, as a snapshot records it: the crate version, the contracts tag and the
+/// revision of the state.
+pub fn reducer_version() -> String {
+    format!("{VERSION}+contracts-{CONTRACTS_TAG}+state-{STATE_REVISION}")
+}

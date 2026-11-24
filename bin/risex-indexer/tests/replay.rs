@@ -74,7 +74,16 @@ fn log_dir(dir: &Path) {
     }
     open.seal(3).unwrap();
     let anchor = dir.join("start.snap");
-    risex_store::write(&anchor, 4153, 99, B256::repeat_byte(99), 1_099, &state()).unwrap();
+    risex_store::write(
+        &anchor,
+        &risex_state::reducer_version(),
+        4153,
+        99,
+        B256::repeat_byte(99),
+        1_099,
+        &state(),
+    )
+    .unwrap();
     risex_history::add_anchor(dir, &anchor).unwrap();
 }
 

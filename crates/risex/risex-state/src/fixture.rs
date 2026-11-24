@@ -1,4 +1,4 @@
-//! A state for pinning the snapshot encoding (`risex-store`'s pin test). Not compiled into a normal build.
+//! A state for pinning the snapshot encoding (`tests/snapshot.rs`). Not compiled into a normal build.
 //!
 //! Every field of every type the state holds has a value of its own that is not the type's default, so
 //! that two fields changing places, or one being dropped, changes the encoding. It is not a state the

@@ -245,7 +245,16 @@ fn anchor_with_user_six(dir: &Path) {
     });
     state.register(a(6), 6);
     let path = dir.join("start-9.snap");
-    risex_store::write(&path, 4153, 9, B256::repeat_byte(9), 1_009, &state).unwrap();
+    risex_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        9,
+        B256::repeat_byte(9),
+        1_009,
+        &state,
+    )
+    .unwrap();
     risex_history::add_anchor(dir, &path).unwrap();
 }
 
@@ -286,7 +295,16 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
         });
         state.register(a(5), 55);
         let path = conflict.path().join("start-9.snap");
-        risex_store::write(&path, 4153, 9, B256::repeat_byte(9), 1_009, &state).unwrap();
+        risex_store::write(
+            &path,
+            &risex_state::reducer_version(),
+            4153,
+            9,
+            B256::repeat_byte(9),
+            1_009,
+            &state,
+        )
+        .unwrap();
         risex_history::add_anchor(conflict.path(), &path).unwrap();
     }
     // The builder refuses it; the audit reads the index of a build made before the anchor arrived.

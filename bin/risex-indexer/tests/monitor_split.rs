@@ -93,7 +93,16 @@ async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
     };
     let options = monitored(dir.path(), OnError::Continue);
     let snapshot = own_snapshot(dir.path());
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
     let mut shreds = shreds(&blocks);
     let (tx, rx) = mpsc::channel(16);

@@ -111,8 +111,11 @@ impl Blocks<'_> {
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
-    let (header, mut state) = risex_store::read(&args.snapshot)
-        .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let (header, mut state) = risex_store::read::<risex_state::state::State>(
+        &args.snapshot,
+        &risex_state::reducer_version(),
+    )
+    .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     ensure!(
         header.block + 1 == args.from && args.from <= args.to,
         "the snapshot is as of block {}: the first block to apply is {}, not {}",
@@ -193,6 +196,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
     risex_store::write(
         &args.out_snapshot,
+        &risex_state::reducer_version(),
         header.chain_id,
         args.to,
         end.0,

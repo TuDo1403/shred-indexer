@@ -73,7 +73,16 @@ fn replayed(first: u64, last: u64) -> State {
 /// Writes `state` as the snapshot of `number` at `path`.
 fn snapshot(path: &Path, number: u64, state: &State) {
     let b = block(number);
-    risex_store::write(path, 4153, number, b.hash, b.timestamp, state).unwrap();
+    risex_store::write(
+        path,
+        &risex_state::reducer_version(),
+        4153,
+        number,
+        b.hash,
+        b.timestamp,
+        state,
+    )
+    .unwrap();
 }
 
 /// A log directory holding blocks 101 to 120 and the anchor at 100.

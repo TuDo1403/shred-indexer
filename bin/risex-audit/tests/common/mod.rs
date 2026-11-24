@@ -81,7 +81,16 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
     let snapshot = dir.join("in.snap");
-    risex_store::write(&snapshot, 4153, 100, B256::repeat_byte(100), 1_000, &state).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        100,
+        B256::repeat_byte(100),
+        1_000,
+        &state,
+    )
+    .unwrap();
 
     let recordings = dir.join("recordings");
     std::fs::create_dir(&recordings).unwrap();

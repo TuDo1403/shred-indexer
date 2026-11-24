@@ -162,7 +162,16 @@ pub async fn run_from_logged(
     log: Option<LogHandle>,
 ) -> eyre::Result<RunReport> {
     let snapshot = own_snapshot(dir);
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let start = choose_start(Some(&snapshot), None)?;
     run_started(
         &paths(dir),
@@ -338,7 +347,12 @@ pub fn lines(dir: &Path) -> Vec<serde_json::Value> {
 
 /// The sealed state the run wrote.
 pub fn written(dir: &Path) -> State {
-    risex_store::read(&dir.join("out.snap")).unwrap().1
+    risex_store::read::<risex_state::state::State>(
+        &dir.join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap()
+    .1
 }
 
 /// An order book that stores every market on the grid `(5, 6)` and answers after `self.0`.

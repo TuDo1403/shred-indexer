@@ -128,8 +128,16 @@ async fn the_state_at_the_last_block_equals_a_shadow_replay_of_the_same_log() {
     })
     .await
     .unwrap();
-    let (_, left) = risex_store::read(&dir.path().join("at.snap")).unwrap();
-    let (header, right) = risex_store::read(&dir.path().join("shadow.snap")).unwrap();
+    let (_, left) = risex_store::read::<risex_state::state::State>(
+        &dir.path().join("at.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
+    let (header, right) = risex_store::read::<risex_state::state::State>(
+        &dir.path().join("shadow.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, 102);
     let (diffs, _) = diff_states(&left, &right, &[]);
     assert!(diffs.is_empty(), "{diffs:?}");
@@ -160,7 +168,11 @@ async fn the_state_after_a_transaction_is_written_as_a_snapshot_of_its_block() {
         (at.block, at.tx_index, at.from, at.replayed),
         (102, Some(0), 100, 2)
     );
-    let (header, state) = risex_store::read(&dir.path().join("tx.snap")).unwrap();
+    let (header, state) = risex_store::read::<risex_state::state::State>(
+        &dir.path().join("tx.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(
         (header.block, header.block_hash),
         (102, B256::repeat_byte(102))

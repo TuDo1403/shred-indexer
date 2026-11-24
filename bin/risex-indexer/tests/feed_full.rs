@@ -42,6 +42,7 @@ async fn run_over(
     let snapshot = dir.join("in.snap");
     risex_store::write(
         &snapshot,
+        &risex_state::reducer_version(),
         4153,
         START - 1,
         common::SNAPSHOT_HASH,
@@ -93,7 +94,11 @@ async fn the_full_set_is_of_the_last_multiple_and_holds_the_sealed_records_of_th
         "the ring's run"
     );
     // The run ended at that block, so the sealed state it wrote is the state the full set is of.
-    let (_, ended) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (_, ended) = risex_store::read::<risex_state::state::State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     let mut expected = Vec::new();
     Publisher::new(1).start(&ended, &mut |_, update| {
         expected.push(match update {

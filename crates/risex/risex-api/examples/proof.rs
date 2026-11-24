@@ -183,7 +183,11 @@ fn pending(log: &Path) {
 }
 
 fn view(snapshot: &Path, users: &[u32]) {
-    let (header, state) = risex_store::read_compatible(snapshot).unwrap();
+    let (header, state) = risex_store::read_compatible::<risex_state::state::State>(
+        snapshot,
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     for &user in users {
         let v = risex_views::account_view(&state, user);
         println!(

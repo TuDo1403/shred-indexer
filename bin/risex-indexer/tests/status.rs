@@ -106,7 +106,16 @@ async fn the_status_line_is_the_same_with_ticks_and_comes_every_minute() {
 async fn two_blocks(status: Option<Arc<Status>>) -> String {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = own_snapshot(dir.path());
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
     let source = VecSource {
         blocks: with_snapshot_block(blocks(2)),
@@ -200,7 +209,16 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
             9,
             alloy::primitives::I256::try_from(-30_000_000_000_000_000_000_i128).unwrap(),
         );
-        risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &start_state).unwrap();
+        risex_store::write(
+            &snapshot,
+            &risex_state::reducer_version(),
+            4153,
+            START - 1,
+            SNAPSHOT_HASH,
+            999,
+            &start_state,
+        )
+        .unwrap();
         let start = choose_start(Some(&snapshot), None).unwrap();
         let mut options = options();
         options.snapshot_every = 1;

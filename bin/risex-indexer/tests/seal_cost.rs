@@ -26,7 +26,8 @@ use risex_indexer::{
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, StartFrom},
 };
-use risex_store::{Header, SCHEMA_VERSION, reducer_version};
+use risex_state::reducer_version;
+use risex_store::{Header, SCHEMA_VERSION};
 use tokio::sync::mpsc;
 
 /// The log holds every grid the run could ask about: nothing is confirmed against a node here.
@@ -211,8 +212,16 @@ async fn the_cost_of_a_seal_on_the_loop() {
         std::fs::copy(&paths.out_snapshot, path).unwrap();
     }
     if let Some(path) = env("RISEX_EXPECT") {
-        let (_, expected) = risex_store::read(Path::new(&path)).unwrap();
-        let (_, got) = risex_store::read(&paths.out_snapshot).unwrap();
+        let (_, expected) = risex_store::read::<risex_state::state::State>(
+            Path::new(&path),
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
+        let (_, got) = risex_store::read::<risex_state::state::State>(
+            &paths.out_snapshot,
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
         assert!(got == expected, "the final state differs from {path}");
     }
 }

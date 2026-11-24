@@ -334,6 +334,7 @@ fn write_outputs(
     if report.stopped_on.is_none() && progress.condemned().is_none() {
         risex_store::write(
             &paths.out_snapshot,
+            &risex_state::reducer_version(),
             options.chain_id,
             end.0,
             end.1,

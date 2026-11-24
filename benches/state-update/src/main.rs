@@ -107,8 +107,11 @@ fn is_price_event(event: &Event) -> bool {
 /// The fixture's state at its start, brought to just before its first transaction whose logs are all
 /// oracle or Stork price events, and that transaction.
 fn fixture(dir: &Path) -> (State, u64, Tx) {
-    let (header, mut pre) =
-        risex_store::read(&dir.join("anchors/26946852.snap")).expect("snapshot");
+    let (header, mut pre) = risex_store::read::<State>(
+        &dir.join("anchors/26946852.snap"),
+        &risex_state::reducer_version(),
+    )
+    .expect("snapshot");
     let reader = rise_log::Reader::open(dir).expect("log");
     let blocks = reader.blocks(header.block + 1, header.block + 100);
     for (at, block) in blocks.enumerate() {
@@ -188,8 +191,11 @@ fn export(fixture_dir: &Path, out: &Path) {
         serde_json::to_vec_pretty(&info).expect("json"),
     )
     .expect("tx.json");
-    let (header, anchor) =
-        risex_store::read(&fixture_dir.join("anchors/26946852.snap")).expect("snapshot");
+    let (header, anchor) = risex_store::read::<State>(
+        &fixture_dir.join("anchors/26946852.snap"),
+        &risex_state::reducer_version(),
+    )
+    .expect("snapshot");
     pop::write(&out.join("pop-anchor.jsonl"), &anchor, header.block, 1).expect("population");
     update::write_blocks(
         &out.join("blocks.jsonl"),
@@ -706,8 +712,18 @@ fn scenarios(
             rig.reset();
         }
         println!("SCENARIO market {market} {pct:+}%:");
-        compare("this-indexer-full", &full, "this-indexer-recheck", &monitors[0]);
-        compare("this-indexer-full", &full, "this-indexer-wake", &monitors[1]);
+        compare(
+            "this-indexer-full",
+            &full,
+            "this-indexer-recheck",
+            &monitors[0],
+        );
+        compare(
+            "this-indexer-full",
+            &full,
+            "this-indexer-wake",
+            &monitors[1],
+        );
         compare("this-indexer-full", &full, "liquidator", &sl);
         compare("this-indexer-full", &full, "go", &sg);
         compare("liquidator", &sl, "go", &sg);
@@ -775,8 +791,11 @@ fn rss() -> u64 {
 
 /// `update`: the cost of keeping state current, then the agreement of the states it ends in.
 fn update(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
-    let (header, start) =
-        risex_store::read(&fixture_dir.join("anchors/26946852.snap")).expect("snapshot");
+    let (header, start) = risex_store::read::<State>(
+        &fixture_dir.join("anchors/26946852.snap"),
+        &risex_state::reducer_version(),
+    )
+    .expect("snapshot");
     let blocks = update::blocks(fixture_dir, header.block + 1, header.block + 100);
     let liq = Liq::load(&pop::read(&out.join("pop-anchor.jsonl")), header.block);
     let mut go = Go::spawn_update(
@@ -815,8 +834,11 @@ fn mem(fixture_dir: &Path, out: &Path, go_binary: &Path, program: &str, k: u32) 
     match program {
         "ours" => {
             let held = live();
-            let (_, base) =
-                risex_store::read(&fixture_dir.join("anchors/26946852.snap")).expect("snapshot");
+            let (_, base) = risex_store::read::<State>(
+                &fixture_dir.join("anchors/26946852.snap"),
+                &risex_state::reducer_version(),
+            )
+            .expect("snapshot");
             let state = pop::scaled(&base, k);
             drop(base);
             black_box(&state);
@@ -883,8 +905,11 @@ fn main() {
         ),
         Some("trace") => {
             let (fx, out) = (path(2, "fixture dir"), path(3, "export dir"));
-            let (header, start) =
-                risex_store::read(&fx.join("anchors/26946852.snap")).expect("snapshot");
+            let (header, start) = risex_store::read::<State>(
+                &fx.join("anchors/26946852.snap"),
+                &risex_state::reducer_version(),
+            )
+            .expect("snapshot");
             let blocks = update::blocks(&fx, header.block + 1, header.block + 100);
             let liq = Liq::load(&pop::read(&out.join("pop-anchor.jsonl")), header.block);
             let mut go = Go::spawn_update(

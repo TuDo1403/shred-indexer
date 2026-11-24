@@ -243,7 +243,11 @@ async fn run_writes_the_sealed_state_at_its_last_block() {
     assert!(report.states_equal);
     assert!(report.ok());
 
-    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(
         (
             header.chain_id,
@@ -278,7 +282,11 @@ async fn catch_up_from_an_old_snapshot_does_not_roll_back() {
     // about the live path.
     assert_eq!(report.catch_up_blocks, None);
     assert!(!report.ok());
-    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (_, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(state.balance(TOKEN, 9), tokens(400));
 }
 
@@ -361,7 +369,11 @@ async fn a_run_that_continues_past_a_cause_writes_no_snapshot_from_it() {
     .unwrap();
     assert_eq!(report.blocks, 4);
     assert_eq!(report.snapshots_written, 1, "{report:?}");
-    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, _) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, START);
 }
 
@@ -385,7 +397,11 @@ async fn a_continued_run_with_no_cause_writes_its_snapshots() {
     .await
     .unwrap();
     assert!(report.ok());
-    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, _) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, START + 2);
 }
 
@@ -455,7 +471,11 @@ async fn a_sealed_block_that_does_not_follow_the_last_one_stops_the_run() {
     assert_eq!(report.end_block, START + 1);
     assert!(!report.ok());
     // The periodic snapshot of the block before it stands; none was written at the stop.
-    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, _) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, START + 1);
 }
 
@@ -510,7 +530,11 @@ async fn pending_only_error_does_not_stop() {
     assert_eq!(report.pending_errors, 1);
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
-    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (_, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(state.balance(TOKEN, 9), tokens(10));
 }
 
@@ -527,7 +551,11 @@ async fn a_first_shred_replaced_by_a_differing_copy_rolls_back_and_ends_equal() 
     assert!(report.states_equal);
     assert_eq!(report.reducer_errors, 0);
     assert_eq!(report.pending_errors, 0);
-    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (_, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(state.balance(TOKEN, 9), tokens(10));
 }
 
@@ -655,7 +683,11 @@ async fn a_block_without_logs_advances_the_block_time() {
     blocks[2].txs = Vec::new();
     let report = run_over(dir.path(), blocks.clone(), shreds(&blocks)).await;
     assert!(report.states_equal);
-    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!((header.block, header.timestamp), (START + 2, 1_002));
     assert_eq!(state.now(), 1_002);
 }
@@ -678,7 +710,11 @@ async fn opened_market_with_a_matching_grid_goes_on() {
     assert!(report.ok());
     // Asked once, at the block that sealed the event.
     assert_eq!(*grids.calls.lock().unwrap(), [(2, blocks[1].hash)]);
-    let (_, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (_, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(state.market(2).unwrap().step_price, 6);
 }
 
@@ -880,7 +916,9 @@ async fn periodic_snapshot_is_written_at_the_interval() {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        *seen.lock().unwrap() = risex_store::read(&out).ok().map(|(header, _)| header.block);
+        *seen.lock().unwrap() = risex_store::read::<State>(&out, &risex_state::reducer_version())
+            .ok()
+            .map(|(header, _)| header.block);
     };
     let report = run_from(
         dir.path(),
@@ -897,7 +935,8 @@ async fn periodic_snapshot_is_written_at_the_interval() {
     assert_eq!(*during.lock().unwrap(), Some(START + 1));
     assert_eq!(report.snapshots_written, 2);
     assert_eq!(report.snapshot_failures, 0);
-    let (header, state) = risex_store::read(&out).unwrap();
+    let (header, state) =
+        risex_store::read::<State>(&out, &risex_state::reducer_version()).unwrap();
     assert_eq!(header.block, START + 4);
     assert_eq!(state.balance(TOKEN, 9), tokens(25));
     assert!(report.ok());
@@ -925,7 +964,11 @@ async fn sigterm_writes_the_sealed_snapshot() {
     .unwrap();
     assert_eq!(report.unsealed, None);
     assert_eq!(report.exit_code(), 0);
-    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, START + 2);
     assert_eq!(state.balance(TOKEN, 9), tokens(15));
 }
@@ -963,7 +1006,11 @@ async fn drain_timeout_still_writes_the_sealed_state() {
     assert_eq!(took, Duration::from_secs(65));
     assert!(!report.ok());
     assert_eq!(report.exit_code(), 3);
-    let (header, state) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, state) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(
         (header.block, header.block_hash),
         (START + 1, B256::repeat_byte(2))
@@ -979,7 +1026,11 @@ async fn second_signal_ends_the_drain_at_once() {
     assert_eq!(report.unsealed, Some((START + 2, START + 2)));
     assert_eq!(took, Duration::from_secs(7));
     assert_eq!(report.exit_code(), 3);
-    let (header, _) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (header, _) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(header.block, START + 1);
 }
 
@@ -1418,14 +1469,25 @@ async fn run_with_history_as(
 /// The start the indexer would choose from its own snapshot at `START - 1`, registering it as an anchor.
 fn own_start_with_log(dir: &Path) -> Start {
     let snapshot = own_snapshot(dir);
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     choose_start(Some(&snapshot), Some(&log_dir(dir))).unwrap()
 }
 
 /// The state in the history snapshot `file` of a log directory.
 fn state_in(file: &Path) -> State {
     let raw = zstd::decode_all(&std::fs::read(file).unwrap()[..]).unwrap();
-    risex_store::decode(&raw).unwrap().1
+    risex_store::decode::<State>(&raw, &risex_state::reducer_version())
+        .unwrap()
+        .1
 }
 
 #[tokio::test(start_paused = true)]
@@ -1531,7 +1593,9 @@ async fn a_run_that_does_not_stop_records_nothing() {
 /// What a run over the six blocks from `START` ends in, started from the snapshot before them.
 async fn end_state_from_the_snapshot(dir: &Path) -> State {
     run_over(dir, blocks(6), shreds(&blocks(6))).await;
-    risex_store::read(&dir.join("out.snap")).unwrap().1
+    risex_store::read::<State>(&dir.join("out.snap"), &risex_state::reducer_version())
+        .unwrap()
+        .1
 }
 
 #[tokio::test(start_paused = true)]
@@ -1554,7 +1618,12 @@ async fn a_run_started_from_history_ends_equal_to_one_started_from_its_own_snaps
     assert_eq!(report.start_block, START + 3);
     assert_eq!(report.end_block, START + 5);
     assert!(report.ok());
-    let ended = risex_store::read(&dir.path().join("out.snap")).unwrap().1;
+    let ended = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap()
+    .1;
     assert_eq!(ended, expected);
 }
 

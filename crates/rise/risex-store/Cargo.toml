@@ -12,7 +12,6 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde"] }
 bincode.workspace = true
-risex-state.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

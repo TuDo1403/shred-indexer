@@ -81,7 +81,16 @@ impl BookConfigs for NoGrids {
 async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
     let blocks = blocks(3);
     let snapshot = dir.join("in.snap");
-    risex_store::write(&snapshot, 4153, START - 1, SNAPSHOT_HASH, 999, &state()).unwrap();
+    risex_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
     let options = RunOptions {
         on_error: OnError::Continue,
         monitor: Some(monitor),
@@ -138,7 +147,11 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
         "the opening set's commit and a commit per transaction"
     );
     assert_eq!(mirror.shard().units().len() as u64, monitor.units_now);
-    let (_, ended) = risex_store::read(&dir.path().join("out.snap")).unwrap();
+    let (_, ended) = risex_store::read::<State>(
+        &dir.path().join("out.snap"),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     assert_eq!(
         mirror.shard().units(),
         risex_testkit::reference_units(&ended, true)

@@ -14,6 +14,6 @@ reducer = false
 
 [[version]]
 from = 26616862          # the block of the v0.1.30 upgrade
-contracts = "v0.1.30"    # the label stored in every segment's Meta; equals risex_store::CONTRACTS_TAG
+contracts = "v0.1.30"    # the label stored in every segment's Meta; equals risex_state::CONTRACTS_TAG
 reducer = true           # state exists in this range
 # tracked = [...]        # omitted: the addresses of config/mainnet.toml [emitters]

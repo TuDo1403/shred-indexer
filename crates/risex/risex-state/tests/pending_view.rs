@@ -247,7 +247,11 @@ fn the_view_is_not_in_a_snapshot() {
 #[test]
 fn a_loaded_snapshot_rebuilds_the_view() {
     let state = state_with_pending();
-    let (_, loaded) = risex_store::decode(&encoded(&state)).unwrap();
+    let (_, loaded) = risex_store::decode::<risex_state::state::State>(
+        &encoded(&state),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     let mut with_pending = 0;
     for (market, book) in state.books() {
         let copy = loaded.book(market).unwrap();

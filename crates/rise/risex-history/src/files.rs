@@ -39,7 +39,9 @@ pub fn add_anchor(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
         why,
     };
     let bytes = fs::read(snapshot)?;
-    let (header, _) = risex_store::read_compatible(snapshot).map_err(|e| refused(e.to_string()))?;
+    let (header, _) =
+        risex_store::read_compatible::<State>(snapshot, &risex_state::reducer_version())
+            .map_err(|e| refused(e.to_string()))?;
     let kept = anchors_dir(dir).join(format!("{}.snap", header.block));
     match fs::read(&kept) {
         Ok(existing) if existing == bytes => return Ok(header.block),
@@ -72,7 +74,14 @@ pub fn write_snapshot(
 ) -> Result<PathBuf, HistoryError> {
     let snapshots = snapshots_dir(dir);
     fs::create_dir_all(&snapshots)?;
-    let (_, bytes) = risex_store::encode(chain_id, block, hash, timestamp, state)?;
+    let (_, bytes) = risex_store::encode(
+        &risex_state::reducer_version(),
+        chain_id,
+        block,
+        hash,
+        timestamp,
+        state,
+    )?;
     let path = snapshots.join(format!("{block}.snap.zst"));
     write_whole(&path, &zstd::encode_all(&bytes[..], SNAPSHOT_LEVEL)?)?;
     Ok(path)

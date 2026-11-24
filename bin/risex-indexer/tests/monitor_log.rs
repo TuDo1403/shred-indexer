@@ -240,7 +240,11 @@ fn the_units_of_a_snapshot() {
     let Some(path) = env("RISEX_SNAPSHOT") else {
         return;
     };
-    let (header, state) = risex_store::read(std::path::Path::new(&path)).unwrap();
+    let (header, state) = risex_store::read::<risex_state::state::State>(
+        std::path::Path::new(&path),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
     println!(
         "block {}: {} units not healthy",
         header.block,

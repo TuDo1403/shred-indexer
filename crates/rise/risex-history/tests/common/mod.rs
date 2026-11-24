@@ -123,7 +123,16 @@ pub fn log_blocks(dir: &Path, first: u64, last: u64) {
 /// Writes `state` as the snapshot of block `number` at `path`, with the hash and time `block` gives.
 pub fn snapshot(path: &Path, number: u64, state: &State) {
     let b = block(number, &[]);
-    risex_store::write(path, 4153, number, b.hash, b.timestamp, state).unwrap();
+    risex_store::write(
+        path,
+        &risex_state::reducer_version(),
+        4153,
+        number,
+        b.hash,
+        b.timestamp,
+        state,
+    )
+    .unwrap();
 }
 
 /// The snapshot at `path` as another reducer build would have written it: `reducer` in the header and the

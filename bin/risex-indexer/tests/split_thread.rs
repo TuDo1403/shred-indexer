@@ -77,7 +77,7 @@ impl BlockSource for Recorded {
     }
 }
 
-fn options_with(pending_thread: bool) -> RunOptions {
+const fn options_with(pending_thread: bool) -> RunOptions {
     RunOptions {
         on_error: OnError::Continue,
         poll: POLL,

@@ -26,7 +26,7 @@ const ALICE: Address = Address::repeat_byte(0xaa);
 const TOKEN: Address = Address::repeat_byte(0x70);
 const CM: Address = Address::repeat_byte(3);
 
-fn contracts() -> Contracts {
+const fn contracts() -> Contracts {
     let contract = Address::repeat_byte;
     Contracts {
         perps_manager: contract(1),

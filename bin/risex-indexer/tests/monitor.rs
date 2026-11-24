@@ -88,7 +88,7 @@ struct Setup {
     monitor: Option<MonitorOptions>,
 }
 
-fn options(monitor: Option<MonitorOptions>) -> Setup {
+const fn options(monitor: Option<MonitorOptions>) -> Setup {
     Setup {
         run: RunOptions {
             on_error: OnError::Continue,

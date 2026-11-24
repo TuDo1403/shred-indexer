@@ -1,4 +1,4 @@
-//! The pending side of a run: follows the chain with [`drive`], applies every shred's transactions to the
+//! The pending side of a run: follows the chain with [`drive`](crate::drive::drive), applies every shred's transactions to the
 //! pending state and keeps the liquidatable monitor on it. A sealed block only moves pending's block time
 //! here and is sent on to the sealed side (see [`crate::sealed`]); a rollback waits for the sealed side's
 //! copy of its state.
@@ -73,7 +73,7 @@ pub struct PendingEnd<D, M> {
 pub type PendingEndOf<D, G> = PendingEnd<D, <<G as Glue<D>>::Observer as Observer<D>>::Report>;
 
 impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
-    /// Follows the chain from `start` (see [`drive`]) until `stop` and the drain, or until the sealed side
+    /// Follows the chain from `start` (see [`drive`](crate::drive::drive)) until `stop` and the drain, or until the sealed side
     /// ended the run. Dropping the sender at the end is how the sealed side learns that nothing more comes.
     // Eight as `drive`, whose arguments these are with the side itself.
     #[allow(clippy::too_many_arguments)]
@@ -383,7 +383,7 @@ pub fn finish_observer<D: Dapp, O: Observer<D>>(
 /// resolves when the thread ends. A panic there is an error here.
 ///
 /// `stop` and `hurry` are the run's signals sent across (see [`forward`]); a sender dropped unsent is no
-/// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`]).
+/// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`](crate::drive::drive)).
 // Eight as `PendingSide::run`, whose arguments these are.
 #[allow(clippy::too_many_arguments)]
 pub fn on_thread<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(

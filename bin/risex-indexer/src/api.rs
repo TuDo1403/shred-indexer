@@ -1,5 +1,5 @@
 //! The account history service: `shred-indexer api`. Five `GET` routes over `risex-api`'s read layer, on the
-//! hardened listener of [`crate::serve`] (a request line of at most 4,096 bytes within two seconds, a cap on
+//! hardened listener of [`rise_engine::serve`] (a request line of at most 4,096 bytes within two seconds, a cap on
 //! connections, a close after every answer, `127.0.0.1` unless told otherwise).
 //!
 //! The service reads files and nothing else: it works with the indexer and the index builder running,

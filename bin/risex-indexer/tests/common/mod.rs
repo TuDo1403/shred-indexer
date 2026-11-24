@@ -119,7 +119,7 @@ pub fn blocks_opening_a_market() -> Vec<Block> {
 }
 
 /// The endpoint serves the snapshot's chain, errors stop the run, and the collateral manager is tracked.
-pub fn options() -> RunOptions {
+pub const fn options() -> RunOptions {
     RunOptions {
         chain_id: 4153,
         on_error: OnError::Stop,

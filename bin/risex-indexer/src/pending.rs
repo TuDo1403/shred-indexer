@@ -15,6 +15,7 @@ use std::{
 };
 
 use eyre::{WrapErr, eyre};
+use rise_engine::progress::Progress;
 use rise_order::Ordered;
 use rise_plugin::Dapp;
 use rise_source::{BlockSource, shred::StreamItem};
@@ -27,7 +28,7 @@ use tracing::{debug, error, warn};
 use crate::{
     drive::{FollowReport, Step, drive_steps},
     monitor::{Monitor, MonitorReport},
-    sealed::{Progress, ToSealed},
+    sealed::ToSealed,
     status::{Status, Ticked, marks},
 };
 

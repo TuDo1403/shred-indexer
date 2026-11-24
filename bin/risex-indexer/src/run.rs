@@ -11,6 +11,7 @@ use std::{future::Future, path::Path, sync::Arc};
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
+use rise_engine::progress::Progress;
 use rise_log::{LogHandle, LogStats};
 use rise_source::{BlockSource, shred::StreamItem};
 use rise_store::Header;
@@ -25,7 +26,7 @@ use crate::{
     drive::block_in_time,
     monitor::Monitor,
     pending::{PendingEnd, PendingSide, forward, on_thread},
-    sealed::{Progress, SealedEnd, SealedSide},
+    sealed::{SealedEnd, SealedSide},
     start::Start,
     status::Status,
 };

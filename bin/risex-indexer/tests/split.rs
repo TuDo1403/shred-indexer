@@ -13,14 +13,11 @@ use common::{
     blocks_opening_a_market, deposit, glue, log_config, options, own_snapshot, paths,
     run_from_logged, run_started, shreds, state, with_snapshot_block, written,
 };
+use rise_engine::run::{OnError, RunOptions, RunPaths};
 use rise_order::{Follower, Orderer};
 use rise_source::{Block, TxLogs, shred::Shred};
 use risex_dapp::Risex;
-use risex_indexer::{
-    glue::BookConfigs,
-    run::{OnError, RunOptions, RunPaths},
-    start::choose_start,
-};
+use risex_indexer::{glue::BookConfigs, start::choose_start};
 
 /// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid
 /// check is given, so the first attempt confirms the grid.

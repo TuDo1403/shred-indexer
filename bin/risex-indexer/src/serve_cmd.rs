@@ -10,6 +10,13 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use clap::{ArgAction, Args};
 use eyre::{WrapErr, bail};
+use rise_engine::{
+    recovery::Policy,
+    run::RunPaths,
+    serve::serve_service_on_thread,
+    service::{DataDir, Engine, Service},
+    status::{Limits, Status},
+};
 use rise_source::shred::StreamStats;
 use risex_dapp::Risex;
 use risex_index::INDEX_DIR;
@@ -18,12 +25,7 @@ use risex_indexer::{
     companions::{spawn_builder, spawn_history},
     glue::Report,
     import::{ImportFiles, import_at_tip},
-    recovery::Policy,
-    run::RunPaths,
-    serve::serve_service_on_thread,
-    service::{DataDir, Engine, Service},
     start::Start,
-    status::{Limits, Status},
 };
 use risex_state::REDUCED_TAGS;
 use tokio::sync::watch;
@@ -344,7 +346,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     // The node may hang: a signal ends the wait, as it ends every other phase.
     let (provider, emitters) = tokio::select! {
         found = crate::provider_of(&run_args.config, &run_args.rpc) => found?,
-        () = risex_indexer::service::counted(signals.clone(), 1) => return Ok(0),
+        () = rise_engine::service::counted(signals.clone(), 1) => return Ok(0),
     };
     let contracts = emitters.contracts()?;
     let books = crate::OrderBook {
@@ -379,7 +381,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         reimport: args.recovery_reimport,
         per_day: args.recovery_reimports_per_day,
     };
-    let code = risex_indexer::service::serve(&mut engine, &data, policy, &service, signals).await;
+    let code = rise_engine::service::serve(&mut engine, &data, policy, &service, signals).await;
     if let Some(builder) = builder {
         builder.stop_within(BUILDER_STOP);
     }

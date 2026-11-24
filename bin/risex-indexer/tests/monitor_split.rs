@@ -24,14 +24,12 @@ use common::{
     deposit, glue, lines, monitor_options, options, own_snapshot, paths, run_from_logged, shreds,
     state, with_snapshot_block,
 };
+use rise_engine::run::{OnError, RunOptions, run};
 use rise_source::{Block, TxLogs, shred::StreamItem};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::BookConfigs;
-use risex_indexer::{
-    monitor::MonitorOptions,
-    run::{OnError, RunOptions, run},
-    start::choose_start,
-};
+use risex_indexer::start::choose_start;
+use risex_monitor::monitor::MonitorOptions;
 use tokio::sync::mpsc;
 
 /// An order book that disagrees with the grid every market opens on.

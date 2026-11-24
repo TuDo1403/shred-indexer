@@ -3,7 +3,8 @@ use std::time::Duration;
 use alloy::primitives::B256;
 use tracing::warn;
 
-use crate::{drive::FETCH_TIMEOUT, glue::BookConfigs};
+use crate::glue::BookConfigs;
+use rise_engine::drive::FETCH_TIMEOUT;
 
 /// Attempts of the `getBookConfig` call before a grid counts as unconfirmed.
 pub(crate) const GRID_ATTEMPTS: u32 = 5;

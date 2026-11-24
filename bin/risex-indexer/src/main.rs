@@ -19,6 +19,12 @@ use std::{
 use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
+use rise_engine::{
+    run::{OnError, RunOptions},
+    serve::{ListenerGuard, serve_on_thread},
+    service::counted,
+    status::{Limits, Status},
+};
 use rise_source::{
     BlockSource, RpcSource, SourceError,
     shred::{StateChanges, StreamConfig, StreamStats, run_stream_with_stats},
@@ -28,14 +34,10 @@ use risex_indexer::{
     books::OrderBook,
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
-    monitor::MonitorOptions,
-    run::{OnError, RunOptions},
     scan::{ScanArgs, scan},
-    serve::{ListenerGuard, serve_on_thread},
-    service::counted,
     start::{Start, find_start},
-    status::{Limits, Status},
 };
+use risex_monitor::monitor::MonitorOptions;
 use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;
@@ -474,7 +476,7 @@ async fn starting_state(
 /// What a process keeps for all the runs it makes: the paths it writes under (locked by the caller), the
 /// contracts it tracks and the node it asks.
 struct Ctx {
-    paths: risex_indexer::run::RunPaths,
+    paths: rise_engine::run::RunPaths,
     emitters: Emitters,
     books: OrderBook,
 }
@@ -547,9 +549,8 @@ async fn live_run(
     };
     let (items, stop, hurry, close) =
         live_with(args.ws.clone(), signals, Arc::clone(&stats), state_changes)?;
-    let source =
-        risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc.clone()), CATCH_UP_FETCHES);
-    let report = risex_indexer::run::run_with_status(
+    let source = rise_engine::ahead::Ahead::new(RpcSource::new(args.rpc.clone()), CATCH_UP_FETCHES);
+    let report = rise_engine::run::run_with_status(
         &ctx.paths, &options, start, items, source, glue, stop, hurry, log, status,
     )
     .await;
@@ -561,7 +562,7 @@ async fn live_run(
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
-    let paths = risex_indexer::run::RunPaths {
+    let paths = rise_engine::run::RunPaths {
         out_snapshot: args.out_snapshot.clone(),
         out: args.out.clone(),
         log: args.log.clone(),
@@ -593,13 +594,13 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         Ok(report) => report,
         Err(error) => {
             let json = serde_json::json!({ "error": format!("{error:#}") });
-            risex_indexer::run::write_report_file(&ctx.paths.out, &json.to_string());
+            rise_engine::run::write_report_file(&ctx.paths.out, &json.to_string());
             return Err(error);
         }
     };
     let json = serde_json::to_string_pretty(&report)?;
     println!("{json}");
-    risex_indexer::run::write_report_file(&ctx.paths.out, &json);
+    rise_engine::run::write_report_file(&ctx.paths.out, &json);
     Ok(ExitCode::from(report.exit_code()))
 }
 
@@ -696,7 +697,7 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
         StateChanges::Skip,
     )?;
     let report =
-        risex_indexer::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
+        rise_engine::follow::run(start, items, RpcSource::new(args.rpc), SEALED_POLL, stop).await;
     close().await;
     let mut report = report?;
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);

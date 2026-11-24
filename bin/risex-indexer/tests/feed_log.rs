@@ -16,7 +16,7 @@ use risex_feed::{
     Mirror, Reader, Step,
     frame::{Frame, MAX_FRAME, encode},
 };
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_monitor::monitor::{Monitor, MonitorOptions};
 use risex_testkit::scale_mark;
 use risex_views::{At, Update};
 use std::{path::PathBuf, time::Instant};

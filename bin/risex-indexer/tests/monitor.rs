@@ -19,14 +19,12 @@ use common::{
     ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue, lines,
     monitor_options, paths, shreds, with_snapshot_block,
 };
+use rise_engine::run::{OnError, RunOptions};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::BookConfigs;
-use risex_indexer::{
-    monitor::MonitorOptions,
-    run::{OnError, RunOptions},
-    start::choose_start,
-};
+use risex_indexer::start::choose_start;
+use risex_monitor::monitor::MonitorOptions;
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);

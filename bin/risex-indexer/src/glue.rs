@@ -128,7 +128,7 @@ pub struct RisexReport {
 }
 
 /// What a RISEx run reports.
-pub type Report = crate::options::RunReport<RisexReport, MonitorReport>;
+pub type Report = rise_engine::options::RunReport<RisexReport, MonitorReport>;
 
 impl Sound for RisexReport {
     fn sound(&self) -> bool {

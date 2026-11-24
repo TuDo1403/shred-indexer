@@ -12,6 +12,7 @@ use common::{
     POLL, RunReport, START, VecSource, blocks, deposit, glue, monitor_options, paths, shreds,
     with_snapshot_block,
 };
+use rise_engine::run::{OnError, RunOptions};
 use rise_source::Block;
 use risex_feed::{
     Reader,
@@ -19,11 +20,8 @@ use risex_feed::{
     full::{full_path, read_full},
 };
 use risex_indexer::glue::BookConfigs;
-use risex_indexer::{
-    monitor::MonitorOptions,
-    run::{OnError, RunOptions},
-    start::choose_start,
-};
+use risex_indexer::start::choose_start;
+use risex_monitor::monitor::MonitorOptions;
 use risex_views::{At, Publisher, Update};
 
 struct NoGrids;

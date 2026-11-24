@@ -15,15 +15,15 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{GatedSource, VecSource, capture, shreds};
+use rise_engine::{
+    drive::{FollowReport, drive},
+    follow::{Digest, SealCheck, run},
+    latency::Summary,
+};
 use rise_order::{Apply, Cause, Follower, Ordered};
 use rise_source::{
     Block, BlockSource, SourceError, TxLogs,
     shred::{GapReason, Shred, StreamItem},
-};
-use risex_indexer::{
-    drive::{FollowReport, drive},
-    follow::{Digest, SealCheck, run},
-    latency::Summary,
 };
 use tokio::sync::mpsc;
 
@@ -376,8 +376,8 @@ mod fetching {
     use super::common::capture;
 
     use alloy::primitives::B256;
+    use rise_engine::drive::{FetchStats, fetch};
     use rise_source::{Block, BlockSource, SourceError};
-    use risex_indexer::drive::{FetchStats, fetch};
     use tokio::time::Instant;
 
     /// What a scripted source does with one call. A call past the script's end is served.

@@ -17,15 +17,13 @@ use common::{
     blocks_opening_a_market, capture, deposit, glue, log_config, options, own_snapshot, paths,
     run_from_logged, run_started, shreds, state, with_snapshot_block,
 };
+use rise_engine::run::{OnError, RunOptions, RunPaths};
 use rise_log::LogHandle;
 use rise_order::{Cause, Follower, Ordered};
 use rise_source::{Block, BlockSource, TxLogs};
 use risex_dapp::Risex;
 use risex_indexer::glue::{BookConfigs, RisexGlue};
-use risex_indexer::{
-    run::{OnError, RunOptions, RunPaths},
-    start::{Start, choose_start},
-};
+use risex_indexer::start::{Start, choose_start};
 use risex_state::state::State;
 
 fn tokens(n: u64) -> I256 {
@@ -813,8 +811,8 @@ impl rise_source::BlockSource for SlowSource {
 /// the next block does not exist yet, one request is made per poll.
 #[tokio::test(start_paused = true)]
 async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
+    use rise_engine::ahead::Ahead;
     use rise_source::{BlockSource, SourceError};
-    use risex_indexer::ahead::Ahead;
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let load = || calls.load(std::sync::atomic::Ordering::Relaxed);
@@ -854,8 +852,8 @@ async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
 /// say), blocks are fetched at the full depth once more.
 #[tokio::test(start_paused = true)]
 async fn catch_up_depth_returns_after_falling_behind() {
+    use rise_engine::ahead::Ahead;
     use rise_source::{BlockSource, SourceError};
-    use risex_indexer::ahead::Ahead;
     use std::sync::{Arc, atomic::AtomicU64};
 
     let have = Arc::new(AtomicU64::new(40));
@@ -1258,8 +1256,8 @@ async fn an_unanswered_grid_call_holds_the_loop_for_ten_seconds_at_most() {
 /// per poll, not sixteen at a time.
 #[tokio::test(start_paused = true)]
 async fn ahead_asks_once_per_poll_for_a_block_the_endpoint_lacks() {
+    use rise_engine::ahead::Ahead;
     use rise_source::{BlockSource, SourceError};
-    use risex_indexer::ahead::Ahead;
     use std::sync::{Arc, atomic::AtomicU64};
 
     let calls = Arc::new(AtomicU64::new(0));

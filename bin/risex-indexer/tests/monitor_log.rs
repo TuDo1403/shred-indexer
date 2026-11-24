@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_monitor::monitor::{Monitor, MonitorOptions};
 use risex_views::At;
 
 #[test]

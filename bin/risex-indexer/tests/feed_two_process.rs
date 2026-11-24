@@ -15,7 +15,7 @@
 mod common;
 
 use common::{env, monitor_options};
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_monitor::monitor::{Monitor, MonitorOptions};
 use risex_views::At;
 use serde_json::Value;
 use std::{

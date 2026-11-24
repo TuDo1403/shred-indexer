@@ -21,15 +21,15 @@ use common::{
     blocks_opening_a_market, deposit, glue, log_config, options, run_from_logged, shreds,
     with_snapshot_block, written,
 };
+use rise_engine::{
+    ahead::Ahead,
+    run::{OnError, RunOptions},
+};
 use rise_log::LogHandle;
 use rise_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::BookConfigs;
-use risex_indexer::{
-    ahead::Ahead,
-    monitor::MonitorOptions,
-    run::{OnError, RunOptions},
-};
+use risex_monitor::monitor::MonitorOptions;
 use tokio::sync::Notify;
 
 const POLL: Duration = Duration::from_millis(5);

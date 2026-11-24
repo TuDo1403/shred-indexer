@@ -12,7 +12,7 @@ use std::{
 };
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_monitor::monitor::{Monitor, MonitorOptions};
 use risex_testkit::{multiplied, replay_state, scale_mark};
 use risex_views::At;
 

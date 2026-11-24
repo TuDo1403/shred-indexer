@@ -23,6 +23,7 @@ use common::{
     ALICE, PM, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, paths, shreds,
     with_snapshot_block,
 };
+use rise_engine::run::run;
 use rise_source::{
     Block, TxLogs,
     shred::{RawStorage, StreamItem},
@@ -30,7 +31,7 @@ use rise_source::{
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_config::Emitters;
 use risex_indexer::glue::{BookConfigs, ExactFiles, RisexGlue};
-use risex_indexer::{run::run, start::choose_start};
+use risex_indexer::start::choose_start;
 use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
 use risex_state::{
     book::Book,

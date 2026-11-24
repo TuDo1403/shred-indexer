@@ -5,7 +5,7 @@
 mod common;
 
 use common::monitor_options;
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_monitor::monitor::{Monitor, MonitorOptions};
 use risex_state::state::State;
 use risex_testkit::reference_units;
 use risex_views::At;

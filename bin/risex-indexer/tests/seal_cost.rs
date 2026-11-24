@@ -19,14 +19,12 @@ use std::{
 };
 
 use common::{GatedSource, RunReport, env, shreds};
+use rise_engine::run::{OnError, RunOptions, RunPaths, run};
 use rise_source::{Block, shred::StreamItem};
 use rise_store::{Header, SCHEMA_VERSION};
 use risex_config::Emitters;
 use risex_indexer::glue::{BookConfigs, RisexGlue};
-use risex_indexer::{
-    run::{OnError, RunOptions, RunPaths, run},
-    start::{Start, StartFrom},
-};
+use risex_indexer::start::{Start, StartFrom};
 use risex_state::reducer_version;
 use tokio::sync::mpsc;
 

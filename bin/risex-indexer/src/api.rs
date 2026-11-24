@@ -26,7 +26,7 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
-use crate::serve::{Reply, Target, serve_with};
+use rise_engine::serve::{Reply, Target, serve_with};
 
 /// The routes, as `openapi.json` writes them: every one is a `GET`.
 pub const ROUTES: &[&str] = &[

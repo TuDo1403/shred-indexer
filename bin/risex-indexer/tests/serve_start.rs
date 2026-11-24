@@ -18,6 +18,11 @@ use common::{
     POLL, RunReport, SNAPSHOT_HASH, START, VecSource, blocks, deposit, glue, options, shreds,
     with_snapshot_block,
 };
+use rise_engine::{
+    recovery::{Begin, Budget, Policy, begin},
+    run::RunPaths,
+    service::{DataDir, Engine, Phase, Service, counted, serve},
+};
 use rise_history::{Stop, record_stop};
 use rise_source::Block;
 use risex_dapp::Risex;
@@ -26,9 +31,6 @@ use risex_index::INDEX_DIR;
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     import::{ImportAt, save_and_start},
-    recovery::{Begin, Budget, Policy, begin},
-    run::RunPaths,
-    service::{DataDir, Engine, Phase, Service, counted, serve},
     start::Start,
 };
 use risex_state::REDUCED_TAGS;

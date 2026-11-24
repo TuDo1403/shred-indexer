@@ -16,6 +16,7 @@ use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
+use rise_engine::run::{OnError, RunOptions, RunPaths, run};
 use rise_log::LogHandle;
 use rise_source::{
     Block, BlockSource, SourceError, TxLogs,
@@ -25,10 +26,9 @@ use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
     glue::{BookConfigs, RisexGlue},
-    monitor::MonitorOptions,
-    run::{OnError, RunOptions, RunPaths, run},
     start::{Start, choose_start},
 };
+use risex_monitor::monitor::MonitorOptions;
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
 

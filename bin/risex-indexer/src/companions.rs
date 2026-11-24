@@ -19,8 +19,8 @@ use risex_index::{INDEX_DIR, Index, IndexError, Table, build::build_index};
 use tokio::{net::TcpListener, sync::watch};
 use tracing::{error, info, warn};
 
-use crate::{
-    api::{ApiConfig, handle, refresher},
+use crate::api::{ApiConfig, handle, refresher};
+use rise_engine::{
     serve::{Reply, serve_with},
     service::Service,
 };

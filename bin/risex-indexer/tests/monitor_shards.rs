@@ -11,7 +11,7 @@ use std::{
 };
 
 use common::monitor_options;
-use risex_indexer::monitor::{Monitor, MonitorOptions, Unit};
+use risex_monitor::monitor::{Monitor, MonitorOptions, Unit};
 use risex_state::state::State;
 use risex_testkit::{reference_units, scale_mark};
 use risex_views::{At, Publisher, Update};
@@ -183,7 +183,7 @@ fn the_loop_does_not_wait_for_a_stopped_shard() {
 }
 
 /// Two shard threads held for `hold` while one transaction is noted and flushed: the report of the run.
-fn run_held(hold: Duration) -> risex_indexer::monitor::MonitorReport {
+fn run_held(hold: Duration) -> risex_monitor::monitor::MonitorReport {
     let (mut state, blocks) = fixture(1);
     let lock = Arc::new(Mutex::new(()));
     let guard = lock.lock().unwrap();
@@ -269,7 +269,7 @@ fn shards_with_updates(state: &State, block: &rise_source::Block) -> Vec<[bool; 
 fn run_with_one_shard_held(
     one_shard: bool,
     hold: Duration,
-) -> (risex_indexer::monitor::MonitorReport, usize, usize) {
+) -> (risex_monitor::monitor::MonitorReport, usize, usize) {
     let (mut state, blocks) = fixture(1);
     let block = &blocks[0];
     let sent = shards_with_updates(&state, block);

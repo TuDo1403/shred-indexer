@@ -11,17 +11,15 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::glue;
+use rise_engine::pending::{PendingSide, finish_observer};
 use rise_engine::{glue::Observer, progress::Progress};
 use rise_order::Apply;
 use rise_plugin::{At, Dapp};
 use rise_source::TxLogs;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
-use risex_indexer::{
-    glue::{BookConfigs, Watch},
-    monitor::MonitorOptions,
-    pending::{PendingSide, finish_observer},
-};
+use risex_indexer::glue::{BookConfigs, Watch};
+use risex_monitor::monitor::MonitorOptions;
 use risex_state::state::{Contracts, State};
 
 const ALICE: Address = Address::repeat_byte(0xaa);

@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use risex_indexer::{
+use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
     metrics::render,

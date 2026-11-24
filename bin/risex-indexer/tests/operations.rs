@@ -14,8 +14,9 @@ use common::{
     VecSource, blocks, capture, glue, monitor_options, options, run_from_logged, shreds,
     with_snapshot_block,
 };
+use rise_engine::run::write_report_file;
 use risex_indexer::glue::BookConfigs;
-use risex_indexer::{monitor::MonitorOptions, run::write_report_file};
+use risex_monitor::monitor::MonitorOptions;
 
 struct NoBook;
 
@@ -102,7 +103,7 @@ fn an_unwritable_report_is_a_warning() {
 #[test]
 fn taking_the_locks_makes_the_out_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = risex_indexer::run::RunPaths {
+    let paths = rise_engine::run::RunPaths {
         out_snapshot: dir.path().join("state.snap"),
         out: dir.path().join("out"),
         log: None,

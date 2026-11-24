@@ -21,7 +21,7 @@ use risex_feed::{
     frame::Frame,
     full::{full_path, read_full, write_full},
 };
-use risex_indexer::monitor::{Monitor, MonitorOptions};
+use risex_monitor::monitor::{Monitor, MonitorOptions};
 use risex_state::state::State;
 use risex_views::{At, RiskRecord, Update};
 use std::{

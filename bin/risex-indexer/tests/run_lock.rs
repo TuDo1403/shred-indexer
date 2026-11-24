@@ -4,7 +4,7 @@
 
 use std::process::Command;
 
-use risex_indexer::run::RunPaths;
+use rise_engine::run::RunPaths;
 
 const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");
 const ROOTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit/roots.toml");

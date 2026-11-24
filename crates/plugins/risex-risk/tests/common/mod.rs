@@ -6,11 +6,11 @@
 
 mod fixtures;
 
+pub use fixtures::*;
 use rise_plugin::{At, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
 use risex_dapp::Risex;
 use risex_risk::{Change, Risk, RiskItem, RiskOut, RiskWorker, Verdict};
 use risex_state::{state::State, touched::Touched};
-pub use fixtures::*;
 
 /// A monitor in a test: one plugin and some workers called directly, in the order the host would.
 pub struct Monitor {
@@ -280,7 +280,7 @@ pub fn assert_rows(monitor: &Monitor, state: &State, at: &str) {
     for (market, _) in state.markets() {
         assert_eq!(
             monitor.risk.row(market),
-            risex_views::market_row(state, market).as_ref(),
+            risex_risk::market_row(state, market).as_ref(),
             "market {market} {at}"
         );
     }

@@ -8,8 +8,9 @@ use rise_source::{
     Block,
     shred::{self, Receipt, Shred, ShredTx, Tx},
 };
+use risex_risk::Verdict;
 use risex_state::{ids::RestingOrderId, margin::Health, state::State};
-use risex_views::{Verdict, sweep, unhealthy};
+use risex_views::{sweep, unhealthy};
 
 /// The first block of `fixtures/replay`.
 pub const FIRST: u64 = 26_946_853;

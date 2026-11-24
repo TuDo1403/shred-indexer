@@ -149,8 +149,9 @@ pub fn base(collateral: i128) -> State {
 
 // Reference and record sides of the monitor's equality, shared by the record and monitor tests.
 
+use risex_risk::{MarketTable, UnitVerdict, Verdict, market_row, record, verdicts};
 use risex_state::margin::Health;
-use risex_views::{MarketTable, UnitVerdict, Verdict, market_row, record, sweep, verdicts};
+use risex_views::sweep;
 use std::collections::BTreeMap;
 
 pub type Units = BTreeMap<(u32, Option<u16>), UnitVerdict>;

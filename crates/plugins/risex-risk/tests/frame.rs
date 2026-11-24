@@ -6,12 +6,13 @@ use alloy::primitives::{Address, I256, U256};
 use proptest::{prelude::*, test_runner::TestRunner};
 use rise_feed::frame::{EncodeError, Frame, MAX_FRAME, Refused};
 use rise_plugin::At;
+use risex_risk::Leg;
 use risex_risk::{MAX_LEGS, MarketRow, RING_ID, RiskItem, RiskRecord};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
-use risex_views::{Leg, LegInput, Unknown};
+use risex_views::{LegInput, Unknown};
 use std::cell::Cell;
 
 type Framed = Frame<RiskItem>;

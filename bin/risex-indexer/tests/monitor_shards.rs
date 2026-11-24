@@ -15,9 +15,10 @@ use rise_engine::host::{Host, HostReport};
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_risk::Unit;
+use risex_risk::{Publisher, Update};
 use risex_state::state::State;
 use risex_testkit::{reference_units, scale_mark};
-use risex_views::{At, Publisher, Update};
+use risex_views::At;
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
 fn fixture(blocks: usize) -> (Risex, Vec<rise_source::Block>) {

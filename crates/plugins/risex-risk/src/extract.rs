@@ -2,9 +2,9 @@
 
 use std::cell::Cell;
 
+use crate::{MarketRow, Publisher, RiskRecord, Update};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
 use risex_state::{state::State, touched::Touched};
-use risex_views::{MarketRow, Publisher, RiskRecord, Update};
 use serde::{Deserialize, Serialize};
 
 use crate::verdicts::RiskWorker;
@@ -82,7 +82,7 @@ impl Risk {
     }
 
     /// The row of `market` as last published.
-    pub fn row(&self, market: u16) -> Option<&risex_views::MarketRow> {
+    pub fn row(&self, market: u16) -> Option<&crate::MarketRow> {
         self.publisher.row(market)
     }
 

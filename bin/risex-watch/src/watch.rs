@@ -5,7 +5,7 @@
 //! A balance below zero is not a verdict. A unit with `balance < margin` is liquidatable and one at or below
 //! the closeout threshold is closeout, but neither says the balance is negative, and the shard reports a
 //! change only when the verdict moves. So after each commit the watcher computes the balance of every unit of
-//! the accounts that can have changed, from the shard's own record and rows (`risex_views::verdicts`, the
+//! the accounts that can have changed, from the shard's own record and rows (`risex_risk::verdicts`, the
 //! arithmetic the monitor uses), and reports a unit when it enters or leaves the set of those below zero.
 //! The accounts that can have changed: the ones whose records came with the commit; the ones the shard lists as
 //! not healthy (a healthy unit has `balance >= margin >= 0`, so a mark move that takes an account below zero
@@ -13,7 +13,8 @@
 //! zero is seen without a record).
 
 use alloy::primitives::{Address, I256, U256};
-use risex_views::{At, Change, Shard, UnitVerdict, Verdict, verdicts};
+use risex_risk::{Change, Shard, UnitVerdict, Verdict, verdicts};
+use risex_views::At;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a [`Line`] says.

@@ -16,8 +16,9 @@
 
 use clap::Parser;
 use rise_feed::{Mirror, Opened, ReadError, Step};
+use risex_risk::Change;
 use risex_risk::{RING_ID, RiskOut, mirror_worker};
-use risex_views::{At, Change};
+use risex_views::At;
 use risex_watch::watch::{Lag, Watcher};
 use std::{
     fs::File,

@@ -18,10 +18,11 @@ use rise_feed::{
 use rise_source::Block;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_risk::RiskRecord;
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_state::state::State;
 use risex_testkit::replay_fixture;
-use risex_views::{At, RiskRecord};
+use risex_views::At;
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,

@@ -12,6 +12,7 @@ publish = false
 risex-liquidator = { path = "external/risex-liquidator" }
 risex-abi = { path = "../../crates/risex/risex-abi" }
 rise-log = { path = "../../crates/rise/rise-log" }
+risex-risk = { path = "../../crates/plugins/risex-risk" }
 risex-state = { path = "../../crates/risex/risex-state" }
 rise-store = { path = "../../crates/rise/rise-store" }
 risex-views = { path = "../../crates/risex/risex-views" }

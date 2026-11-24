@@ -5,9 +5,9 @@ use std::{io, path::Path};
 
 use rise_feed::{Pushed, Writer, frame::Frame};
 use risex_dapp::Risex;
+use risex_risk::Update;
 use risex_risk::{RING_ID, Risk, RiskItem};
 use risex_state::state::State;
-use risex_views::Update;
 
 /// The full set of a fresh risk plugin over `state`.
 pub fn write_full(path: &Path, run: u64, block: u64, state: &State) -> io::Result<u64> {

@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, U256};
-use risex_views::{MarketRow, RiskRecord, Shard, Update};
+use risex_risk::{MarketRow, RiskRecord, Shard, Update};
 
 const fn record(user: u32) -> RiskRecord {
     RiskRecord {

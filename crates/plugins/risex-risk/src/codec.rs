@@ -13,13 +13,14 @@
 //! | leg (230) | market `u16`, margin mode `u8`, input tag `u8`, then 226: position (size, quote, last funding as `i128`; leverage `u8`; margin mode `u8`; isolated balance `u128`), pnl `I256`, buy, sell, order notional `U256`, gaps (bid, ask as `u128`) |
 //! | 2 market | market `u16`, mark (option of `U256`, 33), accumulated funding `i128`, maintenance factor `U256`, has book `u8` |
 
+use crate::{Leg, MarketRow, RiskRecord};
 use alloy::primitives::{Address, I256, U256};
 use rise_plugin::{Codec, Malformed, TooLarge};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
-use risex_views::{Leg, LegInput, MarketRow, RiskRecord, Unknown};
+use risex_views::{LegInput, Unknown};
 
 use crate::extract::RiskItem;
 

@@ -6,8 +6,8 @@ mod common;
 
 use alloy::primitives::Address;
 use common::*;
+use risex_risk::{Verdict, leg_unit, market_row, record, verdicts, verdicts_from};
 use risex_state::{position::MarginMode, position::Position, state::State};
-use risex_views::{Verdict, leg_unit, market_row, record, verdicts, verdicts_from};
 
 /// The units of every account a full pass lists, from records and a table, against the full pass; the
 /// first difference is the failure.

@@ -6,10 +6,11 @@ mod common;
 
 use alloy::primitives::I256;
 use common::*;
+use risex_risk::{Change, Verdict};
 use risex_state::{
     book::Book, margin::Health, position::MarginMode, position::Position, state::State,
 };
-use risex_views::{Change, Verdict, account_view};
+use risex_views::account_view;
 
 /// Market 1 with user 7 long, market 2 with user 8 long; collateral so that a 20 % fall of the mark
 /// crosses the line (`-8` and the base position: balance 42 at a mark of 100, about 2 at 80).

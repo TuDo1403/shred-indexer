@@ -9,9 +9,9 @@ use rise_feed::{
 };
 use rise_plugin::At;
 use risex_dapp::Risex;
+use risex_risk::{Publisher, Shard, Update};
 use risex_risk::{RING_ID, Risk, RiskItem};
 use risex_testkit::{reference_units, replay_state};
-use risex_views::{Publisher, Shard, Update};
 use std::path::{Path, PathBuf};
 
 /// The full set of a fresh risk plugin over `state`.

@@ -1,7 +1,7 @@
 //! The off-thread half: a shard of the accounts and the verdicts it keeps, as a worker.
 
+use crate::{Change, Shard, Update, Verdict};
 use rise_plugin::{At, Effects, Frame, Worker};
-use risex_views::{Change, Shard, Update, Verdict};
 use serde::{Serialize, Serializer};
 
 use crate::extract::RiskItem;
@@ -157,8 +157,8 @@ impl Worker for RiskWorker {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use crate::{Change, Verdict};
     use rise_plugin::At;
-    use risex_views::{Change, Verdict};
 
     use super::RiskOut;
 

@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use alloy_primitives::Log;
 use risex_state::{oracle::Oracle, state::State};
-use risex_views::{At, Publisher, Shard, Update};
+use risex_views::{At};
+use risex_risk::{Publisher, Shard, Update};
 
 pub struct Rig {
     pub state: State,
@@ -82,13 +83,13 @@ impl Rig {
         let units = self.shard.units();
         let unknown = units
             .iter()
-            .filter(|u| u.2 == risex_views::Verdict::Unknown)
+            .filter(|u| u.2 == risex_risk::Verdict::Unknown)
             .count();
         let flagged = units
             .into_iter()
-            .filter(|u| u.2 != risex_views::Verdict::Unknown)
+            .filter(|u| u.2 != risex_risk::Verdict::Unknown)
             .map(|(user, market, verdict)| {
-                (user, market, verdict == risex_views::Verdict::Closeout)
+                (user, market, verdict == risex_risk::Verdict::Closeout)
             })
             .collect();
         (flagged, unknown)

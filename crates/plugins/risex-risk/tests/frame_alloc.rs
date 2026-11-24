@@ -4,9 +4,10 @@
 use alloy::primitives::Address;
 use rise_feed::frame::{Frame, MAX_FRAME, encode};
 use rise_plugin::At;
+use risex_risk::Leg;
 use risex_risk::{MAX_LEGS, RING_ID, RiskItem, RiskRecord};
 use risex_state::position::MarginMode;
-use risex_views::{Leg, Unknown};
+use risex_views::Unknown;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicU64, Ordering::Relaxed},

@@ -12,7 +12,10 @@ mod verdicts;
 
 pub use codec::MAX_LEGS;
 pub use extract::{Risk, RiskItem, RiskReport, figures};
-pub use risex_views::{Change, MarketRow, RiskRecord, Verdict};
+pub use risex_views::{
+    Change, Leg, LegUnit, MarketRow, MarketTable, Publisher, RiskRecord, Shard, UnitVerdict,
+    Update, Verdict, leg_unit, market_row, record, verdicts, verdicts_from,
+};
 pub use verdicts::{RiskOut, RiskWorker, Unit};
 
 /// This plugin's id in the header of a frame: the first plugin's, 0, so that its ring's bytes are what the format

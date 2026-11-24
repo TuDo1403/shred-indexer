@@ -18,4 +18,5 @@ rise-log.workspace = true
 rise-source.workspace = true
 risex-state.workspace = true
 rise-store.workspace = true
+risex-risk.workspace = true
 risex-views.workspace = true

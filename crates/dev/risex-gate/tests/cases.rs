@@ -6,8 +6,9 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 
 use rise_feed::Step;
 use risex_gate::{CASES, FeedReplay, MonitorReplay, Reduce};
+use risex_risk::Verdict;
 use risex_state::margin::Health;
-use risex_views::{Verdict, sweep, unhealthy};
+use risex_views::{sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {

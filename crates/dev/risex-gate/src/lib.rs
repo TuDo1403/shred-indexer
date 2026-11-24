@@ -26,9 +26,10 @@ use rise_source::{
         wire::{Frame, ShredNoState},
     },
 };
+use risex_risk::{Publisher, Shard, Update, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_state::{state::State, touched::Touched};
-use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
+use risex_views::{At, sweep, unhealthy};
 
 pub use count::{Counting, counts};
 

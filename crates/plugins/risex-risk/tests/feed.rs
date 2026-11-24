@@ -3,9 +3,10 @@
 
 use rise_feed::{Mirror, ReadError, Writer};
 use rise_plugin::{At, Effects, Frame, Tap, Worker};
+use risex_risk::Leg;
 use risex_risk::{RING_ID, RiskItem, RiskRecord, RiskWorker, mirror_worker};
 use risex_state::position::MarginMode;
-use risex_views::{Leg, Unknown};
+use risex_views::Unknown;
 
 /// A record of more legs than a frame takes goes through the feed: the run goes on (the worker got it and
 /// the commit), the feed counts it lost, and a mirror stops at the marker instead of missing the account.

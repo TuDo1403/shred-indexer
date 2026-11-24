@@ -12,8 +12,9 @@
 mod common;
 
 use common::*;
+use risex_risk::{Publisher, Update};
 use risex_state::state::State;
-use risex_views::{At, Publisher, Update};
+use risex_views::At;
 
 /// `base` with a second account, reporting on, and a publisher that has published it.
 fn started() -> (State, Publisher) {

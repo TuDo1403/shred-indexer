@@ -150,7 +150,7 @@ fn the_accounts_a_stretch_touches() {
                 let (orders, pending) = size_of(state, user);
                 // What the fold of this account costs now, by whether it has pending fills.
                 let began = std::time::Instant::now();
-                std::hint::black_box(risex_views::record(state, user));
+                std::hint::black_box(risex_risk::record(state, user));
                 let ns = began.elapsed().as_nanos() as usize;
                 if pending > 0 {
                     fold_pending.push(ns);

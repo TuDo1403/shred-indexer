@@ -4,9 +4,9 @@
 
 use rise_feed::{Mirror, Step, Writer, frame::Frame};
 use rise_plugin::At;
+use risex_risk::{Change, Publisher, Shard, Update};
 use risex_risk::{RING_ID, RiskItem, RiskOut, RiskWorker, mirror_worker};
 use risex_state::state::State;
-use risex_views::{Change, Publisher, Shard, Update};
 
 /// A publisher feeding one in-process shard and a ring, the way the monitor does: each emission once.
 struct Harness {

@@ -22,8 +22,9 @@ use rise_source::Block;
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
+use risex_risk::{Publisher, Update};
 use risex_risk::{RING_ID, RiskItem};
-use risex_views::{At, Publisher, Update};
+use risex_views::At;
 
 struct NoGrids;
 

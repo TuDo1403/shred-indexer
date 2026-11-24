@@ -3,14 +3,15 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, I256, U256};
+use risex_risk::{
+    Leg, MarketRow, MarketTable, RiskRecord, Shard, Update, Verdict, leg_unit, verdicts,
+    verdicts_from,
+};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
-use risex_views::{
-    Leg, LegInput, MarketRow, MarketTable, RiskRecord, Shard, Update, Verdict, leg_unit, verdicts,
-    verdicts_from,
-};
+use risex_views::LegInput;
 
 const W: i128 = 1_000_000_000_000_000_000;
 
@@ -75,7 +76,7 @@ struct Pair {
     wake: Shard,
     records: Vec<RiskRecord>,
     table: MarketTable,
-    sink: Vec<risex_views::Change>,
+    sink: Vec<risex_risk::Change>,
 }
 
 impl Pair {
@@ -463,7 +464,7 @@ struct Held {
     shard: Shard,
     record: RiskRecord,
     table: MarketTable,
-    sink: Vec<risex_views::Change>,
+    sink: Vec<risex_risk::Change>,
 }
 
 impl Held {

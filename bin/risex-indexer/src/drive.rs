@@ -419,4 +419,4 @@ pub async fn drive<B: BlockSource + Send + 'static>(
 const FAIR_AFTER: usize = 64;
 
 /// How long after the stop the blocks pending holds may take to seal before the run gives up.
-pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);

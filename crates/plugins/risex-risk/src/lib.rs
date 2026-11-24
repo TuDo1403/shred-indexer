@@ -5,11 +5,11 @@
 //! [`RiskWorker`]s. A worker keeps the verdicts of its accounts and raises a [`RiskOut`] row for each change.
 //! [`Feed`] writes every frame to the shared-memory ring for readers in other processes.
 
+mod extract;
 mod feed;
-mod plugin;
-mod worker;
+mod verdicts;
 
+pub use extract::{Risk, RiskItem, RiskReport, figures};
 pub use feed::Feed;
-pub use plugin::{Risk, RiskItem, RiskReport, figures};
 pub use risex_views::{Change, MarketRow, RiskRecord, Verdict};
-pub use worker::{RiskOut, RiskWorker, Unit};
+pub use verdicts::{RiskOut, RiskWorker, Unit};

@@ -10,11 +10,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rise_plugin::{At, Frame, Tap, Written};
 use rise_feed::{Pushed, Writer};
+use rise_plugin::{At, Frame, Tap, Written};
 use risex_views::Update;
 
-use crate::plugin::RiskItem;
+use crate::extract::RiskItem;
 
 /// The ring and the counts the status line and the report read.
 #[derive(Debug)]
@@ -89,13 +89,13 @@ impl Tap<RiskItem> for Feed {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use rise_plugin::{At, Effects, Frame, Tap, Worker};
     use rise_feed::{Mirror, ReadError};
+    use rise_plugin::{At, Effects, Frame, Tap, Worker};
     use risex_state::position::MarginMode;
     use risex_views::{Leg, RiskRecord, Unknown, Update};
 
     use super::Feed;
-    use crate::{plugin::RiskItem, worker::RiskWorker};
+    use crate::{extract::RiskItem, verdicts::RiskWorker};
 
     /// A record of more legs than a frame takes goes through the feed: the run goes on (the worker got it and
     /// the commit), the feed counts it lost, and a mirror stops at the marker instead of missing the account.

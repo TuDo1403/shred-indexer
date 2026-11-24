@@ -7,7 +7,7 @@ use risex_state::{state::State, touched::Touched};
 use risex_views::{Publisher, Update};
 use serde::{Deserialize, Serialize};
 
-use crate::worker::RiskWorker;
+use crate::verdicts::RiskWorker;
 
 /// What `extract` produces: the record of an account or the row of a market, as the ring carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]

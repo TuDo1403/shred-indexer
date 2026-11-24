@@ -4,7 +4,7 @@ use rise_plugin::{At, Effects, Frame, Worker};
 use risex_views::{Change, Shard, Update, Verdict};
 use serde::{Serialize, Serializer};
 
-use crate::plugin::RiskItem;
+use crate::extract::RiskItem;
 
 /// One unit that is not healthy.
 pub type Unit = (u32, Option<u16>, Verdict);

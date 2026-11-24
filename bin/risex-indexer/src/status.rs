@@ -16,9 +16,9 @@ use rise_log::LogStats;
 use rise_source::shred::StreamStats;
 use risex_state::state::State;
 
-use rise_engine::progress::Progress;
+use rise_engine::{live::Live, progress::Progress};
 
-use crate::{drive::DriveTick, monitor::Live};
+use crate::drive::DriveTick;
 
 /// What the verdict tolerates before it says unhealthy.
 #[derive(Debug, Clone, Copy)]

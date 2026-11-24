@@ -171,6 +171,18 @@ cases within the gate's own slack, `check-gate.sh` ok (`sweep` moves by 0.7 % fr
 shadow` over `fixtures/replay` (100 blocks, 13,023 transactions): 0 errors, and `diff-snapshots` of its end state
 against `fixtures/replay/end.snap.zst`: 0 different fields (no crate changed, so this is a check that it is so).
 
+## Review
+
+A fresh-context review of the whole branch (the plan's Review Focus) found no Critical finding and five Important
+ones, all fixed with tests: SIGTERM during the start decision, a history service warning twice a second while the
+index directory exists and no segment does, misspelt variables silently defaulting, `PendingThreadStuck` and
+`AccountCheckOld` firing for a parked pod, and no test of a cause repaired in one process. Also fixed: an empty
+`RUST_LOG`, the `keep_aside` order, the StatefulSet policy, two statements of this write-up. Only the signal fix was
+seen failing first (as a hang); the others' tests were written in the same pass. Deferred minors: a re-import
+landing below the stop is not refused (it wastes budget and parks); `run`'s log-writer failure now comes after the
+metrics bind; `ReimportedAfterStop` can miss a re-import made at process start; stopped-state files are never
+removed. After the fixes: 277 tests of the crate pass and `check-loc.sh` shows +1,528 lines, all stated.
+
 ## Rulings
 
 See the report that came with this branch; the ones that change what an operator sees: an error in the start

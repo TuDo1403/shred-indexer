@@ -160,9 +160,9 @@ Proofs over the recorded mainnet range:
 
 - `risex-funding`: every `SettleFundingRate` is preceded by the plugin's intent for that market and interval,
   and no intent names an interval already settled.
-- `risex-limits`: every `LimitsSynced` is preceded by an intent once TVL had moved past the threshold; the TVL
-  the plugin computes equals `getTvl()` at sampled blocks. Built only if the keeper emitted `LimitsSynced` on
-  mainnet; otherwise its row stays an example.
+- `risex-limits` (keeper `0x736fa7302976b42ebc67d301779c31e828070fad`, live; today's bot syncs every 3,600
+  blocks): the TVL the plugin computes equals the `tvl` of every `LimitsSynced` in the range, and its intents
+  equal a brute-force pass of the threshold rule over every block.
 - `risex-stale`, `risex-drift`: every raise and clear equals a brute-force pass over every block of the range.
 
 ### Scaling
@@ -217,6 +217,6 @@ Exact signatures, files inside a crate, the order of work inside a phase, which 
 ## Calls made without the owner (override any)
 
 The crate names and directories; `risex-funding` as the second plugin, dry-run (delist is not in v0.1.30); the
-three plugins from the owner's ideas built in phase 1, `risex-limits` only if the keeper is live on mainnet;
+three plugins from the owner's ideas built in phase 1;
 alerts on block time; a dry-run executor only; lanes designed and not built; critical and non-critical plugins; risk's records not
 made allocation-free in phase 1; the eight phase-2 groups; the docs deletion rule; no checkpoint between phases.

@@ -8,12 +8,11 @@ pub mod glue;
 mod grid;
 pub mod import;
 pub mod scan;
-pub mod serve;
 pub mod start;
 mod storage;
 
 pub use rise_engine::{
-    ahead, drive, follow, latency, metrics, options, pending, recovery, run, sealed, service,
-    status,
+    ahead, drive, follow, latency, metrics, options, pending, recovery, run, sealed, serve,
+    service, status,
 };
 pub use risex_monitor::monitor;

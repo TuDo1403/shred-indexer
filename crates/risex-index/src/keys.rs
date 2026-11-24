@@ -7,6 +7,10 @@
 //! | `kind` | first 4 bytes of topic0, block `u32` |
 //! | `inex` | user `u32`, block `u32`, tx `u16`, market `u16`, reason `u8` |
 //! | `pend` | address (20 bytes), block `u32`, tx `u16` |
+//! | `hacc` | user `u32`, block `u32`, tx `u16` |
+//! | `hleg` | user `u32`, market `u16`, block `u32`, tx `u16` |
+//! | `hmkt` | market `u16`, block `u32`, tx `u16` |
+//! | `hblk` | block `u32` |
 //!
 //! A transaction hash is looked up by prefix: the position is part of the key, so two hashes that share their
 //! first 8 bytes are simply two entries under one prefix.
@@ -90,4 +94,41 @@ pub fn inex(user: u32, pos: Pos, market: u16, reason: u8) -> [u8; 13] {
     k[10..12].copy_from_slice(&market.to_be_bytes());
     k[12] = reason;
     k
+}
+
+/// Key in `hacc`: an account's record as it was after the transaction.
+pub fn hacc(user: u32, pos: Pos) -> [u8; 10] {
+    acct(user, pos)
+}
+
+/// Key in `hleg`: an account's leg in a market as it was after the transaction.
+pub fn hleg(user: u32, market: u16, pos: Pos) -> [u8; 12] {
+    let mut k = [0; 12];
+    k[..4].copy_from_slice(&user.to_be_bytes());
+    k[4..6].copy_from_slice(&market.to_be_bytes());
+    put_pos(&mut k[6..], pos);
+    k
+}
+
+/// Key in `hmkt`: a market's row as it was after the transaction.
+pub fn hmkt(market: u16, pos: Pos) -> [u8; 8] {
+    let mut k = [0; 8];
+    k[..2].copy_from_slice(&market.to_be_bytes());
+    put_pos(&mut k[2..], pos);
+    k
+}
+
+/// The market of an `hmkt` key.
+pub fn hmkt_market(key: &[u8]) -> u16 {
+    u16::from_be_bytes([key[0], key[1]])
+}
+
+/// The position of an `hacc`, `hleg` or `hmkt` key.
+pub fn hist_pos(key: &[u8]) -> Pos {
+    tail_pos(key)
+}
+
+/// Key in `hblk`: a block's hash and timestamp.
+pub const fn hblk(block: u32) -> [u8; 4] {
+    block.to_be_bytes()
 }

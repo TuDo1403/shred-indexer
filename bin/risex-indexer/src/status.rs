@@ -114,7 +114,7 @@ pub struct Status {
     /// Replaced at the tick. A reader holds the lock only to clone the pointer; the tick does not wait for it
     /// (see [`Status::tick`]).
     ticked: Mutex<Option<Arc<Ticked>>>,
-    pub(crate) sealed: SealedCounters,
+    pub sealed: SealedCounters,
 }
 
 /// Everything [`Status::read`] returns, as plain values.
@@ -199,7 +199,7 @@ pub struct ServiceFigures {
 
 impl SealedCounters {
     /// Leaves the result of an audit of a state as of `block`.
-    pub(crate) fn checked(&self, audit: Audit, block: u64) {
+    pub fn checked(&self, audit: Audit, block: u64) {
         self.negative_equity.store(audit.negative_equity, Relaxed);
         self.unknown.store(audit.unknown, Relaxed);
         self.checked_block.store(block, Relaxed);
@@ -275,7 +275,7 @@ impl Status {
 
     /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters,
     /// and the label of the contracts it implements. The first call wins.
-    pub(crate) fn attach(
+    pub fn attach(
         &self,
         progress: Arc<Progress>,
         live: Option<Arc<Live>>,
@@ -289,7 +289,7 @@ impl Status {
     }
 
     /// The event log's counters as they stand.
-    pub(crate) fn set_log(&self, stats: LogStats) {
+    pub fn set_log(&self, stats: LogStats) {
         if let Ok(mut log) = self.log.lock() {
             *log = Some(stats);
         }

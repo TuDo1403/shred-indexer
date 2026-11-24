@@ -18,7 +18,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-# The fixtures the moved tests share with `risex-views`' own are read from there (`tests/common/mod.rs`).
 proptest = "1"
 rise-feed.workspace = true
 rise-source.workspace = true

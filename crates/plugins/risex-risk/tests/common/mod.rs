@@ -1,17 +1,16 @@
-//! The fixtures of `risex-views`' tests, and the monitor of these: a [`Risk`] and its workers called in the order a
-//! host calls them, so that what the host does between them (the routing, the doubt, the commit) is written
-//! here once, plainly.
+//! The fixtures of the risk tests, and the monitor of these: a [`Risk`] and its workers called in the order a host
+//! calls them (`Slot::publish` and `Slot::recover` in `crates/rise/rise-engine/src/host/runner.rs`: the order it must
+//! follow), so that what the host does between them (the routing, the doubt, the commit) is written here once,
+//! plainly.
 #![allow(clippy::unwrap_used, missing_docs, dead_code, unreachable_pub)]
 
-// The fixtures are the views' own: one copy, which `risex-views`' tests use too.
-#[path = "../../../../risex/risex-views/tests/common/mod.rs"]
-mod views;
+mod fixtures;
 
 use rise_plugin::{At, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
 use risex_dapp::Risex;
 use risex_risk::{Change, Risk, RiskItem, RiskOut, RiskWorker, Verdict};
 use risex_state::{state::State, touched::Touched};
-pub use views::*;
+pub use fixtures::*;
 
 /// A monitor in a test: one plugin and some workers called directly, in the order the host would.
 pub struct Monitor {

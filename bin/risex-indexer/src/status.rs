@@ -13,7 +13,7 @@ use std::{
 };
 
 use rise_log::LogStats;
-use risex_source::shred::StreamStats;
+use rise_source::shred::StreamStats;
 use risex_state::state::State;
 
 use crate::{drive::DriveTick, monitor::Live, sealed::Progress};

@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use risex_source::shred::{StreamConfig, StreamItem, StreamStats, run_stream_with_stats};
+use rise_source::shred::{StreamConfig, StreamItem, StreamStats, run_stream_with_stats};
 use tokio::sync::{mpsc, watch};
 
 #[tokio::test]

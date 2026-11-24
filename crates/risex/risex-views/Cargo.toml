@@ -18,7 +18,7 @@ foldhash = "0.2"
 [dev-dependencies]
 # Test-only: events for the reducer, to reach states only it can produce.
 risex-abi.workspace = true
-risex-source.workspace = true
+rise-source.workspace = true
 criterion = "0.7"
 risex-store.workspace = true
 risex-testkit.workspace = true

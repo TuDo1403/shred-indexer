@@ -12,7 +12,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 ## Boundaries
 
 - **Depends on** (`Cargo.toml`): `risex-abi` (event decoding and the `Event` type), `alloy` primitives,
-  `foldhash` (the hasher of the state's maps), `serde`, `thiserror`. The dev-dependencies `risex-source`,
+  `foldhash` (the hasher of the state's maps), `serde`, `thiserror`. The dev-dependencies `rise-source`,
   `risex-store`, `risex-testkit`, `proptest` and `criterion` are for tests and the benchmark only; the
   comment in `Cargo.toml` says the library stays free of I/O crates.
 - **Used by** (the `Cargo.toml` files that name it): `risex-views`, `risex-store`, `risex-history`,

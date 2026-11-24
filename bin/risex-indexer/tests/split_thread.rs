@@ -21,13 +21,13 @@ use common::{
     deposit, log_config, options, run_from_logged, shreds, with_snapshot_block, written,
 };
 use rise_log::LogHandle;
+use rise_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
     ahead::Ahead,
     monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, RunReport},
 };
-use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use tokio::sync::Notify;
 
 const POLL: Duration = Duration::from_millis(5);

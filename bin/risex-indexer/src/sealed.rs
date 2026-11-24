@@ -17,7 +17,7 @@ use std::{
 use alloy::primitives::B256;
 use rise_log::LogHandle;
 use rise_order::Apply;
-use risex_source::Block;
+use rise_source::Block;
 use risex_store::Header;
 use tokio::{
     sync::{mpsc, oneshot},

@@ -5,8 +5,8 @@ mod common;
 
 use alloy::primitives::{Address, B256, I256};
 use common::{TOKEN, shadow_fixture as fixture};
+use rise_source::write_envelope;
 use risex_audit::shadow::{ShadowArgs, ShadowReport, run};
-use risex_source::write_envelope;
 use serde_json::json;
 
 #[tokio::test]

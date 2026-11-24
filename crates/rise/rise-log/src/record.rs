@@ -9,7 +9,7 @@
 use std::num::TryFromIntError;
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use risex_source::{Block, TxLogs};
+use rise_source::{Block, TxLogs};
 
 use crate::{LogError, damaged};
 

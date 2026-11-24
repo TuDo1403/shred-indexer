@@ -8,7 +8,7 @@ use common::{logless, sealed, sealed_of, shred, shred_of, shred_tx, tx, tx_item}
 use rise_order::{Cause, OrderError, Ordered, Orderer};
 use std::sync::Arc;
 
-use risex_source::{Block, shred::Shred};
+use rise_source::{Block, shred::Shred};
 
 /// An orderer started at block 10 that has taken `shreds`; what they emitted is dropped.
 fn after(shreds: &[Shred]) -> Orderer {

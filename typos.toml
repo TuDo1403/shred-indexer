@@ -6,7 +6,7 @@ extend-exclude = [
     "fixtures/",
     "/audit/",
     "crates/risex/risex-abi/abi/",
-    "crates/rise/risex-source/benches/frames/",
+    "crates/rise/rise-source/benches/frames/",
     "*.json",
     "*.jsonl",
     "*.snap",

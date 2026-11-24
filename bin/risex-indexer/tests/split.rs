@@ -14,12 +14,12 @@ use common::{
     run_started, shreds, state, with_snapshot_block, written,
 };
 use rise_order::{Follower, Orderer};
+use rise_source::{Block, TxLogs, shred::Shred};
 use risex_indexer::{
     reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::choose_start,
 };
-use risex_source::{Block, TxLogs, shred::Shred};
 
 /// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid
 /// check is given, so the first attempt confirms the grid.

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use alloy::primitives::{Address, B256};
 use rise_order::Apply;
-use risex_source::TxLogs;
+use rise_source::TxLogs;
 use risex_state::{gaps::Gaps, reduce::Inexact, state::State};
 use serde::{Deserialize, Serialize};
 

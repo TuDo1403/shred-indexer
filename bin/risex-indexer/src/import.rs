@@ -11,13 +11,13 @@ use alloy::{
     providers::{Provider, RootProvider},
 };
 use eyre::{WrapErr, bail, eyre};
+use rise_source::{BlockSource, RpcSource};
 use risex_config::{Emitters, load_tokens};
 use risex_import::{
     import::{ImportCtx, Storage},
     state::{BootstrapCtx, ImportReport, Patient, import_state, read_relayers},
 };
 use risex_layout::{layout::Layout, roots::Roots};
-use risex_source::{BlockSource, RpcSource};
 use risex_state::state::State;
 use tracing::{info, warn};
 use url::Url;

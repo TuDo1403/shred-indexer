@@ -3905,7 +3905,7 @@ dependencies = [
  "alloy",
  "criterion",
  "proptest",
- "risex-source",
+ "rise-source",
  "serde",
  "tempfile",
  "thiserror",
@@ -3920,11 +3920,28 @@ dependencies = [
  "alloy",
  "criterion",
  "proptest",
- "risex-source",
+ "rise-source",
  "risex-testkit",
  "serde",
  "stateright",
  "thiserror",
+]
+
+[[package]]
+name = "rise-source"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "criterion",
+ "futures-util",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]
@@ -3934,7 +3951,7 @@ dependencies = [
  "alloy",
  "criterion",
  "foldhash",
- "risex-source",
+ "rise-source",
  "serde_json",
  "thiserror",
 ]
@@ -3945,10 +3962,10 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "rise-log",
+ "rise-source",
  "risex-abi",
  "risex-history",
  "risex-index",
- "risex-source",
  "risex-state",
  "risex-store",
  "risex-views",
@@ -3969,6 +3986,7 @@ dependencies = [
  "mimalloc",
  "rise-log",
  "rise-order",
+ "rise-source",
  "risex-abi",
  "risex-config",
  "risex-history",
@@ -3976,7 +3994,6 @@ dependencies = [
  "risex-index",
  "risex-layout",
  "risex-reducer",
- "risex-source",
  "risex-state",
  "risex-store",
  "risex-views",
@@ -4024,9 +4041,9 @@ dependencies = [
  "alloy",
  "gungraun",
  "rise-order",
+ "rise-source",
  "risex-abi",
  "risex-feed",
- "risex-source",
  "risex-state",
  "risex-store",
  "risex-testkit",
@@ -4042,8 +4059,8 @@ dependencies = [
  "alloy",
  "bincode",
  "rise-log",
+ "rise-source",
  "risex-abi",
- "risex-source",
  "risex-state",
  "risex-store",
  "serde",
@@ -4079,9 +4096,9 @@ dependencies = [
  "alloy",
  "proptest",
  "rise-log",
+ "rise-source",
  "risex-abi",
  "risex-history",
- "risex-source",
  "risex-state",
  "risex-store",
  "rocksdb",
@@ -4103,6 +4120,7 @@ dependencies = [
  "mimalloc",
  "rise-log",
  "rise-order",
+ "rise-source",
  "risex-abi",
  "risex-api",
  "risex-config",
@@ -4113,7 +4131,6 @@ dependencies = [
  "risex-layout",
  "risex-monitor",
  "risex-reducer",
- "risex-source",
  "risex-state",
  "risex-store",
  "risex-testkit",
@@ -4148,8 +4165,8 @@ version = "0.1.0"
 dependencies = [
  "eyre",
  "proptest",
+ "rise-source",
  "risex-feed",
- "risex-source",
  "risex-state",
  "risex-testkit",
  "risex-views",
@@ -4166,29 +4183,12 @@ dependencies = [
  "alloy",
  "eyre",
  "rise-order",
+ "rise-source",
  "risex-layout",
- "risex-source",
  "risex-state",
  "serde",
  "serde_json",
  "tracing",
-]
-
-[[package]]
-name = "risex-source"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "criterion",
- "futures-util",
- "proptest",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "tokio-tungstenite",
- "url",
 ]
 
 [[package]]
@@ -4199,8 +4199,8 @@ dependencies = [
  "criterion",
  "foldhash",
  "proptest",
+ "rise-source",
  "risex-abi",
- "risex-source",
  "risex-store",
  "risex-testkit",
  "serde",
@@ -4226,7 +4226,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "rise-log",
- "risex-source",
+ "rise-source",
  "risex-state",
  "risex-store",
  "risex-views",
@@ -4240,8 +4240,8 @@ dependencies = [
  "criterion",
  "foldhash",
  "proptest",
+ "rise-source",
  "risex-abi",
- "risex-source",
  "risex-state",
  "risex-store",
  "risex-testkit",

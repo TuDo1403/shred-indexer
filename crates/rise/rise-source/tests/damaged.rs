@@ -11,7 +11,7 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use proptest::prelude::*;
-use risex_source::{
+use rise_source::{
     Block, parse_envelope,
     shred::{
         RawStorage, Shred,

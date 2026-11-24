@@ -4,7 +4,7 @@
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
 //! counts, by instructions (`benches/instructions.rs`, Valgrind, Linux) and by allocations
 //! (`src/bin/alloc-count.rs`, any system). The inputs are `fixtures/replay` and the frames of
-//! `risex-source`'s parse benchmark.
+//! `rise-source`'s parse benchmark.
 #![allow(clippy::expect_used)]
 
 mod count;
@@ -18,14 +18,14 @@ use std::{
 
 use alloy::primitives::Log;
 use rise_order::Orderer;
-use risex_feed::{Mirror, Step, Writer};
-use risex_source::{
+use rise_source::{
     Block,
     shred::{
         Shred,
         wire::{Frame, ShredNoState},
     },
 };
+use risex_feed::{Mirror, Step, Writer};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
 
@@ -138,7 +138,7 @@ impl Reduce {
 }
 
 /// The shred stream's 200 recorded frames.
-const FRAMES: &str = include_str!("../../../rise/risex-source/benches/frames/frames.jsonl");
+const FRAMES: &str = include_str!("../../../rise/rise-source/benches/frames/frames.jsonl");
 
 /// Case 5's input: each block's transactions as one shred each, and the block.
 type Sealed = Vec<(Vec<Shred>, Block)>;

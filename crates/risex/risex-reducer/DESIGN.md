@@ -10,7 +10,7 @@ unchanged (`docs/audit/2026-11-structure.md`).
 ## Boundaries
 
 - **Depends on** `alloy` primitives, `eyre`, `serde`, `serde_json`, `tracing`, `risex-layout`, `rise-order`,
-  `risex-source` (types only, its features off), `risex-state` (`Cargo.toml`).
+  `rise-source` (types only, its features off), `risex-state` (`Cargo.toml`).
 - **Must not depend on** a binary, on `risex-audit`, on `risex-monitor`, or on anything that starts a thread,
   reads a clock or opens a socket. The files it touches are the one `write_jsonl` is given and, in `Exact::load`, the roots and the layout it is handed.
 - **Used by** `bin/risex-indexer`, which re-exports `reducer`, `exact` and `write_jsonl` under their old

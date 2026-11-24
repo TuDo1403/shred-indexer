@@ -17,7 +17,7 @@ use risex_testkit::{reference_units, scale_mark};
 use risex_views::{At, Publisher, Update};
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
-fn fixture(blocks: usize) -> (State, Vec<risex_source::Block>) {
+fn fixture(blocks: usize) -> (State, Vec<rise_source::Block>) {
     risex_testkit::replay_fixture(blocks)
 }
 
@@ -30,7 +30,7 @@ fn options(shards: usize) -> MonitorOptions {
 }
 
 /// Applies one block's transactions, publishing each, and the seal.
-fn apply_block(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block) {
+fn apply_block(state: &mut State, monitor: &mut Monitor, block: &rise_source::Block) {
     state.begin_block(block.timestamp);
     for tx in &block.txs {
         let report = state.apply_tx(&tx.logs);
@@ -220,7 +220,7 @@ fn a_verdict_is_stamped_when_the_shard_has_checked_not_when_it_was_queued() {
     assert!(report.check.count >= 1 && report.publish.count == 1);
 }
 
-fn note(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block, tx: usize) {
+fn note(state: &mut State, monitor: &mut Monitor, block: &rise_source::Block, tx: usize) {
     let tx = &block.txs[tx];
     let report = state.apply_tx(&tx.logs);
     state.opened_markets();
@@ -234,7 +234,7 @@ fn note(state: &mut State, monitor: &mut Monitor, block: &risex_source::Block, t
 
 /// For each transaction of the block, which of two shards its flush gives updates: a second publisher over
 /// a copy of the state says.
-fn shards_with_updates(state: &State, block: &risex_source::Block) -> Vec<[bool; 2]> {
+fn shards_with_updates(state: &State, block: &rise_source::Block) -> Vec<[bool; 2]> {
     let mut twin = state.clone();
     twin.report_touched(true);
     let mut publisher = Publisher::new(2);
@@ -335,7 +335,7 @@ fn a_verdict_is_the_slowest_shard_that_had_updates() {
     assert_eq!(report.check.count as usize, commits);
 }
 
-const fn block_end(block: &risex_source::Block) -> At {
+const fn block_end(block: &rise_source::Block) -> At {
     At {
         block: block.number,
         tx: 0,
@@ -347,7 +347,7 @@ const fn block_end(block: &risex_source::Block) -> At {
 /// never sealed, so the doubt stands. Returns the monitor, its state and the file the consumer wrote.
 fn rebuilt_during_a_doubt(
     dir: &Path,
-) -> (Monitor, State, std::path::PathBuf, Vec<risex_source::Block>) {
+) -> (Monitor, State, std::path::PathBuf, Vec<rise_source::Block>) {
     let (mut state, blocks) = fixture(10);
     let lock = Arc::new(Mutex::new(()));
     let guard = lock.lock().unwrap();

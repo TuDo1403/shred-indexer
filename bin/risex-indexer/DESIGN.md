@@ -11,7 +11,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 
 ## Boundaries
 
-**Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `risex-source` (features `rpc`, `shred`),
+**Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
 `risex-monitor`, `rise-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `rise-log`, `risex-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.

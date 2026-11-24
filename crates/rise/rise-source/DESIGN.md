@@ -1,6 +1,6 @@
-# risex-source: design
+# rise-source: design
 
-`risex-source` is where blocks come from. It defines the one shape every consumer sees, a `Block` holding
+`rise-source` is where blocks come from. It defines the one shape every consumer sees, a `Block` holding
 the logs of each transaction in chain order, and three ways to get it: recorded JSON files, a JSON-RPC
 node, and the live shred stream (`src/lib.rs`, module header). It deliberately does not decode a log,
 does not order shreds against sealed blocks (that is `rise-order`), does not retry, time out or read

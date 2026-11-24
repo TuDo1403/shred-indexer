@@ -9,7 +9,7 @@ use alloy::primitives::{B256, Bytes, Log};
 use common::{sealed, shred, shred_of, tx_item};
 use proptest::{prelude::*, sample::Index};
 use rise_order::{Apply, Cause, Follower, Ordered, Orderer};
-use risex_source::{Block, TxLogs, shred::Shred};
+use rise_source::{Block, TxLogs, shred::Shred};
 
 /// Records every log-bearing transaction applied, with its logs, so a changed log is a different state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

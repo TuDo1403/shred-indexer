@@ -1,6 +1,6 @@
 //! Two copies of one state: sealed, and pending, which is sealed plus the unsealed transactions.
 
-use risex_source::TxLogs;
+use rise_source::TxLogs;
 
 use crate::Ordered;
 

@@ -10,7 +10,7 @@ use risex_state::state::State;
 use risex_testkit::reference_units;
 use risex_views::At;
 
-fn fixture() -> (State, Vec<risex_source::Block>) {
+fn fixture() -> (State, Vec<rise_source::Block>) {
     risex_testkit::replay_fixture(100)
 }
 

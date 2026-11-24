@@ -15,7 +15,7 @@ use std::{
 };
 
 use alloy::primitives::{B256, Log};
-use risex_source::{
+use rise_source::{
     Block, TxLogs,
     shred::{Shred, ShredTx},
 };

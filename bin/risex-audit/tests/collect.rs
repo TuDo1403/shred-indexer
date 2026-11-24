@@ -9,6 +9,7 @@ use alloy::primitives::{B256, U256, b256};
 use common::{
     LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML, fixture_diff_json, fixture_preimages, fixture_slots,
 };
+use rise_source::{BlockSource, FileSource};
 use risex_audit::{
     collect::{Attributor, PrestateDiff, class_of},
     layout::Layout,
@@ -16,7 +17,6 @@ use risex_audit::{
     trace::Preimages,
 };
 use risex_config::Emitters;
-use risex_source::{BlockSource, FileSource};
 
 const TX: B256 = b256!("675357510d13e83dd318d99cb64f53e032abca33d1b993587b582b8ebd7c6540");
 const ORDER_RISK: &str = "risex.storage.perps.market.TradingAccount+0[0x2][0x883]+2";

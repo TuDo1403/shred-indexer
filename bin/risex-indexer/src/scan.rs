@@ -9,9 +9,9 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, process::ExitCode, time::In
 use alloy::primitives::{Address, B256};
 use clap::Args;
 use eyre::{WrapErr, bail};
+use rise_source::{Block, BlockSource, FileSource, RpcSource, SourceError, write_envelope};
 use risex_abi::{decode, event_name};
 use risex_config::Emitters;
-use risex_source::{Block, BlockSource, FileSource, RpcSource, SourceError, write_envelope};
 use tracing::info;
 use url::Url;
 
@@ -147,7 +147,7 @@ impl Source {
     async fn block(
         &mut self,
         number: u64,
-    ) -> eyre::Result<Result<risex_source::Block, SourceError>> {
+    ) -> eyre::Result<Result<rise_source::Block, SourceError>> {
         match self {
             Self::File(source) => Ok(source.block(number).await),
             Self::Rpc {

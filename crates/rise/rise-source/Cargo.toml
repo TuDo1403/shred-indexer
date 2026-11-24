@@ -1,5 +1,5 @@
 [package]
-name = "risex-source"
+name = "rise-source"
 description = "Sources of RISEx logs: recorded files, the archive RPC, and the shred stream"
 edition.workspace = true
 publish.workspace = true

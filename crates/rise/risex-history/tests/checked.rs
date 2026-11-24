@@ -6,8 +6,8 @@ mod common;
 use std::fs;
 
 use common::{INDEXES, block, history, log_these, snapshot, start};
+use rise_source::Block;
 use risex_history::{Coverage, History, Stop, add_anchor, apply_block, snapshots_dir};
-use risex_source::Block;
 use risex_state::state::State;
 
 fn replayed(first: u64, last: u64) -> State {

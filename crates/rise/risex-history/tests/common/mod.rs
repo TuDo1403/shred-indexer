@@ -8,8 +8,8 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_log::{LoggedBlock, Meta, OpenSegment};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
-use risex_source::{Block, TxLogs};
 use risex_state::state::{Contracts, State};
 
 pub const TOKEN: Address = Address::repeat_byte(0x70);

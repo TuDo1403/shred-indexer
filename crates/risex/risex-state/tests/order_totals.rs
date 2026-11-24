@@ -213,7 +213,7 @@ fn an_unrelated_change_keeps_a_built_total_and_a_clone_has_none() {
 }
 
 /// The fixture: the state before its first block and its blocks.
-fn fixture(blocks: u64) -> (State, Vec<risex_source::Block>) {
+fn fixture(blocks: u64) -> (State, Vec<rise_source::Block>) {
     risex_testkit::replay_fixture(blocks as usize)
 }
 

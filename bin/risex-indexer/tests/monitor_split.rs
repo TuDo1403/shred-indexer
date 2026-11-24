@@ -24,13 +24,13 @@ use common::{
     deposit, lines, monitor_options, options, own_snapshot, paths, run_from_logged, shreds, state,
     with_snapshot_block,
 };
+use rise_source::{Block, TxLogs, shred::StreamItem};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
     monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, run},
     start::choose_start,
 };
-use risex_source::{Block, TxLogs, shred::StreamItem};
 use tokio::sync::mpsc;
 
 /// An order book that disagrees with the grid every market opens on.
@@ -274,8 +274,8 @@ async fn a_cause_only_the_sealed_side_sees_is_told_to_the_consumer_while_the_run
 /// sees the next item.
 struct SlowSource(common::VecSource);
 
-impl risex_source::BlockSource for SlowSource {
-    async fn block(&mut self, number: u64) -> Result<Block, risex_source::SourceError> {
+impl rise_source::BlockSource for SlowSource {
+    async fn block(&mut self, number: u64) -> Result<Block, rise_source::SourceError> {
         std::thread::sleep(Duration::from_millis(50));
         self.0.block(number).await
     }

@@ -9,7 +9,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 
 ## Boundaries
 
-- **Depends on** (`Cargo.toml`): `risex-source` for the `Block` and `TxLogs` shapes, `alloy` primitives
+- **Depends on** (`Cargo.toml`): `rise-source` for the `Block` and `TxLogs` shapes, `alloy` primitives
   (`Address`, `B256`, `keccak256`), `zstd`, `serde` (for `LogStats`), `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer` (`main.rs` starts the writer with `spawn`, `sealed.rs` calls
   `LogHandle::push`, `run.rs` calls `finish`, `backfill.rs` calls `write_segment` and `Reader`);

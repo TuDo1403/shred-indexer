@@ -25,7 +25,7 @@ fixture = []
 proptest = "1"
 # Test-only: reading the recorded mainnet block. The library itself stays free of I/O crates.
 criterion = "0.7"
-risex-source.workspace = true
+rise-source.workspace = true
 risex-store.workspace = true
 risex-testkit.workspace = true
 

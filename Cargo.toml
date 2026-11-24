@@ -53,7 +53,7 @@ rise-log = { path = "crates/rise/rise-log" }
 risex-monitor = { path = "crates/risex/risex-monitor" }
 rise-order = { path = "crates/rise/rise-order" }
 risex-reducer = { path = "crates/risex/risex-reducer" }
-risex-source = { path = "crates/rise/risex-source", default-features = false }
+rise-source = { path = "crates/rise/rise-source", default-features = false }
 risex-state = { path = "crates/risex/risex-state" }
 risex-store = { path = "crates/rise/risex-store" }
 risex-testkit = { path = "crates/dev/risex-testkit" }

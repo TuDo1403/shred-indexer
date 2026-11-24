@@ -6,6 +6,7 @@ mod common;
 use alloy::primitives::{Address, B256, I256, U256};
 use alloy::sol_types::SolEvent;
 use common::{ALICE, CM, TOKEN, shadow_fixture};
+use rise_source::write_envelope;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_audit::{
     history::{
@@ -15,7 +16,6 @@ use risex_audit::{
     shadow::{ShadowArgs, run},
     statediff::diff_states,
 };
-use risex_source::write_envelope;
 use serde_json::json;
 
 /// The shadow fixture with a second block that deposits for the registered account too, packed into a log.

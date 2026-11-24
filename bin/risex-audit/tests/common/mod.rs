@@ -7,10 +7,10 @@ use alloy::{
     primitives::{Address, B256, U256},
     sol_types::SolEvent,
 };
+use rise_source::write_envelope;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_audit::shadow::ShadowArgs;
 use risex_audit::trace::{Preimages, Step};
-use risex_source::write_envelope;
 use risex_state::state::{Contracts, State};
 use serde_json::json;
 

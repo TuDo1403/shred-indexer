@@ -20,7 +20,7 @@ use std::{
 use alloy::primitives::{B256, Bytes, Log};
 use common::{sealed, shred};
 use rise_order::{Apply, Cause, Follower, MAX_AHEAD, Ordered, Orderer};
-use risex_source::{Block, TxLogs};
+use rise_source::{Block, TxLogs};
 use stateright::{Checker, Model, Property};
 
 const START: u64 = 10;

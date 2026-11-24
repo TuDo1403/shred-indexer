@@ -5,7 +5,7 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use risex_source::Block;
+use rise_source::Block;
 use risex_state::state::State;
 use tokio::task::JoinHandle;
 use tracing::{error, info};

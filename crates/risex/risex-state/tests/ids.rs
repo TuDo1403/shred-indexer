@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::b256;
+use rise_source::parse_envelope;
 use risex_abi::{Event, RisexEventsEvents, decode};
-use risex_source::parse_envelope;
 use risex_state::ids::*;
 
 #[test]

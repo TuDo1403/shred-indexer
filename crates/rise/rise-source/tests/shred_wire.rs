@@ -1,7 +1,7 @@
 //! The shred wire format as the node's `shreds` subscription delivers it.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use risex_source::shred::Shred;
+use rise_source::shred::Shred;
 
 const SHRED: &str = r#"{
   "blockNumber": "0x10", "blockTimestamp": 1700000000, "shredIdx": 2,

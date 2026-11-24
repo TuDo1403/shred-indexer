@@ -15,7 +15,7 @@ use std::{
 };
 
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
-use risex_source::Block;
+use rise_source::Block;
 use risex_state::{state::State, touched::Touched};
 
 /// The state before the first block, and the blocks.

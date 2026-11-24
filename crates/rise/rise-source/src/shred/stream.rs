@@ -516,7 +516,7 @@ mod tests {
     }
 
     /// Writes the 200 text frames that follow the subscribe acknowledgement to the parse bench's input.
-    /// `cargo test -p risex-source record_frames -- --ignored`
+    /// `cargo test -p rise-source record_frames -- --ignored`
     #[tokio::test]
     #[ignore = "needs the mainnet stream"]
     async fn record_frames() {

@@ -19,13 +19,13 @@ use common::{
     ALICE, CM, POLL, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, lines, monitor_options,
     paths, shreds, with_snapshot_block,
 };
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
     monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, RunReport},
     start::choose_start,
 };
-use risex_source::{Block, TxLogs};
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);
@@ -104,7 +104,7 @@ fn monitor(dir: &Path) -> MonitorOptions {
 async fn run_over(
     dir: &Path,
     blocks: Vec<Block>,
-    shreds: Vec<risex_source::shred::Shred>,
+    shreds: Vec<rise_source::shred::Shred>,
     options: &RunOptions,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
@@ -363,7 +363,7 @@ async fn a_pending_error_is_suspect_and_no_seal_clears_it_when_the_run_goes_on_b
 
 /// Block 101 of [`blocks`] with three withdrawals, delivered as one shred: three transactions that no
 /// receipt separates, which is what a batch is for.
-fn one_shred_of_three() -> (Vec<Block>, Vec<risex_source::shred::Shred>) {
+fn one_shred_of_three() -> (Vec<Block>, Vec<rise_source::shred::Shred>) {
     let mut blocks = blocks(3);
     blocks[1].txs = (0..3)
         .map(|i| TxLogs {

@@ -9,7 +9,7 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
 use rise_order::Orderer;
-use risex_source::{Block, shred::Shred};
+use rise_source::{Block, shred::Shred};
 
 const FIRST: u64 = 26_946_853;
 

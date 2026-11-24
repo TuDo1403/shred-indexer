@@ -6,7 +6,7 @@ mod common;
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{TRACKED, block, log, tx};
 use rise_log::{LogError, LoggedBlock, decode, encode};
-use risex_source::{Block, TxLogs};
+use rise_source::{Block, TxLogs};
 
 #[test]
 fn a_block_survives_encode_and_decode() {

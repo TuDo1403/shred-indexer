@@ -21,6 +21,7 @@
 use std::{collections::HashMap, path::Path};
 
 use alloy::primitives::{Address, I256, U256};
+use rise_source::shred::RawStorage;
 use risex_layout::{
     decode::{decode_balance, decode_gaps, decode_position},
     fields::Slots,
@@ -28,7 +29,6 @@ use risex_layout::{
     locate::extract,
     roots::Roots,
 };
-use risex_source::shred::RawStorage;
 use risex_state::{
     gaps::Gaps,
     reduce::Inexact,

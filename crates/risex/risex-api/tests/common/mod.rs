@@ -10,10 +10,10 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_log::{LoggedBlock, Meta, OpenSegment, write_segment};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::{DepositedCollateral, PlaceOrder};
 use risex_api::{Limits, Source};
 use risex_index::build::build;
-use risex_source::{Block, TxLogs};
 use risex_state::state::{Contracts, State};
 
 pub const CM: Address = Address::repeat_byte(3);

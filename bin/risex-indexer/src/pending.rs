@@ -16,7 +16,7 @@ use std::{
 
 use eyre::{WrapErr, eyre};
 use rise_order::{Apply, Ordered};
-use risex_source::{BlockSource, shred::StreamItem};
+use rise_source::{BlockSource, shred::StreamItem};
 use risex_state::state::{Contracts, State};
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
@@ -451,8 +451,8 @@ mod tests {
         sol_types::SolEvent,
     };
     use rise_order::Apply;
+    use rise_source::TxLogs;
     use risex_abi::RisexEvents::DepositedCollateral;
-    use risex_source::TxLogs;
     use risex_state::state::{Contracts, State};
 
     use super::{At, PendingSide, Progress, finish_monitor, on_own_thread};
@@ -547,12 +547,12 @@ mod tests {
     /// Blocks that are all there, without transactions.
     struct EmptyBlocks;
 
-    impl risex_source::BlockSource for EmptyBlocks {
+    impl rise_source::BlockSource for EmptyBlocks {
         async fn block(
             &mut self,
             number: u64,
-        ) -> Result<risex_source::Block, risex_source::SourceError> {
-            Ok(risex_source::Block {
+        ) -> Result<rise_source::Block, rise_source::SourceError> {
+            Ok(rise_source::Block {
                 parent_hash: None,
                 number,
                 hash: B256::repeat_byte(number as u8),

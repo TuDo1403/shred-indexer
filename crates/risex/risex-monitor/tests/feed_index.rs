@@ -53,7 +53,7 @@ struct Left {
 fn apply_block(
     monitor: &mut Monitor,
     state: &mut risex_state::state::State,
-    block: &risex_source::Block,
+    block: &rise_source::Block,
     txs: usize,
     fail_last: bool,
 ) -> Option<At> {

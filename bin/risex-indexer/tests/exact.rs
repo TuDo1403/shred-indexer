@@ -22,6 +22,10 @@ use alloy::{
 use common::{
     ALICE, PM, SNAPSHOT_HASH, START, TOKEN, VecSource, paths, shreds, with_snapshot_block,
 };
+use rise_source::{
+    Block, TxLogs,
+    shred::{RawStorage, StreamItem},
+};
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_config::Emitters;
 use risex_indexer::{
@@ -29,10 +33,6 @@ use risex_indexer::{
     start::choose_start,
 };
 use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
-use risex_source::{
-    Block, TxLogs,
-    shred::{RawStorage, StreamItem},
-};
 use risex_state::{
     book::Book,
     gaps::Gaps,

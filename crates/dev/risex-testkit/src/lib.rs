@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use alloy::primitives::{I256, U256};
-use risex_source::{
+use rise_source::{
     Block,
     shred::{self, Receipt, Shred, ShredTx, Tx},
 };

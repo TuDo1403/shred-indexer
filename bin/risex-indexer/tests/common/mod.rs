@@ -17,16 +17,16 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_log::LogHandle;
+use rise_source::{
+    Block, BlockSource, SourceError, TxLogs,
+    shred::{Shred, StreamItem},
+};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::Emitters;
 use risex_indexer::{
     monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, choose_start},
-};
-use risex_source::{
-    Block, BlockSource, SourceError, TxLogs,
-    shred::{Shred, StreamItem},
 };
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;

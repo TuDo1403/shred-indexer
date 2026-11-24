@@ -6,7 +6,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use risex_source::shred::{
+use rise_source::shred::{
     Shred,
     wire::{Frame, ShredNoState, ShredRaw},
 };

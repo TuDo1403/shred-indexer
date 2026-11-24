@@ -16,9 +16,9 @@ use std::{
 use alloy::{primitives::U256, providers::RootProvider, sol};
 use eyre::WrapErr;
 use futures_util::{StreamExt, TryStreamExt, stream};
+use rise_source::{BlockSource, FileSource};
 use risex_config::load_tokens;
 use risex_reducer::write_jsonl;
-use risex_source::{BlockSource, FileSource};
 use risex_state::{
     book::Book,
     gaps::{GapBook, Gaps},

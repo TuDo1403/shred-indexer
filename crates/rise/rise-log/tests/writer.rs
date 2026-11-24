@@ -11,7 +11,7 @@ use std::{
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{TRACKED, meta};
 use rise_log::{LogError, LoggedBlock, Reader, WriterConfig, spawn, spawn_with};
-use risex_source::{Block, TxLogs};
+use rise_source::{Block, TxLogs};
 
 fn config(dir: &std::path::Path, segment_blocks: u64, queue: usize) -> WriterConfig {
     WriterConfig {

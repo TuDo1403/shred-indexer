@@ -19,13 +19,13 @@ use std::{
 };
 
 use common::{GatedSource, env, shreds};
+use rise_source::{Block, shred::StreamItem};
 use risex_config::Emitters;
 use risex_history::History;
 use risex_indexer::{
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, StartFrom},
 };
-use risex_source::{Block, shred::StreamItem};
 use risex_store::{Header, SCHEMA_VERSION, reducer_version};
 use tokio::sync::mpsc;
 
@@ -67,7 +67,7 @@ async fn run_it(
 
 /// The shreds of `block`, with the first two swapped when `alter`: the receipts then differ from them in
 /// order, and the block rolls back.
-fn block_shreds(block: &Block, alter: bool) -> Vec<risex_source::shred::Shred> {
+fn block_shreds(block: &Block, alter: bool) -> Vec<rise_source::shred::Shred> {
     let mut shreds = shreds(std::slice::from_ref(block));
     // The log keeps only the transactions with logs, so its indexes have holes: the orderer wants the
     // shreds of a block numbered 0, 1, 2, ...

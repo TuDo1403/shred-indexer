@@ -11,6 +11,7 @@ use alloy::primitives::Address;
 use common::{
     POLL, START, VecSource, blocks, deposit, monitor_options, paths, shreds, with_snapshot_block,
 };
+use rise_source::Block;
 use risex_feed::{
     Reader,
     frame::Frame,
@@ -21,7 +22,6 @@ use risex_indexer::{
     run::{BookConfigs, OnError, RunOptions, RunReport},
     start::choose_start,
 };
-use risex_source::Block;
 use risex_views::{At, Publisher, Update};
 
 struct NoGrids;

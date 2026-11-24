@@ -3541,11 +3541,21 @@ name = "rise-log"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "risex-source",
+ "rise-source",
  "serde",
  "thiserror",
  "tracing",
  "zstd",
+]
+
+[[package]]
+name = "rise-source"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -3583,16 +3593,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
-]
-
-[[package]]
-name = "risex-source"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]

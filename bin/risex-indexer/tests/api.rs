@@ -16,13 +16,13 @@ use alloy::{
 };
 use clap::Parser;
 use rise_log::{LoggedBlock, Meta, OpenSegment, write_segment};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_api::{Limits, Source};
 use risex_indexer::{
     api::{ApiArgs, ApiConfig, OPENAPI, ROUTES, serve_api},
     serve::READ_TIMEOUT,
 };
-use risex_source::{Block, TxLogs};
 use risex_state::state::{Contracts, State};
 use serde_json::{Value, json};
 use tokio::{

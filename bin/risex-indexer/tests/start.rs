@@ -11,10 +11,10 @@ use alloy::{
 };
 use common::{ALICE, CM, TOKEN, state};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_history::{Coverage, add_anchor, apply_block, record_stop};
 use risex_indexer::start::{StartFrom, choose_start};
-use risex_source::{Block, TxLogs};
 use risex_state::state::State;
 
 /// Block `number`: one deposit of ALICE, of an amount that depends on the number.

@@ -61,7 +61,7 @@ fn asked<R>(f: impl FnOnce() -> R) -> (R, usize) {
     (result, ASKED.with(Cell::get))
 }
 
-use risex_source::{Block, TxLogs};
+use rise_source::{Block, TxLogs};
 
 // ---- generated blocks
 

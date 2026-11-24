@@ -1,7 +1,7 @@
 //! The one way a block is applied to a state. `shadow`, the engine and start-up all go through it, so that
 //! the order cannot drift between them: the block's time first, then its transactions in index order.
 
-use risex_source::{Block, TxLogs};
+use rise_source::{Block, TxLogs};
 use risex_state::{reduce::Inexact, state::State};
 
 /// Applies `block` to `state`: sets the block's time, then calls `step` for each transaction whose index is

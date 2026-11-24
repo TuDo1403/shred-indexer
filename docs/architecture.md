@@ -31,7 +31,7 @@ Three properties decide every design choice below:
 ```
 crates/
   rise/   (the engine)
-    risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
+    rise-source     where blocks come from: recorded files, the archive RPC, the shred stream
     risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
     rise-order      orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
     risex-store     the snapshot file of one state
@@ -61,7 +61,7 @@ decisions, failure modes, tests and known limits.
 Dependencies point one way: `abi → state → views → monitor`, `source → order → reducer` (the reducer also reads `state` and `layout`), and the binaries join them
 (`risex-audit` links the reducer and not the service). The pure
 crates (`order`, `state`, `views`) hold all the logic and none of the I/O, which is what lets every proof in
-§8 replay recorded chain data offline. `risex-source` has two features (`rpc`, `shred`) so that the readers
+§8 replay recorded chain data offline. `rise-source` has two features (`rpc`, `shred`) so that the readers
 of the log link no HTTP or WebSocket client.
 
 ## 3. The live path (`shred-indexer run`)
@@ -87,7 +87,7 @@ flowchart LR
 
 ### 3.1 Sources
 
-- **Shreds** (`risex-source/src/shred`): a long-lived WebSocket client that reconnects with backoff and
+- **Shreds** (`rise-source/src/shred`): a long-lived WebSocket client that reconnects with backoff and
   reports where the sequence stopped being contiguous. The wire and stream code is kept diffable against
   the risk bot's copy.
 - **Sealed blocks** (`RpcSource`, read ahead by `ahead.rs`): the receipts of each block, fetched on the

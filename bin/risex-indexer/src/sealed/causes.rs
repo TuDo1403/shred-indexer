@@ -1,4 +1,4 @@
-use risex_source::Block;
+use rise_source::Block;
 use tracing::info;
 
 use super::SealedSide;

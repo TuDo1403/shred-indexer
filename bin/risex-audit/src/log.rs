@@ -7,8 +7,8 @@ use std::{
 
 use eyre::WrapErr;
 use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode};
+use rise_source::{BlockSource, FileSource};
 use risex_config::{Emitters, Versions};
-use risex_source::{BlockSource, FileSource};
 use serde::Serialize;
 
 /// The `log` subcommands.

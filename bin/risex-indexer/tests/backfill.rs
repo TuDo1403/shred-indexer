@@ -12,9 +12,9 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use rise_log::{LoggedBlock, OpenSegment, Reader};
+use rise_source::{Block, SourceError, TxLogs};
 use risex_config::{Emitters, Versions};
 use risex_indexer::backfill::{BackfillConfig, missing, run};
-use risex_source::{Block, SourceError, TxLogs};
 
 const TRACKED: Address = Address::repeat_byte(0xa1);
 

@@ -140,7 +140,7 @@ fn an_unrelated_change_keeps_the_view_and_a_change_at_a_pending_level_rebuilds_i
 }
 
 /// The fixture: the state before its first block and its blocks.
-fn fixture(blocks: u64) -> (State, Vec<risex_source::Block>) {
+fn fixture(blocks: u64) -> (State, Vec<rise_source::Block>) {
     risex_testkit::replay_fixture(blocks as usize)
 }
 

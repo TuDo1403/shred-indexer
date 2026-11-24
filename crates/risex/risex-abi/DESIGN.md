@@ -9,7 +9,7 @@ interprets no event; what an event means is `risex-state`'s concern.
 ## Boundaries
 
 - **Depends on** `alloy` (the `sol!` macro, `SolEvent`, `SolEventInterface`, the JSON ABI types),
-  `serde_json`, `thiserror` and `foldhash` (`Cargo.toml`). No workspace crate at run time; `risex-source` is
+  `serde_json`, `thiserror` and `foldhash` (`Cargo.toml`). No workspace crate at run time; `rise-source` is
   a dev-dependency only, to read the fixture block in the test and the benchmark.
 - **Used by** `risex-state`, `risex-views`, `risex-history`, `risex-index` and both binaries (their
   `Cargo.toml` files).
@@ -106,7 +106,7 @@ forge artifacts of the contracts repository and writes `abi/SOURCE`.
 - `tests/decode.rs`: one recorded mainnet block (`fixtures/26708390.json`) decodes in full with fixed counts
   per event name; a Stork log decodes to `Event::Stork`; the three error variants; no panic on cut input.
 - `benches/decode.rs`: `decode/fixture_block`, the time to decode that block's 294 logs (the count is in the
-  bench's header and in `risex-source/tests/file_source.rs`).
+  bench's header and in `rise-source/tests/file_source.rs`).
 - [`2026-11-event-completeness.md`](../../../docs/audit/2026-11-event-completeness.md): which events the
   reducer needs and what the sample of mainnet transactions did not exercise.
 - [`2026-11-build-and-profile.md`](../../../docs/audit/2026-11-build-and-profile.md), section 3: decoding's

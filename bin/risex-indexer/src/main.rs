@@ -19,6 +19,10 @@ use std::{
 use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
+use rise_source::{
+    BlockSource, RpcSource, SourceError,
+    shred::{StateChanges, StreamConfig, StreamStats, run_stream_with_stats},
+};
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
     books::OrderBook,
@@ -29,10 +33,6 @@ use risex_indexer::{
     serve::{ListenerGuard, serve_on_thread},
     start::{Start, find_start},
     status::{Limits, Status},
-};
-use risex_source::{
-    BlockSource, RpcSource, SourceError,
-    shred::{StateChanges, StreamConfig, StreamStats, run_stream_with_stats},
 };
 use tokio::sync::{mpsc, watch};
 use tracing::info;
@@ -345,7 +345,7 @@ fn live(
     stats: Arc<StreamStats>,
     state_changes: StateChanges,
 ) -> eyre::Result<(
-    mpsc::Receiver<risex_source::shred::StreamItem>,
+    mpsc::Receiver<rise_source::shred::StreamItem>,
     impl Future<Output = ()>,
     impl Future<Output = ()>,
     impl AsyncFnOnce(),

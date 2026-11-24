@@ -7,13 +7,13 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_log::{LoggedBlock, Meta, OpenSegment};
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_history::{add_anchor, record_stop};
 use risex_index::{
     Index, IndexError, InexactMark, Pos, Table,
     build::{BuildReport, build},
 };
-use risex_source::{Block, TxLogs};
 use risex_state::{
     book::Book,
     state::{Contracts, Funding, Market, State},

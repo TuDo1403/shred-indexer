@@ -5,8 +5,8 @@ mod common;
 
 use alloy::primitives::{Address, I256};
 use common::{INDEXES, TOKEN, USER, amount, balance_after, block, deposit, start, wad};
+use rise_source::Block;
 use risex_history::{apply_block, apply_block_with};
-use risex_source::Block;
 
 fn balance(state: &risex_state::state::State) -> I256 {
     state.balance(TOKEN, USER)

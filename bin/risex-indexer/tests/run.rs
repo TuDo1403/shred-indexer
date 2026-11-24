@@ -19,12 +19,12 @@ use common::{
 };
 use rise_log::LogHandle;
 use rise_order::{Cause, Follower, Ordered};
+use rise_source::{Block, BlockSource, TxLogs};
 use risex_indexer::{
     reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::{Start, choose_start},
 };
-use risex_source::{Block, BlockSource, TxLogs};
 use risex_state::state::State;
 
 fn tokens(n: u64) -> I256 {
@@ -197,7 +197,7 @@ impl BookConfigs for Grids {
 async fn run_from(
     dir: &Path,
     source: impl BlockSource + Send + 'static,
-    shreds: Vec<risex_source::shred::Shred>,
+    shreds: Vec<rise_source::shred::Shred>,
     options: &RunOptions,
     grids: &impl BookConfigs,
     stop: impl Future<Output = ()>,
@@ -210,7 +210,7 @@ async fn run_from(
 async fn run_with(
     dir: &Path,
     blocks: Vec<Block>,
-    shreds: Vec<risex_source::shred::Shred>,
+    shreds: Vec<rise_source::shred::Shred>,
     options: &RunOptions,
     grids: &Grids,
 ) -> eyre::Result<RunReport> {
@@ -225,7 +225,7 @@ async fn run_with(
 async fn run_over(
     dir: &Path,
     blocks: Vec<Block>,
-    shreds: Vec<risex_source::shred::Shred>,
+    shreds: Vec<rise_source::shred::Shred>,
 ) -> RunReport {
     let grids = Grids::new(Err("no market was opened".to_owned()));
     run_with(dir, blocks, shreds, &options(), &grids)
@@ -743,13 +743,13 @@ struct SlowSource {
     calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
-impl risex_source::BlockSource for SlowSource {
-    async fn block(&mut self, number: u64) -> Result<Block, risex_source::SourceError> {
+impl rise_source::BlockSource for SlowSource {
+    async fn block(&mut self, number: u64) -> Result<Block, rise_source::SourceError> {
         self.calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         tokio::time::sleep(Duration::from_secs(1)).await;
         if number >= self.blocks.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(risex_source::SourceError::NotYetAvailable(number));
+            return Err(rise_source::SourceError::NotYetAvailable(number));
         }
         Ok(Block {
             parent_hash: None,
@@ -765,8 +765,8 @@ impl risex_source::BlockSource for SlowSource {
 /// the next block does not exist yet, one request is made per poll.
 #[tokio::test(start_paused = true)]
 async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
+    use rise_source::{BlockSource, SourceError};
     use risex_indexer::ahead::Ahead;
-    use risex_source::{BlockSource, SourceError};
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let load = || calls.load(std::sync::atomic::Ordering::Relaxed);
@@ -806,8 +806,8 @@ async fn ahead_fetches_in_parallel_while_behind_and_one_at_a_time_at_the_tip() {
 /// say), blocks are fetched at the full depth once more.
 #[tokio::test(start_paused = true)]
 async fn catch_up_depth_returns_after_falling_behind() {
+    use rise_source::{BlockSource, SourceError};
     use risex_indexer::ahead::Ahead;
-    use risex_source::{BlockSource, SourceError};
     use std::sync::{Arc, atomic::AtomicU64};
 
     let have = Arc::new(AtomicU64::new(40));
@@ -1196,8 +1196,8 @@ async fn an_unanswered_grid_call_holds_the_loop_for_ten_seconds_at_most() {
 /// per poll, not sixteen at a time.
 #[tokio::test(start_paused = true)]
 async fn ahead_asks_once_per_poll_for_a_block_the_endpoint_lacks() {
+    use rise_source::{BlockSource, SourceError};
     use risex_indexer::ahead::Ahead;
-    use risex_source::{BlockSource, SourceError};
     use std::sync::{Arc, atomic::AtomicU64};
 
     let calls = Arc::new(AtomicU64::new(0));

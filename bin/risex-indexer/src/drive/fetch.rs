@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use risex_source::{Block, BlockSource, SourceError};
+use rise_source::{Block, BlockSource, SourceError};
 use tokio::task::{JoinError, JoinHandle};
 use tracing::{info, warn};
 

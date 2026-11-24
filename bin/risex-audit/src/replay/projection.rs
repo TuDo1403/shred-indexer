@@ -6,8 +6,8 @@ use alloy::{
 };
 use eyre::eyre;
 use futures_util::{StreamExt, TryStreamExt, stream};
+use rise_source::TxLogs;
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_source::TxLogs;
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::GapBook,

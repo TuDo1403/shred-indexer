@@ -9,7 +9,7 @@ beyond the `Apply` trait, and does not handle a reorganisation of a sealed block
 
 ## Boundaries
 
-- **Depends on** `risex-source` for the data types only (`Block`, `TxLogs`, `shred::Shred`, `shred::ShredTx`;
+- **Depends on** `rise-source` for the data types only (`Block`, `TxLogs`, `shred::Shred`, `shred::ShredTx`;
   the workspace dependency has that crate's features off), `alloy` primitives, `serde` (to serialize
   `Stats`) and `thiserror` (`Cargo.toml`). Dev-dependencies: `proptest`, `criterion`, and `risex-testkit` to
   read the benchmark's fixture.

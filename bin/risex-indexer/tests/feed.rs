@@ -14,6 +14,7 @@ use common::{
     ALICE, CM, POLL, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, monitor_options, paths,
     shreds, with_snapshot_block,
 };
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_feed::{Mirror, Step};
 use risex_indexer::{
@@ -21,7 +22,6 @@ use risex_indexer::{
     run::{BookConfigs, OnError, RunOptions, RunReport},
     start::choose_start,
 };
-use risex_source::{Block, TxLogs};
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);

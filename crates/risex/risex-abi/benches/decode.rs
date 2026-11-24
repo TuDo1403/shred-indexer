@@ -11,7 +11,7 @@ fn decode_fixture_block(c: &mut Criterion) {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../fixtures/26708390.json"
     );
-    let block = risex_source::parse_envelope(26_708_390, &std::fs::read(path).unwrap()).unwrap();
+    let block = rise_source::parse_envelope(26_708_390, &std::fs::read(path).unwrap()).unwrap();
     let logs: Vec<_> = block.txs.into_iter().flat_map(|t| t.logs).collect();
 
     let mut group = c.benchmark_group("decode");

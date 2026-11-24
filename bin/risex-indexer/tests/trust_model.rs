@@ -37,11 +37,11 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use rise_order::{Ordered, Orderer};
-use risex_monitor::trust::{Told, Trust};
-use risex_source::{
+use rise_source::{
     Block, TxLogs,
     shred::{self, Receipt, Shred, ShredTx, Tx},
 };
+use risex_monitor::trust::{Told, Trust};
 use risex_views::At;
 use stateright::{Checker, Model, Property};
 

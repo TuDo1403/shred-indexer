@@ -18,7 +18,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 criterion = "0.7"
-risex-source.workspace = true
+rise-source.workspace = true
 
 [[bench]]
 name = "decode"

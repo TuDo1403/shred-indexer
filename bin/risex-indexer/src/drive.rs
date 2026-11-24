@@ -11,7 +11,7 @@ use std::{
 
 use eyre::WrapErr;
 use rise_order::{Ordered, Orderer};
-use risex_source::{
+use rise_source::{
     BlockSource,
     shred::{RawStorage, StreamItem},
 };

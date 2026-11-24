@@ -5,7 +5,7 @@ mod common;
 
 use common::{shred, shred_of, shred_tx, tx_item};
 use rise_order::{MAX_AHEAD, Ordered, Orderer, tx_logs};
-use risex_source::shred::Shred;
+use rise_source::shred::Shred;
 
 /// Feeds `shreds` to an orderer started at block 10 and returns it with everything it emitted.
 fn run(shreds: &[Shred]) -> (Orderer, Vec<Ordered>) {

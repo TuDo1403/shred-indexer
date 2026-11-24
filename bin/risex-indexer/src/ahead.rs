@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use risex_source::{Block, BlockSource, SourceError};
+use rise_source::{Block, BlockSource, SourceError};
 use tokio::task::JoinHandle;
 
 use crate::drive::block_in_time;

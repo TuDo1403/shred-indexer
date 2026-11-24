@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::b256;
-use risex_source::{BlockSource, FileSource, SourceError, parse_envelope, write_envelope};
+use rise_source::{BlockSource, FileSource, SourceError, parse_envelope, write_envelope};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
 

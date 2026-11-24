@@ -5,13 +5,13 @@ use std::{path::PathBuf, time::Instant};
 
 use alloy::primitives::Address;
 use eyre::WrapErr;
+use rise_source::{BlockSource, RpcSource};
 use risex_config::load_tokens;
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
 use risex_import::{
     import::{ImportCtx, Route},
     state::{Patient, read_relayers},
 };
-use risex_source::{BlockSource, RpcSource};
 
 use crate::ctx::{ChainArgs, VerifyCtx};
 

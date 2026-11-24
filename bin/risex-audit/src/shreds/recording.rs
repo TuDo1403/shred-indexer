@@ -6,7 +6,7 @@ use std::{
 
 use eyre::WrapErr;
 use futures_util::{SinkExt, StreamExt};
-use risex_source::shred::SUBSCRIBE;
+use rise_source::shred::SUBSCRIBE;
 use serde::Serialize;
 use tokio_tungstenite::tungstenite::Message;
 

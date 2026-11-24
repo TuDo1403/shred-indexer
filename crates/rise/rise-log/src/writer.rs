@@ -17,7 +17,7 @@ use std::{
 };
 
 use alloy::primitives::Address;
-use risex_source::Block;
+use rise_source::Block;
 use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use tracing::{error, info, warn};

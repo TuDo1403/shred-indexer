@@ -14,7 +14,7 @@ alloy = { workspace = true, features = ["std", "serde"] }
 risex-abi.workspace = true
 risex-feed.workspace = true
 rise-order.workspace = true
-risex-source.workspace = true
+rise-source.workspace = true
 risex-state.workspace = true
 risex-store.workspace = true
 risex-testkit.workspace = true

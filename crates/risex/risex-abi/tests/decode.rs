@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use alloy::primitives::{Address, B256, Bytes, Log, b256};
+use rise_source::{Block, parse_envelope};
 use risex_abi::{DecodeError, Event, decode, event_name};
-use risex_source::{Block, parse_envelope};
 
 fn fixture() -> Block {
     let path = concat!(

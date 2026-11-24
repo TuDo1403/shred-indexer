@@ -11,7 +11,7 @@ around it is described in [`docs/architecture.md`](../../../docs/architecture.md
 ## Boundaries
 
 - **Depends on** (`Cargo.toml`): `rise-log` (`Reader`, `LogError`), `risex-state` (`State`, `Inexact`),
-  `risex-store` (snapshot encoding, `read_compatible`, `CONTRACTS_TAG`), `risex-source` (`Block`,
+  `risex-store` (snapshot encoding, `read_compatible`, `CONTRACTS_TAG`), `rise-source` (`Block`,
   `TxLogs`), `zstd`, `serde` / `serde_json`, `alloy` primitives, `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer` (`start.rs`: `History`, `offer`, `add_anchor`; `sealed.rs`:
   `record_stop`, `write_snapshot`; `backfill.rs`: `fill_snapshots_with`); `bin/risex-audit` (`history.rs`,

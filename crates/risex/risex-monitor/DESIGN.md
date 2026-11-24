@@ -14,7 +14,7 @@ moved unchanged (`docs/audit/2026-11-structure.md`). The mechanism is described 
 - **Depends on** `risex-feed`, `risex-state`, `risex-views`, `eyre`, `serde`, `serde_json` and `tracing` (`Cargo.toml`).
 - **Why it is not part of `risex-views`:** it starts threads, reads a clock and opens a file, which `risex-views`
   must not (`docs/architecture.md`, layering).
-- **Must not depend on** a binary, on `risex-reducer`, on `rise-order`, or on `risex-source`.
+- **Must not depend on** a binary, on `risex-reducer`, on `rise-order`, or on `rise-source`.
 - **Used by** `bin/risex-indexer` (`options.rs`, `drive/`, `pending.rs`, `run.rs`, `sealed.rs`, `main.rs`, and the tests and the `width` bench), which re-exports, which re-exports `monitor`
   and `latency` under their old paths (`src/lib.rs`).
 

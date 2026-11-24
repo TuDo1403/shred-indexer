@@ -10,6 +10,7 @@ use common::{
     ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, options, own_snapshot, paths,
     state, with_snapshot_block,
 };
+use rise_source::shred::StreamStats;
 use risex_indexer::{
     drive::{Step, drive, drive_steps},
     run::BookConfigs,
@@ -17,7 +18,6 @@ use risex_indexer::{
     start::choose_start,
     status::{Status, check_accounts, marks},
 };
-use risex_source::shred::StreamStats;
 use tokio::sync::mpsc;
 
 struct NoBook;

@@ -15,13 +15,13 @@
 mod common;
 
 use common::{env, monitor_options};
+use rise_source::Block;
 use risex_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
     full::{full_path, read_full, write_full},
 };
 use risex_indexer::monitor::{Monitor, MonitorOptions};
-use risex_source::Block;
 use risex_state::state::State;
 use risex_views::{At, RiskRecord, Update};
 use std::{

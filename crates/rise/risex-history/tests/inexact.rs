@@ -5,9 +5,9 @@ use alloy::{
     primitives::{Address, B256, Log, Uint, address},
     sol_types::SolEvent,
 };
+use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_history::{InexactAt, apply_block, apply_block_reporting};
-use risex_source::{Block, TxLogs};
 use risex_state::{
     book::Book,
     reduce::Inexact,

@@ -11,7 +11,7 @@ it is described in [`docs/architecture.md`](../../../docs/architecture.md).
 
 - **Depends on** `bincode`, `serde`, `alloy` (`B256`, `Keccak256`) and `thiserror` (`Cargo.toml`); no other
   workspace crate.
-- **Used by** `bin/risex-indexer` (`src/start.rs` reads the run's own snapshot; `src/sealed/snapshots.rs` and
+- **Used by** `crates/rise/rise-engine` (`src/start.rs` reads the run's own snapshot; `src/sealed/snapshots.rs` and
   `src/run.rs` write), `crates/rise/rise-history` (`src/engine.rs`, `src/files.rs`: anchors and derived snapshots,
   kept compressed through `encode` and `decode`), `bin/risex-audit`, and tests and benchmarks of other crates
   that load a fixture state.

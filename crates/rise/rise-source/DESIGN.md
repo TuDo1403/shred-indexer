@@ -53,7 +53,7 @@ must not be restyled here (`src/shred/mod.rs`, module header).
   reads ahead how far the chain is; it does nothing by default and nothing in this crate overrides it.
 - `SourceError`: `NotYetAvailable(block)` (retrying later can succeed), `Malformed { block, reason }`,
   `Transport(String)`, `Timeout { block, seconds }`. This crate never constructs `Timeout`; the binary does
-  (`bin/risex-indexer/src/drive.rs`, `main.rs`).
+  (`crates/rise/rise-engine/src/drive.rs`, `bin/risex-indexer/src/main.rs`).
 - `parse_envelope(number, json)` and `write_envelope(number, hash, timestamp, receipts)`: the recording
   format. Parsing what was written gives an equal `Block`.
 - `block_from_rpc(number, receipts, header)`: builds a block from the two raw JSON-RPC results, with every
@@ -164,7 +164,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 
 | What | How it shows | What the caller does |
 |---|---|---|
-| The node does not have the block yet; a recording file is missing | `SourceError::NotYetAvailable` | Waits and asks again (`bin/risex-indexer/src/drive/fetch.rs`, `ahead.rs`) |
+| The node does not have the block yet; a recording file is missing | `SourceError::NotYetAvailable` | Waits and asks again (`crates/rise/rise-engine/src/drive/fetch.rs`, `ahead.rs`) |
 | A response that does not parse, is for another block, is cut short, or mixes two blocks | `SourceError::Malformed` with the reason and field | The crate does not retry; the caller decides |
 | The HTTP request fails; a file cannot be read for another reason | `SourceError::Transport` | The same |
 | The connection fails, closes, errors, stalls on connect or is silent for 5 s | `StreamItem::Disconnected { bytes, seconds, reason }`, then `Connected` after the backoff; the reason has no credentials of the URL | `drive.rs` logs it at `warn` and goes on |
@@ -194,7 +194,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
 
 There is no `shortcut:` or `Diverges:` comment in this crate.
 
-- **A reorganisation is seen only with a source that knows the parent hash:** `Block::parent_hash` is `Some` from `RpcSource` and `None` from the event log and recordings (`bin/risex-indexer/src/sealed.rs` compares it).
+- **A reorganisation is seen only with a source that knows the parent hash:** `Block::parent_hash` is `Some` from `RpcSource` and `None` from the event log and recordings (`crates/rise/rise-engine/src/sealed.rs` compares it).
   (`2026-11-live-ordering.md`, section 5).
 - **The gap and reconnect paths were not seen on mainnet** in the recorded runs; they rest on the unit
   tests here and on the orderer's tests (`2026-11-live-ordering.md`, section 5).

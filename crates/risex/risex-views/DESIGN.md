@@ -14,7 +14,7 @@ it is in [`docs/architecture.md`](../../../docs/architecture.md) §5; "the spec"
 
 - **Depends on** `risex-state` and `alloy` primitives only (`Cargo.toml`). `risex-abi`,
   `rise-source`, `rise-store`, `risex-testkit` and `criterion` are test and benchmark dependencies.
-- **Used by** `risex-monitor` (`src/monitor.rs`, `src/monitor/consumer.rs`), `bin/risex-indexer` (`src/pending.rs`) and
+- **Used by** `risex-monitor` (`src/monitor.rs`, `src/monitor/consumer.rs`), `bin/risex-indexer` (`src/glue.rs`, which drives the monitor for the engine's pending side) and
   `bin/risex-audit` (`src/views.rs`, the comparison with the chain's views).
 - **Pure.** Every function reads a `&State` or its own data. The one `&mut State` is
   `Publisher::note_tx` and `after_tx`, which drain the state's touched lists (`State::take_touched_into`);

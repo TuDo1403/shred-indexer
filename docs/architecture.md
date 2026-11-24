@@ -37,10 +37,13 @@ crates/
     rise-store      the snapshot file of one state
     rise-log        the event log: every sealed block's logs, append-only
     rise-history   the state at any past block, from anchors and the log
+    rise-plugin     the seam: the `Dapp`, `Plugin`, `Worker` and `Codec` traits and the effects a worker raises
+    rise-engine     the run loop over any dapp: the follow loop, the pending and sealed sides, the start state, snapshots,
+                    status, the service loop (the dapp's side is `Glue`; the pending-side monitor is `Observer`)
   risex/   (the RISEx dapp)
     risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
     risex-config    tracked contracts, token decimals, which contracts version applies from which block
-    risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
+    risex-monitor   the liquidatable monitor's shard threads, runner and consumer
     risex-dapp      the apply-and-report step over a state and the exact settling of marks, shared by both binaries
     risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
     risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
@@ -50,7 +53,7 @@ crates/
   dev/   (dev kits)
     risex-testkit   the replay fixture and the builders over it, for tests and benchmarks only
 bin/
-  risex-indexer   the service: run, follow, backfill, index, scan
+  risex-indexer   the service binary: the commands, and RISEx's side of the engine (`glue.rs`)
   risex-audit     everything that checks the above against the chain
   risex-watch     feed-watch: the first consumer of the feed, reports health changes and accounts below zero
 ```

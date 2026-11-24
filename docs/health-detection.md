@@ -4,7 +4,7 @@ How the indexer finds the accounts below their maintenance margin, what that cos
 and how it compares with `risex-liquidator`, the Go backend and other exchanges. Figures are the recorded
 ones (`docs/audit/2026-11-liquidatable-monitor.md`, `2026-11-monitor-loop-cost.md`,
 `2026-11-hot-loop-split.md`); nothing here is a new measurement. Code: `crates/risex/risex-views`
-(`risk.rs`, `publish.rs`, `shard.rs`, `wake.rs`), driven from `bin/risex-indexer/src/pending.rs`.
+(`risk.rs`, `publish.rs`, `shard.rs`, `wake.rs`), driven from `crates/rise/rise-engine/src/pending.rs` through `Watch` (`bin/risex-indexer/src/glue.rs`).
 
 Names: the **exact recheck** and the **wake filter** were called step B and step C in the plans and audit
 documents, and still are in some code comments and test names.

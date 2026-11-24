@@ -11,9 +11,11 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 
 ## Boundaries
 
-**Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
-`risex-monitor`, `rise-order`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `rise-history`,
-`risex-index`.
+**Crates joined** (`Cargo.toml`): `rise-engine`, `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
+`risex-monitor`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `rise-history`,
+`risex-index`. The loop that runs a dapp (both sides, the start, the status, the service loop) is
+[`rise-engine`](../../crates/rise/rise-engine/DESIGN.md); this crate is RISEx's side of it (`src/glue.rs`) and the
+commands. File names below that begin `rise-engine/src` are in that crate.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
 | Endpoint | Flag | Used by | For |
@@ -25,10 +27,10 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | Path | Read by | Written by |
 |---|---|---|
 | `--config`, `--versions` (default `config/versions.toml`) | `run`, `follow`, `backfill`, `scan` | never |
-| `--snapshot` | `run` (`start.rs`) | never |
+| `--snapshot` | `run` (`rise-engine/src/start.rs`) | never |
 | `--layout`, `--roots`, `--relayers` | `run --import` (`import.rs`) | never |
 | `--out-snapshot` | | `run`: every `--snapshot-every` sealed blocks and at the end; with `--import`, first the imported state |
-| `--out/errors.jsonl`, `--out/inexact.jsonl` | | `run`, at the end (`run.rs::write_outputs`) |
+| `--out/errors.jsonl`, `--out/inexact.jsonl` | | `run`, at the end (`rise-engine/src/run.rs::write_outputs`) |
 | `--log` directory | `run` (start state), `backfill`, `index` | `run`: segments through `rise-log`'s writer, history snapshots, an anchor, a recorded stop. `backfill`: whole sealed segments, never `open.rxl`; with `--replay`, history snapshots and stops. `index`: `<log>/index` only |
 | `--monitor-out` | | `run --monitor`: JSON lines (`risex-monitor/src/monitor/consumer.rs`) |
 | `--record` directory; `--out` file | | `scan --rpc`: `<number>.json` per block; `follow`, `backfill`, `index`: a copy of the report |
@@ -36,10 +38,10 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | Thread (`run`) | Created in | Runs |
 |---|---|---|
 | main runtime (`#[tokio::main]`) | `main.rs` | the shred stream task, the signal task, the sealed fetch and `Ahead`'s read-ahead tasks, the sealed side |
-| `pending` (8 MiB stack, current-thread runtime) | `pending.rs::on_own_thread` | `drive`, the orderer, the pending reducer, the monitor's publisher and a direct shard |
+| `pending` (8 MiB stack, current-thread runtime) | `rise-engine/src/pending.rs::on_own_thread` | `drive`, the orderer, the pending reducer, the monitor's publisher and a direct shard |
 | `monitor-shard-N` | `risex-monitor`, `monitor.rs::Monitor::start`, when `--shards` is above 1 | one `Shard` each |
 | `monitor-consumer` | `Monitor::start` | `consumer.rs::consume` |
-| blocking pool | `main.rs`, `sealed/snapshots.rs`, `run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
+| blocking pool | `main.rs`, `sealed/snapshots.rs`, `rise-engine/src/run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
 | event log writer | `rise_log::spawn` | appends and syncs (architecture §7) |
 
 `follow` runs on the main runtime only. `RunOptions::pending_thread` is always `true` in the binary; most
@@ -53,7 +55,7 @@ standard output.
 |---|---|---|
 | `scan --config F (--dir D \| --rpc U) --from N --to N [--record D]` | Sorts every log of a block range into decoded, undecodable from a tracked contract, or from an untracked contract. | A text report. 1 if a tracked contract emitted a log that does not decode. Stops early at a block the source lacks. |
 | `follow --config F --ws U --rpc U [--seconds N] [--out F]` | Follows the chain with a digest as the state and checks every seal. | JSON `FollowReport`. 1 if pending ever differed from a block at its seal or from sealed at the end; an error if a block did not seal within the drain. |
-| `run` (flags below) | The service: catch up, follow shreds, check, log, snapshot. | JSON `RunReport`. 0 when `RunReport::ok`; 2 when the run ended itself on a cause and wrote no state; 3 when the drain ended with blocks unsealed; 1 otherwise (`run.rs::exit_code`). |
+| `run` (flags below) | The service: catch up, follow shreds, check, log, snapshot. | JSON `RunReport`. 0 when `RunReport::ok`; 2 when the run ended itself on a cause and wrote no state; 3 when the drain ended with blocks unsealed; 1 otherwise (`rise-engine/src/run.rs::exit_code`). |
 | `backfill --config F --log D --rpc U [--versions F] [--floor N] [--ceiling N] [--concurrency 32] [--segment-blocks 1000] [--once] [--idle 60] [--out F]` | Fills the log from an archive node, newest gap first, as whole sealed segments. | JSON `BackfillReport`. 1 if a segment could not be fetched. |
 | `backfill --replay [--history-every 3600]` | Replays the log from its anchors, writes history snapshots, confirms each opened market's grid. | JSON `ReplayReport`. 1 if a range stopped. |
 | `index --log D [--once] [--idle 60] [--out F]` | Keeps `<log>/index` up to date with the sealed segments. | JSON report. An error if the log cannot be read or the store written. |
@@ -61,13 +63,13 @@ standard output.
 
 An error returned from `main` ends the process with exit code 1. Flags of `run` (`main.rs::RunArgs`):
 
-- `--snapshot F`, `--log D`: at least one is required; with both, the newer state is taken (`start.rs`).
+- `--snapshot F`, `--log D`: at least one is required; with both, the newer state is taken (`rise-engine/src/start.rs`).
 - `--on-error stop|continue` (default `stop`): what a stop cause does.
 - `--snapshot-every N` (default 600; 0 writes at the end only); `--history-every N` (default 3,600; needs
   `--log`; 0 writes none); `--log-segment-blocks N` (default 1,000); `--log-queue N` (default 600).
 - `--seconds N`: a time limit; it counts as the first stop signal, never as the second (`main.rs::signals`).
 - `--monitor`, with `--shards N` (default 1, at most 256), `--monitor-batch N` (default 32),
-  `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`, and `--feed F` with `--feed-size N` (default 64 MiB; both need `--monitor`) and `--feed-full-every N` (default 10; needs `--feed`; 0 writes none): every update the monitor's publisher emits is also written into a ring in F for readers in other processes, and the sealed side writes every N sealed blocks the full set of its own state beside it, `F.full`, so that a reader can start late or recover from a lap (`crates/rise/risex-feed/DESIGN.md`; `src/sealed/snapshots.rs`).
+  `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`, and `--feed F` with `--feed-size N` (default 64 MiB; both need `--monitor`) and `--feed-full-every N` (default 10; needs `--feed`; 0 writes none): every update the monitor's publisher emits is also written into a ring in F for readers in other processes, and the sealed side writes every N sealed blocks the full set of its own state beside it, `F.full`, so that a reader can start late or recover from a lap (`crates/rise/risex-feed/DESIGN.md`; `rise-engine/src/sealed/snapshots.rs`).
 
 ## Modules
 
@@ -76,34 +78,35 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
 | `src/lib.rs` | The module list and the re-export of `latency` and `monitor` from `risex-monitor`. |
 | `src/api.rs` | The `api` command: the routes, query parsing, the error bodies and statuses, the slow-request log, the refresh thread; `src/openapi.json` is the hand-written description it serves. |
-| `src/start.rs` | `find_start` and `choose_start`: the own snapshot or the newest state the event log reaches. |
+| `rise-engine/src/start.rs` | `find_start` and `choose_start`: the own snapshot or the newest state the event log reaches. |
 | `src/import.rs` | `run --import`: `start_or_import`, `import_at_tip`, `import_start`, `save_and_start`, `refuse_failed_books`. |
-| `src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the stop and the drain; the latency stages and `FollowReport` are in `drive/report.rs` and the sealed fetch in `drive/fetch.rs`. |
-| `src/drive/report.rs` | `LatencyReport`, `Stages`, `LeadTimes`, `SlowCall`, `SlowShred`, `FollowReport`: the loop's report and latency bookkeeping. |
-| `src/drive/fetch.rs` | The sealed fetch: `fetch`, `block_in_time`, the timeout, back-off and stall accounting (`FetchStats`). |
-| `risex-monitor/src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
-| `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
+| `rise-engine/src/drive.rs` | The loop shared by `follow` and `run`: shreds and sealed blocks into the `Orderer`, its output to a callback, the stop and the drain; the latency stages and `FollowReport` are in `drive/report.rs` and the sealed fetch in `drive/fetch.rs`. |
+| `rise-engine/src/drive/report.rs` | `LatencyReport`, `Stages`, `LeadTimes`, `SlowCall`, `SlowShred`, `FollowReport`: the loop's report and latency bookkeeping. |
+| `rise-engine/src/drive/fetch.rs` | The sealed fetch: `fetch`, `block_in_time`, the timeout, back-off and stall accounting (`FetchStats`). |
+| `rise-engine/src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
+| `rise-engine/src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
 | `risex-dapp/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. The pending side's `Risex` holds one (`Risex::exact`); the sealed side keeps its own beside its `Risex`. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
 | `risex-dapp/src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply` and `rise_plugin::Dapp`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
-| `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. The options and report types are in `options.rs` and re-exported here; `confirm_grid` is in `grid.rs`. |
-| `src/options.rs` | `RunPaths` and its lock, `OnError`, `RunOptions`, `ExactFiles`, `BookConfigs`, `Stopped`, `RunReport`: the types both sides of a run share (re-exported by `run.rs`). |
+| `rise-engine/src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. The options and report types are in `rise-engine/src/options.rs`; `confirm_grid` is in `grid.rs`. |
+| `rise-engine/src/options.rs` | `RunPaths` and its lock, `OnError`, `RunOptions`, `RunReport` (generic over the dapp's report and the observer's): the types both sides of a run share. |
 | `src/grid.rs` | `confirm_grid` and the `GRID_*` limits: the grid check of a new market, with retries, for the sealed side, the storage read and `backfill`. |
-| `src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |
-| `src/sealed.rs` | `SealedSide`: applies sealed blocks, pushes them to the log, finds causes, records the stop, starts snapshots. `ToSealed`, `Progress`. |
-| `src/sealed/causes.rs` | `SealedSide::causes`: what a block did that makes the sealed state untrustworthy. |
-| `src/sealed/snapshots.rs` | `SealedSide::snapshots` and the snapshot writers (`write_snapshot`, `write_history_snapshot`, `reap`). |
+| `rise-engine/src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |
+| `rise-engine/src/sealed.rs` | `SealedSide`: applies sealed blocks, pushes them to the log, finds causes, records the stop, starts snapshots. `ToSealed`, `Progress`. |
+| `src/glue.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes` (what a block did that makes the sealed state untrustworthy), the settling of marks from the node, the status figures, the rows, `RisexReport`; `Watch`, the monitor as the engine's `Observer`; `BookConfigs`, `ExactFiles`. |
+| `src/start.rs` | The engine's `find_start` and `choose_start` bound to RISEx's reducer and the labels of its log. |
+| `rise-engine/src/sealed/snapshots.rs` | `SealedSide::snapshots` and the snapshot writers (`write_snapshot`, `write_history_snapshot`, `reap`). |
 | `risex-monitor/src/monitor.rs` | `Monitor`: publisher, runners (direct or threads), queues, overflow and recovery, `MonitorReport`. |
 | `risex-monitor/src/monitor/runner.rs` | The runners: direct or one thread per shard, and the outbox that delivers changes. |
 | `risex-monitor/src/monitor/consumer.rs` | The consumer thread: one JSON line per change or unit, a line when the doubt changes, counts. |
-| `src/follow.rs` | `Digest`, `SealCheck` and the `follow` command's run. |
+| `rise-engine/src/follow.rs` | `Digest`, `SealCheck` and the `follow` command's run. |
 | `src/backfill.rs` | The fetch pass (`missing`, `run`) and the replay pass (`replay`). |
 | `src/scan.rs` | The `scan` command and its report. |
 
 ## How it works
 
-### Choosing the start state (`start.rs`)
+### Choosing the start state (`rise-engine/src/start.rs`)
 
 `choose_start` runs on a blocking thread before the shred stream starts. It reads the own snapshot (a
 missing file is a first start; one that does not read is set aside with a warning) and opens the history of
@@ -112,7 +115,7 @@ history as a replay base. The own snapshot is taken when history reaches no late
 because it costs no replay. Otherwise history's newest state is taken. An own snapshot that no state range
 holds is registered as an anchor; failing to register it is logged and does not stop the run. With neither,
 `find_start` returns `None`, unless the log is there and cannot be read, which is an error naming why. A run
-then fails, naming `risex-audit bootstrap`, or with `--import` imports the chain's state. `run.rs::check_start`
+then fails, naming `risex-audit bootstrap`, or with `--import` imports the chain's state. `rise-engine/src/run.rs::check_start`
 then refuses a snapshot of another chain, a sealed queue of 0, and a snapshot whose block hash is not the
 endpoint's.
 
@@ -144,7 +147,7 @@ must allow the import (25 minutes is more than any measured) or use a separate s
 node has not answered in 60 s is retried, so a node that accepts connections and answers none cannot hang the
 start; after three retries `Patient` waits 30 s and tries again, for an hour, and then the run fails.
 
-### `drive` and the latency stages (`drive.rs`)
+### `drive` and the latency stages (`rise-engine/src/drive.rs`)
 
 `drive` owns an `Orderer` starting at the snapshot's block + 1 and one biased `select!`: the stop, the end of
 the drain, a shred, a fetched sealed block, a one-minute status line.
@@ -164,7 +167,7 @@ the stream may hold), `shred_to_applied` (socket read to the callback having ret
 the shred released), `on_tx`, `on_seal`, `on_rollback`, `fetch_poll` and `tail_shred_late`. The report
 names the 16 slowest shreds and transactions and the 8 slowest seals.
 
-### Two sides and one channel (`pending.rs`, `sealed.rs`, `run.rs`)
+### Two sides and one channel (`rise-engine/src/pending.rs`, `rise-engine/src/sealed.rs`, `rise-engine/src/run.rs`)
 
 `run` clones the start state into a pending and a sealed `Risex`, and creates one `mpsc` channel of
 `sealed_queue` messages (`ToSealed`) and a shared `sealed::Progress`.
@@ -192,10 +195,10 @@ and `stopped` (block and transaction of the cause the run ended on). The pending
 seal: a suspect period of the monitor ends only when `cleared` has reached the block it began at
 (`Monitor::sealed_through`). At the end it reads `stopped` and tells the monitor (`Monitor::stopped`).
 
-### Stop causes and `--on-error` (`sealed.rs::causes`)
+### Stop causes and `--on-error` (`glue.rs::RisexGlue::causes`)
 
 Three things make the sealed state untrustworthy: a reducer error on it, a log of a tracked contract that
-does not decode, and a market opened on a grid the order book does not store (`run.rs::confirm_grid`: up to
+does not decode, and a market opened on a grid the order book does not store (`rise-engine/src/run.rs::confirm_grid`: up to
 5 `getBookConfig` calls at the sealing block's hash, 10 s in all). With `stop` the first cause by
 transaction index becomes `RunReport::stopped_on` and the sealed side ends; dropping its receiver ends the
 pending side at its next item and ends the drain; no snapshot is written. With `continue` each cause is
@@ -228,7 +231,7 @@ blocks), `note_tx` (publishes at `batch` transactions) and `flush` (end of a bur
 
 `main.rs::signals` counts Ctrl-C, SIGTERM and the expiry of `--seconds`: the first count is `stop`, the
 second `hurry`. In the threaded mode both cross to the pending thread over oneshot channels whose senders
-`run` keeps until the pending side has ended (`pending.rs::forward`). At the stop `drive` fixes `last_block`
+`run` keeps until the pending side has ended (`rise-engine/src/pending.rs::forward`). At the stop `drive` fixes `last_block`
 at the pending tip, takes shreds of that block and no later one, and keeps fetching until nothing pending is
 unsealed. `hurry`, or `DRAIN_TIMEOUT` (60 s), ends the drain where the sealed side stands; `unsealed` then
 names the blocks left and the exit code is 3. `follow` has no `hurry` and treats an unfinished drain as an
@@ -254,16 +257,16 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 
 ## Invariants
 
-1. A sealed block is never skipped by the sealed side: the send waits on a full channel (`pending.rs`;
+1. A sealed block is never skipped by the sealed side: the send waits on a full channel (`rise-engine/src/pending.rs`;
    `tests/split_thread.rs::a_full_queue_makes_a_threaded_pending_side_wait_and_loses_nothing`).
-2. A rollback's copy is the sealed state after exactly the blocks sent before the request (`sealed.rs`;
+2. A rollback's copy is the sealed state after exactly the blocks sent before the request (`rise-engine/src/sealed.rs`;
    `tests/split.rs::a_rollback_waits_for_the_sealed_side`).
 3. A run ends in the state a reference `Follower<Risex>` ends in, joined and threaded
    (`tests/split.rs::the_split_ends_where_the_follower_does`, `tests/split_thread.rs`).
-4. After a stop cause nothing is applied or logged and no snapshot is written (`run.rs::write_outputs`;
+4. After a stop cause nothing is applied or logged and no snapshot is written (`rise-engine/src/run.rs::write_outputs`;
    `tests/split.rs::nothing_after_a_stop_cause_is_applied_or_logged`).
 5. A stop is recorded in the log directory before the reports, also with `continue`, and no history
-   snapshot follows it (`sealed.rs::on_block`;
+   snapshot follows it (`rise-engine/src/sealed.rs::on_block`;
    `tests/run.rs::the_stop_is_recorded_before_the_reports_are_written`).
 6. A snapshot is of the block in its header (`tests/split.rs::a_snapshot_is_of_the_block_it_is_named_for`).
 7. A pending-only error does not stop the run (`tests/run.rs::pending_only_error_does_not_stop`).
@@ -277,7 +280,7 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 11. The consumer is not told "settled" before the sealed side passed the block that made the state suspect,
     and a run ended on a cause leaves the consumer told the state is suspect (`tests/monitor_split.rs`).
 12. Nothing noted is published from the stand-in after a rollback that did not complete
-    (`pending.rs::finish_monitor` and its unit test).
+    (`rise-engine/src/pending.rs::finish_monitor` and its unit test).
 13. The sealed fetch never runs on the pending thread
     (`tests/split_thread.rs::fetches_do_not_run_on_the_pending_thread`).
 14. The backfill never touches `open.rxl` and leaves no partial segment
@@ -297,16 +300,16 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 - **A rollback's old state is freed on the sealed side, after the answer.** `clone_from` into the old state
   was measured and not kept: it drops the old state before answering (hot-loop-split §8).
 - **Stop by default.** "A state that can no longer be trusted is not followed further and not saved";
-  `continue` is "for a verification run that has to see everything that goes wrong" (`run.rs` header). With
+  `continue` is "for a verification run that has to see everything that goes wrong" (`rise-engine/src/run.rs` header). With
   `continue` the first cause condemns the run and `cleared` stands still from there (`Progress::condemn`);
   hot-loop-split §8 first ruled that it advances, and the code does not. The stop is
   recorded either way, because a replay of the log cannot see an unconfirmed grid or an undecodable log
-  (`sealed.rs::on_block`).
+  (`rise-engine/src/sealed.rs::on_block`).
 - **The grid is read by block hash**, so it is the grid of the block applied (`books.rs`), and the call is
   bounded because an unanswered one hung the run (hardening §7). The read exists because `OpenMarket` does
   not carry the stored grid (hardening §4).
 - **Read-ahead of 16 while behind, 1 at the tip**: one block at a time would barely outrun the chain, and
-  polling the tip should cost one request (`ahead.rs`).
+  polling the tip should cost one request (`rise-engine/src/ahead.rs`).
 - **`RunReport::ok` needs at least half of the blocks after catch-up sealed from shreds**: a run whose
   stream was starved for half an hour had reported ok (hardening §2).
 - **The monitor's batch is 32, flushed at the end of a burst and not by a timer.** 32 met the 3 µs average
@@ -316,7 +319,7 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
   direct call**, since a thread costs the loop a hand-over and wins only above a measured per-move cost
   ([liquidatable-monitor §3, §4](../../docs/audit/2026-11-liquidatable-monitor.md)).
 - **`follow` checks at every seal and at the end.** The end check alone "would prove little: a rollback
-  copies sealed over pending and so hides any difference before it" (`follow.rs` header).
+  copies sealed over pending and so hides any difference before it" (`rise-engine/src/follow.rs` header).
 - **The backfill writes whole segments from receipts, newest gap first, and relists after every segment.**
   A logs-based fetch moves more data for the same node time; relisting came from a test where a new gap
   waited behind the old range ([backfill §7, §9](../../docs/audit/2026-11-backfill.md)).
@@ -327,7 +330,7 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 
 | What goes wrong | How it shows | What the operator does |
 |---|---|---|
-| A stop cause on the sealed state | `ERROR ... the sealed state cannot be trusted: stopping`; exit 2; `stopped_on`; `errors.jsonl`; the stop in the log directory's coverage | Restart from a fresh `risex-audit bootstrap`; an undecodable log is how a contract upgrade shows (`run.rs`) |
+| A stop cause on the sealed state | `ERROR ... the sealed state cannot be trusted: stopping`; exit 2; `stopped_on`; `errors.jsonl`; the stop in the log directory's coverage | Restart from a fresh `risex-audit bootstrap`; an undecodable log is how a contract upgrade shows (`rise-engine/src/run.rs`) |
 | A sealed block whose parent is not the last block applied | `ERROR ... the sealed state cannot be trusted: stopping` with both hashes; exit 2, whatever `--on-error` says; nothing of the block is applied or logged | Find out which fork the endpoint serves, then restart from the snapshot |
 | `--on-error continue` past a cause | one `WARN ... no snapshot is written from here`; no periodic or final snapshot, and the monitor is told the state is suspect for good | Restart from the last snapshot (the one before the cause) |
 | A monitor shard or consumer thread ends, or a write of the verdicts fails | `shards_dead`, `consumer_gone`, `panicked`, `write_errors` in the monitor report (`ok()` is false); a dead shard ends the run with an error naming it | Restart; the verdicts had stopped |
@@ -350,13 +353,14 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 ## Tests and proofs
 
 Unit tests in `src/`: `main.rs` (a SIGTERM stops, a second hurries, the time limit never hurries),
-`latency.rs` (bucket bounds and quantiles), `pending.rs` (invariant 12; a panic on the thread is an error).
+`rise-engine/src/latency.rs` (bucket bounds and quantiles), `rise-engine/src/pending.rs` (invariant 12; a panic on the thread is an error).
 
 | File under `tests/` | Proves |
 |---|---|
 | `common/mod.rs` | Shared fixtures: shreds and a sealed source built from the same blocks. |
 | `follow.rs` | `drive` and `SealCheck`: seals from shreds, a corrupted shred rolled back, catch-up without shreds, the drain, stream gaps, late shreds, fetch counters, each latency stage, a slow or panicking source. |
 | `run.rs` | The reducer in the follower; every stop cause with `stop` and `continue`; the start checks; grid calls that differ, fail or hang; `Ahead`; periodic and final snapshots; signals; `ok()`; the event log and history snapshots; a start from history. |
+| `sides.rs` | The pending side against a sealed side that takes nothing and an observer cut off by a rollback; the copy a rollback hands pending keeps its switches. |
 | `split.rs`, `split_thread.rs` | The two sides against a reference follower, joined and threaded (invariants 1 to 6, 13); signals reaching the thread; a stop cause on a silent chain; a sealed-side panic. |
 | `start.rs` | Every branch of `choose_start`, including a damaged log and a stop that is not replayed through; `find_start` with nothing on disk and with a damaged log. |
 | `import.rs` | The import on an empty chain written, anchored and read back; a failed book writes nothing; an import is never reached when a state is found. The live import is `docs/audit/2026-11-start-from-scratch.md`. |

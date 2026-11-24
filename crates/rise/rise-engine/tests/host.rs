@@ -1,0 +1,293 @@
+//! The host over a toy dapp and plugin: what it does is the same for any plugin, which `bin/risex-indexer`'s
+//! monitor tests show for the real one. Here the frames a worker sees are the plugin's records and the host's
+//! own, in order; a batch is extracted once and never spans a block; a dead worker ends the run only when the
+//! plugin is critical.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use alloy::primitives::B256;
+use rise_engine::host::{Host, HostOptions, Slot, SlotOptions};
+use rise_plugin::{Applied, At, Dapp, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
+use rise_source::TxLogs;
+
+/// The state is the number of transactions applied; every one touches it.
+#[derive(Clone)]
+struct Counter {
+    count: u64,
+    touched: bool,
+}
+
+impl Dapp for Counter {
+    type State = u64;
+    type Touched = bool;
+
+    fn reducer_version() -> String {
+        "counter-1".into()
+    }
+    fn new(state: u64) -> Self {
+        Self {
+            count: state,
+            touched: false,
+        }
+    }
+    fn state(&self) -> &u64 {
+        &self.count
+    }
+    fn into_state(self) -> u64 {
+        self.count
+    }
+    fn apply(&mut self, _block: u64, _ts: u64, _tx: &TxLogs, _words: Option<&str>) -> Applied {
+        self.count += 1;
+        self.touched = true;
+        Applied::default()
+    }
+    fn begin_block(&mut self, _block: u64, _ts: u64) {}
+    fn stand_in(&self) -> Self {
+        Self::new(0)
+    }
+    fn copy_for(&self, _old: &Self) -> Self {
+        self.clone()
+    }
+    fn report_touched(&mut self, _on: bool) {}
+    fn take_touched_into(&mut self, into: &mut bool) {
+        *into = std::mem::take(&mut self.touched);
+    }
+}
+
+/// What a worker saw, as text, shared with the test.
+type Seen = Arc<Mutex<Vec<String>>>;
+
+struct Toy<const CRITICAL: bool> {
+    touched: bool,
+    seen: Seen,
+}
+
+struct Watcher {
+    seen: Seen,
+    /// A frame that makes the worker panic: its thread ends.
+    die_at: Option<u64>,
+}
+
+impl Worker for Watcher {
+    type Record = u64;
+    type Output = ();
+
+    fn on(&mut self, frame: Frame<u64>, _fx: &mut Effects<()>) {
+        if let Frame::Record(count) = &frame
+            && self.die_at == Some(*count)
+        {
+            panic!("the worker was asked to die");
+        }
+        self.seen.lock().unwrap().push(match frame {
+            Frame::Record(count) => format!("record {count}"),
+            Frame::Commit(at) => format!("commit {}.{}", at.block, at.tx),
+            Frame::Suspect(at) => format!("suspect {}.{}", at.block, at.tx),
+            Frame::Settled => "settled".into(),
+            Frame::Reset => "reset".into(),
+            Frame::Time { .. } => "time".into(),
+        });
+    }
+}
+
+impl<const CRITICAL: bool> Plugin<Counter> for Toy<CRITICAL> {
+    type Record = u64;
+    type Worker = Watcher;
+    const NAME: &'static str = "toy";
+    const CRITICAL: bool = CRITICAL;
+    const WANTS_TIME: bool = true;
+
+    fn note(&mut self, tx: &TxView<'_, Counter>) {
+        self.touched |= *tx.touched;
+    }
+    fn extract(&mut self, s: &u64, out: &mut Vec<u64>) {
+        if std::mem::take(&mut self.touched) {
+            out.push(*s);
+        }
+    }
+    fn full(&mut self, s: &u64, keys: &Keys, out: &mut Vec<u64>) {
+        if keys.owns(*s) {
+            out.push(*s);
+        }
+    }
+    fn route(r: &u64) -> Route {
+        Route::To(*r)
+    }
+    fn worker(&self) -> Watcher {
+        Watcher {
+            seen: Arc::clone(&self.seen),
+            die_at: None,
+        }
+    }
+}
+
+fn options(workers: usize) -> SlotOptions {
+    SlotOptions {
+        workers,
+        queue: 8,
+        worker_queue: 64,
+        out: None,
+        hold: None,
+        worker_hold: None,
+    }
+}
+
+fn started<const C: bool>(batch: usize) -> (Host<Counter>, Counter, Seen) {
+    let seen = Seen::default();
+    let plugin = Toy::<C> {
+        touched: false,
+        seen: Arc::clone(&seen),
+    };
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(plugin, options(1));
+    let host = Host::start(vec![Box::new(slot)], &HostOptions { batch }, &mut dapp).unwrap();
+    (host, dapp, seen)
+}
+
+fn tx(dapp: &mut Counter, host: &mut Host<Counter>, block: u64, index: u32) {
+    let logs = TxLogs {
+        tx_index: index,
+        tx_hash: B256::ZERO,
+        from: Default::default(),
+        first_log_index: 0,
+        logs: Vec::new(),
+    };
+    host.before_tx(dapp, block);
+    dapp.apply(block, 0, &logs, None);
+    host.note_tx(dapp, &logs, false, At { block, tx: index }, None);
+}
+
+fn seen(seen: &Seen) -> Vec<String> {
+    seen.lock().unwrap().clone()
+}
+
+#[test]
+fn a_batch_is_extracted_once_and_never_spans_a_block() {
+    let (mut host, mut dapp, log) = started::<true>(3);
+    for index in 0..4 {
+        tx(&mut dapp, &mut host, 1, index);
+    }
+    // Three transactions made a batch; the fourth waits.
+    assert_eq!(host.pending_notes(), 1);
+    // The first transaction of the next block publishes it first, from the state as it is.
+    tx(&mut dapp, &mut host, 2, 0);
+    assert_eq!(host.pending_notes(), 1);
+    host.flush(&dapp);
+    let report = host.finish();
+    // The start's set, the batch of three, the one that waited, the next block's.
+    assert_eq!(
+        seen(&log),
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "record 3",
+            "commit 1.2",
+            "record 4",
+            "commit 1.3",
+            "record 5",
+            "commit 2.0"
+        ]
+    );
+    assert_eq!((report.flushes, report.max_batch, report.batch), (3, 3, 3));
+}
+
+#[test]
+fn a_time_move_extracts_and_a_doubt_is_told_before_the_records() {
+    let (mut host, mut dapp, log) = started::<true>(1);
+    host.time_moved(&dapp, At { block: 5, tx: 0 }, 77);
+    // A failed transaction: the doubt comes before what the flush extracts, and the commit carries it.
+    let logs = TxLogs {
+        tx_index: 1,
+        tx_hash: B256::ZERO,
+        from: Default::default(),
+        first_log_index: 0,
+        logs: Vec::new(),
+    };
+    dapp.apply(6, 0, &logs, None);
+    host.note_tx(&mut dapp, &logs, true, At { block: 6, tx: 1 }, None);
+    // Settled by the seal of a block the sealed side's checks passed.
+    host.sealed_through(&dapp, 6, 6);
+    host.finish();
+    assert_eq!(
+        seen(&log),
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            // The time move extracts nothing here, and still commits.
+            "commit 5.0",
+            "suspect 6.1",
+            "record 1",
+            "commit 6.1",
+            "settled",
+            "commit 6.0"
+        ]
+    );
+}
+
+#[test]
+fn a_dead_worker_is_reported_and_ends_the_run_only_for_a_critical_plugin() {
+    for critical in [true, false] {
+        let (mut host, mut dapp, _) = if critical {
+            dying::<true>()
+        } else {
+            dying::<false>()
+        };
+        for index in 0..20 {
+            tx(&mut dapp, &mut host, 1, index);
+            if host.dead().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(host.dead(), critical.then_some(1), "critical: {critical}");
+        let report = host.finish();
+        assert_eq!(report.shards_dead, 1);
+        assert_eq!(report.panicked, 1);
+        assert!(!report.healthy());
+    }
+}
+
+/// Two workers, the second of which dies on the first record it is sent after the start.
+fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
+    struct Dying<const C: bool>(Toy<C>);
+    impl<const C: bool> Plugin<Counter> for Dying<C> {
+        type Record = u64;
+        type Worker = Watcher;
+        const NAME: &'static str = "dying";
+        const CRITICAL: bool = C;
+
+        fn note(&mut self, tx: &TxView<'_, Counter>) {
+            Plugin::<Counter>::note(&mut self.0, tx);
+        }
+        fn extract(&mut self, s: &u64, out: &mut Vec<u64>) {
+            Plugin::<Counter>::extract(&mut self.0, s, out);
+        }
+        fn full(&mut self, s: &u64, keys: &Keys, out: &mut Vec<u64>) {
+            Plugin::<Counter>::full(&mut self.0, s, keys, out);
+        }
+        fn route(r: &u64) -> Route {
+            Route::To(*r)
+        }
+        fn worker(&self) -> Watcher {
+            Watcher {
+                seen: Arc::clone(&self.0.seen),
+                // Worker 1 owns the odd counts: the first transaction's.
+                die_at: Some(1),
+            }
+        }
+    }
+    let seen = Seen::default();
+    let plugin = Dying::<C>(Toy {
+        touched: false,
+        seen: Arc::clone(&seen),
+    });
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(plugin, options(2));
+    let host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
+    (host, dapp, seen)
+}

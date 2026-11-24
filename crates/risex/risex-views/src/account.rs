@@ -2,7 +2,6 @@
 //! mirrored positions, pending chunks, orders, gaps, marks and funding. The arithmetic is
 //! `risex_state::margin`'s; this module only gathers its inputs.
 
-use crate::risk::LegInput;
 use alloy::primitives::{I256, U256};
 use risex_state::{
     book::{Book, ProjectedChunk},
@@ -32,6 +31,23 @@ pub enum Unknown {
     /// An Isolated position's margin balance missed a maker credit the reducer could not compute, and
     /// nothing has set it since (`State::isolated_unknown`).
     Credit,
+}
+
+/// `risex_state::margin::MarketInput` without the three market-wide fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegInput {
+    /// The projected position, leverage already the effective one.
+    pub position: Position,
+    /// What the pending chunks realize.
+    pub pnl: I256,
+    /// Effective resting buy size, WAD.
+    pub buy: U256,
+    /// Effective resting sell size, WAD.
+    pub sell: U256,
+    /// Sum over the ordinary open orders of `floor(open size * price / 1e18)`.
+    pub order_notional: U256,
+    /// The stored resting gaps.
+    pub gaps: Gaps,
 }
 
 /// One active market of an account.
@@ -161,7 +177,7 @@ pub(crate) fn fold_with<'s>(
 /// Diverges: sums every token with a balance where the contract walks its supported tokens, which the
 /// reducer does not track (`SupportedTokenUpdated`). The two differ only for a balance left in a token
 /// whose support was removed.
-pub(crate) fn stored(state: &State, user: u32) -> Option<I256> {
+pub fn stored(state: &State, user: u32) -> Option<I256> {
     state.balance_tokens().try_fold(I256::ZERO, |sum, token| {
         sum.checked_add(state.balance(token, user))
     })
@@ -171,7 +187,7 @@ pub(crate) fn stored(state: &State, user: u32) -> Option<I256> {
 /// maintenance factor): filled into `leg` as far as the state knows them, and returned when it knows them
 /// all. The error is the first input it does not know. A record is gathered by this too, so that a record
 /// and a view cannot disagree about a leg.
-pub(crate) fn gather<'s>(
+pub fn gather<'s>(
     leg: &mut MarketLeg,
     state: &'s State,
     user: u32,

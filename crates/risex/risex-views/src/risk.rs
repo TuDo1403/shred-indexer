@@ -7,33 +7,15 @@
 
 use crate::{
     Unknown,
-    account::{MarketLeg, gather, stored},
+    account::{LegInput, MarketLeg, gather, stored},
 };
 use alloy::primitives::{Address, I256, U256};
 use risex_state::{
-    gaps::Gaps,
     margin::{Facts, Health, MarketInput, balances, health, isolated, market_facts},
-    position::{MarginMode, Position},
+    position::MarginMode,
     sol::LibMarginTotals,
     state::State,
 };
-
-/// `risex_state::margin::MarketInput` without the three market-wide fields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LegInput {
-    /// The projected position, leverage already the effective one.
-    pub position: Position,
-    /// What the pending chunks realize.
-    pub pnl: I256,
-    /// Effective resting buy size, WAD.
-    pub buy: U256,
-    /// Effective resting sell size, WAD.
-    pub sell: U256,
-    /// Sum over the ordinary open orders of `floor(open size * price / 1e18)`.
-    pub order_notional: U256,
-    /// The stored resting gaps.
-    pub gaps: Gaps,
-}
 
 /// One active market of an account.
 #[derive(Debug, Clone, PartialEq, Eq)]

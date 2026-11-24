@@ -244,7 +244,9 @@ fn a_lapped_mirror_rejoins_and_says_how_many_blocks_it_missed() {
         rig.commit(block);
     }
     assert!(matches!(mirror.step(), Err(ReadError::Lapped { .. })));
-    assert_eq!(mirror.reading(), Reading::Lapped);
+    assert!(matches!(mirror.reading(), Reading::Lapped { .. }));
+    // And it stays so: a lapped mirror says it again, without reading the ring.
+    assert!(matches!(mirror.step(), Err(ReadError::Lapped { .. })));
     rig.full(38);
     mirror.rejoin(Duration::from_secs(5)).unwrap();
     assert_eq!(mirror.reading(), Reading::Attached);
@@ -259,4 +261,19 @@ fn a_lapped_mirror_rejoins_and_says_how_many_blocks_it_missed() {
     let commits = drain(&mut mirror);
     assert_eq!(commits, 2, "block 39's and block 40's");
     assert_eq!(mirror.reading(), Reading::Following);
+}
+
+#[test]
+fn a_rejoin_that_fails_leaves_the_mirror_in_the_state_it_was_in() {
+    let mut rig = rig();
+    rig.commit(1);
+    let mut mirror = Mirror::open(&rig.ring, RING_ID, mirror_worker(true)).unwrap();
+    drain(&mut mirror);
+    assert_eq!(mirror.reading(), Reading::Following);
+    // No full set to join from.
+    assert!(mirror.rejoin(Duration::ZERO).is_err());
+    assert_eq!(mirror.reading(), Reading::Following);
+    assert!(matches!(mirror.opened(), Opened::FromStart));
+    rig.commit(2);
+    assert_eq!(drain(&mut mirror), 1, "it goes on from where it was");
 }

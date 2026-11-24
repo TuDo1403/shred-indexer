@@ -61,17 +61,20 @@ pub enum Step<'a, O> {
     },
 }
 
-/// Where a mirror stands with its ring.
+/// The state of a mirror: what it has read of its ring, and the one thing that ends it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
     /// Opened or joined, and no frame read since.
     Attached,
     /// Reading frames.
     Following,
-    /// The writer got ahead of the reader: only a rejoin helps.
-    Lapped,
-    /// A rejoin is under way.
-    Rejoining,
+    /// The writer got ahead of the reader: every step is this error, until a rejoin.
+    Lapped {
+        /// Where the reader was.
+        at: u64,
+        /// The writer's counter when it noticed.
+        written: u64,
+    },
 }
 
 /// What happens to a [`Reading`].
@@ -80,23 +83,26 @@ pub enum Event {
     /// A frame was read.
     Frame,
     /// The reader was lapped.
-    Lapped,
-    /// A rejoin began.
-    Rejoin,
-    /// The rejoin made a mirror (`true`) or did not.
-    Rejoined(bool),
+    Lapped {
+        /// Where the reader was.
+        at: u64,
+        /// The writer's counter when it noticed.
+        written: u64,
+    },
+    /// A rejoin made a mirror.
+    Rejoined,
 }
 
 impl Reading {
-    /// The reading after `event`: the one place a mirror's reading changes.
+    /// The reading after `event`: the one place a mirror's state changes. A rejoin that failed is no event: the
+    /// mirror is as it was.
     #[must_use]
     pub const fn on(self, event: Event) -> Self {
         match (event, self) {
-            (Event::Rejoin, _) | (Event::Lapped | Event::Frame, Self::Rejoining) => Self::Rejoining,
-            (Event::Rejoined(true), Self::Rejoining) => Self::Attached,
-            (Event::Rejoined(false), Self::Rejoining) | (Event::Lapped, _) => Self::Lapped,
+            (Event::Lapped { at, written }, _) => Self::Lapped { at, written },
+            (Event::Rejoined, _) => Self::Attached,
             (Event::Frame, Self::Attached | Self::Following) => Self::Following,
-            (Event::Frame | Event::Rejoined(_), reading) => reading,
+            (Event::Frame, lapped @ Self::Lapped { .. }) => lapped,
         }
     }
 }
@@ -116,10 +122,6 @@ pub struct Mirror<W: Worker> {
     scratch: Vec<u8>,
     /// What the worker raised since the last step.
     fx: Effects<W::Output>,
-    /// No frame has been handed to the worker yet: it has nothing to forget, so an opening `Reset` is not
-    /// handed to it, and what its first commit finds is reported as changes, as a shard fed the same updates
-    /// reports them.
-    fresh: bool,
 }
 
 impl<W: Worker> fmt::Debug for Mirror<W> {
@@ -225,7 +227,6 @@ where
             make,
             plugin,
             path: path.to_path_buf(),
-            fresh: matches!(opened, Opened::FromStart),
             opened,
             reading: Reading::Attached,
             last_block,
@@ -337,16 +338,13 @@ where
 
     /// Replaces this mirror, which was lapped, with one joined from the ring now ([`Mirror::join`]). Its
     /// [`Opened::Joined::missed_blocks`] is the blocks between this mirror's last commit and the join. On an
-    /// error this mirror is unchanged (and still lapped).
+    /// error this mirror is unchanged, in the state it was in.
     pub fn rejoin(&mut self, patience: Duration) -> Result<(), ReadError> {
-        self.reading = self.reading.on(Event::Rejoin);
-        let joined = Self::joined(&self.path, self.plugin, patience, &*self.make);
-        self.reading = self.reading.on(Event::Rejoined(joined.is_ok()));
         let Joined {
             reader,
             worker,
             block,
-        } = joined?;
+        } = Self::joined(&self.path, self.plugin, patience, &*self.make)?;
         self.reader = reader;
         self.worker = worker;
         self.opened = Opened::Joined {
@@ -354,7 +352,7 @@ where
             missed_blocks: Some(block.saturating_sub(self.last_block)),
         };
         self.last_block = block;
-        self.fresh = false;
+        self.reading = self.reading.on(Event::Rejoined);
         self.fx.out.clear();
         Ok(())
     }
@@ -381,17 +379,23 @@ where
         &mut self,
         seen: impl FnOnce(&W::Record),
     ) -> Result<Step<'_, W::Output>, ReadError> {
+        if let Reading::Lapped { at, written } = self.reading {
+            return Err(ReadError::Lapped { at, written });
+        }
         self.fx.out.clear();
         let frame = match self.reader.next::<W::Record>(&mut self.scratch) {
             Ok(Some(frame)) => frame,
             Ok(None) => return Ok(Step::Idle),
             Err(error) => {
-                if matches!(error, ReadError::Lapped { .. }) {
-                    self.reading = self.reading.on(Event::Lapped);
+                if let ReadError::Lapped { at, written } = error {
+                    self.reading = self.reading.on(Event::Lapped { at, written });
                 }
                 return Err(error);
             }
         };
+        // A worker that was just made has nothing to forget: an opening `Reset` is not handed to it, and what its
+        // first commit finds is reported as changes, as a shard fed the same updates reports them.
+        let fresh = self.reading == Reading::Attached && self.opened == Opened::FromStart;
         self.reading = self.reading.on(Event::Frame);
         let commit = match &frame {
             Frame::Commit { at, wall_ns } => Some((*at, *wall_ns)),
@@ -401,7 +405,7 @@ where
             }
             _ => None,
         };
-        if !std::mem::take(&mut self.fresh) || !matches!(frame, Frame::Reset) {
+        if !(fresh && matches!(frame, Frame::Reset)) {
             hand(&mut self.worker, &mut self.fx, frame)?;
         }
         Ok(match commit {

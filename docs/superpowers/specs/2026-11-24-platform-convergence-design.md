@@ -1,7 +1,7 @@
-# Platform and convergence (plan 39)
+# Platform and convergence (plan 40)
 
-Base: `origin/main` at `566adc6` with plan 38 (`tudo/serve-4c976e`) merged once its session ends. Integration
-branch: `tudo/converge-39`. Phase 0 may start before the merge; phase 1 starts after it.
+Base: `origin/main` at `566adc6`, then `bef13da` merged (plan 38's service, plan 39's contracts v0.1.31 with
+delist). Integration branch: `tudo/converge-39`.
 
 ## Why
 
@@ -29,8 +29,7 @@ branch: `tudo/converge-39`. Phase 0 may start before the merge; phase 1 starts a
 
 Signing or sending transactions. A storage-slot mirror. A second dapp. The spot reducer (mainnet has 0 spot
 markets: built when it launches, as a part of `risex-state`, since spot shares the orders manager, fee manager,
-account registry and oracle with perps). A generic index or API. Shipping state between machines. Another
-contracts version.
+account registry and oracle with perps). A generic index or API. Shipping state between machines.
 
 ## Anti-goals (a failure even if it works)
 
@@ -66,7 +65,7 @@ contracts version.
 ```
 crates/rise/     rise-source rise-order rise-log rise-store rise-history rise-feed rise-plugin rise-engine
 crates/risex/    risex-abi risex-config risex-state risex-layout risex-import risex-dapp risex-views risex-index risex-api
-crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift risex-airdrop
+crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift risex-delist risex-airdrop
 crates/dev/      risex-testkit risex-gate
 bin/             risex-indexer (shred-indexer)  risex-audit  risex-watch (feed-watch)
 ```
@@ -152,7 +151,7 @@ pub trait Worker: Send {
 | `risex-stale` | `ValueUpdate` | each feed's `stork_timestamp_ns` | an alert per feed while block time − its timestamp exceeds a set age, evaluated at each `Time` |
 | `risex-drift` | touched markets | `State::prices`: index, impact bid, impact ask | an alert per market while the impact mid is more than a set number of basis points from the index for a set number of blocks; cleared below a lower bound |
 | `risex-airdrop` (replay) | touched users | each user's token balances in RISEx | at `finish`: per user the time-weighted average balance over `[a, b]`, an OpenZeppelin `StandardMerkleTree` (leaf `keccak256(keccak256(abi.encode(address, uint256)))`, sorted pairs), its root and one proof per user as JSON |
-| delist (later) | `setPerpsDelisted` (after v0.1.30) | positions of delisted markets | `settleDelisted` |
+| `risex-delist` | `SetMarketLock`, `DelistedPositionSettled` | each delisted market's users with an open position | `settleDelisted(market, users)` in batches while any remain, dry-run |
 | epoch cleaning (later) | `time` | the expiry queue | `cleanExpiredEpochs` |
 | copy trade (later) | fills of followed accounts | the fill | the mirrored order |
 
@@ -175,6 +174,8 @@ Proofs over the recorded mainnet range:
   blocks): the TVL the plugin computes equals the `tvl` of every `LimitsSynced` in the range, and its intents
   equal a brute-force pass of the threshold rule over every block.
 - `risex-stale`, `risex-drift`: every raise and clear equals a brute-force pass over every block of the range.
+- `risex-delist`: over market 21's delist (blocks 27,529,171 to 27,529,352) the users of its intents equal the 35
+  users of the `DelistedPositionSettled` logs at 27,529,353; from there on it emits none.
 - `risex-airdrop`: amounts equal a brute-force pass reading every user's balances at every block of the range;
   the root and proofs equal those of OpenZeppelin's `@openzeppelin/merkle-tree` for a committed input.
 
@@ -204,7 +205,7 @@ following, lapped, rejoining), a worker (live, behind, resetting, dead), an inte
 | Phase | What | Who |
 |---|---|---|
 | 0 Baseline | gate numbers, source lines per crate, test list, proof outputs of `main` in one short table | this session |
-| 1 Platform | serial, one writer, in order: directory and renames (pure moves); `rise-plugin` and the `Dapp` impl; `rise-engine` out of the binary; the host from `risex-monitor` and `risex-risk` from views and monitor; generic feed frames; the effects (dry-run executor, alert sink); replay mode; `risex-funding`, `risex-stale`, `risex-drift`; the keeper in the RISEx mirror and `risex-limits`; `risex-airdrop`; `--partition`; docs cut | a review agent plans and reviews, a fix agent implements |
+| 1 Platform | serial, one writer, in order: directory and renames (pure moves); `rise-plugin` and the `Dapp` impl; `rise-engine` out of the binary; the host from `risex-monitor` and `risex-risk` from views and monitor; generic feed frames; the effects (dry-run executor, alert sink); replay mode; `risex-funding`, `risex-stale`, `risex-drift`, `risex-delist`; the keeper in the RISEx mirror and `risex-limits`; `risex-airdrop`; `--partition`; docs cut | a review agent plans and reviews, a fix agent implements |
 | 2 Per crate | parallel sessions, own worktree, own crates only: rise ingest (source, order); rise storage (log, store, history); reducer (state, abi, dapp); risk (views, risk, feed, watch); engine (engine, plugin, indexer bin); bootstrap (import, layout, config); read side (index, api); verification (audit, gate, testkit) | per session: review agent review, fix agent fixes, review agent re-review |
 | 3 Cross-cutting | whole-repo review: architecture, duplication across crates, a profile of the live path | a review agent reviews, a fix agent fixes, serial |
 
@@ -235,8 +236,8 @@ Exact signatures, files inside a crate, the order of work inside a phase, which 
 
 ## Calls made without the owner (override any)
 
-The crate names and directories; `risex-funding` as the second plugin, dry-run (delist is not in v0.1.30); the
-the plugins from the owner's ideas built in phase 1; the airdrop's amount as a time-weighted average of the
+The crate names and directories; `risex-funding` as the second plugin, dry-run; delist as a plugin once v0.1.31
+brought it; the plugins from the owner's ideas built in phase 1; the airdrop's amount as a time-weighted average of the
 balances inside RISEx (not wallet balances, which no mirror holds) and OpenZeppelin's leaf format; spot designed
 for and not built;
 alerts on block time; a dry-run executor only; lanes designed and not built; critical and non-critical plugins; risk's records not

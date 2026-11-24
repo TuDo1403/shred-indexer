@@ -4,6 +4,7 @@ pub mod ahead;
 pub mod api;
 pub mod backfill;
 pub mod books;
+pub mod companions;
 pub mod drive;
 pub mod follow;
 mod grid;

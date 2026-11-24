@@ -472,3 +472,40 @@ async fn a_directory_with_a_log_and_no_state_is_not_imported_over() {
     assert!(run.runs.lock().unwrap().is_empty());
     assert!(matches!(run.service.phase(), Phase::Parked(_)));
 }
+
+/// An engine whose import never finishes, for the signal that comes during one.
+struct Never;
+
+impl Engine for Never {
+    async fn import(&mut self) -> eyre::Result<Start> {
+        pending().await
+    }
+
+    async fn run(&mut self, _: Start, _: watch::Receiver<u32>) -> eyre::Result<RunReport> {
+        unreachable!("nothing was imported")
+    }
+}
+
+/// SIGTERM during an import ends the service at once, with nothing written: the import is the longest thing the
+/// service does and the grace period is 90 seconds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_during_an_import_ends_the_service_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (signal, signals) = watch::channel(0u32);
+    let service = Arc::new(Service::default());
+    let data = DataDir(dir.path().to_owned());
+    let watcher = Arc::clone(&service);
+    tokio::spawn(async move {
+        while watcher.phase() != (Phase::Importing { reimport: false }) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        signal.send_modify(|n| *n += 1);
+    });
+    let began = std::time::Instant::now();
+    let code = serve(&mut Never, &data, OFF, &service, signals)
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(!data.snapshot().exists());
+}

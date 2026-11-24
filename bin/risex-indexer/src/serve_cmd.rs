@@ -6,14 +6,27 @@
 //! directory, in a fixed layout ([`DataDir`]). The settings map onto the arguments `run` would get from the
 //! matching flags ([`ServeArgs::run_args`]), so the two commands run the same code.
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use clap::{ArgAction, Args};
-use eyre::bail;
-use risex_indexer::service::DataDir;
+use eyre::{WrapErr, bail};
+use risex_indexer::{
+    api::ApiConfig,
+    companions::{spawn_builder, spawn_history},
+    import::{ImportFiles, import_at_tip},
+    recovery::Policy,
+    run::{RunPaths, RunReport},
+    serve::serve_service_on_thread,
+    service::{DataDir, Engine, Service},
+    start::Start,
+    status::{Limits, Status},
+};
+use risex_source::shred::StreamStats;
+use tokio::sync::watch;
+use tracing::info;
 use url::Url;
 
-use crate::{OnError, RunArgs};
+use crate::{Ctx, OnError, RunArgs};
 
 /// An environment this build can run in: the name `APP_ENV` takes and the files it selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +184,133 @@ pub(crate) fn log_filter() -> eyre::Result<tracing_subscriber::EnvFilter> {
         Err(std::env::VarError::NotPresent) => Ok("info".into()),
         Err(std::env::VarError::NotUnicode(_)) => bail!("RUST_LOG is not UTF-8"),
     }
+}
+
+/// The engine of the real process: the import reads the chain's storage from `RPC__HTTP_URL`, the run follows
+/// it and the shred stream; both put their figures where the listener reads them.
+struct Real {
+    args: RunArgs,
+    ctx: Ctx,
+    service: Arc<Service>,
+}
+
+impl Engine for Real {
+    async fn import(&mut self) -> eyre::Result<Start> {
+        let provider = self.ctx.books.provider.clone();
+        let emitters = self.ctx.emitters.clone();
+        let (rpc, config) = (self.args.rpc.clone(), self.args.config.clone());
+        let snapshot = self.args.out_snapshot.clone();
+        let log = self.args.log.clone().unwrap_or_default();
+        // On a task of its own: the import's reads wait synchronously, so the service cannot stop it between
+        // two of them. A process told to stop leaves the task behind and ends (see `main`), with nothing
+        // written: the snapshot is written whole or not at all, at the end.
+        tokio::spawn(async move {
+            let files = ImportFiles {
+                roots: ROOTS.as_ref(),
+                layout: LAYOUT.as_ref(),
+                relayers: None,
+            };
+            let kept = (snapshot.as_path(), Some(log.as_path()));
+            import_at_tip(&provider, &rpc, &emitters, &config, files, kept).await
+        })
+        .await
+        .wrap_err("the import task ended")?
+    }
+
+    async fn run(
+        &mut self,
+        start: Start,
+        signals: watch::Receiver<u32>,
+    ) -> eyre::Result<RunReport> {
+        let stats = Arc::new(StreamStats::default());
+        let status = Arc::new(Status::new(Arc::clone(&stats)));
+        self.service.attach(Arc::clone(&status));
+        crate::live_run(&self.args, &self.ctx, start, stats, Some(status), signals).await
+    }
+}
+
+/// How long the index builder's pass and the history service are given to end after the run has.
+const BUILDER_STOP: Duration = Duration::from_secs(10);
+const HISTORY_STOP: Duration = Duration::from_secs(5);
+
+/// The service: the listener first (so `/livez` answers through an import), then the lock, the node, the
+/// companions and the loop. Returns the exit code; ends the same way in every phase when told to stop, and
+/// stops the run, then the builder, then the history service, in that order.
+pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
+    let run_args = args.run_args()?;
+    let data = args.data();
+    std::fs::create_dir_all(&data.0)
+        .wrap_err_with(|| format!("creating DATA__DIR {}", data.0.display()))?;
+    let listener = std::net::TcpListener::bind(args.listen_metrics)
+        .wrap_err_with(|| format!("binding LISTEN__METRICS {}", args.listen_metrics))?;
+    let service = Arc::new(Service::default());
+    let limits = Limits {
+        shred_silence: Duration::from_secs(run_args.health_shred_silence),
+        ..Limits::default()
+    };
+    let guard = serve_service_on_thread(listener, Arc::clone(&service), limits)
+        .wrap_err("starting the listener")?;
+    info!(addr = %args.listen_metrics, "serving /livez, /healthz and /metrics");
+    // Bound now too, so that the history port answers `503 starting` through an import.
+    let api = match args.api_listen {
+        Some(addr) => Some(
+            tokio::net::TcpListener::bind(addr)
+                .await
+                .wrap_err_with(|| format!("binding API__LISTEN {addr}"))?,
+        ),
+        None => None,
+    };
+    let signals = crate::signals(None)?;
+    let paths = RunPaths {
+        out_snapshot: data.snapshot(),
+        out: data.out(),
+        log: Some(data.log()),
+    };
+    // Held for the life of the process, through every run and import it makes.
+    let _locks = paths.lock()?;
+    let (provider, emitters) = crate::provider_of(&run_args.config, &run_args.rpc).await?;
+    let contracts = emitters.contracts()?;
+    let books = crate::OrderBook {
+        provider,
+        orders_manager: contracts.orders_manager,
+        perps_manager: contracts.perps_manager,
+    };
+    let builder = args
+        .index_enabled
+        .then(|| spawn_builder(data.log(), Duration::from_secs(60), Arc::clone(&service)))
+        .transpose()
+        .wrap_err("starting the index builder")?;
+    let history = api.map(|listener| {
+        spawn_history(
+            listener,
+            data.log(),
+            risex_api::Limits::default(),
+            ApiConfig::default(),
+            Duration::from_secs(2),
+        )
+    });
+    let mut engine = Real {
+        args: run_args,
+        ctx: Ctx {
+            paths,
+            emitters,
+            books,
+        },
+        service: Arc::clone(&service),
+    };
+    let policy = Policy {
+        reimport: args.recovery_reimport,
+        per_day: args.recovery_reimports_per_day,
+    };
+    let code = risex_indexer::service::serve(&mut engine, &data, policy, &service, signals).await;
+    if let Some(builder) = builder {
+        builder.stop_within(BUILDER_STOP);
+    }
+    if let Some(history) = history {
+        history.stop(HISTORY_STOP).await;
+    }
+    drop(guard);
+    code
 }
 
 #[cfg(test)]

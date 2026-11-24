@@ -17,6 +17,7 @@ use tracing::warn;
 
 use crate::{
     metrics::render,
+    service::{Phase, Service},
     status::{Health, Limits, Status},
 };
 
@@ -99,31 +100,83 @@ async fn read_request(reader: &mut (impl AsyncRead + Unpin)) -> Request {
     read_target(reader).await.into()
 }
 
-/// The status, content type and body of the answer to `request`.
-fn answer(
-    request: &Request,
-    status: &Status,
-    limits: &Limits,
-) -> (&'static str, &'static str, String) {
-    const TEXT: &str = "text/plain; charset=utf-8";
-    match request {
-        Request::Get(path) if path == "/metrics" => (
+const TEXT: &str = "text/plain; charset=utf-8";
+const PROMETHEUS: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// A status, a content type and a body.
+type Answer = (&'static str, &'static str, String);
+
+/// What `/healthz` says for a run's verdict.
+fn health_answer(health: Health) -> Answer {
+    match health {
+        Health::Ok => ("200 OK", TEXT, "ok\n".to_owned()),
+        Health::Starting { behind } => (
             "200 OK",
-            "text/plain; version=0.0.4; charset=utf-8",
-            render(&status.read()),
+            TEXT,
+            format!("starting: {behind} blocks behind\n"),
         ),
-        Request::Get(path) if path == "/healthz" => match status.read().health(limits) {
-            Health::Ok => ("200 OK", TEXT, "ok\n".to_owned()),
-            Health::Starting { behind } => (
-                "200 OK",
-                TEXT,
-                format!("starting: {behind} blocks behind\n"),
-            ),
-            Health::Unhealthy(why) => ("503 Service Unavailable", TEXT, why.join("\n") + "\n"),
-        },
+        Health::Unhealthy(why) => ("503 Service Unavailable", TEXT, why.join("\n") + "\n"),
+    }
+}
+
+/// The answer to a request that no endpoint takes.
+fn refusal(request: &Request) -> Answer {
+    match request {
         Request::Get(_) => ("404 Not Found", TEXT, "not found\n".to_owned()),
         Request::Other => ("405 Method Not Allowed", TEXT, "GET only\n".to_owned()),
         Request::Bad => ("400 Bad Request", TEXT, "bad request\n".to_owned()),
+    }
+}
+
+/// The status, content type and body of the answer to `request`.
+fn answer(request: &Request, status: &Status, limits: &Limits) -> Answer {
+    match request {
+        Request::Get(path) if path == "/metrics" => ("200 OK", PROMETHEUS, render(&status.read())),
+        Request::Get(path) if path == "/healthz" => health_answer(status.read().health(limits)),
+        other => refusal(other),
+    }
+}
+
+/// [`answer`] for `serve`: `/livez` is 200 whenever the process answers at all, in every phase, so that a pod
+/// that is importing or parked is not killed; `/healthz` says the phase until a run is going, and then the
+/// run's own verdict; `/metrics` is the run's figures with the service's.
+fn answer_service(request: &Request, service: &Service, limits: &Limits) -> Answer {
+    const NOT_READY: &str = "503 Service Unavailable";
+    match request {
+        Request::Get(path) if path == "/livez" => ("200 OK", TEXT, "alive\n".to_owned()),
+        Request::Get(path) if path == "/metrics" => {
+            let mut snapshot = service
+                .status()
+                .map(|status| status.read())
+                .unwrap_or_default();
+            snapshot.service = service.figures();
+            ("200 OK", PROMETHEUS, render(&snapshot))
+        }
+        Request::Get(path) if path == "/healthz" => match service.phase() {
+            Phase::Starting => (
+                NOT_READY,
+                TEXT,
+                "starting: choosing the starting state\n".into(),
+            ),
+            Phase::Importing { reimport } => {
+                let why = if reimport {
+                    " (after a stop on a cause)"
+                } else {
+                    ""
+                };
+                (
+                    NOT_READY,
+                    TEXT,
+                    format!("importing the chain's state{why}\n"),
+                )
+            }
+            Phase::Parked(why) => (NOT_READY, TEXT, format!("parked: {why}\n")),
+            Phase::Running => service.status().map_or_else(
+                || ("200 OK", TEXT, "starting: 0 blocks behind\n".to_owned()),
+                |status| health_answer(status.read().health(limits)),
+            ),
+        },
+        other => refusal(other),
     }
 }
 
@@ -230,6 +283,26 @@ pub async fn serve(
     .await;
 }
 
+/// [`serve`] for `serve`'s process: `/livez`, `/healthz` and `/metrics` through `service`, at most
+/// [`MAX_CONNECTIONS`] at once.
+pub async fn serve_service(
+    listener: TcpListener,
+    service: Arc<Service>,
+    limits: Limits,
+    stop: impl Future<Output = ()>,
+) {
+    serve_with(listener, MAX_CONNECTIONS, stop, move |target| {
+        let (code, content_type, body) = answer_service(&Request::from(target), &service, &limits);
+        std::future::ready(Reply {
+            code,
+            content_type,
+            body,
+            headers: Vec::new(),
+        })
+    })
+    .await;
+}
+
 /// Stops [`serve_on_thread`]'s listener when dropped, and waits for its thread.
 #[derive(Debug)]
 pub struct ListenerGuard {
@@ -256,6 +329,29 @@ pub fn serve_on_thread(
     status: Arc<Status>,
     limits: Limits,
 ) -> std::io::Result<ListenerGuard> {
+    on_thread(listener, move |listener, stopped| {
+        serve(listener, status, limits, stopped)
+    })
+}
+
+/// [`serve_service`] on the thread of [`serve_on_thread`].
+pub fn serve_service_on_thread(
+    listener: std::net::TcpListener,
+    service: Arc<Service>,
+    limits: Limits,
+) -> std::io::Result<ListenerGuard> {
+    on_thread(listener, move |listener, stopped| {
+        serve_service(listener, service, limits, stopped)
+    })
+}
+
+/// Runs what `serving` builds from the listener and the stop future on a thread named "metrics".
+fn on_thread<Fut: Future<Output = ()>>(
+    listener: std::net::TcpListener,
+    serving: impl FnOnce(TcpListener, std::pin::Pin<Box<dyn Future<Output = ()>>>) -> Fut
+    + Send
+    + 'static,
+) -> std::io::Result<ListenerGuard> {
     listener.set_nonblocking(true)?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -272,9 +368,12 @@ pub fn serve_on_thread(
                 let Ok(listener) = TcpListener::from_std(listener) else {
                     return;
                 };
-                serve(listener, status, limits, async {
-                    let _ = stopped.await;
-                })
+                serving(
+                    listener,
+                    Box::pin(async {
+                        let _ = stopped.await;
+                    }),
+                )
                 .await;
             });
         })?;

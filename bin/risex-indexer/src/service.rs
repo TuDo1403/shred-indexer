@@ -11,7 +11,7 @@ use std::{
     future::Future,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::SystemTime,
@@ -26,6 +26,7 @@ use crate::{
     recovery::{Begin, Budget, Policy, begin},
     run::{RunReport, Stopped},
     start::{Start, find_start},
+    status::{ServiceFigures, Status},
 };
 
 /// Resolves once `signals` has counted `n` reasons to stop.
@@ -103,11 +104,16 @@ pub enum Phase {
     Parked(String),
 }
 
-/// What the loop tells the listener: the phase, and how many re-imports this process has made.
+/// What the loop and its companion threads tell the listener: the phase, the run's status (the last one, kept
+/// while parked: its figures say where the run stopped), and counts of what this process did.
 #[derive(Debug, Default)]
 pub struct Service {
     phase: Mutex<Phase>,
+    status: Mutex<Option<Arc<Status>>>,
     reimports: AtomicU64,
+    index_passes: AtomicU64,
+    index_failures: AtomicU64,
+    index_covered: AtomicU64,
 }
 
 impl Service {
@@ -121,7 +127,44 @@ impl Service {
         self.reimports.load(Ordering::Relaxed)
     }
 
-    fn set(&self, phase: Phase) {
+    /// The run now going (or the last one that went): its figures answer `/healthz` and `/metrics`.
+    pub fn attach(&self, status: Arc<Status>) {
+        if let Ok(mut slot) = self.status.lock() {
+            *slot = Some(status);
+        }
+    }
+
+    /// The run's figures, or none before the first run.
+    pub fn status(&self) -> Option<Arc<Status>> {
+        self.status.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// The index builder finished a pass: the index covers up to `covered`.
+    pub fn index_passed(&self, covered: u64) {
+        self.index_passes.fetch_add(1, Ordering::Relaxed);
+        self.index_covered.store(covered, Ordering::Relaxed);
+    }
+
+    /// The index builder could not finish a pass.
+    pub fn index_failed(&self) {
+        self.index_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// What `/metrics` adds to the run's figures.
+    pub fn figures(&self) -> ServiceFigures {
+        let phase = self.phase();
+        ServiceFigures {
+            importing: u64::from(matches!(phase, Phase::Importing { .. })),
+            parked: u64::from(matches!(phase, Phase::Parked(_))),
+            reimports: self.reimports(),
+            index_passes: self.index_passes.load(Ordering::Relaxed),
+            index_failures: self.index_failures.load(Ordering::Relaxed),
+            index_covered_block: self.index_covered.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Says what the process is doing now.
+    pub fn set_phase(&self, phase: Phase) {
         if let Ok(mut slot) = self.phase.lock() {
             *slot = phase;
         }
@@ -170,7 +213,7 @@ async fn decide(data: &DataDir, policy: Policy) -> eyre::Result<(Option<Start>, 
 /// Stays up, saying `why`, until told to stop.
 async fn park(service: &Service, signals: &watch::Receiver<u32>, why: String) -> u8 {
     error!(%why, "parked: the service stays up and runs nothing");
-    service.set(Phase::Parked(why));
+    service.set_phase(Phase::Parked(why));
     counted(signals.clone(), 1).await;
     info!("told to stop while parked");
     0
@@ -193,7 +236,7 @@ async fn import<E: Engine>(
     signals: &watch::Receiver<u32>,
     reimport: bool,
 ) -> Imported {
-    service.set(Phase::Importing { reimport });
+    service.set_phase(Phase::Importing { reimport });
     tokio::select! {
         result = engine.import() => match result {
             Ok(start) => Imported::Start(Box::new(start)),
@@ -225,7 +268,7 @@ pub async fn serve<E: Engine>(
         if *signals.borrow() > 0 {
             return Ok(0);
         }
-        service.set(Phase::Starting);
+        service.set_phase(Phase::Starting);
         let (found, how) = match decide(data, policy).await {
             Ok(decided) => decided,
             Err(error) => {
@@ -269,7 +312,7 @@ pub async fn serve<E: Engine>(
                 return Ok(park(service, &signals, why).await);
             }
         };
-        service.set(Phase::Running);
+        service.set_phase(Phase::Running);
         let report = engine.run(start, signals.clone()).await?;
         if let Some(stopped) = report.stopped_on {
             error!(block = stopped.block, tx = %stopped.tx_hash, cause = %stopped.cause, "the run stopped on a cause");

@@ -3906,6 +3906,7 @@ dependencies = [
  "eyre",
  "proptest",
  "rise-history",
+ "rise-log",
  "rise-order",
  "rise-plugin",
  "rise-source",

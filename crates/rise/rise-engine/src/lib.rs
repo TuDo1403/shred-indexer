@@ -8,5 +8,6 @@ pub mod latency;
 pub mod live;
 pub mod progress;
 pub mod recovery;
+pub mod start;
 pub mod stopped;
 pub mod trust;

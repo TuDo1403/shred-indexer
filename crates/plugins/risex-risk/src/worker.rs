@@ -6,14 +6,15 @@
 //! verdicts only through [`crate::verdicts`], which is the margin arithmetic the views use.
 
 use crate::{
-    HashMap, HashSet,
-    publish::{At, Update},
+    plugin::Update,
     risk::{
         LegUnit, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from,
     },
     wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
+use rise_plugin::At;
+use risex_views::{HashMap, HashSet};
 
 /// A unit whose verdict changed. A unit that stops being unhealthy, or stops existing, changes to
 /// [`Verdict::Healthy`].

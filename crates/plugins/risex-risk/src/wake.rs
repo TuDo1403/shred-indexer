@@ -21,10 +21,9 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 use alloy::primitives::{I256, U256};
 use risex_state::{position::MarginMode, sol::LibPerpsMarginMath::skewSize};
 
-use crate::{
-    HashMap, HashSet,
-    risk::{Leg, MarketTable, RiskRecord, UnitVerdict, Verdict},
-};
+use risex_views::{HashMap, HashSet};
+
+use crate::risk::{Leg, MarketTable, RiskRecord, UnitVerdict, Verdict};
 
 const WAD: U256 = U256::from_limbs([1_000_000_000_000_000_000, 0, 0, 0]);
 
@@ -208,7 +207,7 @@ impl Wake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::account::Unknown;
+    use risex_views::Unknown;
 
     #[test]
     fn registering_twice_leaves_one_alert_per_market() {

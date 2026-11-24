@@ -11,7 +11,8 @@ use std::{
 };
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use risex_views::{MarketTable, account_view, market_row, record, sweep, verdicts};
+use risex_risk::{MarketTable, market_row, record, verdicts};
+use risex_views::{account_view, sweep};
 
 fn risk(c: &mut Criterion) {
     let state = risex_testkit::replay_state();

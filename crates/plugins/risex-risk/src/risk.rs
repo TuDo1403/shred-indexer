@@ -5,10 +5,6 @@
 //! is gathered once from the state when its account changes, a [`MarketRow`] when a market's shared values
 //! change, and [`verdicts`] joins them by the same `risex_state::margin` functions the views call.
 
-use crate::{
-    Unknown,
-    account::{LegInput, MarketLeg, gather, stored},
-};
 use alloy::primitives::{Address, I256, U256};
 use risex_state::{
     margin::{Facts, Health, MarketInput, balances, health, isolated, market_facts},
@@ -16,6 +12,7 @@ use risex_state::{
     sol::LibMarginTotals,
     state::State,
 };
+use risex_views::{LegInput, MarketLeg, Unknown, gather, stored};
 
 /// One active market of an account.
 #[derive(Debug, Clone, PartialEq, Eq)]

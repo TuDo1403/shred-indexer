@@ -13,9 +13,10 @@ use std::{
 
 use alloy::primitives::I256;
 use criterion::{Criterion, criterion_group, criterion_main};
+use risex_risk::{Publisher, Shard, Update};
 use risex_state::state::State;
 use risex_testkit::{multiplied, replay_state, scale_mark};
-use risex_views::{At, Publisher, Shard, Update, sweep, unhealthy};
+use risex_views::{At, sweep, unhealthy};
 
 /// Markets by the number of accounts that hold them, fewest first, those held by nobody left out.
 fn by_holders(state: &State) -> Vec<(usize, u16)> {

@@ -5,22 +5,13 @@
 
 mod account;
 mod market;
-mod publish;
-mod risk;
-mod shard;
 mod sweep;
-mod wake;
 
 pub use account::{
     AccountView, LegInput, MarketLeg, Unknown, account_view, fold_account, gather, stored,
 };
 pub use market::{MarketView, market_view, size_until_price};
-pub use publish::{At, Publisher, Update, shard_of};
-pub use risk::{
-    Leg, LegUnit, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, market_row,
-    record, verdicts, verdicts_from,
-};
-pub use shard::{Change, Shard};
+pub use rise_plugin::At;
 pub use sweep::{sweep, unhealthy};
 
 /// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users

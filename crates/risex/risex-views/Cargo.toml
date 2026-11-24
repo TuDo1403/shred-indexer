@@ -19,20 +19,10 @@ foldhash = "0.2"
 [dev-dependencies]
 # Test-only: events for the reducer, to reach states only it can produce.
 risex-abi.workspace = true
-rise-source.workspace = true
 criterion = "0.7"
 rise-store.workspace = true
-risex-testkit.workspace = true
-proptest = "1"
 
 [[bench]]
 name = "views"
 harness = false
 
-[[bench]]
-name = "risk"
-harness = false
-
-[[bench]]
-name = "monitor"
-harness = false

@@ -18,6 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+criterion = "0.7"
 proptest = "1"
 rise-feed.workspace = true
 rise-source.workspace = true
@@ -26,3 +27,11 @@ risex-dapp.workspace = true
 risex-testkit.workspace = true
 rise-store.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "risk"
+harness = false
+
+[[bench]]
+name = "monitor"
+harness = false

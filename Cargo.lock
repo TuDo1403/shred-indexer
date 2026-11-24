@@ -4227,6 +4227,7 @@ name = "risex-risk"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "criterion",
  "proptest",
  "rise-feed",
  "rise-plugin",
@@ -4281,13 +4282,10 @@ dependencies = [
  "alloy",
  "criterion",
  "foldhash",
- "proptest",
  "rise-plugin",
- "rise-source",
  "rise-store",
  "risex-abi",
  "risex-state",
- "risex-testkit",
 ]
 
 [[package]]

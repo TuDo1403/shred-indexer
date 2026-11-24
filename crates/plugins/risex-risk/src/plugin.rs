@@ -6,7 +6,7 @@
 use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
 use risex_state::{state::State, touched::Touched};
 
-pub use rise_plugin::At;
+use rise_plugin::At;
 
 /// What a shard is told.
 #[derive(Debug, Clone, PartialEq, Eq)]

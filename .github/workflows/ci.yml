@@ -43,6 +43,10 @@ jobs:
         run: |
           scripts/check-loc.sh --self-test
           scripts/check-loc.sh "origin/${BASE_REF}"
+      - name: Crate layers
+        run: |
+          scripts/check-layers.sh --self-test
+          scripts/check-layers.sh
       - name: Declared move
         if: github.event_name == 'pull_request'
         env:

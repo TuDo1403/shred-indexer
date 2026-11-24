@@ -1,0 +1,7 @@
+# Edges that break a layer rule today, one `<from> <to>` per line; each is removed when its crate is made generic.
+# The rules and the format are in scripts/check-layers.sh.
+risex-store risex-state
+risex-history risex-state
+risex-history risex-store
+risex-feed risex-state
+risex-feed risex-views

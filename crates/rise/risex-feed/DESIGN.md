@@ -3,15 +3,15 @@
 `risex-feed` is how another process on the same host follows the liquidatable monitor: the monitor's publisher
 emits ordered updates, the feed writes each one once into a ring in a shared file, and a reader in any process
 reads them back and hands them to a `Shard`, the same code the in-process monitor runs. The decisions are in
-[`2026-11-18-consumer-feed-design.md`](../../docs/superpowers/specs/2026-11-18-consumer-feed-design.md) §11;
+[`2026-11-18-consumer-feed-design.md`](../../../docs/superpowers/specs/2026-11-18-consumer-feed-design.md) §11;
 what the slice cost and what it did not show is in
-[`docs/audit/2026-11-feed-ring.md`](../../docs/audit/2026-11-feed-ring.md).
+[`docs/audit/2026-11-feed-ring.md`](../../../docs/audit/2026-11-feed-ring.md).
 
 ## Boundaries
 
 - **Depends on** `risex-views` (the `Update`, `RiskRecord`, `MarketRow`, `Shard` it carries and feeds), `risex-state`
   (the types inside a record), `alloy` primitives, `memmap2` (the mapping) and `thiserror`.
-- **Used by** `risex-monitor` (the writer), `bin/risex-watch` (a reader), `crates/risex-gate` (two cases) and tests.
+- **Used by** `risex-monitor` (the writer), `bin/risex-watch` (a reader), `crates/dev/risex-gate` (two cases) and tests.
 - **`unsafe`** is in `src/map.rs` only: one block, which turns a mapping into `&[AtomicU64]`. The crate root
   denies it and `map` is the one module that allows it. (A test allocator in `tests/frame_alloc.rs` is the
   other `unsafe impl` under this crate, and it is not the library.)
@@ -120,7 +120,7 @@ as new as the sealed state of any block below the entry's.
 **What a joined reader holds.** The pending side's last record for every account it published since the cut and
 the full set's record for the rest. The two agree except where the sealed record at `B` is not what the pending
 side last published for the account (a mark the pending side left inexact and the sealed side settled from node
-storage). `crates/risex-monitor/tests/feed_join.rs` computes that set itself and checks the reader equals the one
+storage). `crates/risex/risex-monitor/tests/feed_join.rs` computes that set itself and checks the reader equals the one
 that followed from the start on every other account, every market row, the units and the doubt, after every block;
 `docs/audit/2026-11-feed-join.md` says what was found.
 
@@ -130,7 +130,7 @@ that followed from the start on every other account, every market row, the units
   record, a `Commit`), so a reader that attached in time and applies frames in order holds the same records and
   rows as the monitor's shards, and a `Shard` fed them gives the same verdicts (`tests/mirror.rs`).
 - Frames are the publisher's emission stream, each update once, in order, before routing. A shard's own `Reset`
-  and rebuild never go to the ring (`crates/risex-monitor/tests/feed.rs`, at four shards with a shard held back).
+  and rebuild never go to the ring (`crates/risex/risex-monitor/tests/feed.rs`, at four shards with a shard held back).
 - A `Commit` carries the transaction's position and the writer's wall clock. `Lost` means an update did not fit
   (an account in more than 256 markets): stop.
 - The ring does not say that the writer has ended.

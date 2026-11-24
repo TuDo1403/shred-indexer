@@ -7,7 +7,7 @@ deleted and rebuilt (`src/lib.rs` header). It deliberately does not store events
 points into the log), does not index the open segment, does not write to segments, anchors or snapshots
 (plan 18, Global Constraints), and does not answer for a block range outside a table's coverage where the
 query takes a range. The system around it is described in
-[`docs/architecture.md`](../../docs/architecture.md), section 6.
+[`docs/architecture.md`](../../../docs/architecture.md), section 6.
 
 ## Boundaries
 
@@ -138,7 +138,7 @@ otherwise opens the secondary again (`Index::refresh` doc).
 
 - **RocksDB, not redb**, by the plan's rule: it builds on the machine and its tables were 4.5 times smaller
   after compaction; redb answered faster, and a redb reader could not open a file whose writer was killed
-  ([`2026-11-index-store.md`](../../docs/audit/2026-11-index-store.md) section 1). Costs stated there: a C++
+  ([`2026-11-index-store.md`](../../../docs/audit/2026-11-index-store.md) section 1). Costs stated there: a C++
   dependency, a longer clean build, a slower first open.
 - **`txh` is keyed by hash prefix and position with an empty value**, not a prefix with a value list: two
   hashes that share a prefix are two keys, and a rebuilt segment writes the same keys (audit section 2;
@@ -196,12 +196,12 @@ otherwise opens the secondary again (`Index::refresh` doc).
 - `tests/inexact.rs`: `inex` inside state ranges, at a stop, on resume, without an anchor, on a version
   change, when an anchor arrives, with an unreadable anchor.
 - No benchmarks in this crate.
-- [`docs/audit/2026-11-index-store.md`](../../docs/audit/2026-11-index-store.md): `risex-audit index check`
+- [`docs/audit/2026-11-index-store.md`](../../../docs/audit/2026-11-index-store.md): `risex-audit index check`
   compares every entry of `acct`, `addr`, `pend`, `txh` and `kind` with a scan of the log, 0 differences
   (section 4); rebuild and `kill -9` (section 5); a growing log (section 6); sizes and query times
   (sections 3 and 7).
-- Design: [plan 18](../../docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md).
-- `tests/damaged.rs`: byte order of every key builder against the order of its parts; planted values that do not parse and keys of the wrong length are `IndexError::Corrupt`, never a panic. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
+- Design: [plan 18](../../../docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md).
+- `tests/damaged.rs`: byte order of every key builder against the order of its parts; planted values that do not parse and keys of the wrong length are `IndexError::Corrupt`, never a panic. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 
@@ -225,4 +225,4 @@ The crate has no `shortcut:` comment. From the code and the audit document:
   reopen after a flush has a unit test and no mainnet run (audit section 12).
 - The older block range was not built; its size is a projection (audit sections 3 and 12).
 - `index_range` and `named` exceed the function-length limit and carry an `expect` for it
-  ([`2026-11-refactor.md`](../../docs/audit/2026-11-refactor.md)).
+  ([`2026-11-refactor.md`](../../../docs/audit/2026-11-refactor.md)).

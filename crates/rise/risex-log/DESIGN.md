@@ -5,7 +5,7 @@ as the chain gave them, in an open segment that is synced per block and in immut
 owns the byte format, the writer thread, and the reader. It deliberately does not decode an event
 (`src/lib.rs` header), does not hold anything of the pending state (plan 15, Global Constraints), does not
 fetch blocks, and does not fill its own gaps: that is the backfill in `bin/risex-indexer/src/backfill.rs`.
-The system around it is described in [`docs/architecture.md`](../../docs/architecture.md), section 6.
+The system around it is described in [`docs/architecture.md`](../../../docs/architecture.md), section 6.
 
 ## Boundaries
 
@@ -140,13 +140,13 @@ expected one.
 ## Decisions
 
 - **Logs are stored raw; nothing is decoded.** Plan 15 fixes it as a constraint, and
-  [`2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md) section 8 shows the effect: logs today's ABI
+  [`2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md) section 8 shows the effect: logs today's ABI
   cannot decode are stored all the same. Not done: storing decoded events.
 - **The caller never waits; a full queue or a stopped writer leaves a gap.** Plan 15: "no disk call, no
   compression and no blocking send" on the loop. Not done: back-pressure from the log.
 - **The writer is an OS thread, not a runtime worker**, because it syncs to disk (`spawn` doc).
 - **zstd level 9**: the highest of five measured levels whose seal of 1,000 blocks takes under 2 seconds on
-  one core ([`2026-11-event-log.md`](../../docs/audit/2026-11-event-log.md) section 1). Levels 15 and 19
+  one core ([`2026-11-event-log.md`](../../../docs/audit/2026-11-event-log.md) section 1). Levels 15 and 19
   were measured and not taken.
 - **The log's end is read from file names at start-up, not from contents**, so one rotted old segment does
   not stop the indexer and start-up does not grow with the number of segments (`Appender::new` comment).
@@ -190,20 +190,20 @@ expected one.
   disk, a damaged old segment at start-up.
 - `benches/codec.rs`: `encode` and `decode` per block and sealing and reading one segment, over
   `fixtures/replay`.
-- [`docs/audit/2026-11-event-log.md`](../../docs/audit/2026-11-event-log.md): size and speed per level,
+- [`docs/audit/2026-11-event-log.md`](../../../docs/audit/2026-11-event-log.md): size and speed per level,
   replay from the log equal to the live end state (0 differences), restarts with no gap and no duplicate.
-- [`docs/audit/2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md) section 4: a backfilled segment
+- [`docs/audit/2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md) section 4: a backfilled segment
   byte-for-byte equal to the live writer's; section 5: SIGKILL leaves no partial segment.
-- Design: [plan 15](../../docs/superpowers/plans/2026-11-13-risex-indexer-15-event-log.md),
-  [plan 17](../../docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md) (`write_segment`).
-- `tests/damaged.rs`: the record, the sealed segment and the open file on arbitrary and damaged bytes (no panic, a bounded reservation, an error or what was written), the open file cut at every length, and a seal crashed after every step. The header of the open file has no checksum of its own (a changed byte is refused by the writer and read as another contract by a reader): [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md), section 4.
+- Design: [plan 15](../../../docs/superpowers/plans/2026-11-13-risex-indexer-15-event-log.md),
+  [plan 17](../../../docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md) (`write_segment`).
+- `tests/damaged.rs`: the record, the sealed segment and the open file on arbitrary and damaged bytes (no panic, a bounded reservation, an error or what was written), the open file cut at every length, and a seal crashed after every step. The header of the open file has no checksum of its own (a changed byte is refused by the writer and read as another contract by a reader): [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md), section 4.
 
 ## Known limits
 
 The crate has no `shortcut:` comment. From the code and the audit documents:
 
 - A segment is one zstd frame, so reading any block decompresses the whole segment, about 75 to 80 ms
-  ([`2026-11-state-engine.md`](../../docs/audit/2026-11-state-engine.md) section 2).
+  ([`2026-11-state-engine.md`](../../../docs/audit/2026-11-state-engine.md) section 2).
 - The open segment is not compressed: 132 to 177 KB a block (`2026-11-event-log.md` section 5).
 - `finish` waits for the writer to drain; a disk that never answers would hold the process's exit. A real
   disk stall was proven by test only (`2026-11-event-log.md` section 5, "Not covered").

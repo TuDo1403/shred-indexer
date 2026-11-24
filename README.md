@@ -84,7 +84,7 @@ other exchanges: [docs/health-detection.md](docs/health-detection.md). Each crat
 
 ## Layout
 
-Libraries are under `crates/`, the two binaries (`shred-indexer`, `risex-audit`) under `bin/`, plans and
+Libraries are under `crates/` (`rise/` the engine, `risex/` the RISEx dapp, `dev/` the test kit and the speed gate), the two binaries (`shred-indexer`, `risex-audit`) under `bin/`, plans and
 results under `docs/`.
 
 ## Run
@@ -116,7 +116,7 @@ cargo bench --workspace --no-run     # the benchmarks compile; drop --no-run to 
 `cargo deny check` (`deny.toml`), `cargo machete`, `typos` (`typos.toml`), `scripts/check-commits.sh` and
 `scripts/check-file-length.sh`. On a pull request it also runs `scripts/check-loc.sh`: source lines may not
 rise against the merge base unless a commit states `Lines-Added: <n> <reason>`; `scripts/check-move.sh` when a commit
-says `Move: yes`; and the speed gate (`crates/risex-gate`, `scripts/check-gate.sh`, `docs/benchmarking.md`), which counts
+says `Move: yes`; and the speed gate (`crates/dev/risex-gate`, `scripts/check-gate.sh`, `docs/benchmarking.md`), which counts
 instructions and allocations against the merge base. The documentation builds with warnings as errors. Every script has
 a `--self-test`.
 

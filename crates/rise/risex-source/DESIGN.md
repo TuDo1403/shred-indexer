@@ -143,7 +143,7 @@ backoff returns to its minimum after a connection that delivered at least one sh
   between them would pair one block's receipts with another's header, and contiguous indexes do not catch a
   response cut short at the end (`src/rpc.rs`, comments).
 - **The HTTP client asks for gzip.** `reqwest` is named in `Cargo.toml` only to turn it on. A block's
-  receipts are megabytes of JSON at peak. [`2026-11-hardening.md`](../../docs/audit/2026-11-hardening.md),
+  receipts are megabytes of JSON at peak. [`2026-11-hardening.md`](../../../docs/audit/2026-11-hardening.md),
   section 6, records the run that stalled without it and twenty blocks fetched in 152 s before and 19 s
   after.
 - **`FileSource` reads with blocking calls on purpose:** it exists for tests and offline scans, never the
@@ -151,13 +151,13 @@ backoff returns to its minimum after a connection that delivered at least one sh
 - **The shred code is a diffable copy, not a rewrite** (`src/shred/mod.rs`). Why a copy rather than a
   shared crate is not recorded.
 - **A frame is parsed in one pass, and `stateChanges` can be skipped.**
-  [`2026-11-first-shred-and-queue.md`](../../docs/audit/2026-11-first-shred-and-queue.md), section 2: 13.7
+  [`2026-11-first-shred-and-queue.md`](../../../docs/audit/2026-11-first-shred-and-queue.md), section 2: 13.7
   to 7.7 µs per frame for the single pass (rule R1), and 3.4 µs without state changes (R2), which are
   50.5 % of the recorded bytes. `bin/risex-indexer/src/main.rs` sets `StateChanges::Skip`, and `Raw` for a `run` that has `--layout` and `--roots` (the text is copied once per shred: 1.4 % over `Skip` in `shred_parse`).
 - **A block's first shred is delivered at once.** The same document (rule R4) measured that the hold for a
   later copy replaced nothing; the hold is no longer in this copy of `stream.rs`.
 - **Not done:** a visitor for quantities in `wire.rs` (measured, no gain, not committed) and a digest in
-  place of the clone of each block's first shred ([`2026-11-refactor.md`](../../docs/audit/2026-11-refactor.md),
+  place of the clone of each block's first shred ([`2026-11-refactor.md`](../../../docs/audit/2026-11-refactor.md),
   fixes 5.4a and 5.4b, and section 7).
 
 ## Failure modes
@@ -183,12 +183,12 @@ backoff returns to its minimum after a connection that delivered at least one sh
 - Unit tests in `src/shred/stream.rs`: copies of a first shred, frame classification, skipped state
   changes, the two timestamps and the byte count. `record_frames` (ignored) records the bench input.
 - `benches/shred_parse.rs`: `two_pass`, `one_pass`, `one_pass_no_state`, each the time for all 200 frames.
-- Audit documents: [`2026-11-first-shred-and-queue.md`](../../docs/audit/2026-11-first-shred-and-queue.md)
-  (the parse and the first shred), [`2026-11-hardening.md`](../../docs/audit/2026-11-hardening.md) (gzip),
-  [`2026-11-live-ordering.md`](../../docs/audit/2026-11-live-ordering.md) (shred logs equal receipt logs in
+- Audit documents: [`2026-11-first-shred-and-queue.md`](../../../docs/audit/2026-11-first-shred-and-queue.md)
+  (the parse and the first shred), [`2026-11-hardening.md`](../../../docs/audit/2026-11-hardening.md) (gzip),
+  [`2026-11-live-ordering.md`](../../../docs/audit/2026-11-live-ordering.md) (shred logs equal receipt logs in
   1,194 blocks; no gap, reconnect or malformed frame in those runs),
-  [`2026-11-build-and-profile.md`](../../docs/audit/2026-11-build-and-profile.md) (where parse time goes).
-- `tests/damaged.rs`: the envelope and the three readings of a shred frame on arbitrary and damaged bytes; the readings agree on what they all read. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
+  [`2026-11-build-and-profile.md`](../../../docs/audit/2026-11-build-and-profile.md) (where parse time goes).
+- `tests/damaged.rs`: the envelope and the three readings of a shred frame on arbitrary and damaged bytes; the readings agree on what they all read. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

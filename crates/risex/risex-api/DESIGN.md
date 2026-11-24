@@ -5,8 +5,8 @@ exactly or not at all: every transaction the account took part in (`account_txs`
 (`tx`), and the account's state at a sealed block or after a transaction (`account_state`). It has no HTTP in
 it: the service in `bin/risex-indexer/src/api.rs` serves its typed answers as JSON. It writes no log, index or
 snapshot file and makes no chain call, so it works with the indexer and the index builder running, stopped or
-killed. The system around it is in [`docs/architecture.md`](../../docs/architecture.md), section 6; the plan is
-[plan 37](../../docs/superpowers/plans/2026-11-20-risex-indexer-37-account-history.md).
+killed. The system around it is in [`docs/architecture.md`](../../../docs/architecture.md), section 6; the plan is
+[plan 37](../../../docs/superpowers/plans/2026-11-20-risex-indexer-37-account-history.md).
 
 ## Boundaries
 

@@ -2,7 +2,7 @@
 
 100 recorded mainnet blocks (26,946,853 to 26,946,952: 13,023 transactions with a log of a tracked contract,
 62,146 logs) and the state before and after them, small enough for git. The benchmarks of the reducer, the
-orderer and the log codec read it, and `crates/risex-history/tests/fixture.rs` replays it in CI.
+orderer and the log codec read it, and `crates/rise/risex-history/tests/fixture.rs` replays it in CI.
 
 It is a log directory, so `History::open` and `Reader::open` read it as they read any other:
 

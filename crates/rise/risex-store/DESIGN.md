@@ -4,14 +4,14 @@
 which block, which chain and which reducer wrote it. It writes that file, reads it back, and refuses a file it
 cannot trust. It does not decide when a snapshot is taken or where it is kept, does not compress, does not
 migrate a file written by another reducer, and holds no history (that is `risex-history`). The system around
-it is described in [`docs/architecture.md`](../../docs/architecture.md).
+it is described in [`docs/architecture.md`](../../../docs/architecture.md).
 
 ## Boundaries
 
 - **Depends on** `risex-state` (`State`, `VERSION`, `STATE_REVISION`), `bincode`, `serde`, `alloy` (`B256`,
   `Keccak256`) and `thiserror` (`Cargo.toml`).
 - **Used by** `bin/risex-indexer` (`src/start.rs` reads the run's own snapshot; `src/sealed/snapshots.rs` and
-  `src/run.rs` write), `crates/risex-history` (`src/engine.rs`, `src/files.rs`: anchors and derived snapshots,
+  `src/run.rs` write), `crates/rise/risex-history` (`src/engine.rs`, `src/files.rs`: anchors and derived snapshots,
   kept compressed through `encode` and `decode`), `bin/risex-audit`, and tests and benchmarks of other crates
   that load a fixture state.
 - **Pure:** `encode`, `decode`, `reducer_version`. **File I/O:** `write`, `read`, `read_compatible`. The
@@ -80,15 +80,15 @@ header field as well as the state.
 - **Another reducer's snapshot is refused, not migrated.** Why: "its state may mean something else.
   Re-bootstrap" (`StoreError::Reducer`; also `docs/architecture.md` §4). Not done: a migration.
 - **`STATE_REVISION` beside the crate version, bumped by hand.** Why: the crate version "alone would not
-  change between two commits" (`crates/risex-state/src/lib.rs`).
+  change between two commits" (`crates/risex/risex-state/src/lib.rs`).
 - **A test pins the encoding.** Why: bincode is not self-describing, so after a field is added, removed or
   reordered an old snapshot "would still decode, into the wrong fields" (the pin test's comment). Not done: a
   self-describing format.
 - **`read_compatible` beside `read`.** Why: the crate version "changes with releases that leave the encoding
   and the meaning of the state alone". `risex-history` reads anchors with it
-  ([`2026-11-state-engine.md`](../../docs/audit/2026-11-state-engine.md)); the indexer's start uses `read`.
+  ([`2026-11-state-engine.md`](../../../docs/audit/2026-11-state-engine.md)); the indexer's start uses `read`.
 - **Not compressed.** Why: "the mainnet state is small" (`src/lib.rs`): 4.26 MB, 2.5 MB with `zstd`, in
-  [`2026-11-bootstrap-shadow.md`](../../docs/audit/2026-11-bootstrap-shadow.md) §3. Compression is the
+  [`2026-11-bootstrap-shadow.md`](../../../docs/audit/2026-11-bootstrap-shadow.md) §3. Compression is the
   caller's, around `encode` and `decode`.
 - **`SCHEMA_VERSION` is 2 and the checksum is keccak.** The reason for neither is recorded;
   `schema_1_file_is_refused` shows that a schema 1 existed.
@@ -109,9 +109,9 @@ header field as well as the state.
 
 - `tests/snapshot.rs`, 17 tests: the invariants above, each refusal, and `read_compatible` accepting another
   crate version and refusing another state revision or contracts tag. The crate has no benchmarks.
-- Documents: [`2026-11-bootstrap-shadow.md`](../../docs/audit/2026-11-bootstrap-shadow.md) §3 (the format and
-  its size); [`2026-11-state-engine.md`](../../docs/audit/2026-11-state-engine.md) (anchors).
-- `tests/damaged.rs`: a snapshot with one byte changed, removed or added, or cut, is never read; arbitrary bytes and a garbage body under a right checksum are errors with a bounded reservation. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
+- Documents: [`2026-11-bootstrap-shadow.md`](../../../docs/audit/2026-11-bootstrap-shadow.md) §3 (the format and
+  its size); [`2026-11-state-engine.md`](../../../docs/audit/2026-11-state-engine.md) (anchors).
+- `tests/damaged.rs`: a snapshot with one byte changed, removed or added, or cut, is never read; arbitrary bytes and a garbage body under a right checksum are errors with a bounded reservation. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

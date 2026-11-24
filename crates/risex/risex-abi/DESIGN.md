@@ -87,7 +87,7 @@ forge artifacts of the contracts repository and writes `abi/SOURCE`.
 - **`Event` is not boxed.** The large variant is the common one, and a box would cost an allocation per
   event on the hot path to save stack space in the rare Stork-only case (`src/lib.rs`, comment on `Event`).
 - **The topic0 table hashes with `foldhash`,** which is already in the dependency tree through `alloy`
-  (`Cargo.toml`). The change is fix 5.3a of [`2026-11-refactor.md`](../../docs/audit/2026-11-refactor.md):
+  (`Cargo.toml`). The change is fix 5.3a of [`2026-11-refactor.md`](../../../docs/audit/2026-11-refactor.md):
   `decode/fixture_block` went from 8.2 to 6.8 µs in an interleaved A/B.
 - **`decode_raw` exists beside `decode`** so that a caller holding a log in another form does not copy it
   into a `Log` (`src/lib.rs`, doc comment).
@@ -107,11 +107,11 @@ forge artifacts of the contracts repository and writes `abi/SOURCE`.
   per event name; a Stork log decodes to `Event::Stork`; the three error variants; no panic on cut input.
 - `benches/decode.rs`: `decode/fixture_block`, the time to decode that block's 294 logs (the count is in the
   bench's header and in `risex-source/tests/file_source.rs`).
-- [`2026-11-event-completeness.md`](../../docs/audit/2026-11-event-completeness.md): which events the
+- [`2026-11-event-completeness.md`](../../../docs/audit/2026-11-event-completeness.md): which events the
   reducer needs and what the sample of mainnet transactions did not exercise.
-- [`2026-11-build-and-profile.md`](../../docs/audit/2026-11-build-and-profile.md), section 3: decoding's
+- [`2026-11-build-and-profile.md`](../../../docs/audit/2026-11-build-and-profile.md), section 3: decoding's
   share of the live process (`risex_abi::decode` 2.3 %).
-- [`2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md), section 8: a scan of 1,000 blocks from
+- [`2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md), section 8: a scan of 1,000 blocks from
   before v0.1.30 with today's ABI.
 
 ## Known limits

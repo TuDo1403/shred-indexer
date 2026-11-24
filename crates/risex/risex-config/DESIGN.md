@@ -90,7 +90,7 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 - **The map is keyed by address, and lookup by name is a scan.** The per-log lookup is by address
   (`src/emitters.rs`, doc of `address`). Not done: a second map by name.
 - **`contracts()` is the one lookup by name the callers share,** and a config that lacks a contract is an
-  error naming it (`src/emitters.rs`). [`2026-11-refactor.md`](../../docs/audit/2026-11-refactor.md),
+  error naming it (`src/emitters.rs`). [`2026-11-refactor.md`](../../../docs/audit/2026-11-refactor.md),
   section 4, records that it replaced six lookups by string and that `newest()` replaced two
   `at(u64::MAX).expect` calls. The same section records the creation of this crate; why these types became
   a crate of their own rather than staying in the binary is not recorded.
@@ -101,7 +101,7 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 - **A boundary exists only where the tracked list changes or a reducer could exist,** because the event
   log stores raw logs (`src/versions.rs`, module header). The shipped file therefore has two entries, not
   one per implementation upgrade; the research is
-  [`2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md), section 2.
+  [`2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md), section 2.
 - **`Version.reducer` is kept** although only a test reads it: it ties the entry to the store tag and is
   documented in `config/versions.toml` (`2026-11-refactor.md`, section 7).
 - **Token decimals are configuration,** because no event carries them (`config/mainnet.toml`, comment on
@@ -129,7 +129,7 @@ binary, which decides what to do with the error.
   the shipped `config/mainnet.toml` and `config/versions.toml`, so a change to either file that breaks the
   store tag, the upgrade block or the eight contract names fails the test.
 - There are no benchmarks: nothing here is on a hot path except `Emitters::name`, a hash-map lookup.
-- [`2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md): section 2 is the research behind the two
+- [`2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md): section 2 is the research behind the two
   entries (first deployment at block 7,345,352, the v0.1.30 upgrade at 26,616,862, and that no upgrade
   changed which address emits).
 

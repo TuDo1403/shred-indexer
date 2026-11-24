@@ -5,10 +5,10 @@ account's margin, balances and health, a market's prices, funding and depth, and
 (`sweep`). It also holds the pure half of the liquidatable monitor: risk records, market rows, `verdicts`,
 the `Publisher`, the `Shard` and the thresholds of the wake filter. It deliberately holds no formula of its own
 (the arithmetic is `risex_state::margin`), no I/O, no clock, no thread and no queue: shard threads, delivery
-to a consumer and the decision when to flush are in `crates/risex-monitor/src/monitor.rs`. A number that depends
+to a consumer and the decision when to flush are in `crates/risex/risex-monitor/src/monitor.rs`. A number that depends
 on something the state does not know is `None` with a reason, never a guess (`src/lib.rs`). The system around
-it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" below is the monitor's design,
-[`2026-11-15-liquidatable-monitor-design.md`](../../docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md).
+it is in [`docs/architecture.md`](../../../docs/architecture.md) §5; "the spec" below is the monitor's design,
+[`2026-11-15-liquidatable-monitor-design.md`](../../../docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md).
 
 ## Boundaries
 
@@ -19,7 +19,7 @@ it is in [`docs/architecture.md`](../../docs/architecture.md) §5; "the spec" be
 - **Pure.** Every function reads a `&State` or its own data. The one `&mut State` is
   `Publisher::note_tx` and `after_tx`, which drain the state's touched lists (`State::take_touched_into`);
   those lists are not encoded and not compared
-  ([`2026-11-liquidatable-monitor.md`](../../docs/audit/2026-11-liquidatable-monitor.md) §1).
+  ([`2026-11-liquidatable-monitor.md`](../../../docs/audit/2026-11-liquidatable-monitor.md) §1).
 - **`Shard` and `Wake` never see the state.** `src/shard.rs` and `src/wake.rs` do not import `State`; a
   shard is a function of the ordered `Update`s it is given.
 
@@ -114,7 +114,7 @@ state as it is then, in this order:
 
 When to flush is the caller's. The caller must flush before the block's time moves, before a seal and before
 a rollback (`note_tx`); the binary also flushes at 32 notes by default (`--monitor-batch`) and when no more
-transactions are ready ([`2026-11-monitor-loop-cost.md`](../../docs/audit/2026-11-monitor-loop-cost.md) §4).
+transactions are ready ([`2026-11-monitor-loop-cost.md`](../../../docs/audit/2026-11-monitor-loop-cost.md) §4).
 A change that appears and disappears inside a batch is not reported (`flush`).
 
 Other entry points: `start` emits `Reset`, every row, the record of every active account and `Commit`.
@@ -131,7 +131,7 @@ plus what was noted and not yet flushed, then clears both sets and emits `Settle
 `Shard::suspect()` returns it until `Settled`, which `settled()` and `rolled_back` emit. The caller decides
 when a doubt is over: the binary settles only once the sealed side's checks have passed the block the doubt
 began at (`Monitor::sealed_through`,
-[`2026-11-hot-loop-split.md`](../../docs/audit/2026-11-hot-loop-split.md)).
+[`2026-11-hot-loop-split.md`](../../../docs/audit/2026-11-hot-loop-split.md)).
 
 ### The shard's apply and commit (`shard.rs`)
 
@@ -200,7 +200,7 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
   `note_tx` and `time_moved`; `bin/risex-indexer/tests/monitor_batch.rs`.
 - **`sweep` equals `account_view` for every user:** `tests/sweep.rs`.
 - **The views equal the contract's views** at the same block: `bin/risex-audit/src/views.rs`,
-  [`2026-11-views-verification.md`](../../docs/audit/2026-11-views-verification.md).
+  [`2026-11-views-verification.md`](../../../docs/audit/2026-11-views-verification.md).
 
 ## Decisions
 
@@ -272,15 +272,15 @@ Benchmarks: `benches/views.rs` (the views and a state clone over `RISEX_SNAPSHOT
 
 Documents:
 
-- [`2026-11-views-verification.md`](../../docs/audit/2026-11-views-verification.md): eight numbers per account
+- [`2026-11-views-verification.md`](../../../docs/audit/2026-11-views-verification.md): eight numbers per account
   and twelve per market equal to the chain's views in three states, 0 different.
-- [`2026-11-mark-margin-verification.md`](../../docs/audit/2026-11-mark-margin-verification.md): the margin
+- [`2026-11-mark-margin-verification.md`](../../../docs/audit/2026-11-mark-margin-verification.md): the margin
   fold the views call, 882 numbers of 126 accounts, 0 differing.
-- [`2026-11-liquidatable-monitor.md`](../../docs/audit/2026-11-liquidatable-monitor.md): the costs of the exact recheck and the wake filter,
+- [`2026-11-liquidatable-monitor.md`](../../../docs/audit/2026-11-liquidatable-monitor.md): the costs of the exact recheck and the wake filter,
   equality over two mainnet ranges, the review fixes.
-- [`2026-11-monitor-loop-cost.md`](../../docs/audit/2026-11-monitor-loop-cost.md): where the cost went,
+- [`2026-11-monitor-loop-cost.md`](../../../docs/audit/2026-11-monitor-loop-cost.md): where the cost went,
   batching, and §5: 0 differences over 12,368 blocks with 247 injected rollbacks, 1 and 4 shards.
-- `tests/monitor_property.rs`: the monitor equals the full pass after every flush over random populations and histories of changes, flushes, seals, rollbacks, resets of one shard (with and without a doubt held) and stale reads, for 1, 2 and 4 shards, wake on and off; counters assert every branch was reached. `tests/monitor_batch_span.rs`: what a release build does with a batch that spans two blocks. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
+- `tests/monitor_property.rs`: the monitor equals the full pass after every flush over random populations and histories of changes, flushes, seals, rollbacks, resets of one shard (with and without a doubt held) and stale reads, for 1, 2 and 4 shards, wake on and off; counters assert every branch was reached. `tests/monitor_batch_span.rs`: what a release build does with a batch that spans two blocks. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

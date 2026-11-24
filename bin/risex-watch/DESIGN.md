@@ -48,7 +48,7 @@ something only for a reader that is caught up.
 | 2 | a usage error |
 
 **Joining.** `Mirror::open` starts from the ring's first frame when it is still there and otherwise joins from the
-full set the sealed side writes beside the ring (`crates/risex-feed/DESIGN.md`, "Joining late"), waiting up to
+full set the sealed side writes beside the ring (`crates/rise/risex-feed/DESIGN.md`, "Joining late"), waiting up to
 `--join-wait-ms` (60,000) for a full set and a block entry it can join from. After a join the watcher's below-zero
 set starts from the joined state without lines (`Watcher::seed`), so an account already below zero is not reported
 as crossing when it is next touched, and the commits read before the first idle (the catch-up to the head, up to a

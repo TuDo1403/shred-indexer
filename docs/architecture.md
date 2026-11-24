@@ -30,22 +30,25 @@ Three properties decide every design choice below:
 
 ```
 crates/
-  risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
-  risex-config    tracked contracts, token decimals, which contracts version applies from which block
-  risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
-  risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
-  risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
-  risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
-  risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
-  risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
-  risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
-  risex-store     the snapshot file of one state
-  risex-log       the event log: every sealed block's logs, append-only
-  risex-history   the state at any past block, from anchors and the log
-  risex-index     lookups over the log (RocksDB), rebuildable
-  risex-api       the read layer of the account history service over the log, the index and the state engine (no HTTP)
-  risex-import    the whole state read out of the contracts' raw storage at one block
-  risex-testkit   the replay fixture and the builders over it, for tests and benchmarks only
+  rise/   (the engine)
+    risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
+    risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
+    risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
+    risex-store     the snapshot file of one state
+    risex-log       the event log: every sealed block's logs, append-only
+    risex-history   the state at any past block, from anchors and the log
+  risex/   (the RISEx dapp)
+    risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
+    risex-config    tracked contracts, token decimals, which contracts version applies from which block
+    risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
+    risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
+    risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
+    risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
+    risex-index     lookups over the log (RocksDB), rebuildable
+    risex-api       the read layer of the account history service over the log, the index and the state engine (no HTTP)
+    risex-import    the whole state read out of the contracts' raw storage at one block
+  dev/   (dev kits)
+    risex-testkit   the replay fixture and the builders over it, for tests and benchmarks only
 bin/
   risex-indexer   the service: run, follow, backfill, index, scan
   risex-audit     everything that checks the above against the chain
@@ -153,7 +156,7 @@ settlement queue. It costs 0.5 to 0.8 µs a transaction.
 - **What events do not determine is marked, then set from storage.** A taker through zero in a market without a
   book (`TakerFlip`), an Isolated maker's credit with unknown gaps (`IsolatedMakerCredit`) and a gap write
   that cannot be computed (`RestingGap`) are marked `Inexact`, never guessed. With `--layout` and `--roots`,
-  `crates/risex-reducer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
+  `crates/risex/risex-reducer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
   the words of the shred (the stream keeps the text of `stateChanges` and decodes it only when a mark exists;
   a word the shred does not list was not written), the sealed side from the node at the block (`storage.rs`).
   Proof and limits: `docs/audit/2026-11-exact-from-storage.md`. Without the flags the marks stay.
@@ -213,7 +216,7 @@ account's record in its own memory and computes the same verdicts. A reader that
 a full set the sealed side writes beside the ring every ten sealed blocks (`F.full`: every market row and every active
 account's record of its own sealed state) and the index of block starts the pending thread keeps in the ring's header
 (four word stores a block), then follows the ring from the first block above the full set's; one on another run stops
-with an error and attaches to the new run. `crates/risex-feed/DESIGN.md` has the format, the rule that
+with an error and attaches to the new run. `crates/rise/risex-feed/DESIGN.md` has the format, the rule that
 tells a reader it was lapped, and what an operator must not do.
 
 ## 6. History (`risex-log`, `risex-history`, `risex-index`)
@@ -287,7 +290,7 @@ documentation with warnings as errors.
 
 Three more checks run on pull requests and keep a change from slipping: source lines may not rise against the merge
 base without a stated reason (`scripts/check-loc.sh`), a change declared as a move must be only a move
-(`scripts/check-move.sh`), and twelve benchmark cases (`crates/risex-gate`) are counted in instructions and allocations
+(`scripts/check-move.sh`), and twelve benchmark cases (`crates/dev/risex-gate`) are counted in instructions and allocations
 on the merge base and on the head, failing on a rise beyond the measured spread (`scripts/check-gate.sh`). Live
 latency cannot be gated in CI and has a protocol of its own (`docs/benchmarking.md`). What each checks and where its
 thresholds come from is in `docs/audit/2026-11-gates.md`.

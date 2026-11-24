@@ -227,7 +227,7 @@ procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`,
 `--feed <path>` (with `--monitor`) makes the monitor write every update its publisher emits into a ring in a
 shared-memory file; another process on the same host reads it with no cost to the indexer beyond one copy of each
 update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (`<RISEX_VOLUME>-feed`) that the
-`watch` service mounts read-only. The format and the rule are in `crates/risex-feed/DESIGN.md`.
+`watch` service mounts read-only. The format and the rule are in `crates/rise/risex-feed/DESIGN.md`.
 
 - **The writer never waits and cannot fail the run.** The file is created before any thread starts: an error
   creating it ends the start. After that a frame that cannot be written (an account in more than 256 markets) is
@@ -293,7 +293,7 @@ transaction it took part in, what a transaction did, and what the account's stat
 transaction. It reads the log directory (segments, `index/`, anchors, snapshots) and nothing else: no chain call,
 no file of the log or the index is written, and it works with the indexer and the index builder (`shred-indexer
 index`) running, stopped or killed. (RocksDB keeps the index reader's own bookkeeping in a `secondary-*` directory
-inside `index/`, which the service removes when it stops.) Design: `crates/risex-api/DESIGN.md`, plan 37.
+inside `index/`, which the service removes when it stops.) Design: `crates/risex/risex-api/DESIGN.md`, plan 37.
 
 ```
 shred-indexer api --log /data --listen 127.0.0.1:8080

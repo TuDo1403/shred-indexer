@@ -20,7 +20,7 @@ starts a thread could not be gated. `setup` builds the input and is not counted.
 | `reduce_all` | `State::apply_tx` over every transaction, reporting off | `fixtures/replay` (13,023 transactions) |
 | `reduce_reporting` | the same with `report_touched(true)` and `take_touched_into` per transaction | the same |
 | `reduce_oracle` | only the transactions whose logs are all `ValueUpdate`, `FallbackPriceUpdated`, `SetPrice` or `OracleData`, applied to the start state | the same |
-| `parse_frames` | the shred frames parsed in one pass, the state changes skipped | `crates/risex-source/benches/frames/frames.jsonl` |
+| `parse_frames` | the shred frames parsed in one pass, the state changes skipped | `crates/rise/risex-source/benches/frames/frames.jsonl` |
 | `orderer` | each block's transactions as shreds, then its seal, through `Orderer` | the fixture |
 | `decode_block` | `risex_abi::decode` of every log of the block with the most logs | the fixture |
 | `monitor_replay` | the fixture through `Publisher::note_tx` and `flush` into one `Shard` with the wake filter, a flush per transaction | the fixture |
@@ -45,4 +45,4 @@ end state, and `feed_write`'s ring, read back by a mirror, gives that same shard
   next, and executes a slightly different number of instructions. That cannot be fixed from here without
   changing the state crate, so the gate compares against a measured spread, not against equality
   (`docs/audit/2026-11-gates.md`). The other six are exact over twenty runs.
-- `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/risex-feed/src/map.rs`.)
+- `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/risex-feed/src/map.rs`.)

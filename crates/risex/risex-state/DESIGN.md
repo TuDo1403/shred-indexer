@@ -7,7 +7,7 @@ order book with its settlement queue, the oracle inputs of the mark price, and t
 them. It deliberately does not read the chain, a file or a clock, does not order shreds and blocks, does
 not fold an account out of the state (that is the caller's job, `src/margin.rs`), and does not guess a
 value it cannot derive: such a value is reported as inexact or unknown (`src/reduce.rs`, module header).
-The system around it is described in [`docs/architecture.md`](../../docs/architecture.md).
+The system around it is described in [`docs/architecture.md`](../../../docs/architecture.md).
 
 ## Boundaries
 
@@ -48,9 +48,9 @@ The system around it is described in [`docs/architecture.md`](../../docs/archite
 | `src/fixture.rs` | A state for pinning the snapshot encoding in `risex-store`'s tests; compiled only with the feature `fixture` |
 | `src/sol.rs`, `src/sol/*.rs` | One module per Solidity library, one function per Solidity function: `FixedPointMathLib` (Solady 0.1.26), `LibConstant`, `LibMarginTotals`, `LibMarkPrice`, `LibMathHelper`, `LibOrderBookQuote`, `LibPerpsFee`, `LibPerpsMarginMath`, `LibPerpsRiskResolution`, `LibStepMath`, `LibTick` |
 
-R§, Q§ and M§ cite [`settled-state-transitions`](../../docs/research/2026-11-settled-state-transitions.md),
-[`order-book-queue`](../../docs/research/2026-11-order-book-queue.md) and
-[`mark-price-margin`](../../docs/research/2026-11-mark-price-margin.md).
+R§, Q§ and M§ cite [`settled-state-transitions`](../../../docs/research/2026-11-settled-state-transitions.md),
+[`order-book-queue`](../../../docs/research/2026-11-order-book-queue.md) and
+[`mark-price-margin`](../../../docs/research/2026-11-mark-price-margin.md).
 
 ## Key types and functions
 
@@ -187,16 +187,16 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
 | A seeded level's live entries are exactly its orders, each with its tick, `seq_id`, queued steps and `claimed <= queued` | `Book::seed_level`, `src/book.rs` | `tests/book_model.rs` (the `seed_rejects_*` tests) |
 | The owner index equals a scan of the orders | `src/book/orders.rs` | `tests/book_orders.rs` |
 | A take never exceeds the level's open depth; each take gets the next match sequence | `Book::take` | `tests/book_events.rs` (`take_beyond_open_depth_is_an_error`), `tests/book_settle.rs` (`chunks_follow_match_seq_across_ticks`) |
-| Every maker chunk event is the chunk the walk predicts, at the order's fee rate | `settle_chunk`, `settle_maker_chunk` | `tests/book_settle.rs`, `tests/reduce_book.rs`, [`queue-verification`](../../docs/audit/2026-11-queue-verification.md) |
+| Every maker chunk event is the chunk the walk predicts, at the order's fee rate | `settle_chunk`, `settle_maker_chunk` | `tests/book_settle.rs`, `tests/reduce_book.rs`, [`queue-verification`](../../../docs/audit/2026-11-queue-verification.md) |
 | A `SettlementProgressed` is reached exactly by silent operations | `settlement_progressed` | `tests/book_settle.rs` |
 | A level with no weight and no live entry is not held | `reset_if_empty` | `tests/book_settle.rs` (`fully_drained_level_is_reset`) |
 | `projected_chunks` equals `projected_chunks_from_scratch` | drop rule in `src/book.rs`, `src/book/settle.rs` | `tests/pending_view.rs` |
 | `resting_totals` is `None` or equals `resting_totals_from_scratch` | `src/book/totals.rs` | `tests/order_totals.rs` |
 | Derived values and reports are not encoded, not compared, not cloned | `src/book/derived.rs`, `src/touched.rs` | `tests/pending_view.rs`, `tests/order_totals.rs` |
 | No mark for a market that is not seeded; `OracleData` of a seeded market equals the mirror | `src/oracle.rs`, `src/reduce.rs` | `tests/reduce_oracle.rs` |
-| Every write of a field the margin fold reads is reported while reporting is on | setters in `src/state.rs` | `tests/touched.rs`, [`liquidatable-monitor`](../../docs/audit/2026-11-liquidatable-monitor.md) §1 |
-| The encoding of `State` changes only with `STATE_REVISION` | `src/lib.rs` | `crates/risex-store/tests/snapshot.rs` |
-| Every `@sol` citation names a Solidity item unchanged at the pin | `audit/mirror.lock` | `risex-audit mirror`, [`contract-mirror`](../../docs/audit/2026-11-contract-mirror.md) §4 |
+| Every write of a field the margin fold reads is reported while reporting is on | setters in `src/state.rs` | `tests/touched.rs`, [`liquidatable-monitor`](../../../docs/audit/2026-11-liquidatable-monitor.md) §1 |
+| The encoding of `State` changes only with `STATE_REVISION` | `src/lib.rs` | `crates/rise/risex-store/tests/snapshot.rs` |
+| Every `@sol` citation names a Solidity item unchanged at the pin | `audit/mirror.lock` | `risex-audit mirror`, [`contract-mirror`](../../../docs/audit/2026-11-contract-mirror.md) §4 |
 
 ## Decisions
 
@@ -210,7 +210,7 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
   cleaner call's budgets and target user are in no event (`src/book/settle.rs`).
 - **The pending view is lazy with an exact drop rule**, not maintained where fills are created and
   settled: the walk's output depends on the order of segments across levels, and a rebuild equals the
-  walk by construction ([`monitor-loop-cost`](../../docs/audit/2026-11-monitor-loop-cost.md) §2, which
+  walk by construction ([`monitor-loop-cost`](../../../docs/audit/2026-11-monitor-loop-cost.md) §2, which
   names the file `book/view.rs`; the code is now in `book/query.rs` and `book/derived.rs`).
 - **The resting totals are maintained**, because the fold of one account would otherwise visit each of
   its orders and a market maker has hundreds (`src/book/totals.rs`). The loop is kept as the reference
@@ -218,20 +218,20 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
   several threads reading the state builds them from a shared reference (`src/book/derived.rs`).
 - **No mark from defaults.** An event does not say what the other fields held, so a feed or market
   counts only once seeded or announced by `FeedRegistered` (`src/oracle.rs`); found in review
-  ([`mark-margin-verification`](../../docs/audit/2026-11-mark-margin-verification.md) §3).
+  ([`mark-margin-verification`](../../../docs/audit/2026-11-mark-margin-verification.md) §3).
 - **A held market keeps its grid at `OpenMarket`**: the stored step size and step price come from the
   book config, which emits nothing. A market opened later takes the event's grid and is listed in
   `State::opened_markets` for the caller to confirm (`src/reduce.rs`,
-  [`hardening`](../../docs/audit/2026-11-hardening.md) §4).
+  [`hardening`](../../../docs/audit/2026-11-hardening.md) §4).
 - **Formulas are named and ordered as in Solidity, each with an `@sol` line**, so that a tool can check
   them against a contracts checkout (`src/sol.rs`, `contract-mirror` §1).
 - **Checked arithmetic at the sites that can overflow, not `overflow-checks = true`**: the global
-  setting measured +3.1 %, above the plan's 3 % ([`refactor`](../../docs/audit/2026-11-refactor.md) §5).
+  setting measured +3.1 %, above the plan's 3 % ([`refactor`](../../../docs/audit/2026-11-refactor.md) §5).
   Sites that cannot wrap carry the bound as a comment (`contract-mirror` §3).
 - **The liquidation surcharge is taken from the event**, not recomputed; `raw_liquidation_fee` was
   deleted for having no caller (`contract-mirror` §2). A short bought exactly to zero is applied as one
   fill in a market without a book, confirmed on mainnet
-  ([`reducer-verification`](../../docs/audit/2026-11-reducer-verification.md) §4).
+  ([`reducer-verification`](../../../docs/audit/2026-11-reducer-verification.md) §4).
 - **`foldhash` for the state's maps**: three to four times faster than `SipHash` on these keys and still
   randomly seeded (`src/lib.rs`). Sets whose order reaches the encoding are `BTreeSet` (`src/state.rs`).
 - **`STATE_REVISION` is bumped by hand**, because `VERSION` alone would not change between two commits
@@ -276,24 +276,24 @@ adds a property test over random operation sequences. `tests/common/mod.rs` is s
 Benchmark (`benches/reduce.rs`): `replay/all` over `fixtures/replay` (100 recorded mainnet blocks and
 the state before them), and one `kind/<event>` group per event that occurs at least 100 times.
 
-- [`reducer-verification`](../../docs/audit/2026-11-reducer-verification.md): 238 sampled transactions
+- [`reducer-verification`](../../../docs/audit/2026-11-reducer-verification.md): 238 sampled transactions
   against the storage each left; 1,373 values compared, 0 mismatches.
-- [`queue-verification`](../../docs/audit/2026-11-queue-verification.md): six books through 240 blocks;
+- [`queue-verification`](../../../docs/audit/2026-11-queue-verification.md): six books through 240 blocks;
   243 chunk checkpoints, 121 settlement calls, 0 fields differing from a second import.
-- [`mark-margin-verification`](../../docs/audit/2026-11-mark-margin-verification.md): 25,920 `OracleData`
+- [`mark-margin-verification`](../../../docs/audit/2026-11-mark-margin-verification.md): 25,920 `OracleData`
   checkpoints, 5,519 gap writes and 882 margin numbers, 0 differing.
-- [`contract-mirror`](../../docs/audit/2026-11-contract-mirror.md): the `@sol` convention, 93 citations,
+- [`contract-mirror`](../../../docs/audit/2026-11-contract-mirror.md): the `@sol` convention, 93 citations,
   the `Diverges:` table and the drift report against the contracts' HEAD.
 - Linked above: `monitor-loop-cost` §2, §3 (the derived values), `liquidatable-monitor` §1 (the touched
   lists), `refactor` §5 (hot-path changes), `hardening` §3, §4 (fee tiers, a market opened later).
-- `tests/sol.rs`, module `full_range`: every ported function (29) against a 512-bit reference written from the Solidity at the pin, over the full input width, a value where the contract returns one and an error exactly where it reverts. `tests/book_reference.rs`: the lazy book against an eager queue after every operation of random sequences. `tests/wrap_bounds.rs`: the bounds that keep the five unchecked `U256` and `I256` sums from wrapping. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
+- `tests/sol.rs`, module `full_range`: every ported function (29) against a 512-bit reference written from the Solidity at the pin, over the full input width, a value where the contract returns one and an error exactly where it reverts. `tests/book_reference.rs`: the lazy book against an eager queue after every operation of random sequences. `tests/wrap_bounds.rs`: the bounds that keep the five unchecked `U256` and `I256` sums from wrapping. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 
 - **A market without a book** is reduced from the fill events alone: a placement that ends across zero
   is not applied (`TakerFlip`), every resting gap write is `RestingGap`, and an Isolated maker there is
   `IsolatedMakerCredit` (`src/reduce.rs`; `mark-margin-verification` §6). The state only marks: a run with
-  `--layout` and `--roots` sets what is marked from storage (`crates/risex-reducer/src/exact.rs`), and the state
+  `--layout` and `--roots` sets what is marked from storage (`crates/risex/risex-reducer/src/exact.rs`), and the state
   keeps, while asked (`report_forgotten`), the gaps a mark made it forget so that a shred that does not list
   the gaps word leaves them as they were. What the state does not hold is a lost book itself: positions,
   balances and gaps come back from storage, the queue of the book does not.

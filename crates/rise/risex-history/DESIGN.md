@@ -6,7 +6,7 @@ beside the log: anchors, derived snapshots and the list of stops. It also owns t
 block is applied to a state. It deliberately does not import state from the chain (an anchor is handed to
 it), does not return a partial or approximate state (a state is exact or an error naming the block,
 `src/lib.rs` header), does not delete or rewrite an anchor, and does not change the reducer. The system
-around it is described in [`docs/architecture.md`](../../docs/architecture.md), section 6.
+around it is described in [`docs/architecture.md`](../../../docs/architecture.md), section 6.
 
 ## Boundaries
 
@@ -155,7 +155,7 @@ that range, and the fill goes on to the next range.
   middle level keeps both short (`SNAPSHOT_LEVEL` comment).
 - **A reducer error in a fill records a stop**, since the range claimed state it does not have, and the fill
   goes on to the other ranges and returns the first error
-  ([`2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md) section 11, rulings). Not done: ending the
+  ([`2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md) section 11, rulings). Not done: ending the
   whole fill at the first error, as plan 16 first had it.
 - **A checked fill resumes only from its own marker**: a snapshot written by anything else says nothing
   about the blocks before it having been checked. A marker that does not parse means "start from the
@@ -194,14 +194,14 @@ that range, and the fill goes on to the next range.
 - `tests/mainnet_log.rs` (ignored; needs `RISEX_HISTORY_DIR`, `RISEX_HISTORY_BLOCKS`): a mid-block state
   plus the rest of the block equals the block, on a real log.
 - No benchmarks in this crate.
-- [`docs/audit/2026-11-state-engine.md`](../../docs/audit/2026-11-state-engine.md): `state_at` equal to a
+- [`docs/audit/2026-11-state-engine.md`](../../../docs/audit/2026-11-state-engine.md): `state_at` equal to a
   fresh chain import (section 5, 0 different), replay cost from disk (section 2), start-up from the log
   (section 6).
-- [`docs/audit/2026-11-backfill.md`](../../docs/audit/2026-11-backfill.md) section 6: a replay of backfilled
+- [`docs/audit/2026-11-backfill.md`](../../../docs/audit/2026-11-backfill.md) section 6: a replay of backfilled
   blocks from an anchor equals a fresh import.
-- Design: [plan 16](../../docs/superpowers/plans/2026-11-13-risex-indexer-16-state-engine.md),
-  [plan 17](../../docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md) (checked fill),
-  [plan 18](../../docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md) (Task 4,
+- Design: [plan 16](../../../docs/superpowers/plans/2026-11-13-risex-indexer-16-state-engine.md),
+  [plan 17](../../../docs/superpowers/plans/2026-11-14-risex-indexer-17-backfill.md) (checked fill),
+  [plan 18](../../../docs/superpowers/plans/2026-11-14-risex-indexer-18-index-store.md) (Task 4,
   `apply_block_reporting`).
 
 ## Known limits

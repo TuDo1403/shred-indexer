@@ -6,8 +6,8 @@ overflow and recovery rules and `MonitorReport`; the consumer thread writes one 
 is the latency histogram the loop and the monitor both fill. It was part of `bin/risex-indexer`; it is a library
 so that the service is smaller and the monitor can be run and tested without the rest of the service. The code
 moved unchanged (`docs/audit/2026-11-structure.md`). The mechanism is described in
-[`bin/risex-indexer/DESIGN.md`](../../bin/risex-indexer/DESIGN.md) (§ The monitor) and the pure half in
-[`crates/risex-views/DESIGN.md`](../risex-views/DESIGN.md).
+[`bin/risex-indexer/DESIGN.md`](../../../bin/risex-indexer/DESIGN.md) (§ The monitor) and the pure half in
+[`crates/risex/risex-views/DESIGN.md`](../risex-views/DESIGN.md).
 
 ## Boundaries
 
@@ -36,7 +36,7 @@ moved unchanged (`docs/audit/2026-11-structure.md`). The mechanism is described 
 - The monitor's units equal a full pass (`sweep`) for any shard count, after a reset and after a rollback.
 - A batch of notes never spans a block or a change of block time (`Monitor::before_tx`).
 - The consumer's trust in the pending state is one value, `Trust`: a doubt lasts until the sealed side's checks pass the newest failed block in it, a run that went on past a cause is never settled and is suspect again after a rollback, and nothing is published from a stand-in. Proven by `tests/trust.rs` and `bin/risex-indexer/tests/trust_model.rs`.
-- With a feed (`MonitorOptions::feed`), each emission of the publisher is written once into the ring, before it is routed: the start's stream from `Monitor::publish_start`, every later one in `Fanout::send`. The per-shard recovery (`recover`: a `Reset` and `republish` for one shard) writes nothing, so a ring is the publisher's stream and a mirror over it equals the monitor (`crates/risex-monitor/tests/feed.rs`). The ring is created before any thread starts (an error is an error at start) and nothing it does afterwards fails the run. Without a feed the cost is one branch per update, and the report and status line carry no feed field.
+- With a feed (`MonitorOptions::feed`), each emission of the publisher is written once into the ring, before it is routed: the start's stream from `Monitor::publish_start`, every later one in `Fanout::send`. The per-shard recovery (`recover`: a `Reset` and `republish` for one shard) writes nothing, so a ring is the publisher's stream and a mirror over it equals the monitor (`crates/risex/risex-monitor/tests/feed.rs`). The ring is created before any thread starts (an error is an error at start) and nothing it does afterwards fails the run. Without a feed the cost is one branch per update, and the report and status line carry no feed field.
 
 The tests that prove them are `bin/risex-indexer/tests/monitor*.rs` and the inline tests of `runner.rs`,
 `consumer.rs` and `latency.rs`, which moved with the code.

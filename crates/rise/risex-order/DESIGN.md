@@ -137,10 +137,10 @@ pending nothing to apply); on `Rollback` it copies sealed over pending with `clo
 - **Only log-bearing transactions are compared.** Transactions without logs change no reducer state, and
   shreds are not required to carry them (`src/orderer.rs`, `log_bearing`). On mainnet the hash a shred gives
   the system deposit transaction usually differs from the sealed one: 547 of 597 blocks in
-  [`2026-11-live-ordering.md`](../../docs/audit/2026-11-live-ordering.md), section 2. They are counted in
+  [`2026-11-live-ordering.md`](../../../docs/audit/2026-11-live-ordering.md), section 2. They are counted in
   `logless_differences`, not rejected.
 - **An incomplete block is completed, not rolled back, and receipts are never held back to wait for the
-  block's last shreds.** [`2026-11-tail.md`](../../docs/audit/2026-11-tail.md), sections 2 and 3: 42
+  block's last shreds.** [`2026-11-tail.md`](../../../docs/audit/2026-11-tail.md), sections 2 and 3: 42
   `Incomplete` rollbacks in the run before, none and 55 completions in the run after; waiting would have
   delayed those transactions by 262 ms at the median. Two cases still roll back: pending already in a later
   block, and a first shred's timestamp that is not the block's.
@@ -154,9 +154,9 @@ pending nothing to apply); on `Rollback` it copies sealed over pending with `clo
   stalled; a block further ahead is applied from its receipts (doc of `MAX_AHEAD`). Why the value is 64 is
   not recorded.
 - **`on_shred` takes the shred by value, and `Ordered::Tx` shares an `Arc<TxLogs>` with the buffer.**
-  Fix 5.2 of [`2026-11-refactor.md`](../../docs/audit/2026-11-refactor.md): `orderer/shreds_then_seal`
+  Fix 5.2 of [`2026-11-refactor.md`](../../../docs/audit/2026-11-refactor.md): `orderer/shreds_then_seal`
   5,703.7 to 3,064.6 µs. Not done before that: the profile of
-  [`2026-11-build-and-profile.md`](../../docs/audit/2026-11-build-and-profile.md) had the clone at 0.6 % of
+  [`2026-11-build-and-profile.md`](../../../docs/audit/2026-11-build-and-profile.md) had the clone at 0.6 % of
   the live process, under its threshold.
 - **`Follower` has no undo journal.** A rollback copies the sealed state over the pending one; that doubles
   the state's memory and applies every transaction twice, and in exchange no mutation needs an inverse
@@ -187,16 +187,16 @@ The crate logs nothing. `Stats` is the only signal besides the output.
 - `tests/follower.rs`: `Follower` on each item, and two property tests (256 cases each) over random block
   sizes, seal positions and faults.
 - `benches/orderer.rs`: the 100 blocks of `fixtures/replay`, one shred per stored transaction, then the seal.
-- [`2026-11-live-ordering.md`](../../docs/audit/2026-11-live-ordering.md): two mainnet runs of 601 blocks;
+- [`2026-11-live-ordering.md`](../../../docs/audit/2026-11-live-ordering.md): two mainnet runs of 601 blocks;
   597 sealed from shreds and one rollback in each; the pending digest equalled the sealed one at the end of
   both, and at every seal in run 2.
-- [`2026-11-tail.md`](../../docs/audit/2026-11-tail.md): completion on mainnet, and the state compared with
+- [`2026-11-tail.md`](../../../docs/audit/2026-11-tail.md): completion on mainnet, and the state compared with
   a fresh import.
-- [`2026-11-hot-loop-split.md`](../../docs/audit/2026-11-hot-loop-split.md), section 5: 12,368 blocks with
+- [`2026-11-hot-loop-split.md`](../../../docs/audit/2026-11-hot-loop-split.md), section 5: 12,368 blocks with
   injected rollbacks, and the one harness run in which the gap passed `MAX_AHEAD`.
-- [`2026-11-first-shred-and-queue.md`](../../docs/audit/2026-11-first-shred-and-queue.md): rollback counts
+- [`2026-11-first-shred-and-queue.md`](../../../docs/audit/2026-11-first-shred-and-queue.md): rollback counts
   before completion existed.
-- `tests/model.rs`: the real `Orderer` and `Follower` through every interleaving of shreds (delivered, dropped, twice, with a changed log or time), gaps and seals: 2 blocks of 2 shreds in the suite (2,265 states), 3 of 2 behind `#[ignore]` (84,497 states); the properties are those of the Invariants above, and each cause of a rollback and a completion without one are asserted reachable. [`2026-11-types-and-proofs.md`](../../docs/audit/2026-11-types-and-proofs.md).
+- `tests/model.rs`: the real `Orderer` and `Follower` through every interleaving of shreds (delivered, dropped, twice, with a changed log or time), gaps and seals: 2 blocks of 2 shreds in the suite (2,265 states), 3 of 2 behind `#[ignore]` (84,497 states); the properties are those of the Invariants above, and each cause of a rollback and a completion without one are asserted reachable. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

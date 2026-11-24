@@ -66,6 +66,17 @@ pub struct Funding {
     pub last_updated_at: u32,
 }
 
+impl Funding {
+    /// A relist's fresh funding window: the cursor at `now`, `accumulated` and the rate kept. The contract also
+    /// zeroes its active weighted premium sum and moves its snapshot cursor, neither of which is held here.
+    ///
+    /// @sol src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding
+    /// @sol src/libraries/exchanges/perps/funding-rate/LibFundingRateV2.sol:146 seed
+    pub const fn restart(&mut self, now: u32) {
+        self.last_updated_at = now;
+    }
+}
+
 /// One side of a fee tier, as `IFeeManager.CustomFee` stores it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct CustomFee {

@@ -443,12 +443,14 @@ pub fn import_oracle(
     stork: Address,
     markets: u16,
 ) -> eyre::Result<Oracle> {
-    const MARKET: [(&str, &str); 5] = [
+    const MARKET: [(&str, &str); 6] = [
         ("price", "impactBidPrice"),
         ("price", "impactAskPrice"),
         ("price", "externalIndexFeedSlot"),
         ("price", "externalMarkFeedSlot"),
         ("ema", "premiumEma"),
+        // v0.1.31; a byte that was padding before, so it reads false at older blocks.
+        ("price", "delisted"),
     ];
     const FEED: [&str; 6] = [
         "priceId",
@@ -482,6 +484,7 @@ pub fn import_oracle(
         state.impact_ask = v[1];
         // An int96 on chain.
         state.premium_ema = signed(v[4], 12);
+        state.delisted = !v[5].is_zero();
         let (index, mark): (u64, u64) = (v[2].to(), v[3].to());
         feeds.extend(
             [index, mark]

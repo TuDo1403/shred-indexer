@@ -362,6 +362,14 @@ pub fn feed_configured(id: B256, max_age_secs: u16) -> Event {
     Event::Risex(Ev::FeedConfigured(e))
 }
 
+/// `SetMarketLock` from the perps manager: `false` delists the market, `true` relists it (v0.1.31).
+pub fn set_market_lock(market: u16, unlocked: bool) -> Event {
+    Event::Risex(Ev::SetMarketLock(E::SetMarketLock {
+        marketId: market,
+        unlocked,
+    }))
+}
+
 /// Declares the test market's oracle words and its two feeds' policy as read from storage, all zero.
 pub fn seed_oracle(s: &mut State) {
     s.oracle_mut().market_mut(M);

@@ -562,6 +562,18 @@ impl State {
             // A market the state holds keeps its grid: the stored step size and step price come from the
             // book config, which emits nothing (R§5.3), so the event's are not taken over a seeded pair.
             Ev::OpenMarket_0(e) if *emitter == c.perps_manager => self.open_market(e),
+            // Contracts v0.1.31 (`setMarketUnlocked`): locking delists the market, after the oracle wrote the
+            // settlement price into both impact prices (`PerpsImpactPricesUpdated`, the log before). Unlocking
+            // relists it and restarts its funding, which emits nothing. No market was locked under v0.1.30
+            // (docs/audit/2026-11-release-v0.1.31.md), so one rule holds for both labels.
+            Ev::SetMarketLock(e) if *emitter == c.perps_manager => {
+                if e.unlocked {
+                    let now = u32::try_from(self.now).map_err(|_| MathError::Overflow)?;
+                    self.market_mut_or_err(e.marketId)?.funding.restart(now);
+                }
+                self.market_oracle_event(e.marketId).delisted = !e.unlocked;
+                Ok(Applied::Changed)
+            }
             Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => self.set_market_config(
                 e.marketId,
                 e.newConfig.maxLeverage,
@@ -582,7 +594,7 @@ impl State {
             }
             // Takeover, ADL and RiskResolution are markers after the events that carry the change;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
-            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced: SetMarketLock,
+            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced:
             // SetInterestRate, SetFundingDampener, SetFundingClamp.
             _ => Ok(Applied::Ignored),
         }

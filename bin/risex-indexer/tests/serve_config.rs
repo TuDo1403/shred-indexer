@@ -100,3 +100,47 @@ fn a_flag_overrides_its_variable() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("MONITOR__SHARDS"), "{stderr}");
 }
+
+/// SIGTERM ends the process while it waits for a node that accepts and never answers: no phase is exempt from the
+/// grace period, the first one included.
+#[test]
+fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
+    let node = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", node.local_addr().unwrap());
+    // Accepts and holds every connection open without a word.
+    std::thread::spawn(move || {
+        let held: Vec<_> = node.incoming().flatten().collect();
+        drop(held);
+    });
+    let data = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .env_clear()
+        .env("RPC__HTTP_URL", &url)
+        .env("RPC__WS_URL", "ws://127.0.0.1:1")
+        .env("DATA__DIR", data.path())
+        .env("LISTEN__METRICS", "127.0.0.1:0")
+        .arg("serve")
+        .spawn()
+        .unwrap();
+    // The handler is installed a moment after the process starts; a signal before it would end the process
+    // by default, which is not what is under test.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(child.try_wait().unwrap().is_none(), "ended by itself");
+    Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "still waiting for the node"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status:?}");
+}

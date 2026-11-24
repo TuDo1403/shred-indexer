@@ -272,7 +272,11 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     };
     // Held for the life of the process, through every run and import it makes.
     let _locks = paths.lock()?;
-    let (provider, emitters) = crate::provider_of(&run_args.config, &run_args.rpc).await?;
+    // The node may hang: a signal ends the wait, as it ends every other phase.
+    let (provider, emitters) = tokio::select! {
+        found = crate::provider_of(&run_args.config, &run_args.rpc) => found?,
+        () = risex_indexer::service::counted(signals.clone(), 1) => return Ok(0),
+    };
     let contracts = emitters.contracts()?;
     let books = crate::OrderBook {
         provider,

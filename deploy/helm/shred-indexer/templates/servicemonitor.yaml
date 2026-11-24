@@ -1,0 +1,21 @@
+{{- if .Values.serviceMonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    app: {{ .Values.name }}
+    release: prometheus-operator
+  namespace: {{ .Values.namespace }}
+spec:
+  selector:
+    matchLabels:
+      {{- range $key, $value := .Values.serviceMonitor.matchLabels }}
+      {{ $key }}: {{ $value }}
+      {{- end }}
+  endpoints:
+  - port: {{ .Values.serviceMonitor.endpoint.portName | default "metric" }}
+    interval: {{ quote .Values.serviceMonitor.endpoint.interval | default "10s" }}
+    path: {{ .Values.serviceMonitor.endpoint.path | default "/metrics" }}
+    honorLabels: true
+{{- end }}

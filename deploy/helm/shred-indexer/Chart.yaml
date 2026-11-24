@@ -1,0 +1,4 @@
+apiVersion: v1
+description: "The RISEx perps indexer (shred-indexer serve): one StatefulSet, one volume, configured by environment variables."
+name: shred-indexer
+version: v0.1.0

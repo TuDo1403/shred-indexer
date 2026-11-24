@@ -10,7 +10,7 @@ use rise_plugin::{Applied, Dapp};
 use rise_source::shred::RawStorage;
 use risex_dapp::{Exact, Risex, shred_words};
 use risex_state::state::Contracts;
-use risex_testkit::replay_fixture;
+use risex_testkit::{replay_fixture, replay_state};
 
 fn exact(contracts: Contracts) -> Exact {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../audit");
@@ -110,4 +110,28 @@ fn the_dapp_apply_equals_the_reducer_then_exact() {
         (new_exact.patched, new_exact.unpatched, new_exact.from_prior),
         (old_exact.patched, old_exact.unpatched, old_exact.from_prior)
     );
+}
+
+/// What an `Exact` has settled and left: the report reads it after a run.
+fn counts(risex: &Risex) -> Option<(u64, u64, u64)> {
+    risex
+        .exact
+        .as_ref()
+        .map(|exact| (exact.patched, exact.unpatched, exact.from_prior))
+}
+
+/// A rollback replaces pending's `Risex` by the sealed side's copy, and meanwhile by a stand-in. Both must
+/// carry pending's `Exact` with what it counted: without it pending stops settling marks after the first
+/// rollback, silently, and the report loses its counts.
+#[test]
+fn a_rollback_keeps_pendings_exact() {
+    let state = replay_state();
+    let mut old = Risex::new(state.clone()).with_exact(exact(state.contracts()));
+    let held = old.exact.as_mut().unwrap();
+    (held.patched, held.unpatched, held.from_prior) = (5, 2, 1);
+    // The sealed side holds no `Exact` of its own in the `Risex`: the copy must take pending's.
+    let sealed = Risex::new(state);
+    assert_eq!(counts(&sealed), None);
+    assert_eq!(counts(&sealed.copy_for(&old)), Some((5, 2, 1)));
+    assert_eq!(counts(&old.stand_in()), Some((5, 2, 1)));
 }

@@ -120,16 +120,23 @@ impl Publisher {
     pub fn start(&mut self, state: &State, emit: Emit<'_>) {
         *self = Self::new(self.shards);
         emit(None, Update::Reset);
-        let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-        for id in ids {
-            self.publish_market(state, id, emit);
-        }
+        self.publish_markets(state, emit);
         let users = active_users(state);
         for user in users {
             self.publish_user(state, user, emit);
         }
         emit(None, Update::Commit);
         self.users_since_seal.clear();
+    }
+
+    /// The row of every market, as [`Publisher::start`] publishes them: what a worker sent the last published
+    /// rows ([`Publisher::republish`]) is given from the first.
+    pub fn publish_markets(&mut self, state: &State, emit: Emit<'_>) {
+        let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
+        for id in ids {
+            self.publish_market(state, id, emit);
+        }
+        // Published as a start's are: nothing since a seal that a rollback would have to publish again.
         self.markets_since_seal.clear();
     }
 
@@ -138,29 +145,35 @@ impl Publisher {
         self.last_touched
     }
 
-    /// A shard that was reset gets everything again: the last published rows and the record of each of its
-    /// accounts, from the state, the doubt if there is one (a reset shard forgot it), then a commit. The state
-    /// is the one the next updates follow.
-    pub fn republish(&mut self, state: &State, shard: usize, suspect: Option<At>, emit: Emit<'_>) {
+    /// A shard that was reset gets everything again: the last published rows and the record of each account
+    /// `owns` names, from the state, the doubt if there is one (a reset shard forgot it), then a commit. The
+    /// state is the one the next updates follow.
+    pub fn republish(
+        &mut self,
+        state: &State,
+        owns: impl Fn(u32) -> bool,
+        suspect: Option<At>,
+        emit: Emit<'_>,
+    ) {
         for market in 0..=u16::MAX {
             match self.table.get(market) {
-                Some(row) => emit(Some(shard), Update::Market(*row)),
+                Some(row) => emit(None, Update::Market(*row)),
                 None if usize::from(market) >= self.table.len() => break,
                 None => {}
             }
         }
         for user in active_users(state) {
-            if shard_of(user, self.shards) == shard {
+            if owns(user) {
                 emit(
-                    Some(shard),
+                    Some(shard_of(user, self.shards)),
                     Update::Record(record_with(state, user, &mut self.markets)),
                 );
             }
         }
         if let Some(at) = suspect {
-            emit(Some(shard), Update::Suspect(at));
+            emit(None, Update::Suspect(at));
         }
-        emit(Some(shard), Update::Commit);
+        emit(None, Update::Commit);
     }
 
     /// After one pending transaction: publishes what `state.take_touched()` names. `errors` is whether the
@@ -175,19 +188,27 @@ impl Publisher {
     /// a batch is of one block, and the caller flushes before the block's time moves, before a seal and before
     /// a rollback.
     pub fn note_tx(&mut self, state: &mut State, errors: bool, at: At) {
+        // Taken out and put back so that the drained lists and the ones noted from them are two borrows.
+        let mut scratch = std::mem::take(&mut self.scratch);
+        state.take_touched_into(&mut scratch);
+        self.note_touched(&scratch, errors, at);
+        self.scratch = scratch;
+    }
+
+    /// [`Publisher::note_tx`] for a caller that drained what the transaction touched itself.
+    pub fn note_touched(&mut self, touched: &Touched, errors: bool, at: At) {
         debug_assert!(
             self.noted_txs == 0 || self.block == at.block,
             "a batch of notes spans two blocks"
         );
-        state.take_touched_into(&mut self.scratch);
-        self.last_touched = self.scratch.users.len();
+        self.last_touched = touched.users.len();
         self.block = at.block;
         if errors {
             self.suspect.get_or_insert(at);
         }
-        self.noted.users.extend_from_slice(&self.scratch.users);
-        self.noted.markets.extend_from_slice(&self.scratch.markets);
-        self.noted.oracle |= self.scratch.oracle;
+        self.noted.users.extend_from_slice(&touched.users);
+        self.noted.markets.extend_from_slice(&touched.markets);
+        self.noted.oracle |= touched.oracle;
         self.noted_txs += 1;
     }
 

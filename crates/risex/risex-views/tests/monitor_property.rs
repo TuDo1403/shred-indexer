@@ -22,7 +22,7 @@ use risex_state::{
     position::{MarginMode, Position},
     state::State,
 };
-use risex_views::{At, Shard, Update};
+use risex_views::{At, Shard, Update, shard_of};
 
 #[derive(Debug, Clone)]
 struct Setup {
@@ -306,11 +306,13 @@ impl Run {
                 self.monitor.shards[shard].apply(Update::Reset, &mut changes);
                 let mut updates = Vec::new();
                 let suspect = self.doubt.then_some(self.doubt_at).flatten();
-                self.monitor
-                    .publisher
-                    .republish(&self.state, shard, suspect, &mut |_, update| {
-                        updates.push(update);
-                    });
+                let shards = self.shards;
+                self.monitor.publisher.republish(
+                    &self.state,
+                    |user| shard_of(user, shards) == shard,
+                    suspect,
+                    &mut |_, update| updates.push(update),
+                );
                 for update in updates {
                     self.monitor.shards[shard].apply(update, &mut changes);
                 }

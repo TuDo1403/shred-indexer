@@ -14,8 +14,9 @@
 
 mod common;
 
-use common::{env, monitor_options};
-use risex_monitor::monitor::{Monitor, MonitorOptions};
+use common::{after_tx, env, monitor_options, start_monitor};
+use risex_dapp::Risex;
+use risex_indexer::monitor::MonitorOptions;
 use risex_views::At;
 use serde_json::Value;
 use std::{
@@ -134,8 +135,8 @@ fn two_watchers_beside_the_monitor_see_what_it_reports() {
         work.path().join("monitor.jsonl"),
     );
     let history = risex_dapp::history::open(&dir).unwrap();
-    let mut state = history.state_at(from, None).unwrap().state;
-    let mut monitor = Monitor::start(
+    let mut state = Risex::new(history.state_at(from, None).unwrap().state);
+    let mut monitor = start_monitor(
         &MonitorOptions {
             out: Some(monitor_out.clone()),
             feed: Some((ring.clone(), 256 << 20)),
@@ -156,26 +157,26 @@ fn two_watchers_beside_the_monitor_see_what_it_reports() {
     // Both attach to the opening set before the first block.
     std::thread::sleep(Duration::from_secs(2));
     let reader = rise_log::Reader::open(&dir).unwrap();
-    let markets: Vec<u16> = state.markets().map(|(id, _)| id).collect();
+    let markets: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
     let (mut blocks, mut txs, mut percent, mut pushed) = (0u64, 0u64, 100u64, 0usize);
     let began = Instant::now();
     for block in reader.blocks(from + 1, from + count) {
         let block = block.unwrap().to_block();
         let block_start = Instant::now();
-        state.begin_block(block.timestamp);
+        state.state.begin_block(block.timestamp);
         let n = block.txs.len().max(1) as u64;
         for (i, tx) in block.txs.iter().enumerate() {
             wait_until(
                 block_start + Duration::from_micros(i as u64 * 1_000_000 * 100 / (n * pace)),
             );
-            let report = state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            let report = state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.note_tx(&mut state, !report.is_clean(), at, None);
+            monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
             txs += 1;
         }
         monitor.flush(&state);
@@ -185,17 +186,19 @@ fn two_watchers_beside_the_monitor_see_what_it_reports() {
                 block: block.number,
                 tx: 0,
             },
+            block.timestamp,
         );
-        monitor.sealed(block.number);
+        monitor.sealed(&state, block.number);
         blocks += 1;
         if let Some(every) = push_every.filter(|every| blocks % every == 0 && pushed < 4) {
             let _ = every;
             let target = [90, 70, 50, 100][pushed];
             for &id in &markets {
-                risex_testkit::scale_mark(&mut state, id, target, percent);
+                risex_testkit::scale_mark(&mut state.state, id, target, percent);
             }
             (percent, pushed) = (target, pushed + 1);
-            monitor.after_tx(
+            after_tx(
+                &mut monitor,
                 &mut state,
                 false,
                 At {

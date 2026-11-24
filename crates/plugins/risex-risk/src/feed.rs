@@ -85,3 +85,60 @@ impl Tap<RiskItem> for Feed {
         Some((&self.path, self.writer.run_id()))
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use rise_plugin::{At, Effects, Frame, Tap, Worker};
+    use risex_feed::{Mirror, ReadError};
+    use risex_state::position::MarginMode;
+    use risex_views::{Leg, RiskRecord, Unknown, Update};
+
+    use super::Feed;
+    use crate::{plugin::RiskItem, worker::RiskWorker};
+
+    /// A record of more legs than a frame takes goes through the feed: the run goes on (the worker got it and
+    /// the commit), the feed counts it lost, and a mirror stops at the marker instead of missing the account.
+    #[test]
+    fn a_record_of_300_legs_is_lost_to_the_feed_and_not_to_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("updates.ring");
+        let mut feed = Feed::create(&path, 1 << 20).unwrap();
+        let mut mirror = Mirror::open(&path, true).unwrap();
+        let mut worker = RiskWorker::new(0, false);
+        let mut fx = Effects::default();
+        let record = RiskRecord {
+            user: 9,
+            address: Default::default(),
+            active: true,
+            stored: None,
+            legs: vec![
+                Leg {
+                    market: 1,
+                    margin_mode: MarginMode::Cross,
+                    input: Err(Unknown::NoBook),
+                };
+                300
+            ],
+        };
+        let at = At { block: 1, tx: 1 };
+        for frame in [
+            Frame::Record(RiskItem(Update::Record(record))),
+            Frame::Commit(at),
+        ] {
+            feed.frame(&frame);
+            worker.on(frame, &mut fx);
+        }
+        let written = feed.written();
+        assert_eq!((written.frames, written.lost), (2, 1));
+        assert!(
+            worker.shard().record(9).is_some(),
+            "the run routed it all the same"
+        );
+        assert!(matches!(mirror.step(), Err(ReadError::Lost)));
+        assert!(
+            matches!(mirror.step(), Err(ReadError::Lost)),
+            "and stays stopped"
+        );
+    }
+}

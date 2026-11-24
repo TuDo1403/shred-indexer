@@ -10,11 +10,7 @@
 use std::{future::Future, sync::Arc};
 
 use crate::start::Start;
-use crate::{
-    glue::{Glue, Observer},
-    phase::Event,
-    progress::Progress,
-};
+use crate::{glue::Glue, host::Host, phase::Event, progress::Progress};
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
 use rise_log::{LogHandle, LogStats};
@@ -27,7 +23,7 @@ use tracing::{error, info};
 pub use crate::options::{OnError, ReportOf, RunOptions, RunPaths, RunReport};
 use crate::{
     drive::block_in_time,
-    pending::{PendingEndOf, PendingSide, forward, on_thread},
+    pending::{PendingEnd, PendingSide, forward, on_thread},
     sealed::{SealedEnd, SealedSide},
     status::Status,
 };
@@ -144,9 +140,12 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     progress.phase().apply(Event::Started);
     let sealed_state = D::new(state);
     let mut pending_state = sealed_state.clone();
-    let monitor = glue.begin(&mut pending_state, &sealed_state)?;
+    let plugins = glue.begin(&mut pending_state, &sealed_state)?;
+    let monitor = plugins
+        .map(|plugins| Host::start(plugins.hosted, &plugins.options, &mut pending_state))
+        .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
-    let ring = monitor.as_ref().and_then(Observer::feed);
+    let ring = monitor.as_ref().and_then(Host::feed);
     if let (Some(status), Some(monitor)) = (&status, &monitor) {
         status.attach_live(monitor.live());
     }
@@ -258,7 +257,7 @@ async fn publish_log(status: Option<&Status>, log: Option<&LogHandle>) -> std::c
 /// The sealed side's report with what the pending side ended with, and the end block.
 fn fill_report<D: Dapp, G: Glue<D>>(
     report: &mut ReportOf<D, G>,
-    pending: PendingEndOf<D, G>,
+    pending: PendingEnd<D>,
     sealed: &D,
     glue: &G,
     end_block: u64,

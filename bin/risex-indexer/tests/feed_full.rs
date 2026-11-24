@@ -20,8 +20,8 @@ use risex_feed::{
     full::{full_path, read_full},
 };
 use risex_indexer::glue::BookConfigs;
+use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
-use risex_monitor::monitor::MonitorOptions;
 use risex_views::{At, Publisher, Update};
 
 struct NoGrids;

@@ -34,10 +34,10 @@ use risex_indexer::{
     books::OrderBook,
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
+    monitor::MonitorOptions,
     scan::{ScanArgs, scan},
     start::{Start, find_start},
 };
-use risex_monitor::monitor::MonitorOptions;
 use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;

@@ -1,24 +1,21 @@
 //! What the engine asks of the dapp it runs beyond [`Dapp`] itself: the checks and reads that may do I/O and
-//! so run on the sealed side only, and the pending-side observer.
+//! so run on the sealed side only, and the plugins the host runs on the pending side.
 //!
 //! [`Dapp`] is pure. A run also needs a dapp's own knowledge of what makes the sealed state untrustworthy,
 //! of how to settle what an event cannot carry from the node's storage, and of which figures a status page
 //! reports. That is [`Glue`]. Everything in it runs on the sealed side or at the end of a run, never per
 //! shred; [`Glue::figures`] is the one call the pending thread makes, at its status tick.
 
-use std::{
-    fmt::Debug,
-    future::Future,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
+use std::{fmt::Debug, future::Future, path::Path};
 
-use rise_plugin::{At, Dapp};
+use rise_plugin::Dapp;
 use rise_source::Block;
 use serde::Serialize;
 
-use crate::{live::Live, stopped::Stopped};
+use crate::{
+    host::{HostOptions, Hosted},
+    stopped::Stopped,
+};
 
 /// What a report says about the run it came from: whether anything in it makes the run untrustworthy.
 pub trait Sound {
@@ -54,16 +51,26 @@ pub struct Audit {
     pub unknown: u64,
 }
 
+/// The plugins a run has, and how the host runs them.
+#[allow(
+    missing_debug_implementations,
+    reason = "the plugins need not be Debug"
+)]
+pub struct Plugins<D: Dapp> {
+    /// The plugins, each one a [`crate::host::Slot`].
+    pub hosted: Vec<Box<dyn Hosted<D>>>,
+    /// How the host batches.
+    pub options: HostOptions,
+}
+
 /// The dapp's side of a run: see the module documentation.
 pub trait Glue<D: Dapp>: Send + Sync + 'static {
     /// The dapp's fields of a run's report.
     type Report: Serialize + Debug + Default + Sound + Send + 'static;
-    /// What watches the pending state, when the run has one.
-    type Observer: Observer<D>;
 
-    /// Sets up a run's two copies of the dapp, `pending` and `sealed` equal and fresh, and starts the observer
-    /// on `pending` when the run has one.
-    fn begin(&self, pending: &mut D, sealed: &D) -> eyre::Result<Option<Self::Observer>>;
+    /// Sets up a run's two copies of the dapp, `pending` and `sealed` equal and fresh, and says which plugins
+    /// the host runs on `pending`, when the run has any.
+    fn begin(&self, pending: &mut D, sealed: &D) -> eyre::Result<Option<Plugins<D>>>;
 
     /// Everything in `block`, just applied to `sealed`, that makes the sealed state untrustworthy, in the
     /// order of their transactions where that is known. `since` counts what `apply` reported before the block.
@@ -96,42 +103,4 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
         block: u64,
         state: &D::State,
     ) -> std::io::Result<()>;
-}
-
-/// What watches the pending state while the loop applies shreds to it. Every call is on the pending thread
-/// and none may wait for anything.
-pub trait Observer<D: Dapp>: Send {
-    /// What the observer did, for the run's report.
-    type Report: Serialize + Debug + Default + Sound + Send + 'static;
-
-    /// A transaction of `block` is about to be applied: what was noted of an earlier block is published first.
-    fn before_tx(&mut self, pending: &D, block: u64);
-    /// A transaction at `at` was applied; `failed` when the reducer reported an error, `received` when the
-    /// shred that carried it arrived.
-    fn note_tx(&mut self, pending: &mut D, failed: bool, at: At, received: Option<Instant>);
-    /// Publishes what was noted.
-    fn flush(&mut self, pending: &D);
-    /// The pending state's time moved at a seal.
-    fn time_moved(&mut self, pending: &D, at: At);
-    /// The sealed side's checks have come as far as block `cleared`; the pending state is at `block`.
-    fn sealed_through(&mut self, block: u64, cleared: u64);
-    /// The run went on past a cause at `at`.
-    fn condemned(&mut self, at: At);
-    /// The sealed side ended the run on a cause at `at`.
-    fn stopped(&mut self, at: At);
-    /// Pending was replaced by the sealed state, which `pending` now is, after the block at `at`.
-    fn rolled_back(&mut self, pending: &D, at: At);
-    /// A rollback the sealed side never answered: pending is a stand-in.
-    fn rollback_lost(&mut self);
-    /// Whether anything may still be published from the pending state.
-    fn may_publish(&self) -> bool;
-    /// The worker that ended while the run went on, if one did.
-    fn dead(&self) -> Option<usize>;
-    /// The counters the status line reads.
-    fn live(&self) -> Arc<Live>;
-    /// The ring's file, and the run its writer began, when the observer has a ring: the full set is written
-    /// beside it.
-    fn feed(&self) -> Option<(PathBuf, u64)>;
-    /// Ends the observer and returns what it did.
-    fn finish(self) -> Self::Report;
 }

@@ -7,7 +7,8 @@ use std::{
 };
 
 use crate::{
-    glue::{Glue, Observer, Sound},
+    glue::{Glue, Sound},
+    host::HostReport,
     stopped::Stopped,
 };
 use eyre::WrapErr;
@@ -82,7 +83,7 @@ pub struct RunOptions {
     /// Sealed blocks between two history snapshots, written at every block whose number is a multiple of
     /// it, to the event log directory. 0, or no log directory, writes none.
     pub history_every: u64,
-    /// With a feed (`Observer::feed`), sealed blocks between two full sets written beside its ring, for readers
+    /// With a feed (`Host::feed`), sealed blocks between two full sets written beside its ring, for readers
     /// that start late. 0 writes none.
     pub feed_full_every: u64,
     /// How often the next sealed block is asked for while the node does not have it yet.
@@ -96,7 +97,7 @@ pub struct RunOptions {
 }
 
 /// What a run saw: the engine's figures, the dapp's (`R`, flattened into the same JSON object and read through
-/// `Deref`, as the engine's are), and the observer's (`M`).
+/// `Deref`, as the engine's are), and the host's (`M`).
 #[derive(Debug, Default, Serialize)]
 pub struct RunReport<R, M> {
     /// The first block applied: the snapshot's block + 1.
@@ -159,7 +160,7 @@ pub struct RunReport<R, M> {
     pub log: Option<LogStats>,
     /// Where the time of the live path went.
     pub latency: LatencyReport,
-    /// What the observer of the pending state did, when the run had one.
+    /// What the host of the plugins did, when the run had any.
     pub monitor: Option<M>,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
@@ -184,8 +185,7 @@ impl<R, M> Deref for RunReport<R, M> {
 }
 
 /// The report of a run of `D` under `G`.
-pub type ReportOf<D, G> =
-    RunReport<<G as Glue<D>>::Report, <<G as Glue<D>>::Observer as Observer<D>>::Report>;
+pub type ReportOf<D, G> = RunReport<<G as Glue<D>>::Report, HostReport>;
 
 impl<R: Sound, M: Sound> RunReport<R, M> {
     /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal

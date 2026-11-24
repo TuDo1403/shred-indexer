@@ -12,7 +12,7 @@ use alloy::{
 };
 use common::{
     ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue,
-    monitor_options, paths, shreds, with_snapshot_block,
+    monitor_options, paths, risk, shreds, with_snapshot_block,
 };
 use rise_engine::live::Live;
 use rise_engine::run::{OnError, RunOptions};
@@ -20,8 +20,8 @@ use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_feed::{Mirror, Step};
 use risex_indexer::glue::BookConfigs;
+use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
-use risex_monitor::monitor::MonitorOptions;
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);
@@ -129,7 +129,7 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
     .await;
     let monitor = report.monitor.unwrap();
     assert!(report.states_equal);
-    assert_eq!(monitor.units_now, 1, "Bob is in closeout");
+    assert_eq!(risk(&monitor).units_now, 1, "Bob is in closeout");
     assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
     assert_eq!(monitor.feed_lost, 0);
     let mut mirror = Mirror::open(&ring, true).unwrap();
@@ -145,7 +145,10 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
         commits >= 3,
         "the opening set's commit and a commit per transaction"
     );
-    assert_eq!(mirror.shard().units().len() as u64, monitor.units_now);
+    assert_eq!(
+        mirror.shard().units().len() as u64,
+        risk(&monitor).units_now
+    );
     let (_, ended) = rise_store::read::<State>(
         &dir.path().join("out.snap"),
         &risex_state::reducer_version(),

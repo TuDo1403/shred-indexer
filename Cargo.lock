@@ -4197,7 +4197,7 @@ dependencies = [
  "risex-import",
  "risex-index",
  "risex-layout",
- "risex-monitor",
+ "risex-risk",
  "risex-state",
  "risex-testkit",
  "risex-views",
@@ -4226,13 +4226,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "risex-monitor"
+name = "risex-risk"
 version = "0.1.0"
 dependencies = [
+ "alloy",
  "eyre",
  "proptest",
- "rise-engine",
+ "rise-plugin",
  "rise-source",
+ "rise-store",
+ "risex-abi",
+ "risex-dapp",
  "risex-feed",
  "risex-state",
  "risex-testkit",
@@ -4240,7 +4244,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tracing",
 ]
 
 [[package]]

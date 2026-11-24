@@ -3,8 +3,14 @@
 //! the ring carries the publisher's emissions once each, and what a shard does for itself never reaches it.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
+use common::{after_tx, risk, start_monitor, units};
+use rise_engine::host::HostReport;
+use risex_dapp::Risex;
 use risex_feed::{Mirror, ReadError, Reader, Step, frame::Frame};
-use risex_monitor::monitor::{Monitor, MonitorOptions, MonitorReport};
+use risex_indexer::monitor::MonitorOptions;
+use risex_risk::RiskReport;
 use risex_testkit::{reference_units, replay_fixture, scale_mark};
 use risex_views::{At, Update};
 use std::{
@@ -72,24 +78,25 @@ struct Run {
 /// equals the full pass. Returns the monitor's report and the ring's frames by kind, at the end and just
 /// after the start (the opening set, which the report does not count).
 #[expect(clippy::too_many_lines, reason = "one replay, start to report")]
-fn replay(run: &Run, blocks: usize) -> (MonitorReport, Kinds, Kinds) {
+fn replay(run: &Run, blocks: usize) -> (HostReport, RiskReport, Kinds, Kinds) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
-    let (mut state, all) = replay_fixture(100);
-    let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
+    let (state, all) = replay_fixture(100);
+    let mut state = Risex::new(state);
+    let ids: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
     let lock = Arc::new(Mutex::new(()));
     let mut opts = options(&path, run.shards, run.wake);
     if let Some(shard) = run.hold_shard {
         opts.shard_queue = 8;
         opts.shard_hold = Some((Arc::clone(&lock), Some(shard)));
     }
-    let mut monitor = Monitor::start(&opts, &mut state).unwrap();
+    let mut monitor = start_monitor(&opts, &mut state).unwrap();
     let mut mirror = Mirror::open(&path, run.wake).unwrap();
     let opening = kinds(&path);
     drain(&mut mirror);
     assert_eq!(
         mirror.shard().units(),
-        reference_units(&state, true),
+        reference_units(&state.state, true),
         "the opening set"
     );
     let mut held = run.hold_shard.map(|_| lock.lock().unwrap());
@@ -97,24 +104,24 @@ fn replay(run: &Run, blocks: usize) -> (MonitorReport, Kinds, Kinds) {
     for (b, block) in all.iter().take(blocks).enumerate() {
         monitor.flush(&state);
         if run.rollback_every.is_some_and(|every| (b + 1) % every == 0) && block.txs.len() > 1 {
-            let sealed = state.clone();
-            state.begin_block(block.timestamp);
+            let sealed = state.state.clone();
+            state.state.begin_block(block.timestamp);
             for tx in &block.txs[..block.txs.len() / 2] {
-                let report = state.apply_tx(&tx.logs);
-                state.opened_markets();
-                state.take_inexact();
+                let report = state.state.apply_tx(&tx.logs);
+                state.state.opened_markets();
+                state.state.take_inexact();
                 let at = At {
                     block: block.number,
                     tx: tx.tx_index,
                 };
-                monitor.note_tx(&mut state, !report.is_clean(), at, None);
+                monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
             }
             rolled += 1;
             // Every other time what was noted is published first, the rest leave it unpublished.
             if rolled % 2 == 0 {
                 monitor.flush(&state);
             }
-            state.restore_from(&sealed);
+            state.state.restore_from(&sealed);
             monitor.rolled_back(
                 &state,
                 At {
@@ -125,21 +132,21 @@ fn replay(run: &Run, blocks: usize) -> (MonitorReport, Kinds, Kinds) {
             drain(&mut mirror);
             assert_eq!(
                 mirror.shard().units(),
-                reference_units(&state, true),
+                reference_units(&state.state, true),
                 "after the rollback of block {}",
                 block.number
             );
         }
-        state.begin_block(block.timestamp);
+        state.state.begin_block(block.timestamp);
         for tx in &block.txs {
-            let report = state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            let report = state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.note_tx(&mut state, !report.is_clean(), at, None);
+            monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
         }
         monitor.flush(&state);
         monitor.time_moved(
@@ -148,16 +155,18 @@ fn replay(run: &Run, blocks: usize) -> (MonitorReport, Kinds, Kinds) {
                 block: block.number,
                 tx: 0,
             },
+            block.timestamp,
         );
-        monitor.sealed(block.number);
+        monitor.sealed(&state, block.number);
         // Every fifth block the marks are pushed down and up, so that units cross the line.
         if b % 5 == 4 && pushed < 4 {
             let target = [90, 70, 50, 100][pushed];
             for &id in &ids {
-                scale_mark(&mut state, id, target, percent);
+                scale_mark(&mut state.state, id, target, percent);
             }
             (percent, pushed) = (target, pushed + 1);
-            monitor.after_tx(
+            after_tx(
+                &mut monitor,
                 &mut state,
                 false,
                 At {
@@ -170,7 +179,7 @@ fn replay(run: &Run, blocks: usize) -> (MonitorReport, Kinds, Kinds) {
         drain(&mut mirror);
         assert_eq!(
             mirror.shard().units(),
-            reference_units(&state, true),
+            reference_units(&state.state, true),
             "after block {}",
             block.number
         );
@@ -184,11 +193,12 @@ fn replay(run: &Run, blocks: usize) -> (MonitorReport, Kinds, Kinds) {
         // Give the freed shard thread time to take what it was sent and be rebuilt.
         let began = Instant::now();
         while Instant::now() - began < Duration::from_millis(300) {
-            monitor.units();
+            units(&mut monitor);
         }
     }
     let report = monitor.finish();
-    (report, opening, kinds(&path))
+    let risk = risk(&report);
+    (report, risk, opening, kinds(&path))
 }
 
 #[test]
@@ -200,16 +210,16 @@ fn a_mirror_equals_the_full_pass_at_one_two_and_four_shards() {
             rollback_every: None,
             hold_shard: None,
         };
-        let (report, opening, kinds) = replay(&run, 20);
+        let (report, risk, opening, kinds) = replay(&run, 20);
         // Each emission once, whatever the number of shards: the ring's frames are the publisher's.
         assert_eq!(
             kinds.records,
-            opening.records + report.records,
+            opening.records + risk.records,
             "{shards} shards, wake {wake}"
         );
         assert_eq!(
             kinds.markets,
-            opening.markets + report.market_rows,
+            opening.markets + risk.market_rows,
             "{shards} shards, wake {wake}"
         );
         assert_eq!(kinds.resets, 1, "the start's, and no other");
@@ -231,10 +241,10 @@ fn a_mirror_equals_the_full_pass_through_rollbacks() {
             rollback_every: Some(3),
             hold_shard: None,
         };
-        let (report, opening, kinds) = replay(&run, 20);
+        let (report, risk, opening, kinds) = replay(&run, 20);
         assert!(report.rollbacks_republished >= 5, "{report:?}");
-        assert_eq!(kinds.records, opening.records + report.records);
-        assert_eq!(kinds.markets, opening.markets + report.market_rows);
+        assert_eq!(kinds.records, opening.records + risk.records);
+        assert_eq!(kinds.markets, opening.markets + risk.market_rows);
         assert_eq!(kinds.resets, 1, "a rollback republishes, it does not reset");
     }
 }
@@ -250,7 +260,7 @@ fn a_shard_that_is_reset_and_rebuilt_leaves_the_ring_alone() {
         rollback_every: Some(7),
         hold_shard: Some(1),
     };
-    let (report, opening, kinds) = replay(&run, 20);
+    let (report, risk, opening, kinds) = replay(&run, 20);
     assert!(
         report.shard_overflows > 0,
         "the held shard was behind: the test proves little: {report:?}"
@@ -259,18 +269,20 @@ fn a_shard_that_is_reset_and_rebuilt_leaves_the_ring_alone() {
     assert_eq!(kinds.resets, 1, "only the start's Reset is in the ring");
     assert_eq!(
         kinds.records,
-        opening.records + report.records,
+        opening.records + risk.records,
         "each record once, the rebuild's republish not among them"
     );
-    assert_eq!(kinds.markets, opening.markets + report.market_rows);
+    assert_eq!(kinds.markets, opening.markets + risk.market_rows);
 }
 
 #[test]
 fn a_feed_that_cannot_be_created_is_an_error_at_start() {
     let dir = tempfile::tempdir().unwrap();
-    let mut state = replay_fixture(1).0;
+    let mut state = Risex::new(replay_fixture(1).0);
     let missing = dir.path().join("no/such/dir/updates.ring");
-    let error = Monitor::start(&options(&missing, 1, true), &mut state).unwrap_err();
+    let error = start_monitor(&options(&missing, 1, true), &mut state)
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("feed"), "{error}");
 }
 
@@ -278,12 +290,12 @@ fn a_feed_that_cannot_be_created_is_an_error_at_start() {
 fn a_ring_of_another_run_is_refused_by_an_old_mirror() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
-    let mut state = replay_fixture(1).0;
-    let first = Monitor::start(&options(&path, 1, true), &mut state).unwrap();
+    let mut state = Risex::new(replay_fixture(1).0);
+    let first = start_monitor(&options(&path, 1, true), &mut state).unwrap();
     let mut mirror = Mirror::open(&path, true).unwrap();
     first.finish();
-    let mut state = replay_fixture(1).0;
-    let second = Monitor::start(&options(&path, 1, true), &mut state).unwrap();
+    let mut state = Risex::new(replay_fixture(1).0);
+    let second = start_monitor(&options(&path, 1, true), &mut state).unwrap();
     assert!(matches!(mirror.step(), Err(ReadError::OtherRun)));
     second.finish();
 }

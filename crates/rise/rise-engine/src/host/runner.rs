@@ -501,6 +501,7 @@ where
         records.clear();
         match step {
             Step::Flush { .. } => self.plugin.extract(state, &mut records),
+            // No `Frame::Time` goes to the workers yet: none takes one.
             Step::Time { block, ts } => {
                 self.plugin.time(block, ts);
                 self.plugin.extract(state, &mut records);

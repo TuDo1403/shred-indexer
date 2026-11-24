@@ -282,7 +282,10 @@ mod tests {
         sync::{Arc, Mutex, mpsc::sync_channel},
     };
 
-    use super::{Rows, consume};
+    use rise_plugin::{At, Effects, Frame, Worker};
+
+    use super::{Outbox, Rows, consume};
+    use crate::live::Live;
 
     /// Counts what was written and flushed, and fails every write when `fail`.
     #[derive(Clone, Default)]
@@ -304,6 +307,32 @@ mod tests {
             self.log.lock().unwrap().1 += 1;
             Ok(())
         }
+    }
+
+    /// A worker that holds nothing.
+    struct Empty;
+
+    impl Worker for Empty {
+        type Record = ();
+        type Output = u32;
+
+        fn on(&mut self, _frame: Frame<()>, _fx: &mut Effects<u32>) {}
+    }
+
+    /// A worker that was just rebuilt during a doubt holds it, and its full set says so: the outbox had not
+    /// seen the doubt, so the set must not repeat what the outbox last told (none).
+    #[test]
+    fn a_full_set_carries_the_doubt_the_shard_holds() {
+        let (queue, taken) = sync_channel(4);
+        let mut outbox = Outbox::new(0, queue, Arc::new(Live::default()));
+        let mut fx = Effects::default();
+        let at = At { block: 7, tx: 1 };
+        outbox.full(&Empty, &mut fx, At { block: 8, tx: 0 }, Some(at));
+        assert_eq!(taken.recv().unwrap().suspect, Some(at));
+        assert_eq!(outbox.suspect_periods, 1);
+        // And a doubt that ended while the worker was behind is not repeated.
+        outbox.full(&Empty, &mut fx, At { block: 9, tx: 0 }, None);
+        assert_eq!(taken.recv().unwrap().suspect, None);
     }
 
     fn full(row: u32) -> Rows<u32> {

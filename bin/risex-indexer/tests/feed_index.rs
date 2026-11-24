@@ -4,8 +4,13 @@
 //! fixture, with pending ahead of a seal, with a rollback, and with a reducer error that opens a doubt.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
+use common::start_monitor;
+use rise_engine::host::Host;
+use risex_dapp::Risex;
 use risex_feed::{Entry, Reader, frame::Frame};
-use risex_monitor::monitor::{Monitor, MonitorOptions};
+use risex_indexer::monitor::MonitorOptions;
 use risex_testkit::replay_fixture;
 use risex_views::{At, Update};
 use std::path::Path;
@@ -51,19 +56,19 @@ struct Left {
 
 /// One block as the pending loop applies it: `before_tx`, the reducer, `note_tx`; flushed after the last.
 fn apply_block(
-    monitor: &mut Monitor,
-    state: &mut risex_state::state::State,
+    monitor: &mut Host<Risex>,
+    state: &mut Risex,
     block: &rise_source::Block,
     txs: usize,
     fail_last: bool,
 ) -> Option<At> {
     let mut failed = None;
-    state.begin_block(block.timestamp);
+    state.state.begin_block(block.timestamp);
     for (i, tx) in block.txs[..txs].iter().enumerate() {
         monitor.before_tx(state, block.number);
-        let report = state.apply_tx(&tx.logs);
-        state.opened_markets();
-        state.take_inexact();
+        let report = state.state.apply_tx(&tx.logs);
+        state.state.opened_markets();
+        state.state.take_inexact();
         let at = At {
             block: block.number,
             tx: tx.tx_index,
@@ -72,13 +77,13 @@ fn apply_block(
         if errors && failed.is_none() {
             failed = Some(at);
         }
-        monitor.note_tx(state, errors, at, None);
+        monitor.note_tx(state, tx, errors, at, None);
     }
     monitor.flush(state);
     failed
 }
 
-fn seal(monitor: &mut Monitor, state: &risex_state::state::State, number: u64) {
+fn seal(monitor: &mut Host<Risex>, state: &Risex, number: u64, timestamp: u64) {
     monitor.flush(state);
     monitor.time_moved(
         state,
@@ -86,25 +91,28 @@ fn seal(monitor: &mut Monitor, state: &risex_state::state::State, number: u64) {
             block: number,
             tx: 0,
         },
+        timestamp,
     );
-    monitor.sealed(number);
+    monitor.sealed(state, number);
 }
 
 fn drive(run: &Run, blocks: usize) -> Left {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
-    let (mut state, mut all) = replay_fixture(100);
+    let (state, mut all) = replay_fixture(100);
+    let mut state = Risex::new(state);
     if let Some(empty) = run.empty {
         all[empty].txs.clear();
     }
-    let mut monitor = Monitor::start(&options(&path), &mut state).unwrap();
+    let mut monitor = start_monitor(&options(&path), &mut state).unwrap();
     let (mut expected, mut failed, mut last_entry) = (Vec::new(), None, 0u64);
-    let mut owed: Option<u64> = None;
+    // The block whose seal comes next, with its timestamp.
+    let mut owed: Option<(u64, u64)> = None;
     for (b, block) in all.iter().take(blocks).enumerate() {
         if run.rollback_at == Some(b) && block.txs.len() > 1 {
-            let sealed = state.clone();
+            let sealed = state.state.clone();
             apply_block(&mut monitor, &mut state, block, block.txs.len() / 2, false);
-            state.restore_from(&sealed);
+            state.state.restore_from(&sealed);
             monitor.rolled_back(
                 &state,
                 At {
@@ -123,26 +131,26 @@ fn drive(run: &Run, blocks: usize) -> Left {
         }
         if run.ahead {
             // The seal of the block before comes now, after this block's transactions.
-            if let Some(number) = owed.replace(block.number) {
+            if let Some((number, timestamp)) = owed.replace((block.number, block.timestamp)) {
                 if number > last_entry {
                     expected.push(number);
                     last_entry = number;
                 }
-                seal(&mut monitor, &state, number);
+                seal(&mut monitor, &state, number, timestamp);
             }
         } else {
             if block.number > last_entry {
                 expected.push(block.number);
                 last_entry = block.number;
             }
-            seal(&mut monitor, &state, block.number);
+            seal(&mut monitor, &state, block.number, block.timestamp);
         }
     }
-    if let Some(number) = owed {
+    if let Some((number, timestamp)) = owed {
         if number > last_entry {
             expected.push(number);
         }
-        seal(&mut monitor, &state, number);
+        seal(&mut monitor, &state, number, timestamp);
     }
     monitor.finish();
     Left {

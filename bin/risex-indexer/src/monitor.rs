@@ -1,0 +1,67 @@
+//! The liquidatable monitor's settings, and the plugin and the host options they make.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use rise_engine::{
+    glue::Plugins,
+    host::{HostOptions, Slot, SlotOptions},
+};
+use risex_dapp::Risex;
+use risex_risk::{Feed, Risk};
+
+/// How the monitor runs.
+#[derive(Debug, Clone)]
+pub struct MonitorOptions {
+    /// How many shards the accounts are split into. One is called directly, more are threads.
+    pub shards: usize,
+    /// Whether a shard re-checks only the accounts a mark move can have changed (the wake filter) and not every holder
+    /// of the market that moved (the exact recheck). The units are the same.
+    pub wake: bool,
+    /// How many messages the consumer's queue holds before a shard drops one.
+    pub queue: usize,
+    /// How many updates a shard thread's queue holds before the loop drops one and marks it behind.
+    pub shard_queue: usize,
+    /// Where the consumer writes the changes, one JSON line each.
+    pub out: Option<PathBuf>,
+    /// How many transactions are noted before the plugin folds the accounts they touched, once each. One folds
+    /// after every transaction.
+    pub batch: usize,
+    /// A test holds this lock to keep the consumer from taking messages, so that its queue fills.
+    pub hold: Option<Arc<Mutex<()>>>,
+    /// A test holds this lock to keep shard threads from taking updates, so that their queues fill: the one
+    /// shard it is for, or every shard when that is `None`.
+    pub shard_hold: Option<(Arc<Mutex<()>>, Option<usize>)>,
+    /// The feed: the path of the ring file and its size in bytes. Every frame the host hands the shards is also
+    /// written there, once, for readers in other processes (`risex-feed`). `None`: no ring, and nothing is paid
+    /// for one but a branch per frame.
+    pub feed: Option<(PathBuf, u64)>,
+}
+
+impl MonitorOptions {
+    /// The monitor as the one plugin of a run. A ring that cannot be made is an error here, before any thread
+    /// starts, and after it nothing the ring does can fail the run.
+    pub fn plugins(&self) -> eyre::Result<Plugins<Risex>> {
+        let mut slot = Slot::<Risex, Risk>::new(
+            Risk::new(self.shards, self.wake),
+            SlotOptions {
+                workers: self.shards,
+                queue: self.queue,
+                worker_queue: self.shard_queue,
+                out: self.out.clone(),
+                hold: self.hold.clone(),
+                worker_hold: self.shard_hold.clone(),
+            },
+        )
+        .with_figures(risex_risk::figures);
+        if let Some((path, size)) = &self.feed {
+            slot = slot.with_tap(Box::new(Feed::create(path, *size)?));
+        }
+        Ok(Plugins {
+            hosted: vec![Box::new(slot)],
+            options: HostOptions { batch: self.batch },
+        })
+    }
+}

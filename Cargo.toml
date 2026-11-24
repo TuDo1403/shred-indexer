@@ -54,7 +54,6 @@ risex-import = { path = "crates/risex/risex-import" }
 risex-index = { path = "crates/risex/risex-index" }
 risex-layout = { path = "crates/risex/risex-layout" }
 rise-log = { path = "crates/rise/rise-log" }
-risex-monitor = { path = "crates/risex/risex-monitor" }
 rise-order = { path = "crates/rise/rise-order" }
 rise-plugin = { path = "crates/rise/rise-plugin" }
 rise-source = { path = "crates/rise/rise-source", default-features = false }

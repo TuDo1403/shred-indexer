@@ -16,7 +16,10 @@ use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
-use rise_engine::run::{OnError, RunOptions, RunPaths, run};
+use rise_engine::{
+    host::{Host, HostReport},
+    run::{OnError, RunOptions, RunPaths, run},
+};
 use rise_log::LogHandle;
 use rise_source::{
     Block, BlockSource, SourceError, TxLogs,
@@ -24,11 +27,13 @@ use rise_source::{
 };
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::{Emitters, Versions};
+use risex_dapp::Risex;
 use risex_indexer::{
     glue::{BookConfigs, RisexGlue},
+    monitor::MonitorOptions,
     start::{Start, choose_start},
 };
-use risex_monitor::monitor::MonitorOptions;
+use risex_risk::{Risk, RiskReport, RiskWorker, Unit};
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
 
@@ -415,4 +420,61 @@ pub const fn monitor_options() -> MonitorOptions {
         shard_hold: None,
         feed: None,
     }
+}
+
+/// The monitor started on `d`, as a run's glue starts it.
+pub fn start_monitor(options: &MonitorOptions, d: &mut Risex) -> eyre::Result<Host<Risex>> {
+    let plugins = options.plugins()?;
+    Host::start(plugins.hosted, &plugins.options, d)
+}
+
+/// The units that are not healthy, over all shards, by `(user, market)`. Waits for the shard threads to take
+/// what the loop has sent them.
+pub fn units(host: &mut Host<Risex>) -> Vec<Unit> {
+    let mut units: Vec<Unit> = host
+        .probe::<Risk, _>(|worker: &RiskWorker| worker.shard().units())
+        .into_iter()
+        .flatten()
+        .collect();
+    units.sort_unstable_by_key(|&(user, market, _)| (user, market));
+    units
+}
+
+/// How many units the shards have checked so far: of the direct shard, and of shard threads once they have
+/// taken what was sent.
+pub fn rechecks(host: &mut Host<Risex>) -> u64 {
+    host.probe::<Risk, _>(|worker: &RiskWorker| worker.rechecks())
+        .into_iter()
+        .sum()
+}
+
+/// What the monitor says of itself in a report, beside the host's own.
+pub fn risk(report: &HostReport) -> RiskReport {
+    serde_json::from_value(serde_json::Value::Object(
+        report.figures.clone().into_iter().collect(),
+    ))
+    .unwrap()
+}
+
+/// A transaction that emitted nothing, for a step that changed the state by hand.
+pub fn no_logs(tx_index: u32) -> TxLogs {
+    TxLogs {
+        tx_index,
+        tx_hash: B256::ZERO,
+        from: Default::default(),
+        first_log_index: 0,
+        logs: Vec::new(),
+    }
+}
+
+/// One transaction of `d` that changed the state by hand: noted, and published at once.
+pub fn after_tx(
+    host: &mut Host<Risex>,
+    d: &mut Risex,
+    failed: bool,
+    at: risex_views::At,
+    received: Option<Instant>,
+) {
+    host.note_tx(d, &no_logs(at.tx), failed, at, received);
+    host.flush(d);
 }

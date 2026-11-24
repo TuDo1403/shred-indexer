@@ -16,7 +16,7 @@ use common::{
 };
 use rise_engine::run::write_report_file;
 use risex_indexer::glue::BookConfigs;
-use risex_monitor::monitor::MonitorOptions;
+use risex_indexer::monitor::MonitorOptions;
 
 struct NoBook;
 

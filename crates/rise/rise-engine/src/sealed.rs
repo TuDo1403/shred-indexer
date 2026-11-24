@@ -58,7 +58,7 @@ pub enum ToSealed<D> {
     missing_debug_implementations,
     reason = "it holds the dapp and its glue, which need not be Debug"
 )]
-pub struct SealedSide<'a, D: Dapp, G: Glue<D>> {
+pub(crate) struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     /// The sealed state.
     reducer: D,
     /// Reducer errors and undecodable logs the sealed state reported so far: what a block's causes are
@@ -103,7 +103,7 @@ pub struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     missing_debug_implementations,
     reason = "it holds the dapp, which need not be Debug"
 )]
-pub struct SealedEnd<D: Dapp, G: Glue<D>> {
+pub(crate) struct SealedEnd<D: Dapp, G: Glue<D>> {
     /// The sealed state.
     pub reducer: D,
     /// Block, hash and timestamp of the last block applied.
@@ -118,7 +118,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
     /// The sealed side of a run from the snapshot `header` with the state in `reducer`. The run starts now.
     // Seven: the state, the run's inputs and the log; a struct for them would only move the same fields.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub(crate) fn new(
         reducer: D,
         glue: Arc<G>,
         paths: &'a RunPaths,
@@ -156,7 +156,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
 
     /// Writes the full set beside the ring at `ring`, which the writer began as run `run`, every
     /// `options.feed_full_every` sealed blocks (none when that is 0).
-    pub fn with_feed_full(mut self, ring: Option<(&Path, u64)>) -> Self {
+    pub(crate) fn with_feed_full(mut self, ring: Option<(&Path, u64)>) -> Self {
         self.feed_full = ring
             .filter(|_| self.options.feed_full_every != 0)
             .map(|(ring, run)| FeedFull::new(ring.to_path_buf(), run));
@@ -164,7 +164,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
     }
 
     /// The run's status, where the periodic snapshot leaves its figures.
-    pub fn with_status(mut self, status: Option<Arc<Status>>) -> Self {
+    pub(crate) fn with_status(mut self, status: Option<Arc<Status>>) -> Self {
         self.status = status;
         self
     }
@@ -173,7 +173,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
     /// `OnError::Stop`, or a stop that could not be recorded. Ending drops `from`, which is how the pending
     /// side learns of it. The report holds what this side counted: the blocks applied, the causes,
     /// the catch-up, the snapshot writes and the time of their copies.
-    pub async fn run(mut self, mut from: mpsc::Receiver<ToSealed<D>>) -> SealedEnd<D, G> {
+    pub(crate) async fn run(mut self, mut from: mpsc::Receiver<ToSealed<D>>) -> SealedEnd<D, G> {
         while let Some(message) = from.recv().await {
             match message {
                 ToSealed::Block { block, from_shreds } => {

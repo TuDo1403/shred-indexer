@@ -14,14 +14,16 @@
 
 mod common;
 
-use common::{env, monitor_options};
+use common::{env, monitor_options, start_monitor};
+use rise_engine::host::Host;
 use rise_source::Block;
+use risex_dapp::Risex;
 use risex_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
     full::{full_path, read_full, write_full},
 };
-use risex_monitor::monitor::{Monitor, MonitorOptions};
+use risex_indexer::monitor::MonitorOptions;
 use risex_state::state::State;
 use risex_views::{At, RiskRecord, Update};
 use std::{
@@ -39,32 +41,33 @@ fn apply_plain(state: &mut State, block: &Block) {
     }
 }
 
-fn apply_pending(monitor: &mut Monitor, state: &mut State, block: &Block) {
-    state.begin_block(block.timestamp);
+fn apply_pending(monitor: &mut Host<Risex>, state: &mut Risex, block: &Block) {
+    state.state.begin_block(block.timestamp);
     for tx in &block.txs {
         monitor.before_tx(state, block.number);
-        let report = state.apply_tx(&tx.logs);
-        state.opened_markets();
-        state.take_inexact();
+        let report = state.state.apply_tx(&tx.logs);
+        state.state.opened_markets();
+        state.state.take_inexact();
         let at = At {
             block: block.number,
             tx: tx.tx_index,
         };
-        monitor.note_tx(state, !report.is_clean(), at, None);
+        monitor.note_tx(state, tx, !report.is_clean(), at, None);
     }
     monitor.flush(state);
 }
 
-fn seal(monitor: &mut Monitor, state: &State, number: u64) {
+fn seal(monitor: &mut Host<Risex>, state: &Risex, block: &Block) {
     monitor.flush(state);
     monitor.time_moved(
         state,
         At {
-            block: number,
+            block: block.number,
             tx: 0,
         },
+        block.timestamp,
     );
-    monitor.sealed(number);
+    monitor.sealed(state, block.number);
 }
 
 fn drain(mirror: &mut Mirror, last: &mut HashMap<u32, u64>) {
@@ -142,9 +145,9 @@ fn joined_readers_equal_the_follower_over_the_log() {
     let history = risex_dapp::history::open(&dir).unwrap();
     let start = history.state_at(from, None).unwrap().state;
     let mut sealed = start.clone();
-    let mut state = start;
-    let markets: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-    let mut monitor = Monitor::start(
+    let mut state = Risex::new(start);
+    let markets: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
+    let mut monitor = start_monitor(
         &MonitorOptions {
             batch: 1,
             feed: Some((ring.clone(), 1 << 30)),
@@ -165,7 +168,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
         let block = block.unwrap().to_block();
         if rollbacks.is_some_and(|every| (blocks + 1) % every == 0) && !window.is_empty() {
             // Pending is replaced by the sealed state and applies again what the sealed side has not.
-            state.restore_from(&sealed);
+            state.state.restore_from(&sealed);
             monitor.rolled_back(
                 &state,
                 At {
@@ -184,11 +187,12 @@ fn joined_readers_equal_the_follower_over_the_log() {
         if window.len() > lag {
             let done = window.pop_front().unwrap();
             apply_plain(&mut sealed, &done);
-            seal(&mut monitor, &state, done.number);
+            seal(&mut monitor, &state, &done);
         }
         drain(&mut follower, &mut last);
         let users: Vec<u32> = {
             let mut users: Vec<u32> = state
+                .state
                 .accounts()
                 .map(|(user, _)| user)
                 .chain(sealed.accounts().map(|(user, _)| user))

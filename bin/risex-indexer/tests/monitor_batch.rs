@@ -4,14 +4,15 @@
 
 mod common;
 
-use common::monitor_options;
-use risex_monitor::monitor::{Monitor, MonitorOptions};
-use risex_state::state::State;
+use common::{monitor_options, start_monitor, units};
+use risex_dapp::Risex;
+use risex_indexer::monitor::MonitorOptions;
 use risex_testkit::reference_units;
 use risex_views::At;
 
-fn fixture() -> (State, Vec<rise_source::Block>) {
-    risex_testkit::replay_fixture(100)
+fn fixture() -> (Risex, Vec<rise_source::Block>) {
+    let (state, blocks) = risex_testkit::replay_fixture(100);
+    (Risex::new(state), blocks)
 }
 
 fn options(batch: usize) -> MonitorOptions {
@@ -27,7 +28,7 @@ fn options(batch: usize) -> MonitorOptions {
 /// block's time. Returns the transactions and the flushes.
 fn drive(batch: usize, blocks: usize) -> (u64, u64) {
     let (mut state, all) = fixture();
-    let mut monitor = Monitor::start(&options(batch), &mut state).unwrap();
+    let mut monitor = start_monitor(&options(batch), &mut state).unwrap();
     let (mut txs, mut flushes, mut checked) = (0u64, 0u64, 0u64);
     for block in all.iter().take(blocks) {
         for (n, tx) in block.txs.iter().enumerate() {
@@ -41,22 +42,23 @@ fn drive(batch: usize, blocks: usize) -> (u64, u64) {
                     block.number
                 );
                 assert_eq!(
-                    monitor.units(),
-                    reference_units(&state, true),
+                    units(&mut monitor),
+                    reference_units(&state.state, true),
                     "before the time moves to block {}",
                     block.number
                 );
                 checked += 1;
             }
             if n == 0 {
-                state.begin_block(block.timestamp);
+                state.state.begin_block(block.timestamp);
             }
-            let report = state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            let report = state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let before = monitor.pending_notes();
             monitor.note_tx(
                 &mut state,
+                tx,
                 !report.is_clean(),
                 At {
                     block: block.number,
@@ -69,8 +71,8 @@ fn drive(batch: usize, blocks: usize) -> (u64, u64) {
             if monitor.pending_notes() == 0 {
                 assert_eq!(before + 1, batch.max(1));
                 assert_eq!(
-                    monitor.units(),
-                    reference_units(&state, true),
+                    units(&mut monitor),
+                    reference_units(&state.state, true),
                     "at a full batch"
                 );
                 checked += 1;
@@ -85,12 +87,17 @@ fn drive(batch: usize, blocks: usize) -> (u64, u64) {
                     block: block.number,
                     tx: 0,
                 },
+                block.timestamp,
             );
         }
-        monitor.sealed(block.number);
+        monitor.sealed(&state, block.number);
     }
     monitor.flush(&state);
-    assert_eq!(monitor.units(), reference_units(&state, true), "at the end");
+    assert_eq!(
+        units(&mut monitor),
+        reference_units(&state.state, true),
+        "at the end"
+    );
     assert!(checked > 0, "no boundary was checked");
     let report = monitor.finish();
     assert_eq!(report.batch, batch as u64);

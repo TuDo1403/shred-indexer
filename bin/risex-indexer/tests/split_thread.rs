@@ -18,7 +18,7 @@ use alloy::{
 };
 use common::{
     ALICE, CM, PanicsPast, RunReport, START, SlowBook, TOKEN, VecSource, blocks,
-    blocks_opening_a_market, deposit, glue, log_config, options, run_from_logged, shreds,
+    blocks_opening_a_market, deposit, glue, log_config, options, risk, run_from_logged, shreds,
     with_snapshot_block, written,
 };
 use rise_engine::{
@@ -29,7 +29,7 @@ use rise_log::LogHandle;
 use rise_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::BookConfigs;
-use risex_monitor::monitor::MonitorOptions;
+use risex_indexer::monitor::MonitorOptions;
 use tokio::sync::Notify;
 
 const POLL: Duration = Duration::from_millis(5);
@@ -551,8 +551,8 @@ async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
             "batch {batch}"
         );
         let (threaded, joined) = (threaded.monitor.unwrap(), joined.monitor.unwrap());
-        assert_eq!(threaded.units_now, joined.units_now);
-        assert_eq!(threaded.consumed.changes, 2);
-        assert_eq!(threaded.consumed.changes, joined.consumed.changes);
+        assert_eq!(risk(&threaded).units_now, risk(&joined).units_now);
+        assert_eq!(threaded.consumed.rows, 2);
+        assert_eq!(threaded.consumed.rows, joined.consumed.rows);
     }
 }

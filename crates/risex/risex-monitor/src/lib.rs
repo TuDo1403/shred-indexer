@@ -1,4 +1,0 @@
-//! The liquidatable monitor around the pure parts of `risex-views`: shard threads, consumer, and the latency
-//! histogram.
-
-pub mod monitor;

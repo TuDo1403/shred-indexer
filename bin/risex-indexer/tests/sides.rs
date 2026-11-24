@@ -10,16 +10,14 @@ use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
-use common::glue;
-use rise_engine::pending::{PendingSide, finish_observer};
-use rise_engine::{glue::Observer, progress::Progress};
+use common::{glue, start_monitor};
+use rise_engine::{host::Host, pending::PendingSide, progress::Progress};
 use rise_order::Apply;
 use rise_plugin::{At, Dapp};
 use rise_source::TxLogs;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
-use risex_indexer::glue::{BookConfigs, Watch};
-use risex_monitor::monitor::MonitorOptions;
+use risex_indexer::{glue::BookConfigs, monitor::MonitorOptions};
 use risex_state::state::{Contracts, State};
 
 const ALICE: Address = Address::repeat_byte(0xaa);
@@ -49,7 +47,7 @@ impl BookConfigs for NoBook {
 }
 
 /// Alice (user 9) deposits 5 tokens: the transaction a monitor notes and has not published.
-fn noted() -> (Risex, Watch) {
+fn noted() -> (Risex, Host<Risex>) {
     let mut state = State::new(contracts());
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
@@ -65,7 +63,7 @@ fn noted() -> (Risex, Watch) {
         feed: None,
     };
     let mut reducer = Risex::new(state);
-    let mut monitor = Watch::start(&options, &mut reducer.state).unwrap();
+    let mut monitor = start_monitor(&options, &mut reducer).unwrap();
     let event = DepositedCollateral {
         payer: ALICE,
         receiver: ALICE,
@@ -84,8 +82,8 @@ fn noted() -> (Risex, Watch) {
     };
     Apply::apply(&mut reducer, 100, 1_000, &tx);
     let at = At { block: 100, tx: 0 };
-    monitor.note_tx(&mut reducer, false, at, None);
-    assert_eq!(monitor.monitor().pending_notes(), 1);
+    monitor.note_tx(&mut reducer, &tx, false, at, None);
+    assert_eq!(monitor.pending_notes(), 1);
     (reducer, monitor)
 }
 
@@ -96,13 +94,19 @@ fn noted() -> (Risex, Watch) {
 fn nothing_noted_is_published_after_a_rollback_that_did_not_complete() {
     let progress = Progress::new(99);
     progress.stop_at(101, 0);
-    let (reducer, monitor) = noted();
-    let report = finish_observer(monitor, &reducer, &progress, true);
+    let (reducer, mut monitor) = noted();
+    // What the loop does when the sealed side ended before it answered a rollback.
+    monitor.rollback_lost();
+    let stopped = progress.stopped().map(|(block, tx)| At { block, tx });
+    let report = monitor.end(&reducer, stopped);
     assert_eq!(report.flushes, 0, "{report:?}");
     assert_eq!(report.suspect_periods, 1, "{report:?}");
     // What a loop that was not interrupted does: the noted accounts are published.
     let (reducer, monitor) = noted();
-    let report = finish_observer(monitor, &reducer, &Progress::new(99), false);
+    let stopped = Progress::new(99)
+        .stopped()
+        .map(|(block, tx)| At { block, tx });
+    let report = monitor.end(&reducer, stopped);
     assert_eq!(report.flushes, 1, "{report:?}");
 }
 

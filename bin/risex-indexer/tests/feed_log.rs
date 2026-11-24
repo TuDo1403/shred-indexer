@@ -11,12 +11,13 @@
 
 mod common;
 
-use common::{env, monitor_options};
+use common::{after_tx, env, monitor_options, start_monitor, units};
+use risex_dapp::Risex;
 use risex_feed::{
     Mirror, Reader, Step,
     frame::{Frame, MAX_FRAME, encode},
 };
-use risex_monitor::monitor::{Monitor, MonitorOptions};
+use risex_indexer::monitor::MonitorOptions;
 use risex_testkit::scale_mark;
 use risex_views::{At, Update};
 use std::{path::PathBuf, time::Instant};
@@ -84,14 +85,15 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     let ring_dir = tempfile::tempdir().unwrap();
     let ring = ring_dir.path().join("updates.ring");
     let history = risex_dapp::history::open(&dir).unwrap();
-    let mut state = history.state_at(from, None).unwrap().state;
+    let mut state = Risex::new(history.state_at(from, None).unwrap().state);
     let largest_market = state
+        .state
         .markets()
         .max_by_key(|(_, m)| m.open_interest)
         .map(|(id, _)| id)
         .unwrap();
-    let all: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-    let mut monitor = Monitor::start(
+    let all: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
+    let mut monitor = start_monitor(
         &MonitorOptions {
             shards,
             wake,
@@ -109,7 +111,7 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     drain(&mut mirror);
     count(&mut counter, &mut stats, &mut scratch, &mut buf);
     let opening = (stats.frames, stats.bytes, stats.records);
-    assert_eq!(mirror.shard().units(), monitor.units(), "at the start");
+    assert_eq!(mirror.shard().units(), units(&mut monitor), "at the start");
     let pushes: [(bool, u64); 5] = [
         (false, 90),
         (false, 70),
@@ -130,23 +132,23 @@ fn the_mirror_equals_the_monitor_over_the_log() {
         last_ts = block.timestamp;
         monitor.flush(&state);
         if rollbacks.is_some_and(|every| (blocks + 1) % every == 0) && block.txs.len() > 1 {
-            let sealed = state.clone();
-            state.begin_block(block.timestamp);
+            let sealed = state.state.clone();
+            state.state.begin_block(block.timestamp);
             for tx in &block.txs[..block.txs.len() / 2] {
-                let report = state.apply_tx(&tx.logs);
-                state.opened_markets();
-                state.take_inexact();
+                let report = state.state.apply_tx(&tx.logs);
+                state.state.opened_markets();
+                state.state.take_inexact();
                 let at = At {
                     block: block.number,
                     tx: tx.tx_index,
                 };
-                monitor.note_tx(&mut state, !report.is_clean(), at, None);
+                monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
             }
             rolled += 1;
             if rolled.is_multiple_of(2) {
                 monitor.flush(&state);
             }
-            state.restore_from(&sealed);
+            state.state.restore_from(&sealed);
             monitor.rolled_back(
                 &state,
                 At {
@@ -157,21 +159,21 @@ fn the_mirror_equals_the_monitor_over_the_log() {
             drain(&mut mirror);
             assert_eq!(
                 mirror.shard().units(),
-                monitor.units(),
+                units(&mut monitor),
                 "after the rollback of block {}",
                 block.number
             );
         }
-        state.begin_block(block.timestamp);
+        state.state.begin_block(block.timestamp);
         for tx in &block.txs {
-            let report = state.apply_tx(&tx.logs);
-            state.opened_markets();
-            state.take_inexact();
+            let report = state.state.apply_tx(&tx.logs);
+            state.state.opened_markets();
+            state.state.take_inexact();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            monitor.note_tx(&mut state, !report.is_clean(), at, None);
+            monitor.note_tx(&mut state, tx, !report.is_clean(), at, None);
             txs += 1;
         }
         monitor.flush(&state);
@@ -181,8 +183,9 @@ fn the_mirror_equals_the_monitor_over_the_log() {
                 block: block.number,
                 tx: 0,
             },
+            block.timestamp,
         );
-        monitor.sealed(block.number);
+        monitor.sealed(&state, block.number);
         blocks += 1;
         if let Some(every) = perturb.filter(|every| blocks % every == 0 && pushed < pushes.len()) {
             let _ = every;
@@ -192,11 +195,12 @@ fn the_mirror_equals_the_monitor_over_the_log() {
             } else {
                 std::slice::from_ref(&largest_market)
             } {
-                scale_mark(&mut state, id, target, percent[&id]);
+                scale_mark(&mut state.state, id, target, percent[&id]);
                 percent.insert(id, target);
             }
             pushed += 1;
-            monitor.after_tx(
+            after_tx(
+                &mut monitor,
                 &mut state,
                 false,
                 At {
@@ -211,13 +215,13 @@ fn the_mirror_equals_the_monitor_over_the_log() {
         max_block_bytes = max_block_bytes.max(stats.bytes - before);
         assert_eq!(
             mirror.shard().units(),
-            monitor.units(),
+            units(&mut monitor),
             "after block {}",
             block.number
         );
     }
     let seconds = last_ts.saturating_sub(first_ts.unwrap_or(0)).max(1);
-    let units_now = monitor.units().len();
+    let units_now = units(&mut monitor).len();
     let report = monitor.finish();
     let run_bytes = stats.bytes - opening.1;
     println!(

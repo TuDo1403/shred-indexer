@@ -1,11 +1,10 @@
-//! What the binary knows of RISEx that the engine asks its dapp for: [`RisexGlue`], the settings of a run that
-//! are RISEx's, and the observer that is the liquidatable monitor.
+//! What the binary knows of RISEx that the engine asks its dapp for: [`RisexGlue`] and the settings of a run
+//! that are RISEx's.
 
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
-    time::Instant,
+    sync::{Mutex, MutexGuard},
 };
 
 use alloy::{
@@ -13,22 +12,20 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_engine::{
-    glue::{Audit, Figures, Glue, Observer, Since, Sound},
-    live::Live,
+    glue::{Audit, Figures, Glue, Plugins, Since, Sound},
+    host::HostReport,
     stopped::Stopped,
 };
-use rise_plugin::At;
 use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 use risex_dapp::{Exact, Risex, write_jsonl};
-use risex_monitor::monitor::{Monitor, MonitorOptions, MonitorReport};
 use risex_state::state::State;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use tracing::{info, warn};
 
-use crate::{grid::confirm_grid, storage::read_words};
+use crate::{grid::confirm_grid, monitor::MonitorOptions, storage::read_words};
 
 /// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
 const READ_PAUSE_BLOCKS: u64 = 60;
@@ -128,7 +125,7 @@ pub struct RisexReport {
 }
 
 /// What a RISEx run reports.
-pub type Report = rise_engine::options::RunReport<RisexReport, MonitorReport>;
+pub type Report = rise_engine::options::RunReport<RisexReport, HostReport>;
 
 impl Sound for RisexReport {
     fn sound(&self) -> bool {
@@ -254,9 +251,8 @@ impl<B> RisexGlue<B> {
 
 impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     type Report = RisexReport;
-    type Observer = Watch;
 
-    fn begin(&self, pending: &mut Risex, sealed: &Risex) -> eyre::Result<Option<Watch>> {
+    fn begin(&self, pending: &mut Risex, sealed: &Risex) -> eyre::Result<Option<Plugins<Risex>>> {
         // What a shred's words cannot say, the state remembers: the gaps a mark made it forget.
         pending.state.report_forgotten(self.exact.is_some());
         // Only the pending side settles from a shred's words: the sealed side reads the node's storage.
@@ -264,7 +260,7 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         self.sealed().exact = self.load_exact(&sealed.state)?;
         self.monitor
             .as_ref()
-            .map(|options| Watch::start(options, &mut pending.state))
+            .map(MonitorOptions::plugins)
             .transpose()
     }
 
@@ -443,89 +439,5 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     fn write_full(&self, ring: &Path, run: u64, block: u64, state: &State) -> std::io::Result<()> {
         risex_feed::full::write_full(&risex_feed::full::full_path(ring), run, block, state)
             .map(|_| ())
-    }
-}
-
-/// The liquidatable monitor as the pending side's observer.
-#[derive(Debug)]
-pub struct Watch {
-    monitor: Monitor,
-    /// The ring's file, when the monitor has a feed.
-    ring: Option<PathBuf>,
-}
-
-impl Watch {
-    /// Starts the monitor on `state`, the pending one.
-    pub fn start(options: &MonitorOptions, state: &mut State) -> eyre::Result<Self> {
-        Ok(Self {
-            monitor: Monitor::start(options, state)?,
-            ring: options.feed.as_ref().map(|(path, _)| path.clone()),
-        })
-    }
-
-    /// The monitor.
-    pub const fn monitor(&self) -> &Monitor {
-        &self.monitor
-    }
-}
-
-impl Observer<Risex> for Watch {
-    type Report = MonitorReport;
-
-    fn before_tx(&mut self, pending: &Risex, block: u64) {
-        self.monitor.before_tx(&pending.state, block);
-    }
-
-    fn note_tx(&mut self, pending: &mut Risex, failed: bool, at: At, received: Option<Instant>) {
-        self.monitor
-            .note_tx(&mut pending.state, failed, at, received);
-    }
-
-    fn flush(&mut self, pending: &Risex) {
-        self.monitor.flush(&pending.state);
-    }
-
-    fn time_moved(&mut self, pending: &Risex, at: At) {
-        self.monitor.time_moved(&pending.state, at);
-    }
-
-    fn sealed_through(&mut self, block: u64, cleared: u64) {
-        self.monitor.sealed_through(block, cleared);
-    }
-
-    fn condemned(&mut self, at: At) {
-        self.monitor.condemned(at);
-    }
-
-    fn stopped(&mut self, at: At) {
-        self.monitor.stopped(at);
-    }
-
-    fn rolled_back(&mut self, pending: &Risex, at: At) {
-        self.monitor.rolled_back(&pending.state, at);
-    }
-
-    fn rollback_lost(&mut self) {
-        self.monitor.rollback_lost();
-    }
-
-    fn may_publish(&self) -> bool {
-        self.monitor.may_publish()
-    }
-
-    fn dead(&self) -> Option<usize> {
-        self.monitor.dead()
-    }
-
-    fn live(&self) -> Arc<Live> {
-        self.monitor.live()
-    }
-
-    fn feed(&self) -> Option<(PathBuf, u64)> {
-        Some((self.ring.clone()?, self.monitor.feed_run()?))
-    }
-
-    fn finish(self) -> MonitorReport {
-        self.monitor.finish()
     }
 }

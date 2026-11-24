@@ -17,14 +17,14 @@ use alloy::{
 };
 use common::{
     ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue, lines,
-    monitor_options, paths, shreds, with_snapshot_block,
+    monitor_options, paths, risk, shreds, with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::BookConfigs;
+use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
-use risex_monitor::monitor::MonitorOptions;
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);
@@ -164,6 +164,7 @@ async fn changes_reach_the_consumer_with_their_position() {
     )
     .await;
     let monitor = report.monitor.unwrap();
+    let risk = risk(&monitor);
     assert!(report.states_equal);
     // Bob (block 101) and Alice (block 102, after her deposit of 5 and a withdrawal of 3: healthy) ...
     let changes: Vec<_> = lines(dir.path())
@@ -174,9 +175,9 @@ async fn changes_reach_the_consumer_with_their_position() {
     assert_eq!(changes[0]["user"], 10);
     assert_eq!(changes[0]["verdict"], "Closeout");
     assert_eq!(changes[0]["block"], START + 1);
-    assert_eq!(monitor.units_now, 1);
-    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
-    assert_eq!(monitor.consumed.changes, 1);
+    assert_eq!(risk.units_now, 1);
+    assert_eq!(risk.units_now, unhealthy_in(dir.path()));
+    assert_eq!(monitor.consumed.rows, 1);
     assert_eq!(monitor.queue_overflows, 0);
     // Every pending transaction was detected on; the time from a shred is taken only once the run is
     // sealing from shreds, which it has not started to do in a run this short.
@@ -216,17 +217,18 @@ async fn a_full_queue_does_not_stop_the_loop_and_the_consumer_is_owed_the_full_s
     assert_eq!(report.end_block, START + 7);
     assert!(report.states_equal);
     let monitor = report.monitor.unwrap();
+    let risk = risk(&monitor);
     assert!(monitor.queue_overflows > 0, "the queue never filled");
     // What was dropped is made up by a full set, the last one after every change.
     assert!(monitor.consumed.fulls >= 2, "{:?}", monitor.consumed);
-    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+    assert_eq!(risk.units_now, unhealthy_in(dir.path()));
     let lines = lines(dir.path());
     let last_full: Vec<_> = lines
         .iter()
         .rev()
         .take_while(|line| line.get("full").is_some())
         .collect();
-    assert_eq!(last_full.len() as u64, monitor.units_now);
+    assert_eq!(last_full.len() as u64, risk.units_now);
 }
 
 #[tokio::test(start_paused = true)]
@@ -246,9 +248,10 @@ async fn a_rollback_is_followed_by_units_equal_to_a_fresh_start() {
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
     let monitor = report.monitor.unwrap();
+    let risk = risk(&monitor);
     assert!(monitor.rollbacks_republished >= 1);
-    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
-    assert_eq!(monitor.units_now, 1);
+    assert_eq!(risk.units_now, unhealthy_in(dir.path()));
+    assert_eq!(risk.units_now, 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -335,8 +338,9 @@ async fn a_batched_run_reports_what_a_run_of_one_does() {
         .await;
         assert!(report.states_equal);
         let monitor = report.monitor.unwrap();
-        assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
-        units.push((monitor.units_now, monitor.consumed.changes));
+        let risk = risk(&monitor);
+        assert_eq!(risk.units_now, unhealthy_in(dir.path()));
+        units.push((risk.units_now, monitor.consumed.rows));
         assert!(monitor.flushes > 0 && monitor.flushes <= 8);
     }
     assert_eq!(units[0], units[1]);
@@ -358,9 +362,10 @@ async fn a_rollback_with_a_batched_monitor_leaves_units_equal_to_a_fresh_start()
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
     let monitor = report.monitor.unwrap();
+    let risk = risk(&monitor);
     assert!(monitor.rollbacks_republished >= 1);
-    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
-    assert_eq!(monitor.units_now, 1);
+    assert_eq!(risk.units_now, unhealthy_in(dir.path()));
+    assert_eq!(risk.units_now, 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -421,9 +426,10 @@ async fn the_transactions_of_one_shred_are_one_batch() {
     .await;
     assert!(report.states_equal);
     let monitor = report.monitor.unwrap();
+    let risk = risk(&monitor);
     assert_eq!(monitor.max_batch, 3, "{monitor:?}");
     assert!(monitor.flushes < monitor.detect.count, "{monitor:?}");
-    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+    assert_eq!(risk.units_now, unhealthy_in(dir.path()));
 }
 
 /// After a rollback pending keeps reporting what it touches: Alice's overdraft in the last block is seen.
@@ -443,7 +449,8 @@ async fn the_monitor_still_sees_changes_after_a_rollback() {
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
     let monitor = report.monitor.unwrap();
+    let risk = risk(&monitor);
     // Bob and, from the block after the rollback, Alice.
-    assert_eq!(monitor.units_now, 2);
-    assert_eq!(monitor.units_now, unhealthy_in(dir.path()));
+    assert_eq!(risk.units_now, 2);
+    assert_eq!(risk.units_now, unhealthy_in(dir.path()));
 }

@@ -6,13 +6,18 @@
 //! listed with their cause and counted.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
+use common::start_monitor;
+use rise_engine::host::Host;
 use rise_source::Block;
+use risex_dapp::Risex;
 use risex_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
     full::{full_path, read_full, write_full},
 };
-use risex_monitor::monitor::{Monitor, MonitorOptions};
+use risex_indexer::monitor::MonitorOptions;
 use risex_state::state::State;
 use risex_testkit::replay_fixture;
 use risex_views::{At, RiskRecord};
@@ -99,33 +104,34 @@ fn apply_plain(state: &mut State, block: &Block) {
 }
 
 /// One block as the pending loop applies it. Returns whether a failure was injected.
-fn apply_pending(monitor: &mut Monitor, state: &mut State, block: &Block, fail_last: bool) {
-    state.begin_block(block.timestamp);
+fn apply_pending(monitor: &mut Host<Risex>, state: &mut Risex, block: &Block, fail_last: bool) {
+    state.state.begin_block(block.timestamp);
     for (i, tx) in block.txs.iter().enumerate() {
         monitor.before_tx(state, block.number);
-        let report = state.apply_tx(&tx.logs);
-        state.opened_markets();
-        state.take_inexact();
+        let report = state.state.apply_tx(&tx.logs);
+        state.state.opened_markets();
+        state.state.take_inexact();
         let at = At {
             block: block.number,
             tx: tx.tx_index,
         };
         let errors = !report.is_clean() || (fail_last && i + 1 == block.txs.len());
-        monitor.note_tx(state, errors, at, None);
+        monitor.note_tx(state, tx, errors, at, None);
     }
     monitor.flush(state);
 }
 
-fn seal(monitor: &mut Monitor, state: &State, number: u64) {
+fn seal(monitor: &mut Host<Risex>, state: &Risex, block: &Block) {
     monitor.flush(state);
     monitor.time_moved(
         state,
         At {
-            block: number,
+            block: block.number,
             tx: 0,
         },
+        block.timestamp,
     );
-    monitor.sealed(number);
+    monitor.sealed(state, block.number);
 }
 
 /// Steps `mirror` to the end of the ring.
@@ -222,19 +228,19 @@ fn run(start: State, blocks: &[Block], plan: Plan) -> Outcome {
     let ring = dir.path().join("updates.ring");
     let mut sealed = start.clone();
     let mut history = vec![sealed.clone()];
-    let mut state = start;
-    let mut monitor = Monitor::start(&options(&ring), &mut state).unwrap();
+    let mut state = Risex::new(start);
+    let mut monitor = start_monitor(&options(&ring), &mut state).unwrap();
     let mut follower = Mirror::open(&ring, true).unwrap();
     let (mut last, mut scratch) = (HashMap::new(), HashMap::new());
     drain(&mut follower, &mut last);
     let mut joins: Vec<Joined> = Vec::new();
     let mut outcome = Outcome::default();
-    let markets: Vec<u16> = state.markets().map(|(id, _)| id).collect();
+    let markets: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
     for (i, block) in blocks.iter().enumerate() {
         if plan.rollback_at == Some(i) && i >= plan.lag && plan.lag > 0 {
             // Pending is replaced by the sealed state (block i - lag) and applies again what the sealed side
             // has not: the blocks after it, up to this one.
-            state.restore_from(&sealed);
+            state.state.restore_from(&sealed);
             monitor.rolled_back(
                 &state,
                 At {
@@ -248,20 +254,24 @@ fn run(start: State, blocks: &[Block], plan: Plan) -> Outcome {
         }
         apply_pending(&mut monitor, &mut state, block, plan.doubt_at == Some(i));
         if plan.condemn_at == Some(i) {
-            monitor.condemned(At {
-                block: block.number,
-                tx: 0,
-            });
+            monitor.condemned(
+                &state,
+                At {
+                    block: block.number,
+                    tx: 0,
+                },
+            );
         }
         if i >= plan.lag {
             let sealed_block = &blocks[i - plan.lag];
             apply_plain(&mut sealed, sealed_block);
             history.push(sealed.clone());
-            seal(&mut monitor, &state, sealed_block.number);
+            seal(&mut monitor, &state, sealed_block);
         }
         drain(&mut follower, &mut last);
         let users: Vec<u32> = {
             let mut users: Vec<u32> = state
+                .state
                 .accounts()
                 .map(|(user, _)| user)
                 .chain(sealed.accounts().map(|(user, _)| user))

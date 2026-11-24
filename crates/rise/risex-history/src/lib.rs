@@ -1,6 +1,6 @@
 //! The state of the contracts at any sealed block, or after any transaction in one, from the event log.
 //!
-//! Three things sit beside the log (`risex-log`) in its directory:
+//! Three things sit beside the log (`rise-log`) in its directory:
 //!
 //! - `anchors/<block>.snap`: a state imported from the chain, as of the end of `<block>`. The one thing the
 //!   log cannot give, because events are changes and need a starting value. Kept for good; nothing here
@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 
-use risex_log::LogError;
+use rise_log::LogError;
 use risex_store::StoreError;
 
 mod apply;

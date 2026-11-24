@@ -18,9 +18,9 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256};
+use rise_log::Reader;
 use risex_abi::decode_raw;
 use risex_history::{History, apply_block_reporting};
-use risex_log::Reader;
 use risex_state::reduce::Inexact;
 use serde::Serialize;
 
@@ -149,8 +149,8 @@ enum InexactError {
     History(#[from] risex_history::HistoryError),
 }
 
-impl From<risex_log::LogError> for InexactError {
-    fn from(error: risex_log::LogError) -> Self {
+impl From<rise_log::LogError> for InexactError {
+    fn from(error: rise_log::LogError) -> Self {
         Self::Index(error.into())
     }
 }
@@ -169,7 +169,7 @@ fn merge(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
 
 fn sealed_segments(log: &Path) -> Result<Vec<(u64, u64)>, IndexError> {
     // A log whose first segment is not sealed yet has no `segments` directory.
-    if !log.join(risex_log::SEGMENTS_DIR).is_dir() {
+    if !log.join(rise_log::SEGMENTS_DIR).is_dir() {
         return Ok(Vec::new());
     }
     Ok(Reader::open(log)?.sealed())

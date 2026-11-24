@@ -7,7 +7,7 @@ monitor's units. It is not part of the service: nothing under any crate's `src` 
 
 ## Boundaries
 
-- **Depends on** `risex-state`, `risex-store`, `risex-log`, `risex-source`, `risex-views` and `alloy`.
+- **Depends on** `risex-state`, `risex-store`, `rise-log`, `risex-source`, `risex-views` and `alloy`.
 - **Used by** the `tests/` and `benches/` targets of `risex-state`, `risex-views`, `risex-order` and
   `risex-indexer`, and by `risex-gate`.
 - **Dev-dependency cycle.** The crates below it (`risex-state`, `risex-views`, `risex-order`) name it as a

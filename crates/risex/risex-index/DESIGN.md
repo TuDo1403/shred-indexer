@@ -11,7 +11,7 @@ query takes a range. The system around it is described in
 
 ## Boundaries
 
-- **Depends on** (`Cargo.toml`): `rocksdb`; `risex-log` (`Reader`); `risex-abi` (`decode_raw`, `Event`);
+- **Depends on** (`Cargo.toml`): `rocksdb`; `rise-log` (`Reader`); `risex-abi` (`decode_raw`, `Event`);
   `risex-history` (`History`, `apply_block_reporting`, `anchors_dir`, `Coverage`); `risex-state` (`Inexact`, order id
   types); `risex-store` (`read_compatible`, for an anchor's registry); `alloy` primitives, `serde`, `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer/src/main.rs` (the `index` subcommand runs `build::build` on a blocking

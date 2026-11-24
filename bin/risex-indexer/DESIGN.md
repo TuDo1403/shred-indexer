@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `risex-source` (features `rpc`, `shred`),
-`risex-monitor`, `risex-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `risex-log`, `risex-history`,
+`risex-monitor`, `risex-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `rise-log`, `risex-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
@@ -29,7 +29,7 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | `--layout`, `--roots`, `--relayers` | `run --import` (`import.rs`) | never |
 | `--out-snapshot` | | `run`: every `--snapshot-every` sealed blocks and at the end; with `--import`, first the imported state |
 | `--out/errors.jsonl`, `--out/inexact.jsonl` | | `run`, at the end (`run.rs::write_outputs`) |
-| `--log` directory | `run` (start state), `backfill`, `index` | `run`: segments through `risex-log`'s writer, history snapshots, an anchor, a recorded stop. `backfill`: whole sealed segments, never `open.rxl`; with `--replay`, history snapshots and stops. `index`: `<log>/index` only |
+| `--log` directory | `run` (start state), `backfill`, `index` | `run`: segments through `rise-log`'s writer, history snapshots, an anchor, a recorded stop. `backfill`: whole sealed segments, never `open.rxl`; with `--replay`, history snapshots and stops. `index`: `<log>/index` only |
 | `--monitor-out` | | `run --monitor`: JSON lines (`risex-monitor/src/monitor/consumer.rs`) |
 | `--record` directory; `--out` file | | `scan --rpc`: `<number>.json` per block; `follow`, `backfill`, `index`: a copy of the report |
 
@@ -40,7 +40,7 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | `monitor-shard-N` | `risex-monitor`, `monitor.rs::Monitor::start`, when `--shards` is above 1 | one `Shard` each |
 | `monitor-consumer` | `Monitor::start` | `consumer.rs::consume` |
 | blocking pool | `main.rs`, `sealed/snapshots.rs`, `run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
-| event log writer | `risex_log::spawn` | appends and syncs (architecture §7) |
+| event log writer | `rise_log::spawn` | appends and syncs (architecture §7) |
 
 `follow` runs on the main runtime only. `RunOptions::pending_thread` is always `true` in the binary; most
 tests run the joined mode, both sides as futures on one task
@@ -246,7 +246,7 @@ run ended on a cause.
 The fetch pass lists what the log lacks inside the floor and ceiling (`missing`: newest first, split at
 version boundaries and into pieces of at most `segment_blocks`), fetches each piece with `concurrency`
 requests at once (5 tries a block, 60 s a request, a block answered for another number refused) and writes
-it with `risex_log::write_segment`. A piece with a failed block is not written. A standing run lists the log
+it with `rise_log::write_segment`. A piece with a failed block is not written. A standing run lists the log
 again after every segment and idles `--idle` seconds after a pass that wrote nothing. `--replay` runs
 `History::fill_snapshots_with` on a blocking thread and calls `confirm_grid` for every `OpenMarket` log of
 the perps manager; a stop is a result in the report, not an error. `index` runs

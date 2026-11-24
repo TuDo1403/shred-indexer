@@ -17,9 +17,9 @@ use std::{
 use alloy::primitives::Address;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
+use rise_log::{LoggedBlock, Reader, write_segment};
 use risex_abi::{Event, RisexEvents::RisexEventsEvents};
 use risex_history::{History, Stop};
-use risex_log::{LoggedBlock, Reader, write_segment};
 use risex_source::{Block, SourceError};
 use serde::Serialize;
 use tracing::{info, warn};
@@ -226,7 +226,7 @@ where
 {
     tokio::pin!(stop);
     let began = Instant::now();
-    std::fs::create_dir_all(config.log.join(risex_log::SEGMENTS_DIR))
+    std::fs::create_dir_all(config.log.join(rise_log::SEGMENTS_DIR))
         .wrap_err_with(|| format!("creating {}", config.log.display()))?;
     let mut report = BackfillReport::default();
     'passes: loop {

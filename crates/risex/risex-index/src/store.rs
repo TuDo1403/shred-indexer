@@ -80,7 +80,7 @@ pub enum IndexError {
     Corrupt(&'static str),
     /// The event log could not be read.
     #[error("log: {0}")]
-    Log(#[from] risex_log::LogError),
+    Log(#[from] rise_log::LogError),
     /// A number that does not fit its key: the builder stops instead of truncating it.
     #[error("too many {0}")]
     Overflow(&'static str),

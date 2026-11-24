@@ -49,7 +49,7 @@ risex-history = { path = "crates/rise/risex-history" }
 risex-import = { path = "crates/risex/risex-import" }
 risex-index = { path = "crates/risex/risex-index" }
 risex-layout = { path = "crates/risex/risex-layout" }
-risex-log = { path = "crates/rise/risex-log" }
+rise-log = { path = "crates/rise/rise-log" }
 risex-monitor = { path = "crates/risex/risex-monitor" }
 risex-order = { path = "crates/rise/risex-order" }
 risex-reducer = { path = "crates/risex/risex-reducer" }

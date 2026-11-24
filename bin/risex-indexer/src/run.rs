@@ -11,7 +11,7 @@ use std::{future::Future, path::Path, sync::Arc};
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
-use risex_log::{LogHandle, LogStats};
+use rise_log::{LogHandle, LogStats};
 use risex_source::{BlockSource, shred::StreamItem};
 use risex_store::Header;
 use tokio::sync::{mpsc, oneshot};

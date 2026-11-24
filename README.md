@@ -29,7 +29,7 @@ flowchart LR
   checks run on the sealed side, behind one bounded channel.
 - **Monitor** (`risex-views`): the publisher sends what a transaction touched; shards hold the accounts and
   compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on mainnet.
-- **History** (`risex-log`, `risex-history`, `risex-index`): every sealed block's logs, append-only; the
+- **History** (`rise-log`, `risex-history`, `risex-index`): every sealed block's logs, append-only; the
   state at any block and the lookups are rebuilt from it.
 
 ### Why it scales

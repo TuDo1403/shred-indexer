@@ -6,13 +6,13 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use eyre::bail;
+use rise_log::Reader;
 use risex_abi::decode_raw;
 use risex_index::{
     Named, Pos, Table,
     build::{anchor_registry, newest_anchor},
     keys, named, registers,
 };
-use risex_log::Reader;
 use serde::Serialize;
 
 use super::{CheckArgs, open};

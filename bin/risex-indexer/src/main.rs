@@ -454,12 +454,12 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         .log
         .map(|dir| {
             let versions = Versions::load(&args.versions, &emitters)?;
-            risex_log::spawn(risex_log::WriterConfig {
+            rise_log::spawn(rise_log::WriterConfig {
                 dir,
                 meta: versions.meta(versions.newest(), emitters.chain_id()),
                 segment_blocks: args.log_segment_blocks,
                 queue: usize::try_from(args.log_queue)?,
-                level: risex_log::DEFAULT_LEVEL,
+                level: rise_log::DEFAULT_LEVEL,
             })
             .wrap_err("starting the event log")
         })
@@ -574,7 +574,7 @@ async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         ceiling: args.ceiling,
         concurrency: args.concurrency,
         segment_blocks: args.segment_blocks,
-        level: risex_log::DEFAULT_LEVEL,
+        level: rise_log::DEFAULT_LEVEL,
         once: args.once,
         idle: Duration::from_secs(args.idle),
         attempts: 5,

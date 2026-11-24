@@ -87,7 +87,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
     let (mut blocks, mut txs, mut pushed, mut ever) =
         (0u64, 0u64, 0usize, std::collections::BTreeSet::new());
     let (mut apply, mut detect, mut most_woken) = (Duration::ZERO, Duration::ZERO, 0u64);
-    let reader = risex_log::Reader::open(&dir).unwrap();
+    let reader = rise_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
         let block = block.unwrap().to_block();
         // What is noted is published before the block's time moves.

@@ -5,7 +5,7 @@ mod common;
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{TRACKED, block, log, tx};
-use risex_log::{LogError, LoggedBlock, decode, encode};
+use rise_log::{LogError, LoggedBlock, decode, encode};
 use risex_source::{Block, TxLogs};
 
 #[test]

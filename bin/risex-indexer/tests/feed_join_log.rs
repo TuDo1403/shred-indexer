@@ -160,7 +160,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
     let mut joins: Vec<Joined> = Vec::new();
     let (mut blocks, mut rolled, mut comparisons, mut suspect_joins) = (0u64, 0u64, 0u64, 0u64);
     let began = Instant::now();
-    let reader = risex_log::Reader::open(&dir).unwrap();
+    let reader = rise_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
         let block = block.unwrap().to_block();
         if rollbacks.is_some_and(|every| (blocks + 1) % every == 0) && !window.is_empty() {

@@ -16,7 +16,7 @@ pass, on the machine at hand, for looking at a change while working, not for dec
 | `risex-source` `shred_parse` | one frame into a `Shred`, three ways | `benches/frames/frames.jsonl` (200 frames) |
 | `risex-order` `orderer` | shreds then seals through the orderer, per transaction | `fixtures/replay` |
 | `risex-abi` `decode` | decode per log | `fixtures/26708390.json` |
-| `risex-log` `codec` | the log's record codec | generated |
+| `rise-log` `codec` | the log's record codec | generated |
 
 ## 2. The gate (CI, every pull request)
 

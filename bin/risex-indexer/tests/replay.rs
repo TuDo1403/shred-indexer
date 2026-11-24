@@ -13,10 +13,10 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{ALICE, CM, PM, TOKEN, state};
+use rise_log::{LoggedBlock, Meta, OpenSegment};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_history::{Coverage, History};
 use risex_indexer::{backfill::replay, run::BookConfigs};
-use risex_log::{LoggedBlock, Meta, OpenSegment};
 use risex_source::{Block, TxLogs};
 
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {

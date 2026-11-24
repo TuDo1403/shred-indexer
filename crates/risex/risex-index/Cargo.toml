@@ -13,7 +13,7 @@ workspace = true
 alloy = { workspace = true, features = ["std"] }
 risex-abi.workspace = true
 risex-history.workspace = true
-risex-log.workspace = true
+rise-log.workspace = true
 risex-state.workspace = true
 risex-store.workspace = true
 rocksdb.workspace = true

@@ -109,7 +109,7 @@ fn is_price_event(event: &Event) -> bool {
 fn fixture(dir: &Path) -> (State, u64, Tx) {
     let (header, mut pre) =
         risex_store::read(&dir.join("anchors/26946852.snap")).expect("snapshot");
-    let reader = risex_log::Reader::open(dir).expect("log");
+    let reader = rise_log::Reader::open(dir).expect("log");
     let blocks = reader.blocks(header.block + 1, header.block + 100);
     for (at, block) in blocks.enumerate() {
         let block = block.expect("block").to_block();

@@ -3,7 +3,7 @@
 use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
 
 use alloy::primitives::B256;
-use risex_log::{LogError, Reader};
+use rise_log::{LogError, Reader};
 use risex_source::Block;
 use risex_state::state::State;
 use risex_store::CONTRACTS_TAG;

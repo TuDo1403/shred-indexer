@@ -9,7 +9,7 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 ## Boundaries
 
 - **Depends on** `alloy` (addresses, with `serde`), `serde`, `toml`, `thiserror`, and two workspace crates
-  for one type each: `risex-state` for `state::Contracts` and `risex-log` for `Meta` (`Cargo.toml`).
+  for one type each: `risex-state` for `state::Contracts` and `rise-log` for `Meta` (`Cargo.toml`).
   `risex-store` is a dev-dependency, for `CONTRACTS_TAG` in one test.
 - **Used by** the two binaries, `risex-indexer` and `risex-audit` (their `Cargo.toml` files). No library
   crate depends on it.
@@ -46,7 +46,7 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
   - `newest() -> &Version`: the last entry. It cannot fail, because `parse` refuses a file with no entry.
   - `split(from, to) -> Vec<(u64, u64, &Version)>`: the inclusive range cut at the boundaries; a part
     before the first entry is left out.
-  - `meta(version, chain_id) -> risex_log::Meta`: the header of a log segment written for that version.
+  - `meta(version, chain_id) -> rise_log::Meta`: the header of a log segment written for that version.
 - `ConfigError`: `Read`, `File` (wraps another variant with the path), `Toml`, `DuplicateAddress`,
   `MissingEmitter`, `NoVersion`, `VersionOrder`.
 

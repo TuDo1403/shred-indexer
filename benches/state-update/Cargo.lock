@@ -1731,9 +1731,9 @@ dependencies = [
  "alloy-transport",
  "imbl",
  "mimalloc",
+ "rise-log",
  "risex-abi",
  "risex-liquidator",
- "risex-log",
  "risex-state",
  "risex-store",
  "risex-views",
@@ -3537,6 +3537,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-log"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "risex-source",
+ "serde",
+ "thiserror",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "risex-abi"
 version = "0.1.0"
 dependencies = [
@@ -3571,18 +3583,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
-]
-
-[[package]]
-name = "risex-log"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "risex-source",
- "serde",
- "thiserror",
- "tracing",
- "zstd",
 ]
 
 [[package]]

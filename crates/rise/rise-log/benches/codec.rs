@@ -5,7 +5,7 @@
 use std::{hint::black_box, path::Path};
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use risex_log::{DEFAULT_LEVEL, LoggedBlock, Meta, Reader, decode, encode, write_segment};
+use rise_log::{DEFAULT_LEVEL, LoggedBlock, Meta, Reader, decode, encode, write_segment};
 
 const FIRST: u64 = 26_946_853;
 const LAST: u64 = 26_946_952;

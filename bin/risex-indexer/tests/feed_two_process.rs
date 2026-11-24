@@ -155,7 +155,7 @@ fn two_watchers_beside_the_monitor_see_what_it_reports() {
     let mut polling = watch(&binary, &ring, &poll_out, &["--poll-us", "200"]);
     // Both attach to the opening set before the first block.
     std::thread::sleep(Duration::from_secs(2));
-    let reader = risex_log::Reader::open(&dir).unwrap();
+    let reader = rise_log::Reader::open(&dir).unwrap();
     let markets: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     let (mut blocks, mut txs, mut percent, mut pushed) = (0u64, 0u64, 100u64, 0usize);
     let began = Instant::now();

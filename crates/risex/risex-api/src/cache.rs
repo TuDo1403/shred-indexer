@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use risex_log::LoggedBlock;
+use rise_log::LoggedBlock;
 
 /// A segment's blocks, as the log holds them.
 pub type Blocks = Arc<Vec<LoggedBlock>>;

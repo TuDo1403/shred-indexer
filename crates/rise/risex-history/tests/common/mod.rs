@@ -7,8 +7,8 @@ use alloy::{
     primitives::{Address, B256, I256, Log, U256},
     sol_types::SolEvent,
 };
+use rise_log::{LoggedBlock, Meta, OpenSegment};
 use risex_abi::RisexEvents::DepositedCollateral;
-use risex_log::{LoggedBlock, Meta, OpenSegment};
 use risex_source::{Block, TxLogs};
 use risex_state::state::{Contracts, State};
 

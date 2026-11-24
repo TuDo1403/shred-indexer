@@ -11,7 +11,7 @@ publish = false
 # The liquidator at the commit being measured, exported under external/ (see the README).
 risex-liquidator = { path = "external/risex-liquidator" }
 risex-abi = { path = "../../crates/risex/risex-abi" }
-risex-log = { path = "../../crates/rise/risex-log" }
+rise-log = { path = "../../crates/rise/rise-log" }
 risex-state = { path = "../../crates/risex/risex-state" }
 risex-store = { path = "../../crates/rise/risex-store" }
 risex-views = { path = "../../crates/risex/risex-views" }

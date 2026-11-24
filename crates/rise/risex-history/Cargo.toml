@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
-risex-log.workspace = true
+rise-log.workspace = true
 risex-source.workspace = true
 risex-state.workspace = true
 risex-store.workspace = true

@@ -5,8 +5,8 @@ use std::{path::PathBuf, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
+use rise_log::Reader;
 use risex_history::{Coverage, History, Stop, snapshots_dir};
-use risex_log::Reader;
 use serde::Serialize;
 
 /// The `history` subcommands.

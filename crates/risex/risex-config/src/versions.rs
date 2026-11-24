@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use alloy::primitives::Address;
-use risex_log::Meta;
+use rise_log::Meta;
 use serde::Deserialize;
 
 use crate::{

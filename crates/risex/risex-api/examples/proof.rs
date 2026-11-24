@@ -18,8 +18,8 @@
 use std::{collections::HashMap, path::Path};
 
 use alloy::primitives::Address;
+use rise_log::Reader;
 use risex_index::{INDEX_DIR, Index};
-use risex_log::Reader;
 use serde_json::json;
 
 struct Rng(u64);
@@ -108,12 +108,12 @@ fn seal(log: &Path, copy: &Path, first: u64, last: u64) {
         .collect();
     tracked.sort_unstable();
     tracked.dedup();
-    let meta = risex_log::Meta {
+    let meta = rise_log::Meta {
         chain_id: 4153,
         contracts: "v0.1.30".into(),
         tracked,
     };
-    let path = risex_log::write_segment(copy, &meta, &blocks, 3).unwrap();
+    let path = rise_log::write_segment(copy, &meta, &blocks, 3).unwrap();
     println!("{}", path.display());
 }
 
@@ -128,12 +128,12 @@ fn replay(log: &Path, copy: &Path, first: u64, last: u64, hz: f64, segment: usiz
         .collect();
     tracked.sort_unstable();
     tracked.dedup();
-    let meta = risex_log::Meta {
+    let meta = rise_log::Meta {
         chain_id: 4153,
         contracts: "v0.1.30".into(),
         tracked,
     };
-    let mut open = risex_log::OpenSegment::open(copy, &meta).unwrap();
+    let mut open = rise_log::OpenSegment::open(copy, &meta).unwrap();
     let (mut appends, mut seal_ms, mut in_segment) = (Vec::new(), None, 0usize);
     let began = std::time::Instant::now();
     for (i, block) in blocks.iter().enumerate() {
@@ -149,7 +149,7 @@ fn replay(log: &Path, copy: &Path, first: u64, last: u64, hz: f64, segment: usiz
             let t = std::time::Instant::now();
             open.seal(3).unwrap();
             seal_ms = Some(t.elapsed().as_secs_f64() * 1_000.0);
-            open = risex_log::OpenSegment::open(copy, &meta).unwrap();
+            open = rise_log::OpenSegment::open(copy, &meta).unwrap();
             in_segment = 0;
         }
     }

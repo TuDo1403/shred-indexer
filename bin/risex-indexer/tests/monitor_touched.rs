@@ -46,7 +46,7 @@ fn stream(
     mut each: impl FnMut(&mut State, u64, usize, &[u32]),
 ) {
     state.report_touched(true);
-    let reader = risex_log::Reader::open(dir).unwrap();
+    let reader = rise_log::Reader::open(dir).unwrap();
     let mut touched = Touched::default();
     let mut users = Vec::new();
     for block in reader.blocks(from + 1, to) {

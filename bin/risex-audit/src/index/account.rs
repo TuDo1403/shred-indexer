@@ -6,8 +6,8 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use eyre::bail;
+use rise_log::Reader;
 use risex_index::{Pos, Table};
-use risex_log::Reader;
 use serde::Serialize;
 
 use super::{AccountArgs, open};

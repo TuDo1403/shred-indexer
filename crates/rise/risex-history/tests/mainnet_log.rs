@@ -5,8 +5,8 @@
 //!  --test mainnet_log -- --ignored --nocapture`
 #![allow(missing_docs, clippy::unwrap_used)]
 
+use rise_log::Reader;
 use risex_history::History;
-use risex_log::Reader;
 
 #[test]
 #[ignore = "needs RISEX_HISTORY_DIR and RISEX_HISTORY_BLOCKS"]

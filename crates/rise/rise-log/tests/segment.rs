@@ -4,7 +4,7 @@
 mod common;
 
 use common::{append, block, seal};
-use risex_log::{LogError, OPEN_FILE, Reader, SEGMENTS_DIR, write_segment};
+use rise_log::{LogError, OPEN_FILE, Reader, SEGMENTS_DIR, write_segment};
 
 #[test]
 fn the_names_on_disk_are_fixed() {

@@ -17,12 +17,12 @@ use common::{
     blocks_opening_a_market, capture, deposit, log_config, options, own_snapshot, paths,
     run_from_logged, run_started, shreds, state, with_snapshot_block,
 };
+use rise_log::LogHandle;
 use risex_indexer::{
     reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::{Start, choose_start},
 };
-use risex_log::LogHandle;
 use risex_order::{Cause, Follower, Ordered};
 use risex_source::{Block, BlockSource, TxLogs};
 use risex_state::state::State;
@@ -1280,11 +1280,11 @@ async fn run_over_logged(dir: &Path, blocks: Vec<Block>, log: LogHandle) -> RunR
 #[tokio::test(start_paused = true)]
 async fn a_run_with_a_log_writes_every_sealed_block() {
     let dir = tempfile::tempdir().unwrap();
-    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let log = rise_log::spawn(log_config(dir.path())).unwrap();
     let report = run_over_logged(dir.path(), blocks(5), log).await;
     let stats = report.log.unwrap();
     assert_eq!((stats.written, stats.dropped, stats.failed), (5, 0, false));
-    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, START + 4)]);
     assert!(report.ok());
 }
@@ -1292,14 +1292,14 @@ async fn a_run_with_a_log_writes_every_sealed_block() {
 #[tokio::test(start_paused = true)]
 async fn a_run_restarted_from_its_snapshot_leaves_no_gap_and_no_duplicate() {
     let dir = tempfile::tempdir().unwrap();
-    let first = risex_log::spawn(log_config(dir.path())).unwrap();
+    let first = rise_log::spawn(log_config(dir.path())).unwrap();
     run_over_logged(dir.path(), blocks(5), first).await;
     // The second run starts from the same snapshot, at START, and goes three blocks further.
-    let second = risex_log::spawn(log_config(dir.path())).unwrap();
+    let second = rise_log::spawn(log_config(dir.path())).unwrap();
     let report = run_over_logged(dir.path(), blocks(8), second).await;
     let stats = report.log.unwrap();
     assert_eq!((stats.written, stats.skipped_known, stats.gaps), (3, 5, 0));
-    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, START + 7)]);
 }
 
@@ -1309,7 +1309,7 @@ async fn a_stalled_log_does_not_delay_the_loop() {
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let mut config = log_config(dir.path());
     config.queue = 1;
-    let log = risex_log::spawn_with(config, move |_: &risex_log::LoggedBlock| {
+    let log = rise_log::spawn_with(config, move |_: &rise_log::LoggedBlock| {
         let _ = gate.recv();
         Ok(())
     })
@@ -1331,9 +1331,9 @@ async fn a_stalled_log_does_not_delay_the_loop() {
 async fn a_run_that_fails_still_hands_the_log_writer_every_block_it_pushed() {
     let dir = tempfile::tempdir().unwrap();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let log = risex_log::spawn_with(log_config(dir.path()), {
+    let log = rise_log::spawn_with(log_config(dir.path()), {
         let seen = std::sync::Arc::clone(&seen);
-        move |block: &risex_log::LoggedBlock| {
+        move |block: &rise_log::LoggedBlock| {
             // Slow enough that the run is over before the writer has taken the queue.
             std::thread::sleep(Duration::from_millis(100));
             seen.lock().unwrap().push(block.number);
@@ -1393,7 +1393,7 @@ async fn run_with_history_as(
         blocks: with_snapshot_block(blocks),
         latency: POLL,
     };
-    let log = risex_log::spawn(log_config(dir)).unwrap();
+    let log = rise_log::spawn(log_config(dir)).unwrap();
     let paths = RunPaths {
         log: Some(log_dir(dir)),
         out,

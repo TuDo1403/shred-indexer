@@ -122,7 +122,7 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     let (mut blocks, mut txs, mut pushed, mut rolled) = (0u64, 0u64, 0usize, 0u64);
     let (mut first_ts, mut last_ts, mut max_block_bytes) = (None, 0u64, 0u64);
     let began = Instant::now();
-    let reader = risex_log::Reader::open(&dir).unwrap();
+    let reader = rise_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
         let block = block.unwrap().to_block();
         let before = stats.bytes;

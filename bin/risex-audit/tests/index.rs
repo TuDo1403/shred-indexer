@@ -7,10 +7,10 @@ use alloy::{
     primitives::{Address, B256, Bytes, aliases::U56},
     sol_types::SolEvent,
 };
+use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 use risex_abi::RisexEvents as E;
 use risex_audit::index::{AccountArgs, CheckArgs, StatArgs, TxArgs, account, check, stat, tx};
 use risex_index::{Index, Pos, build::build};
-use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 
 const fn tracked() -> Address {
     Address::repeat_byte(0xee)

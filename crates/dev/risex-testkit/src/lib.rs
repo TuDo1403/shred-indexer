@@ -30,7 +30,7 @@ pub fn replay_state() -> State {
 
 /// The replay fixture's first `blocks` blocks (at most 100).
 pub fn replay_blocks(blocks: usize) -> Vec<Block> {
-    risex_log::Reader::open(replay_dir())
+    rise_log::Reader::open(replay_dir())
         .unwrap()
         .blocks(FIRST, FIRST + 99)
         .take(blocks)

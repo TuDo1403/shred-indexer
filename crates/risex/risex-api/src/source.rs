@@ -11,9 +11,9 @@ use std::{
 };
 
 use alloy::primitives::B256;
+use rise_log::{LogError, LoggedBlock, Reader};
 use risex_history::{Coverage, History, HistoryError, StateRange};
 use risex_index::{INDEX_DIR, Index, IndexError, Pos, Table};
-use risex_log::{LogError, LoggedBlock, Reader};
 
 use crate::{
     AccountId, AccountStateOut, ApiError, AsOf, InexactOut, Limits, Page, PageQuery, Point, Replay,

@@ -111,7 +111,7 @@ fn each_unhealthy_reason_stands_alone() {
     let dead = following(|t| t.monitor_dead = Some(2));
     assert_eq!(why(&dead), ["a monitor shard is dead"]);
     let log = Snapshot {
-        log: Some(risex_log::LogStats {
+        log: Some(rise_log::LogStats {
             failed: true,
             ..Default::default()
         }),

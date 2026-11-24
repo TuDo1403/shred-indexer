@@ -3899,6 +3899,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-log"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "criterion",
+ "proptest",
+ "risex-source",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "risex-abi"
 version = "0.1.0"
 dependencies = [
@@ -3915,10 +3930,10 @@ name = "risex-api"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "rise-log",
  "risex-abi",
  "risex-history",
  "risex-index",
- "risex-log",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -3938,13 +3953,13 @@ dependencies = [
  "eyre",
  "futures-util",
  "mimalloc",
+ "rise-log",
  "risex-abi",
  "risex-config",
  "risex-history",
  "risex-import",
  "risex-index",
  "risex-layout",
- "risex-log",
  "risex-order",
  "risex-reducer",
  "risex-source",
@@ -3965,7 +3980,7 @@ name = "risex-config"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "risex-log",
+ "rise-log",
  "risex-state",
  "risex-store",
  "serde",
@@ -4012,8 +4027,8 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "bincode",
+ "rise-log",
  "risex-abi",
- "risex-log",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -4049,9 +4064,9 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "proptest",
+ "rise-log",
  "risex-abi",
  "risex-history",
- "risex-log",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -4072,6 +4087,7 @@ dependencies = [
  "eyre",
  "futures-util",
  "mimalloc",
+ "rise-log",
  "risex-abi",
  "risex-api",
  "risex-config",
@@ -4080,7 +4096,6 @@ dependencies = [
  "risex-import",
  "risex-index",
  "risex-layout",
- "risex-log",
  "risex-monitor",
  "risex-order",
  "risex-reducer",
@@ -4111,21 +4126,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
-]
-
-[[package]]
-name = "risex-log"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "criterion",
- "proptest",
- "risex-source",
- "serde",
- "tempfile",
- "thiserror",
- "tracing",
- "zstd",
 ]
 
 [[package]]
@@ -4225,7 +4225,7 @@ name = "risex-testkit"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "risex-log",
+ "rise-log",
  "risex-source",
  "risex-state",
  "risex-store",

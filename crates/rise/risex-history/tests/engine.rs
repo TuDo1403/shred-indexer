@@ -8,8 +8,8 @@ use std::fs;
 use common::{
     INDEXES, TOKEN, USER, balance_after, block, history, log_blocks, log_these, rewritten_by, start,
 };
+use rise_log::LogError;
 use risex_history::{History, HistoryError, add_anchor, apply_block, record_stop, snapshots_dir};
-use risex_log::LogError;
 use risex_state::state::State;
 
 /// The state after blocks `first..=last` applied to the fixture start by hand.

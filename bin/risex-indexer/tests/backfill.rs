@@ -11,9 +11,9 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256, Bytes, Log};
+use rise_log::{LoggedBlock, OpenSegment, Reader};
 use risex_config::{Emitters, Versions};
 use risex_indexer::backfill::{BackfillConfig, missing, run};
-use risex_log::{LoggedBlock, OpenSegment, Reader};
 use risex_source::{Block, SourceError, TxLogs};
 
 const TRACKED: Address = Address::repeat_byte(0xa1);
@@ -317,7 +317,7 @@ async fn a_standing_run_fills_a_new_gap_before_the_old_ones() {
         let blocks: Vec<_> = (first..=last)
             .map(|n| LoggedBlock::from_block(&fake(n), &[TRACKED]))
             .collect();
-        risex_log::write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+        rise_log::write_segment(dir.path(), &meta, &blocks, 3).unwrap();
     };
     live(150, 159);
     let mut c = config(dir.path(), v, 100, 0);
@@ -338,7 +338,7 @@ async fn a_standing_run_fills_a_new_gap_before_the_old_ones() {
                 let blocks: Vec<_> = (180..=189)
                     .map(|n| LoggedBlock::from_block(&fake(n), &[TRACKED]))
                     .collect();
-                risex_log::write_segment(&path, &meta2, &blocks, 3).unwrap();
+                rise_log::write_segment(&path, &meta2, &blocks, 3).unwrap();
             }
             async move { Ok(fake(n)) }
         },

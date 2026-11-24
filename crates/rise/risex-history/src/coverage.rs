@@ -136,7 +136,7 @@ impl Coverage {
     }
 
     /// The inclusive ranges that have state, ascending by anchor, given the ranges the log holds (ascending,
-    /// merged where they touch, as `risex_log::Reader::coverage` gives them).
+    /// merged where they touch, as `rise_log::Reader::coverage` gives them).
     ///
     /// A range starts at an anchor and runs through the log's run of consecutive blocks that begins at or
     /// before the block after it, so a gap ends it. It is cut at the block before the first stop after the

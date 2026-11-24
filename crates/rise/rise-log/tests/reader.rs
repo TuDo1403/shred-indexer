@@ -4,7 +4,7 @@
 mod common;
 
 use common::{append, block, meta, seal};
-use risex_log::{LogError, Reader};
+use rise_log::{LogError, Reader};
 
 #[test]
 fn coverage_merges_touching_segments_and_the_open_one() {
@@ -48,7 +48,7 @@ fn overlapping_segments_give_each_block_once() {
     let dir = tempfile::tempdir().unwrap();
     for (first, last) in [(10, 19), (15, 24)] {
         let blocks: Vec<_> = (first..=last).map(block).collect();
-        risex_log::write_segment(dir.path(), &meta(), &blocks, 3).unwrap();
+        rise_log::write_segment(dir.path(), &meta(), &blocks, 3).unwrap();
     }
     let reader = Reader::open(dir.path()).unwrap();
     assert_eq!(reader.coverage(), [(10, 24)]);

@@ -42,7 +42,7 @@ pub struct Start {
 /// Opens the history of the log directory `log`: `Ok(None)` for a directory with no segments yet, a new log
 /// and not a problem; `Err` with why when the log is there and cannot be read.
 fn open_history(log: &Path) -> Result<Option<History>, HistoryError> {
-    if !log.join(risex_log::SEGMENTS_DIR).exists() {
+    if !log.join(rise_log::SEGMENTS_DIR).exists() {
         return Ok(None);
     }
     History::open(log).map(Some)

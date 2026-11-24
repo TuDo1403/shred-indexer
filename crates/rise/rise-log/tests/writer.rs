@@ -10,7 +10,7 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{TRACKED, meta};
-use risex_log::{LogError, LoggedBlock, Reader, WriterConfig, spawn, spawn_with};
+use rise_log::{LogError, LoggedBlock, Reader, WriterConfig, spawn, spawn_with};
 use risex_source::{Block, TxLogs};
 
 fn config(dir: &std::path::Path, segment_blocks: u64, queue: usize) -> WriterConfig {
@@ -43,7 +43,7 @@ fn block(number: u64) -> Arc<Block> {
     })
 }
 
-fn push_range(handle: &risex_log::LogHandle, from: u64, to: u64) {
+fn push_range(handle: &rise_log::LogHandle, from: u64, to: u64) {
     for n in from..to {
         // The queue is bounded: wait for room so that a test's blocks are all taken.
         while !handle.push(block(n)) {

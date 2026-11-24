@@ -6,9 +6,9 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256};
+use rise_log::{LogError, LoggedBlock, Reader};
 use risex_abi::decode_raw;
 use risex_index::{Index, Named, Pos, named, registers};
-use risex_log::{LogError, LoggedBlock, Reader};
 
 use crate::{
     ApiError, PageQuery,

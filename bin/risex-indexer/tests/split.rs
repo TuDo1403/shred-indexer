@@ -51,7 +51,7 @@ async fn run_over(
     shreds: Vec<Shred>,
     options: &RunOptions,
     books: &SlowBook,
-    log: Option<risex_log::LogHandle>,
+    log: Option<rise_log::LogHandle>,
 ) -> RunReport {
     let source = VecSource {
         blocks: with_snapshot_block(blocks.to_vec()),
@@ -136,7 +136,7 @@ async fn nothing_after_a_stop_cause_is_applied_or_logged() {
     after[0].txs = vec![deposit(0x22, Address::repeat_byte(0xbb))];
     after[1].txs = vec![deposit(0x23, Address::repeat_byte(0xbb))];
     blocks.extend(after);
-    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let log = rise_log::spawn(log_config(dir.path())).unwrap();
     let books = SlowBook(GRID_CHECK);
     let shreds = shreds(&blocks);
     let report = run_over(dir.path(), &blocks, shreds, &options(), &books, Some(log)).await;
@@ -147,7 +147,7 @@ async fn nothing_after_a_stop_cause_is_applied_or_logged() {
     assert_eq!(report.reducer_errors, 1);
     assert!(!dir.path().join("out.snap").exists());
     assert_eq!(report.log.as_ref().map(|l| l.written), Some(3));
-    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, N)]);
 }
 
@@ -182,7 +182,7 @@ async fn a_full_queue_makes_the_pending_side_wait() {
 #[tokio::test(start_paused = true)]
 async fn a_failure_of_the_pending_side_is_the_run_s_error() {
     let dir = tempfile::tempdir().unwrap();
-    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let log = rise_log::spawn(log_config(dir.path())).unwrap();
     let result = run_from_logged(
         dir.path(),
         PanicsPast(with_snapshot_block(blocks(3))),
@@ -196,7 +196,7 @@ async fn a_failure_of_the_pending_side_is_the_run_s_error() {
     .await;
     let error = format!("{:#}", result.unwrap_err());
     assert!(error.contains("the sealed fetch task failed"), "{error}");
-    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, START + 2)]);
 }
 
@@ -253,7 +253,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
         blocks: with_snapshot_block(blocks.clone()),
         latency: POLL,
     };
-    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let log = rise_log::spawn(log_config(dir.path())).unwrap();
     let stop = tokio::time::sleep(Duration::from_secs(20));
     let report = run_started(
         &paths,
@@ -349,7 +349,7 @@ impl BookConfigs for PanicBook {
 async fn a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished() {
     let dir = tempfile::tempdir().unwrap();
     let blocks = blocks_opening_a_market();
-    let log = risex_log::spawn(log_config(dir.path())).unwrap();
+    let log = rise_log::spawn(log_config(dir.path())).unwrap();
     let source = VecSource {
         blocks: with_snapshot_block(blocks.clone()),
         latency: POLL,
@@ -371,6 +371,6 @@ async fn a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished()
         .unwrap_err();
     let error = format!("{error:#}");
     assert!(error.contains("sealed side"), "{error}");
-    let reader = risex_log::Reader::open(&dir.path().join("log")).unwrap();
+    let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, START + 1)]);
 }

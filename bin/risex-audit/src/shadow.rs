@@ -12,8 +12,8 @@ use std::{
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
+use rise_log::Reader;
 use risex_history::apply_block_with;
-use risex_log::Reader;
 use risex_reducer::{
     reducer::{ErrorRow, InexactRow},
     write_jsonl,
@@ -93,7 +93,7 @@ pub struct ShadowArgs {
 /// Where the blocks come from.
 enum Blocks<'a> {
     Files(FileSource),
-    Log(risex_log::Blocks<'a>),
+    Log(rise_log::Blocks<'a>),
 }
 
 impl Blocks<'_> {

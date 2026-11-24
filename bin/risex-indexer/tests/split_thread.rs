@@ -20,13 +20,13 @@ use common::{
     ALICE, CM, PanicsPast, START, SlowBook, TOKEN, VecSource, blocks, blocks_opening_a_market,
     deposit, log_config, options, run_from_logged, shreds, with_snapshot_block, written,
 };
+use rise_log::LogHandle;
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::{
     ahead::Ahead,
     monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, RunReport},
 };
-use risex_log::LogHandle;
 use risex_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use tokio::sync::Notify;
 
@@ -232,7 +232,7 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
     let (threaded_dir, joined_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let source = Recorded::new(&blocks);
     let past = Arc::clone(&source.past);
-    let log = risex_log::spawn(log_config(threaded_dir.path())).unwrap();
+    let log = rise_log::spawn(log_config(threaded_dir.path())).unwrap();
     let options = RunOptions {
         monitor: Some(MonitorOptions {
             shards: 1,

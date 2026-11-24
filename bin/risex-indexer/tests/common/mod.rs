@@ -16,6 +16,7 @@ use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
+use rise_log::LogHandle;
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::Emitters;
 use risex_indexer::{
@@ -23,7 +24,6 @@ use risex_indexer::{
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, choose_start},
 };
-use risex_log::LogHandle;
 use risex_source::{
     Block, BlockSource, SourceError, TxLogs,
     shred::{Shred, StreamItem},
@@ -227,10 +227,10 @@ pub fn with_snapshot_block(mut blocks: Vec<Block>) -> Vec<Block> {
     blocks
 }
 
-pub fn log_config(dir: &Path) -> risex_log::WriterConfig {
-    risex_log::WriterConfig {
+pub fn log_config(dir: &Path) -> rise_log::WriterConfig {
+    rise_log::WriterConfig {
         dir: dir.join("log"),
-        meta: risex_log::Meta {
+        meta: rise_log::Meta {
             chain_id: 4153,
             contracts: "v0.1.30".into(),
             tracked: vec![CM, PM],

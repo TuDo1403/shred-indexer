@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use risex_log::LogStats;
+use rise_log::LogStats;
 use risex_source::shred::StreamStats;
 use risex_state::state::State;
 

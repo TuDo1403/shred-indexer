@@ -21,7 +21,7 @@ use std::{
 use alloy::primitives::{Address, B256, Bytes, Log, keccak256};
 use common::{TRACKED, block, meta};
 use proptest::prelude::*;
-use risex_log::{
+use rise_log::{
     LoggedBlock, LoggedLog, LoggedTx, OpenSegment, Reader, decode, encode, write_segment,
 };
 

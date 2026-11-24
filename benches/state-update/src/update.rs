@@ -97,7 +97,7 @@ fn kind_of(logs: &[Log]) -> usize {
 }
 
 pub fn blocks(dir: &Path, first: u64, last: u64) -> Vec<Block> {
-    let reader = risex_log::Reader::open(dir).expect("log");
+    let reader = rise_log::Reader::open(dir).expect("log");
     reader
         .blocks(first, last)
         .enumerate()

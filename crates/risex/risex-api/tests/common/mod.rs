@@ -9,10 +9,10 @@ use alloy::{
     primitives::{Address, B256, Bytes, Log, LogData, U256},
     sol_types::SolEvent,
 };
+use rise_log::{LoggedBlock, Meta, OpenSegment, write_segment};
 use risex_abi::RisexEvents::{DepositedCollateral, PlaceOrder};
 use risex_api::{Limits, Source};
 use risex_index::build::build;
-use risex_log::{LoggedBlock, Meta, OpenSegment, write_segment};
 use risex_source::{Block, TxLogs};
 use risex_state::state::{Contracts, State};
 

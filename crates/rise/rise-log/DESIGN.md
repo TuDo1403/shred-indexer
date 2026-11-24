@@ -1,6 +1,6 @@
-# risex-log: design
+# rise-log: design
 
-`risex-log` is the append-only event log: for every sealed block it keeps the logs of the tracked contracts,
+`rise-log` is the append-only event log: for every sealed block it keeps the logs of the tracked contracts,
 as the chain gave them, in an open segment that is synced per block and in immutable compressed segments. It
 owns the byte format, the writer thread, and the reader. It deliberately does not decode an event
 (`src/lib.rs` header), does not hold anything of the pending state (plan 15, Global Constraints), does not

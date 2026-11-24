@@ -6,8 +6,8 @@ use std::{
 };
 
 use eyre::WrapErr;
+use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode};
 use risex_config::{Emitters, Versions};
-use risex_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode};
 use risex_source::{BlockSource, FileSource};
 use serde::Serialize;
 
@@ -160,10 +160,10 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
         .windows(2)
         .map(|w| (w[0].1 + 1, w[1].0 - 1))
         .collect();
-    let sealed = rxl_sizes(&args.log.join(risex_log::SEGMENTS_DIR))?;
+    let sealed = rxl_sizes(&args.log.join(rise_log::SEGMENTS_DIR))?;
     report.segments = sealed.len() as u64;
     report.bytes = sealed.iter().sum();
-    if let Ok(open) = std::fs::metadata(args.log.join(risex_log::OPEN_FILE)) {
+    if let Ok(open) = std::fs::metadata(args.log.join(rise_log::OPEN_FILE)) {
         report.open_segment = true;
         report.bytes += open.len();
     }

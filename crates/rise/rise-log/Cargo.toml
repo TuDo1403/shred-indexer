@@ -1,5 +1,5 @@
 [package]
-name = "risex-log"
+name = "rise-log"
 description = "The append-only event log of sealed blocks"
 edition.workspace = true
 publish.workspace = true

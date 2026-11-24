@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use alloy::primitives::{Address, B256, Bytes};
-use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment};
+use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment};
 
 pub const TRACKED: [Address; 2] = [Address::repeat_byte(0xa1), Address::repeat_byte(0xa2)];
 

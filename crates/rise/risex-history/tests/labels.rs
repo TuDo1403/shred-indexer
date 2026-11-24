@@ -6,8 +6,8 @@ mod common;
 use std::path::Path;
 
 use common::{CM, INDEXES, block, history, snapshot, start};
+use rise_log::{LoggedBlock, Meta, OpenSegment};
 use risex_history::{History, StateRange, add_anchor};
-use risex_log::{LoggedBlock, Meta, OpenSegment};
 use risex_store::CONTRACTS_TAG;
 
 const OTHER: &str = "v0.1.29";

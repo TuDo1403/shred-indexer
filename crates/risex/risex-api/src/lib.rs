@@ -2,7 +2,7 @@
 //! transaction did, and what an account's state was at a sealed block or after a transaction, from the event
 //! log, the index store and the state engine, exactly or not at all.
 //!
-//! There is no HTTP here: [`Source`] holds three read-only handles (the log's [`risex_log::Reader`], the index
+//! There is no HTTP here: [`Source`] holds three read-only handles (the log's [`rise_log::Reader`], the index
 //! opened for reading, [`risex_history::History`]) and answers questions with typed values that serialise to
 //! the service's JSON. It writes nothing of the log or the index and makes no chain call, so it works with
 //! the indexer and the index builder running, stopped or killed.

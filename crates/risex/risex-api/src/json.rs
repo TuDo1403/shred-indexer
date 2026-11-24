@@ -10,8 +10,8 @@ use alloy::{
     json_abi::Param,
     primitives::{Address, B256},
 };
+use rise_log::{LoggedLog, LoggedTx};
 use risex_abi::{abi_event, decode_raw};
-use risex_log::{LoggedLog, LoggedTx};
 use risex_state::position::{MarginMode, Position};
 use risex_views::{AccountView, MarketLeg, Unknown};
 use serde::Serialize;

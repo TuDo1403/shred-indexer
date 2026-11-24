@@ -10,7 +10,7 @@ killed. The system around it is in [`docs/architecture.md`](../../../docs/archit
 
 ## Boundaries
 
-- **Depends on** `risex-log` (`Reader`, `LoggedBlock`), `risex-index` (the checked lookups `account_txs_in` and
+- **Depends on** `rise-log` (`Reader`, `LoggedBlock`), `risex-index` (the checked lookups `account_txs_in` and
   `tx_candidates_covered`, `named`, `registers`), `risex-history` (`History::state_at`), `risex-views`
   (`account_view`), `risex-state`, `risex-abi` (`abi_event`, `decode_raw`), `alloy` (primitives, JSON ABI,
   dynamic ABI for the fields of a log), `serde`, `serde_json`, `thiserror`.

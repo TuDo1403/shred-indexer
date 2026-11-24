@@ -6,12 +6,12 @@ use alloy::{
     primitives::{Address, B256, Bytes, aliases::U56},
     sol_types::SolEvent,
 };
+use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment, write_segment};
 use risex_abi::RisexEvents as E;
 use risex_index::{
     BUILDER_VERSION, INDEX_DIR, Index, Pos, TABLES, Table,
     build::{BuildReport, build, build_index},
 };
-use risex_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment, write_segment};
 
 #[test]
 fn the_index_directory_name_is_fixed() {

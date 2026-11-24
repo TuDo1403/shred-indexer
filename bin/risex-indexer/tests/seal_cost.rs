@@ -127,7 +127,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         timestamp: at.timestamp,
         txs: Vec::new(),
     }];
-    let reader = risex_log::Reader::open(dir).unwrap();
+    let reader = rise_log::Reader::open(dir).unwrap();
     for block in reader.blocks(from + 1, from + count) {
         blocks.push(block.unwrap().to_block());
     }

@@ -4,9 +4,9 @@
 mod common;
 
 use common::{append, block, meta};
-use risex_log::{LogError, OpenSegment, Reader};
+use rise_log::{LogError, OpenSegment, Reader};
 
-fn read_all(dir: &std::path::Path, from: u64, to: u64) -> Vec<risex_log::LoggedBlock> {
+fn read_all(dir: &std::path::Path, from: u64, to: u64) -> Vec<rise_log::LoggedBlock> {
     Reader::open(dir)
         .unwrap()
         .blocks(from, to)

@@ -48,6 +48,7 @@ risex-api = { path = "crates/risex/risex-api" }
 risex-config = { path = "crates/risex/risex-config" }
 risex-dapp = { path = "crates/risex/risex-dapp" }
 risex-feed = { path = "crates/rise/risex-feed" }
+rise-engine = { path = "crates/rise/rise-engine" }
 rise-history = { path = "crates/rise/rise-history" }
 risex-import = { path = "crates/risex/risex-import" }
 risex-index = { path = "crates/risex/risex-index" }

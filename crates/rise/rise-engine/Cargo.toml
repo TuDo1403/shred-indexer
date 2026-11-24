@@ -1,0 +1,13 @@
+[package]
+name = "rise-engine"
+description = "The run loop over any dapp: ordering, the sealed and pending sides, the start state, snapshots, status and the service loop"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true

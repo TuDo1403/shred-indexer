@@ -3899,6 +3899,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "rise-history"
 version = "0.1.0"
 dependencies = [

@@ -11,7 +11,9 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_engine::host::{Host, HostOptions, Slot, SlotOptions, Tap, Written};
-use rise_plugin::{Applied, At, Dapp, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
+use rise_plugin::{
+    Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Plugin, Route, Severity, TxView, Worker,
+};
 use rise_source::TxLogs;
 
 /// The state is the number of transactions applied; every one touches it.
@@ -143,7 +145,15 @@ fn started<const C: bool>(batch: usize) -> (Host<Counter>, Counter, Seen) {
     };
     let mut dapp = Counter::new(0);
     let slot = Slot::<Counter, _>::new(plugin, options(1));
-    let host = Host::start(vec![Box::new(slot)], &HostOptions { batch }, &mut dapp).unwrap();
+    let host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch,
+            effects: None,
+        },
+        &mut dapp,
+    )
+    .unwrap();
     (host, dapp, seen)
 }
 
@@ -241,7 +251,15 @@ fn a_worker_thread_is_told_the_time_before_its_commit() {
     };
     let mut dapp = Counter::new(0);
     let slot = Slot::<Counter, _>::new(plugin, options(2));
-    let mut host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
+    let mut host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+        },
+        &mut dapp,
+    )
+    .unwrap();
     host.time_moved(&dapp, At { block: 5, tx: 0 }, 77);
     host.finish();
     let log = self::seen(&seen);
@@ -313,7 +331,15 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
     });
     let mut dapp = Counter::new(0);
     let slot = Slot::<Counter, _>::new(plugin, options(2));
-    let host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
+    let host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+        },
+        &mut dapp,
+    )
+    .unwrap();
     (host, dapp, seen)
 }
 
@@ -350,7 +376,15 @@ fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
     let mut dapp = Counter::new(0);
     let slot =
         Slot::<Counter, _>::new(plugin, options(1)).with_tap(Box::new(Log(Arc::clone(&tap))));
-    let mut host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
+    let mut host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+        },
+        &mut dapp,
+    )
+    .unwrap();
     if condemned {
         host.condemned(&dapp, At { block: 5, tx: 0 });
     }
@@ -393,4 +427,212 @@ fn a_rollback_settles_the_doubt_and_a_condemned_run_begins_it_again_at_its_cause
         ]
     );
     assert_eq!(tap, workers);
+}
+
+/// Raises, for the count it was last told: `odd` for the count when it is odd, `seen` once there is a count,
+/// and an intent to send the odd count. What a fresh worker raises for what it holds (`full_output`) is the
+/// same, so that the effects depend on the last record only.
+struct Raiser {
+    last: Option<u64>,
+}
+
+impl Raiser {
+    fn raise(&self, fx: &mut Effects<()>) {
+        let Some(count) = self.last else {
+            return;
+        };
+        let alert = |name, subject, active| Alert {
+            name,
+            subject,
+            active,
+            severity: Severity::Warn,
+            value: i128::from(count),
+        };
+        fx.alerts.push(alert("seen", 0, count > 0));
+        fx.alerts.push(alert("odd", count, count % 2 == 1));
+        if count % 2 == 1 {
+            fx.intents.push(Intent {
+                key: B256::with_last_byte(count as u8),
+                to: Default::default(),
+                data: Default::default(),
+                deadline_block: 100,
+                priority: 1,
+            });
+        }
+    }
+}
+
+impl Worker for Raiser {
+    type Record = u64;
+    type Output = ();
+
+    fn on(&mut self, frame: Frame<u64>, fx: &mut Effects<()>) {
+        match frame {
+            Frame::Record(count) => {
+                // The odd count it held is over: say so, as a worker that keeps what it raised does.
+                if let Some(before) = self.last.replace(count)
+                    && before % 2 == 1
+                    && before != count
+                {
+                    fx.alerts.push(Alert {
+                        name: "odd",
+                        subject: before,
+                        active: false,
+                        severity: Severity::Warn,
+                        value: i128::from(count),
+                    });
+                }
+                self.raise(fx);
+            }
+            Frame::Reset => self.last = None,
+            _ => {}
+        }
+    }
+
+    fn full_output(&self, _at: At, fx: &mut Effects<()>) {
+        self.raise(fx);
+    }
+}
+
+struct Raising;
+
+impl Plugin<Counter> for Raising {
+    type Record = u64;
+    type Worker = Raiser;
+    const NAME: &'static str = "raising";
+
+    fn note(&mut self, _tx: &TxView<'_, Counter>) {}
+    fn extract(&mut self, s: &u64, out: &mut Vec<u64>) {
+        out.push(*s);
+    }
+    fn full(&mut self, s: &u64, keys: &Keys, out: &mut Vec<u64>) {
+        if keys.owns(*s) {
+            out.push(*s);
+        }
+    }
+    fn route(r: &u64) -> Route {
+        Route::To(*r)
+    }
+    fn worker(&self) -> Raiser {
+        Raiser { last: None }
+    }
+}
+
+/// A host over `Raising`, started on the state `count`, that writes its effects under `dir`.
+fn raising(dir: &std::path::Path, count: u64) -> (Host<Counter>, Counter) {
+    let mut dapp = Counter::new(count);
+    let slot = Slot::<Counter, _>::new(Raising, options(1));
+    let options = HostOptions {
+        batch: 1,
+        effects: Some(dir.to_path_buf()),
+    };
+    let host = Host::start(vec![Box::new(slot)], &options, &mut dapp).unwrap();
+    (host, dapp)
+}
+
+/// The lines of a file of the effects, none when the run made none.
+fn written(dir: &std::path::Path, name: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join(name)).map_or_else(
+        |_| Vec::new(),
+        |text| {
+            text.lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        },
+    )
+}
+
+/// The alerts that are on after these lines, by name and subject.
+fn on(lines: &[serde_json::Value]) -> std::collections::BTreeSet<(String, u64)> {
+    let mut on = std::collections::BTreeSet::new();
+    for line in lines {
+        let key = (
+            line["name"].as_str().unwrap().to_owned(),
+            line["subject"].as_u64().unwrap(),
+        );
+        if line["active"].as_bool().unwrap() {
+            on.insert(key);
+        } else {
+            on.remove(&key);
+        }
+    }
+    on
+}
+
+fn keys(lines: &[serde_json::Value]) -> Vec<&str> {
+    lines.iter().map(|l| l["key"].as_str().unwrap()).collect()
+}
+
+/// After a rollback the plugin's alerts and intents are what a fresh start from the restored state has: the
+/// alerts that are on are the same, and an intent that was sent is not sent again, since the restored state wants
+/// what the rolled-back one had sent.
+#[test]
+fn a_rollback_leaves_every_plugin_as_a_fresh_start() {
+    for restored in [3, 2] {
+        let (rolled, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut host, mut dapp) = raising(rolled.path(), 0);
+        for index in 0..4 {
+            tx(&mut dapp, &mut host, 1, index);
+        }
+        host.rolled_back(&Counter::new(restored), At { block: 2, tx: 0 });
+        host.finish();
+        let (host, _) = raising(fresh.path(), restored);
+        host.finish();
+
+        let (rolled_alerts, fresh_alerts) = (
+            written(rolled.path(), "alerts.jsonl"),
+            written(fresh.path(), "alerts.jsonl"),
+        );
+        assert_eq!(
+            on(&rolled_alerts),
+            on(&fresh_alerts),
+            "restored to {restored}"
+        );
+        // Counts 1 and 3 were odd while pending was ahead, and each was sent once: a restored 3 wants what was sent,
+        // so it is not sent again, where a fresh start sends it (it has sent nothing).
+        let (rolled_intents, fresh_intents) = (
+            written(rolled.path(), "intents.jsonl"),
+            written(fresh.path(), "intents.jsonl"),
+        );
+        assert_eq!(keys(&rolled_intents).len(), 2, "{rolled_intents:?}");
+        let sent_again = if restored == 3 {
+            keys(&rolled_intents)[1..].to_vec()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(keys(&fresh_intents), sent_again);
+    }
+}
+
+/// A restart has no sink and no in-flight table: every alert the state has on is written once, none is cleared
+/// (there was nothing to clear), and the intent the state wants is sent.
+#[test]
+fn a_restart_raises_each_active_alert_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _) = raising(dir.path(), 3);
+    host.finish();
+    let alerts = written(dir.path(), "alerts.jsonl");
+    let lines: Vec<_> = alerts
+        .iter()
+        .map(|l| {
+            (
+                l["name"].as_str().unwrap(),
+                l["subject"].as_u64().unwrap(),
+                l["active"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(lines.len(), 2, "{alerts:?}");
+    assert!(
+        lines.contains(&("seen", 0, true)) && lines.contains(&("odd", 3, true)),
+        "{lines:?}"
+    );
+    assert_eq!(written(dir.path(), "intents.jsonl").len(), 1);
+    // A run that has nothing on writes neither file.
+    let quiet = tempfile::tempdir().unwrap();
+    let (host, _) = raising(quiet.path(), 0);
+    host.finish();
+    assert!(
+        !quiet.path().join("alerts.jsonl").exists() && !quiet.path().join("intents.jsonl").exists()
+    );
 }

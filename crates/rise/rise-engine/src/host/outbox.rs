@@ -11,10 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rise_plugin::{At, Effects, Frame, Worker};
+use rise_plugin::{Alert, At, Effects, Frame, Intent, Worker};
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
+use super::effects::Dispatch;
 use crate::{latency::Histogram, live::Live};
 
 /// What the queue carries: the rows one call of a worker raised, or all it holds, with the doubt in force.
@@ -25,6 +26,13 @@ pub(super) struct Rows<O> {
     pub(super) full: bool,
     /// Since when the state is suspect, if it is.
     pub(super) suspect: Option<At>,
+    /// Which worker raised the effects below, and where in the stream: what the dispatch keys alerts by and
+    /// reads the block of for intents.
+    pub(super) worker: usize,
+    pub(super) at: At,
+    /// What the worker raised besides rows. In a full set, all it holds.
+    pub(super) intents: Vec<Intent>,
+    pub(super) alerts: Vec<Alert>,
 }
 
 /// For each commit that had updates and came by a shred: the shred's arrival, the flush it ended at, and when
@@ -90,10 +98,10 @@ impl<O> Outbox<O> {
     ) -> Duration {
         let began = Instant::now();
         worker.on(Frame::Commit(at), fx);
-        // No plugin raises intents or alerts yet; whoever takes them takes them here.
-        fx.intents.clear();
-        fx.alerts.clear();
-        let quiet = fx.out.is_empty() && suspect == self.suspect;
+        let quiet = fx.out.is_empty()
+            && fx.intents.is_empty()
+            && fx.alerts.is_empty()
+            && suspect == self.suspect;
         self.adopt(suspect);
         if self.behind {
             self.full(worker, fx, at, suspect);
@@ -102,6 +110,10 @@ impl<O> Outbox<O> {
                 rows: std::mem::take(&mut fx.out),
                 full: false,
                 suspect,
+                worker: self.index,
+                at,
+                intents: std::mem::take(&mut fx.intents),
+                alerts: std::mem::take(&mut fx.alerts),
             });
         }
         let done = Instant::now();
@@ -138,12 +150,19 @@ impl<O> Outbox<O> {
         // A rebuilt worker's doubt is what its batch just gave it, which the outbox has not seen.
         self.adopt(suspect);
         self.behind = false;
+        // What the worker raised on the way is made up by what it raises for everything it holds.
         fx.out.clear();
+        fx.intents.clear();
+        fx.alerts.clear();
         worker.full_output(at, fx);
         self.push(Rows {
             rows: std::mem::take(&mut fx.out),
             full: true,
             suspect,
+            worker: self.index,
+            at,
+            intents: std::mem::take(&mut fx.intents),
+            alerts: std::mem::take(&mut fx.alerts),
         });
     }
 
@@ -167,18 +186,24 @@ impl<O> Outbox<O> {
         if !self.behind {
             return;
         }
+        let at = At {
+            block: u64::MAX,
+            tx: 0,
+        };
         fx.out.clear();
-        worker.full_output(
-            At {
-                block: u64::MAX,
-                tx: 0,
-            },
-            fx,
-        );
+        fx.intents.clear();
+        fx.alerts.clear();
+        worker.full_output(at, fx);
+        // No intent can be sent after the run: only the alerts are owed.
+        fx.intents.clear();
         let mut message = Rows {
             rows: std::mem::take(&mut fx.out),
             full: true,
             suspect: self.suspect,
+            worker: self.index,
+            at,
+            intents: Vec::new(),
+            alerts: std::mem::take(&mut fx.alerts),
         };
         for _ in 0..200 {
             match self.queue.try_send(message) {
@@ -227,6 +252,7 @@ pub(super) fn consume<O: Serialize, W: Write>(
     taken: &Receiver<Rows<O>>,
     mut out: Option<W>,
     hold: Option<&Mutex<()>>,
+    effects: &Dispatch,
 ) -> ConsumerReport {
     let mut report = ConsumerReport::default();
     let mut suspect = None;
@@ -262,6 +288,16 @@ pub(super) fn consume<O: Serialize, W: Write>(
                 failed(&mut report, &e);
             }
         }
+        // The effects have their own files and their own count of what failed.
+        if message.full || !message.intents.is_empty() || !message.alerts.is_empty() {
+            report.write_errors += effects.take(
+                message.worker,
+                message.at,
+                message.full,
+                &message.intents,
+                &message.alerts,
+            );
+        }
     }
     report
 }
@@ -284,7 +320,7 @@ mod tests {
 
     use rise_plugin::{At, Effects, Frame, Worker};
 
-    use super::{Outbox, Rows, consume};
+    use super::{Dispatch, Outbox, Rows, consume};
     use crate::live::Live;
 
     /// Counts what was written and flushed, and fails every write when `fail`.
@@ -340,7 +376,15 @@ mod tests {
             rows: vec![row],
             full: true,
             suspect: None,
+            worker: 0,
+            at: At { block: 0, tx: 0 },
+            intents: Vec::new(),
+            alerts: Vec::new(),
         }
+    }
+
+    fn dispatch() -> Dispatch {
+        Dispatch::new(None, Arc::default())
     }
 
     #[test]
@@ -353,7 +397,7 @@ mod tests {
             fail: true,
             ..Probe::default()
         };
-        let report = consume(&taken, Some(probe), None);
+        let report = consume(&taken, Some(probe), None, &dispatch());
         assert_eq!(report.messages, 2);
         assert_eq!(report.write_errors, 2);
     }
@@ -366,7 +410,7 @@ mod tests {
         drop(to);
         let probe = Probe::default();
         let log = Arc::clone(&probe.log);
-        let report = consume(&taken, Some(probe), None);
+        let report = consume(&taken, Some(probe), None, &dispatch());
         assert_eq!(report.write_errors, 0);
         // One flush for each message, not one at the end.
         assert_eq!(log.lock().unwrap().1, 2);

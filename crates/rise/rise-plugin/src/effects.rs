@@ -52,7 +52,7 @@ pub enum Severity {
 /// A condition that is on or off, for one subject.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alert {
-    /// The condition, a stable name.
+    /// The condition, a stable name of letters, digits and underscores: it is a metric label as it is.
     pub name: &'static str,
     /// What it is about (a market id, an account number); 0 when it is global.
     pub subject: u64,

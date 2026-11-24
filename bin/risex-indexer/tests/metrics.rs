@@ -73,6 +73,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_monitor_shard_resets_total", "counter"),
     ("shred_indexer_monitor_suspect_periods_total", "counter"),
     ("shred_indexer_monitor_dead", "gauge"),
+    ("shred_indexer_alert", "gauge"),
     ("shred_indexer_feed_frames_total", "counter"),
     ("shred_indexer_feed_words_total", "counter"),
     ("shred_indexer_feed_lost_total", "counter"),
@@ -240,6 +241,40 @@ fn the_histogram_is_cumulative_ends_at_its_count_and_has_a_sum() {
     assert_eq!(buckets[0].2, 1.0);
     let four_seconds = buckets.iter().find(|b| b.1 == r#"le="4.194304""#).unwrap();
     assert_eq!(four_seconds.2, 7.0);
+}
+
+/// An alert is a series while it is on, labelled with what it is about; one that cleared is not rendered, and the
+/// family is there all the same.
+#[test]
+fn an_alert_is_a_series_while_it_is_on_and_none_after() {
+    let on = Snapshot {
+        alerts: vec![("stale", 7), ("drift", 0)],
+        ..Snapshot::default()
+    };
+    let parsed = parse(&render(&on));
+    let alerts: Vec<_> = parsed
+        .samples
+        .iter()
+        .filter(|s| s.0 == "shred_indexer_alert")
+        .collect();
+    assert_eq!(
+        alerts,
+        [
+            &(
+                "shred_indexer_alert".into(),
+                r#"name="stale",subject="7""#.into(),
+                1.0
+            ),
+            &(
+                "shred_indexer_alert".into(),
+                r#"name="drift",subject="0""#.into(),
+                1.0
+            ),
+        ]
+    );
+    let cleared = parse(&render(&Snapshot::default()));
+    assert_eq!(cleared.types["shred_indexer_alert"], "gauge");
+    assert!(cleared.samples.iter().all(|s| s.0 != "shred_indexer_alert"));
 }
 
 #[test]

@@ -21,7 +21,7 @@ use std::{
 use rise_plugin::{At, Dapp, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
 
 use super::{
-    Cx, Hosted, Step, Tap, Totals,
+    Cx, Dispatch, Hosted, Step, Tap, Totals,
     health::{Event, Health},
     outbox::{Outbox, Rows, consume},
 };
@@ -341,7 +341,12 @@ where
         Some((path.to_path_buf(), run))
     }
 
-    fn start(&mut self, state: &D::State, live: &Arc<Live>) -> eyre::Result<()> {
+    fn start(
+        &mut self,
+        state: &D::State,
+        live: &Arc<Live>,
+        effects: &Arc<Dispatch>,
+    ) -> eyre::Result<()> {
         let options = self.options.clone();
         eyre::ensure!(options.workers > 0, "{} needs at least one worker", P::NAME);
         eyre::ensure!(options.queue > 0, "{}'s queue must hold a message", P::NAME);
@@ -361,10 +366,11 @@ where
             })
             .transpose()?;
         let hold = options.hold.clone();
+        let effects = Arc::clone(effects);
         self.consumer = Some(
             std::thread::Builder::new()
                 .name(format!("{}-consumer", P::NAME))
-                .spawn(move || consume(&taken, out, hold.as_deref()))?,
+                .spawn(move || consume(&taken, out, hold.as_deref(), &effects))?,
         );
         for index in 0..options.workers {
             let outbox = Outbox::new(index, queue.clone(), Arc::clone(live));

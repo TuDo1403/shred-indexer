@@ -1,9 +1,8 @@
 # rise-engine: design
 
 `rise-engine` runs any `rise_plugin::Dapp` over the chain: it follows the shred stream and the sealed blocks, keeps a
-pending and a sealed copy of the dapp's state, checks every seal, logs blocks, writes snapshots and reports.
-The binary holds the commands and RISEx's side (`src/glue.rs` there). `docs/architecture.md` §3 to §7 describe
-the mechanism, `bin/risex-indexer/DESIGN.md` the commands.
+pending and a sealed copy of the dapp's state, checks every seal, logs blocks, writes snapshots and reports. The
+binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architecture.md` §3-7, `bin/risex-indexer/DESIGN.md`.
 
 ## Boundaries
 
@@ -24,7 +23,7 @@ the mechanism, `bin/risex-indexer/DESIGN.md` the commands.
 | `src/phase.rs` | `Phase` and `Event` (one transition function), `PhaseCell` (the shared value), `Exit` (the 0/1/2/3 table). |
 | `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R, M>`: the dapp's report `R` is flattened and read through `Deref`. |
 | `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the host's counters; `Trust`; `Histogram`. |
-| `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers (below). |
+| `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers; `effects.rs`, `executor.rs`, `alerts.rs`: the dry-run executor and the alert sink the consumers share. |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
 | `src/start.rs`, `recovery.rs`, `service.rs` | The start state (own snapshot or the log's); the budget of re-imports; the service loop. |
 | `src/status.rs`, `metrics.rs`, `serve.rs` | The run's figures, their Prometheus text, the listener. |
@@ -43,7 +42,8 @@ the mechanism, `bin/risex-indexer/DESIGN.md` the commands.
   fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
 - The host extracts once per batch, never across a block, and before a seal, a rollback's republish and a time move;
   `Health::on` rebuilds a worker that fell behind; a condemned run's doubt lasts through rollbacks, for every reader;
-  only a critical plugin's dead worker ends the run (`tests/host.rs`, `bin/risex-indexer/tests/monitor_*.rs`).
+  only a critical plugin's dead worker ends the run; an intent in flight is not sent before its deadline; an alert is a
+  line on a transition only (`tests/host.rs`, `bin/risex-indexer/tests/monitor_*.rs`).
 - The exit code is `Exit::code` of how the run ended, 0, 1, 2 or 3 (`phase.rs`, `bin/risex-indexer/tests/run.rs`).
 - `Trust` is one pure value (`tests/trust.rs`, `bin/risex-indexer/tests/trust_model.rs`).
 - The shred path calls `Glue::figures` at its status tick only; every other `Glue` call is on the sealed side or at

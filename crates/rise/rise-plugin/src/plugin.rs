@@ -101,7 +101,9 @@ pub trait Worker: Send + 'static {
     /// Takes one frame.
     fn on(&mut self, f: Frame<Self::Record>, fx: &mut Effects<Self::Output>);
     /// Appends the output for everything the worker holds, as of `at`, for a reader that asks for it all: what
-    /// was dropped on the way to the reader is made up by this.
+    /// was dropped on the way to the reader is made up by this. The alerts and intents it raises are what a
+    /// fresh worker raises for the same set: the alert sink takes them as all the worker has on, and clears
+    /// the rest.
     fn full_output(&self, _at: At, _fx: &mut Effects<Self::Output>) {}
     /// Runs once at shutdown; `out` is the directory the plugin may write its files to.
     fn finish(&mut self, _out: &Path) -> io::Result<()> {

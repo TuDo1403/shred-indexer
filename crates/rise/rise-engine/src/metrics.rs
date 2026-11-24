@@ -258,6 +258,19 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Times the monitor's state became suspect.",
         snapshot.suspect_periods,
     );
+    // An alert that clears is no series: a cleared one has nothing to say, and the rules that page on the
+    // gauge are `== 1` for the labels they name.
+    m.family(
+        "shred_indexer_alert",
+        "gauge",
+        "1 for each alert a plugin has on, by name and subject; the series is gone when the alert clears.",
+    );
+    for (name, subject) in &snapshot.alerts {
+        let _ = writeln!(
+            m.0,
+            "shred_indexer_alert{{name=\"{name}\",subject=\"{subject}\"}} 1"
+        );
+    }
     m.counter(
         "shred_indexer_feed_frames_total",
         "Frames written to the feed's ring; 0 without a feed.",

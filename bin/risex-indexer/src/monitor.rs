@@ -64,7 +64,10 @@ impl MonitorOptions {
         }
         Ok(Plugins {
             hosted: vec![Box::new(slot)],
-            options: HostOptions { batch: self.batch },
+            options: HostOptions {
+                batch: self.batch,
+                effects: None,
+            },
         })
     }
 }

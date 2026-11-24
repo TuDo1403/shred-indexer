@@ -10,7 +10,10 @@
 //! seal, a rollback's republish and a time move), [`Trust`] and the frames that tell the workers of a doubt,
 //! the seal order, the rebuild of a worker that fell behind, and the timings.
 
+mod alerts;
 mod batch;
+mod effects;
+mod executor;
 mod health;
 mod outbox;
 mod runner;
@@ -28,6 +31,7 @@ use crate::{
     trust::{Told, Trust},
 };
 use batch::Batch;
+pub use effects::Dispatch;
 pub use outbox::ConsumerReport;
 use outbox::{Outbox, Stamp, verdicts};
 pub use rise_plugin::{Tap, Written};
@@ -40,6 +44,9 @@ pub struct HostOptions {
     /// every transaction. The loop also flushes when no more transactions are ready, before a seal, before a
     /// rollback and before the block's time moves, so that a batch is never longer than that.
     pub batch: usize,
+    /// The directory `intents.jsonl` and `alerts.jsonl` are written under, each when its first line is: the
+    /// dry-run executor's and the alert sink's. None: they write no file.
+    pub effects: Option<PathBuf>,
 }
 
 /// What a plugin's workers are told besides the records.
@@ -139,7 +146,12 @@ pub trait Hosted<D: Dapp>: Send + 'static {
     /// The file of the plugin's feed and the run its writer began, when it has one.
     fn feed(&self) -> Option<(PathBuf, u64)>;
     /// Starts the workers and hands them everything `state` holds.
-    fn start(&mut self, state: &D::State, live: &Arc<Live>) -> eyre::Result<()>;
+    fn start(
+        &mut self,
+        state: &D::State,
+        live: &Arc<Live>,
+        effects: &Arc<Dispatch>,
+    ) -> eyre::Result<()>;
     /// A transaction was applied.
     fn note(&mut self, tx: &TxView<'_, D>);
     /// Extracts what the step needs and hands the workers its frames, ending with a commit.
@@ -283,9 +295,10 @@ impl<D: Dapp> Host<D> {
             feed: plugins.iter().any(|plugin| plugin.feed().is_some()),
             ..Live::default()
         });
+        let effects = Arc::new(Dispatch::new(options.effects.clone(), Arc::clone(&live)));
         d.report_touched(true);
         for plugin in &mut plugins {
-            plugin.start(d.state(), &live)?;
+            plugin.start(d.state(), &live, &effects)?;
             plugin.sync();
         }
         Ok(Self {

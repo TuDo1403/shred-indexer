@@ -91,3 +91,21 @@ Source lines at the merge:
 | crates/rise/risex-feed | 1,600 |  |  |
 
 Later tasks measure source lines against the merge's 40,970.
+
+### Deterministic gate counts (`499b893`)
+`scripts/gate-run.sh` now builds with `--cfg gate_fixed_hash` (fixed hash seeds). Three `scripts/gate-local.sh HEAD` runs (ASLR off) gave identical instructions, allocations and bytes in all twelve cases. Later tasks measure the gate against these; a base measured before `499b893` has random seeds and is not comparable to within 1 %.
+
+| case | instructions | allocs | bytes |
+|---|---|---|---|
+| reduce_all | 85,351,449 | 6,819 | 777,032 |
+| reduce_reporting | 135,724,979 | 6,891 | 779,352 |
+| reduce_oracle | 25,077,022 | 5,771 | 2,737,672 |
+| parse_frames | 10,938,871 | 2,177 | 510,261 |
+| orderer | 88,889,056 | 13,755 | 1,708,760 |
+| decode_block | 942,967 | 0 | 0 |
+| monitor_replay | 1,517,460,248 | 20,322 | 127,761,444 |
+| flush_widest | 148,954 | 12 | 38,744 |
+| sweep | 58,507,255 | 11,073 | 9,589,286 |
+| state_clone | 5,073,194 | 5,677 | 16,453,672 |
+| feed_write | 1,613,298,215 | 20,322 | 127,761,444 |
+| feed_read | 1,343,447,482 | 19,122 | 138,723,992 |

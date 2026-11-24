@@ -10,14 +10,16 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-alloy = { workspace = true, features = ["std"] }
+alloy = { workspace = true, features = ["std", "serde"] }
 risex-state.workspace = true
+serde.workspace = true
 # The shard and the wake filter look ids up several times per transaction; `risex-state` hashes with it too.
 foldhash = "0.2"
 
 [dev-dependencies]
 # Test-only: events for the reducer, to reach states only it can produce.
 risex-abi.workspace = true
+bincode.workspace = true
 risex-source.workspace = true
 criterion = "0.7"
 risex-store.workspace = true

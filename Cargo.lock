@@ -4237,6 +4237,7 @@ name = "risex-views"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "bincode",
  "criterion",
  "foldhash",
  "proptest",
@@ -4245,6 +4246,7 @@ dependencies = [
  "risex-state",
  "risex-store",
  "risex-testkit",
+ "serde",
 ]
 
 [[package]]

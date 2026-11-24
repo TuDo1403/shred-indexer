@@ -11,7 +11,10 @@ mod shard;
 mod sweep;
 mod wake;
 
-pub use account::{AccountView, MarketLeg, Unknown, account_view, fold_account};
+pub use account::{
+    AccountRecord, AccountView, LegRecord, MarketLeg, Unknown, account_record, account_view,
+    fold_account, view_of,
+};
 pub use market::{MarketView, market_view, size_until_price};
 pub use publish::{At, Publisher, Update, shard_of};
 pub use risk::{

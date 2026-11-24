@@ -36,3 +36,58 @@ Source lines: `*.rs` under `crates/*/src` and `bin/*/src`, as `scripts/check-loc
 scripts/gate-local.sh <sha> a.json; scripts/gate-local.sh <sha> b.json; scripts/check-gate.sh a.json b.json <sha>..<sha>
 cargo nextest run --locked --workspace --no-fail-fast; cargo nextest list --workspace | wc -l; scripts/check-loc.sh HEAD
 ```
+
+## After merging main (task 0)
+Measured: `bef13da` (`main` with the one-command service and contracts v0.1.31) and the merge of it into this branch (`17ff8a1`, tasks 1 to 6 under it). Same machine, same commands, same container.
+Tests (macOS, `--no-fail-fast`): `bef13da` 1,362 run, 1,362 passed, 23 skipped (1,385 in all). Merge 1,374 run, 1,374 passed, 23 skipped (1,397 in all): the pre-merge head `14d18eb` has 1,343 in all, and main adds 54 (1,385 less 1,331). The merge's first full run failed `risex-watch::join a_watcher_slowed_until_lapped_rejoins_says_so_and_goes_on`, as a full run of `14d18eb` did; it passed alone and in the merge's second full run.
+Gate: `scripts/gate-local.sh`, ASLR off, as in the first section. `check-gate.sh bef13da..HEAD` passes; `reduce_all` (+0.84 %) and `reduce_oracle` (+0.73 %) warn on instructions, allocations and bytes are equal in both, `feed_write` and `feed_read` allocate 1 to 2 more, `sweep` 1 more, as the first section's run to run did.
+
+| case | `bef13da` instructions | allocs | bytes | merge instructions | allocs | bytes |
+|---|---|---|---|---|---|---|
+| reduce_all | 85,256,341 | 6,820 | 778,096 | 85,974,253 | 6,820 | 778,096 |
+| reduce_reporting | 135,751,567 | 6,892 | 780,416 | 135,635,375 | 6,892 | 780,416 |
+| reduce_oracle | 25,087,512 | 5,771 | 2,737,672 | 25,269,514 | 5,771 | 2,737,672 |
+| parse_frames | 10,938,871 | 2,177 | 510,261 | 10,938,871 | 2,177 | 510,261 |
+| orderer | 88,937,767 | 13,755 | 1,708,760 | 88,953,824 | 13,755 | 1,708,760 |
+| decode_block | 942,967 | 0 | 0 | 942,967 | 0 | 0 |
+| monitor_replay | 1,507,095,380 | 20,324 | 127,764,596 | 1,509,807,245 | 20,324 | 127,764,596 |
+| flush_widest | 148,246 | 12 | 38,744 | 148,662 | 12 | 38,744 |
+| sweep | 58,939,605 | 11,078 | 9,589,862 | 58,676,738 | 11,079 | 9,589,878 |
+| state_clone | 5,073,311 | 5,677 | 16,453,672 | 5,073,607 | 5,677 | 16,453,672 |
+| feed_write | 1,605,898,468 | 20,324 | 127,764,596 | 1,604,418,197 | 20,325 | 127,773,052 |
+| feed_read | 1,354,637,948 | 19,122 | 138,723,056 | 1,343,459,204 | 19,124 | 138,729,712 |
+
+Source lines at `bef13da` (the crates in the layout before the groups):
+
+| package | lines | package | lines |
+|---|---|---|---|
+| bin/risex-audit | 8,375 | crates/risex-layout | 854 |
+| bin/risex-indexer | 8,224 | crates/risex-log | 1,494 |
+| bin/risex-watch | 508 | crates/risex-monitor | 1,822 |
+| crates/risex-abi | 146 | crates/risex-order | 483 |
+| crates/risex-api | 1,721 | crates/risex-reducer | 795 |
+| crates/risex-config | 335 | crates/risex-source | 1,388 |
+| crates/risex-feed | 1,600 | crates/risex-state | 5,285 |
+| crates/risex-gate | 547 | crates/risex-store | 332 |
+| crates/risex-history | 948 | crates/risex-testkit | 172 |
+| crates/risex-import | 1,666 | crates/risex-views | 1,868 |
+| crates/risex-index | 1,831 | **total** | **40,394** |
+
+Source lines at the merge:
+
+| package | lines | package | lines |
+|---|---|---|---|
+| bin/risex-audit | 8,398 | crates/risex/risex-abi | 146 |
+| bin/risex-indexer | 8,218 | crates/risex/risex-api | 1,722 |
+| bin/risex-watch | 508 | crates/risex/risex-config | 335 |
+| crates/dev/risex-gate | 547 | crates/risex/risex-dapp | 974 |
+| crates/dev/risex-testkit | 175 | crates/risex/risex-import | 1,666 |
+| crates/rise/rise-history | 919 | crates/risex/risex-index | 1,837 |
+| crates/rise/rise-log | 1,494 | crates/risex/risex-layout | 854 |
+| crates/rise/rise-order | 483 | crates/risex/risex-monitor | 1,822 |
+| crates/rise/rise-plugin | 379 | crates/risex/risex-state | 5,298 |
+| crates/rise/rise-source | 1,388 | crates/risex/risex-views | 1,861 |
+| crates/rise/rise-store | 346 | **total** | **40,970** |
+| crates/rise/risex-feed | 1,600 |  |  |
+
+Later tasks measure source lines against the merge's 40,970.

@@ -30,11 +30,13 @@ use crate::{latency::Histogram, live::Live};
 /// What a worker thread is told.
 enum ToWorker<W: Worker> {
     Frame(Frame<W::Record>),
-    /// The end of one flush's frames, with when the shred it carries arrived.
+    /// The end of one flush's frames, with when the shred it carries arrived. A time move's commit carries the
+    /// block's time too, so that telling a thread the time costs no message of its own.
     Commit {
         at: At,
         received: Option<Instant>,
         suspect: Option<At>,
+        time: Option<(u64, u64)>,
     },
     /// A whole publish in one message, so that it fits any queue: applied in order, after which the worker
     /// tells the consumer what it holds as a full set (what a start or a rebuild finds is a state, not
@@ -60,6 +62,8 @@ struct Remote<W: Worker> {
     to: SyncSender<ToWorker<W>>,
     handle: JoinHandle<Ended<W>>,
     health: Health,
+    /// The time of a move in this publish, held for the commit that ends it.
+    time: Option<(u64, u64)>,
 }
 
 /// What a worker thread ends with.
@@ -94,7 +98,11 @@ fn work<W: Worker>(
                 at,
                 received,
                 suspect,
+                time,
             } => {
+                if let Some((block, ts)) = time {
+                    worker.on(Frame::Time { block, ts }, &mut fx);
+                }
                 outbox.commit(&mut worker, &mut fx, at, received, suspect);
             }
             ToWorker::Batch {
@@ -264,11 +272,18 @@ where
                 if let Frame::Commit(call) = frame {
                     *checked += outbox.commit(worker, fx, call, cx.received, cx.suspect);
                 } else {
-                    outbox.touched = true;
+                    // The time is not a change of what the worker holds: a commit after it alone is no check.
+                    outbox.touched |= !matches!(frame, Frame::Time { .. });
                     worker.on(frame, fx);
                 }
             }
             Runner::Thread(remote) => {
+                // Held for the commit that follows. A worker that cannot take frames misses it, as it misses the
+                // rest, and is rebuilt from the state.
+                if let Frame::Time { block, ts } = frame {
+                    remote.time = (remote.health == Health::Live).then_some((block, ts));
+                    return;
+                }
                 if remote.health == Health::Dead {
                     return;
                 }
@@ -281,6 +296,7 @@ where
                         at,
                         received: cx.received,
                         suspect: cx.suspect,
+                        time: remote.time.take(),
                     },
                     frame => ToWorker::Frame(frame),
                 };
@@ -373,6 +389,7 @@ where
                     to,
                     handle,
                     health: Health::Live,
+                    time: None,
                 })
             });
         }
@@ -441,7 +458,6 @@ where
         records.clear();
         match step {
             Step::Flush { .. } => self.plugin.extract(state, &mut records),
-            // No `Frame::Time` goes to the workers yet: none takes one.
             Step::Time { block, ts } => {
                 self.plugin.time(block, ts);
                 self.plugin.extract(state, &mut records);
@@ -462,6 +478,10 @@ where
         }
         for record in records.drain(..) {
             self.emit(Frame::Record(record), cx, &mut checked);
+        }
+        // After the records, which a time move may have changed: a worker that evaluates at the time sees them.
+        if let Step::Time { block, ts } = step {
+            self.emit(Frame::Time { block, ts }, cx, &mut checked);
         }
         if matches!(step, Step::RolledBack | Step::Settled) {
             self.emit(Frame::Settled, cx, &mut checked);

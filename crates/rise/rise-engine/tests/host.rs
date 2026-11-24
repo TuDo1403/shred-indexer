@@ -218,7 +218,8 @@ fn a_time_move_extracts_and_a_doubt_is_told_before_the_records() {
             "reset",
             "record 0",
             "commit 0.0",
-            // The time move extracts nothing here, and still commits.
+            // The time move extracts nothing here; the worker is told the time, and the step commits.
+            "time",
             "commit 5.0",
             "suspect 6.1",
             "record 1",
@@ -227,6 +228,30 @@ fn a_time_move_extracts_and_a_doubt_is_told_before_the_records() {
             "commit 6.0"
         ]
     );
+}
+
+/// The threads of a plugin that wants the time are told it too, in the commit's message: one message per worker
+/// for a time move, as before.
+#[test]
+fn a_worker_thread_is_told_the_time_before_its_commit() {
+    let seen = Seen::default();
+    let plugin = Toy::<true> {
+        touched: false,
+        seen: Arc::clone(&seen),
+    };
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(plugin, options(2));
+    let mut host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
+    host.time_moved(&dapp, At { block: 5, tx: 0 }, 77);
+    host.finish();
+    let log = self::seen(&seen);
+    let times: Vec<_> = log.iter().filter(|line| *line == "time").collect();
+    assert_eq!(times.len(), 2, "{log:?}");
+    // A worker's commit comes after its time, and the two interleave in no order.
+    let commits = log.iter().filter(|line| *line == "commit 5.0").count();
+    assert_eq!(commits, 2, "{log:?}");
+    let first_commit = log.iter().position(|line| line == "commit 5.0").unwrap();
+    assert!(log[..first_commit].contains(&"time".to_string()), "{log:?}");
 }
 
 #[test]

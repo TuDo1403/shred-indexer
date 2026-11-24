@@ -18,7 +18,7 @@ pub struct Written {
 /// A plugin's frame sink, called on the pending thread: the ring of the feed writes one. It never waits and,
 /// once it is made, nothing it does may fail the run.
 pub trait Tap<R>: Send {
-    /// A frame the workers are handed, once, before it is routed. [`Frame::Time`] is not sent yet.
+    /// A frame the workers are handed, once, before it is routed. A [`Frame::Time`] is handed here too, and the feed ignores it.
     fn frame(&mut self, frame: &Frame<R>);
     /// The pending state is about to start a block above every one so far, with the doubt in force: a reader
     /// that joins can follow from here.

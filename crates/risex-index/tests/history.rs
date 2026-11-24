@@ -31,13 +31,13 @@ fn head(stored: i64, markets: &[u16]) -> AccountHead {
 
 /// A leg that tells itself apart by its order notional.
 fn leg(market: u16, tag: u64) -> LegRecord {
-    LegRecord {
+    LegRecord::Unknown {
         market,
         position: Position::default(),
         buy: U256::ZERO,
         sell: U256::ZERO,
         order_notional: U256::from(tag),
-        input: Err(Unknown::NoBook),
+        why: Unknown::NoBook,
     }
 }
 
@@ -56,7 +56,10 @@ fn tags(record: Option<AccountRecord>) -> Option<(i64, u64)> {
     let record = record?;
     Some((
         i64::try_from(record.stored.unwrap()).unwrap(),
-        u64::try_from(record.legs[0].order_notional).unwrap(),
+        match &record.legs[0] {
+            LegRecord::Unknown { order_notional, .. } => u64::try_from(*order_notional).unwrap(),
+            LegRecord::Known { .. } => unreachable!(),
+        },
     ))
 }
 

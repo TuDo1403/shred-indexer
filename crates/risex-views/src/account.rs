@@ -103,22 +103,42 @@ pub struct AccountRecord {
     pub legs: Vec<LegRecord>,
 }
 
-/// One leg of an [`AccountRecord`]: the four fields of a [`MarketLeg`] that need no market-wide value,
-/// as `gather` left them also when it failed, and its result.
+/// One leg of an [`AccountRecord`]. A known leg holds only its [`LegInput`]: `gather` returns the same position,
+/// buy, sell and order notional that it leaves in the [`MarketLeg`], so a second copy would only be bytes. A leg
+/// with an unknown input holds what `gather` left in the leg before it failed, which the view still shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegRecord {
+pub enum LegRecord {
+    /// Every input is known.
+    Known {
+        /// The market.
+        market: u16,
+        /// The leg's inputs.
+        input: LegInput,
+    },
+    /// The first input the state does not know is `why`.
+    Unknown {
+        /// The market.
+        market: u16,
+        /// The projected position, or the stored one when the projection is unknown.
+        position: Position,
+        /// Effective resting buy size, WAD.
+        buy: U256,
+        /// Effective resting sell size, WAD.
+        sell: U256,
+        /// Sum over the ordinary open orders of `floor(open size * price / 1e18)`.
+        order_notional: U256,
+        /// The unknown input.
+        why: Unknown,
+    },
+}
+
+impl LegRecord {
     /// The market.
-    pub market: u16,
-    /// The projected position, or the stored one when the projection is unknown.
-    pub position: Position,
-    /// Effective resting buy size, WAD.
-    pub buy: U256,
-    /// Effective resting sell size, WAD.
-    pub sell: U256,
-    /// Sum over the ordinary open orders of `floor(open size * price / 1e18)`.
-    pub order_notional: U256,
-    /// The leg's inputs, or the first one the state does not know.
-    pub input: Result<LegInput, Unknown>,
+    pub const fn market(&self) -> u16 {
+        match self {
+            Self::Known { market, .. } | Self::Unknown { market, .. } => *market,
+        }
+    }
 }
 
 /// The record of `user`: its markets chosen as [`account_view`] documents, gathered without the book's
@@ -146,13 +166,16 @@ pub fn account_record(state: &State, user: u32) -> AccountRecord {
                 &|_, book| book.projected_chunks_in(user).ok(),
                 false,
             );
-            LegRecord {
-                market,
-                position: leg.position,
-                buy: leg.buy,
-                sell: leg.sell,
-                order_notional: leg.order_notional,
-                input,
+            match input {
+                Ok(input) => LegRecord::Known { market, input },
+                Err(why) => LegRecord::Unknown {
+                    market,
+                    position: leg.position,
+                    buy: leg.buy,
+                    sell: leg.sell,
+                    order_notional: leg.order_notional,
+                    why,
+                },
             }
         })
         .collect();
@@ -171,21 +194,26 @@ pub fn view_of(record: &AccountRecord, row: impl Fn(u16) -> Option<MarketRow>) -
         .legs
         .iter()
         .map(|leg| {
-            let mut out = MarketLeg {
-                market: leg.market,
-                position: leg.position,
-                buy: leg.buy,
-                sell: leg.sell,
-                order_notional: leg.order_notional,
-                facts: None,
-                isolated: None,
-                isolated_health: None,
-                unknown: None,
-            };
-            out.unknown = match &leg.input {
-                Err(unknown) => Some(*unknown),
-                Ok(input) => finish_leg(&mut out, input, row(leg.market).as_ref()).err(),
-            };
+            let mut out = new_leg_of(leg.market());
+            match leg {
+                LegRecord::Known { input, .. } => {
+                    (out.position, out.buy, out.sell, out.order_notional) =
+                        (input.position, input.buy, input.sell, input.order_notional);
+                    out.unknown = finish_leg(&mut out, input, row(leg.market()).as_ref()).err();
+                }
+                LegRecord::Unknown {
+                    position,
+                    buy,
+                    sell,
+                    order_notional,
+                    why,
+                    ..
+                } => {
+                    (out.position, out.buy, out.sell, out.order_notional) =
+                        (*position, *buy, *sell, *order_notional);
+                    out.unknown = Some(*why);
+                }
+            }
             out
         })
         .collect();
@@ -227,8 +255,16 @@ pub(crate) fn fold_with<'s>(
 /// A leg with the stored position and nothing gathered yet.
 fn new_leg(state: &State, user: u32, market: u16) -> MarketLeg {
     MarketLeg {
-        market,
         position: state.position(market, user),
+        ..new_leg_of(market)
+    }
+}
+
+/// A leg of `market` with nothing in it.
+fn new_leg_of(market: u16) -> MarketLeg {
+    MarketLeg {
+        market,
+        position: Position::default(),
         buy: U256::ZERO,
         sell: U256::ZERO,
         order_notional: U256::ZERO,

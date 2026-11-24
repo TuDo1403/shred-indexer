@@ -76,7 +76,7 @@ impl Batch<'_> {
 
     /// An account's leg in a market as it is after `pos`.
     pub fn leg(&mut self, user: u32, pos: Pos, leg: &LegRecord) -> Result<usize, IndexError> {
-        self.put_value(HLEG, &keys::hleg(user, leg.market, pos), leg)
+        self.put_value(HLEG, &keys::hleg(user, leg.market(), pos), leg)
     }
 
     /// A market's row as it is after `pos`.
@@ -320,10 +320,10 @@ impl Recorder {
         let head = AccountHead {
             address: record.address,
             stored: record.stored,
-            markets: record.legs.iter().map(|leg| leg.market).collect(),
+            markets: record.legs.iter().map(LegRecord::market).collect(),
         };
         for leg in record.legs {
-            let before = self.legs.insert((user, leg.market), leg.clone());
+            let before = self.legs.insert((user, leg.market()), leg.clone());
             if before.as_ref() != Some(&leg) && write {
                 self.writes.push(Write::Leg(user, at, leg));
             }

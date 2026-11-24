@@ -16,7 +16,7 @@ a point is the newest entry at or before it: one reverse seek per entity.
 | Table | Key | Value |
 |---|---|---|
 | `hacc` | user, block, tx | `AccountHead`: address, collateral, the markets it has a leg in |
-| `hleg` | user, market, block, tx | `LegRecord`: the leg's position, buy, sell, order notional and its inputs, or why they are unknown |
+| `hleg` | user, market, block, tx | `LegRecord`: the leg's inputs when all are known; otherwise the position, sizes and notional `gather` left, and why |
 | `hmkt` | market, block, tx | `MarketRow`: mark, funding, maintenance factor, whether it has a book |
 | `hblk` | block | hash and timestamp |
 
@@ -55,9 +55,9 @@ written again by `risex-audit history snapshots` (9 files, 4.9 s). The baseline 
 
 | | before | after |
 |---|---|---|
-| replay pass, blocks 27,032,811 to 27,052,809 | 2.54 s (7,900 a second) | 39.96 s (500 a second) |
-| replay pass, blocks 27,052,811 to 27,065,178 | 2.95 s (4,200 a second) | 58.17 s (212 a second) |
-| whole build, 68,369 blocks | 42.9 s, 1.04 GB resident | 134 s, 1.49 GB resident |
+| replay pass, blocks 27,032,811 to 27,052,809 | 2.54 s (7,900 a second) | 36.7 s (545 a second) |
+| replay pass, blocks 27,052,811 to 27,065,178 | 2.95 s (4,200 a second) | 52.8 s (234 a second) |
+| whole build, 68,369 blocks | 42.9 s, 1.04 GB resident | 119 s, about 1.5 GB resident |
 
 The replay pass is 16 to 20 times slower, and 212 to 500 times faster than the chain (one block a second): the stop rule was 20 times
 real time. Where the time goes: for each touched account the pass gathers `account_record` (the reference loop over the markets) and
@@ -68,13 +68,15 @@ made faster. Mainnet makes about 86,400 blocks a day, so a replay pass of a day 
 | Table | entries | bytes on disk |
 |---|---|---|
 | `hacc` | 81,231 | 1,418,515 |
-| `hleg` | 4,288,349 | 163,915,551 |
-| `hmkt` | 1,868,693 | 31,234,229 |
+| `hleg` | 4,288,349 | 120,691,030 |
+| `hmkt` | 1,868,693 | 31,234,253 |
 | `hblk` | 32,367 | 1,367,797 |
-| the four | 6,238,273 values (1.62 GB encoded) | **197,936,092** for 32,367 replayed blocks |
+| the four | 6,238,273 values (0.99 GB encoded, 159 bytes a value) | **154,711,595** for 32,367 replayed blocks |
 
-6.12 MB per 1,000 blocks on disk against the log's 13.3 MB (0.46 times; the stop rule was 2 times): about 530 MB a day at one block a
-second. The values compress by 8 times because a leg repeats its neighbours. `hmkt` holds a row of every market about every block,
+4.78 MB per 1,000 blocks on disk against the log's 13.3 MB (0.36 times; the stop rule was 2 times): about 410 MB a day at one block a
+second. A known leg stores its `LegInput` only (an earlier shape stored the position and sizes twice: 1.62 GB encoded, 198 MB on
+disk, 0.46 times; requested by the plan's owner). The values compress by 6 times because a leg repeats its neighbours; `U256` and
+`I256` go through serde as 32-byte-wide values, which a compact encoding could shrink, not done here. `hmkt` holds a row of every market about every block,
 because the marks move with the oracle. The stop rules did not trigger.
 
 ## 3. Equal to the replay
@@ -87,7 +89,8 @@ of every market, and the block's hash and time against the engine's. One JSON li
 | | points | samples | compared | fell back | different |
 |---|---|---|---|---|---|
 | `fixtures/replay` (100 blocks, 13,023 transactions) | 200 | 5,000 | 4,264 | 736 | **0** |
-| mainnet copy (32,367 blocks, 3 state ranges), seed 1 | 400 | 10,000 | 8,578 | 1,422 | **0** |
+| mainnet copy (32,367 blocks, 3 state ranges), seed 1, after the leg change | 400 | 10,000 | 8,597 | 1,403 | **0** |
+| the same before it, seed 1 | 400 | 10,000 | 8,578 | 1,422 | **0** |
 | the same, seeds 2 and 3 | 400 each | 10,000 each | 8,572 and 8,538 | 1,428 and 1,462 | **0** and **0** |
 | `fixtures/replay`, seed 2 | 200 | 5,000 | 4,322 | 678 | **0** |
 

@@ -10,7 +10,9 @@ use risex_state::{
     position::MarginMode,
     projection::project,
 };
-use risex_views::{AccountRecord, Unknown, account_record, account_view, market_row, view_of};
+use risex_views::{
+    AccountRecord, LegRecord, Unknown, account_record, account_view, market_row, view_of,
+};
 
 #[test]
 fn cross_account_with_orders() {
@@ -354,10 +356,46 @@ fn a_record_survives_bincode() {
 fn an_unknown_leg_keeps_its_gathered_position() {
     let s = missed_credit(2000);
     let record = account_record(&s, USER);
-    let leg = &record.legs[0];
-    assert_eq!(leg.input, Err(Unknown::Credit));
-    assert_eq!(leg.position, account_view(&s, USER).markets[0].position);
+    let LegRecord::Unknown {
+        position, buy, why, ..
+    } = &record.legs[0]
+    else {
+        panic!("{:?}", record.legs[0]);
+    };
+    assert_eq!(*why, Unknown::Credit);
+    assert_eq!(*position, account_view(&s, USER).markets[0].position);
     // The size is the projected one, and it is there although the leg failed.
-    assert_ne!(leg.position.size, 0);
-    assert_eq!(leg.buy, account_view(&s, USER).markets[0].buy);
+    assert_ne!(position.size, 0);
+    assert_eq!(*buy, account_view(&s, USER).markets[0].buy);
+}
+
+#[test]
+fn a_known_leg_holds_no_second_copy_of_what_the_input_holds() {
+    let config = bincode::config::standard();
+    let (mut known, mut with_copy) = (0, 0);
+    for s in replayed_states() {
+        for (user, _) in s.accounts() {
+            for leg in account_record(&s, user).legs {
+                let LegRecord::Known { input, .. } = &leg else {
+                    continue;
+                };
+                // The shape this replaced stored the input and, beside it, the position and sizes it holds.
+                let old = (
+                    leg.market(),
+                    input.position,
+                    input.buy,
+                    input.sell,
+                    input.order_notional,
+                    input,
+                );
+                let size = |v: &[u8]| v.len();
+                known += size(&bincode::serde::encode_to_vec(&leg, config).unwrap());
+                with_copy += size(&bincode::serde::encode_to_vec(old, config).unwrap());
+            }
+        }
+    }
+    assert!(
+        known > 0 && known < with_copy,
+        "{known} bytes against {with_copy}"
+    );
 }

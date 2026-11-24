@@ -8,9 +8,9 @@ groups:
         expr: up{job="shred-indexer"} == 0
         for: 1m
         annotations:
-          summary: "The metrics endpoint does not answer: check `docker compose ps` and the exit code (2 is a stop on a cause)."
+          summary: "The metrics endpoint does not answer: check `docker compose ps` and the exit code (a stop on a cause no longer exits: see ServiceParked)."
       - alert: PendingThreadStuck
-        expr: shred_indexer_ticked_age_seconds > 30 and shred_indexer_orderer_seals_from_shreds_total > 0
+        expr: shred_indexer_ticked_age_seconds > 30 and shred_indexer_orderer_seals_from_shreds_total > 0 and shred_indexer_parked == 0 and shred_indexer_importing == 0
         for: 1m
         annotations:
           summary: "The pending thread has not made its copy for 30 s: it is stuck. Take a stack of the process, then restart."
@@ -38,7 +38,16 @@ groups:
         expr: shred_indexer_stopped == 1
         for: 1m
         annotations:
-          summary: "The run stopped on a cause and is draining or ended with exit 2: read the last 'stop' line and errors.jsonl; do not restart before."
+          summary: "The run stopped on a cause and is draining, parked or ended with exit 2: read the last 'stop' line and errors.jsonl; do not restart before."
+      - alert: ServiceParked
+        expr: shred_indexer_parked == 1
+        for: 1m
+        annotations:
+          summary: "The service is parked and runs nothing: /healthz says why (a stop on a cause, or a start that needs a person). docs/operations.md section 2."
+      - alert: ReimportedAfterStop
+        expr: increase(shred_indexer_reimports_total[1h]) > 0
+        annotations:
+          summary: "The service imported the chain's state again after a stop on a cause (RECOVERY__REIMPORT): the cause is in the log at error; the blocks between are a gap in the event log."
       - alert: RunCondemned
         expr: shred_indexer_condemned == 1
         for: 1m
@@ -90,7 +99,7 @@ groups:
         annotations:
           summary: "An account's Cross balance or an Isolated position's balance is below zero in the last checked state: bad debt, or a state error. Read verdicts.jsonl."
       - alert: AccountCheckOld
-        expr: changes(shred_indexer_accounts_checked_block[30m]) == 0 and shred_indexer_uptime_seconds > 1800
+        expr: changes(shred_indexer_accounts_checked_block[30m]) == 0 and shred_indexer_uptime_seconds > 1800 and shred_indexer_parked == 0 and shred_indexer_importing == 0
         for: 5m
         annotations:
           summary: "The accounts check has not run for 30 minutes: periodic snapshots are not being written (--snapshot-every) or are failing."

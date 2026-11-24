@@ -27,6 +27,7 @@ use risex_indexer::{
     run::{OnError, RunOptions},
     scan::{ScanArgs, scan},
     serve::{ListenerGuard, serve_on_thread},
+    service::counted,
     start::{Start, find_start},
     status::{Limits, Status},
 };
@@ -37,6 +38,8 @@ use risex_source::{
 use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;
+
+mod serve_cmd;
 
 #[derive(Debug, Parser)]
 #[command(name = "shred-indexer", version, about)]
@@ -75,6 +78,10 @@ enum Command {
     /// account's state at a sealed block or after a transaction, from the log directory, its index and its
     /// state engine. Listens on 127.0.0.1:8080 by default; stops on SIGTERM or Ctrl-C.
     Api(risex_indexer::api::ApiArgs),
+    /// The service: resumes from the latest state by itself, imports the chain's state into an empty data
+    /// directory, keeps the index and (when asked) the account history beside the run, and stays up, parked,
+    /// after a stop on a cause. Configured from environment variables (`serve --help`).
+    Serve(serve_cmd::ServeArgs),
 }
 
 #[derive(Debug, Args)]
@@ -330,12 +337,6 @@ fn signals(seconds: Option<u64>) -> eyre::Result<watch::Receiver<u32>> {
     Ok(counted)
 }
 
-/// Resolves once `signals` has counted `n` reasons to stop.
-async fn counted(mut signals: watch::Receiver<u32>, n: u32) {
-    // The counting task never ends; if it did, stopping is the safe answer.
-    let _ = signals.wait_for(|count| *count >= n).await;
-}
-
 /// Starts the shred stream and builds the stop signals (see [`signals`]): the first future asks the run
 /// to stop, the second to stop waiting. The returned closure stops the stream and logs what it dropped;
 /// `stats` then holds the stream's final counters.
@@ -350,7 +351,22 @@ fn live(
     impl Future<Output = ()>,
     impl AsyncFnOnce(),
 )> {
-    let signals = signals(seconds)?;
+    live_with(ws, signals(seconds)?, stats, state_changes)
+}
+
+/// [`live`] over signals that are already counted: a process that runs more than once (`serve`) counts them
+/// once.
+fn live_with(
+    ws: Url,
+    signals: watch::Receiver<u32>,
+    stats: Arc<StreamStats>,
+    state_changes: StateChanges,
+) -> eyre::Result<(
+    mpsc::Receiver<risex_source::shred::StreamItem>,
+    impl Future<Output = ()>,
+    impl Future<Output = ()>,
+    impl AsyncFnOnce(),
+)> {
     // Sized for a burst: a full channel delays the stream task and with it the receive times of shreds.
     let (items_tx, items) = mpsc::channel(4096);
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -433,6 +449,92 @@ async fn starting_state(
     }
 }
 
+/// What a process keeps for all the runs it makes: the paths it writes under (locked by the caller), the
+/// contracts it tracks and the node it asks.
+struct Ctx {
+    paths: risex_indexer::run::RunPaths,
+    emitters: Emitters,
+    books: OrderBook,
+}
+
+/// One live run from `start`: the event log's writer, the shred stream, the run, and the stream's end. `status`
+/// is the run's figures for a listener, when there is one; `signals` count the reasons to stop.
+async fn live_run(
+    args: &RunArgs,
+    ctx: &Ctx,
+    start: Start,
+    stats: Arc<StreamStats>,
+    status: Option<Arc<Status>>,
+    signals: watch::Receiver<u32>,
+) -> eyre::Result<risex_indexer::run::RunReport> {
+    let log = args
+        .log
+        .clone()
+        .map(|dir| {
+            let versions = Versions::load(&args.versions, &ctx.emitters)?;
+            risex_log::spawn(risex_log::WriterConfig {
+                dir,
+                meta: versions.meta(versions.newest(), ctx.emitters.chain_id()),
+                segment_blocks: args.log_segment_blocks,
+                queue: usize::try_from(args.log_queue)?,
+                level: risex_log::DEFAULT_LEVEL,
+            })
+            .wrap_err("starting the event log")
+        })
+        .transpose()?;
+    let exact = match (&args.layout, &args.roots) {
+        (Some(layout), Some(roots)) => Some(risex_indexer::run::ExactFiles {
+            roots: roots.clone(),
+            layout: layout.clone(),
+        }),
+        _ => {
+            info!("no --layout and --roots: marks the reducer raises stay marked");
+            None
+        }
+    };
+    let options = RunOptions {
+        chain_id: ctx.emitters.chain_id(),
+        on_error: args.on_error,
+        snapshot_every: args.snapshot_every,
+        history_every: args.history_every,
+        feed_full_every: args.feed_full_every,
+        poll: SEALED_POLL,
+        tracked: ctx.emitters.clone(),
+        monitor: args.monitor.then(|| MonitorOptions {
+            shards: usize::try_from(args.shards).unwrap_or(1),
+            wake: !args.monitor_no_wake,
+            queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
+            shard_queue: SHARD_QUEUE,
+            batch: usize::try_from(args.monitor_batch).unwrap_or(32),
+            out: args.monitor_out.clone(),
+            hold: None,
+            shard_hold: None,
+            feed: args.feed.clone().map(|path| (path, args.feed_size)),
+        }),
+        sealed_queue: SEALED_QUEUE,
+        pending_thread: true,
+        exact,
+    };
+    let state_changes = if options.exact.is_some() {
+        StateChanges::Raw
+    } else {
+        StateChanges::Skip
+    };
+    let (items, stop, hurry, close) =
+        live_with(args.ws.clone(), signals, Arc::clone(&stats), state_changes)?;
+    let source =
+        risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc.clone()), CATCH_UP_FETCHES);
+    let report = risex_indexer::run::run_with_status(
+        &ctx.paths, &options, start, items, source, &ctx.books, stop, hurry, log, status,
+    )
+    .await;
+    close().await;
+    let mut report = report?;
+    report.first_copies = stats.first_copies.load(Ordering::Relaxed);
+    report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
+    Ok(report)
+}
+
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let paths = risex_indexer::run::RunPaths {
         out_snapshot: args.out_snapshot.clone(),
@@ -450,82 +552,29 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         perps_manager: contracts.perps_manager,
     };
     let start = starting_state(&args, &books.provider, &emitters).await?;
-    let log = args
-        .log
-        .map(|dir| {
-            let versions = Versions::load(&args.versions, &emitters)?;
-            risex_log::spawn(risex_log::WriterConfig {
-                dir,
-                meta: versions.meta(versions.newest(), emitters.chain_id()),
-                segment_blocks: args.log_segment_blocks,
-                queue: usize::try_from(args.log_queue)?,
-                level: risex_log::DEFAULT_LEVEL,
-            })
-            .wrap_err("starting the event log")
-        })
-        .transpose()?;
-    let exact = match (args.layout, args.roots) {
-        (Some(layout), Some(roots)) => Some(risex_indexer::run::ExactFiles { roots, layout }),
-        _ => {
-            info!("no --layout and --roots: marks the reducer raises stay marked");
-            None
-        }
-    };
-    let options = RunOptions {
-        chain_id: emitters.chain_id(),
-        on_error: args.on_error,
-        snapshot_every: args.snapshot_every,
-        history_every: args.history_every,
-        feed_full_every: args.feed_full_every,
-        poll: SEALED_POLL,
-        tracked: emitters,
-        monitor: args.monitor.then(|| MonitorOptions {
-            shards: usize::try_from(args.shards).unwrap_or(1),
-            wake: !args.monitor_no_wake,
-            queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
-            shard_queue: SHARD_QUEUE,
-            batch: usize::try_from(args.monitor_batch).unwrap_or(32),
-            out: args.monitor_out.clone(),
-            hold: None,
-            shard_hold: None,
-            feed: args.feed.clone().map(|path| (path, args.feed_size)),
-        }),
-        sealed_queue: SEALED_QUEUE,
-        pending_thread: true,
-        exact,
+    let ctx = Ctx {
+        paths,
+        emitters,
+        books,
     };
     let stats = Arc::new(StreamStats::default());
-    let state_changes = if options.exact.is_some() {
-        StateChanges::Raw
-    } else {
-        StateChanges::Skip
-    };
     let status = start_metrics(args.metrics, &stats, args.health_shred_silence)?;
-    let (items, stop, hurry, close) =
-        live(args.ws, args.seconds, Arc::clone(&stats), state_changes)?;
-    let source = risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc), CATCH_UP_FETCHES);
     let (readers, listener) = status.unzip();
-    let report = risex_indexer::run::run_with_status(
-        &paths, &options, start, items, source, &books, stop, hurry, log, readers,
-    )
-    .await;
-    close().await;
+    let report = live_run(&args, &ctx, start, stats, readers, signals(args.seconds)?).await;
     // The listener answered through the drain and ends with the run.
     drop(listener);
     // An ended run leaves its report in `--out` whatever way it ended.
-    let mut report = match report {
+    let report = match report {
         Ok(report) => report,
         Err(error) => {
             let json = serde_json::json!({ "error": format!("{error:#}") });
-            risex_indexer::run::write_report_file(&paths.out, &json.to_string());
+            risex_indexer::run::write_report_file(&ctx.paths.out, &json.to_string());
             return Err(error);
         }
     };
-    report.first_copies = stats.first_copies.load(Ordering::Relaxed);
-    report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
     let json = serde_json::to_string_pretty(&report)?;
     println!("{json}");
-    risex_indexer::run::write_report_file(&paths.out, &json);
+    risex_indexer::run::write_report_file(&ctx.paths.out, &json);
     Ok(ExitCode::from(report.exit_code()))
 }
 
@@ -656,13 +705,27 @@ async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
 
 #[tokio::main]
 async fn main() -> eyre::Result<ExitCode> {
+    let cli = Cli::parse();
+    // `serve` is configured from the environment, so a `RUST_LOG` that does not parse is its error, not `info`.
+    let filter = if matches!(cli.command, Command::Serve(_)) {
+        serve_cmd::log_filter()?
+    } else {
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
+    };
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+        .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
-    match Cli::parse().command {
+    match cli.command {
+        Command::Serve(args) => {
+            // The process ends here, whatever is still running: a pass of the index builder or an import
+            // that has not ended must not hold a stopped pod past its grace period.
+            let code = serve_cmd::serve(args).await.unwrap_or_else(|error| {
+                eprintln!("Error: {error:?}");
+                1
+            });
+            std::process::exit(i32::from(code))
+        }
         Command::Scan(args) => scan(args).await,
         Command::Follow(args) => follow(args).await,
         Command::Run(args) => run(args).await,

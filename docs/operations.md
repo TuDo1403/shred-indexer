@@ -1,47 +1,121 @@
 # Running the indexer
 
-How to start, watch, restart and upgrade `shred-indexer run`. Written from the code (`bin/risex-indexer/src`)
-and from running the image against mainnet (`docs/audit/2026-11-operations.md`). The design notes in
-`bin/risex-indexer/DESIGN.md` are the longer story.
+How to run, watch, restart and upgrade `shred-indexer serve` (and, by hand, `run`). Written from the code
+(`bin/risex-indexer/src`) and from running the image against mainnet (`docs/audit/2026-11-operations.md`,
+`docs/audit/2026-11-one-command-service.md`). The design notes in `bin/risex-indexer/DESIGN.md` are the longer story.
 
 ## 1. What it is, in operating terms
 
-One process, `shred-indexer run`, follows RISE mainnet from a state snapshot: it catches up from sealed blocks,
-then applies shreds as they arrive. Every `--snapshot-every` sealed blocks (600) it writes the sealed state to
-`--out-snapshot`. With `--log` it also keeps an event log (the logs of the tracked contracts of every sealed
-block) and history snapshots. `--metrics <addr>` serves `GET /metrics` (Prometheus) and `GET /healthz`.
+One process, `shred-indexer serve`, configured by environment variables, with one volume at `/data`. It follows RISE
+mainnet: it catches up from sealed blocks, then applies shreds as they arrive; every 600 sealed blocks it writes the
+sealed state to `/data/state.snap`; it keeps the event log (`/data/log`) and, when `API__LISTEN` is set, serves the account history from it. The account index
+that service reads is built by a second process on the same volume (the `index` service of the compose file, the `index`
+container of the chart): `INDEX__ENABLED`, the builder on a thread of this process, is off by default (below). One port, 9090, serves `GET /livez`,
+`GET /healthz` and `GET /metrics` (Prometheus).
 
-It is a single instance: two runs on the same `--out-snapshot` or `--log` are refused (a lock file).
-The process never restarts itself; whoever supervises it decides (section 6).
+It is a single instance: two processes on the same `/data` are refused (a lock file).
 
-## 2. First start
+**A stop on a cause does not end the process.** It parks: alive, running nothing, `/healthz` says why (section 2).
+So a supervisor that restarts on exit (Kubernetes, compose `restart: unless-stopped`) never restarts it into the
+same cause. What does exit is a process that could not start (an endpoint that answers another chain) or a run that
+ended by itself without a cause; the next start resumes.
 
-1. **A state snapshot** is needed: `--snapshot` (or, with `--log`, the event log's own history). Make one with
-   `risex-audit bootstrap`, which reads the whole state from an archive node at one block. It takes 15 to 25 minutes.
-   Pick a recent block (`cast block-number --rpc-url https://rpc.risechain.com`):
+## 2. Run it: `serve`
+
+```bash
+docker build -t shred-indexer:local .
+docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d      # the stack
+docker compose -f deploy/compose.yaml logs -f indexer                                # what it is doing
+curl -s localhost:9184/healthz                                                       # importing, starting..., ok
+docker compose -f deploy/compose.yaml restart indexer                                # resumes; never imports again
+# the stack also runs `index`, the account index builder, as a process of its own
+```
+
+Nothing has to be in the volume. An empty `/data` imports the chain's state at its newest block from `RPC__HTTP_URL`
+(about 70 s on an archive node, under four minutes on the public endpoint), then catches up and follows.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APP_ENV` | `mainnet` | selects `config/<APP_ENV>.toml` and `config/versions.toml`; only `mainnet` exists, any other value is an error at start that lists what an environment needs |
+| `RPC__HTTP_URL` | required | sealed blocks and the import's storage reads (an archive node, or the public endpoint) |
+| `RPC__WS_URL` | required | the shred stream |
+| `DATA__DIR` | `/data` | everything it writes: `log/`, `state.snap`, `out/`, `recovery.json` |
+| `LISTEN__METRICS` | `0.0.0.0:9090` | `/livez`, `/healthz`, `/metrics`: no authentication, do not publish |
+| `MONITOR__ENABLED`, `MONITOR__SHARDS` | `true`, `1` | the liquidatable-account monitor (1 to 256 shards) |
+| `FEED__PATH`, `FEED__SIZE_MB` | unset (no feed), `64` | the monitor's feed ring (section 15); put it on a memory volume |
+| `INDEX__ENABLED` | `false` | the account index builder on a thread of this process, one pass a minute. **Off**: it was not shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so `shred-indexer index --log /data/log` runs as a second container instead. Never both: one writer of the store. Its metrics (`index_*`) are 0 while it is off |
+| `API__LISTEN` | unset (no service) | the account history service (section 16), for example `0.0.0.0:8080`; its port answers `503 starting` until the index exists |
+| `RECOVERY__REIMPORT`, `RECOVERY__REIMPORTS_PER_DAY` | `false`, `3` | what a stop on a cause does (below) |
+| `RUST_LOG` | `info` | the log filter; one that does not parse is an error at start |
+
+A variable that is set but invalid (`MONITOR__SHARDS=0`, `FEED__SIZE_MB=abc`, `APP_ENV=testnet`) ends the start with
+an error that names it; nothing falls back to a default. Each variable also has a flag of the same name in kebab case
+(`--monitor-shards`), which wins over it. The snapshot interval, queue sizes and the health limits are `run`'s
+defaults: they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history
+port stays `503 starting` until a process builds `log/index` (the `index` container). One flag has no variable on purpose and is hidden
+from `--help`: `serve --on-error=continue` records a cause and goes on past it with the state condemned, for
+verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment.
+
+### What a start does
+
+`/data` is read first. The state on disk is the newer of `state.snap` and what the event log can replay.
+
+| State on disk | `/data` | Recorded stops above that state | What happens |
+|---|---|---|---|
+| none | empty (nothing but the lock) | | **import**, then run |
+| none | anything in `log/` | | **parked**: not imported over what is there; a person looks |
+| a state | | none | **resume**: catch up from it, then follow |
+| a state | | one or more, `RECOVERY__REIMPORT=false` | **parked** on the first of them |
+| a state | | one or more, `RECOVERY__REIMPORT=true`, fewer than `RECOVERY__REIMPORTS_PER_DAY` in the last 24 h | **re-import**, then run |
+| a state | | one or more, `RECOVERY__REIMPORT=true`, budget spent | **parked** |
+
+A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a tracked
+contract, a market grid the order book does not store); it is recorded in `log/coverage.json` and a replay would
+meet it again. A damaged log, an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
+the start, and park with the error as the reason: an exit would only be restarted into the same thing.
+
+**Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
+`shred_indexer_parked` is 1 (and `shred_indexer_stopped` where the run stopped, when this process ran one; a start that parks has no run). The process waits for SIGTERM. A stop while
+serving goes to the same decision: it parks (or re-imports within budget) and does not exit. What to do:
+read the cause in `/healthz` and the log (`stopped on a cause`) and in `out/errors.jsonl`; fix it (section 14 for a
+contracts upgrade); then delete the container or pod. The next start finds the same stop above the state and
+parks again until you either set `RECOVERY__REIMPORT=true` (the state is then imported past the stop) or remove
+the stop from `log/coverage.json` once the reducer can carry the state through it.
+
+**Re-import** (`RECOVERY__REIMPORT=true`). Keeps the stopped state as `state.snap.stopped-<block>` (a link; delete it
+when you no longer need it), imports the chain's state at the newest block into `state.snap`, counts the import in
+`recovery.json` (written before the import begins: one that dies half way is spent), counts
+`shred_indexer_reimports_total`, logs at `error` (`importing the chain's state again after a stop on a cause`), and
+runs from it. The blocks between the stop and the import are a gap in the log, which `shred-indexer backfill`
+can fill later; history keeps its ranges honest and does not claim state through the stop. If the cause comes back
+(a change in the contracts the reducer cannot follow), the budget (default three imports in any 24 hours, persisted
+in the data directory so a restart does not reset it) ends the loop: the service parks.
+
+**Stopping.** SIGTERM ends the process in every phase, within the 90 s grace period: while importing at once
+(nothing was written; the snapshot is written whole or not at all, at the end of the import), while following after
+the run's drain (up to 60 s, then the snapshot), while parked at once. Then the index builder, then the history
+service. The next start resumes.
+
+### By hand: `run`
+
+`run` stays as it was (sections 5 to 7). It needs a state to start from: `--snapshot`, the event log's own history,
+or `--import`, which does what `serve` does on an empty volume. A snapshot can also be made with `risex-audit
+bootstrap` (15 to 25 minutes):
 
    ```bash
-   docker build -t shred-indexer:local .
    docker run --rm -v shred-indexer-mainnet:/data --entrypoint risex-audit shred-indexer:local bootstrap \
      --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json \
      --rpc https://archive.rpc.risechain.com --block <BLOCK> --out /data/state.snap
    ```
 
    It exits 1 when a book failed to import: do not use that snapshot.
-2. **Start the stack** (the indexer, Prometheus, Grafana):
 
-   ```bash
-   docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d
-   ```
-
-3. **A normal start** logs `starting state chosen`, `serving /metrics and /healthz`, `running from the snapshot`,
-   `shred stream connected`. `/healthz` answers `200 starting: N blocks behind` while it catches up from the
-   snapshot, then `200 ok` from the first block sealed from shreds. Catch-up applies sealed blocks from their
-   receipts: about 16 blocks a second over the public endpoint (measured), against a chain that makes about five, so
-   a snapshot a day old takes most of a day to catch up. Bootstrap a recent block, or start with `--log` over a log
-   that is current (replaying a log is about a second an hour). The first
-   figures for the two invariant gauges (below) appear after the first periodic snapshot, 600 sealed blocks in.
-   The compose health check allows 120 s before it counts failures.
+A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the snapshot`,
+`shred stream connected`. `/healthz` answers `200 starting: N blocks behind` while it catches up from the
+snapshot, then `200 ok` from the first block sealed from shreds. Catch-up applies sealed blocks from their
+receipts: about 16 blocks a second over the public endpoint (measured), against a chain that makes about five, so
+a state a day old takes most of a day to catch up; a restart after a short stop is quick. The first
+figures for the two invariant gauges (below) appear after the first periodic snapshot, 600 sealed blocks in.
 
 ## 3. What must exist on disk
 
@@ -75,7 +149,7 @@ The process never restarts itself; whoever supervises it decides (section 6).
 | `--monitor`, `--shards`, `--monitor-out` | off, 1 | the liquidatable-account monitor |
 | `--feed`, `--feed-size` | off, 64 MiB | with `--monitor`: every update the monitor publishes is also written once into a ring in this file, for readers in other processes (section 15) |
 | `--layout`, `--roots` | none | together: marks set from storage |
-| `--metrics <addr>` | off | the endpoint; `0.0.0.0:9184` in the image, published on localhost only |
+| `--metrics <addr>` | off | the endpoint of `run` (`serve` always has one, on `LISTEN__METRICS`); compose publishes it on localhost only |
 | `--health-shred-silence` | 30 | seconds without a shred, while blocks seal from receipts, before `/healthz` says 503 |
 | `--seconds` | none | stop after this long (tests) |
 
@@ -98,9 +172,9 @@ ends the wait (exit 3). Compose waits 90 s.
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
 | **Condemned** (`--on-error continue` went on past a cause) | whatever the end gives | no snapshot is written from the first cause on (`cleared` stands still) | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
 
-The compose file sets `restart: "no"`: a stop on a cause must not restart into the same cause, and a restart
-loop would hide it. A supervisor that restarts on exit 0, 1 (not an error line you have not read) and 3 only is
-reasonable; never on 2.
+Compose sets `restart: unless-stopped` for `serve`, which is safe because a stop on a cause parks (section 2) and
+does not exit. For `run` by hand a supervisor must not restart on exit 2: the compose file used to say `restart: "no"`
+for it, and a restart loop would hide the cause.
 
 A restart from a snapshot of an old block is not a fault: `/healthz` says `starting` until the first block seals
 from shreds.
@@ -135,12 +209,18 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `feed_frames_total`, `feed_words_total`, `feed_lost_total` | the feed's ring (`--feed`): frames and words written (0 without a feed); `lost` above 0: an update did not fit a frame, and every reader stops at its marker (the run goes on) |
 | `feed_full_written_total`, `feed_full_skipped_total`, `feed_full_failures_total`, `feed_full_block` | the full set beside the ring (`--feed-full-every`): written, skipped because the write before still ran, failed; and the block of the last one. `block` far behind the sealed block: readers that start late wait (section 15) |
 | `snapshot_failures_total` | a periodic snapshot write failed |
+| `importing`, `parked` (gauges), `reimports_total` | `serve`'s phase (section 2): importing the chain's state, parked with a cause, imports made after a stop |
+| `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`), and the highest block the index covers |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
 | `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
 | `ticked_age_seconds`, `uptime_seconds`, `build_info` | how stale the *(tick)* figures are; the version and contracts tag |
 
-## 9. `/healthz`
+## 9. `/livez` and `/healthz`
+
+`/livez` is 200 whenever the process answers, in every phase (importing, parked): it is the liveness probe, so a pod that
+is importing or parked is not killed. `/healthz` is the readiness probe. In `serve` it says `503 starting: choosing the starting
+state`, `503 importing the chain's state`, `503 parked: <cause>`, and once a run is going:
 
 `200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
 the run stopped on a cause; the run is condemned; the event log failed; a monitor shard is dead; the pending
@@ -164,6 +244,8 @@ snapshot, and `/healthz` says `starting`.
 | `ShredStreamGaps` (5 m) | endpoint and network | none |
 | `Rollbacks` (5 m) | the `rollback:` lines; shred and receipt sources | none |
 | `RunStopped`, `RunCondemned` (1 m) | section 6 | none |
+| `ServiceParked` (1 m) | `/healthz` says why; section 2 | none: a start that parks is not a normal start |
+| `ReimportedAfterStop` | the `error` line `importing the chain's state again`; the cause behind it | none; it is a notice, with no `for:` |
 | `SealedBacklog` (2 m) | CPU, snapshot writes | the catch-up may fill it briefly: that is why it waits 2 m |
 | `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
 | `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data` | none |

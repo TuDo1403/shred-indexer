@@ -1,6 +1,8 @@
 # The indexer with Prometheus and Grafana. From the repository root:
 #   docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d
-# A state snapshot must be at /data/state.snap in the volume before the first start (docs/operations.md).
+# The indexer is `shred-indexer serve`: nothing needs to be in the volume before the first start (an empty volume
+# imports the chain's state), and every restart resumes from the latest state (docs/operations.md section 2). The
+# `index` service builds the account index beside it, as a process of its own.
 name: shred-indexer
 
 services:
@@ -8,47 +10,54 @@ services:
     build:
       context: ..
     image: shred-indexer:local
-    command:
-      - run
-      - --config=${RISEX_CONFIG}
-      - --versions=${RISEX_VERSIONS}
-      - --ws=${RISEX_WS}
-      - --rpc=${RISEX_RPC}
-      - --snapshot=/data/state.snap
-      - --out-snapshot=/data/state.snap
-      - --out=/data/out
-      - --log=/data/log
-      - --layout=${RISEX_LAYOUT}
-      - --roots=${RISEX_ROOTS}
-      - --monitor
-      - --monitor-out=/data/out/verdicts.jsonl
-      - --feed=/feed/updates.ring
-      - --feed-size=${RISEX_FEED_SIZE:-67108864}
-      # The full set beside the ring, for readers that start late or are lapped: every this many sealed blocks.
-      - --feed-full-every=${RISEX_FEED_FULL_EVERY:-10}
-      - --metrics=0.0.0.0:9184
+    environment:
+      APP_ENV: ${APP_ENV:-mainnet}
+      RPC__HTTP_URL: ${RISEX_RPC}
+      RPC__WS_URL: ${RISEX_WS}
+      DATA__DIR: /data
+      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15).
+      FEED__PATH: /feed/updates.ring
+      FEED__SIZE_MB: ${RISEX_FEED_SIZE_MB:-64}
+      # The builder is the `index` service below, a process of its own (docs/operations.md section 2).
+      INDEX__ENABLED: ${INDEX__ENABLED:-false}
+      API__LISTEN: ${API__LISTEN:-0.0.0.0:8080}
+      RECOVERY__REIMPORT: ${RECOVERY__REIMPORT:-false}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - state:/data
+      - feed:/feed
+    # Published on this machine only: neither port has authentication.
+    ports:
+      - "127.0.0.1:${RISEX_METRICS_PORT:-9184}:9090"
+      - "127.0.0.1:${RISEX_API_PORT:-8080}:8080"
+    healthcheck:
+      # 200 is ok or starting (catching up); 503 is importing, parked (with the cause) or unhealthy.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9090 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      # An empty volume imports first: under four minutes on the public endpoint.
+      start_period: 600s
+    # The drain after a stop takes up to 60 s.
+    stop_grace_period: 90s
+    # Safe now: a stop on a cause does not exit, it parks (the container stays up and /healthz says why), so a
+    # restart never runs into the same cause. What does exit is a process that could not start (an endpoint of
+    # another chain) or a run that ended without a cause; both resume at the next start.
+    restart: unless-stopped
+
+  # The account index builder, as a process of its own: the in-process builder (INDEX__ENABLED) was not shown to leave
+  # the live loop alone, and this one cannot take its thread's time. It reads the segments the indexer seals and
+  # keeps /data/log/index, which the history service in the indexer reads. Never beside INDEX__ENABLED=true: one
+  # writer of the store.
+  index:
+    image: shred-indexer:local
+    command: ["index", "--log=/data/log"]
     environment:
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
       - state:/data
-      # The feed's ring: memory, shared with the watch service (docs/operations.md section 15).
-      - feed:/feed
-    # Published on this machine only: the endpoint has no authentication.
-    ports:
-      - "127.0.0.1:9184:9184"
-    healthcheck:
-      # 200 is ok or starting (catching up); 503 lists what is wrong.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9184 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
-      interval: 15s
-      timeout: 5s
-      retries: 4
-      start_period: 120s
-    # The drain after a stop takes up to 60 s.
-    stop_grace_period: 90s
-    # Not restarted on failure. Exit 2 is a stop on a cause (a reducer error, an undecodable log after a
-    # contracts upgrade, an unconfirmed grid): restarting would run into the same cause and may overwrite
-    # the evidence. Exit 3 and 1 need a person to look too. docs/operations.md says what to do for each.
-    restart: "no"
+    stop_grace_period: 30s
+    restart: unless-stopped
 
   # The feed's first consumer: follows the ring and logs one JSON line per health change and per account that
   # crosses zero. It reads only: the volume is mounted read-only, and the full set it joins from is on that

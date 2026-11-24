@@ -38,7 +38,7 @@ around it is described in [`docs/architecture.md`](../../../docs/architecture.md
 - `apply_block_with(d, block, upto, step)` calls `D::begin_block`, then `step` for each transaction with
   index at most `upto`, in order. An empty block still moves the time.
 - `apply_block(d, block, upto)` applies through `D::apply` with no shred words, as the live reducer does,
-  and returns the first transaction that reported errors with `Dapp::last_error`'s text (a count when the
+  and returns the first transaction that reported errors with `Dapp::first_error`'s text (a count when the
   dapp keeps none): that text is what `HistoryError::Reducer` and a stop's cause say. The report that names
   each error and each inexact position is RISEx's (`risex_dapp::history::apply_block_reporting`).
 - `add_anchor::<D>(dir, snapshot)` copies a snapshot to `anchors/<block>.snap`, decoding the whole

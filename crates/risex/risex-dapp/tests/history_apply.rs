@@ -107,6 +107,19 @@ fn an_error_names_its_transaction() {
 }
 
 #[test]
+fn a_transaction_with_two_errors_is_named_by_its_first() {
+    let mut block = block(101, &[0]);
+    let (first, second) = (Address::repeat_byte(0xbb), Address::repeat_byte(0xcc));
+    block.txs[0].logs = vec![deposit(first, 5), deposit(second, 6)];
+    let mut state = Risex::new(start());
+    let (tx_index, text) = apply_block(&mut state, &block, None).unwrap();
+    assert_eq!(state.errors, 2);
+    assert_eq!(tx_index, 0);
+    assert!(text.contains(&first.to_string()), "{text}");
+    assert!(!text.contains(&second.to_string()), "{text}");
+}
+
+#[test]
 fn the_step_form_calls_back_for_the_transactions_in_order() {
     let block = block(101, &INDEXES);
     let mut seen = Vec::new();

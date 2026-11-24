@@ -103,6 +103,8 @@ pub struct Risex {
     /// switches of `state`, it belongs to the copy that was set up with it: `clone_from` and [`Self::restore`]
     /// leave it alone, and [`Dapp::copy_for`] takes the old copy's.
     pub exact: Option<Exact>,
+    /// How many errors the most recent [`Dapp::apply`] added: `first_error` finds its rows by it.
+    last_errors: u32,
 }
 
 impl Risex {
@@ -121,6 +123,7 @@ impl Risex {
             open: Vec::new(),
             open_gaps: Vec::new(),
             exact: None,
+            last_errors: 0,
         }
     }
 
@@ -147,6 +150,7 @@ impl Risex {
             open,
             open_gaps,
             exact: _,
+            last_errors: _,
         } = from;
         self.state.restore(state);
         self.errors = errors;
@@ -177,6 +181,7 @@ impl Clone for Risex {
             open: self.open.clone(),
             open_gaps: self.open_gaps.clone(),
             exact: self.exact.clone(),
+            last_errors: self.last_errors,
         }
     }
 
@@ -299,14 +304,22 @@ impl Dapp for Risex {
         }
         // The counters go on past the rows' cap; a transaction cannot add more than `u32::MAX` of either.
         let since = |now: u64, before: u64| u32::try_from(now - before).unwrap_or(u32::MAX);
+        self.last_errors = since(self.errors, errors);
         Applied {
-            errors: since(self.errors, errors),
+            errors: self.last_errors,
             undecodable: since(self.undecodable, undecodable),
         }
     }
 
-    fn last_error(&self) -> Option<&str> {
-        self.error_rows.back().map(|row| row.error.as_str())
+    fn first_error(&self) -> Option<&str> {
+        // The rows are capped by dropping the oldest, so the call's rows are the newest `last_errors`; a call
+        // that added more than the cap gets the oldest row kept.
+        let kept = self.error_rows.len();
+        let first = kept - kept.min(self.last_errors as usize);
+        self.error_rows
+            .get(first)
+            .filter(|_| self.last_errors > 0)
+            .map(|row| row.error.as_str())
     }
 
     fn begin_block(&mut self, block: u64, ts: u64) {

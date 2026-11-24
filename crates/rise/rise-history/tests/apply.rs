@@ -6,7 +6,7 @@ use rise_history::apply_block;
 use rise_plugin::{Applied, Dapp};
 use rise_source::{Block, TxLogs};
 
-/// Counts a transaction with logs as one error. With `keeps_text` it says what the error was.
+/// Counts each log of a transaction as an error. With `keeps_text` it keeps the text of the first.
 #[derive(Clone)]
 struct Failing {
     keeps_text: bool,
@@ -36,13 +36,13 @@ impl Dapp for Failing {
         }
         self.last = self
             .keeps_text
-            .then(|| format!("bad transaction {} of block {block}", tx.tx_index));
+            .then(|| format!("bad log 0 of transaction {} of block {block}", tx.tx_index));
         Applied {
-            errors: 1,
+            errors: tx.logs.len() as u32,
             undecodable: 0,
         }
     }
-    fn last_error(&self) -> Option<&str> {
+    fn first_error(&self) -> Option<&str> {
         self.last.as_deref()
     }
     fn begin_block(&mut self, _block: u64, _ts: u64) {}
@@ -56,7 +56,7 @@ impl Dapp for Failing {
     fn take_touched_into(&mut self, _into: &mut ()) {}
 }
 
-/// Block 7: transaction 0 has no logs, transactions 1 and 2 have one each.
+/// Block 7: transaction 0 has no logs, transaction 1 has two, transaction 2 one.
 fn block() -> Block {
     let tx = |tx_index, logs| TxLogs {
         tx_index,
@@ -72,7 +72,7 @@ fn block() -> Block {
         timestamp: 1_000,
         txs: vec![
             tx(0, vec![]),
-            tx(1, vec![Log::default()]),
+            tx(1, vec![Log::default(), Log::default()]),
             tx(2, vec![Log::default()]),
         ],
     }
@@ -84,7 +84,7 @@ fn the_text_of_the_first_failing_transaction_is_the_dapps() {
     dapp.keeps_text = true;
     assert_eq!(
         apply_block(&mut dapp, &block(), None),
-        Some((1, "bad transaction 1 of block 7".to_owned()))
+        Some((1, "bad log 0 of transaction 1 of block 7".to_owned()))
     );
 }
 
@@ -93,5 +93,5 @@ fn a_dapp_that_keeps_no_text_gets_a_count() {
     let mut dapp = Failing::new(());
     let (tx_index, message) = apply_block(&mut dapp, &block(), None).unwrap();
     assert_eq!(tx_index, 1);
-    assert!(message.contains("1 error"), "{message}");
+    assert!(message.contains("2 error"), "{message}");
 }

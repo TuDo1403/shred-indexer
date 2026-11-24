@@ -27,41 +27,6 @@ pub struct Monitor {
     pub folds: usize,
 }
 
-fn plugin<'a>(risk: &'a mut Risk) -> &'a mut dyn PluginOf {
-    risk
-}
-
-/// `Plugin<Risex>`'s calls, by name, so that the tests need not say which dapp.
-trait PluginOf {
-    fn note(&mut self, tx: &TxView<'_, Risex>);
-    fn time(&mut self, block: u64, ts: u64);
-    fn extract(&mut self, s: &State, out: &mut Vec<RiskItem>);
-    fn full(&mut self, s: &State, keys: &Keys, out: &mut Vec<RiskItem>);
-    fn rolled_back(&mut self, s: &State, out: &mut Vec<RiskItem>);
-    fn sealed(&mut self, block: u64);
-}
-
-impl PluginOf for Risk {
-    fn note(&mut self, tx: &TxView<'_, Risex>) {
-        Plugin::<Risex>::note(self, tx);
-    }
-    fn time(&mut self, block: u64, ts: u64) {
-        Plugin::<Risex>::time(self, block, ts);
-    }
-    fn extract(&mut self, s: &State, out: &mut Vec<RiskItem>) {
-        Plugin::<Risex>::extract(self, s, out);
-    }
-    fn full(&mut self, s: &State, keys: &Keys, out: &mut Vec<RiskItem>) {
-        Plugin::<Risex>::full(self, s, keys, out);
-    }
-    fn rolled_back(&mut self, s: &State, out: &mut Vec<RiskItem>) {
-        Plugin::<Risex>::rolled_back(self, s, out);
-    }
-    fn sealed(&mut self, block: u64) {
-        Plugin::<Risex>::sealed(self, block);
-    }
-}
-
 fn route(frame: &Frame<RiskItem>) -> Route {
     match frame {
         Frame::Record(item) => <Risk as Plugin<Risex>>::route(item),
@@ -85,7 +50,7 @@ impl Monitor {
             .collect();
         // The start: a reset, everything, a commit; what it reports is the state's own, not a change.
         let mut records = Vec::new();
-        plugin(&mut risk).full(state, &Keys::all(), &mut records);
+        Plugin::<Risex>::full(&mut risk, state, &Keys::all(), &mut records);
         let mut monitor = Self {
             risk,
             workers,
@@ -149,8 +114,10 @@ impl Monitor {
             block: 1,
             tx: self.seq,
         };
-        plugin(&mut self.risk).time(1, 0);
-        self.publish(state, at, |risk, out| plugin(risk).extract(state, out));
+        Plugin::<Risex>::time(&mut self.risk, 1, 0);
+        self.publish(state, at, |risk, out| {
+            Plugin::<Risex>::extract(risk, state, out)
+        });
         self.changes()
     }
 
@@ -160,7 +127,7 @@ impl Monitor {
             tx: self.seq,
         };
         let mut records = Vec::new();
-        plugin(&mut self.risk).rolled_back(state, &mut records);
+        Plugin::<Risex>::rolled_back(&mut self.risk, state, &mut records);
         for record in records {
             self.send(Frame::Record(record));
         }
@@ -181,12 +148,15 @@ impl Monitor {
         };
         state.take_touched_into(&mut self.touched);
         let logs = no_logs(self.seq);
-        plugin(&mut self.risk).note(&TxView {
-            at,
-            logs: &logs,
-            touched: &self.touched,
-            failed: errors,
-        });
+        Plugin::<Risex>::note(
+            &mut self.risk,
+            &TxView {
+                at,
+                logs: &logs,
+                touched: &self.touched,
+                failed: errors,
+            },
+        );
         if errors {
             self.failed.get_or_insert(at);
         }
@@ -207,7 +177,9 @@ impl Monitor {
         if let Some(failed) = self.failed.take() {
             self.send(Frame::Suspect(failed));
         }
-        self.publish(state, at, |risk, out| plugin(risk).extract(state, out));
+        self.publish(state, at, |risk, out| {
+            Plugin::<Risex>::extract(risk, state, out)
+        });
         self.changes()
     }
 
@@ -240,7 +212,7 @@ impl Monitor {
 
     /// A block sealed.
     pub fn sealed(&mut self, block: u64) {
-        plugin(&mut self.risk).sealed(block);
+        Plugin::<Risex>::sealed(&mut self.risk, block);
     }
 
     /// Worker `index` is reset and sent its keys again from `state`, the doubt if there is one: what the host
@@ -248,7 +220,12 @@ impl Monitor {
     pub fn rebuild(&mut self, state: &State, index: usize, suspect: Option<At>) {
         let n = self.workers.len() as u64;
         let mut records = Vec::new();
-        plugin(&mut self.risk).full(state, &Keys::new(index as u64, n, 0, 1), &mut records);
+        Plugin::<Risex>::full(
+            &mut self.risk,
+            state,
+            &Keys::new(index as u64, n, 0, 1),
+            &mut records,
+        );
         let worker = &mut self.workers[index];
         worker.on(Frame::Reset, &mut self.fx);
         let at = At {

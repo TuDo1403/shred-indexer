@@ -2,7 +2,7 @@
 //!
 //! The pending thread applies each transaction and hands the host what it touched; the host notes it for every
 //! plugin and, at a flush, has each plugin extract records from the state and hands them, in order, to the
-//! plugin's workers as [`Frame`]s. One worker is a direct call on the loop's thread; several are threads, each
+//! plugin's workers as [`rise_plugin::Frame`]s. One worker is a direct call on the loop's thread; several are threads, each
 //! behind a bounded queue the loop never waits on (see `runner`). What a worker raises goes to its plugin's
 //! consumer, which writes one JSON line per row.
 //!
@@ -11,6 +11,7 @@
 //! the seal order, the rebuild of a worker that fell behind, and the timings.
 
 mod batch;
+mod health;
 mod outbox;
 mod runner;
 
@@ -122,7 +123,7 @@ impl Totals {
 }
 
 impl ConsumerReport {
-    fn add(&mut self, other: &Self) {
+    const fn add(&mut self, other: &Self) {
         self.messages += other.messages;
         self.rows += other.rows;
         self.fulls += other.fulls;

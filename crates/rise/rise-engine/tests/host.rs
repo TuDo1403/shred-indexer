@@ -124,7 +124,7 @@ impl<const CRITICAL: bool> Plugin<Counter> for Toy<CRITICAL> {
     }
 }
 
-fn options(workers: usize) -> SlotOptions {
+const fn options(workers: usize) -> SlotOptions {
     SlotOptions {
         workers,
         queue: 8,

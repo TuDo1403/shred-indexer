@@ -102,7 +102,7 @@ impl RiskWorker {
     }
 
     /// Units checked so far, resets included.
-    pub fn rechecks(&self) -> u64 {
+    pub const fn rechecks(&self) -> u64 {
         self.rechecks + self.shard.rechecks()
     }
 

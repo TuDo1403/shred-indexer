@@ -28,7 +28,7 @@ impl<O> Default for Effects<O> {
 /// `deadline_block` has passed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
-    /// Identifies the wish; an intent with the key of one still pending replaces it.
+    /// Identifies the wish: an intent whose key is in flight is dropped until its deadline passes.
     pub key: B256,
     /// The contract to call.
     pub to: Address,

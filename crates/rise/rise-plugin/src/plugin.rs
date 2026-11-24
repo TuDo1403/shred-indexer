@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::{
     dapp::{At, Dapp},
     effects::Effects,
+    keys::Keys,
 };
 
 /// Which workers a record is for.
@@ -74,11 +75,13 @@ pub trait Plugin<D: Dapp>: Send + 'static {
     fn time(&mut self, _block: u64, _ts: u64) {}
     /// A flush: appends a record for whatever was noted since the last one.
     fn extract(&mut self, s: &D::State, out: &mut Vec<Self::Record>);
-    /// Appends records for the whole state.
-    fn full(&mut self, s: &D::State, out: &mut Vec<Self::Record>);
+    /// Appends the records for the whole state that `keys` owns: a record whose route is `To(k)` only when
+    /// `keys.owns(k)`, and every `Route::All` record. A worker that overflowed is sent a reset and this, so
+    /// building only its share keeps the pending thread's cost to that worker's size.
+    fn full(&mut self, s: &D::State, keys: &Keys, out: &mut Vec<Self::Record>);
     /// The state was put back to an earlier one: appends what a reader needs to catch up.
     fn rolled_back(&mut self, s: &D::State, out: &mut Vec<Self::Record>) {
-        self.full(s, out);
+        self.full(s, &Keys::all(), out);
     }
     /// A block sealed.
     fn sealed(&mut self, _block: u64) {}

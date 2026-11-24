@@ -26,11 +26,14 @@ pub struct Applied {
 
 /// A dapp's reducer. The engine holds a sealed and a pending copy and moves transactions through both, so
 /// applying the same transactions in the same order to equal copies must give equal states.
+///
+/// A `clone` does not keep the reporting switches ([`Dapp::report_touched`]): a clone starts with them off.
+/// Whoever needs a copy that reports, such as a pending copy after a rollback, makes it with
+/// [`Dapp::copy_for`].
 pub trait Dapp: Clone + Send + 'static {
     /// What a snapshot holds and what a rollback restores.
     type State: Clone + PartialEq + Send + Sync + Serialize + DeserializeOwned + 'static;
-    /// What a transaction changed that a plugin cares about, collected between flushes. `Default` is the
-    /// empty set.
+    /// What one transaction changed that a plugin cares about. `Default` is the empty set.
     type Touched: Default + Send + 'static;
 
     /// Names the reducer's behaviour: a snapshot written under another version is not reused.
@@ -45,13 +48,15 @@ pub trait Dapp: Clone + Send + 'static {
     fn apply(&mut self, block: u64, ts: u64, tx: &TxLogs, words: Option<&str>) -> Applied;
     /// A block starts, at timestamp `ts`: time-driven rules run here, before its first transaction.
     fn begin_block(&mut self, block: u64, ts: u64);
-    /// A copy that is cheap to make and applies the same way, to stand in for `self` where a full clone
-    /// would cost more than it is worth.
+    /// An empty state with the same contracts and configuration as `self`, which has applied nothing. It
+    /// stands in for a copy that is still being made.
     fn stand_in(&self) -> Self;
-    /// A copy of `self` that reuses the allocations of `old`, an earlier copy of the same state.
+    /// A copy of `self` that takes `old`'s reporting switches, which a clone would reset: how a sealed copy
+    /// becomes the new pending one after a rollback.
     fn copy_for(&self, old: &Self) -> Self;
     /// Whether `apply` records what it touched. Off by default so a copy nobody reads pays nothing.
     fn report_touched(&mut self, on: bool);
-    /// Moves what `apply` touched since the last call into `into` and forgets it.
+    /// Replaces `*into` with what `apply` touched since the last call and forgets it here, reusing `into`'s
+    /// allocations. So `into` holds one transaction's touches, never a sum over several.
     fn take_touched_into(&mut self, into: &mut Self::Touched);
 }

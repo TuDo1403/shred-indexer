@@ -8,8 +8,10 @@
 
 mod dapp;
 mod effects;
+mod keys;
 mod plugin;
 
 pub use dapp::{Applied, At, Dapp};
 pub use effects::{Alert, Effects, Intent, Severity};
+pub use keys::Keys;
 pub use plugin::{Codec, Frame, Malformed, Plugin, Route, TooLarge, TxView, Worker};

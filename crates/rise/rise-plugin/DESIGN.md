@@ -21,6 +21,7 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 | `Codec` | A record that goes to the feed: `kind`, `encode` into a bounded buffer, `decode` |
 | `Frame<R>` | `Record`, `Suspect`, `Settled`, `Reset`, `Commit`, `Time` |
 | `Route` | `To(key)` for the worker that owns the key, `All` |
+| `Keys` | The keys one worker owns: `owns(key)`; `worker_of` is the host's routing; `Plugin::full` builds only these |
 | `Effects<O>` | `out` rows, `intents` (transactions to send), `alerts` |
 | `At` | A position: block and transaction index |
 
@@ -34,8 +35,13 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 - **`Codec::encode` never writes past `MAX_BYTES` and `decode` never panics.** Errors are `TooLarge` and
   `Malformed`.
 - **`Touched` is collected only while `report_touched(true)`.** A copy nobody reads pays nothing.
+- **`take_touched_into` replaces.** `into` holds what one transaction touched, never a sum.
+- **A clone has the reporting switches off.** `copy_for(old)` takes `old`'s; `stand_in` is empty and off.
+- **Routing is in `Keys`.** Worker `w` of `S` in partition `p` of `N` owns `k` iff `k % N == p && (k / N) % S == w`;
+  `Route::All` records are never filtered, and `rolled_back` builds with `Keys::all()`.
 
 ## Tests
 
 - `tests/toy.rs`: a counter dapp, a plugin and a worker driven by hand; the worker sees the records in
-  order and raises the alerts.
+  order and raises the alerts; `copy_for`, `stand_in`, `take_touched_into` and `full` keep their contracts.
+- `src/keys.rs`: `owns` and `worker_of` over 2 by 2 and 3 by 4 workers.

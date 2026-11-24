@@ -307,3 +307,68 @@ fn an_unreadable_anchor_does_not_stop_the_other_tables() {
     );
     assert!(index.coverage(Table::Inex).expect("coverage").is_empty());
 }
+
+/// A placement of `owner` in market `market`, which the state may not have.
+fn place_in(market: u16, owner: u32) -> Log {
+    let mut e = PlaceOrder::decode_log_data(&place(owner).data).expect("a placement");
+    e.marketId = market;
+    Log {
+        address: OM,
+        data: e.encode_log_data(),
+    }
+}
+
+/// Block `number` with two transactions: a placement of user 7 in the market, then one in market 99, which
+/// the state does not have: a reducer error.
+fn failing_block(number: u64) -> Block {
+    let tx = |tx_index, log| TxLogs {
+        tx_index,
+        tx_hash: B256::repeat_byte(0x40 + tx_index as u8),
+        from: Address::repeat_byte(1),
+        first_log_index: 0,
+        logs: vec![log],
+    };
+    Block {
+        txs: vec![tx(2, place_in(M, 7)), tx(3, place_in(99, 7))],
+        ..block(number, None)
+    }
+}
+
+#[test]
+fn a_reducer_error_leaves_no_changes_past_coverage() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut open = OpenSegment::open(dir.path(), &meta()).expect("open segment");
+    for n in 101..=105 {
+        let b = if n == 103 {
+            failing_block(n)
+        } else {
+            block(n, (n == 102).then_some(7))
+        };
+        open.append(&LoggedBlock::from_block(&b, &meta().tracked))
+            .expect("append");
+    }
+    open.seal(3).expect("seal");
+    anchor(dir.path(), 100);
+    run(dir.path());
+
+    let index = reader(dir.path());
+    // The error is in block 103: covered through 102, and nothing of 103 or after it is stored.
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        vec![(101, 102)]
+    );
+    let mut seen = 0;
+    for (table, from) in [("hacc", 4), ("hleg", 6), ("hmkt", 2), ("hblk", 0)] {
+        index
+            .visit(table, |k, _| {
+                let block = u32::from_be_bytes(k[from..from + 4].try_into().expect("a block"));
+                seen += 1;
+                assert!(block <= 102, "{table} holds block {block}");
+            })
+            .expect("visit");
+    }
+    // The values at the anchor and those of block 102 are there.
+    assert!(seen > 0);
+    assert!(index.header(102).expect("header").is_some());
+    assert!(index.header(103).expect("header").is_none());
+}

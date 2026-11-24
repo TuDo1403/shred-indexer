@@ -18,8 +18,11 @@
 //! (position `tx = u16::MAX`). A value older than that belongs to an earlier range, which another state
 //! produced, and must not be used: the reads take a `since` position and treat an older entry as absent.
 
+use std::collections::HashMap;
+
 use alloy::primitives::{Address, B256, I256};
-use risex_views::{AccountRecord, LegRecord, MarketRow};
+use risex_state::state::State;
+use risex_views::{AccountRecord, At, LegRecord, MarketRow, Publisher, Update, account_record};
 use rocksdb::{Direction, IteratorMode, ReadOptions};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -60,23 +63,24 @@ impl Batch<'_> {
         table: &str,
         key: &[u8],
         value: &impl Serialize,
-    ) -> Result<(), IndexError> {
-        self.wb.put_cf(self.index.cf(table), key, encode(value)?);
-        Ok(())
+    ) -> Result<usize, IndexError> {
+        let bytes = encode(value)?;
+        self.wb.put_cf(self.index.cf(table), key, &bytes);
+        Ok(bytes.len())
     }
 
-    /// An account's record, without its legs, as it is after `pos`.
-    pub fn head(&mut self, user: u32, pos: Pos, head: &AccountHead) -> Result<(), IndexError> {
+    /// An account's record, without its legs, as it is after `pos`. Returns the bytes of the value.
+    pub fn head(&mut self, user: u32, pos: Pos, head: &AccountHead) -> Result<usize, IndexError> {
         self.put_value(HACC, &keys::hacc(user, pos), head)
     }
 
     /// An account's leg in a market as it is after `pos`.
-    pub fn leg(&mut self, user: u32, pos: Pos, leg: &LegRecord) -> Result<(), IndexError> {
+    pub fn leg(&mut self, user: u32, pos: Pos, leg: &LegRecord) -> Result<usize, IndexError> {
         self.put_value(HLEG, &keys::hleg(user, leg.market, pos), leg)
     }
 
     /// A market's row as it is after `pos`.
-    pub fn row(&mut self, pos: Pos, row: &MarketRow) -> Result<(), IndexError> {
+    pub fn row(&mut self, pos: Pos, row: &MarketRow) -> Result<usize, IndexError> {
         self.put_value(HMKT, &keys::hmkt(row.market, pos), row)
     }
 
@@ -206,5 +210,157 @@ impl Index {
                     .map_err(|_| IndexError::Corrupt(HBLK))?,
             ),
         )))
+    }
+}
+
+/// A write waiting until its block is known to be good. A leg is the large variant; boxing it would cost an
+/// allocation per write for a buffer that is emptied every block.
+#[allow(clippy::large_enum_variant)]
+enum Write {
+    Head(u32, Pos, AccountHead),
+    Leg(u32, Pos, LegRecord),
+    Row(Pos, MarketRow),
+}
+
+/// What the replay pass keeps of a state as it applies a block: the monitor's [`Publisher`] names, after each
+/// transaction, the accounts and markets whose margin inputs may have changed; the recorder gathers their
+/// values and buffers the ones that differ from the last it wrote. A block's writes go to the batch only when
+/// the block applied without a reducer error ([`Self::commit`]), so nothing is stored past the coverage.
+///
+/// Nothing here runs on the live path: the builder replays the log on its own thread.
+pub(crate) struct Recorder {
+    publisher: Publisher,
+    /// The last value written (or, for a resumed range, found in the store) for each entity.
+    heads: HashMap<u32, AccountHead>,
+    legs: HashMap<(u32, u16), LegRecord>,
+    rows: HashMap<u16, MarketRow>,
+    /// The current block's writes.
+    writes: Vec<Write>,
+    /// What the publisher named since the last [`Self::note`], reused.
+    users: Vec<u32>,
+    changed: Vec<MarketRow>,
+    /// Values written and their encoded bytes, for the build's report.
+    pub(crate) changes: u64,
+    pub(crate) bytes: u64,
+}
+
+impl Recorder {
+    /// Starts from `state`, the state at the block before the replay: every market's row and every active
+    /// account's record. They are buffered at `at` (the block's end) only when `write` is set, that is when
+    /// the store does not hold them yet; otherwise they only seed what a later change is compared with.
+    pub(crate) fn start(state: &mut State, at: Pos, write: bool) -> Self {
+        state.report_touched(true);
+        let mut recorder = Self {
+            publisher: Publisher::new(1),
+            heads: HashMap::new(),
+            legs: HashMap::new(),
+            rows: HashMap::new(),
+            writes: Vec::new(),
+            users: Vec::new(),
+            changed: Vec::new(),
+            changes: 0,
+            bytes: 0,
+        };
+        let (users, changed) = (&mut recorder.users, &mut recorder.changed);
+        recorder
+            .publisher
+            .start(state, &mut |_, update| collect(users, changed, update));
+        recorder.note(state, at, write);
+        recorder
+    }
+
+    /// The block's time moved every mark: called after the time is set and before the first transaction.
+    /// Written at the block's first position, which a transaction at index 0 overwrites.
+    pub(crate) fn time_moved(&mut self, state: &State, at: Pos) {
+        let (users, changed) = (&mut self.users, &mut self.changed);
+        self.publisher
+            .time_moved(state, &mut |_, update| collect(users, changed, update));
+        self.note(state, at, true);
+    }
+
+    /// After the transaction at `at` was applied.
+    pub(crate) fn after_tx(&mut self, state: &mut State, at: Pos) {
+        let (users, changed) = (&mut self.users, &mut self.changed);
+        let when = At {
+            block: u64::from(at.block),
+            tx: u32::from(at.tx),
+        };
+        self.publisher
+            .after_tx(state, false, when, &mut |_, update| {
+                collect(users, changed, update);
+            });
+        self.note(state, at, true);
+    }
+
+    /// Buffers, at `at`, what differs from the last value written, among the rows and accounts the publisher
+    /// named. A market that gains or loses its book changes the legs of every account that holds a record,
+    /// which the publisher does not name (it names only a market's holders), so they are all gathered again.
+    fn note(&mut self, state: &State, at: Pos, write: bool) {
+        let mut changed = std::mem::take(&mut self.changed);
+        let mut shaped = false;
+        for row in changed.drain(..) {
+            let before = self.rows.insert(row.market, row);
+            shaped |= before.is_none_or(|b| b.has_book != row.has_book);
+            if before != Some(row) && write {
+                self.writes.push(Write::Row(at, row));
+            }
+        }
+        self.changed = changed;
+        let mut users = std::mem::take(&mut self.users);
+        if shaped {
+            users.extend(self.heads.keys().copied());
+        }
+        for user in users.drain(..) {
+            self.account(user, account_record(state, user), at, write);
+        }
+        self.users = users;
+    }
+
+    fn account(&mut self, user: u32, record: AccountRecord, at: Pos, write: bool) {
+        let head = AccountHead {
+            address: record.address,
+            stored: record.stored,
+            markets: record.legs.iter().map(|leg| leg.market).collect(),
+        };
+        for leg in record.legs {
+            let before = self.legs.insert((user, leg.market), leg.clone());
+            if before.as_ref() != Some(&leg) && write {
+                self.writes.push(Write::Leg(user, at, leg));
+            }
+        }
+        if self.heads.get(&user) != Some(&head) {
+            if write {
+                self.writes.push(Write::Head(user, at, head.clone()));
+            }
+            self.heads.insert(user, head);
+        }
+    }
+
+    /// The block applied without an error: its writes go to `batch`, and the publisher forgets what it kept
+    /// for a rollback, which a replay never has.
+    pub(crate) fn commit(&mut self, batch: &mut Batch<'_>, block: u64) -> Result<(), IndexError> {
+        for write in self.writes.drain(..) {
+            self.bytes += match write {
+                Write::Head(user, at, head) => batch.head(user, at, &head)?,
+                Write::Leg(user, at, leg) => batch.leg(user, at, &leg)?,
+                Write::Row(at, row) => batch.row(at, &row)?,
+            } as u64;
+            self.changes += 1;
+        }
+        self.publisher.sealed(block);
+        Ok(())
+    }
+
+    /// The block had a reducer error: nothing of it is kept.
+    pub(crate) fn discard(&mut self) {
+        self.writes.clear();
+    }
+}
+
+fn collect(users: &mut Vec<u32>, changed: &mut Vec<MarketRow>, update: Update) {
+    match update {
+        Update::Record(record) => users.push(record.user),
+        Update::Market(row) => changed.push(row),
+        _ => {}
     }
 }

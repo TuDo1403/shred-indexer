@@ -14,11 +14,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eyre::{WrapErr, eyre};
-use rise_engine::{
+use crate::{
     glue::{Figures, Glue, Observer},
     progress::Progress,
 };
+use eyre::{WrapErr, eyre};
 use rise_order::Ordered;
 use rise_plugin::{At, Dapp};
 use rise_source::{BlockSource, shred::StreamItem};

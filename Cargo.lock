@@ -3904,6 +3904,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "eyre",
+ "futures-util",
  "proptest",
  "rise-history",
  "rise-log",

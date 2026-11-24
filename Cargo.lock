@@ -4206,14 +4206,17 @@ name = "risex-state"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "bincode",
  "criterion",
  "foldhash",
  "proptest",
  "rise-source",
  "risex-abi",
+ "risex-state",
  "risex-store",
  "risex-testkit",
  "serde",
+ "tempfile",
  "thiserror",
 ]
 
@@ -4223,7 +4226,6 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "bincode",
- "proptest",
  "risex-state",
  "serde",
  "tempfile",

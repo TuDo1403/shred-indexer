@@ -11,6 +11,8 @@ use std::{
 use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
+    phase::{Event, Phase},
+    progress::Progress,
     serve::{READ_TIMEOUT, serve, serve_on_thread},
     status::{Health, Limits, Snapshot, Status, Ticked},
 };
@@ -56,6 +58,7 @@ fn following(edit: impl FnOnce(&mut Ticked)) -> Snapshot {
     Snapshot {
         ticked: Some(Arc::new(ticked(edit))),
         ticked_age: Some(Duration::from_secs(1)),
+        phase: Phase::Live,
         ..Snapshot::default()
     }
 }
@@ -75,14 +78,17 @@ fn a_run_that_follows_is_healthy() {
 
 #[test]
 fn catch_up_is_starting_not_unhealthy() {
-    let catching_up = following(|t| {
-        t.drive.orderer.seals_from_shreds = 0;
-        t.drive.pending_tip = 5_000;
-        t.drive.next_sealed = 100;
-        // Shreds arrive during a catch-up too: the stream is up, only not yet used.
-        t.drive.seconds_since_shred = 2;
-        t.drive.receipts_since_shreds = 4_000;
-    });
+    let catching_up = Snapshot {
+        phase: Phase::CatchingUp,
+        ..following(|t| {
+            t.drive.orderer.seals_from_shreds = 0;
+            t.drive.pending_tip = 5_000;
+            t.drive.next_sealed = 100;
+            // Shreds arrive during a catch-up too: the stream is up, only not yet used.
+            t.drive.seconds_since_shred = 2;
+            t.drive.receipts_since_shreds = 4_000;
+        })
+    };
     assert_eq!(
         catching_up.health(&Limits::default()),
         Health::Starting { behind: 4_900 }
@@ -161,11 +167,14 @@ fn a_stalled_sealed_side_is_unhealthy_only_while_shreds_arrive() {
 /// unhealthy from the start, not `Starting` for ever.
 #[test]
 fn a_stream_that_never_delivers_is_unhealthy_during_catch_up_too() {
-    let silent = following(|t| {
-        t.drive.orderer.seals_from_shreds = 0;
-        t.drive.seconds_since_shred = 900;
-        t.drive.receipts_since_shreds = 4_000;
-    });
+    let silent = Snapshot {
+        phase: Phase::CatchingUp,
+        ..following(|t| {
+            t.drive.orderer.seals_from_shreds = 0;
+            t.drive.seconds_since_shred = 900;
+            t.drive.receipts_since_shreds = 4_000;
+        })
+    };
     assert_eq!(why(&silent), ["no shred while sealed blocks advance"]);
 }
 
@@ -186,9 +195,18 @@ fn two_reasons_list_both() {
     assert_eq!(why(&both).len(), 3);
 }
 
+/// Tells `status` the run has gone live: a block sealed from shreds.
+fn go_live(status: &Status) {
+    let progress = Arc::new(Progress::new(0));
+    progress.phase().apply(Event::Started);
+    progress.phase().apply(Event::Sealed { from_shreds: true });
+    status.attach(progress);
+}
+
 /// A listener on a free port, over a status that has ticked, and the task that serves it.
 async fn listening() -> (SocketAddr, Arc<Status>, tokio::task::JoinHandle<()>) {
     let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
+    go_live(&status);
     status.tick(ticked(|_| {}));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

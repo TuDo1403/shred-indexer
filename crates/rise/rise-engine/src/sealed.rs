@@ -25,7 +25,7 @@ use tracing::{error, info, warn};
 use crate::{
     latency::Histogram,
     options::{ReportOf, RunOptions, RunPaths},
-    phase::{Event, Phase},
+    phase::Event,
     status::Status,
 };
 
@@ -77,8 +77,6 @@ pub struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     report: ReportOf<D, G>,
     /// Block, hash and timestamp of the last block applied.
     end: (u64, B256, u64),
-    /// Catching up until a block seals from shreds, then live; ended when a cause ends the run.
-    phase: Phase,
     /// When the run started: the catch-up line says how long catching up took.
     started: Instant,
     /// Set when a cause was seen and recorded in the log directory: no history snapshot is written after it.
@@ -110,8 +108,6 @@ pub struct SealedEnd<D: Dapp, G: Glue<D>> {
     pub reducer: D,
     /// Block, hash and timestamp of the last block applied.
     pub end: (u64, B256, u64),
-    /// Where the sealed side left the run: catching up, live, or ended on a cause.
-    pub phase: Phase,
     /// What the sealed side counted.
     pub report: ReportOf<D, G>,
     /// Why the stop could not be recorded: the run's error.
@@ -144,8 +140,6 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
                 ..ReportOf::<D, G>::default()
             },
             end: (header.block, header.block_hash, header.timestamp),
-            // The start state was checked before this side was made.
-            phase: Phase::Starting.on(Event::Started),
             header,
             started: Instant::now(),
             history_stopped: false,
@@ -220,7 +214,6 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         SealedEnd {
             reducer: self.reducer,
             end: self.end,
-            phase: self.phase,
             report: self.report,
             stop_error: self.stop_error,
         }
@@ -283,7 +276,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
             if stop {
                 self.progress.stop_at(first.block, first.tx_index);
                 self.report.stopped_on = Some(first);
-                self.phase = self.phase.on(Event::Cause);
+                self.progress.phase().apply(Event::Cause);
                 return ControlFlow::Break(());
             }
             // With `OnError::Continue` the operator chose to go on, not to trust the state: it is neither
@@ -301,9 +294,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
             self.progress.clear(block.number);
         }
 
-        let caught_up = self.phase.is_live();
-        self.phase = self.phase.on(Event::Sealed { from_shreds });
-        if self.phase.is_live() && !caught_up {
+        if from_shreds && self.report.catch_up_blocks.is_none() {
             let blocks = block.number - self.report.start_block;
             let seconds = self.started.elapsed().as_secs();
             info!(

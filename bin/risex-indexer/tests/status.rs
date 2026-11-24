@@ -12,6 +12,7 @@ use common::{
 };
 use rise_engine::{
     drive::{Step, drive, drive_steps},
+    phase::{Exit, Phase, PhaseCell},
     run::run_with_status,
     status::Status,
 };
@@ -70,6 +71,7 @@ async fn quiet_run(ticks: bool) -> (Vec<String>, u32) {
             pending(),
             String::new,
             true,
+            &PhaseCell::default(),
             steps,
         )
         .await
@@ -159,6 +161,46 @@ async fn a_run_leaves_its_figures_in_the_status_and_its_report_is_unchanged() {
     assert_eq!(ticked.drive.orderer.seals_from_receipts, 2);
     assert_eq!(read.cleared, START + 1);
     assert_eq!((read.stopped, read.condemned), (None, None));
+}
+
+/// The loop moves the run's phase at the stop, and ends once what pending held has sealed.
+#[tokio::test(start_paused = true)]
+async fn the_loop_moves_the_run_to_draining_at_the_stop() {
+    let (_keep, shreds) = mpsc::channel(1);
+    let source = VecSource {
+        blocks: Vec::new(),
+        latency: Duration::ZERO,
+    };
+    let handle = tokio::runtime::Handle::current();
+    let phase = PhaseCell::default();
+    let steps = async |_: Step<'_>| ControlFlow::Continue(());
+    drive_steps(
+        100,
+        shreds,
+        source,
+        POLL,
+        &handle,
+        tokio::time::sleep(Duration::from_secs(5)),
+        pending(),
+        String::new,
+        false,
+        &phase,
+        steps,
+    )
+    .await
+    .unwrap();
+    assert_eq!(phase.get(), Phase::Draining);
+}
+
+/// The status says where the run is: a run over receipts only never leaves its catch-up, and ends in the phase its
+/// exit code says.
+#[tokio::test(start_paused = true)]
+async fn a_run_ends_in_the_phase_its_exit_says() {
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
+    assert_eq!(status.read().phase, Phase::Starting);
+    two_blocks(Some(Arc::clone(&status))).await;
+    assert_eq!(status.read().phase, Phase::Ended(Exit::Unproven));
+    assert_eq!(Exit::Unproven.code(), 1);
 }
 
 /// A state with a market that has no mark counts it, one that has not been seeded at all included.

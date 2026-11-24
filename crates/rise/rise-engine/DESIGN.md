@@ -23,7 +23,7 @@ part of `bin/risex-indexer`; the binary now holds the commands and RISEx's side 
 | `src/run.rs` | `run`: checks the start, makes both sides and the channel, joins them, finishes the log, writes outputs. |
 | `src/pending.rs` | `PendingSide`: applies shreds to the pending state, the rollback's `restore`, the thread, signal forwarding. |
 | `src/sealed.rs`, `sealed/snapshots.rs` | `SealedSide`: applies sealed blocks, logs them, finds causes, records the stop; the snapshot writers. |
-| `src/phase.rs` | `Phase` and `Event` (one transition function), `Exit` (the 0/1/2/3 table). |
+| `src/phase.rs` | `Phase` and `Event` (one transition function), `PhaseCell` (the shared value), `Exit` (the 0/1/2/3 table). |
 | `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R, M>`: the dapp's report `R` is flattened and read through `Deref`. |
 | `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the observer's counters; `Trust`; `Histogram`. |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
@@ -37,8 +37,11 @@ part of `bin/risex-indexer`; the binary now holds the commands and RISEx's side 
 - A rollback's copy is the sealed state after exactly the blocks sent before the request (`split.rs`).
 - After a cause the run stops and writes no state; with `--on-error continue` it goes on and is condemned, never
   settled (`OnError::stops` is the one place the flag is read; `bin/risex-indexer/tests/run.rs`).
-- A run ends in one `Phase`: catching up becomes live at the first block sealed from shreds and an ended run stays
-  ended (`src/phase.rs` tests: every transition, and a property over event sequences).
+- The run's state is one `Phase` in one `PhaseCell` (in `Progress`), moved only by `Phase::on`: the run starts it, the
+  pending side makes it live at the first seal from shreds and the loop makes it draining at the stop, the sealed
+  side ends it on a cause, the run finishes it. The loop's drain and the health verdict read it; nothing per shred
+  or per transaction touches it (`src/phase.rs` tests: every transition as a literal row, the cell against the
+  fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
 - The exit code is `Exit::code` of how the run ended, 0, 1, 2 or 3 (`phase.rs`, `bin/risex-indexer/tests/run.rs`).
 - `Trust` is one pure value (`tests/trust.rs`, `bin/risex-indexer/tests/trust_model.rs`).
 - The shred path calls `Glue::figures` at its status tick only; every other `Glue` call is on the sealed side or at

@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use crate::phase::PhaseCell;
+
 /// A block and a transaction index that are set once, by the sealed side, and read by anyone without waiting:
 /// the pending thread reads them at every seal, and the status listener at every scrape, and neither may hold
 /// the other. The block is kept plus one, so zero means none; the index is written first and the block
@@ -36,6 +38,8 @@ pub struct Progress {
     /// The first cause the run went on past (`OnError::Continue`): from there `cleared` stands still and
     /// nothing is saved, since the state is not one to start from.
     condemned: Cause,
+    /// Where the run is: moved by the sides, read by the loop and the health verdict.
+    phase: PhaseCell,
 }
 
 impl Progress {
@@ -45,7 +49,13 @@ impl Progress {
             cleared: AtomicU64::new(snapshot_block),
             stopped: Cause::default(),
             condemned: Cause::default(),
+            phase: PhaseCell::default(),
         }
+    }
+
+    /// Where the run is.
+    pub const fn phase(&self) -> &PhaseCell {
+        &self.phase
     }
 
     /// The last block whose causes passed.

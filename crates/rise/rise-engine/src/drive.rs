@@ -18,7 +18,10 @@ use rise_source::{
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::latency::Histogram;
+use crate::{
+    latency::Histogram,
+    phase::{Event, PhaseCell},
+};
 
 mod fetch;
 mod report;
@@ -100,6 +103,10 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
 /// With `ticks`, `on_item` also gets a [`Step::Tick`] every five seconds and the status line comes at every
 /// twelfth, with the same fields; without, nothing is built and the line comes every 60 s as before.
 ///
+/// `phase` is the run's phase: the loop moves it at the stop (a run that is told to stop while the sealed side has
+/// already ended it stays ended) and takes no more shreds, and ends once what pending held has sealed, when it says
+/// the run is stopping. A caller with no run to share it with passes a fresh one.
+///
 /// `extra` is read for the status line every 60 s: what the caller wants said beside the loop's own counters,
 /// so that the loop need not know the monitor. The digest fields of the report are left for the caller.
 #[expect(
@@ -118,6 +125,7 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
     hurry: impl Future<Output = ()>,
     extra: impl Fn() -> String,
     ticks: bool,
+    phase: &PhaseCell,
     mut on_item: impl AsyncFnMut(Step<'_>) -> ControlFlow<()>,
 ) -> eyre::Result<FollowReport> {
     let mut orderer = Orderer::new(start);
@@ -133,8 +141,10 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
     let mut last_shred: BTreeMap<u64, Instant> = BTreeMap::new();
     let mut leads = LeadTimes::default();
     let mut stages = Stages::default();
-    // After the stop, the last block whose shreds are still taken.
+    // After the stop, the last block whose shreds are still taken. Whether the stop came is the run's phase, which
+    // this loop moves at the stop and then holds the result of: no read of the shared cell per turn.
     let mut last_block = u64::MAX;
+    let mut now = phase.get();
     let mut shreds_open = true;
     // Shreds taken since the sealed fetch was last given a turn.
     let mut streak = 0;
@@ -169,7 +179,8 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
         let mut timed = None::<(Instant, SlowShred)>;
         tokio::select! {
             biased;
-            () = &mut stop, if last_block == u64::MAX => {
+            () = &mut stop, if !now.stopping() => {
+                now = phase.apply(Event::Stop);
                 last_block = orderer.pending_tip();
                 give_up.as_mut().reset(tokio::time::Instant::now() + DRAIN_TIMEOUT);
                 info!(last_block, "stopping: waiting for the blocks pending holds to seal");
@@ -180,7 +191,7 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
                     () = &mut hurry => {}
                     () = &mut give_up => {}
                 }
-            }, if last_block != u64::MAX => {
+            }, if now.stopping() => {
                 report.unsealed = Some((orderer.next_sealed(), orderer.pending_tip()));
                 break 'follow;
             }
@@ -374,7 +385,7 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
             Some((recv, shred)) => stages.applied(recv.elapsed(), shred),
             None => {}
         }
-        if last_block != u64::MAX && !orderer.pending_ahead() {
+        if now.stopping() && !orderer.pending_ahead() {
             break;
         }
     }
@@ -409,7 +420,17 @@ pub async fn drive<B: BlockSource + Send + 'static>(
         Step::Tick(_) => ControlFlow::Continue(()),
     };
     drive_steps(
-        start, shreds, sealed, poll, fetch_on, stop, hurry, extra, false, steps,
+        start,
+        shreds,
+        sealed,
+        poll,
+        fetch_on,
+        stop,
+        hurry,
+        extra,
+        false,
+        &PhaseCell::default(),
+        steps,
     )
     .await
 }

@@ -18,6 +18,8 @@ use alloy::{
 use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
+    phase::Event,
+    progress::Progress,
     serve::serve_service,
     service::{Phase, Service},
     status::{Limits as HealthLimits, Status, Ticked},
@@ -130,6 +132,10 @@ async fn livez_answers_in_every_phase_and_healthz_says_which() {
         health.contains(" 200 ") && body.starts_with("starting"),
         "{health} {body}"
     );
+    let progress = Arc::new(Progress::new(0));
+    progress.phase().apply(Event::Started);
+    progress.phase().apply(Event::Sealed { from_shreds: true });
+    status.attach(progress);
     status.tick(ticked());
     let (health, body) = get(addr, "/healthz").await;
     assert!(

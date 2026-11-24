@@ -15,7 +15,7 @@ use std::{
 use rise_log::LogStats;
 use rise_source::shred::StreamStats;
 
-use crate::{glue::Audit, live::Live, progress::Progress};
+use crate::{glue::Audit, live::Live, phase::Phase, progress::Progress};
 
 use crate::drive::DriveTick;
 
@@ -179,6 +179,8 @@ pub struct Snapshot {
     pub service: ServiceFigures,
     /// Which contracts the reducer implements, for the build-info metric.
     pub contracts_label: Arc<str>,
+    /// Where the run is; `Starting` before a run has attached.
+    pub phase: Phase,
 }
 
 /// What `serve`'s loop and its companion threads know, as plain values (see `service::Service`).
@@ -209,8 +211,8 @@ impl SealedCounters {
 
 impl Snapshot {
     /// The verdict. The reasons that hold at any time (stopped, condemned, a dead shard, a failed log) are
-    /// checked always. The rest need a run that has left catch-up (its first seal from shreds): until then
-    /// the run is `Starting`, which is healthy, so an old snapshot is not an alarm. A stuck pending thread is
+    /// checked always. The rest need a run that has left catch-up (the run's phase, moved at its first seal from
+    /// shreds): until then the run is `Starting`, which is healthy, so an old snapshot is not an alarm. A stuck pending thread is
     /// judged by its copy's age only after that: the loop may not reach its tick while every block it asks for
     /// is ready. Silence of the stream and a standing sealed side are judged from the first tick.
     pub fn health(&self, limits: &Limits) -> Health {
@@ -242,13 +244,13 @@ impl Snapshot {
                 why.push("the sealed side has not advanced while shreds arrive");
             }
         }
-        let live = ticked.filter(|t| t.drive.orderer.seals_from_shreds > 0);
-        if live.is_some() && self.ticked_age.is_some_and(|age| age > limits.tick_stall) {
+        let caught_up = self.phase.caught_up();
+        if caught_up && self.ticked_age.is_some_and(|age| age > limits.tick_stall) {
             why.push("the pending thread has not ticked: it is stuck");
         }
         if !why.is_empty() {
             Health::Unhealthy(why)
-        } else if live.is_none() {
+        } else if !caught_up {
             let behind = ticked.map_or(0, |t| {
                 t.drive.pending_tip.saturating_sub(t.drive.next_sealed)
             });
@@ -274,13 +276,15 @@ impl Status {
         }
     }
 
-    /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters.
-    /// The first call wins.
-    pub fn attach(&self, progress: Arc<Progress>, live: Option<Arc<Live>>) {
+    /// The sealed side's progress, which a run creates after the status does: it holds the run's phase. The
+    /// first call wins.
+    pub fn attach(&self, progress: Arc<Progress>) {
         let _ = self.progress.set(progress);
-        if let Some(live) = live {
-            let _ = self.live.set(live);
-        }
+    }
+
+    /// The observer's counters, once a run has an observer. The first call wins.
+    pub fn attach_live(&self, live: Arc<Live>) {
+        let _ = self.live.set(live);
     }
 
     /// The event log's counters as they stand.
@@ -337,6 +341,10 @@ impl Status {
             feed_full_block: self.sealed.feed_full_block.load(Relaxed),
             service: ServiceFigures::default(),
             contracts_label: Arc::clone(&self.contracts_label),
+            phase: self
+                .progress
+                .get()
+                .map_or(Phase::Starting, |p| p.phase().get()),
             negative_equity: self.sealed.negative_equity.load(Relaxed),
             unknown: self.sealed.unknown.load(Relaxed),
             checked_block: self.sealed.checked_block.load(Relaxed),

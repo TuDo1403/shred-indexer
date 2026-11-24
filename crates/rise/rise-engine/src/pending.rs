@@ -16,6 +16,7 @@ use std::{
 
 use crate::{
     glue::{Figures, Glue, Observer},
+    phase::Event,
     progress::Progress,
 };
 use eyre::{WrapErr, eyre};
@@ -182,6 +183,10 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                     }
                 }
                 Ordered::Seal { block, from_shreds } => {
+                    // The first seal from shreds ends the catch-up: once a block, not once a shred.
+                    progress.phase().apply(Event::Sealed {
+                        from_shreds: *from_shreds,
+                    });
                     // Published before `begin_block` moves the time, and so every mark.
                     if let Some(monitor) = monitor.as_mut() {
                         monitor.flush(&reducer);
@@ -271,6 +276,7 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
             hurry_or_closed,
             status,
             readers.is_some(),
+            progress.phase(),
             on_item,
         )
         .await?;

@@ -16,10 +16,12 @@ risex-layout.workspace = true
 rise-order.workspace = true
 rise-plugin.workspace = true
 rise-source.workspace = true
+risex-history.workspace = true
 risex-state.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing = "0.1"
 
 [dev-dependencies]
+risex-abi.workspace = true
 risex-testkit.workspace = true

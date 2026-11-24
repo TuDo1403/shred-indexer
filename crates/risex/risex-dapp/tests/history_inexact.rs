@@ -7,7 +7,8 @@ use alloy::{
 };
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
-use risex_history::{InexactAt, apply_block, apply_block_reporting};
+use risex_dapp::history::{InexactAt, apply_block_reporting};
+use risex_history::apply_block;
 use risex_state::{
     book::Book,
     reduce::Inexact,

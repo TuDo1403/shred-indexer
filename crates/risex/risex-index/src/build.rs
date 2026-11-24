@@ -20,7 +20,8 @@ use std::{
 use alloy::primitives::{Address, B256};
 use rise_log::Reader;
 use risex_abi::decode_raw;
-use risex_history::{History, apply_block_reporting};
+use risex_dapp::history::apply_block_reporting;
+use risex_history::History;
 use risex_state::reduce::Inexact;
 use serde::Serialize;
 

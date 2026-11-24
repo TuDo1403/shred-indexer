@@ -2,6 +2,7 @@
 //! and the audit tool.
 
 mod exact;
+pub mod history;
 mod jsonl;
 mod risex;
 

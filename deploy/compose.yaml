@@ -26,8 +26,8 @@ services:
       - feed:/feed
     # Published on this machine only: neither port has authentication.
     ports:
-      - "127.0.0.1:9184:9090"
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${RISEX_METRICS_PORT:-9184}:9090"
+      - "127.0.0.1:${RISEX_API_PORT:-8080}:8080"
     healthcheck:
       # 200 is ok or starting (catching up); 503 is importing, parked (with the cause) or unhealthy.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9090 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]

@@ -49,7 +49,10 @@ Nothing has to be in the volume. An empty `/data` imports the chain's state at i
 A variable that is set but invalid (`MONITOR__SHARDS=0`, `FEED__SIZE_MB=abc`, `APP_ENV=testnet`) ends the start with
 an error that names it; nothing falls back to a default. Each variable also has a flag of the same name in kebab case
 (`--monitor-shards`), which wins over it. The snapshot interval, queue sizes and the health limits are `run`'s
-defaults: they are not settings of `serve`.
+defaults: they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history
+port stays `503 starting` unless another process builds `log/index`. One flag has no variable on purpose and is hidden
+from `--help`: `serve --on-error=continue` records a cause and goes on past it with the state condemned, for
+verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment.
 
 ### What a start does
 

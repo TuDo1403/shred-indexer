@@ -122,6 +122,10 @@ pub(crate) struct ServeArgs {
     /// With `RECOVERY__REIMPORT`, the most imports in any 24 hours; past it the service parks.
     #[arg(long, env = "RECOVERY__REIMPORTS_PER_DAY", value_name = "RECOVERY__REIMPORTS_PER_DAY", default_value_t = 3, value_parser = clap::value_parser!(u32).range(0..=100))]
     pub(crate) recovery_reimports_per_day: u32,
+    /// For verification only, not a setting (no variable): `continue` records a cause and goes on past it with the
+    /// state condemned, instead of stopping, as `run --on-error` does. `serve` then never parks on a cause.
+    #[arg(long, value_enum, default_value_t, hide = true)]
+    pub(crate) on_error: OnError,
 }
 
 impl ServeArgs {
@@ -149,7 +153,7 @@ impl ServeArgs {
             seconds: None,
             out_snapshot: data.snapshot(),
             out: data.out(),
-            on_error: OnError::Stop,
+            on_error: self.on_error,
             snapshot_every: 600,
             history_every: 3_600,
             log: Some(data.log()),
@@ -364,7 +368,13 @@ mod tests {
     fn every_setting_maps_onto_the_flag_run_would_get() {
         let serve_urls = &URLS[..2];
         let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 6] = [
+        let rows: [(&[&str], &[&str]); 7] = [
+            // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
+            // yet carry. A cause is then recorded and gone past, and the state is condemned.
+            (
+                &["--on-error=continue"],
+                &["--monitor", "--on-error", "continue"],
+            ),
             (&[], &["--monitor"]),
             (&["--monitor-shards=4"], &["--monitor", "--shards=4"]),
             (

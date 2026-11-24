@@ -185,6 +185,8 @@ struct Fixture {
     stop_after: Duration,
     imports: Arc<Mutex<Vec<u64>>>,
     runs: Arc<Mutex<Vec<u64>>>,
+    /// What the event log's writer did in each run.
+    logs: Arc<Mutex<Vec<Option<risex_log::LogStats>>>>,
     /// Told to stop after this many runs have ended: a test that parks does not send the signal itself.
     signal: watch::Sender<u32>,
 }
@@ -236,7 +238,8 @@ impl Engine for Fixture {
             tokio::time::sleep(limit).await;
             signal.send_modify(|n| *n += 1);
         });
-        common::run_started(
+        let log = risex_log::spawn(common::log_config(&self.data.0)).unwrap();
+        let report = common::run_started(
             &paths,
             start,
             source,
@@ -245,9 +248,11 @@ impl Engine for Fixture {
             &NoGrids,
             counted(signals, 1),
             pending(),
-            None,
+            Some(log),
         )
-        .await
+        .await?;
+        self.logs.lock().unwrap().push(report.log);
+        Ok(report)
     }
 }
 
@@ -256,6 +261,7 @@ struct Run {
     service: Arc<Service>,
     imports: Arc<Mutex<Vec<u64>>>,
     runs: Arc<Mutex<Vec<u64>>>,
+    logs: Arc<Mutex<Vec<Option<risex_log::LogStats>>>>,
 }
 
 /// Blocks 100..106, the second with a deposit to an account the registry does not know: a cause at 101.
@@ -282,6 +288,7 @@ async fn start_of(
         service: Arc::clone(&service),
         imports: Arc::default(),
         runs: Arc::default(),
+        logs: Arc::default(),
     };
     let mut engine = Fixture {
         data: DataDir(data.to_owned()),
@@ -290,6 +297,7 @@ async fn start_of(
         stop_after: Duration::from_millis(600),
         imports: Arc::clone(&run.imports),
         runs: Arc::clone(&run.runs),
+        logs: Arc::clone(&run.logs),
         signal: signal.clone(),
     };
     // A parked service is looked at, then told to stop.
@@ -420,6 +428,9 @@ async fn with_reimport_on_a_stop_is_repaired_once_and_the_run_goes_on() {
             .exists(),
         "the stopped state is kept"
     );
+    // The event log's writer went on across the gap the stop and the import leave: a new segment, no failure.
+    let log = second.logs.lock().unwrap()[0].unwrap();
+    assert!(!log.failed && log.gaps >= 1, "{log:?}");
     let spent = Budget::load(&dir.path().join("recovery.json")).unwrap();
     assert_eq!(spent.len(), 1);
 

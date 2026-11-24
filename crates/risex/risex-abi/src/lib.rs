@@ -10,7 +10,13 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use foldhash::fast::RandomState;
+/// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users
+/// choose; the gate counts instructions and needs the same hashing on every run (`--cfg gate_fixed_hash`, set
+/// only by `scripts/gate-run.sh`).
+#[cfg(not(gate_fixed_hash))]
+type Seed = foldhash::fast::RandomState;
+#[cfg(gate_fixed_hash)]
+type Seed = foldhash::fast::FixedState;
 
 use alloy::{
     json_abi::Event as AbiEvent,
@@ -76,12 +82,12 @@ pub enum DecodeError {
 }
 
 /// Event name by topic0 for everything [`decode`] accepts.
-static NAMES: LazyLock<HashMap<B256, String, RandomState>> = LazyLock::new(|| {
+static NAMES: LazyLock<HashMap<B256, String, Seed>> = LazyLock::new(|| {
     // The file is embedded at compile time and the generated bindings above were built from the same bytes,
     // so a parse failure here is a build defect, not a runtime condition.
     let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
         .expect("embedded risex_events.json is a list of ABI events");
-    let mut names: HashMap<B256, String, RandomState> =
+    let mut names: HashMap<B256, String, Seed> =
         events.into_iter().map(|e| (e.selector(), e.name)).collect();
     names.insert(ValueUpdate::SIGNATURE_HASH, "ValueUpdate".to_owned());
     names
@@ -90,10 +96,10 @@ static NAMES: LazyLock<HashMap<B256, String, RandomState>> = LazyLock::new(|| {
 /// The ABI definition of every event [`decode`] accepts, by topic0: the names and types of its fields, for a
 /// reader that shows a log's fields without a generated type. Built on first use, so decoding does not pay
 /// for it.
-static DEFINITIONS: LazyLock<HashMap<B256, AbiEvent, RandomState>> = LazyLock::new(|| {
+static DEFINITIONS: LazyLock<HashMap<B256, AbiEvent, Seed>> = LazyLock::new(|| {
     let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
         .expect("embedded risex_events.json is a list of ABI events");
-    let mut definitions: HashMap<B256, AbiEvent, RandomState> =
+    let mut definitions: HashMap<B256, AbiEvent, Seed> =
         events.into_iter().map(|e| (e.selector(), e)).collect();
     let stork = AbiEvent::parse(
         "event ValueUpdate(bytes32 indexed id, uint64 timestampNs, int192 quantizedValue)",

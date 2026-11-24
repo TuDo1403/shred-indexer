@@ -17,6 +17,8 @@ codegen-units = 1
 overflow-checks = true
 
 [workspace.lints.rust]
+# Set only by scripts/gate-run.sh: the gate hashes with a fixed seed.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(gate_fixed_hash)'] }
 missing_debug_implementations = "warn"
 missing_docs = "warn"
 rust_2018_idioms = "warn"

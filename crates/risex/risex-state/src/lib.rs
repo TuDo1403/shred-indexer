@@ -21,9 +21,16 @@ pub mod touched;
 
 /// The state's hash maps. Their keys are ids and addresses, looked up several times per transaction, and
 /// `foldhash` is three to four times faster on them than the default `SipHash`. It is still seeded at random.
-pub(crate) type HashMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::RandomState>;
+/// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users
+/// choose; the gate counts instructions and needs the same hashing on every run (`--cfg gate_fixed_hash`, set
+/// only by `scripts/gate-run.sh`).
+#[cfg(not(gate_fixed_hash))]
+type Seed = foldhash::fast::RandomState;
+#[cfg(gate_fixed_hash)]
+type Seed = foldhash::fast::FixedState;
+pub(crate) type HashMap<K, V> = std::collections::HashMap<K, V, Seed>;
 /// See [`HashMap`].
-pub(crate) type HashSet<T> = std::collections::HashSet<T, foldhash::fast::RandomState>;
+pub(crate) type HashSet<T> = std::collections::HashSet<T, Seed>;
 
 /// This crate's version. A snapshot records it: a state written by one reducer is not read by another.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

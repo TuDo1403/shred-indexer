@@ -55,6 +55,10 @@ run() {
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' RETURN
     : >"$dir/g.jsonl"
+    # The state's hash maps are seeded at random, which moves a case's instructions by up to 0.94 % between runs
+    # of one commit; the gate's thresholds are tighter. Fixed seeds make two runs of one commit equal. Appended
+    # to what the caller passes (gate-local.sh sets a keccak backend), and set here for CI and local runs alike.
+    export RUSTFLAGS="${RUSTFLAGS:-} --cfg gate_fixed_hash"
     if [[ $(uname) == Linux ]]; then
         cargo bench --locked -p risex-gate --bench instructions -- --output-format=json >"$dir/g.jsonl"
     fi

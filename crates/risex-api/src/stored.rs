@@ -21,7 +21,8 @@ pub(crate) struct Stored {
 /// The account's state at `at`, or `None` where the tables are not enough and the replay must answer:
 ///
 /// - the point is not inside a state range, or is the range's anchor block (an import, not a replayed block),
-///   or `inex`, whose coverage the tables share, does not cover it (the open segment is never indexed);
+///   or `inex`, whose coverage the tables share, does not cover it from this range's anchor on (the open segment is
+///   never indexed; a covered piece that predates a newer anchor waits for the builder to replay it again);
 /// - a market has no book at the point: a view lists every such market as a leg of every account, which a
 ///   record does not follow;
 /// - the account has no record at the point (never touched since the range's anchor, or an address not yet
@@ -45,7 +46,8 @@ pub(crate) fn read(
     let covered = index
         .coverage(Table::Inex)?
         .iter()
-        .any(|&(from, to)| from <= at.block && at.block <= to);
+        // The piece must start after the anchor: one that spans a newer anchor was replayed from an older one.
+        .any(|&(from, to)| range.anchor < from && from <= at.block && at.block <= to);
     let user = match id {
         AccountId::User(0) => None,
         AccountId::User(user) => Some(user),

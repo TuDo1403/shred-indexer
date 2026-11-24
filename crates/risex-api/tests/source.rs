@@ -910,3 +910,19 @@ fn an_account_without_a_stored_record_falls_back_to_replay() {
     );
     assert_eq!(stored_err, replayed_err);
 }
+
+#[test]
+fn a_new_anchor_inside_covered_blocks_is_replayed_until_the_index_is_built_again() {
+    let f = Fixture::new(false);
+    // An anchor at block 105, which the index (replayed from block 100) has not been rebuilt for.
+    let path = f.path().join("mid.snap");
+    let b = common::block(105, false);
+    risex_store::write(&path, 4153, 105, b.hash, b.timestamp, &common::start()).unwrap();
+    risex_history::add_anchor(f.path(), &path).unwrap();
+    let source = f.source();
+    // The values stored for block 110 were made by the replay from block 100, not from this anchor.
+    assert!(state_at(&source, 110, None).unwrap().replay.blocks > 0);
+    build_index(f.path());
+    let source = f.source();
+    assert_eq!(state_at(&source, 110, None).unwrap().replay.blocks, 0);
+}

@@ -18,12 +18,12 @@ use common::{
     run_from_logged, run_started, shreds, state, with_snapshot_block,
 };
 use rise_log::LogHandle;
+use rise_order::{Cause, Follower, Ordered};
 use risex_indexer::{
     reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::{Start, choose_start},
 };
-use risex_order::{Cause, Follower, Ordered};
 use risex_source::{Block, BlockSource, TxLogs};
 use risex_state::state::State;
 
@@ -78,7 +78,7 @@ fn rollback_restores_the_reducer_state() {
 /// reporting touched accounts, which stays pending's.
 #[test]
 fn a_reducer_restored_from_a_moved_copy_keeps_its_reporting_setting() {
-    use risex_order::Apply;
+    use rise_order::Apply;
     let mut sealed = Reducer::new(state());
     sealed.apply(START, 1_000, &deposit(7, Address::repeat_byte(0xbb)));
     let mut pending = Reducer::new(state());
@@ -155,7 +155,7 @@ fn a_reducer_error_row_names_its_event_and_log() {
 /// leave the reducer as it was, or pending and sealed could differ over nothing.
 #[test]
 fn logless_transaction_does_not_touch_the_reducer() {
-    use risex_order::Apply;
+    use rise_order::Apply;
     let mut reducer = Reducer::new(state());
     let logless = TxLogs {
         tx_index: 0,
@@ -1069,7 +1069,7 @@ async fn periodic_snapshot_is_logged_when_it_is_written() {
 
 #[test]
 fn error_rows_are_capped() {
-    use risex_order::Apply;
+    use rise_order::Apply;
     let mut reducer = Reducer::new(state());
     for i in 0..1_005u32 {
         let mut tx = deposit(1, Address::repeat_byte(0xbb));

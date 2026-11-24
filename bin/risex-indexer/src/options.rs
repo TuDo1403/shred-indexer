@@ -8,8 +8,8 @@ use std::{
 use alloy::primitives::{Address, B256, U256};
 use eyre::WrapErr;
 use rise_log::LogStats;
+use rise_order::Stats;
 use risex_config::Emitters;
-use risex_order::Stats;
 use serde::Serialize;
 
 use crate::{

@@ -3,7 +3,7 @@
 `risex-source` is where blocks come from. It defines the one shape every consumer sees, a `Block` holding
 the logs of each transaction in chain order, and three ways to get it: recorded JSON files, a JSON-RPC
 node, and the live shred stream (`src/lib.rs`, module header). It deliberately does not decode a log,
-does not order shreds against sealed blocks (that is `risex-order`), does not retry, time out or read
+does not order shreds against sealed blocks (that is `rise-order`), does not retry, time out or read
 ahead (the binary's `ahead.rs` and `drive.rs` do), and does not detect a reorganisation of a sealed block.
 
 ## Boundaries
@@ -11,7 +11,7 @@ ahead (the binary's `ahead.rs` and `drive.rs` do), and does not detect a reorgan
 - **Depends on** `alloy` (primitives, and with the `rpc` feature the HTTP provider), `serde`, `serde_json`,
   `thiserror`; optionally `tokio`, `url`, `reqwest`, `futures-util`, `tokio-tungstenite` (`Cargo.toml`). No
   workspace crate.
-- **Used by** every other crate that touches a block: `risex-order`, `risex-state`, `risex-views`,
+- **Used by** every other crate that touches a block: `rise-order`, `risex-state`, `risex-views`,
   `rise-log`, `risex-history`, `risex-index`, both binaries, and `risex-abi` as a dev-dependency.
 - **Features** (`Cargo.toml`), both on by default for a build of this crate alone, both off in the
   workspace dependency (`Cargo.toml` at the root, `default-features = false`):

@@ -13,12 +13,12 @@ use common::{
     blocks_opening_a_market, deposit, log_config, options, own_snapshot, paths, run_from_logged,
     run_started, shreds, state, with_snapshot_block, written,
 };
+use rise_order::{Follower, Orderer};
 use risex_indexer::{
     reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::choose_start,
 };
-use risex_order::{Follower, Orderer};
 use risex_source::{Block, TxLogs, shred::Shred};
 
 /// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid

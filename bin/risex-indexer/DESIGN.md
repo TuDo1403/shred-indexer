@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `risex-source` (features `rpc`, `shred`),
-`risex-monitor`, `risex-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `rise-log`, `risex-history`,
+`risex-monitor`, `rise-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `rise-log`, `risex-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
@@ -86,7 +86,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
 | `risex-reducer/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
-| `risex-reducer/src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
+| `risex-reducer/src/reducer.rs` | `Reducer`: a `State` behind `rise_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. The options and report types are in `options.rs` and re-exported here; `confirm_grid` is in `grid.rs`. |
 | `src/options.rs` | `RunPaths` and its lock, `OnError`, `RunOptions`, `ExactFiles`, `BookConfigs`, `Stopped`, `RunReport`: the types both sides of a run share (re-exported by `run.rs`). |
 | `src/grid.rs` | `confirm_grid` and the `GRID_*` limits: the grid check of a new market, with retries, for the sealed side, the storage read and `backfill`. |

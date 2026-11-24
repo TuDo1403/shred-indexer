@@ -15,7 +15,7 @@ use std::{
 };
 
 use eyre::{WrapErr, eyre};
-use risex_order::{Apply, Ordered};
+use rise_order::{Apply, Ordered};
 use risex_source::{BlockSource, shred::StreamItem};
 use risex_state::state::{Contracts, State};
 use risex_views::At;
@@ -450,8 +450,8 @@ mod tests {
         primitives::{Address, B256, Log, U256},
         sol_types::SolEvent,
     };
+    use rise_order::Apply;
     use risex_abi::RisexEvents::DepositedCollateral;
-    use risex_order::Apply;
     use risex_source::TxLogs;
     use risex_state::state::{Contracts, State};
 

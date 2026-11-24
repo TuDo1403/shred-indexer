@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use alloy::primitives::{Address, B256, Bytes, Log};
-use risex_order::Ordered;
+use rise_order::Ordered;
 use risex_source::{
     Block, TxLogs,
     shred::{self, Receipt, Shred, ShredTx, Tx},

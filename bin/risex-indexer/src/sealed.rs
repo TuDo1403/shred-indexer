@@ -16,7 +16,7 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_log::LogHandle;
-use risex_order::Apply;
+use rise_order::Apply;
 use risex_source::Block;
 use risex_store::Header;
 use tokio::{

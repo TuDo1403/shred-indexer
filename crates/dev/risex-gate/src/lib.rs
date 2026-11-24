@@ -17,8 +17,8 @@ use std::{
 };
 
 use alloy::primitives::Log;
+use rise_order::Orderer;
 use risex_feed::{Mirror, Step, Writer};
-use risex_order::Orderer;
 use risex_source::{
     Block,
     shred::{

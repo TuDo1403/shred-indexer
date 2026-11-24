@@ -15,12 +15,12 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{GatedSource, VecSource, capture, shreds};
+use rise_order::{Apply, Cause, Follower, Ordered};
 use risex_indexer::{
     drive::{FollowReport, drive},
     follow::{Digest, SealCheck, run},
     latency::Summary,
 };
-use risex_order::{Apply, Cause, Follower, Ordered};
 use risex_source::{
     Block, BlockSource, SourceError, TxLogs,
     shred::{GapReason, Shred, StreamItem},

@@ -19,7 +19,7 @@ use std::{
 
 use alloy::primitives::{B256, Bytes, Log};
 use common::{sealed, shred};
-use risex_order::{Apply, Cause, Follower, MAX_AHEAD, Ordered, Orderer};
+use rise_order::{Apply, Cause, Follower, MAX_AHEAD, Ordered, Orderer};
 use risex_source::{Block, TxLogs};
 use stateright::{Checker, Model, Property};
 

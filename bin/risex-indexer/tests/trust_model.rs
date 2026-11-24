@@ -3,7 +3,7 @@
 //!
 //! # What is real, what stands in
 //!
-//! Real: the `Orderer` (fed shreds, gaps and sealed blocks, with the faults of `risex-order/tests/model.rs`)
+//! Real: the `Orderer` (fed shreds, gaps and sealed blocks, with the faults of `rise-order/tests/model.rs`)
 //! and `Trust`, the value the monitor keeps of what its consumer may believe. The pending side's handling of
 //! each `Ordered` item is `pending.rs`'s `on_item` for the calls that reach `Trust`: a transaction that fails
 //! (`note_tx` with errors), a seal (`sealed_through` with the sealed side's `cleared`, then `condemned` when
@@ -21,7 +21,7 @@
 //! Left out: the reducer and its state (a pending transaction fails only when the model says it does, independently of the chain's cause: it stands for a pending state that differs from the sealed
 //! one, and a cause only the sealed side checks); storage reads, files and snapshots; the channel's capacity (the hand-over never waits) and the
 //! hurry; a stop that could not be recorded; more than one shard; time. The `MAX_AHEAD` window is not
-//! reached (see `risex-order/tests/model.rs`).
+//! reached (see `rise-order/tests/model.rs`).
 #![allow(
     clippy::unwrap_used,
     clippy::missing_const_for_fn,
@@ -36,8 +36,8 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256, Bytes, Log};
+use rise_order::{Ordered, Orderer};
 use risex_monitor::trust::{Told, Trust};
-use risex_order::{Ordered, Orderer};
 use risex_source::{
     Block, TxLogs,
     shred::{self, Receipt, Shred, ShredTx, Tx},

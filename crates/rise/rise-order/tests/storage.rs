@@ -6,7 +6,7 @@ mod common;
 use std::sync::Arc;
 
 use common::{sealed, shred, shred_of, shred_tx};
-use risex_order::{Ordered, Orderer};
+use rise_order::{Ordered, Orderer};
 
 fn text(s: &str) -> Option<Arc<str>> {
     Some(s.into())

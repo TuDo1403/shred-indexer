@@ -10,7 +10,7 @@
 use std::{collections::BTreeMap, future::Future, ops::ControlFlow, time::Duration};
 
 use alloy::primitives::{B256, Keccak256};
-use risex_order::{Apply, Follower, Ordered};
+use rise_order::{Apply, Follower, Ordered};
 use risex_source::{BlockSource, TxLogs, shred::StreamItem};
 use tokio::sync::mpsc;
 use tracing::info;

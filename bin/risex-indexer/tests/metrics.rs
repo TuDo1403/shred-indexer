@@ -134,7 +134,7 @@ fn ticked(applied: Histogram) -> Ticked {
             blocks: 7,
             pending_tip: 120,
             next_sealed: 118,
-            orderer: risex_order::Stats {
+            orderer: rise_order::Stats {
                 shred_txs: 5,
                 rollbacks: 1,
                 ..Default::default()

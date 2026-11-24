@@ -22,7 +22,7 @@ risex-import.workspace = true
 risex-index.workspace = true
 risex-layout.workspace = true
 rise-log.workspace = true
-risex-order.workspace = true
+rise-order.workspace = true
 risex-reducer.workspace = true
 risex-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true

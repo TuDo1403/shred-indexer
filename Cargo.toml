@@ -51,7 +51,7 @@ risex-index = { path = "crates/risex/risex-index" }
 risex-layout = { path = "crates/risex/risex-layout" }
 rise-log = { path = "crates/rise/rise-log" }
 risex-monitor = { path = "crates/risex/risex-monitor" }
-risex-order = { path = "crates/rise/risex-order" }
+rise-order = { path = "crates/rise/rise-order" }
 risex-reducer = { path = "crates/risex/risex-reducer" }
 risex-source = { path = "crates/rise/risex-source", default-features = false }
 risex-state = { path = "crates/risex/risex-state" }

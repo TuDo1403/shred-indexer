@@ -33,7 +33,7 @@ crates/
   rise/   (the engine)
     risex-source    where blocks come from: recorded files, the archive RPC, the shred stream
     risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
-    risex-order     orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
+    rise-order      orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
     risex-store     the snapshot file of one state
     rise-log        the event log: every sealed block's logs, append-only
     risex-history   the state at any past block, from anchors and the log
@@ -94,7 +94,7 @@ flowchart LR
   main runtime while the current one is applied. Every source yields the same `Block` shape; consumers
   never see where a block came from.
 
-### 3.2 Ordering (`risex-order`)
+### 3.2 Ordering (`rise-order`)
 
 Shreds arrive early but are not the truth; receipts are the truth but arrive late. `Orderer` is a state
 machine with two cursors, `next_sealed` and `pending_tip`, that emits three things:

@@ -1,6 +1,6 @@
-# risex-order: design
+# rise-order: design
 
-`risex-order` merges two inputs that describe the same chain, live shreds (early, not the truth) and sealed
+`rise-order` merges two inputs that describe the same chain, live shreds (early, not the truth) and sealed
 blocks (the truth, late), into one ordered stream of steps: apply this transaction to pending, roll pending
 back, apply this block to sealed (`src/lib.rs`, module header). `Orderer` produces the stream and
 `Follower` is the simplest correct consumer of it. The crate deliberately does no I/O, has no async and

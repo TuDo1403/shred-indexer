@@ -8,9 +8,9 @@ monitor's units. It is not part of the service: nothing under any crate's `src` 
 ## Boundaries
 
 - **Depends on** `risex-state`, `risex-store`, `rise-log`, `risex-source`, `risex-views` and `alloy`.
-- **Used by** the `tests/` and `benches/` targets of `risex-state`, `risex-views`, `risex-order` and
+- **Used by** the `tests/` and `benches/` targets of `risex-state`, `risex-views`, `rise-order` and
   `risex-indexer`, and by `risex-gate`.
-- **Dev-dependency cycle.** The crates below it (`risex-state`, `risex-views`, `risex-order`) name it as a
+- **Dev-dependency cycle.** The crates below it (`risex-state`, `risex-views`, `rise-order`) name it as a
   dev-dependency while it depends on them. Cargo allows that for integration tests and benchmarks, which link
   the one normal build of the library. It must not be used from a `#[cfg(test)]` module in `src`: that unit
   test is a second build of the crate, and the kit's `State` would be a different type from the test's. Types

@@ -1,7 +1,7 @@
 # risex-reducer: design
 
 `risex-reducer` is the step both binaries run over a transaction: `Reducer` puts a `State` behind
-`risex_order::Apply`, applies each transaction's logs and keeps capped rows of what went wrong; `Exact` settles
+`rise_order::Apply`, applies each transaction's logs and keeps capped rows of what went wrong; `Exact` settles
 the marks the reducer raised from the storage words a shred lists. `write_jsonl` writes those rows. It was part
 of `bin/risex-indexer`; it is a library so that `bin/risex-audit` can run the same reducer over recorded data
 without linking the service (`cargo tree -p risex-audit -e normal` lists no `risex-indexer`). The code moved
@@ -9,7 +9,7 @@ unchanged (`docs/audit/2026-11-structure.md`).
 
 ## Boundaries
 
-- **Depends on** `alloy` primitives, `eyre`, `serde`, `serde_json`, `tracing`, `risex-layout`, `risex-order`,
+- **Depends on** `alloy` primitives, `eyre`, `serde`, `serde_json`, `tracing`, `risex-layout`, `rise-order`,
   `risex-source` (types only, its features off), `risex-state` (`Cargo.toml`).
 - **Must not depend on** a binary, on `risex-audit`, on `risex-monitor`, or on anything that starts a thread,
   reads a clock or opens a socket. The files it touches are the one `write_jsonl` is given and, in `Exact::load`, the roots and the layout it is handed.
@@ -20,7 +20,7 @@ unchanged (`docs/audit/2026-11-structure.md`).
 
 | File | Responsibility |
 |---|---|
-| `src/reducer.rs` | `Reducer`: a `State` behind `risex_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
+| `src/reducer.rs` | `Reducer`: a `State` behind `rise_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/jsonl.rs` | `write_jsonl`: rows to a JSON-lines file, replacing it. |
 

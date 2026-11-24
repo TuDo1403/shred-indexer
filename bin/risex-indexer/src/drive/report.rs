@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use alloy::primitives::B256;
-use risex_order::{Ordered, Stats};
+use rise_order::{Ordered, Stats};
 use serde::Serialize;
 
 use super::fetch::Timed;

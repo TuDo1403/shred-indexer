@@ -10,7 +10,7 @@ use std::{
 };
 
 use eyre::WrapErr;
-use risex_order::{Ordered, Orderer};
+use rise_order::{Ordered, Orderer};
 use risex_source::{
     BlockSource,
     shred::{RawStorage, StreamItem},
@@ -47,7 +47,7 @@ pub struct DriveTick {
     /// The next block to seal.
     pub next_sealed: u64,
     /// The orderer's counters.
-    pub orderer: risex_order::Stats,
+    pub orderer: rise_order::Stats,
     /// Gaps in the shred stream.
     pub stream_gaps: u64,
     /// Seconds since any shred arrived.

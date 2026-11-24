@@ -22,7 +22,7 @@ flowchart LR
   S -. copy on rollback .-> P
 ```
 
-- **Order** (`risex-order`): shreds are early, receipts are the truth. One pure state machine emits
+- **Order** (`rise-order`): shreds are early, receipts are the truth. One pure state machine emits
   transactions, seals and rollbacks.
 - **Reduce** (`risex-state`): events in, contract storage out; 0.5 to 0.8 µs a transaction, no I/O.
 - **Pending and sealed sides**: the pending thread only applies shreds and publishes. Disk, chain reads and

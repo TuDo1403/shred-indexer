@@ -4,7 +4,7 @@
 mod common;
 
 use common::{shred, shred_of, shred_tx, tx_item};
-use risex_order::{MAX_AHEAD, Ordered, Orderer, tx_logs};
+use rise_order::{MAX_AHEAD, Ordered, Orderer, tx_logs};
 use risex_source::shred::Shred;
 
 /// Feeds `shreds` to an orderer started at block 10 and returns it with everything it emitted.

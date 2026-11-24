@@ -5,10 +5,10 @@ use std::{
 
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
+use rise_order::{Apply, tx_logs};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
 use risex_layout::fields::Slots;
-use risex_order::{Apply, tx_logs};
 use risex_reducer::{exact::Exact, reducer::Reducer};
 use risex_source::shred::Shred;
 use risex_state::{

@@ -371,7 +371,7 @@ mod tests {
                 blocks,
                 pending_tip: 0,
                 next_sealed: 0,
-                orderer: risex_order::Stats::default(),
+                orderer: rise_order::Stats::default(),
                 stream_gaps: 0,
                 seconds_since_shred: 0,
                 receipts_since_shreds: 0,

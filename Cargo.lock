@@ -3914,6 +3914,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-order"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "criterion",
+ "proptest",
+ "risex-source",
+ "risex-testkit",
+ "serde",
+ "stateright",
+ "thiserror",
+]
+
+[[package]]
 name = "risex-abi"
 version = "0.1.0"
 dependencies = [
@@ -3954,13 +3968,13 @@ dependencies = [
  "futures-util",
  "mimalloc",
  "rise-log",
+ "rise-order",
  "risex-abi",
  "risex-config",
  "risex-history",
  "risex-import",
  "risex-index",
  "risex-layout",
- "risex-order",
  "risex-reducer",
  "risex-source",
  "risex-state",
@@ -4009,9 +4023,9 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "gungraun",
+ "rise-order",
  "risex-abi",
  "risex-feed",
- "risex-order",
  "risex-source",
  "risex-state",
  "risex-store",
@@ -4088,6 +4102,7 @@ dependencies = [
  "futures-util",
  "mimalloc",
  "rise-log",
+ "rise-order",
  "risex-abi",
  "risex-api",
  "risex-config",
@@ -4097,7 +4112,6 @@ dependencies = [
  "risex-index",
  "risex-layout",
  "risex-monitor",
- "risex-order",
  "risex-reducer",
  "risex-source",
  "risex-state",
@@ -4146,27 +4160,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "risex-order"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "criterion",
- "proptest",
- "risex-source",
- "risex-testkit",
- "serde",
- "stateright",
- "thiserror",
-]
-
-[[package]]
 name = "risex-reducer"
 version = "0.1.0"
 dependencies = [
  "alloy",
  "eyre",
+ "rise-order",
  "risex-layout",
- "risex-order",
  "risex-source",
  "risex-state",
  "serde",

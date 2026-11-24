@@ -27,7 +27,7 @@ fn ticked(edit: impl FnOnce(&mut Ticked)) -> Ticked {
             blocks: 10,
             pending_tip: 110,
             next_sealed: 110,
-            orderer: risex_order::Stats {
+            orderer: rise_order::Stats {
                 seals_from_shreds: 5,
                 ..Default::default()
             },

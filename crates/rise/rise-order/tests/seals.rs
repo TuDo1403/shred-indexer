@@ -5,7 +5,7 @@ mod common;
 
 use alloy::primitives::Address;
 use common::{logless, sealed, sealed_of, shred, shred_of, shred_tx, tx, tx_item};
-use risex_order::{Cause, OrderError, Ordered, Orderer};
+use rise_order::{Cause, OrderError, Ordered, Orderer};
 use std::sync::Arc;
 
 use risex_source::{Block, shred::Shred};

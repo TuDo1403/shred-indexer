@@ -14,7 +14,7 @@ pass, on the machine at hand, for looking at a change while working, not for dec
 | `risex-views` `monitor` | the publisher and a shard for mark moves, one tick, one account, a start and the full pass, at 1, 4 and 16 times the accounts | the replay's start state |
 | `risex-views` `risk`, `views` | one account's record and verdicts; the account and market views | the replay's start state |
 | `risex-source` `shred_parse` | one frame into a `Shred`, three ways | `benches/frames/frames.jsonl` (200 frames) |
-| `risex-order` `orderer` | shreds then seals through the orderer, per transaction | `fixtures/replay` |
+| `rise-order` `orderer` | shreds then seals through the orderer, per transaction | `fixtures/replay` |
 | `risex-abi` `decode` | decode per log | `fixtures/26708390.json` |
 | `rise-log` `codec` | the log's record codec | generated |
 

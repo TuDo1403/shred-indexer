@@ -370,6 +370,17 @@ pub fn set_market_lock(market: u16, unlocked: bool) -> Event {
     }))
 }
 
+/// `DelistedPositionSettled` from the perps manager (v0.1.31): `user`'s position of `size` closed at the
+/// settlement price, `pnl` credited.
+pub fn delisted_settled(market: u16, user: u32, size: i128, pnl: i128) -> Event {
+    Event::Risex(Ev::DelistedPositionSettled(E::DelistedPositionSettled {
+        marketId: market,
+        userId: user,
+        size: i(size),
+        realizedPnl: i(pnl),
+    }))
+}
+
 /// Declares the test market's oracle words and its two feeds' policy as read from storage, all zero.
 pub fn seed_oracle(s: &mut State) {
     s.oracle_mut().market_mut(M);

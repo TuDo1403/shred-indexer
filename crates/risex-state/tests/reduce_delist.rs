@@ -4,11 +4,12 @@
 
 mod common;
 
-use alloy::primitives::U256;
+use alloy::primitives::{I256, U256};
 use common::*;
 use risex_state::{
     oracle::Prices,
-    reduce::Applied,
+    position::{MarginMode, Position},
+    reduce::{Applied, ReduceError},
     state::{Funding, State},
 };
 
@@ -155,4 +156,134 @@ fn delisted_round_trips_in_a_snapshot() {
     let (_, back) = risex_store::decode(&encoded(&s)).unwrap();
     assert!(back.oracle().market(M).unwrap().delisted);
     assert_eq!(back, s);
+}
+
+// Settling a delisted market's positions (`settleDelisted`): each closes at the settlement price with no fee.
+
+/// The market's accumulated funding, which the settlement charges up to.
+const FUNDING_NOW: i128 = 3_000_000_000_000_000;
+
+/// [`delisted`] with funding accumulated to [`FUNDING_NOW`] and `p` held by ALICE (user 7).
+fn delisted_holding(p: Position) -> State {
+    let mut s = delisted();
+    let mut market = s.market(M).unwrap().clone();
+    market.funding.accumulated = FUNDING_NOW;
+    s.set_market(M, market);
+    seed(&mut s, 7, p);
+    s
+}
+
+/// A long of 2 bought for 1,000 is sold at `P_s`: quote `mulWad(2e18, P_s)` = 1,488.653495819998, so the
+/// realized profit is 488.653495819998. Its funding is settled up to now, so none is owed.
+#[test]
+fn settled_long_closes_at_the_settlement_price() {
+    let mut s = delisted_holding(Position {
+        size: 2 * W,
+        quote: -1_000 * W,
+        last_funding: FUNDING_NOW,
+        ..Position::default()
+    });
+    let pnl: i128 = 488_653_495_819_998_000_000;
+    assert_eq!(
+        s.apply(&PM, &delisted_settled(M, 7, 2 * W, pnl)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(s.position(M, 7).size, 0);
+    assert_eq!(s.market(M).unwrap().open_interest, 0);
+    assert_eq!(s.balance(USDC, 7), i(pnl));
+}
+
+/// A short of 0.001 + 1 wei, sold for 0.8: `|size| × P_s` is not a whole number of wei, and the buy back
+/// pays it rounded up (`mulWadUp`), 744326747909999745 rather than ...744: the profit is one wei less than
+/// with `mulWad`.
+#[test]
+fn settled_short_rounds_the_quote_up() {
+    let size = 1_000_000_000_000_001;
+    let mut s = delisted_holding(Position {
+        size: -size,
+        quote: 800_000_000_000_000_000,
+        last_funding: FUNDING_NOW,
+        ..Position::default()
+    });
+    let up: i128 = 55_673_252_090_000_255;
+    assert_eq!(
+        s.apply(&PM, &delisted_settled(M, 7, -size, up)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(s.balance(USDC, 7), i(up));
+    assert_eq!(
+        s.position(M, 7),
+        Position {
+            last_funding: FUNDING_NOW,
+            ..Position::default()
+        }
+    );
+}
+
+/// An Isolated position closes as a Cross one does: the same fill, its profit to the user's balance, and its
+/// earmarked balance released.
+#[test]
+fn settled_isolated_long_releases_its_balance() {
+    let mut s = delisted_holding(Position {
+        size: 2 * W,
+        quote: -1_000 * W,
+        last_funding: FUNDING_NOW,
+        leverage: 5,
+        margin_mode: MarginMode::Isolated,
+        isolated_balance: 200 * W as u128,
+    });
+    let pnl: i128 = 488_653_495_819_998_000_000;
+    assert_eq!(
+        s.apply(&PM, &delisted_settled(M, 7, 2 * W, pnl)),
+        Ok(Applied::Changed)
+    );
+    let p = s.position(M, 7);
+    assert_eq!((p.size, p.isolated_balance), (0, 0));
+    assert_eq!(s.balance(USDC, 7), i(pnl));
+}
+
+#[test]
+fn settlement_pnl_mismatch_is_an_error() {
+    let mut s = delisted_holding(Position {
+        size: 2 * W,
+        quote: -1_000 * W,
+        last_funding: FUNDING_NOW,
+        ..Position::default()
+    });
+    let before = s.clone();
+    let pnl: i128 = 488_653_495_819_998_000_000;
+    assert_eq!(
+        s.apply(&PM, &delisted_settled(M, 7, 2 * W, pnl + 1)),
+        Err(ReduceError::DelistSettlement {
+            market: M,
+            user: 7,
+            mirrored: Some(i(pnl)),
+            event: i(pnl + 1),
+        })
+    );
+    // Nothing was written.
+    assert_eq!(s, before);
+}
+
+#[test]
+fn settlement_on_a_live_market_is_an_error() {
+    let mut s = seeded();
+    seed(
+        &mut s,
+        7,
+        Position {
+            size: 2 * W,
+            quote: -1_000 * W,
+            ..Position::default()
+        },
+    );
+    assert_eq!(
+        s.apply(&PM, &delisted_settled(M, 7, 2 * W, 5)),
+        Err(ReduceError::DelistSettlement {
+            market: M,
+            user: 7,
+            mirrored: None,
+            event: I256::try_from(5).unwrap(),
+        })
+    );
 }

@@ -76,3 +76,37 @@ fn a_batch_of_two_blocks_is_published_whole_and_stays_for_a_rollback() {
         "nothing a rollback needed was dropped by the seal of block 1"
     );
 }
+
+/// A transaction that touched nothing is noted all the same: its flush is a lone commit, as it always was, and the
+/// batch it opened is a batch for the two assertions of the caller's duty.
+#[test]
+fn a_noted_transaction_that_touched_nothing_flushes_a_lone_commit() {
+    let (mut s, mut publisher) = started();
+    publisher.note_tx(&mut s, false, At { block: 1, tx: 1 });
+    let sent = updates(|emit| publisher.flush(&s, emit));
+    assert_eq!(sent, [(None, Update::Commit)]);
+    // Nothing is noted now: another flush emits nothing.
+    assert!(updates(|emit| publisher.flush(&s, emit)).is_empty());
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "a batch of notes spans two blocks")
+)]
+fn a_noted_transaction_that_touched_nothing_is_a_batch_that_may_not_span_two_blocks() {
+    let (mut s, mut publisher) = started();
+    publisher.note_tx(&mut s, false, At { block: 1, tx: 1 });
+    publisher.note_tx(&mut s, false, At { block: 2, tx: 1 });
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    should_panic(expected = "the time moves with notes not flushed")
+)]
+fn the_time_moves_only_after_a_noted_transaction_that_touched_nothing_is_flushed() {
+    let (mut s, mut publisher) = started();
+    publisher.note_tx(&mut s, false, At { block: 1, tx: 1 });
+    updates(|emit| publisher.time_moved(&s, emit));
+}

@@ -603,8 +603,9 @@ impl Reader {
                 && self.position + len_words <= written;
             scratch.clear();
             if sane && kind != FILLER {
-                for index in at..at + len as usize {
-                    scratch.extend_from_slice(&word(HEADER_WORDS + index).to_le_bytes());
+                scratch.resize(len as usize * 8, 0);
+                for (chunk, index) in scratch.chunks_exact_mut(8).zip(at..) {
+                    chunk.copy_from_slice(&word(HEADER_WORDS + index).to_le_bytes());
                 }
             }
             // The copy is read before this load of the counter, whatever the machine reorders.

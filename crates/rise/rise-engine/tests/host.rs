@@ -589,14 +589,14 @@ fn keys(lines: &[serde_json::Value]) -> Vec<&str> {
 }
 
 /// After a rollback the plugin's alerts and intents are what a fresh start from the restored state has: the
-/// alerts that are on are the same, and an intent that was sent is not sent again, since the restored state wants
-/// what the rolled-back one had sent.
+/// alerts that are on are the same, an alert that was on and the restored state lacks is cleared, and an intent
+/// that was sent is not sent again, since the restored state wants what the rolled-back one had sent.
 #[test]
 fn a_rollback_leaves_every_plugin_as_a_fresh_start() {
-    for restored in [3, 2] {
+    for restored in [2, 1] {
         let (rolled, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (mut host, mut dapp) = raising(rolled.path(), 0);
-        for index in 0..4 {
+        for index in 0..3 {
             tx(&mut dapp, &mut host, 1, index);
         }
         host.rolled_back(&Counter::new(restored), At { block: 2, tx: 0 });
@@ -608,24 +608,36 @@ fn a_rollback_leaves_every_plugin_as_a_fresh_start() {
             written(rolled.path(), "alerts.jsonl"),
             written(fresh.path(), "alerts.jsonl"),
         );
+        // Count 3 was odd, so its alert was on before the rollback; neither restored count has it.
+        assert!(
+            on(&rolled_alerts[..rolled_alerts.len()])
+                .iter()
+                .all(|(name, subject)| (name.as_str(), *subject) != ("odd", 3)),
+            "odd 3 is still on: {rolled_alerts:?}"
+        );
+        assert!(
+            rolled_alerts
+                .iter()
+                .any(|l| l["name"] == "odd" && l["subject"] == 3 && l["active"] == true),
+            "odd 3 was never on: {rolled_alerts:?}"
+        );
         assert_eq!(
             on(&rolled_alerts),
             on(&fresh_alerts),
             "restored to {restored}"
         );
-        // Counts 1 and 3 were odd while pending was ahead, and each was sent once: a restored 3 wants what was sent,
-        // so it is not sent again, where a fresh start sends it (it has sent nothing).
+        // Counts 1 and 3 were each sent once. A restored 1 wants what was sent, so it is not sent again, where a
+        // fresh start sends it (it has sent nothing).
         let (rolled_intents, fresh_intents) = (
             written(rolled.path(), "intents.jsonl"),
             written(fresh.path(), "intents.jsonl"),
         );
         assert_eq!(keys(&rolled_intents).len(), 2, "{rolled_intents:?}");
-        let sent_again = if restored == 3 {
-            keys(&rolled_intents)[1..].to_vec()
-        } else {
-            Vec::new()
-        };
-        assert_eq!(keys(&fresh_intents), sent_again);
+        let wanted: Vec<String> = (restored % 2 == 1)
+            .then(|| B256::with_last_byte(restored as u8).to_string())
+            .into_iter()
+            .collect();
+        assert_eq!(keys(&fresh_intents), wanted);
     }
 }
 

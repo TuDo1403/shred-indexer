@@ -11,8 +11,8 @@ use std::{
 
 use alloy::primitives::{B256, keccak256};
 use proptest::prelude::*;
+use rise_store::{Header, StoreError};
 use risex_state::{reducer_version, state::State};
-use risex_store::{Header, StoreError};
 
 fn encode(
     chain_id: u64,
@@ -21,11 +21,11 @@ fn encode(
     timestamp: u64,
     state: &State,
 ) -> Result<(Header, Vec<u8>), StoreError> {
-    risex_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
+    rise_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
 }
 
 fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
-    risex_store::decode(bytes, &reducer_version())
+    rise_store::decode(bytes, &reducer_version())
 }
 
 /// Counts the bytes this thread asks the allocator for.

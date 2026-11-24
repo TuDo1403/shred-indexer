@@ -1732,10 +1732,10 @@ dependencies = [
  "imbl",
  "mimalloc",
  "rise-log",
+ "rise-store",
  "risex-abi",
  "risex-liquidator",
  "risex-state",
- "risex-store",
  "risex-views",
  "serde",
  "serde_json",
@@ -3559,6 +3559,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-store"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "bincode",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "risex-abi"
 version = "0.1.0"
 dependencies = [
@@ -3602,17 +3612,6 @@ dependencies = [
  "alloy",
  "foldhash",
  "risex-abi",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "risex-store"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "bincode",
- "risex-state",
  "serde",
  "thiserror",
 ]

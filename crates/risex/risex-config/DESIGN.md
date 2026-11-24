@@ -10,7 +10,6 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 
 - **Depends on** `alloy` (addresses, with `serde`), `serde`, `toml`, `thiserror`, and two workspace crates
   for one type each: `risex-state` for `state::Contracts` and `rise-log` for `Meta` (`Cargo.toml`).
-  `risex-store` is a dev-dependency, for `CONTRACTS_TAG` in one test.
 - **Used by** the two binaries, `risex-indexer` and `risex-audit` (their `Cargo.toml` files). No library
   crate depends on it.
 - **Features:** none.
@@ -77,7 +76,7 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
   `split_cuts_at_a_boundary`.
 - **`newest()` equals `at(u64::MAX)`.** Test `newest_is_the_last_entry`.
 - **The shipped versions file has exactly one entry with `reducer = true`, labelled
-  `risex_store::CONTRACTS_TAG`, from block 26,616,862.** Test `the_reducer_entry_label_is_the_store_tag`.
+  `risex_state::CONTRACTS_TAG`, from block 26,616,862.** Test `the_reducer_entry_label_is_the_store_tag`.
 - **The live writer's `Meta` is the chain id, the store tag and the emitters' addresses.** Test
   `the_live_meta_is_unchanged`.
 - **The shipped `config/mainnet.toml` names all eight reducer contracts.** Test

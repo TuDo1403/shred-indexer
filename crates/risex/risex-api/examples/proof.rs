@@ -183,7 +183,7 @@ fn pending(log: &Path) {
 }
 
 fn view(snapshot: &Path, users: &[u32]) {
-    let (header, state) = risex_store::read_compatible::<risex_state::state::State>(
+    let (header, state) = rise_store::read_compatible::<risex_state::state::State>(
         snapshot,
         &risex_state::reducer_version(),
     )

@@ -44,7 +44,7 @@ async fn shadow_writes_the_snapshot_at_the_end_block() {
     );
     assert!(report.apply_micros_total >= slowest[0].micros);
 
-    let (header, state) = risex_store::read::<risex_state::state::State>(
+    let (header, state) = rise_store::read::<risex_state::state::State>(
         &dir.path().join("out.snap"),
         &risex_state::reducer_version(),
     )

@@ -187,7 +187,7 @@ pub fn seal_blocks(dir: &Path, first: u64, last: u64, extras: bool) {
 pub fn anchor(dir: &Path) {
     let path = dir.join("start.snap");
     let b = block(ANCHOR, false);
-    risex_store::write(
+    rise_store::write(
         &path,
         &risex_state::reducer_version(),
         4153,

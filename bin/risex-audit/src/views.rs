@@ -418,7 +418,7 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let all = emitters.contracts()?;
     let contracts = (all.perps_manager, all.collateral_manager);
-    let (header, mut state) = risex_store::read::<risex_state::state::State>(
+    let (header, mut state) = rise_store::read::<risex_state::state::State>(
         &args.snapshot,
         &risex_state::reducer_version(),
     )

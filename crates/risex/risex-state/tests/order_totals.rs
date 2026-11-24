@@ -284,7 +284,7 @@ fn the_totals_are_not_in_a_snapshot_and_a_loaded_state_rebuilds_them() {
         "the bytes do not depend on the totals"
     );
     let (_, loaded) =
-        risex_store::decode::<risex_state::state::State>(&unbuilt, &risex_state::reducer_version())
+        rise_store::decode::<risex_state::state::State>(&unbuilt, &risex_state::reducer_version())
             .unwrap();
     for (market, book) in state.books() {
         let copy = loaded.book(market).unwrap();

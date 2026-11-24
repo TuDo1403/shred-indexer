@@ -34,7 +34,7 @@ crates/
     rise-source     where blocks come from: recorded files, the archive RPC, the shred stream
     risex-feed      the consumer feed: the monitor's updates as frames in a shared-memory ring, a reader and a mirror
     rise-order      orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
-    risex-store     the snapshot file of one state
+    rise-store      the snapshot file of one state
     rise-log        the event log: every sealed block's logs, append-only
     risex-history   the state at any past block, from anchors and the log
   risex/   (the RISEx dapp)
@@ -161,7 +161,7 @@ settlement queue. It costs 0.5 to 0.8 µs a transaction.
   a word the shred does not list was not written), the sealed side from the node at the block (`storage.rs`).
   Proof and limits: `docs/audit/2026-11-exact-from-storage.md`. Without the flags the marks stay.
 
-A snapshot (`risex-store`) is one state as of the end of one block, with a checksummed header carrying the
+A snapshot (`rise-store`) is one state as of the end of one block, with a checksummed header carrying the
 reducer's revision; a snapshot of another revision is refused, not migrated.
 
 ## 5. Reads and the liquidatable monitor (`risex-views`)

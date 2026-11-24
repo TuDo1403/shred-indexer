@@ -1,5 +1,5 @@
 [package]
-name = "risex-store"
+name = "rise-store"
 description = "The snapshot file of the reducer state"
 edition.workspace = true
 publish.workspace = true

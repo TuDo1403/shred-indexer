@@ -73,7 +73,7 @@ fn replayed(first: u64, last: u64) -> State {
 /// Writes `state` as the snapshot of `number` at `path`.
 fn snapshot(path: &Path, number: u64, state: &State) {
     let b = block(number);
-    risex_store::write(
+    rise_store::write(
         path,
         &risex_state::reducer_version(),
         4153,

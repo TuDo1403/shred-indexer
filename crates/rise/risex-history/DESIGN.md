@@ -11,7 +11,7 @@ around it is described in [`docs/architecture.md`](../../../docs/architecture.md
 ## Boundaries
 
 - **Depends on** (`Cargo.toml`): `rise-log` (`Reader`, `LogError`), `risex-state` (`State`, `Inexact`),
-  `risex-store` (snapshot encoding, `read_compatible`, `CONTRACTS_TAG`), `rise-source` (`Block`,
+  `rise-store` (snapshot encoding, `read_compatible`); `risex-state` also gives it `reducer_version()` and `CONTRACTS_TAG`, `rise-source` (`Block`,
   `TxLogs`), `zstd`, `serde` / `serde_json`, `alloy` primitives, `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer` (`start.rs`: `History`, `offer`, `add_anchor`; `sealed.rs`:
   `record_stop`, `write_snapshot`; `backfill.rs`: `fill_snapshots_with`); `bin/risex-audit` (`history.rs`,
@@ -57,8 +57,8 @@ around it is described in [`docs/architecture.md`](../../../docs/architecture.md
 ### On-disk layout (inside the log directory)
 
 ```
-<dir>/anchors/<block>.snap          a risex-store snapshot imported from the chain, end of <block>
-<dir>/snapshots/<block>.snap.zst    a risex-store snapshot derived by replay, zstd level 3
+<dir>/anchors/<block>.snap          a rise-store snapshot imported from the chain, end of <block>
+<dir>/snapshots/<block>.snap.zst    a rise-store snapshot derived by replay, zstd level 3
 <dir>/snapshots/checked.json        JSON map: anchor block -> block of the last snapshot a checked fill wrote
 <dir>/coverage.json                 {"stops": [{"block": n, "cause": "..."}]}, ascending, one per block
 <path>.tmp                          the temporary name of any file above while it is written
@@ -73,7 +73,7 @@ The anchors are not listed in `coverage.json`: `Coverage::load` reads them from 
 log's run of consecutive blocks that contains `anchor + 1`. It is cut at the block before the first stop
 after the anchor and at the block before the next anchor. An anchor the log does not follow is a range of
 one block. `History::state_ranges` passes only the coverage of segments whose contracts label is
-`risex_store::CONTRACTS_TAG`, and drops an anchor that lies under another label unless the next block is the
+`risex_state::CONTRACTS_TAG`, and drops an anchor that lies under another label unless the next block is the
 reducer's.
 
 ### `state_at`
@@ -96,7 +96,7 @@ flowchart TD
 2. `start_for` takes the newest cached state inside `[anchor, target]`, then looks for a snapshot file newer
    than that and not past the target, newest first. `read_snapshot` skips, with a warning, a file that is
    missing, does not decompress, does not decode for this build, or whose header names another block.
-   Otherwise the anchor is read with `risex_store::read_compatible`.
+   Otherwise the anchor is read with `rise_store::read_compatible`.
 3. `reach` replays to the end of the target block and caches the result (8 states, `CACHE`).
 4. With a transaction index, the target of step 3 is `block - 1`, and the block itself is applied with
    `upto`. An index past the last transaction is the whole block; an index the log does not store gives the

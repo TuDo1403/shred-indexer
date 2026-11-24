@@ -411,13 +411,11 @@ pub struct DiffArgs {
 /// anything differs.
 pub fn run(args: &DiffArgs) -> eyre::Result<bool> {
     let (left_header, left) =
-        risex_store::read::<risex_state::state::State>(&args.left, &risex_state::reducer_version())
+        rise_store::read::<risex_state::state::State>(&args.left, &risex_state::reducer_version())
             .wrap_err_with(|| format!("reading {}", args.left.display()))?;
-    let (right_header, right) = risex_store::read::<risex_state::state::State>(
-        &args.right,
-        &risex_state::reducer_version(),
-    )
-    .wrap_err_with(|| format!("reading {}", args.right.display()))?;
+    let (right_header, right) =
+        rise_store::read::<risex_state::state::State>(&args.right, &risex_state::reducer_version())
+            .wrap_err_with(|| format!("reading {}", args.right.display()))?;
     ensure!(
         (left_header.chain_id, left_header.block) == (right_header.chain_id, right_header.block),
         "the snapshots are of different blocks: {} and {}",

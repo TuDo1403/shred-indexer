@@ -10,7 +10,7 @@ nothing live, repairs nothing, and never fills in a value it could not read.
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (`rpc`, `shred`),
-`risex-state`, `risex-views`, `risex-store`, `rise-log`, `risex-history`, `risex-index`, and
+`risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`, `risex-index`, and
 `risex-reducer` (`write_jsonl`, `ErrorRow`, `InexactRow`, `Reducer`, `Exact`). It does not link `risex-indexer`. The allocator is mimalloc (`src/main.rs`).
 
 **Network.** One JSON-RPC endpoint (`--rpc`) that serves historical state and, where a command traces,

@@ -115,7 +115,7 @@ fn segment(dir: &Path, first: u64, last: u64, owners: &[(u64, u32)]) {
 fn anchor(dir: &Path, at: u64) {
     let path = dir.join(format!("start-{at}.snap"));
     let b = block(at, None);
-    risex_store::write(
+    rise_store::write(
         &path,
         &risex_state::reducer_version(),
         4153,

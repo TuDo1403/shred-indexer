@@ -20,6 +20,7 @@ use std::{
 
 use common::{GatedSource, env, shreds};
 use rise_source::{Block, shred::StreamItem};
+use rise_store::{Header, SCHEMA_VERSION};
 use risex_config::Emitters;
 use risex_history::History;
 use risex_indexer::{
@@ -27,7 +28,6 @@ use risex_indexer::{
     start::{Start, StartFrom},
 };
 use risex_state::reducer_version;
-use risex_store::{Header, SCHEMA_VERSION};
 use tokio::sync::mpsc;
 
 /// The log holds every grid the run could ask about: nothing is confirmed against a node here.
@@ -212,12 +212,12 @@ async fn the_cost_of_a_seal_on_the_loop() {
         std::fs::copy(&paths.out_snapshot, path).unwrap();
     }
     if let Some(path) = env("RISEX_EXPECT") {
-        let (_, expected) = risex_store::read::<risex_state::state::State>(
+        let (_, expected) = rise_store::read::<risex_state::state::State>(
             Path::new(&path),
             &risex_state::reducer_version(),
         )
         .unwrap();
-        let (_, got) = risex_store::read::<risex_state::state::State>(
+        let (_, got) = rise_store::read::<risex_state::state::State>(
             &paths.out_snapshot,
             &risex_state::reducer_version(),
         )

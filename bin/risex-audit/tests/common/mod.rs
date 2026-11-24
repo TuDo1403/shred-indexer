@@ -81,7 +81,7 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
     state.register(ALICE, 9);
     state.set_token_decimals(TOKEN, 6);
     let snapshot = dir.join("in.snap");
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,

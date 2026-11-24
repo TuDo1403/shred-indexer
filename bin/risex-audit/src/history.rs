@@ -118,7 +118,7 @@ pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
     let began = Instant::now();
     let at = history.state_at(args.block, args.tx)?;
     let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-    risex_store::write(
+    rise_store::write(
         &args.out_snapshot,
         &risex_state::reducer_version(),
         at.chain_id,

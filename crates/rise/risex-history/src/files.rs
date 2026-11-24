@@ -24,9 +24,9 @@ pub fn snapshots_dir(dir: &Path) -> PathBuf {
     dir.join("snapshots")
 }
 
-/// Writes `bytes` to `path` whole or not at all, durably (see [`risex_store::write_atomic`]).
+/// Writes `bytes` to `path` whole or not at all, durably (see [`rise_store::write_atomic`]).
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
-    Ok(risex_store::write_atomic(path, bytes)?)
+    Ok(rise_store::write_atomic(path, bytes)?)
 }
 
 /// Keeps `snapshot`, a state imported from the chain, as the anchor of its block in the log directory
@@ -40,7 +40,7 @@ pub fn add_anchor(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
     };
     let bytes = fs::read(snapshot)?;
     let (header, _) =
-        risex_store::read_compatible::<State>(snapshot, &risex_state::reducer_version())
+        rise_store::read_compatible::<State>(snapshot, &risex_state::reducer_version())
             .map_err(|e| refused(e.to_string()))?;
     let kept = anchors_dir(dir).join(format!("{}.snap", header.block));
     match fs::read(&kept) {
@@ -64,7 +64,7 @@ pub fn add_anchor(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
 /// level keeps both short.
 const SNAPSHOT_LEVEL: i32 = 3;
 
-/// Writes `state` as the history snapshot of `block` (number, hash, timestamp): the `risex-store` file,
+/// Writes `state` as the history snapshot of `block` (number, hash, timestamp): the `rise-store` file,
 /// compressed, at `snapshots/<block>.snap.zst`, whole or not at all.
 pub fn write_snapshot(
     dir: &Path,
@@ -74,7 +74,7 @@ pub fn write_snapshot(
 ) -> Result<PathBuf, HistoryError> {
     let snapshots = snapshots_dir(dir);
     fs::create_dir_all(&snapshots)?;
-    let (_, bytes) = risex_store::encode(
+    let (_, bytes) = rise_store::encode(
         &risex_state::reducer_version(),
         chain_id,
         block,

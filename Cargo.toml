@@ -56,7 +56,7 @@ rise-plugin = { path = "crates/rise/rise-plugin" }
 risex-reducer = { path = "crates/risex/risex-reducer" }
 rise-source = { path = "crates/rise/rise-source", default-features = false }
 risex-state = { path = "crates/risex/risex-state" }
-risex-store = { path = "crates/rise/risex-store" }
+rise-store = { path = "crates/rise/rise-store" }
 risex-testkit = { path = "crates/dev/risex-testkit" }
 risex-views = { path = "crates/risex/risex-views" }
 

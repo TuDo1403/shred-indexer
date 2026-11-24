@@ -5,8 +5,8 @@
 use std::{fs, path::Path};
 
 use alloy::primitives::B256;
+use rise_store::{Header, SCHEMA_VERSION, StoreError};
 use risex_state::{reducer_version, state::State};
-use risex_store::{Header, SCHEMA_VERSION, StoreError};
 
 const HASH: B256 = B256::repeat_byte(0xb1);
 
@@ -20,7 +20,7 @@ fn write(
     timestamp: u64,
     state: &State,
 ) -> Result<Header, StoreError> {
-    risex_store::write(
+    rise_store::write(
         path,
         &reducer_version(),
         chain_id,
@@ -38,19 +38,19 @@ fn encode(
     timestamp: u64,
     state: &State,
 ) -> Result<(Header, Vec<u8>), StoreError> {
-    risex_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
+    rise_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
 }
 
 fn read(path: &Path) -> Result<(Header, State), StoreError> {
-    risex_store::read(path, &reducer_version())
+    rise_store::read(path, &reducer_version())
 }
 
 fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
-    risex_store::decode(bytes, &reducer_version())
+    rise_store::decode(bytes, &reducer_version())
 }
 
 fn read_compatible(path: &Path) -> Result<(Header, State), StoreError> {
-    risex_store::read_compatible(path, &reducer_version())
+    rise_store::read_compatible(path, &reducer_version())
 }
 
 /// One of everything the state holds, every field with a value of its own.

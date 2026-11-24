@@ -123,7 +123,7 @@ pub fn log_blocks(dir: &Path, first: u64, last: u64) {
 /// Writes `state` as the snapshot of block `number` at `path`, with the hash and time `block` gives.
 pub fn snapshot(path: &Path, number: u64, state: &State) {
     let b = block(number, &[]);
-    risex_store::write(
+    rise_store::write(
         path,
         &risex_state::reducer_version(),
         4153,
@@ -141,7 +141,7 @@ pub fn rewritten_by(path: &Path, reducer: &str) {
     let config = bincode::config::standard();
     let bytes = std::fs::read(path).unwrap();
     let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-    let (mut header, _): (risex_store::Header, usize) =
+    let (mut header, _): (rise_store::Header, usize) =
         bincode::serde::decode_from_slice(&bytes[4..4 + len], config).unwrap();
     let body = &bytes[4 + len..];
     header.reducer = reducer.to_owned();

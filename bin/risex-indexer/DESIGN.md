@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
-`risex-monitor`, `rise-order`, `risex-reducer`, `risex-state`, `risex-views`, `risex-store`, `rise-log`, `risex-history`,
+`risex-monitor`, `rise-order`, `risex-reducer`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
@@ -135,7 +135,7 @@ and registering the anchor, with `--log` alone, imports again: correct, and slow
 
 Operator notes. (1) The import takes the run's file locks first, before it asks the node anything, so a second
 run on the same `--out-snapshot` is refused before it can write it. (2) An own snapshot that exists but cannot
-be read (written by another build: `risex-store` reads only its own reducer version) counts as nothing on
+be read (written by another build: `rise-store` reads only the reducer string it is given) counts as nothing on
 disk, so with `--import` and no readable log it is replaced by the import, after the usual `WARN` naming it.
 That is what makes a deployment self-starting across upgrades, and it costs a re-import per upgrade when
 `--log` is not given: keep `--log`, whose anchors any build of the same contracts tag and state revision reads.

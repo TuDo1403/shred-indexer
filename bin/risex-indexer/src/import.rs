@@ -95,7 +95,7 @@ pub fn save_and_start(
     log: Option<&Path>,
 ) -> eyre::Result<(Start, ImportReport)> {
     refuse_failed_books(&report)?;
-    risex_store::write(
+    rise_store::write(
         out_snapshot,
         &risex_state::reducer_version(),
         at.chain_id,

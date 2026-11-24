@@ -67,9 +67,9 @@ fn the_index_is_rebuilt_when_the_snapshot_is_read() {
     let mut s = state();
     s.set_book(M, abc());
     let (_, bytes) =
-        risex_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, &s).unwrap();
+        rise_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, &s).unwrap();
     let (_, decoded) =
-        risex_store::decode::<risex_state::state::State>(&bytes, &risex_state::reducer_version())
+        rise_store::decode::<risex_state::state::State>(&bytes, &risex_state::reducer_version())
             .unwrap();
     assert_index(decoded.book(M).unwrap(), &USERS);
     assert!(decoded.book(M).unwrap().has_orders(2));

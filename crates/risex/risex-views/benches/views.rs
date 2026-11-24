@@ -11,7 +11,7 @@ fn views(c: &mut Criterion) {
         println!("RISEX_SNAPSHOT not set: nothing measured");
         return;
     };
-    let (header, state) = risex_store::read::<risex_state::state::State>(
+    let (header, state) = rise_store::read::<risex_state::state::State>(
         Path::new(&path),
         &risex_state::reducer_version(),
     )

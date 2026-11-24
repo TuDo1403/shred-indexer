@@ -94,7 +94,7 @@ fn a_history_snapshot_is_written_whole_under_its_block_and_reads_back() {
     assert_eq!(names, ["120.snap.zst"]);
     let raw = zstd::decode_all(&fs::read(&path).unwrap()[..]).unwrap();
     let (header, state) =
-        risex_store::decode::<risex_state::state::State>(&raw, &risex_state::reducer_version())
+        rise_store::decode::<risex_state::state::State>(&raw, &risex_state::reducer_version())
             .unwrap();
     assert_eq!((header.block, header.block_hash), (120, b.hash));
     assert_eq!(state, start());

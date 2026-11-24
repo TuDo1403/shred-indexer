@@ -180,7 +180,7 @@ fn write_snapshot(
     status: Option<Arc<Status>>,
 ) -> JoinHandle<bool> {
     spawn_write("snapshot", block, move || {
-        let written = risex_store::write(
+        let written = rise_store::write(
             &path,
             &risex_state::reducer_version(),
             chain_id,

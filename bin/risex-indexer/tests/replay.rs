@@ -74,7 +74,7 @@ fn log_dir(dir: &Path) {
     }
     open.seal(3).unwrap();
     let anchor = dir.join("start.snap");
-    risex_store::write(
+    rise_store::write(
         &anchor,
         &risex_state::reducer_version(),
         4153,

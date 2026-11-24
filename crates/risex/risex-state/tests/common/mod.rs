@@ -371,7 +371,7 @@ pub fn seed_oracle(s: &mut State) {
 
 /// The state as the snapshot file encodes it, for comparing two states byte for byte.
 pub fn encoded(state: &State) -> Vec<u8> {
-    risex_store::encode(
+    rise_store::encode(
         &risex_state::reducer_version(),
         4153,
         1,

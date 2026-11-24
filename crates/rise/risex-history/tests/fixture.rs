@@ -20,11 +20,9 @@ fn the_fixture_replays_to_its_recorded_end_state() {
     // The recorded state is compared as a state: a snapshot's bytes follow the order of its hash maps, so
     // two encodings of one state differ and a hash of them would pin nothing.
     let recorded = zstd::decode_all(&std::fs::read(dir.join("end.snap.zst")).unwrap()[..]).unwrap();
-    let (header, recorded) = risex_store::decode::<risex_state::state::State>(
-        &recorded,
-        &risex_state::reducer_version(),
-    )
-    .unwrap();
+    let (header, recorded) =
+        rise_store::decode::<risex_state::state::State>(&recorded, &risex_state::reducer_version())
+            .unwrap();
     assert_eq!(header.block, end.block);
     assert!(
         end.state == recorded,

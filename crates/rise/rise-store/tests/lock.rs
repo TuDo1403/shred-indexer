@@ -1,7 +1,7 @@
 //! The lock a writer holds on its files: one process at a time, released when it ends.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use risex_store::{FileLock, LockError};
+use rise_store::{FileLock, LockError};
 
 #[test]
 fn a_second_lock_on_a_held_file_is_refused_until_the_first_is_dropped() {

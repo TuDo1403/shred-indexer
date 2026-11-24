@@ -107,7 +107,7 @@ fn is_price_event(event: &Event) -> bool {
 /// The fixture's state at its start, brought to just before its first transaction whose logs are all
 /// oracle or Stork price events, and that transaction.
 fn fixture(dir: &Path) -> (State, u64, Tx) {
-    let (header, mut pre) = risex_store::read::<State>(
+    let (header, mut pre) = rise_store::read::<State>(
         &dir.join("anchors/26946852.snap"),
         &risex_state::reducer_version(),
     )
@@ -191,7 +191,7 @@ fn export(fixture_dir: &Path, out: &Path) {
         serde_json::to_vec_pretty(&info).expect("json"),
     )
     .expect("tx.json");
-    let (header, anchor) = risex_store::read::<State>(
+    let (header, anchor) = rise_store::read::<State>(
         &fixture_dir.join("anchors/26946852.snap"),
         &risex_state::reducer_version(),
     )
@@ -791,7 +791,7 @@ fn rss() -> u64 {
 
 /// `update`: the cost of keeping state current, then the agreement of the states it ends in.
 fn update(fixture_dir: &Path, out: &Path, go_binary: &Path, rounds: usize) {
-    let (header, start) = risex_store::read::<State>(
+    let (header, start) = rise_store::read::<State>(
         &fixture_dir.join("anchors/26946852.snap"),
         &risex_state::reducer_version(),
     )
@@ -834,7 +834,7 @@ fn mem(fixture_dir: &Path, out: &Path, go_binary: &Path, program: &str, k: u32) 
     match program {
         "ours" => {
             let held = live();
-            let (_, base) = risex_store::read::<State>(
+            let (_, base) = rise_store::read::<State>(
                 &fixture_dir.join("anchors/26946852.snap"),
                 &risex_state::reducer_version(),
             )
@@ -905,7 +905,7 @@ fn main() {
         ),
         Some("trace") => {
             let (fx, out) = (path(2, "fixture dir"), path(3, "export dir"));
-            let (header, start) = risex_store::read::<State>(
+            let (header, start) = rise_store::read::<State>(
                 &fx.join("anchors/26946852.snap"),
                 &risex_state::reducer_version(),
             )

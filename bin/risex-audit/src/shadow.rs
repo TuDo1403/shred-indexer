@@ -111,7 +111,7 @@ impl Blocks<'_> {
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
-    let (header, mut state) = risex_store::read::<risex_state::state::State>(
+    let (header, mut state) = rise_store::read::<risex_state::state::State>(
         &args.snapshot,
         &risex_state::reducer_version(),
     )
@@ -194,7 +194,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     write_jsonl(&args.out.join("errors.jsonl"), &errors)?;
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
-    risex_store::write(
+    rise_store::write(
         &args.out_snapshot,
         &risex_state::reducer_version(),
         header.chain_id,

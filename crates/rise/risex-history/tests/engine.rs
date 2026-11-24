@@ -422,7 +422,7 @@ fn an_offered_state_starts_the_replay_from_its_block() {
     let scratch = dir.path().join("offered.snap");
     common::snapshot(&scratch, 140, &replayed(101, 140));
     let (header, state) =
-        risex_store::read::<State>(&scratch, &risex_state::reducer_version()).unwrap();
+        rise_store::read::<State>(&scratch, &risex_state::reducer_version()).unwrap();
     history.offer(&header, &state);
     let at = history.state_at(150, None).unwrap();
     assert_eq!((at.from, at.replayed, at.chain_id), (140, 10, 4153));
@@ -438,7 +438,7 @@ fn an_offered_state_outside_every_range_is_never_a_start() {
     let scratch = dir.path().join("offered.snap");
     common::snapshot(&scratch, 90, &replayed(101, 100));
     let (header, state) =
-        risex_store::read::<State>(&scratch, &risex_state::reducer_version()).unwrap();
+        rise_store::read::<State>(&scratch, &risex_state::reducer_version()).unwrap();
     history.offer(&header, &state);
     assert_eq!(history.state_at(120, None).unwrap().from, 100);
     assert!(history.state_at(90, None).is_err());

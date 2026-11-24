@@ -46,10 +46,10 @@ pub fn drop_largest(state: &mut State, largest: usize) -> Vec<u16> {
 /// Runs the `drop-books` command and returns the markets that lost their book.
 pub fn run(args: &DropBooksArgs) -> eyre::Result<Vec<u16>> {
     let (header, mut state) =
-        risex_store::read::<State>(&args.snapshot, &risex_state::reducer_version())
+        rise_store::read::<State>(&args.snapshot, &risex_state::reducer_version())
             .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     let dropped = drop_largest(&mut state, args.largest);
-    risex_store::write(
+    rise_store::write(
         &args.out,
         &risex_state::reducer_version(),
         header.chain_id,

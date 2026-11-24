@@ -247,7 +247,7 @@ fn the_view_is_not_in_a_snapshot() {
 #[test]
 fn a_loaded_snapshot_rebuilds_the_view() {
     let state = state_with_pending();
-    let (_, loaded) = risex_store::decode::<risex_state::state::State>(
+    let (_, loaded) = rise_store::decode::<risex_state::state::State>(
         &encoded(&state),
         &risex_state::reducer_version(),
     )

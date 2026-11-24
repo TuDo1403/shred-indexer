@@ -110,7 +110,7 @@ fn log_dir() -> tempfile::TempDir {
     state.set_token_decimals(TOKEN, 6);
     let path = dir.path().join("start.snap");
     let b = logged(100);
-    risex_store::write(
+    rise_store::write(
         &path,
         &risex_state::reducer_version(),
         4153,

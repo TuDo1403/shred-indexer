@@ -13,7 +13,7 @@ use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
 use rise_log::{LogHandle, LogStats};
 use rise_source::{BlockSource, shred::StreamItem};
-use risex_store::Header;
+use rise_store::Header;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info};
 
@@ -332,7 +332,7 @@ fn write_outputs(
     // A state that ended the run is not one to start from: the last good snapshot stays. The chain is the
     // snapshot's, checked at the start.
     if report.stopped_on.is_none() && progress.condemned().is_none() {
-        risex_store::write(
+        rise_store::write(
             &paths.out_snapshot,
             &risex_state::reducer_version(),
             options.chain_id,

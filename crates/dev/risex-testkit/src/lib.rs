@@ -23,7 +23,7 @@ fn replay_dir() -> &'static Path {
 
 /// The replay fixture's state before its first block.
 pub fn replay_state() -> State {
-    risex_store::read::<risex_state::state::State>(
+    rise_store::read::<risex_state::state::State>(
         &replay_dir().join("anchors/26946852.snap"),
         &risex_state::reducer_version(),
     )

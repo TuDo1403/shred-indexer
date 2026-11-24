@@ -545,7 +545,7 @@ const SHARD_QUEUE: usize = 65_536;
 async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     // One backfill at a time per log directory; the live writer's own lock is another file, so a backfill runs
     // beside it as before.
-    let _lock = risex_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
+    let _lock = rise_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     if args.replay {

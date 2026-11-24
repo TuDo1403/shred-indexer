@@ -139,7 +139,7 @@ fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
         state.register(a, user);
     }
     let path = dir.join(format!("start-{at}.snap"));
-    risex_store::write(
+    rise_store::write(
         &path,
         &risex_state::reducer_version(),
         4153,

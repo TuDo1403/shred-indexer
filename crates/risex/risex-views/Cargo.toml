@@ -21,7 +21,7 @@ foldhash = "0.2"
 risex-abi.workspace = true
 rise-source.workspace = true
 criterion = "0.7"
-risex-store.workspace = true
+rise-store.workspace = true
 risex-testkit.workspace = true
 proptest = "1"
 

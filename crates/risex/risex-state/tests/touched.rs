@@ -441,14 +441,14 @@ fn the_lists_are_not_in_a_snapshot() {
     // the other.
     assert_eq!(on, off);
     let bytes = |s: &State| {
-        risex_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, s)
+        rise_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, s)
             .unwrap()
             .1
     };
     let encoded = bytes(&on);
     assert_eq!(encoded.len(), bytes(&off).len());
     let (_, decoded) =
-        risex_store::decode::<risex_state::state::State>(&encoded, &risex_state::reducer_version())
+        rise_store::decode::<risex_state::state::State>(&encoded, &risex_state::reducer_version())
             .unwrap();
     assert_eq!(decoded, off);
     assert!(!decoded.reporting());

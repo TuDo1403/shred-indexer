@@ -34,7 +34,7 @@ rise-order.workspace = true
 risex-reducer.workspace = true
 rise-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
-risex-store.workspace = true
+rise-store.workspace = true
 risex-views.workspace = true
 serde.workspace = true
 serde_json.workspace = true

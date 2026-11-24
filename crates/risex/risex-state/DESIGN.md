@@ -13,9 +13,9 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 
 - **Depends on** (`Cargo.toml`): `risex-abi` (event decoding and the `Event` type), `alloy` primitives,
   `foldhash` (the hasher of the state's maps), `serde`, `thiserror`. The dev-dependencies `rise-source`,
-  `risex-store`, `risex-testkit`, `proptest` and `criterion` are for tests and the benchmark only; the
+  `rise-store` (the moved snapshot tests), `risex-testkit`, `proptest` and `criterion` are for tests and the benchmark only; the
   comment in `Cargo.toml` says the library stays free of I/O crates.
-- **Used by** (the `Cargo.toml` files that name it): `risex-views`, `risex-store`, `risex-history`,
+- **Used by** (the `Cargo.toml` files that name it): `risex-views`, `risex-history`,
   `risex-index`, `risex-config`, and the binaries `risex-indexer` and `risex-audit`.
 - **Pure**: no I/O, no clocks, no floats (`src/lib.rs`). The one input no event carries is the block
   timestamp, which the caller passes with `State::begin_block` (`src/state.rs`, `src/oracle.rs`).
@@ -27,7 +27,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 
 | File | Responsibility |
 |---|---|
-| `src/lib.rs` | Module list, the `HashMap`/`HashSet` aliases on `foldhash`, `VERSION`, `STATE_REVISION` |
+| `src/lib.rs` | Module list, the `HashMap`/`HashSet` aliases on `foldhash`, `VERSION`, `STATE_REVISION`, `CONTRACTS_TAG` and `reducer_version()` (the string a snapshot records: `"<VERSION>+contracts-<tag>+state-<revision>"`, passed to `rise-store`) |
 | `src/state.rs` | `State`, `Contracts`, `Market`, `Funding`, `FeeTier`; getters, seeding setters, the reporting setters every write goes through |
 | `src/reduce.rs` | `State::apply`, `apply_tx`, `end_tx`; the taker accumulator; `ReduceError`, `TxReport`, `TxError`, `Inexact`, `Applied` |
 | `src/position.rs` | `Position` and `Position::apply_fill`, the single transition that writes a position (R§2.0) |
@@ -45,7 +45,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 | `src/touched.rs` | `Touched` and `Report<T>` |
 | `src/ids.rs` | `Side`, `WideOrderId`, `RestingOrderId` bit layouts (R§1.2, R§1.4) |
 | `src/math.rs` | `WAD`, `MathError` |
-| `src/fixture.rs` | A state for pinning the snapshot encoding in `risex-store`'s tests; compiled only with the feature `fixture` |
+| `src/fixture.rs` | A state for pinning the snapshot encoding in `tests/snapshot.rs`; compiled only with the feature `fixture` |
 | `src/sol.rs`, `src/sol/*.rs` | One module per Solidity library, one function per Solidity function: `FixedPointMathLib` (Solady 0.1.26), `LibConstant`, `LibMarginTotals`, `LibMarkPrice`, `LibMathHelper`, `LibOrderBookQuote`, `LibPerpsFee`, `LibPerpsMarginMath`, `LibPerpsRiskResolution`, `LibStepMath`, `LibTick` |
 
 R§, Q§ and M§ cite [`settled-state-transitions`](../../../docs/research/2026-11-settled-state-transitions.md),
@@ -195,7 +195,7 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
 | Derived values and reports are not encoded, not compared, not cloned | `src/book/derived.rs`, `src/touched.rs` | `tests/pending_view.rs`, `tests/order_totals.rs` |
 | No mark for a market that is not seeded; `OracleData` of a seeded market equals the mirror | `src/oracle.rs`, `src/reduce.rs` | `tests/reduce_oracle.rs` |
 | Every write of a field the margin fold reads is reported while reporting is on | setters in `src/state.rs` | `tests/touched.rs`, [`liquidatable-monitor`](../../../docs/audit/2026-11-liquidatable-monitor.md) §1 |
-| The encoding of `State` changes only with `STATE_REVISION` | `src/lib.rs` | `crates/rise/risex-store/tests/snapshot.rs` |
+| The encoding of `State` changes only with `STATE_REVISION` | `src/lib.rs` | `tests/snapshot.rs` |
 | Every `@sol` citation names a Solidity item unchanged at the pin | `audit/mirror.lock` | `risex-audit mirror`, [`contract-mirror`](../../../docs/audit/2026-11-contract-mirror.md) §4 |
 
 ## Decisions
@@ -264,7 +264,7 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
 
 ## Tests and proofs
 
-Tests (`tests/`): `apply_fill.rs` (each branch and rounding rule of R§2.0); `apply_tx.rs` and the five
+Tests (`tests/`): `snapshot.rs` and `damaged.rs` (the snapshot file of `rise-store` read and written with this crate's reducer string: the pin of the encoding, each refusal, damaged bytes); `apply_fill.rs` (each branch and rounding rule of R§2.0); `apply_tx.rs` and the five
 `reduce_*.rs` (events through the reducer); `flip_slices.rs` (a level settled in slices);
 `book_model.rs`, `book_events.rs`, `book_settle.rs`, `book_orders.rs` (the queue, the walk, the owner
 index); `projection.rs`, `gaps.rs`, `oracle.rs`, `margin.rs`, `ids.rs`; `touched.rs` (one test per way

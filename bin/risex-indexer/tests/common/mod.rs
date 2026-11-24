@@ -162,7 +162,7 @@ pub async fn run_from_logged(
     log: Option<LogHandle>,
 ) -> eyre::Result<RunReport> {
     let snapshot = own_snapshot(dir);
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,
@@ -347,7 +347,7 @@ pub fn lines(dir: &Path) -> Vec<serde_json::Value> {
 
 /// The sealed state the run wrote.
 pub fn written(dir: &Path) -> State {
-    risex_store::read::<risex_state::state::State>(
+    rise_store::read::<risex_state::state::State>(
         &dir.join("out.snap"),
         &risex_state::reducer_version(),
     )

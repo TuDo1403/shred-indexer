@@ -40,7 +40,7 @@ async fn run_over(
     every: u64,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,
@@ -94,7 +94,7 @@ async fn the_full_set_is_of_the_last_multiple_and_holds_the_sealed_records_of_th
         "the ring's run"
     );
     // The run ended at that block, so the sealed state it wrote is the state the full set is of.
-    let (_, ended) = risex_store::read::<risex_state::state::State>(
+    let (_, ended) = rise_store::read::<risex_state::state::State>(
         &dir.path().join("out.snap"),
         &risex_state::reducer_version(),
     )

@@ -31,7 +31,7 @@ pub struct Who {
 
 /// Each user id the snapshot knows.
 pub fn run(args: &WhoisArgs) -> eyre::Result<BTreeMap<u32, Who>> {
-    let (_, state) = risex_store::read::<risex_state::state::State>(
+    let (_, state) = rise_store::read::<risex_state::state::State>(
         &args.snapshot,
         &risex_state::reducer_version(),
     )

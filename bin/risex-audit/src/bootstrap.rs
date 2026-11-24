@@ -74,7 +74,7 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     let (state, mut report) = import_state(&mut storage, &ctx)?;
     report.requests = storage.requests();
     report.seconds = started.elapsed().as_secs();
-    risex_store::write(
+    rise_store::write(
         &args.out,
         &risex_state::reducer_version(),
         emitters.chain_id(),

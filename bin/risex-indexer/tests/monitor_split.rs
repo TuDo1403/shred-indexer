@@ -93,7 +93,7 @@ async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
     };
     let options = monitored(dir.path(), OnError::Continue);
     let snapshot = own_snapshot(dir.path());
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,

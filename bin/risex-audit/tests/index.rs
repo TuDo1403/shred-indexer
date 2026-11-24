@@ -245,7 +245,7 @@ fn anchor_with_user_six(dir: &Path) {
     });
     state.register(a(6), 6);
     let path = dir.join("start-9.snap");
-    risex_store::write(
+    rise_store::write(
         &path,
         &risex_state::reducer_version(),
         4153,
@@ -295,7 +295,7 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
         });
         state.register(a(5), 55);
         let path = conflict.path().join("start-9.snap");
-        risex_store::write(
+        rise_store::write(
             &path,
             &risex_state::reducer_version(),
             4153,

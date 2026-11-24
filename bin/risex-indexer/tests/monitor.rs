@@ -108,7 +108,7 @@ async fn run_over(
     options: &RunOptions,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,
@@ -141,7 +141,7 @@ async fn run_over(
 /// How many units a full pass of the state the run ended with finds that are not healthy.
 fn unhealthy_in(dir: &Path) -> u64 {
     let (_, state) =
-        risex_store::read::<State>(&dir.join("out.snap"), &risex_state::reducer_version()).unwrap();
+        rise_store::read::<State>(&dir.join("out.snap"), &risex_state::reducer_version()).unwrap();
     risex_views::unhealthy(&risex_views::sweep(&state)).len() as u64
 }
 
@@ -292,12 +292,12 @@ async fn without_the_flag_nothing_changes() {
     assert_eq!(off.stats, on.stats);
     assert_eq!(off.reducer_errors, on.reducer_errors);
     assert_eq!(off.states_equal, on.states_equal);
-    let (_, a) = risex_store::read::<State>(
+    let (_, a) = rise_store::read::<State>(
         &plain.path().join("out.snap"),
         &risex_state::reducer_version(),
     )
     .unwrap();
-    let (_, b) = risex_store::read::<State>(
+    let (_, b) = rise_store::read::<State>(
         &monitored.path().join("out.snap"),
         &risex_state::reducer_version(),
     )

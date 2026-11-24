@@ -34,17 +34,17 @@ impl RunPaths {
     /// Takes the locks a run writes under: the log directory's (its open segment has one writer) and the
     /// snapshot's own (its temporary file is shared). Held until the result is dropped; a second run on the
     /// same files is refused, and a lock a dead process held is not one.
-    pub fn lock(&self) -> eyre::Result<Vec<risex_store::FileLock>> {
+    pub fn lock(&self) -> eyre::Result<Vec<rise_store::FileLock>> {
         // The monitor opens its output here before the run writes anything: a first start must not fail on it.
         std::fs::create_dir_all(&self.out)
             .wrap_err_with(|| format!("creating {}", self.out.display()))?;
         let mut held = Vec::new();
         if let Some(log) = &self.log {
-            held.push(risex_store::FileLock::acquire(&log.join("LOCK"))?);
+            held.push(rise_store::FileLock::acquire(&log.join("LOCK"))?);
         }
         let mut snapshot = self.out_snapshot.as_os_str().to_owned();
         snapshot.push(".lock");
-        held.push(risex_store::FileLock::acquire(Path::new(&snapshot))?);
+        held.push(rise_store::FileLock::acquire(Path::new(&snapshot))?);
         Ok(held)
     }
 }

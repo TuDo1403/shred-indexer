@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 
 use rise_log::LogError;
-use risex_store::StoreError;
+use rise_store::StoreError;
 
 mod apply;
 mod coverage;

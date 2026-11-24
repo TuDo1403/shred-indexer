@@ -65,12 +65,12 @@ async fn a_replay_from_a_packed_log_ends_in_the_state_of_a_replay_from_the_recor
         (files.blocks, files.txs, files.errors)
     );
 
-    let (_, left) = risex_store::read::<risex_state::state::State>(
+    let (_, left) = rise_store::read::<risex_state::state::State>(
         &dir.path().join("files.snap"),
         &risex_state::reducer_version(),
     )
     .unwrap();
-    let (header, right) = risex_store::read::<risex_state::state::State>(
+    let (header, right) = rise_store::read::<risex_state::state::State>(
         &dir.path().join("log.snap"),
         &risex_state::reducer_version(),
     )

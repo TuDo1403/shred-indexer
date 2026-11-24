@@ -238,7 +238,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
     let blocks = blocks(10);
     let shreds = shreds(&blocks);
     let snapshot = own_snapshot(dir.path());
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,
@@ -296,7 +296,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
     let history = risex_history::snapshots_dir(&dir.path().join("log"));
     for block in [102, 105, 108] {
         let file = std::fs::read(history.join(format!("{block}.snap.zst"))).unwrap();
-        let (header, held) = risex_store::decode::<risex_state::state::State>(
+        let (header, held) = rise_store::decode::<risex_state::state::State>(
             &zstd::decode_all(&file[..]).unwrap(),
             &risex_state::reducer_version(),
         )
@@ -304,7 +304,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
         assert_eq!(header.block, block);
         assert_eq!(held, at(block), "history snapshot {block}");
     }
-    let (header, last) = risex_store::read::<risex_state::state::State>(
+    let (header, last) = rise_store::read::<risex_state::state::State>(
         &dir.path().join("out.snap"),
         &risex_state::reducer_version(),
     )

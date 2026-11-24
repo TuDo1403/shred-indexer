@@ -89,7 +89,7 @@ impl History {
     /// indexer's own snapshot. A later query inside a range whose point is after that block replays from
     /// it, which is shorter than from the anchor. The caller vouches that the state is the one the log gives;
     /// a state outside every range is never used, so there is nothing to check here.
-    pub fn offer(&self, header: &risex_store::Header, state: &State) {
+    pub fn offer(&self, header: &rise_store::Header, state: &State) {
         let Ok(mut cache) = self.cache.lock() else {
             return;
         };
@@ -190,7 +190,7 @@ impl History {
         let raw = zstd::decode_all(&bytes[..])
             .map_err(|error| skipped(&error))
             .ok()?;
-        let (header, state) = risex_store::decode::<State>(&raw, &risex_state::reducer_version())
+        let (header, state) = rise_store::decode::<State>(&raw, &risex_state::reducer_version())
             .map_err(|error| skipped(&error))
             .ok()?;
         if header.block != block {
@@ -259,7 +259,7 @@ impl History {
     fn anchor_end(&self, range: StateRange) -> Result<End, HistoryError> {
         let path = anchors_dir(&self.dir).join(format!("{}.snap", range.anchor));
         let (header, state) =
-            risex_store::read_compatible::<State>(&path, &risex_state::reducer_version()).map_err(
+            rise_store::read_compatible::<State>(&path, &risex_state::reducer_version()).map_err(
                 |error| HistoryError::Anchor {
                     path: path.clone(),
                     why: error.to_string(),

@@ -3955,6 +3955,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-store"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "bincode",
+ "serde",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "risex-abi"
 version = "0.1.0"
 dependencies = [
@@ -3973,11 +3984,11 @@ dependencies = [
  "alloy",
  "rise-log",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-history",
  "risex-index",
  "risex-state",
- "risex-store",
  "risex-views",
  "serde",
  "serde_json",
@@ -3997,6 +4008,7 @@ dependencies = [
  "rise-log",
  "rise-order",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-config",
  "risex-history",
@@ -4005,7 +4017,6 @@ dependencies = [
  "risex-layout",
  "risex-reducer",
  "risex-state",
- "risex-store",
  "risex-views",
  "serde",
  "serde_json",
@@ -4051,10 +4062,10 @@ dependencies = [
  "gungraun",
  "rise-order",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-feed",
  "risex-state",
- "risex-store",
  "risex-testkit",
  "risex-views",
  "serde_json",
@@ -4069,9 +4080,9 @@ dependencies = [
  "bincode",
  "rise-log",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-state",
- "risex-store",
  "serde",
  "serde_json",
  "tempfile",
@@ -4106,10 +4117,10 @@ dependencies = [
  "proptest",
  "rise-log",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-history",
  "risex-state",
- "risex-store",
  "rocksdb",
  "serde",
  "tempfile",
@@ -4130,6 +4141,7 @@ dependencies = [
  "rise-log",
  "rise-order",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-api",
  "risex-config",
@@ -4141,7 +4153,6 @@ dependencies = [
  "risex-monitor",
  "risex-reducer",
  "risex-state",
- "risex-store",
  "risex-testkit",
  "risex-views",
  "serde",
@@ -4210,21 +4221,10 @@ dependencies = [
  "foldhash",
  "proptest",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-state",
- "risex-store",
  "risex-testkit",
- "serde",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "risex-store"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "bincode",
  "serde",
  "tempfile",
  "thiserror",
@@ -4237,8 +4237,8 @@ dependencies = [
  "alloy",
  "rise-log",
  "rise-source",
+ "rise-store",
  "risex-state",
- "risex-store",
  "risex-views",
 ]
 
@@ -4252,9 +4252,9 @@ dependencies = [
  "proptest",
  "rise-plugin",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-state",
- "risex-store",
  "risex-testkit",
 ]
 

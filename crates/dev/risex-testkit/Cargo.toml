@@ -17,5 +17,5 @@ alloy = { workspace = true, features = ["std"] }
 rise-log.workspace = true
 rise-source.workspace = true
 risex-state.workspace = true
-risex-store.workspace = true
+rise-store.workspace = true
 risex-views.workspace = true

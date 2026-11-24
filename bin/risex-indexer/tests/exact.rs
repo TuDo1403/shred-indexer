@@ -195,7 +195,7 @@ async fn follow_blocks(
     chain: &Chain,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
-    risex_store::write(
+    rise_store::write(
         &snapshot,
         &risex_state::reducer_version(),
         4153,

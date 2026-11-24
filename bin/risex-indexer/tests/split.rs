@@ -9,15 +9,16 @@ use std::{future::pending, path::Path, time::Duration};
 
 use alloy::primitives::{Address, B256};
 use common::{
-    ALICE, POLL, PanicsPast, SNAPSHOT_HASH, START, SlowBook, VecSource, blocks,
-    blocks_opening_a_market, deposit, log_config, options, own_snapshot, paths, run_from_logged,
-    run_started, shreds, state, with_snapshot_block, written,
+    ALICE, POLL, PanicsPast, RunReport, SNAPSHOT_HASH, START, SlowBook, VecSource, blocks,
+    blocks_opening_a_market, deposit, glue, log_config, options, own_snapshot, paths,
+    run_from_logged, run_started, shreds, state, with_snapshot_block, written,
 };
 use rise_order::{Follower, Orderer};
 use rise_source::{Block, TxLogs, shred::Shred};
 use risex_dapp::Risex;
 use risex_indexer::{
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
+    glue::BookConfigs,
+    run::{OnError, RunOptions, RunPaths},
     start::choose_start,
 };
 
@@ -50,7 +51,7 @@ async fn run_over(
     blocks: &[Block],
     shreds: Vec<Shred>,
     options: &RunOptions,
-    books: &SlowBook,
+    books: SlowBook,
     log: Option<rise_log::LogHandle>,
 ) -> RunReport {
     let source = VecSource {
@@ -58,9 +59,18 @@ async fn run_over(
         latency: POLL,
     };
     let stop = tokio::time::sleep(Duration::from_secs(20));
-    run_from_logged(dir, source, shreds, options, books, stop, pending(), log)
-        .await
-        .unwrap()
+    run_from_logged(
+        dir,
+        source,
+        shreds,
+        options,
+        glue(books),
+        stop,
+        pending(),
+        log,
+    )
+    .await
+    .unwrap()
 }
 
 /// The sealed state the split writes is the reference follower's, rollback and completed block included.
@@ -86,7 +96,7 @@ async fn the_split_ends_where_the_follower_does() {
         ..options()
     };
     let books = SlowBook(Duration::ZERO);
-    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, &books, None).await;
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, books, None).await;
     let reference = reference(&blocks, &shreds);
     assert_eq!(written(dir.path()), reference.sealed().state);
     assert!(report.states_equal);
@@ -108,15 +118,7 @@ async fn a_rollback_waits_for_the_sealed_side() {
     sent[3].txs = vec![deposit(0x22, ALICE)];
     let shreds = shreds(&sent);
     let books = SlowBook(GRID_CHECK);
-    let report = run_over(
-        dir.path(),
-        &blocks,
-        shreds.clone(),
-        &options(),
-        &books,
-        None,
-    )
-    .await;
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options(), books, None).await;
     let reference = reference(&blocks, &shreds);
     assert_eq!(report.stats.rollbacks, 1);
     assert_eq!(report.stopped_on, None);
@@ -139,7 +141,7 @@ async fn nothing_after_a_stop_cause_is_applied_or_logged() {
     let log = rise_log::spawn(log_config(dir.path())).unwrap();
     let books = SlowBook(GRID_CHECK);
     let shreds = shreds(&blocks);
-    let report = run_over(dir.path(), &blocks, shreds, &options(), &books, Some(log)).await;
+    let report = run_over(dir.path(), &blocks, shreds, &options(), books, Some(log)).await;
     assert_eq!(report.stopped_on.as_ref().map(|s| s.block), Some(N));
     assert_eq!(report.end_block, N);
     assert_eq!(report.blocks, 3);
@@ -164,7 +166,7 @@ async fn a_full_queue_makes_the_pending_side_wait() {
         ..options()
     };
     let books = SlowBook(GRID_CHECK);
-    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, &books, None).await;
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, books, None).await;
     let reference = reference(&blocks, &shreds);
     assert_eq!(report.blocks, 20);
     assert_eq!(report.end_block, START + 19);
@@ -188,7 +190,7 @@ async fn a_failure_of_the_pending_side_is_the_run_s_error() {
         PanicsPast(with_snapshot_block(blocks(3))),
         Vec::new(),
         &options(),
-        &SlowBook(Duration::ZERO),
+        glue(SlowBook(Duration::ZERO)),
         pending(),
         pending(),
         Some(log),
@@ -216,7 +218,7 @@ async fn a_sealed_queue_of_nothing_is_refused() {
         },
         Vec::new(),
         &options,
-        &SlowBook(Duration::ZERO),
+        glue(SlowBook(Duration::ZERO)),
         pending(),
         pending(),
         None,
@@ -270,7 +272,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
         source,
         shreds.clone(),
         &options,
-        &SlowBook(Duration::ZERO),
+        glue(SlowBook(Duration::ZERO)),
         stop,
         pending(),
         Some(log),
@@ -333,7 +335,7 @@ async fn a_stop_cause_with_a_silent_chain_ends_the_run_at_once() {
         source,
         shreds(&blocks),
         &options,
-        &SlowBook(Duration::ZERO),
+        glue(SlowBook(Duration::ZERO)),
         pending(),
         pending(),
         None,
@@ -377,7 +379,7 @@ async fn a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished()
         source,
         shreds(&blocks),
         &options,
-        &PanicBook,
+        glue(PanicBook),
         tokio::time::sleep(Duration::from_secs(20)),
         pending(),
         Some(log),

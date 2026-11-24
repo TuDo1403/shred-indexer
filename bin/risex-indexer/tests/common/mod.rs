@@ -24,12 +24,16 @@ use rise_source::{
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
+    glue::{BookConfigs, RisexGlue},
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
+    run::{OnError, RunOptions, RunPaths, run},
     start::{Start, choose_start},
 };
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
+
+/// What a RISEx run reports.
+pub type RunReport = risex_indexer::glue::Report;
 
 pub const START: u64 = 100;
 pub const POLL: Duration = Duration::from_millis(10);
@@ -123,16 +127,23 @@ pub fn options() -> RunOptions {
         history_every: 0,
         feed_full_every: 0,
         poll: POLL,
-        tracked: Emitters::parse(&format!(
-            "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
-        ))
-        .unwrap(),
-        versions: no_implementations(),
-        monitor: None,
         sealed_queue: 1_024,
         pending_thread: false,
-        exact: None,
     }
+}
+
+/// The collateral manager and the perps manager are tracked.
+pub fn tracked() -> Emitters {
+    Emitters::parse(&format!(
+        "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
+    ))
+    .unwrap()
+}
+
+/// The glue of a run that reads the chain through `books`: [`tracked`] contracts, [`no_implementations`], no
+/// monitor and no exact settling.
+pub fn glue<B>(books: B) -> RisexGlue<B> {
+    RisexGlue::new(books, tracked(), no_implementations())
 }
 
 /// A versions file of one entry from block 0 that lists no implementation: any upgrade of a tracked proxy
@@ -167,7 +178,7 @@ pub async fn run_from_logged(
     source: impl BlockSource + Send + 'static,
     shreds: Vec<Shred>,
     options: &RunOptions,
-    grids: &impl BookConfigs,
+    glue: RisexGlue<impl BookConfigs + Send + Sync + 'static>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
@@ -190,7 +201,7 @@ pub async fn run_from_logged(
         source,
         shreds,
         options,
-        grids,
+        glue,
         stop,
         hurry,
         log,
@@ -207,7 +218,7 @@ pub async fn run_started(
     source: impl BlockSource + Send + 'static,
     shreds: Vec<Shred>,
     options: &RunOptions,
-    grids: &impl BookConfigs,
+    glue: RisexGlue<impl BookConfigs + Send + Sync + 'static>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
@@ -228,7 +239,15 @@ pub async fn run_started(
     // Boxed: the run's future is about 70 KB, and boxing keeps the debug build's frames inside the 2 MiB
     // stack of a test thread.
     Box::pin(run(
-        paths, options, start, rx, source, grids, stop, hurry, log,
+        paths,
+        options,
+        start,
+        rx,
+        source,
+        Arc::new(glue),
+        stop,
+        hurry,
+        log,
     ))
     .await
 }
@@ -367,6 +386,7 @@ pub fn written(dir: &Path) -> State {
 }
 
 /// An order book that stores every market on the grid `(5, 6)` and answers after `self.0`.
+#[derive(Clone, Copy)]
 pub struct SlowBook(pub Duration);
 
 impl BookConfigs for SlowBook {

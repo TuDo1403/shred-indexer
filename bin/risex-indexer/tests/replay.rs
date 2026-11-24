@@ -17,7 +17,8 @@ use rise_history::Coverage;
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
-use risex_indexer::{backfill::replay, run::BookConfigs};
+use risex_indexer::backfill::replay;
+use risex_indexer::glue::BookConfigs;
 
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
     TxLogs {

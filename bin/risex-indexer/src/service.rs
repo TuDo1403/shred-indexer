@@ -18,15 +18,19 @@ use std::{
 };
 
 use eyre::WrapErr;
+use rise_engine::{
+    glue::Sound,
+    start::{Start, find_start},
+    stopped::Stopped,
+};
 use rise_history::{Coverage, Stop};
-use risex_index::INDEX_DIR;
+use rise_plugin::Dapp;
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
 use crate::{
+    options::RunReport,
     recovery::{Begin, Budget, Policy, begin},
-    run::{RunReport, Stopped},
-    start::{Start, find_start},
     status::{ServiceFigures, Status},
 };
 
@@ -63,17 +67,17 @@ impl DataDir {
     }
 
     /// Whether the directory is truly empty as far as a start is concerned: no snapshot and nothing in the log
-    /// directory but the lock this process holds and the index store, which a second container (`shred-indexer
-    /// index`) makes the moment it starts and which is derived from segments that are not there. Anything
-    /// unreadable counts as something there: an import must never be the answer to a directory that could not
-    /// be looked at.
-    pub fn is_empty(&self) -> bool {
+    /// directory but the lock this process holds and `derived`, the directory of what a second container
+    /// (`shred-indexer index`) makes the moment it starts and which is derived from segments that are not
+    /// there. Anything unreadable counts as something there: an import must never be the answer to a directory
+    /// that could not be looked at.
+    pub fn is_empty(&self, derived: &str) -> bool {
         if self.snapshot().exists() {
             return false;
         }
         match std::fs::read_dir(self.log()) {
             Ok(mut entries) => entries.all(|entry| {
-                entry.is_ok_and(|e| e.file_name() == "LOCK" || e.file_name() == INDEX_DIR)
+                entry.is_ok_and(|e| e.file_name() == "LOCK" || e.file_name() == derived)
             }),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         }
@@ -183,26 +187,72 @@ impl Service {
     }
 }
 
+/// What the loop needs to know of a run that ended.
+pub trait Ended {
+    /// The cause the run ended itself on, if it did.
+    fn stopped_on(&self) -> Option<&Stopped>;
+    /// Sealed blocks the run applied.
+    fn blocks(&self) -> u64;
+    /// The block the run's state is as of.
+    fn end_block(&self) -> u64;
+    /// The exit code the run asks for.
+    fn exit_code(&self) -> u8;
+}
+
+impl<R: Sound, M: Sound> Ended for RunReport<R, M> {
+    fn stopped_on(&self) -> Option<&Stopped> {
+        self.stopped_on.as_ref()
+    }
+
+    fn blocks(&self) -> u64 {
+        self.blocks
+    }
+
+    fn end_block(&self) -> u64 {
+        self.end_block
+    }
+
+    fn exit_code(&self) -> u8 {
+        Self::exit_code(self)
+    }
+}
+
 /// What the loop needs from outside.
 pub trait Engine {
+    /// The dapp the engine runs.
+    type Dapp: Dapp;
+    /// What one run reports.
+    type Report: Ended;
+
+    /// The contracts labels of the event log's segments that carry state for the dapp.
+    fn history_labels(&self) -> &'static [&'static str];
+
+    /// The directory in the log directory that is derived data, not state (see [`DataDir::is_empty`]).
+    fn derived_dir(&self) -> &str;
+
     /// Imports the chain's state at its newest block into the data directory's snapshot and starts from it. A
     /// future that is dropped (the process was told to stop) leaves the snapshot as it was.
-    fn import(&mut self) -> impl Future<Output = eyre::Result<Start>>;
+    fn import(&mut self) -> impl Future<Output = eyre::Result<Start<<Self::Dapp as Dapp>::State>>>;
 
     /// Runs from `start` until `signals` count a reason to stop, or until the run ends itself.
     fn run(
         &mut self,
-        start: Start,
+        start: Start<<Self::Dapp as Dapp>::State>,
         signals: watch::Receiver<u32>,
-    ) -> impl Future<Output = eyre::Result<RunReport>>;
+    ) -> impl Future<Output = eyre::Result<Self::Report>>;
 }
 
 /// The state on disk, what the start table makes of it, and the budget it was made with.
-async fn decide(data: &DataDir, policy: Policy) -> eyre::Result<(Option<Start>, Begin)> {
+async fn decide<E: Engine>(
+    engine: &E,
+    data: &DataDir,
+    policy: Policy,
+) -> eyre::Result<(Option<Start<<E::Dapp as Dapp>::State>>, Begin)> {
     let (own, log) = (data.snapshot(), data.log());
+    let labels = engine.history_labels();
     let found = {
         let (own, log) = (own.clone(), log.clone());
-        tokio::task::spawn_blocking(move || find_start(Some(&own), Some(&log)))
+        tokio::task::spawn_blocking(move || find_start::<E::Dapp>(Some(&own), Some(&log), labels))
             .await
             .wrap_err("choosing the starting state")??
     };
@@ -213,7 +263,7 @@ async fn decide(data: &DataDir, policy: Policy) -> eyre::Result<(Option<Start>, 
     let budget = Budget::load(&data.recovery())?;
     let how = begin(
         found.as_ref().map(|start| start.header.block),
-        data.is_empty(),
+        data.is_empty(engine.derived_dir()),
         &stops,
         policy,
         &budget,
@@ -232,8 +282,8 @@ async fn park(service: &Service, signals: &watch::Receiver<u32>, why: String) ->
 }
 
 /// How an import ended.
-enum Imported {
-    Start(Box<Start>),
+enum Imported<S> {
+    Start(Box<Start<S>>),
     /// The process was told to stop while it ran.
     Signalled,
     Failed(String),
@@ -247,7 +297,7 @@ async fn import<E: Engine>(
     service: &Service,
     signals: &watch::Receiver<u32>,
     reimport: bool,
-) -> Imported {
+) -> Imported<<E::Dapp as Dapp>::State> {
     service.set_phase(Phase::Importing { reimport });
     tokio::select! {
         result = engine.import() => match result {
@@ -284,7 +334,7 @@ pub async fn serve<E: Engine>(
         // The decision may replay a long log on a blocking thread: a signal does not wait for it. The thread is
         // left behind; `main` ends the process.
         let decided = tokio::select! {
-            decided = decide(data, policy) => decided,
+            decided = decide(engine, data, policy) => decided,
             () = counted(signals.clone(), 1) => return Ok(0),
         };
         let (found, how) = match decided {
@@ -332,15 +382,15 @@ pub async fn serve<E: Engine>(
         };
         service.set_phase(Phase::Running);
         let report = engine.run(start, signals.clone()).await?;
-        if let Some(stopped) = report.stopped_on {
+        if let Some(stopped) = report.stopped_on() {
             error!(block = stopped.block, tx = %stopped.tx_hash, cause = %stopped.cause, "the run stopped on a cause");
-            caused = Some(stopped);
+            caused = Some(stopped.clone());
             continue;
         }
         if *signals.borrow() > 0 {
             info!(
-                blocks = report.blocks,
-                end_block = report.end_block,
+                blocks = report.blocks(),
+                end_block = report.end_block(),
                 "stopped"
             );
             return Ok(0);
@@ -362,7 +412,7 @@ async fn reimport<E: Engine>(
     service: &Service,
     signals: &watch::Receiver<u32>,
     stop: &Stop,
-) -> eyre::Result<Imported> {
+) -> eyre::Result<Imported<<E::Dapp as Dapp>::State>> {
     // Aside first: a state that cannot be kept must not cost a unit of the budget.
     data.keep_aside(stop)
         .wrap_err("keeping the stopped state aside")?;

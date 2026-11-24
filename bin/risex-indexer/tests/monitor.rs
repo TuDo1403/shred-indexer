@@ -16,14 +16,15 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, CM, POLL, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, lines, monitor_options,
-    paths, shreds, with_snapshot_block,
+    ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue, lines,
+    monitor_options, paths, shreds, with_snapshot_block,
 };
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunReport},
+    run::{OnError, RunOptions},
     start::choose_start,
 };
 use risex_state::state::State;
@@ -83,11 +84,19 @@ impl BookConfigs for NoGrids {
     }
 }
 
-fn options(monitor: Option<MonitorOptions>) -> RunOptions {
-    RunOptions {
-        on_error: OnError::Continue,
+/// What a run here is given: its options, and the monitor's.
+struct Setup {
+    run: RunOptions,
+    monitor: Option<MonitorOptions>,
+}
+
+fn options(monitor: Option<MonitorOptions>) -> Setup {
+    Setup {
+        run: RunOptions {
+            on_error: OnError::Continue,
+            ..common::options()
+        },
         monitor,
-        ..common::options()
     }
 }
 
@@ -105,7 +114,7 @@ async fn run_over(
     dir: &Path,
     blocks: Vec<Block>,
     shreds: Vec<rise_source::shred::Shred>,
-    options: &RunOptions,
+    options: &Setup,
 ) -> RunReport {
     let snapshot = dir.join("in.snap");
     rise_store::write(
@@ -128,8 +137,8 @@ async fn run_over(
         start,
         source,
         shreds,
-        options,
-        &NoGrids,
+        &options.run,
+        glue(NoGrids).with_monitor(options.monitor.clone()),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,

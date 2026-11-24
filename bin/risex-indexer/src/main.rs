@@ -26,6 +26,7 @@ use rise_source::{
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
     books::OrderBook,
+    glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
     monitor::MonitorOptions,
     run::{OnError, RunOptions},
@@ -148,6 +149,25 @@ struct BackfillArgs {
     history_every: u64,
 }
 
+/// What a run does when the sealed state can no longer be trusted: the flag's values for [`OnError`].
+#[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
+enum OnErrorArg {
+    /// End the run at once, without writing the state.
+    #[default]
+    Stop,
+    /// Record it and go on: a verification run has to see everything that goes wrong.
+    Continue,
+}
+
+impl From<OnErrorArg> for OnError {
+    fn from(arg: OnErrorArg) -> Self {
+        match arg {
+            OnErrorArg::Stop => Self::Stop,
+            OnErrorArg::Continue => Self::Continue,
+        }
+    }
+}
+
 #[derive(Debug, Args)]
 struct RunArgs {
     /// Config file naming the chain the endpoints must serve.
@@ -176,7 +196,7 @@ struct RunArgs {
     /// unconfirmed grid of a new market does: `stop` ends the run with exit code 2 and writes no
     /// snapshot, `continue` records it and goes on.
     #[arg(long, value_enum, default_value_t)]
-    on_error: OnError,
+    on_error: OnErrorArg,
     /// Also write the sealed state to `--out-snapshot` every this many sealed blocks while running, so
     /// that a process that dies leaves a recent snapshot. 0 writes it at the end only.
     #[arg(long, default_value_t = 600)]
@@ -468,7 +488,7 @@ async fn live_run(
     stats: Arc<StreamStats>,
     status: Option<Arc<Status>>,
     signals: watch::Receiver<u32>,
-) -> eyre::Result<risex_indexer::run::RunReport> {
+) -> eyre::Result<Report> {
     let versions = Versions::load(&args.versions, &ctx.emitters)?;
     let log = args
         .log
@@ -485,7 +505,7 @@ async fn live_run(
         })
         .transpose()?;
     let exact = match (&args.layout, &args.roots) {
-        (Some(layout), Some(roots)) => Some(risex_indexer::run::ExactFiles {
+        (Some(layout), Some(roots)) => Some(ExactFiles {
             roots: roots.clone(),
             layout: layout.clone(),
         }),
@@ -496,29 +516,31 @@ async fn live_run(
     };
     let options = RunOptions {
         chain_id: ctx.emitters.chain_id(),
-        on_error: args.on_error,
+        on_error: args.on_error.into(),
         snapshot_every: args.snapshot_every,
         history_every: args.history_every,
         feed_full_every: args.feed_full_every,
         poll: SEALED_POLL,
-        tracked: ctx.emitters.clone(),
-        versions,
-        monitor: args.monitor.then(|| MonitorOptions {
-            shards: usize::try_from(args.shards).unwrap_or(1),
-            wake: !args.monitor_no_wake,
-            queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
-            shard_queue: SHARD_QUEUE,
-            batch: usize::try_from(args.monitor_batch).unwrap_or(32),
-            out: args.monitor_out.clone(),
-            hold: None,
-            shard_hold: None,
-            feed: args.feed.clone().map(|path| (path, args.feed_size)),
-        }),
         sealed_queue: SEALED_QUEUE,
         pending_thread: true,
-        exact,
     };
-    let state_changes = if options.exact.is_some() {
+    let monitor = args.monitor.then(|| MonitorOptions {
+        shards: usize::try_from(args.shards).unwrap_or(1),
+        wake: !args.monitor_no_wake,
+        queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
+        shard_queue: SHARD_QUEUE,
+        batch: usize::try_from(args.monitor_batch).unwrap_or(32),
+        out: args.monitor_out.clone(),
+        hold: None,
+        shard_hold: None,
+        feed: args.feed.clone().map(|path| (path, args.feed_size)),
+    });
+    let glue = Arc::new(
+        RisexGlue::new(ctx.books.clone(), ctx.emitters.clone(), versions)
+            .with_monitor(monitor)
+            .with_exact(exact),
+    );
+    let state_changes = if glue.settles_marks() {
         StateChanges::Raw
     } else {
         StateChanges::Skip
@@ -528,7 +550,7 @@ async fn live_run(
     let source =
         risex_indexer::ahead::Ahead::new(RpcSource::new(args.rpc.clone()), CATCH_UP_FETCHES);
     let report = risex_indexer::run::run_with_status(
-        &ctx.paths, &options, start, items, source, &ctx.books, stop, hurry, log, status,
+        &ctx.paths, &options, start, items, source, glue, stop, hurry, log, status,
     )
     .await;
     close().await;

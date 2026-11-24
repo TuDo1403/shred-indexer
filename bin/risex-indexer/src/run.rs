@@ -7,27 +7,27 @@
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 
-use std::{future::Future, path::Path, sync::Arc};
+use std::{future::Future, sync::Arc};
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
-use rise_engine::progress::Progress;
+use rise_engine::start::Start;
+use rise_engine::{
+    glue::{Glue, Observer},
+    progress::Progress,
+};
 use rise_log::{LogHandle, LogStats};
+use rise_plugin::Dapp;
 use rise_source::{BlockSource, shred::StreamItem};
 use rise_store::Header;
-use risex_dapp::{Exact, Risex, write_jsonl};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info};
 
-pub use crate::options::{
-    BookConfigs, ExactFiles, OnError, RunOptions, RunPaths, RunReport, Stopped,
-};
+pub use crate::options::{OnError, ReportOf, RunOptions, RunPaths, RunReport};
 use crate::{
     drive::block_in_time,
-    monitor::Monitor,
-    pending::{PendingEnd, PendingSide, forward, on_thread},
+    pending::{PendingEndOf, PendingSide, forward, on_thread},
     sealed::{SealedEnd, SealedSide},
-    start::Start,
     status::Status,
 };
 
@@ -92,19 +92,19 @@ async fn check_start(
 /// [`drive`]: crate::drive::drive
 // Nine because the start and the log join what a run needs; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
-pub async fn run<B: BlockSource + Send + 'static>(
+pub async fn run<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
-    start: Start,
+    start: Start<D::State>,
     shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
-    books: &impl BookConfigs,
+    glue: Arc<G>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
-) -> eyre::Result<RunReport> {
+) -> eyre::Result<ReportOf<D, G>> {
     run_with_status(
-        paths, options, start, shreds, sealed, books, stop, hurry, log, None,
+        paths, options, start, shreds, sealed, glue, stop, hurry, log, None,
     )
     .await
 }
@@ -116,18 +116,18 @@ pub async fn run<B: BlockSource + Send + 'static>(
     clippy::too_many_lines,
     reason = "one run, start to report: both sides, joined"
 )]
-pub async fn run_with_status<B: BlockSource + Send + 'static>(
+pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
     paths: &RunPaths,
     options: &RunOptions,
-    start: Start,
+    start: Start<D::State>,
     shreds: mpsc::Receiver<StreamItem>,
     mut sealed: B,
-    books: &impl BookConfigs,
+    glue: Arc<G>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
     status: Option<Arc<Status>>,
-) -> eyre::Result<RunReport> {
+) -> eyre::Result<ReportOf<D, G>> {
     let Start {
         header,
         state,
@@ -135,49 +135,39 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         replayed: _,
     } = start;
     let start = check_start(options, &header, &mut sealed).await?;
-    let sealed_state = Risex::new(state);
+    let sealed_state = D::new(state);
     let mut pending_state = sealed_state.clone();
-    let monitor = options
-        .monitor
-        .as_ref()
-        .map(|monitor| Monitor::start(monitor, &mut pending_state.state))
-        .transpose()?;
+    let monitor = glue.begin(&mut pending_state, &sealed_state)?;
     let (to, from) = mpsc::channel(options.sealed_queue);
-    let ring = feed_ring(options, monitor.as_ref());
+    let ring = monitor.as_ref().and_then(Observer::feed);
     let progress = Arc::new(Progress::new(header.block));
     if let Some(status) = &status {
         status.attach(
             Arc::clone(&progress),
-            monitor.as_ref().map(Monitor::live),
-            risex_state::CONTRACTS_TAG,
+            monitor.as_ref().map(Observer::live),
+            glue.contracts_label(),
         );
     }
-    // What a shred's words cannot say, the state remembers: the gaps a mark made it forget.
-    pending_state
-        .state
-        .report_forgotten(options.exact.is_some());
-    // Only the pending side settles from a shred's words: the sealed side reads the node's storage.
-    pending_state.exact = load_exact(options, pending_state.state.contracts())?;
     let pending = PendingSide {
         reducer: pending_state,
         monitor,
+        glue: Arc::clone(&glue),
         to,
         progress: Arc::clone(&progress),
         status: status.clone(),
     };
     let log_ref = log.as_ref();
     let side = SealedSide::new(
-        load_exact(options, sealed_state.state.contracts())?,
         sealed_state,
+        Arc::clone(&glue),
         paths,
         options,
-        books,
         log_ref,
         header,
         Arc::clone(&progress),
     )
     .with_status(status.clone())
-    .with_feed_full(ring);
+    .with_feed_full(ring.as_ref().map(|(path, run)| (path.as_path(), *run)));
     let fetch_on = tokio::runtime::Handle::current();
     let both = async {
         if options.pending_thread {
@@ -229,7 +219,7 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         return Err(error);
     }
 
-    fill_report(&mut report, pending, &sealed, end.0);
+    fill_report::<D, G>(&mut report, pending, &sealed, &glue, end.0);
     // After a stop cause no snapshot is written, and blocks unsealed are no news: the cause is the news.
     if let (Some((first, last)), None) = (report.unsealed, &report.stopped_on) {
         error!(
@@ -240,14 +230,8 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         );
     }
 
-    write_outputs(paths, options, &report, &sealed, end, &progress)?;
+    write_outputs::<D, G>(paths, options, &report, &sealed, &glue, end, &progress)?;
     Ok(report)
-}
-
-/// The ring's path and run, for the full set the sealed side writes beside it.
-fn feed_ring<'a>(options: &'a RunOptions, monitor: Option<&Monitor>) -> Option<(&'a Path, u64)> {
-    let (path, _) = options.monitor.as_ref()?.feed.as_ref()?;
-    Some((path.as_path(), monitor?.feed_run()?))
 }
 
 /// Hands the event log's counters to `status` every five seconds, for as long as it is polled. Never resolves.
@@ -262,20 +246,20 @@ async fn publish_log(status: Option<&Status>, log: Option<&LogHandle>) -> std::c
 }
 
 /// The sealed side's report with what the pending side ended with, and the end block.
-fn fill_report(report: &mut RunReport, pending: PendingEnd, sealed: &Risex, end_block: u64) {
+fn fill_report<D: Dapp, G: Glue<D>>(
+    report: &mut ReportOf<D, G>,
+    pending: PendingEndOf<D, G>,
+    sealed: &D,
+    glue: &G,
+    end_block: u64,
+) {
     report.end_block = end_block;
     report.take_followed(pending.followed);
     report.pending_errors = pending.pending_errors;
-    if let Some(exact) = &pending.reducer.exact {
-        report.exact_patched = exact.patched;
-        report.exact_unpatched = exact.unpatched;
-        report.exact_from_prior = exact.from_prior;
-    }
+    report.dapp = glue.report(&pending.reducer, sealed);
     report.monitor = pending.monitor;
     report.sealed_backlog_max = pending.sealed_backlog_max;
-    report.reducer_errors = sealed.errors;
-    report.inexact.clone_from(&sealed.inexact_counts);
-    report.states_equal = pending.reducer.state == sealed.state;
+    report.states_equal = pending.reducer.state() == sealed.state();
 }
 
 /// Writes the run's report, as the JSON printed on stdout or `{"error": ...}` when the run ended in an error, to
@@ -290,21 +274,11 @@ pub fn write_report_file(out: &std::path::Path, json: &str) {
     }
 }
 
-/// The layout files of the run, read, when it has them.
-fn load_exact(
-    options: &RunOptions,
-    contracts: risex_state::state::Contracts,
-) -> eyre::Result<Option<Exact>> {
-    options
-        .exact
-        .as_ref()
-        .map(|files| Exact::load(&files.roots, &files.layout, contracts))
-        .transpose()
-}
-
 /// What the sealed side ended with, or the error a panic in it is: the pending side and the log writer are
 /// then ended and finished like on any error, and the panic does not unwind through the run.
-async fn guarded(sealed: impl Future<Output = SealedEnd>) -> eyre::Result<SealedEnd> {
+async fn guarded<D: Dapp, G: Glue<D>>(
+    sealed: impl Future<Output = SealedEnd<D, G>>,
+) -> eyre::Result<SealedEnd<D, G>> {
     futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sealed))
         .await
         .map_err(|_| eyre::eyre!("the sealed side panicked"))
@@ -319,31 +293,31 @@ async fn finish_log(log: Option<LogHandle>) -> eyre::Result<Option<LogStats>> {
         .wrap_err("the event log writer")
 }
 
-/// Writes the error and inexact rows, and the sealed state as the run's snapshot unless the run ended on a
-/// cause or went on past one. `end` is the block, hash and timestamp the state is as of.
-fn write_outputs(
+/// Writes the dapp's rows, and the sealed state as the run's snapshot unless the run ended on a cause or went
+/// on past one. `end` is the block, hash and timestamp the state is as of.
+fn write_outputs<D: Dapp, G: Glue<D>>(
     paths: &RunPaths,
     options: &RunOptions,
-    report: &RunReport,
-    sealed: &Risex,
+    report: &ReportOf<D, G>,
+    sealed: &D,
+    glue: &G,
     end: (u64, B256, u64),
     progress: &Progress,
 ) -> eyre::Result<()> {
     std::fs::create_dir_all(&paths.out)
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
-    write_jsonl(&paths.out.join("errors.jsonl"), &sealed.error_rows)?;
-    write_jsonl(&paths.out.join("inexact.jsonl"), &sealed.inexact)?;
+    glue.rows(sealed, &paths.out)?;
     // A state that ended the run is not one to start from: the last good snapshot stays. The chain is the
     // snapshot's, checked at the start.
     if report.stopped_on.is_none() && progress.condemned().is_none() {
         rise_store::write(
             &paths.out_snapshot,
-            &risex_state::reducer_version(),
+            &D::reducer_version(),
             options.chain_id,
             end.0,
             end.1,
             end.2,
-            &sealed.state,
+            sealed.state(),
         )?;
     }
     Ok(())

@@ -11,22 +11,26 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use clap::{ArgAction, Args};
 use eyre::{WrapErr, bail};
 use rise_source::shred::StreamStats;
+use risex_dapp::Risex;
+use risex_index::INDEX_DIR;
 use risex_indexer::{
     api::ApiConfig,
     companions::{spawn_builder, spawn_history},
+    glue::Report,
     import::{ImportFiles, import_at_tip},
     recovery::Policy,
-    run::{RunPaths, RunReport},
+    run::RunPaths,
     serve::serve_service_on_thread,
     service::{DataDir, Engine, Service},
     start::Start,
     status::{Limits, Status},
 };
+use risex_state::REDUCED_TAGS;
 use tokio::sync::watch;
 use tracing::info;
 use url::Url;
 
-use crate::{Ctx, OnError, RunArgs};
+use crate::{Ctx, OnErrorArg, RunArgs};
 
 /// An environment this build can run in: the name `APP_ENV` takes and the files it selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +131,7 @@ pub(crate) struct ServeArgs {
     /// For verification only, not a setting (no variable): `continue` records a cause and goes on past it with the
     /// state condemned, instead of stopping, as `run --on-error` does. `serve` then never parks on a cause.
     #[arg(long, value_enum, default_value_t, hide = true)]
-    pub(crate) on_error: OnError,
+    pub(crate) on_error: OnErrorArg,
 }
 
 impl ServeArgs {
@@ -241,6 +245,17 @@ struct Real {
 }
 
 impl Engine for Real {
+    type Dapp = Risex;
+    type Report = Report;
+
+    fn history_labels(&self) -> &'static [&'static str] {
+        &REDUCED_TAGS
+    }
+
+    fn derived_dir(&self) -> &str {
+        INDEX_DIR
+    }
+
     async fn import(&mut self) -> eyre::Result<Start> {
         let provider = self.ctx.books.provider.clone();
         let emitters = self.ctx.emitters.clone();
@@ -265,11 +280,7 @@ impl Engine for Real {
         .wrap_err("the import task ended")?
     }
 
-    async fn run(
-        &mut self,
-        start: Start,
-        signals: watch::Receiver<u32>,
-    ) -> eyre::Result<RunReport> {
+    async fn run(&mut self, start: Start, signals: watch::Receiver<u32>) -> eyre::Result<Report> {
         let stats = Arc::new(StreamStats::default());
         let status = Arc::new(Status::new(Arc::clone(&stats)));
         self.service.attach(Arc::clone(&status));

@@ -26,7 +26,7 @@ use tracing::{info, warn};
 
 use risex_config::{Version, Versions};
 
-use crate::{grid::confirm_grid, options::BookConfigs};
+use crate::{glue::BookConfigs, grid::confirm_grid};
 
 /// What the fetch pass is told.
 #[derive(Debug, Clone)]

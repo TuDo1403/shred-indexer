@@ -7,16 +7,16 @@ use std::{future::pending, ops::ControlFlow, sync::Arc, time::Duration};
 
 use alloy::primitives::B256;
 use common::{
-    ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, options, own_snapshot, paths,
-    state, with_snapshot_block,
+    ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, glue, options, own_snapshot,
+    paths, state, with_snapshot_block,
 };
 use rise_source::shred::StreamStats;
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     drive::{Step, drive, drive_steps},
-    run::BookConfigs,
+    glue::{check_accounts, marks},
     run::run_with_status,
     start::choose_start,
-    glue::{check_accounts, marks},
     status::Status,
 };
 use tokio::sync::mpsc;
@@ -129,7 +129,7 @@ async fn two_blocks(status: Option<Arc<Status>>) -> String {
         start,
         shreds,
         source,
-        &NoBook,
+        Arc::new(glue(NoBook)),
         tokio::time::sleep(Duration::from_secs(12)),
         pending(),
         None,
@@ -233,7 +233,7 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
                 blocks: with_snapshot_block(blocks(2)),
                 latency: Duration::ZERO,
             },
-            &NoBook,
+            Arc::new(glue(NoBook)),
             tokio::time::sleep(Duration::from_secs(2)),
             pending(),
             None,

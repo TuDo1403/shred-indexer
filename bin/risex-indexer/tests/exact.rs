@@ -20,7 +20,8 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, PM, SNAPSHOT_HASH, START, TOKEN, VecSource, paths, shreds, with_snapshot_block,
+    ALICE, PM, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, paths, shreds,
+    with_snapshot_block,
 };
 use rise_source::{
     Block, TxLogs,
@@ -28,10 +29,8 @@ use rise_source::{
 };
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_config::Emitters;
-use risex_indexer::{
-    run::{BookConfigs, ExactFiles, RunReport, run},
-    start::choose_start,
-};
+use risex_indexer::glue::{BookConfigs, ExactFiles, RisexGlue};
+use risex_indexer::{run::run, start::choose_start};
 use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
 use risex_state::{
     book::Book,
@@ -45,6 +44,7 @@ const MARKET: u16 = 1;
 const USER: u32 = 9;
 
 /// The node: the words it stores (or the failure it answers with), and how many reads it was asked for.
+#[derive(Clone)]
 struct Chain {
     words: HashMap<(Address, U256), U256>,
     fail: bool,
@@ -219,23 +219,23 @@ async fn follow_blocks(
         .unwrap();
     }
     drop(tx);
-    let mut options = common::options();
-    options.tracked = Emitters::parse(&format!(
+    let tracked = Emitters::parse(&format!(
         "chain_id = 4153\n[emitters]\norders_manager = \"{OM}\"\nperps_manager = \"{PM}\""
     ))
     .unwrap();
-    options.exact = Some(files());
+    let glue = RisexGlue::new(chain.clone(), tracked, common::no_implementations())
+        .with_exact(Some(files()));
     let source = VecSource {
         blocks: with_snapshot_block(blocks),
         latency: common::POLL,
     };
     Box::pin(run(
         &paths(dir),
-        &options,
+        &common::options(),
         start,
         rx,
         source,
-        chain,
+        Arc::new(glue),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,

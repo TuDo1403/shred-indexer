@@ -4,39 +4,36 @@
 //! snapshot. A rollback asks it for a copy of its state through the same channel, so the copy is of exactly
 //! the blocks sent before the request.
 
-use std::{
-    ops::ControlFlow,
-    path::Path,
-    sync::Arc,
-    time::Instant,
-};
+use std::{ops::ControlFlow, path::Path, sync::Arc, time::Instant};
 
 use alloy::primitives::B256;
+use rise_engine::{
+    glue::{Glue, Since},
+    progress::Progress,
+    stopped::Stopped,
+};
 use rise_log::LogHandle;
 use rise_plugin::Dapp;
 use rise_source::Block;
 use rise_store::Header;
-use risex_dapp::{Exact, Risex};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
 use tracing::{error, info, warn};
 
-use rise_engine::progress::Progress;
-
 use crate::{
     latency::Histogram,
-    options::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped},
+    options::{OnError, ReportOf, RunOptions, RunPaths},
     status::Status,
-    storage::read_words,
 };
 
-/// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
-const READ_PAUSE_BLOCKS: u64 = 60;
-
 /// What the pending side sends the sealed side.
-pub(crate) enum ToSealed {
+#[allow(
+    missing_debug_implementations,
+    reason = "it holds the dapp, which need not be Debug"
+)]
+pub enum ToSealed<D> {
     /// The next sealed block, in chain order.
     Block {
         /// The block, shared with the orderer's output: never copied.
@@ -45,26 +42,26 @@ pub(crate) enum ToSealed {
         from_shreds: bool,
     },
     /// Answer with a copy of the sealed side after every block sent before this. `old` is the pending state the
-    /// rollback rejects: it is freed here once the answer is sent, not on the pending thread, and its reporting
-    /// setting is the copy's.
+    /// rollback rejects: the copy takes its reporting switches (`Dapp::copy_for`), and it is freed here once the
+    /// answer is sent, not on the pending thread.
     Copy {
-        old: Box<Risex>,
-        answer: oneshot::Sender<Risex>,
+        /// The pending state the rollback rejects.
+        old: Box<D>,
+        /// Where the copy is sent.
+        answer: oneshot::Sender<D>,
     },
 }
 
 /// The sealed side, from the snapshot the run started at to the end of the run.
-pub(crate) struct SealedSide<'a, G> {
+pub(crate) struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     /// The sealed state.
-    reducer: Risex,
-    /// Settles the marks of a block from the node's storage, when the run has the layout files.
-    exact: Option<Exact>,
-    /// No storage is read for a block before this one: a read just failed after its retries, and asking again
-    /// for every block with a mark would hold the sealed side for seconds each, until the node answers.
-    reads_paused_until: u64,
+    reducer: D,
+    /// Reducer errors and undecodable logs the sealed state reported so far: what a block's causes are
+    /// measured from.
+    reported: Since,
+    glue: Arc<G>,
     paths: &'a RunPaths,
     options: &'a RunOptions,
-    books: &'a G,
     /// The event log writer, handed every sealed block.
     log: Option<&'a LogHandle>,
     /// The snapshot the run started from: its chain, and the block before the first one applied.
@@ -72,13 +69,11 @@ pub(crate) struct SealedSide<'a, G> {
     /// Shared with the pending side.
     progress: Arc<Progress>,
     /// What this side saw.
-    report: RunReport,
+    report: ReportOf<D, G>,
     /// Block, hash and timestamp of the last block applied.
     end: (u64, B256, u64),
     /// When the run started: the catch-up line says how long catching up took.
     started: Instant,
-    /// Markets of `Risex::opened` already confirmed.
-    confirmed: usize,
     /// Set when a cause was seen and recorded in the log directory: no history snapshot is written after it.
     history_stopped: bool,
     /// A cause was counted against the state and the run went on: see [`Progress::condemned`].
@@ -99,26 +94,25 @@ pub(crate) struct SealedSide<'a, G> {
 }
 
 /// How the sealed side ended.
-pub(crate) struct SealedEnd {
+pub(crate) struct SealedEnd<D: Dapp, G: Glue<D>> {
     /// The sealed state.
-    pub(crate) reducer: Risex,
+    pub(crate) reducer: D,
     /// Block, hash and timestamp of the last block applied.
     pub(crate) end: (u64, B256, u64),
-    pub(crate) report: RunReport,
+    pub(crate) report: ReportOf<D, G>,
     /// Why the stop could not be recorded: the run's error.
     pub(crate) stop_error: Option<eyre::Report>,
 }
 
-impl<'a, G: BookConfigs> SealedSide<'a, G> {
+impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
     /// The sealed side of a run from the snapshot `header` with the state in `reducer`. The run starts now.
-    // Eight: the state and its settling, the run's inputs and the log; a struct for them would only move the same fields.
+    // Seven: the state, the run's inputs and the log; a struct for them would only move the same fields.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        exact: Option<Exact>,
-        reducer: Risex,
+        reducer: D,
+        glue: Arc<G>,
         paths: &'a RunPaths,
         options: &'a RunOptions,
-        books: &'a G,
         log: Option<&'a LogHandle>,
         header: Header,
         progress: Arc<Progress>,
@@ -126,20 +120,18 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         Self {
             progress,
             reducer,
-            exact,
-            reads_paused_until: 0,
+            reported: Since::default(),
+            glue,
             paths,
             options,
-            books,
             log,
-            report: RunReport {
+            report: ReportOf::<D, G> {
                 start_block: header.block + 1,
-                ..RunReport::default()
+                ..ReportOf::<D, G>::default()
             },
             end: (header.block, header.block_hash, header.timestamp),
             header,
             started: Instant::now(),
-            confirmed: 0,
             history_stopped: false,
             condemned: false,
             stop_error: None,
@@ -157,7 +149,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
     pub(crate) fn with_feed_full(mut self, ring: Option<(&Path, u64)>) -> Self {
         self.feed_full = ring
             .filter(|_| self.options.feed_full_every != 0)
-            .map(|(ring, run)| FeedFull::new(risex_feed::full::full_path(ring), run));
+            .map(|(ring, run)| FeedFull::new(ring.to_path_buf(), run));
         self
     }
 
@@ -171,7 +163,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// `OnError::Stop`, or a stop that could not be recorded. Ending drops `from`, which is how the pending
     /// side learns of it. The report holds what this side counted: the blocks applied, the causes,
     /// the catch-up, the snapshot writes and the time of their copies.
-    pub(crate) async fn run(mut self, mut from: mpsc::Receiver<ToSealed>) -> SealedEnd {
+    pub(crate) async fn run(mut self, mut from: mpsc::Receiver<ToSealed<D>>) -> SealedEnd<D, G> {
         while let Some(message) = from.recv().await {
             match message {
                 ToSealed::Block { block, from_shreds } => {
@@ -208,10 +200,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             }
         }
         self.report.snapshot_copy = self.snapshot_copy.summary();
-        if let Some(exact) = &self.exact {
-            self.report.sealed_exact_patched = exact.patched;
-            self.report.sealed_exact_unpatched = exact.unpatched;
-        }
+        self.report.reducer_errors = self.reported.errors;
         SealedEnd {
             reducer: self.reducer,
             end: self.end,
@@ -312,13 +301,15 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         ControlFlow::Continue(())
     }
 
-    /// Applies `block`, hands it to the event log and settles its marks; what makes the state untrustworthy.
+    /// Applies `block`, hands it to the event log and settles what the dapp settles; what makes the state
+    /// untrustworthy.
     async fn apply(&mut self, block: &Arc<Block>) -> Vec<Stopped> {
-        let reported = self.reducer.errors;
-        let undecodable_before = self.reducer.undecodable;
+        let since = self.reported;
         self.reducer.begin_block(block.number, block.timestamp);
         for tx in &block.txs {
-            self.reducer.apply(block.number, block.timestamp, tx, None);
+            let applied = self.reducer.apply(block.number, block.timestamp, tx, None);
+            self.reported.errors += u64::from(applied.errors);
+            self.reported.undecodable += u64::from(applied.undecodable);
         }
         self.report.blocks += 1;
         // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the
@@ -328,81 +319,12 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         }
         self.end = (block.number, block.hash, block.timestamp);
         // After the log has the block: a read from the node can take seconds.
-        self.settle_marks(block).await;
+        self.glue.settle(&mut self.reducer, block).await;
 
-        self.causes(block, reported, undecodable_before).await
-    }
-
-    /// Settles the marks `block` raised from the contracts' storage at its end. A block that raised none
-    /// makes no call. A read that fails after its retries leaves the marks, counted as unpatched and logged:
-    /// an unsettled mark has never been a cause to stop, and a failed read is no more than that.
-    async fn settle_marks(&mut self, block: &Block) {
-        let Some(exact) = self
-            .exact
-            .as_mut()
-            .filter(|_| !self.reducer.open.is_empty())
-        else {
-            return;
-        };
-        if block.number < self.reads_paused_until {
-            exact.unpatched += self.reducer.open.len() as u64;
-            self.reducer.open.clear();
-            return;
-        }
-        let wanted = exact.wanted(&self.reducer.state, &self.reducer.open);
-        match read_words(self.books, &wanted, block.hash).await {
-            Ok(words) => {
-                exact.patch(&mut self.reducer, &words);
-            }
-            Err(error) => {
-                warn!(block = block.number, %error, "the storage a mark needs could not be read: marks stay");
-                exact.unpatched += self.reducer.open.len() as u64;
-                self.reducer.open.clear();
-                self.reads_paused_until = block.number + READ_PAUSE_BLOCKS;
-            }
-        }
+        self.glue.causes(&self.reducer, block, since).await
     }
 }
 
-mod causes;
 mod snapshots;
 
 use snapshots::{FeedFull, reap};
-
-#[cfg(test)]
-mod tests {
-    use alloy::primitives::Address;
-    use risex_state::state::{Contracts, State};
-
-    use rise_plugin::Dapp;
-    use risex_dapp::Risex;
-
-    fn reducer() -> Risex {
-        let c = Address::repeat_byte;
-        Risex::new(State::new(Contracts {
-            perps_manager: c(1),
-            orders_manager: c(2),
-            collateral_manager: c(3),
-            fee_manager: c(4),
-            funding: c(5),
-            account_registry: c(6),
-            oracle: c(7),
-            stork: c(8),
-        }))
-    }
-
-    /// A rollback replaces pending's state by a copy of the sealed one: the copy keeps what pending asked its
-    /// state to report and to remember, or the settling of the gaps stops working after the first rollback.
-    #[test]
-    fn the_copy_for_pending_keeps_the_pending_settings() {
-        let sealed = reducer();
-        let mut old = reducer();
-        old.state.report_touched(true);
-        old.state.report_forgotten(true);
-        let copy = sealed.copy_for(&old);
-        assert!(copy.state.reporting());
-        assert!(copy.state.forgetting());
-        let plain = sealed.copy_for(&reducer());
-        assert!(!plain.state.reporting() && !plain.state.forgetting());
-    }
-}

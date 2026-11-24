@@ -13,16 +13,17 @@ use std::{
 
 use alloy::primitives::{Address, B256, I256, Log};
 use common::{
-    ALICE, CM, POLL, PanicsPast, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks,
-    blocks_opening_a_market, capture, deposit, log_config, options, own_snapshot, paths,
+    ALICE, CM, POLL, PanicsPast, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks,
+    blocks_opening_a_market, capture, deposit, glue, log_config, options, own_snapshot, paths,
     run_from_logged, run_started, shreds, state, with_snapshot_block,
 };
 use rise_log::LogHandle;
 use rise_order::{Cause, Follower, Ordered};
 use rise_source::{Block, BlockSource, TxLogs};
 use risex_dapp::Risex;
+use risex_indexer::glue::{BookConfigs, RisexGlue};
 use risex_indexer::{
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
+    run::{OnError, RunOptions, RunPaths},
     start::{Start, choose_start},
 };
 use risex_state::state::State;
@@ -199,11 +200,11 @@ async fn run_from(
     source: impl BlockSource + Send + 'static,
     shreds: Vec<rise_source::shred::Shred>,
     options: &RunOptions,
-    grids: &impl BookConfigs,
+    glue: RisexGlue<impl BookConfigs + Send + Sync + 'static>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
-    run_from_logged(dir, source, shreds, options, grids, stop, hurry, None).await
+    run_from_logged(dir, source, shreds, options, glue, stop, hurry, None).await
 }
 
 /// [`run_from`] over `blocks`, each served after [`POLL`], stopped after five seconds.
@@ -214,12 +215,23 @@ async fn run_with(
     options: &RunOptions,
     grids: &Grids,
 ) -> eyre::Result<RunReport> {
+    run_with_glue(dir, blocks, shreds, options, glue(grids.clone())).await
+}
+
+/// [`run_with`] with the glue of the run given.
+async fn run_with_glue(
+    dir: &Path,
+    blocks: Vec<Block>,
+    shreds: Vec<rise_source::shred::Shred>,
+    options: &RunOptions,
+    glue: RisexGlue<Grids>,
+) -> eyre::Result<RunReport> {
     let source = VecSource {
         blocks: with_snapshot_block(blocks),
         latency: POLL,
     };
     let stop = tokio::time::sleep(Duration::from_secs(5));
-    run_from(dir, source, shreds, options, grids, stop, pending()).await
+    run_from(dir, source, shreds, options, glue, stop, pending()).await
 }
 
 async fn run_over(
@@ -925,7 +937,7 @@ async fn periodic_snapshot_is_written_at_the_interval() {
         source,
         shreds(&blocks(5)),
         &options,
-        &no_grids(),
+        glue(no_grids()),
         stop,
         pending(),
     )
@@ -955,7 +967,7 @@ async fn sigterm_writes_the_sealed_snapshot() {
         source,
         shreds(&blocks(3)),
         &options(),
-        &no_grids(),
+        glue(no_grids()),
         stop,
         pending(),
     )
@@ -988,7 +1000,7 @@ async fn run_with_a_block_that_never_seals(
         source,
         shreds(&blocks(3)),
         &options(),
-        &no_grids(),
+        glue(no_grids()),
         stop,
         hurry,
     )
@@ -1104,7 +1116,7 @@ async fn periodic_snapshot_is_logged_when_it_is_written() {
         source,
         shreds(&blocks(5)),
         &options,
-        &no_grids(),
+        glue(no_grids()),
         stop,
         pending(),
     )
@@ -1157,7 +1169,7 @@ async fn opened_market_whose_grid_call_is_never_answered_stops_the_run() {
         source,
         shreds(&blocks),
         &options(),
-        &SilentBook,
+        glue(SilentBook),
         stop,
         pending(),
     )
@@ -1206,7 +1218,7 @@ async fn a_grid_call_that_hangs_once_is_asked_again() {
         source,
         shreds(&blocks),
         &options(),
-        &books,
+        glue(books),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
     )
@@ -1232,7 +1244,7 @@ async fn an_unanswered_grid_call_holds_the_loop_for_ten_seconds_at_most() {
         source,
         shreds(&blocks),
         &options(),
-        &SilentBook,
+        glue(SilentBook),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
     )
@@ -1318,7 +1330,7 @@ async fn run_over_logged(dir: &Path, blocks: Vec<Block>, log: LogHandle) -> RunR
         source,
         shreds,
         &options(),
-        &grids,
+        glue(grids.clone()),
         stop,
         pending(),
         Some(log),
@@ -1397,7 +1409,7 @@ async fn a_run_that_fails_still_hands_the_log_writer_every_block_it_pushed() {
         PanicsPast(with_snapshot_block(blocks(3))),
         Vec::new(),
         &options(),
-        &grids,
+        glue(grids.clone()),
         std::future::pending(),
         pending(),
         Some(log),
@@ -1457,7 +1469,7 @@ async fn run_with_history_as(
         source,
         shreds,
         &options,
-        &grids,
+        glue(grids.clone()),
         stop,
         pending(),
         Some(log),
@@ -1703,9 +1715,9 @@ fn upgraded(proxy: Address, implementation: Address) -> TxLogs {
     }
 }
 
-/// [`options`] with the oracle and Stork tracked, and a versions file that lists the oracle's v0.1.31
+/// [`glue`] with the oracle and Stork tracked, and a versions file that lists the oracle's v0.1.31
 /// implementation and one for Stork.
-fn upgrade_options() -> RunOptions {
+fn upgrade_glue(grids: Grids) -> RisexGlue<Grids> {
     let tracked = risex_config::Emitters::parse(&format!(
         "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{}\"\n\
          oracle = \"{ORACLE}\"\nstork = \"{STORK}\"",
@@ -1721,11 +1733,7 @@ fn upgrade_options() -> RunOptions {
         &tracked,
     )
     .unwrap();
-    RunOptions {
-        tracked,
-        versions,
-        ..options()
-    }
+    RisexGlue::new(grids, tracked, versions)
 }
 
 /// Runs two blocks, the second holding `tx` alone.
@@ -1733,12 +1741,12 @@ async fn run_with_upgrade(dir: &Path, tx: TxLogs) -> RunReport {
     let mut blocks = blocks(2);
     blocks[1].txs = vec![tx];
     let grids = Grids::new(Err("no market was opened".to_owned()));
-    run_with(
+    run_with_glue(
         dir,
         blocks.clone(),
         shreds(&blocks),
-        &upgrade_options(),
-        &grids,
+        &options(),
+        upgrade_glue(grids),
     )
     .await
     .unwrap()

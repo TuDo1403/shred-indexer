@@ -3,7 +3,8 @@
 
 use alloy::providers::{Provider, RootProvider};
 use risex_config::Emitters;
-use risex_indexer::{books::OrderBook, run::BookConfigs};
+use risex_indexer::books::OrderBook;
+use risex_indexer::glue::BookConfigs;
 
 /// Market 1's stored grid, read at a recent block's hash. Needs the network: run with `--ignored`.
 #[tokio::test]

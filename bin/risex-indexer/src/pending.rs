@@ -15,58 +15,71 @@ use std::{
 };
 
 use eyre::{WrapErr, eyre};
-use rise_engine::progress::Progress;
+use rise_engine::{
+    glue::{Figures, Glue, Observer},
+    progress::Progress,
+};
 use rise_order::Ordered;
-use rise_plugin::Dapp;
+use rise_plugin::{At, Dapp};
 use rise_source::{BlockSource, shred::StreamItem};
-use risex_dapp::Risex;
-use risex_state::state::State;
-use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, warn};
 
 use crate::{
     drive::{FollowReport, Step, drive_steps},
-    monitor::{Monitor, MonitorReport},
     sealed::ToSealed,
-    glue::marks,
     status::{Status, Ticked},
 };
 
 /// The pending side, from the snapshot the run started at to the end of the run.
-pub(crate) struct PendingSide {
+#[allow(
+    missing_debug_implementations,
+    reason = "it holds the dapp's observer, which need not be Debug"
+)]
+pub struct PendingSide<D: Dapp, G: Glue<D>> {
     /// The pending state.
-    pub(crate) reducer: Risex,
+    pub reducer: D,
     /// Started on `reducer`'s state, when the run has one.
-    pub(crate) monitor: Option<Monitor>,
+    pub monitor: Option<G::Observer>,
+    /// The dapp's side of the run.
+    pub glue: Arc<G>,
     /// To the sealed side.
-    pub(crate) to: mpsc::Sender<ToSealed>,
+    pub to: mpsc::Sender<ToSealed<D>>,
     /// How far the sealed side's checks have come.
-    pub(crate) progress: Arc<Progress>,
+    pub progress: Arc<Progress>,
     /// Where the copy of what only this side owns is left at the status tick; none without `--metrics`.
-    pub(crate) status: Option<Arc<Status>>,
+    pub status: Option<Arc<Status>>,
 }
 
 /// How the pending side ended.
-pub(crate) struct PendingEnd {
-    pub(crate) followed: FollowReport,
+#[allow(
+    missing_debug_implementations,
+    reason = "it holds the dapp, which need not be Debug"
+)]
+pub struct PendingEnd<D, M> {
+    /// What the loop counted.
+    pub followed: FollowReport,
     /// The pending state.
-    pub(crate) reducer: Risex,
+    pub reducer: D,
     /// Reducer errors of the pending state: transactions a shred carried and pending could not apply.
-    pub(crate) pending_errors: u64,
-    pub(crate) monitor: Option<MonitorReport>,
+    pub pending_errors: u64,
+    /// What the observer did.
+    pub monitor: Option<M>,
     /// The most messages that waited for the sealed side when one more was sent.
-    pub(crate) sealed_backlog_max: u64,
+    pub sealed_backlog_max: u64,
 }
 
-impl PendingSide {
+/// What [`PendingSide::run`] ends with.
+pub type PendingEndOf<D, G> = PendingEnd<D, <<G as Glue<D>>::Observer as Observer<D>>::Report>;
+
+impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
     /// Follows the chain from `start` (see [`drive`]) until `stop` and the drain, or until the sealed side
     /// ended the run. Dropping the sender at the end is how the sealed side learns that nothing more comes.
     // Eight as `drive`, whose arguments these are with the side itself.
     #[allow(clippy::too_many_arguments)]
     // The loop's one closure holds every kind of step; splitting it would move its captured state around.
     #[expect(clippy::too_many_lines)]
-    pub(crate) async fn run<B: BlockSource + Send + 'static>(
+    pub async fn run<B: BlockSource + Send + 'static>(
         self,
         start: u64,
         shreds: mpsc::Receiver<StreamItem>,
@@ -75,10 +88,11 @@ impl PendingSide {
         fetch_on: &tokio::runtime::Handle,
         stop: impl Future<Output = ()>,
         hurry: impl Future<Output = ()>,
-    ) -> eyre::Result<PendingEnd> {
+    ) -> eyre::Result<PendingEndOf<D, G>> {
         let Self {
             mut reducer,
             mut monitor,
+            glue,
             to,
             progress,
             status: readers,
@@ -95,7 +109,7 @@ impl PendingSide {
         // The hurry is awaited by the loop and by a hand-over that waits on a full channel.
         let hurry = futures_util::FutureExt::shared(Box::pin(hurry));
         // The status line's words about the monitor and the sealed channel, read through shared counters.
-        let live = monitor.as_ref().map(Monitor::live);
+        let live = monitor.as_ref().map(Observer::live);
         let status = || {
             let backlog = to.max_capacity() - to.capacity();
             live.as_ref().map_or_else(
@@ -109,7 +123,10 @@ impl PendingSide {
                 // The only thing done for a reader, and only at the tick: nothing is added per step.
                 Step::Tick(drive) => {
                     if let Some(readers) = &readers {
-                        let (markets, markets_without_mark) = marks(&reducer.state);
+                        let Figures {
+                            markets,
+                            markets_without_mark,
+                        } = glue.figures(reducer.state());
                         readers.tick(Ticked {
                             at: Instant::now(),
                             drive: *drive,
@@ -118,7 +135,7 @@ impl PendingSide {
                             pending_errors,
                             markets,
                             markets_without_mark,
-                            monitor_dead: monitor.as_ref().and_then(Monitor::dead),
+                            monitor_dead: monitor.as_ref().and_then(Observer::dead),
                         });
                     }
                     return ControlFlow::Continue(());
@@ -138,7 +155,7 @@ impl PendingSide {
                 } => {
                     // Notes of an earlier block are published before this block's time reaches the state.
                     if let Some(monitor) = monitor.as_mut() {
-                        monitor.before_tx(&reducer.state, *block);
+                        monitor.before_tx(&reducer, *block);
                     }
                     // Pending applies what a rollback may take back: only the sealed side's errors are the
                     // run's.
@@ -152,22 +169,22 @@ impl PendingSide {
                             block: *block,
                             tx: tx.tx_index,
                         };
-                        monitor.note_tx(&mut reducer.state, failed != 0, at, received);
+                        monitor.note_tx(&mut reducer, failed != 0, at, received);
                         // No more transactions are ready: whoever waits for the verdicts of what is noted
                         // does not wait for the next shred.
                         if last {
-                            monitor.flush(&reducer.state);
+                            monitor.flush(&reducer);
                         }
                     }
                     if failed != 0 {
                         pending_errors += failed;
-                        log_errors(&reducer, failed, *block, tx.tx_hash, &mut warned_block);
+                        log_error(&reducer, *block, tx.tx_hash, &mut warned_block);
                     }
                 }
                 Ordered::Seal { block, from_shreds } => {
                     // Published before `begin_block` moves the time, and so every mark.
                     if let Some(monitor) = monitor.as_mut() {
-                        monitor.flush(&reducer.state);
+                        monitor.flush(&reducer);
                     }
                     // Pending is told too: a block without transactions gave it nothing to apply.
                     reducer.begin_block(block.number, block.timestamp);
@@ -178,7 +195,7 @@ impl PendingSide {
                         if let Some((block, tx)) = progress.condemned() {
                             monitor.condemned(At { block, tx });
                         }
-                        time_moved(monitor, &reducer.state, block.number, progress.cleared());
+                        time_moved(monitor, &reducer, block.number, progress.cleared());
                     }
                     note_backlog(
                         &to,
@@ -223,11 +240,11 @@ impl PendingSide {
                         if let Some((block, tx)) = progress.condemned() {
                             monitor.condemned(At { block, tx });
                         }
-                        monitor.rolled_back(&reducer.state, at);
+                        monitor.rolled_back(&reducer, at);
                     }
                 }
             }
-            if let Some(shard) = monitor.as_ref().and_then(Monitor::dead) {
+            if let Some(shard) = monitor.as_ref().and_then(Observer::dead) {
                 // Logged where it is found: the run's error text only comes after the drain.
                 error!("monitor shard {shard} ended: its verdicts stopped");
                 dead_shard = Some(shard);
@@ -262,7 +279,7 @@ impl PendingSide {
         }
         let monitor = monitor.map(|monitor| {
             let incomplete = !monitor.may_publish();
-            finish_monitor(monitor, &reducer.state, &progress, incomplete)
+            finish_observer(monitor, &reducer, &progress, incomplete)
         });
         if let Some(shard) = dead_shard {
             eyre::bail!("monitor shard {shard} ended: its verdicts stopped");
@@ -282,7 +299,7 @@ impl PendingSide {
 /// there and not here; an empty state stands in for it meanwhile. `Break` when the sealed side ended, and
 /// `reducer` is then not pending's current state: the empty stand-in when the copy never came, or the state
 /// the orderer rejected when the request was refused.
-async fn restore(reducer: &mut Risex, to: &mpsc::Sender<ToSealed>) -> ControlFlow<()> {
+async fn restore<D: Dapp>(reducer: &mut D, to: &mpsc::Sender<ToSealed<D>>) -> ControlFlow<()> {
     let (answer, copy) = oneshot::channel();
     let stand_in = reducer.stand_in();
     let old = Box::new(std::mem::replace(reducer, stand_in));
@@ -303,14 +320,14 @@ async fn restore(reducer: &mut Risex, to: &mpsc::Sender<ToSealed>) -> ControlFlo
 
 /// The pending state's time moved to `block`, which sealed. Pending is ahead of the sealed side: the doubt
 /// over a block is over only once the sealed side's checks (`cleared`) passed it.
-fn time_moved(monitor: &mut Monitor, state: &State, block: u64, cleared: u64) {
-    monitor.time_moved(state, At { block, tx: 0 });
+fn time_moved<D: Dapp>(monitor: &mut impl Observer<D>, pending: &D, block: u64, cleared: u64) {
+    monitor.time_moved(pending, At { block, tx: 0 });
     monitor.sealed_through(block, cleared);
 }
 
 /// Counts how many messages wait for the sealed side, and warns once per episode that the queue is full: a
 /// full queue stops the pending loop until the sealed side takes a block.
-fn note_backlog(to: &mpsc::Sender<ToSealed>, block: u64, max: &mut u64, was_full: &mut bool) {
+fn note_backlog<D>(to: &mpsc::Sender<ToSealed<D>>, block: u64, max: &mut u64, was_full: &mut bool) {
     let waiting = to.max_capacity() - to.capacity();
     *max = (*max).max(waiting as u64);
     let full = waiting == to.max_capacity();
@@ -323,45 +340,43 @@ fn note_backlog(to: &mpsc::Sender<ToSealed>, block: u64, max: &mut u64, was_full
     *was_full = full;
 }
 
-/// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`: the first of each block
-/// at `warn`, the others at `debug` (`pending_errors` counts them all). `warned` is the last block warned of.
-fn log_errors(
-    reducer: &Risex,
-    failed: u64,
+/// Logs the error the pending state counted in the transaction `tx` of `block`: the first of each block at
+/// `warn`, the others at `debug` (`pending_errors` counts them all). `warned` is the last block warned of.
+fn log_error<D: Dapp>(
+    reducer: &D,
     block: u64,
     tx: alloy::primitives::B256,
     warned: &mut Option<u64>,
 ) {
-    let rows = &reducer.error_rows;
-    let newest = rows.len() - (failed as usize).min(rows.len());
-    for row in rows.iter().skip(newest) {
-        if warned.replace(block) == Some(block) {
-            debug!(block, %tx, error = %row.error, "reducer error on the pending state");
-        } else {
-            warn!(block, %tx, error = %row.error, "reducer error on the pending state (the rest of the block's are counted)");
-        }
+    let Some(error) = reducer.first_error() else {
+        return;
+    };
+    if warned.replace(block) == Some(block) {
+        debug!(block, %tx, error, "reducer error on the pending state");
+    } else {
+        warn!(block, %tx, error, "reducer error on the pending state (the rest of the block's are counted)");
     }
 }
 
-/// Ends the monitor on the pending `state`. Notes can remain only when the loop broke off between two
+/// Ends the observer on the pending state. Notes can remain only when the loop broke off between two
 /// transactions of a step: they are of transactions applied to a state that stands, so their verdicts are
 /// published as any. If the sealed side ended the run on a cause, pending may have seen nothing wrong, or
 /// ahead of the sealed side's check: the state is not to be trusted from there, and nothing will settle it.
-fn finish_monitor(
-    mut monitor: Monitor,
-    state: &State,
+pub fn finish_observer<D: Dapp, O: Observer<D>>(
+    mut observer: O,
+    pending: &D,
     progress: &Progress,
     rollback_incomplete: bool,
-) -> MonitorReport {
-    // Not after a rollback that did not complete: `state` is then not pending's (see `restore`) and what is
+) -> O::Report {
+    // Not after a rollback that did not complete: `pending` is then not pending's (see `restore`) and what is
     // noted is dropped, not published from it.
     if !rollback_incomplete {
-        monitor.flush(state);
+        observer.flush(pending);
     }
     if let Some((block, tx)) = progress.stopped() {
-        monitor.stopped(At { block, tx });
+        observer.stopped(At { block, tx });
     }
-    monitor.finish()
+    observer.finish()
 }
 
 /// Runs the pending side on a thread named "pending" with a current-thread runtime (`enable_all`), and
@@ -371,8 +386,8 @@ fn finish_monitor(
 /// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`]).
 // Eight as `PendingSide::run`, whose arguments these are.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn on_thread<B: BlockSource + Send + 'static>(
-    side: PendingSide,
+pub(crate) fn on_thread<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
+    side: PendingSide<D, G>,
     start: u64,
     shreds: mpsc::Receiver<StreamItem>,
     sealed: B,
@@ -380,7 +395,7 @@ pub(crate) fn on_thread<B: BlockSource + Send + 'static>(
     fetch_on: tokio::runtime::Handle,
     stop: oneshot::Receiver<()>,
     hurry: oneshot::Receiver<()>,
-) -> impl Future<Output = eyre::Result<PendingEnd>> {
+) -> impl Future<Output = eyre::Result<PendingEndOf<D, G>>> {
     on_own_thread(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -434,92 +449,7 @@ pub(crate) async fn forward(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    use alloy::{
-        primitives::{Address, B256, Log, U256},
-        sol_types::SolEvent,
-    };
-    use rise_order::Apply;
-    use rise_source::TxLogs;
-    use risex_abi::RisexEvents::DepositedCollateral;
-    use risex_dapp::Risex;
-    use risex_state::state::{Contracts, State};
-
-    use super::{At, PendingSide, Progress, finish_monitor, on_own_thread};
-    use crate::monitor::{Monitor, MonitorOptions};
-
-    const ALICE: Address = Address::repeat_byte(0xaa);
-    const TOKEN: Address = Address::repeat_byte(0x70);
-    const CM: Address = Address::repeat_byte(3);
-
-    /// Alice (user 9) deposits 5 tokens: the transaction a monitor notes and has not published.
-    fn noted() -> (Risex, Monitor) {
-        let contract = Address::repeat_byte;
-        let mut state = State::new(Contracts {
-            perps_manager: contract(1),
-            orders_manager: contract(2),
-            collateral_manager: CM,
-            fee_manager: contract(4),
-            funding: contract(5),
-            account_registry: contract(6),
-            oracle: contract(7),
-            stork: contract(8),
-        });
-        state.register(ALICE, 9);
-        state.set_token_decimals(TOKEN, 6);
-        let options = MonitorOptions {
-            shards: 1,
-            wake: true,
-            queue: 64,
-            shard_queue: 1_024,
-            batch: 32,
-            out: None,
-            hold: None,
-            shard_hold: None,
-            feed: None,
-        };
-        let mut reducer = Risex::new(state);
-        let mut monitor = Monitor::start(&options, &mut reducer.state).unwrap();
-        let event = DepositedCollateral {
-            payer: ALICE,
-            receiver: ALICE,
-            token: TOKEN,
-            amount: U256::from(5_000_000),
-        };
-        let tx = TxLogs {
-            tx_index: 0,
-            tx_hash: B256::repeat_byte(1),
-            from: Default::default(),
-            first_log_index: 0,
-            logs: vec![Log {
-                address: CM,
-                data: event.encode_log_data(),
-            }],
-        };
-        reducer.apply(100, 1_000, &tx);
-        let at = At { block: 100, tx: 0 };
-        monitor.note_tx(&mut reducer.state, false, at, None);
-        assert_eq!(monitor.pending_notes(), 1);
-        (reducer, monitor)
-    }
-
-    /// A rollback the sealed side never answered leaves the loop with notes outstanding and a stand-in for
-    /// pending's state: nothing noted is published from it (its accounts would be records of an empty state),
-    /// and the doubt the sealed side's stop leaves is still told.
-    #[test]
-    fn nothing_noted_is_published_after_a_rollback_that_did_not_complete() {
-        let progress = Progress::new(99);
-        progress.stop_at(101, 0);
-        let (reducer, monitor) = noted();
-        let report = finish_monitor(monitor, &reducer.state, &progress, true);
-        assert_eq!(report.flushes, 0, "{report:?}");
-        assert_eq!(report.suspect_periods, 1, "{report:?}");
-        // What a loop that was not interrupted does: the noted accounts are published.
-        let (reducer, monitor) = noted();
-        let report = finish_monitor(monitor, &reducer.state, &Progress::new(99), false);
-        assert_eq!(report.flushes, 1, "{report:?}");
-    }
+    use super::on_own_thread;
 
     /// Review Focus 3: what the thread returns never comes when it panics; that is the error, not a hang.
     #[test]
@@ -530,69 +460,5 @@ mod tests {
             .unwrap();
         let error = runtime.block_on(ended).unwrap_err();
         assert_eq!(error.to_string(), "the pending thread panicked");
-    }
-
-    /// Blocks that are all there, without transactions.
-    struct EmptyBlocks;
-
-    impl rise_source::BlockSource for EmptyBlocks {
-        async fn block(
-            &mut self,
-            number: u64,
-        ) -> Result<rise_source::Block, rise_source::SourceError> {
-            Ok(rise_source::Block {
-                parent_hash: None,
-                number,
-                hash: B256::repeat_byte(number as u8),
-                timestamp: 1_000 + number,
-                txs: Vec::new(),
-            })
-        }
-    }
-
-    /// The sealed side takes nothing, as one stuck for ever: the channel to it fills, and a pending side that
-    /// waits on it past a stop and a hurry would hold the run. The hurry ends it, and the block it could not
-    /// hand over is reported unsealed.
-    #[tokio::test(start_paused = true)]
-    async fn a_hurry_ends_a_wait_on_a_sealed_side_that_takes_nothing() {
-        let contract = Address::repeat_byte;
-        let state = State::new(Contracts {
-            perps_manager: contract(1),
-            orders_manager: contract(2),
-            collateral_manager: CM,
-            fee_manager: contract(4),
-            funding: contract(5),
-            account_registry: contract(6),
-            oracle: contract(7),
-            stork: contract(8),
-        });
-        let (to, _held) = tokio::sync::mpsc::channel(1);
-        let side = PendingSide {
-            reducer: Risex::new(state),
-            monitor: None,
-            to,
-            progress: std::sync::Arc::new(Progress::new(99)),
-            status: None,
-        };
-        let (_shreds_to, shreds) = tokio::sync::mpsc::channel(1);
-        let handle = tokio::runtime::Handle::current();
-        let run = side.run(
-            100,
-            shreds,
-            EmptyBlocks,
-            std::time::Duration::from_millis(10),
-            &handle,
-            tokio::time::sleep(std::time::Duration::from_secs(1)),
-            tokio::time::sleep(std::time::Duration::from_secs(2)),
-        );
-        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
-        let end = ended
-            .expect("the run is held by a sealed side that takes nothing")
-            .unwrap();
-        assert!(
-            end.followed.unsealed.is_some(),
-            "{:?}",
-            end.followed.unsealed
-        );
     }
 }

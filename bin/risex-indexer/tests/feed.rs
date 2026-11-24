@@ -11,16 +11,17 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, CM, POLL, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, monitor_options, paths,
-    shreds, with_snapshot_block,
+    ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue,
+    monitor_options, paths, shreds, with_snapshot_block,
 };
 use rise_engine::live::Live;
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_feed::{Mirror, Step};
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunReport},
+    run::{OnError, RunOptions},
     start::choose_start,
 };
 use risex_state::state::State;
@@ -94,7 +95,6 @@ async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
     .unwrap();
     let options = RunOptions {
         on_error: OnError::Continue,
-        monitor: Some(monitor),
         ..common::options()
     };
     common::run_started(
@@ -106,7 +106,7 @@ async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
         },
         shreds(&blocks),
         &options,
-        &NoGrids,
+        glue(NoGrids).with_monitor(Some(monitor)),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,

@@ -5,18 +5,14 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use rise_engine::glue::Audit;
+use rise_engine::glue::Glue;
+use rise_plugin::Dapp;
 use rise_source::Block;
-use risex_state::state::State;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use super::SealedSide;
-use crate::{
-    glue::check_accounts,
-    options::{BookConfigs, RunReport},
-    status::Status,
-};
+use crate::{options::RunReport, status::Status};
 
 /// The full set the sealed side writes beside the feed's ring: where, for which run, how many sealed blocks
 /// since the last write began, and the write in flight (one at a time: they share the temporary file).
@@ -38,7 +34,7 @@ impl FeedFull {
     }
 }
 
-impl<'a, G: BookConfigs> SealedSide<'a, G> {
+impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
     /// Writes the full set of the sealed state as of `block`, when one is due: the state is copied here and the
     /// records are computed and written on a blocking thread. Not while the run is condemned, and not while the
     /// write before is still running (counted; the next block tries again).
@@ -69,10 +65,11 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         }
         full.since = 0;
         let (path, run, number) = (full.path.clone(), full.run, block.number);
-        let state = self.reducer.state.clone();
+        let state = self.reducer.state().clone();
         let status = self.status.clone();
+        let glue = Arc::clone(&self.glue);
         full.writing = Some(spawn_write("feed full set", number, move || {
-            let written = risex_feed::full::write_full(&path, run, number, &state);
+            let written = glue.write_full(&path, run, number, &state);
             if let Some(status) = &status {
                 match &written {
                     Ok(_) => {
@@ -93,7 +90,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                     }
                 }
             }
-            written.map(|_| ())
+            written
         }));
     }
 
@@ -105,11 +102,11 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             && block.number.is_multiple_of(self.options.history_every)
         {
             // The copy is this side's only cost of history, once per interval.
-            self.history_writing.push(write_history_snapshot(
+            self.history_writing.push(write_history_snapshot::<D>(
                 log_dir.clone(),
                 self.header.chain_id,
                 (block.number, block.hash, block.timestamp),
-                self.reducer.state.clone(),
+                self.reducer.state().clone(),
             ));
         }
 
@@ -133,14 +130,16 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             self.since_snapshot = 0;
             // The copy is the price of not holding the reducer while the file is written.
             let began = Instant::now();
-            let copy = self.reducer.state.clone();
+            let copy = self.reducer.state().clone();
             self.snapshot_copy.record(began.elapsed());
-            self.writing = Some(write_snapshot(
+            self.writing = Some(write_snapshot::<D, G>(
                 self.paths.out_snapshot.clone(),
                 self.header.chain_id,
                 (block.number, block.hash, block.timestamp),
                 copy,
-                self.status.clone(),
+                self.status
+                    .clone()
+                    .map(|status| (status, Arc::clone(&self.glue))),
             ));
         }
     }
@@ -172,19 +171,19 @@ fn spawn_write<E: std::fmt::Display + Send + 'static>(
 }
 
 /// Writes the sealed state as of `block` to `path`. Whether it was written. With a `status`, the copy is then
-/// checked on this same blocking thread (see [`crate::status::check_accounts`]) and a failed write is counted
-/// there: the file is written before the check, so the check delays nothing but the next write.
-fn write_snapshot(
+/// audited on this same blocking thread (`Glue::audit`) and a failed write is counted there: the file is written
+/// before the audit, so the audit delays nothing but the next write.
+fn write_snapshot<D: Dapp, G: Glue<D>>(
     path: PathBuf,
     chain_id: u64,
     (block, hash, timestamp): (u64, B256, u64),
-    state: State,
-    status: Option<Arc<Status>>,
+    state: D::State,
+    status: Option<(Arc<Status>, Arc<G>)>,
 ) -> JoinHandle<bool> {
     spawn_write("snapshot", block, move || {
         let written = rise_store::write(
             &path,
-            &risex_state::reducer_version(),
+            &D::reducer_version(),
             chain_id,
             block,
             hash,
@@ -192,16 +191,9 @@ fn write_snapshot(
             &state,
         )
         .map(|_| ());
-        if let Some(status) = &status {
+        if let Some((status, glue)) = &status {
             if written.is_ok() {
-                let (negative_equity, unknown) = check_accounts(&state);
-                status.sealed.checked(
-                    Audit {
-                        negative_equity,
-                        unknown,
-                    },
-                    block,
-                );
+                status.sealed.checked(glue.audit(&state), block);
             } else {
                 status
                     .sealed
@@ -215,27 +207,21 @@ fn write_snapshot(
 
 /// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`. Whether it
 /// was written.
-fn write_history_snapshot(
+fn write_history_snapshot<D: Dapp>(
     dir: PathBuf,
     chain_id: u64,
     point: (u64, B256, u64),
-    state: State,
+    state: D::State,
 ) -> JoinHandle<bool> {
     spawn_write("history snapshot", point.0, move || {
-        rise_history::write_snapshot(
-            &dir,
-            &risex_state::reducer_version(),
-            chain_id,
-            point,
-            &state,
-        )
-        .map(|_| ())
+        rise_history::write_snapshot(&dir, &D::reducer_version(), chain_id, point, &state)
+            .map(|_| ())
     })
 }
 
 /// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
 /// the snapshot before it stays, and the next interval tries again.
-pub(super) async fn reap(task: JoinHandle<bool>, report: &mut RunReport) {
+pub(super) async fn reap<R, M>(task: JoinHandle<bool>, report: &mut RunReport<R, M>) {
     if task.await.unwrap_or(false) {
         report.snapshots_written += 1;
     } else {

@@ -9,7 +9,8 @@ use std::{future::pending, path::Path, time::Duration};
 
 use alloy::primitives::Address;
 use common::{
-    POLL, START, VecSource, blocks, deposit, monitor_options, paths, shreds, with_snapshot_block,
+    POLL, RunReport, START, VecSource, blocks, deposit, glue, monitor_options, paths, shreds,
+    with_snapshot_block,
 };
 use rise_source::Block;
 use risex_feed::{
@@ -17,9 +18,10 @@ use risex_feed::{
     frame::Frame,
     full::{full_path, read_full},
 };
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunReport},
+    run::{OnError, RunOptions},
     start::choose_start,
 };
 use risex_views::{At, Publisher, Update};
@@ -58,7 +60,6 @@ async fn run_over(
     };
     let options = RunOptions {
         on_error,
-        monitor: Some(monitor),
         feed_full_every: every,
         ..common::options()
     };
@@ -71,7 +72,7 @@ async fn run_over(
         },
         shreds(&blocks),
         &options,
-        &NoGrids,
+        glue(NoGrids).with_monitor(Some(monitor)),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,

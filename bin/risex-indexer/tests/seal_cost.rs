@@ -18,12 +18,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{GatedSource, env, shreds};
+use common::{GatedSource, RunReport, env, shreds};
 use rise_source::{Block, shred::StreamItem};
 use rise_store::{Header, SCHEMA_VERSION};
 use risex_config::Emitters;
+use risex_indexer::glue::{BookConfigs, RisexGlue};
 use risex_indexer::{
-    run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
+    run::{OnError, RunOptions, RunPaths, run},
     start::{Start, StartFrom},
 };
 use risex_state::reducer_version;
@@ -57,7 +58,11 @@ async fn run_it(
         start,
         shreds,
         source,
-        &NoBooks,
+        Arc::new(RisexGlue::new(
+            NoBooks,
+            Emitters::empty(),
+            common::no_implementations(),
+        )),
         stop,
         pending(),
         None,
@@ -146,12 +151,8 @@ async fn the_cost_of_a_seal_on_the_loop() {
         history_every: 0,
         feed_full_every: 0,
         poll: Duration::from_millis(1),
-        tracked: Emitters::empty(),
-        versions: common::no_implementations(),
-        monitor: None,
         sealed_queue: 1_024,
         pending_thread: env("RISEX_PENDING_THREAD").is_some_and(|v| v == "1"),
-        exact: None,
     };
 
     // Shreds of a block go in and are taken by the loop before the block is opened to the source, so

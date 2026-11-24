@@ -102,7 +102,7 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
         run: u64,
         block: u64,
         state: &D::State,
-    ) -> Result<(), String>;
+    ) -> std::io::Result<()>;
 }
 
 /// What watches the pending state while the loop applies shreds to it. Every call is on the pending thread

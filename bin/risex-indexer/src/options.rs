@@ -1,22 +1,23 @@
+//! The types both sides of a run share: where it reads and writes, how it behaves, and what it saw.
+
 use std::{
-    collections::BTreeMap,
-    future::Future,
+    ops::Deref,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use alloy::primitives::{Address, B256, U256};
 use eyre::WrapErr;
+use rise_engine::{
+    glue::{Glue, Observer, Sound},
+    stopped::Stopped,
+};
 use rise_log::LogStats;
 use rise_order::Stats;
-use risex_config::{Emitters, Versions};
 use serde::Serialize;
-pub use rise_engine::stopped::Stopped;
 
 use crate::{
     drive::{FollowReport, LatencyReport, STREAM_LOST_AFTER},
     latency::Summary,
-    monitor::{MonitorOptions, MonitorReport},
 };
 
 /// Where a run reads and writes.
@@ -51,7 +52,7 @@ impl RunPaths {
 }
 
 /// What a run does when the sealed state can no longer be trusted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OnError {
     /// End the run at once, without writing the state.
     #[default]
@@ -65,7 +66,7 @@ pub enum OnError {
 pub struct RunOptions {
     /// The chain the sealed endpoint serves. A snapshot of another chain is refused.
     pub chain_id: u64,
-    /// What a reducer error, an undecodable log or an unconfirmed grid does.
+    /// What a cause that makes the sealed state untrustworthy does.
     pub on_error: OnError,
     /// Sealed blocks between two writes of the sealed state to `RunPaths::out_snapshot` while the run
     /// goes on. 0 writes it at the end only.
@@ -73,64 +74,23 @@ pub struct RunOptions {
     /// Sealed blocks between two history snapshots, written at every block whose number is a multiple of
     /// it, to the event log directory. 0, or no log directory, writes none.
     pub history_every: u64,
-    /// With a feed (`MonitorOptions::feed`), sealed blocks between two full sets written beside its ring, for
-    /// readers that start late (`risex_feed::full`). 0 writes none.
+    /// With a feed (`Observer::feed`), sealed blocks between two full sets written beside its ring, for readers
+    /// that start late. 0 writes none.
     pub feed_full_every: u64,
     /// How often the next sealed block is asked for while the node does not have it yet.
     pub poll: Duration,
-    /// The tracked contracts: a log of one of them that does not decode is an error.
-    pub tracked: Emitters,
-    /// The contract versions file: an `Upgraded` log of a tracked proxy to an implementation it does not list
-    /// for that block stops the run, since the reducer may not know the events the new code emits.
-    pub versions: Versions,
-    /// Keeps the set of liquidatable accounts current on the pending state, when given.
-    pub monitor: Option<MonitorOptions>,
     /// Messages the pending side may send ahead of the sealed side, sealed blocks mostly; when that many
     /// wait, it waits. At least 1: a run with 0 is refused.
     pub sealed_queue: usize,
     /// Runs the pending side on a thread of its own with a runtime of its own, instead of beside the sealed
     /// side on the run's task: the sealed side's work then never runs between two shreds.
     pub pending_thread: bool,
-    /// The storage layout files: with them a mark the reducer raises is set from the storage words of its
-    /// shred or block (see [`risex_dapp::Exact`]). Without them marks stay as the reducer leaves them.
-    pub exact: Option<ExactFiles>,
 }
 
-/// The layout files a run places storage slots with.
-#[derive(Debug, Clone)]
-pub struct ExactFiles {
-    /// The storage roots (`audit/roots.toml`).
-    pub roots: PathBuf,
-    /// The storage layout (`audit/layout/layout.json`).
-    pub layout: PathBuf,
-}
-
-/// The one chain read a run makes besides blocks.
-pub trait BookConfigs {
-    /// `(step size, step price)` the order book stores for the perps `market`, at the block with hash
-    /// `block` (`getBookConfig`).
-    fn book_config(
-        &self,
-        market: u16,
-        block: B256,
-    ) -> impl Future<Output = eyre::Result<(u64, u64)>> + Send;
-
-    /// The word of `slot` in `contract` at the end of the block with hash `block` (`eth_getStorageAt`). An
-    /// endpoint that cannot say reads none: the marks of the sealed state are then left as they are.
-    fn storage_word(
-        &self,
-        contract: Address,
-        slot: U256,
-        block: B256,
-    ) -> impl Future<Output = eyre::Result<U256>> + Send {
-        let _ = (contract, slot, block);
-        async { Err(eyre::eyre!("this endpoint reads no storage")) }
-    }
-}
-
-/// What a run saw.
+/// What a run saw: the engine's figures, the dapp's (`R`, flattened into the same JSON object and read through
+/// `Deref`, as the engine's are), and the observer's (`M`).
 #[derive(Debug, Default, Serialize)]
-pub struct RunReport {
+pub struct RunReport<R, M> {
     /// The first block applied: the snapshot's block + 1.
     pub start_block: u64,
     /// The block the written snapshot is as of: the last sealed block applied.
@@ -155,25 +115,8 @@ pub struct RunReport {
     /// Reducer errors of the pending side: transactions a shred carried and pending could not apply.
     /// One that the sealed block also carries is counted in `reducer_errors` as well.
     pub pending_errors: u64,
-    /// Marks of the pending state set from the storage words of their shreds, and marks that stayed.
-    pub exact_patched: u64,
-    /// See `exact_patched`.
-    pub exact_unpatched: u64,
-    /// Of `exact_patched`, the gaps restored from what the state held before the mark: the shred did not list
-    /// their word.
-    pub exact_from_prior: u64,
-    /// The same for the sealed state, whose marks are settled from the node's storage at their block.
-    pub sealed_exact_patched: u64,
-    /// See `sealed_exact_patched`.
-    pub sealed_exact_unpatched: u64,
-    /// Logs of tracked contracts, in sealed blocks, that did not decode.
-    pub undecodable: u64,
-    /// Markets opened during the run whose grid the order book did not confirm.
-    pub unconfirmed_grids: u64,
     /// Why the run ended itself. `None` when it ran until it was told to stop.
     pub stopped_on: Option<Stopped>,
-    /// Positions the sealed side reported as not exact, by reason.
-    pub inexact: BTreeMap<String, u64>,
     /// Whether the pending state equalled the sealed state at the end, when everything pending held had
     /// sealed. When the run ended itself, pending may hold what it applied past `stopped_on`.
     pub states_equal: bool,
@@ -208,8 +151,8 @@ pub struct RunReport {
     pub log: Option<LogStats>,
     /// Where the time of the live path went.
     pub latency: LatencyReport,
-    /// What the liquidatable monitor did, when the run had one.
-    pub monitor: Option<MonitorReport>,
+    /// What the observer of the pending state did, when the run had one.
+    pub monitor: Option<M>,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
     /// The most messages that waited for the sealed side when the pending side sent one more: how far
@@ -219,27 +162,38 @@ pub struct RunReport {
     pub first_copies: u64,
     /// Of those, the ones that differed from the copy they repeat. Left for the caller.
     pub first_copies_differing: u64,
+    /// The dapp's own figures.
+    #[serde(flatten)]
+    pub dapp: R,
 }
 
-impl RunReport {
+impl<R, M> Deref for RunReport<R, M> {
+    type Target = R;
+
+    fn deref(&self) -> &R {
+        &self.dapp
+    }
+}
+
+/// The report of a run of `D` under `G`.
+pub type ReportOf<D, G> =
+    RunReport<<G as Glue<D>>::Report, <<G as Glue<D>>::Observer as Observer<D>>::Report>;
+
+impl<R: Sound, M: Sound> RunReport<R, M> {
     /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal
     /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, still were
     /// at the end, and were for at least half of the blocks after catch-up. A run stopped while still
     /// catching up applied receipts only.
-    pub const fn ok(&self) -> bool {
+    pub fn ok(&self) -> bool {
         let Some(catch_up) = self.catch_up_blocks else {
             return false;
         };
         self.stopped_on.is_none()
             && self.reducer_errors == 0
-            && self.undecodable == 0
-            && self.unconfirmed_grids == 0
+            && self.dapp.sound()
             && self.unsealed.is_none()
             && self.states_equal
-            && match &self.monitor {
-                Some(monitor) => monitor.healthy(),
-                None => true,
-            }
+            && self.monitor.as_ref().is_none_or(Sound::sound)
             && self.receipts_since_shreds < STREAM_LOST_AFTER
             && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }
@@ -247,7 +201,7 @@ impl RunReport {
     /// The process exit code: 0 when [`Self::ok`]; 2 when the run ended itself and wrote no state; 3
     /// when the drain did not finish, so the state written is of the last sealed block and pending held
     /// more; 1 otherwise.
-    pub const fn exit_code(&self) -> u8 {
+    pub fn exit_code(&self) -> u8 {
         if self.stopped_on.is_some() {
             2
         } else if self.unsealed.is_some() {

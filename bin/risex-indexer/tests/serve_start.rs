@@ -15,18 +15,23 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use common::{
-    POLL, SNAPSHOT_HASH, START, VecSource, blocks, deposit, options, shreds, with_snapshot_block,
+    POLL, RunReport, SNAPSHOT_HASH, START, VecSource, blocks, deposit, glue, options, shreds,
+    with_snapshot_block,
 };
 use rise_history::{Stop, record_stop};
 use rise_source::Block;
+use risex_dapp::Risex;
 use risex_import::state::ImportReport;
+use risex_index::INDEX_DIR;
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     import::{ImportAt, save_and_start},
     recovery::{Begin, Budget, Policy, begin},
-    run::{BookConfigs, RunPaths, RunReport},
+    run::RunPaths,
     service::{DataDir, Engine, Phase, Service, counted, serve},
     start::Start,
 };
+use risex_state::REDUCED_TAGS;
 use tokio::sync::watch;
 
 fn at(secs: u64) -> SystemTime {
@@ -193,6 +198,17 @@ struct Fixture {
 }
 
 impl Engine for Fixture {
+    type Dapp = Risex;
+    type Report = RunReport;
+
+    fn history_labels(&self) -> &'static [&'static str] {
+        &REDUCED_TAGS
+    }
+
+    fn derived_dir(&self) -> &str {
+        INDEX_DIR
+    }
+
     async fn import(&mut self) -> eyre::Result<Start> {
         let (block, hash) = if self.import_at.len() > 1 {
             self.import_at.remove(0)
@@ -250,7 +266,7 @@ impl Engine for Fixture {
             source,
             shreds(&ahead),
             &options(),
-            &NoGrids,
+            glue(NoGrids),
             counted(signals, 1),
             pending(),
             Some(log),
@@ -508,6 +524,17 @@ async fn a_directory_with_a_log_and_no_state_is_not_imported_over() {
 struct Never;
 
 impl Engine for Never {
+    type Dapp = Risex;
+    type Report = RunReport;
+
+    fn history_labels(&self) -> &'static [&'static str] {
+        &REDUCED_TAGS
+    }
+
+    fn derived_dir(&self) -> &str {
+        INDEX_DIR
+    }
+
     async fn import(&mut self) -> eyre::Result<Start> {
         pending().await
     }
@@ -548,21 +575,21 @@ async fn a_signal_during_an_import_ends_the_service_at_once() {
 fn only_the_lock_and_an_empty_index_make_an_empty_data_directory() {
     let dir = tempfile::tempdir().unwrap();
     let data = DataDir(dir.path().to_owned());
-    assert!(data.is_empty());
+    assert!(data.is_empty(INDEX_DIR));
     std::fs::create_dir_all(data.log().join("index")).unwrap();
     std::fs::write(data.log().join("LOCK"), "").unwrap();
     std::fs::write(data.log().join("index").join("CURRENT"), "x").unwrap();
-    assert!(data.is_empty());
+    assert!(data.is_empty(INDEX_DIR));
     for something in ["coverage.json", "open.rxl"] {
         let marked = tempfile::tempdir().unwrap();
         let data = DataDir(marked.path().to_owned());
         std::fs::create_dir_all(data.log()).unwrap();
         std::fs::write(data.log().join(something), "").unwrap();
-        assert!(!data.is_empty(), "{something}");
+        assert!(!data.is_empty(INDEX_DIR), "{something}");
     }
     let snap = tempfile::tempdir().unwrap();
     std::fs::write(DataDir(snap.path().to_owned()).snapshot(), "").unwrap();
-    assert!(!DataDir(snap.path().to_owned()).is_empty());
+    assert!(!DataDir(snap.path().to_owned()).is_empty(INDEX_DIR));
 }
 
 /// The production path: re-import is on from the first start, a run stops on a cause while serving, and the one

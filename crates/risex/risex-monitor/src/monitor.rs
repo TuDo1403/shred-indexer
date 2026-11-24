@@ -183,6 +183,12 @@ const fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+impl rise_engine::glue::Sound for MonitorReport {
+    fn sound(&self) -> bool {
+        self.healthy()
+    }
+}
+
 impl MonitorReport {
     /// Whether every verdict reached the consumer's output: no shard or consumer thread ended early and no
     /// write failed. Dropped messages are not here: they are made up by a full set.

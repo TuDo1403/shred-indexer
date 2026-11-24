@@ -21,14 +21,15 @@ use alloy::{
 };
 use common::{
     ALICE, CM, GatedSource, SNAPSHOT_HASH, START, SlowBook, blocks, blocks_opening_a_market,
-    deposit, lines, monitor_options, options, own_snapshot, paths, run_from_logged, shreds, state,
-    with_snapshot_block,
+    deposit, glue, lines, monitor_options, options, own_snapshot, paths, run_from_logged, shreds,
+    state, with_snapshot_block,
 };
 use rise_source::{Block, TxLogs, shred::StreamItem};
 use risex_abi::RisexEvents::WithdrawnCollateral;
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, run},
+    run::{OnError, RunOptions, run},
     start::choose_start,
 };
 use tokio::sync::mpsc;
@@ -62,16 +63,24 @@ fn overdraw(seed: u8) -> TxLogs {
     }
 }
 
-fn monitored(dir: &Path, on_error: OnError) -> RunOptions {
-    RunOptions {
-        on_error,
-        monitor: Some(MonitorOptions {
+/// What a run here is given: its options, and the monitor's.
+struct Monitored {
+    run: RunOptions,
+    monitor: MonitorOptions,
+}
+
+fn monitored(dir: &Path, on_error: OnError) -> Monitored {
+    Monitored {
+        run: RunOptions {
+            on_error,
+            ..options()
+        },
+        monitor: MonitorOptions {
             queue: 64,
             shard_queue: 1_024,
             out: Some(dir.join("changes.jsonl")),
             ..monitor_options()
-        }),
-        ..options()
+        },
     }
 }
 
@@ -123,11 +132,11 @@ async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
     let books = SlowBook(Duration::from_secs(3));
     let run = Box::pin(run(
         &run_paths,
-        &options,
+        &options.run,
         start,
         rx,
         source,
-        &books,
+        Arc::new(glue(books).with_monitor(Some(options.monitor.clone()))),
         tokio::time::sleep(Duration::from_secs(10)),
         pending(),
         None,
@@ -199,8 +208,8 @@ async fn a_cause_only_the_sealed_side_sees_leaves_the_consumer_told_the_state_is
         dir.path(),
         source,
         shreds(&blocks),
-        &options,
-        &OtherGrid,
+        &options.run,
+        glue(OtherGrid).with_monitor(Some(options.monitor.clone())),
         tokio::time::sleep(Duration::from_secs(20)),
         pending(),
         None,
@@ -226,7 +235,7 @@ fn blocks_past_an_error() -> Vec<Block> {
 
 async fn continue_past(
     blocks: Vec<Block>,
-    grids: &impl BookConfigs,
+    grids: impl BookConfigs + Send + Sync + 'static,
 ) -> (Vec<serde_json::Value>, u64) {
     let dir = tempfile::tempdir().unwrap();
     let source = common::VecSource {
@@ -238,8 +247,8 @@ async fn continue_past(
         dir.path(),
         source,
         shreds(&blocks),
-        &options,
-        grids,
+        &options.run,
+        glue(grids).with_monitor(Some(options.monitor.clone())),
         tokio::time::sleep(Duration::from_secs(20)),
         pending(),
         None,
@@ -254,7 +263,7 @@ async fn continue_past(
 /// ends the doubt.
 #[tokio::test(start_paused = true)]
 async fn a_continued_run_is_never_told_the_state_is_settled() {
-    let (lines, blocks) = continue_past(blocks_past_an_error(), &OtherGrid).await;
+    let (lines, blocks) = continue_past(blocks_past_an_error(), OtherGrid).await;
     assert_eq!(blocks, 4);
     let doubts: Vec<_> = lines
         .iter()
@@ -269,7 +278,7 @@ async fn a_continued_run_is_never_told_the_state_is_settled() {
 async fn a_cause_only_the_sealed_side_sees_is_told_to_the_consumer_while_the_run_goes_on() {
     let mut blocks = blocks_opening_a_market();
     blocks.append(&mut self::blocks(5).split_off(2));
-    let (lines, count) = continue_past(blocks, &OtherGrid).await;
+    let (lines, count) = continue_past(blocks, OtherGrid).await;
     assert_eq!(count, 5);
     let doubts: Vec<_> = lines
         .iter()
@@ -303,12 +312,12 @@ async fn a_dead_shard_ends_the_run_with_an_error() {
     })
     .join();
     let blocks = blocks(4);
-    let options = RunOptions {
-        monitor: Some(MonitorOptions {
+    let options = Monitored {
+        monitor: MonitorOptions {
             shards: 2,
             shard_hold: Some((held, Some(1))),
-            ..monitored(dir.path(), OnError::Stop).monitor.unwrap()
-        }),
+            ..monitored(dir.path(), OnError::Stop).monitor
+        },
         ..monitored(dir.path(), OnError::Stop)
     };
     let source = SlowSource(common::VecSource {
@@ -319,8 +328,8 @@ async fn a_dead_shard_ends_the_run_with_an_error() {
         dir.path(),
         source,
         shreds(&blocks),
-        &options,
-        &OtherGrid,
+        &options.run,
+        glue(OtherGrid).with_monitor(Some(options.monitor.clone())),
         tokio::time::sleep(Duration::from_secs(20)),
         pending(),
         None,
@@ -348,8 +357,8 @@ async fn a_rollback_does_not_settle_a_state_the_run_went_on_past_a_cause_in() {
         dir.path(),
         source,
         shreds(&sent),
-        &options,
-        &OtherGrid,
+        &options.run,
+        glue(OtherGrid).with_monitor(Some(options.monitor.clone())),
         tokio::time::sleep(Duration::from_secs(20)),
         pending(),
         None,

@@ -36,12 +36,12 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256, Bytes, Log};
+use rise_engine::trust::{Told, Trust};
 use rise_order::{Ordered, Orderer};
 use rise_source::{
     Block, TxLogs,
     shred::{self, Receipt, Shred, ShredTx, Tx},
 };
-use rise_engine::trust::{Told, Trust};
 use risex_views::At;
 use stateright::{Checker, Model, Property};
 

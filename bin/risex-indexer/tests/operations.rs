@@ -11,10 +11,11 @@ use std::{
 
 use alloy::primitives::B256;
 use common::{
-    VecSource, blocks, capture, monitor_options, options, run_from_logged, shreds,
+    VecSource, blocks, capture, glue, monitor_options, options, run_from_logged, shreds,
     with_snapshot_block,
 };
-use risex_indexer::{monitor::MonitorOptions, run::BookConfigs, run::write_report_file};
+use risex_indexer::glue::BookConfigs;
+use risex_indexer::{monitor::MonitorOptions, run::write_report_file};
 
 struct NoBook;
 
@@ -41,12 +42,11 @@ fn poisoned() -> Arc<Mutex<()>> {
 async fn a_dead_shard_is_logged_where_it_is_found() {
     let (captured, _guard) = capture();
     let dir = tempfile::tempdir().unwrap();
-    let mut options = options();
-    options.monitor = Some(MonitorOptions {
+    let monitor = MonitorOptions {
         shards: 2,
         shard_hold: Some((poisoned(), None)),
         ..monitor_options()
-    });
+    };
     let blocks = with_snapshot_block(blocks(30));
     let ended = run_from_logged(
         dir.path(),
@@ -55,8 +55,8 @@ async fn a_dead_shard_is_logged_where_it_is_found() {
             latency: Duration::from_millis(20),
         },
         shreds(&blocks[1..]),
-        &options,
-        &NoBook,
+        &options(),
+        glue(NoBook).with_monitor(Some(monitor)),
         tokio::time::sleep(Duration::from_secs(3)),
         pending(),
         None,

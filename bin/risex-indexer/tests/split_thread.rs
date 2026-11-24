@@ -17,16 +17,18 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, CM, PanicsPast, START, SlowBook, TOKEN, VecSource, blocks, blocks_opening_a_market,
-    deposit, log_config, options, run_from_logged, shreds, with_snapshot_block, written,
+    ALICE, CM, PanicsPast, RunReport, START, SlowBook, TOKEN, VecSource, blocks,
+    blocks_opening_a_market, deposit, glue, log_config, options, run_from_logged, shreds,
+    with_snapshot_block, written,
 };
 use rise_log::LogHandle;
 use rise_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use risex_abi::RisexEvents::WithdrawnCollateral;
+use risex_indexer::glue::BookConfigs;
 use risex_indexer::{
     ahead::Ahead,
     monitor::MonitorOptions,
-    run::{BookConfigs, OnError, RunOptions, RunReport},
+    run::{OnError, RunOptions},
 };
 use tokio::sync::Notify;
 
@@ -92,10 +94,12 @@ async fn run_with(
     past: Arc<Notify>,
     shreds: Vec<Shred>,
     options: &RunOptions,
+    monitor: Option<MonitorOptions>,
     log: Option<LogHandle>,
 ) -> RunReport {
     let stop = async move { past.notified().await };
-    let run = run_from_logged(dir, source, shreds, options, &NoBook, stop, pending(), log);
+    let glue = glue(NoBook).with_monitor(monitor);
+    let run = run_from_logged(dir, source, shreds, options, glue, stop, pending(), log);
     tokio::time::timeout(HANG, run).await.unwrap().unwrap()
 }
 
@@ -113,6 +117,7 @@ async fn run_over(
         past,
         shreds,
         &options_with(pending_thread),
+        None,
         None,
     )
     .await
@@ -169,7 +174,7 @@ async fn a_stop_reaches_the_pending_thread_and_a_dropped_hurry_does_not() {
         source,
         shreds(&blocks),
         &options,
-        &NoBook,
+        glue(NoBook),
         stop,
         pending(),
         None,
@@ -191,7 +196,7 @@ async fn a_panic_in_the_sealed_source_ends_a_threaded_run() {
         PanicsPast(with_snapshot_block(blocks(3))),
         Vec::new(),
         &options,
-        &NoBook,
+        glue(NoBook),
         pending(),
         pending(),
         None,
@@ -212,7 +217,16 @@ async fn fetches_do_not_run_on_the_pending_thread() {
     let past = Arc::clone(&source.past);
     let source = Ahead::new(source, 2);
     let options = options_with(true);
-    let report = run_with(dir.path(), source, past, shreds(&blocks), &options, None).await;
+    let report = run_with(
+        dir.path(),
+        source,
+        past,
+        shreds(&blocks),
+        &options,
+        None,
+        None,
+    )
+    .await;
     assert_eq!(report.end_block, START + 3);
     assert!(
         !names
@@ -233,26 +247,24 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
     let source = Recorded::new(&blocks);
     let past = Arc::clone(&source.past);
     let log = rise_log::spawn(log_config(threaded_dir.path())).unwrap();
-    let options = RunOptions {
-        monitor: Some(MonitorOptions {
-            shards: 1,
-            wake: true,
-            queue: 64,
-            shard_queue: 1_024,
-            batch: 1,
-            out: Some(threaded_dir.path().join("changes.jsonl")),
-            hold: None,
-            shard_hold: None,
-            feed: None,
-        }),
-        ..options_with(true)
+    let monitor = MonitorOptions {
+        shards: 1,
+        wake: true,
+        queue: 64,
+        shard_queue: 1_024,
+        batch: 1,
+        out: Some(threaded_dir.path().join("changes.jsonl")),
+        hold: None,
+        shard_hold: None,
+        feed: None,
     };
     let threaded = run_with(
         threaded_dir.path(),
         source,
         past,
         shreds(&blocks),
-        &options,
+        &options_with(true),
+        Some(monitor),
         Some(log),
     )
     .await;
@@ -290,7 +302,7 @@ async fn a_hurry_reaches_the_pending_thread_and_ends_the_drain() {
         source,
         shreds(&blocks),
         &options,
-        &NoBook,
+        glue(NoBook),
         tokio::time::sleep(Duration::from_millis(150)),
         tokio::time::sleep(Duration::from_millis(300)),
         None,
@@ -317,7 +329,7 @@ async fn a_stop_cause_ends_a_threaded_run_at_its_block() {
         Recorded::new(&blocks),
         shreds(&blocks),
         &options,
-        &NoBook,
+        glue(NoBook),
         pending(),
         pending(),
         None,
@@ -344,7 +356,7 @@ async fn a_stop_cause_in_the_last_block_ends_a_threaded_run() {
         Recorded::new(&blocks),
         shreds(&blocks),
         &options,
-        &NoBook,
+        glue(NoBook),
         pending(),
         pending(),
         None,
@@ -362,12 +374,14 @@ async fn run_books(
     blocks: &[Block],
     shreds: Vec<Shred>,
     options: &RunOptions,
-    books: &SlowBook,
+    books: SlowBook,
+    monitor: Option<MonitorOptions>,
 ) -> RunReport {
     let source = Recorded::new(blocks);
     let past = Arc::clone(&source.past);
     let stop = async move { past.notified().await };
-    let run = run_from_logged(dir, source, shreds, options, books, stop, pending(), None);
+    let glue = glue(books).with_monitor(monitor);
+    let run = run_from_logged(dir, source, shreds, options, glue, stop, pending(), None);
     tokio::time::timeout(HANG, run).await.unwrap().unwrap()
 }
 
@@ -391,7 +405,8 @@ async fn a_rollback_while_the_sealed_side_lags_ends_where_a_joined_run_does() {
         &blocks,
         shreds(&sent),
         &options(true),
-        &books,
+        books,
+        None,
     )
     .await;
     let joined = run_books(
@@ -399,7 +414,8 @@ async fn a_rollback_while_the_sealed_side_lags_ends_where_a_joined_run_does() {
         &blocks,
         shreds(&sent),
         &options(false),
-        &books,
+        books,
+        None,
     )
     .await;
     assert_eq!((threaded.stats.rollbacks, joined.stats.rollbacks), (1, 1));
@@ -425,7 +441,8 @@ async fn a_full_queue_makes_a_threaded_pending_side_wait_and_loses_nothing() {
         &blocks,
         shreds(&blocks),
         &options(true),
-        &books,
+        books,
+        None,
     )
     .await;
     let joined = run_books(
@@ -433,7 +450,8 @@ async fn a_full_queue_makes_a_threaded_pending_side_wait_and_loses_nothing() {
         &blocks,
         shreds(&blocks),
         &options(false),
-        &books,
+        books,
+        None,
     )
     .await;
     assert_eq!((threaded.blocks, threaded.end_block), (20, START + 19));
@@ -486,8 +504,8 @@ async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
     for batch in [1, 32] {
         let (threaded_dir, joined_dir) =
             (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let options = |dir: &Path, thread| RunOptions {
-            monitor: Some(MonitorOptions {
+        let monitor = |dir: &Path| {
+            Some(MonitorOptions {
                 shards: 1,
                 wake: true,
                 queue: 64,
@@ -497,24 +515,25 @@ async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
                 hold: None,
                 shard_hold: None,
                 feed: None,
-            }),
-            ..options_with(thread)
+            })
         };
         let books = SlowBook(Duration::ZERO);
         let threaded = run_books(
             threaded_dir.path(),
             &blocks,
             shreds(&blocks),
-            &options(threaded_dir.path(), true),
-            &books,
+            &options_with(true),
+            books,
+            monitor(threaded_dir.path()),
         )
         .await;
         let joined = run_books(
             joined_dir.path(),
             &blocks,
             shreds(&blocks),
-            &options(joined_dir.path(), false),
-            &books,
+            &options_with(false),
+            books,
+            monitor(joined_dir.path()),
         )
         .await;
         let (threaded_lines, joined_lines) = (

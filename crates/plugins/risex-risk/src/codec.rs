@@ -147,34 +147,41 @@ impl Put<'_> {
         }
     }
 
+    /// A leg is built in a buffer of its own size, at places the compiler knows, and stored with one copy: the
+    /// legs are most of a record, and a store of each field at a running offset costs a bounds check apiece.
     fn leg(&mut self, leg: &Leg) {
-        self.bytes(&leg.market.to_le_bytes());
-        self.bytes(&[leg.margin_mode as u8]);
+        let mut buf = LegBuf([0; LEG], 0);
+        buf.put(&leg.market.to_le_bytes());
+        buf.put(&[leg.margin_mode as u8]);
         match &leg.input {
             Ok(input) => {
-                self.bytes(&[0]);
-                self.input(input);
+                buf.put(&[0]);
+                let position = &input.position;
+                buf.put(&position.size.to_le_bytes());
+                buf.put(&position.quote.to_le_bytes());
+                buf.put(&position.last_funding.to_le_bytes());
+                buf.put(&[position.leverage, position.margin_mode as u8]);
+                buf.put(&position.isolated_balance.to_le_bytes());
+                buf.put(&input.pnl.to_le_bytes::<32>());
+                buf.put(&input.buy.to_le_bytes::<32>());
+                buf.put(&input.sell.to_le_bytes::<32>());
+                buf.put(&input.order_notional.to_le_bytes::<32>());
+                buf.put(&input.gaps.bid.to_le_bytes());
+                buf.put(&input.gaps.ask.to_le_bytes());
             }
-            Err(unknown) => {
-                self.bytes(&[unknown_tag(*unknown)]);
-                self.zeros(LEG_INPUT);
-            }
+            Err(unknown) => buf.put(&[unknown_tag(*unknown)]),
         }
+        self.bytes(&buf.0);
     }
+}
 
-    fn input(&mut self, input: &LegInput) {
-        let position = &input.position;
-        self.bytes(&position.size.to_le_bytes());
-        self.bytes(&position.quote.to_le_bytes());
-        self.bytes(&position.last_funding.to_le_bytes());
-        self.bytes(&[position.leverage, position.margin_mode as u8]);
-        self.bytes(&position.isolated_balance.to_le_bytes());
-        self.i256(input.pnl);
-        self.u256(input.buy);
-        self.u256(input.sell);
-        self.u256(input.order_notional);
-        self.bytes(&input.gaps.bid.to_le_bytes());
-        self.bytes(&input.gaps.ask.to_le_bytes());
+/// A leg's bytes, built at running offsets of a buffer of a leg's size.
+struct LegBuf([u8; LEG], usize);
+
+impl LegBuf {
+    fn put(&mut self, bytes: &[u8]) {
+        self.0[self.1..self.1 + bytes.len()].copy_from_slice(bytes);
+        self.1 += bytes.len();
     }
 }
 

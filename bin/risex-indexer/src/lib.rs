@@ -10,11 +10,10 @@ pub mod import;
 pub mod pending;
 pub mod run;
 pub mod scan;
-pub mod sealed;
 pub mod serve;
 pub mod service;
 pub mod start;
 mod storage;
 
-pub use rise_engine::{ahead, drive, follow, latency, metrics, options, recovery, status};
+pub use rise_engine::{ahead, drive, follow, latency, metrics, options, recovery, sealed, status};
 pub use risex_monitor::monitor;

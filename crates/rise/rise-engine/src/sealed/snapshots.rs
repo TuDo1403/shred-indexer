@@ -4,8 +4,8 @@ use std::{
     time::Instant,
 };
 
+use crate::glue::Glue;
 use alloy::primitives::B256;
-use rise_engine::glue::Glue;
 use rise_plugin::Dapp;
 use rise_source::Block;
 use tokio::task::JoinHandle;

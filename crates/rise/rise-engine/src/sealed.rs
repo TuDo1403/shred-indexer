@@ -6,12 +6,12 @@
 
 use std::{ops::ControlFlow, path::Path, sync::Arc, time::Instant};
 
-use alloy::primitives::B256;
-use rise_engine::{
+use crate::{
     glue::{Glue, Since},
     progress::Progress,
     stopped::Stopped,
 };
+use alloy::primitives::B256;
 use rise_log::LogHandle;
 use rise_plugin::Dapp;
 use rise_source::Block;

@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod options;
 pub mod progress;
 pub mod recovery;
+pub mod sealed;
 pub mod start;
 pub mod status;
 pub mod stopped;

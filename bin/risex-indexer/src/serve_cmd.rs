@@ -181,10 +181,50 @@ impl ServeArgs {
     }
 }
 
+/// Sections whose variables are `serve`'s: a name in one of them that `serve` does not know is a misspelling.
+const SECTIONS: [&str; 7] = [
+    "RPC__",
+    "DATA__",
+    "LISTEN__",
+    "MONITOR__",
+    "FEED__",
+    "INDEX__",
+    "API__",
+];
+
+/// Refuses an environment variable in one of [`SECTIONS`] (or `RECOVERY__`) that no setting has: a misspelt name
+/// would otherwise be a default, silently.
+fn refuse_unknown_variables() -> eyre::Result<()> {
+    use clap::CommandFactory;
+    let cli = crate::Cli::command();
+    let known: Vec<String> = cli
+        .find_subcommand("serve")
+        .into_iter()
+        .flat_map(|serve| serve.get_arguments())
+        .filter_map(|arg| {
+            arg.get_env()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .collect();
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        let ours = SECTIONS.iter().any(|section| name.starts_with(section))
+            || name.starts_with("RECOVERY__");
+        if ours && !known.iter().any(|k| *k == name) {
+            bail!(
+                "{name} is set and is not a setting of serve (known: {})",
+                known.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The log filter: `RUST_LOG`, or `info` when it is unset. Set and invalid, it is an error naming it; the other
 /// commands keep falling back to `info`.
 pub(crate) fn log_filter() -> eyre::Result<tracing_subscriber::EnvFilter> {
     match std::env::var("RUST_LOG") {
+        Ok(set) if set.is_empty() => bail!("RUST_LOG is set and empty"),
         Ok(set) => tracing_subscriber::EnvFilter::try_new(&set)
             .map_err(|error| eyre::eyre!("RUST_LOG={set:?} is not a log filter: {error}")),
         Err(std::env::VarError::NotPresent) => Ok("info".into()),
@@ -243,6 +283,20 @@ const HISTORY_STOP: Duration = Duration::from_secs(5);
 /// companions and the loop. Returns the exit code; ends the same way in every phase when told to stop, and
 /// stops the run, then the builder, then the history service, in that order.
 pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
+    refuse_unknown_variables()?;
+    info!(
+        app_env = args.app_env.name,
+        data = %args.data_dir.display(),
+        listen = %args.listen_metrics,
+        monitor = args.monitor_enabled,
+        shards = args.monitor_shards,
+        feed = ?args.feed_path,
+        index = args.index_enabled,
+        api = ?args.api_listen,
+        reimport = args.recovery_reimport,
+        reimports_per_day = args.recovery_reimports_per_day,
+        "settings in effect"
+    );
     let run_args = args.run_args()?;
     let data = args.data();
     std::fs::create_dir_all(&data.0)

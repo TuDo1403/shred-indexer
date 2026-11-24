@@ -75,7 +75,7 @@ meet it again. A damaged log, an unreadable `coverage.json` or `recovery.json`, 
 the start, and park with the error as the reason: an exit would only be restarted into the same thing.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,
-`shred_indexer_parked` is 1 and `shred_indexer_stopped` says where. The process waits for SIGTERM. A stop while
+`shred_indexer_parked` is 1 (and `shred_indexer_stopped` where the run stopped, when this process ran one; a start that parks has no run). The process waits for SIGTERM. A stop while
 serving goes to the same decision: it parks (or re-imports within budget) and does not exit. What to do:
 read the cause in `/healthz` and the log (`stopped on a cause`) and in `out/errors.jsonl`; fix it (section 14 for a
 contracts upgrade); then delete the container or pod. The next start finds the same stop above the state and

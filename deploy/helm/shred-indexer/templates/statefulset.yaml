@@ -15,6 +15,9 @@ metadata:
 spec:
   serviceName: {{ .Values.name }}
   replicas: 1
+  # A parked or importing pod is not ready by design; with OrderedReady a rollout would wait for it to become ready
+  # and a new image or RECOVERY__REIMPORT would never take effect without deleting the pod.
+  podManagementPolicy: Parallel
   updateStrategy:
     type: RollingUpdate
   selector:

@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod common;
+
 use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
@@ -329,4 +331,29 @@ async fn the_history_port_says_starting_until_the_index_exists() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     history.stop(Duration::from_secs(10)).await;
+}
+
+/// While the index directory exists and the log has no segment yet (the `index` container makes the first at once,
+/// and an import takes minutes), the history service waits quietly: it does not try to open a log that is not
+/// there twice a second.
+#[tokio::test(flavor = "current_thread")]
+async fn the_history_service_waits_quietly_for_a_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(INDEX_DIR)).unwrap();
+    let (captured, _guard) = common::capture();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let history = spawn_history(
+        listener,
+        dir.path().to_owned(),
+        Limits::default(),
+        ApiConfig::default(),
+        Duration::from_millis(50),
+    );
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    history.stop(Duration::from_secs(5)).await;
+    assert!(
+        !captured.log().contains("cannot open"),
+        "{}",
+        captured.log()
+    );
 }

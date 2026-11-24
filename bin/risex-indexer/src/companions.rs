@@ -203,7 +203,9 @@ async fn open_when_ready(
     mut stopped: watch::Receiver<bool>,
 ) -> Option<(Arc<AtomicBool>, JoinHandle<()>)> {
     loop {
-        if log.join(INDEX_DIR).is_dir() {
+        // The index directory can exist long before the log does (the `index` container makes it at once, an import
+        // takes minutes): opening a log with no segment fails, so wait for the first as the builder does.
+        if log.join(INDEX_DIR).is_dir() && log.join(SEGMENTS_DIR).is_dir() {
             let (dir, limits) = (log.to_owned(), limits.clone());
             match tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await {
                 Ok(Ok(source)) => {

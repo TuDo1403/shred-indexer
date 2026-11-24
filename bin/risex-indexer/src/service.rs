@@ -51,7 +51,8 @@ impl DataDir {
         self.0.join("state.snap")
     }
 
-    /// The reports: `errors.jsonl`, `inexact.jsonl`, the monitor's verdicts, the last run's report.
+    /// The reports: `errors.jsonl`, `inexact.jsonl` and the monitor's verdicts. `serve` writes no run report: its
+    /// figures are in the log and `/metrics`.
     pub fn out(&self) -> PathBuf {
         self.0.join("out")
     }
@@ -87,7 +88,13 @@ impl DataDir {
         if !from.exists() || to.exists() {
             return Ok(());
         }
-        std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(drop))
+        // The copy goes to a temporary name: a truncated one must not be taken for the state kept.
+        std::fs::hard_link(&from, &to).or_else(|_| {
+            let mut tmp = to.clone().into_os_string();
+            tmp.push(".tmp");
+            std::fs::copy(&from, &tmp)?;
+            std::fs::rename(&tmp, &to)
+        })
     }
 }
 
@@ -274,7 +281,13 @@ pub async fn serve<E: Engine>(
             return Ok(0);
         }
         service.set_phase(Phase::Starting);
-        let (found, how) = match decide(data, policy).await {
+        // The decision may replay a long log on a blocking thread: a signal does not wait for it. The thread is
+        // left behind; `main` ends the process.
+        let decided = tokio::select! {
+            decided = decide(data, policy) => decided,
+            () = counted(signals.clone(), 1) => return Ok(0),
+        };
+        let (found, how) = match decided {
             Ok(decided) => decided,
             Err(error) => {
                 let why = format!("the start cannot be decided: {error:#}");
@@ -350,10 +363,11 @@ async fn reimport<E: Engine>(
     signals: &watch::Receiver<u32>,
     stop: &Stop,
 ) -> eyre::Result<Imported> {
-    let mut budget = Budget::load(&data.recovery())?;
-    budget.record(&data.recovery(), SystemTime::now())?;
+    // Aside first: a state that cannot be kept must not cost a unit of the budget.
     data.keep_aside(stop)
         .wrap_err("keeping the stopped state aside")?;
+    let mut budget = Budget::load(&data.recovery())?;
+    budget.record(&data.recovery(), SystemTime::now())?;
     service.reimports.fetch_add(1, Ordering::Relaxed);
     error!(
         block = stop.block,

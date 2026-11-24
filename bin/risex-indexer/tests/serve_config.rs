@@ -57,6 +57,7 @@ fn an_invalid_value_is_named_and_never_replaced_by_a_default() {
         ("API__LISTEN", "localhost"),
         ("RPC__HTTP_URL", "not a url"),
         ("RUST_LOG", "info,[=x"),
+        ("RUST_LOG", ""),
     ] {
         let mut vars = URLS.to_vec();
         vars.retain(|(set, _)| *set != name);
@@ -143,4 +144,20 @@ fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     assert!(status.success(), "{status:?}");
+}
+
+/// A variable of `serve`'s sections that `serve` does not know is a misspelling, and a misspelling must not be a
+/// default: the start refuses it, naming it.
+#[test]
+fn a_misspelt_variable_is_refused_naming_it() {
+    for name in [
+        "INDEX__ENABLE",
+        "RECOVERY__REIMPORT_PER_DAY",
+        "MONITOR__SHARD",
+        "API__LISTENS",
+    ] {
+        let mut vars = URLS.to_vec();
+        vars.push((name, "1"));
+        refused_naming(&serve(&vars, &[]), name);
+    }
 }

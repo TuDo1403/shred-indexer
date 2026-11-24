@@ -181,7 +181,8 @@ impl BookConfigs for NoGrids {
 struct Fixture {
     data: DataDir,
     blocks: Vec<Block>,
-    import_at: (u64, B256),
+    /// The block and hash each import in turn is at; the last one repeats.
+    import_at: Vec<(u64, B256)>,
     stop_after: Duration,
     imports: Arc<Mutex<Vec<u64>>>,
     runs: Arc<Mutex<Vec<u64>>>,
@@ -193,7 +194,11 @@ struct Fixture {
 
 impl Engine for Fixture {
     async fn import(&mut self) -> eyre::Result<Start> {
-        let (block, hash) = self.import_at;
+        let (block, hash) = if self.import_at.len() > 1 {
+            self.import_at.remove(0)
+        } else {
+            self.import_at[0]
+        };
         self.imports.lock().unwrap().push(block);
         let at = ImportAt {
             chain_id: 4153,
@@ -278,6 +283,17 @@ async fn start_of(
     data: &Path,
     chain: Vec<Block>,
     import_at: (u64, B256),
+    policy: Policy,
+    look_at_park: impl FnOnce(&Service) + Send + 'static,
+) -> (u8, Run) {
+    start_of_many(data, chain, vec![import_at], policy, look_at_park).await
+}
+
+/// [`start_of`] with the block each import in turn is at.
+async fn start_of_many(
+    data: &Path,
+    chain: Vec<Block>,
+    import_at: Vec<(u64, B256)>,
     policy: Policy,
     look_at_park: impl FnOnce(&Service) + Send + 'static,
 ) -> (u8, Run) {
@@ -543,4 +559,63 @@ fn only_the_lock_and_an_empty_index_make_an_empty_data_directory() {
     let snap = tempfile::tempdir().unwrap();
     std::fs::write(DataDir(snap.path().to_owned()).snapshot(), "").unwrap();
     assert!(!DataDir(snap.path().to_owned()).is_empty());
+}
+
+/// The production path: re-import is on from the first start, a run stops on a cause while serving, and the one
+/// process imports again within budget and runs a second time (a new log writer, a new run) without exiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cause_while_serving_is_repaired_in_the_same_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let past = (START + 2, B256::repeat_byte(3));
+    let (code, run) = start_of_many(
+        dir.path(),
+        chain_with_a_cause(),
+        vec![clean_import(), past],
+        ON,
+        |_| {},
+    )
+    .await;
+    assert_eq!(code, 0);
+    assert_eq!(*run.imports.lock().unwrap(), [START - 1, START + 2]);
+    assert_eq!(*run.runs.lock().unwrap(), [START - 1, START + 2]);
+    assert_eq!(run.service.reimports(), 1);
+    let logs = run.logs.lock().unwrap();
+    assert!(logs[1].is_some_and(|log| !log.failed), "{logs:?}");
+}
+
+/// A signal during the decision itself (here a snapshot that is a pipe nobody writes: reading it blocks) ends
+/// the service at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_while_the_start_is_decided_ends_the_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir(dir.path().to_owned());
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(data.snapshot())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (signal, signals) = watch::channel(0u32);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        signal.send_modify(|n| *n += 1);
+    });
+    let service = Service::default();
+    let began = std::time::Instant::now();
+    let code = tokio::time::timeout(
+        Duration::from_secs(5),
+        serve(&mut Never, &data, OFF, &service, signals),
+    )
+    .await
+    .expect("the signal was not seen")
+    .unwrap();
+    assert_eq!(code, 0);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    // Releases the blocked reader, which the test's runtime would wait for at its end (`main` exits instead).
+    drop(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(data.snapshot()),
+    );
 }

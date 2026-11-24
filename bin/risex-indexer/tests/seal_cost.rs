@@ -147,6 +147,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         feed_full_every: 0,
         poll: Duration::from_millis(1),
         tracked: Emitters::empty(),
+        versions: common::no_implementations(),
         monitor: None,
         sealed_queue: 1_024,
         pending_thread: env("RISEX_PENDING_THREAD").is_some_and(|v| v == "1"),

@@ -183,7 +183,8 @@ struct RunArgs {
     /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
     #[arg(long)]
     log: Option<PathBuf>,
-    /// The contract versions file; the log's header comes from its newest entry.
+    /// The contract versions file: the log's header comes from its newest entry, and an upgrade of a tracked
+    /// proxy to an implementation it does not list stops the run.
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
     /// Blocks in each sealed segment of the log.
@@ -450,10 +451,10 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         perps_manager: contracts.perps_manager,
     };
     let start = starting_state(&args, &books.provider, &emitters).await?;
+    let versions = Versions::load(&args.versions, &emitters)?;
     let log = args
         .log
         .map(|dir| {
-            let versions = Versions::load(&args.versions, &emitters)?;
             risex_log::spawn(risex_log::WriterConfig {
                 dir,
                 meta: versions.meta(versions.newest(), emitters.chain_id()),
@@ -479,6 +480,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         feed_full_every: args.feed_full_every,
         poll: SEALED_POLL,
         tracked: emitters,
+        versions,
         monitor: args.monitor.then(|| MonitorOptions {
             shards: usize::try_from(args.shards).unwrap_or(1),
             wake: !args.monitor_no_wake,

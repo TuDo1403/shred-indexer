@@ -13,10 +13,10 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{ALICE, CM, PM, TOKEN, state};
+use rise_history::Coverage;
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
-use risex_history::Coverage;
 use risex_indexer::{backfill::replay, run::BookConfigs};
 
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
@@ -84,7 +84,7 @@ fn log_dir(dir: &Path) {
         &state(),
     )
     .unwrap();
-    risex_history::add_anchor::<risex_dapp::Risex>(dir, &anchor).unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir, &anchor).unwrap();
 }
 
 #[derive(Clone)]
@@ -108,7 +108,7 @@ fn grids(answer: (u64, u64)) -> Grids {
 }
 
 fn snapshot_names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(risex_history::snapshots_dir(dir))
+    let mut names: Vec<_> = std::fs::read_dir(rise_history::snapshots_dir(dir))
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter(|n| n.ends_with(".snap.zst"))

@@ -11,10 +11,10 @@ use alloy::{
     primitives::{Address, B256},
     sol_types::SolEvent,
 };
+use rise_history::add_anchor;
 use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 use risex_abi::RisexEvents as E;
 use risex_dapp::Risex;
-use risex_history::add_anchor;
 use risex_index::{
     Index, IndexError, Pos, TABLES, Table,
     build::{BuildReport, build},

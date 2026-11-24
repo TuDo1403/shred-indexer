@@ -5,13 +5,13 @@ use alloy::{
     primitives::{Address, B256, Log, Uint, address},
     sol_types::SolEvent,
 };
+use rise_history::apply_block;
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_dapp::{
     Risex,
     history::{InexactAt, apply_block_reporting},
 };
-use risex_history::apply_block;
 use risex_state::{
     book::Book,
     reduce::Inexact,

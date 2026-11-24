@@ -12,10 +12,10 @@ use std::{
 
 use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
+use rise_history::apply_block_with;
 use rise_log::Reader;
 use rise_source::{Block, BlockSource, FileSource};
 use risex_dapp::{ErrorRow, InexactRow, Risex, write_jsonl};
-use risex_history::apply_block_with;
 use serde::Serialize;
 
 /// What a shadow run applied.
@@ -141,7 +141,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
             .next(number)
             .await
             .wrap_err_with(|| format!("recorded block {number}"))?;
-        // The order of block time and transactions is `risex-history`'s, shared with the state engine; what
+        // The order of block time and transactions is `rise-history`'s, shared with the state engine; what
         // is done around each transaction is this command's.
         apply_block_with(&mut risex, &block, None, |risex, tx| {
             let state = &mut risex.state;

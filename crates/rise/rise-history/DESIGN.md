@@ -1,6 +1,6 @@
-# risex-history: design
+# rise-history: design
 
-`risex-history` gives the state of the contracts at the end of any sealed block, or after any transaction
+`rise-history` gives the state of the contracts at the end of any sealed block, or after any transaction
 inside one, by loading a state that is certain and replaying the event log from it. It is generic over a
 dapp's reducer (`D: Dapp`, from `rise-plugin`) and over the label of the log segments that reducer reads
 (`History::open(dir, label)`); it names no contract. It keeps three things beside the log: anchors,

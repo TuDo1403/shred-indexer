@@ -6,9 +6,9 @@ mod history_common;
 use std::path::Path;
 
 use history_common::{CM, INDEXES, block, history, snapshot, start};
+use rise_history::{StateRange, add_anchor};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use risex_dapp::{Risex, history::open};
-use risex_history::{StateRange, add_anchor};
 use risex_state::CONTRACTS_TAG;
 
 const OTHER: &str = "v0.1.29";

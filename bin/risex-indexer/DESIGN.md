@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
-`risex-monitor`, `rise-order`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`,
+`risex-monitor`, `rise-order`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `rise-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
@@ -382,7 +382,7 @@ segments, kill and resume), [index-store](../../docs/audit/2026-11-index-store.m
   from receipts (a catch-up, or the block after a rollback) is left marked in the pending state, and the sealed
   side, which reads the node at every block, settles it. A start with books missing therefore leaves the pending
   state unknown for every account touched before the run follows shreds. A sealed read that fails after its
-  retries leaves the marks and counts them. A lost book itself, and history replays (`risex-history` replays the
+  retries leaves the marks and counts them. A lost book itself, and history replays (`rise-history` replays the
   log without storage), are not covered.
 - The split's live proof is partial: no live run had a rollback, a sealed-side lag or a stop cause, and the
   break-off flush has no deterministic test (hot-loop-split §8). Where the stream task belongs is open (§6).

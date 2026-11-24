@@ -349,7 +349,7 @@ fn state_before_an_anchor_in_a_gap_after_a_stop_and_past_the_head_is_not_covered
         other => panic!("{other:?}"),
     }
     // At a stop.
-    risex_history::record_stop(f.path(), 115, "a reducer error").unwrap();
+    rise_history::record_stop(f.path(), 115, "a reducer error").unwrap();
     source.refresh().unwrap();
     match state_at(&source, 118, None).unwrap_err() {
         ApiError::NotCovered { block, covered: c } => {

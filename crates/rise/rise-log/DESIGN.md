@@ -13,7 +13,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
   (`Address`, `B256`, `keccak256`), `zstd`, `serde` (for `LogStats`), `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer` (`main.rs` starts the writer with `spawn`, `sealed.rs` calls
   `LogHandle::push`, `run.rs` calls `finish`, `backfill.rs` calls `write_segment` and `Reader`);
-  `bin/risex-audit` (`log.rs`, `shadow.rs`, `history.rs`, `index.rs`); `risex-history` and `risex-index`,
+  `bin/risex-audit` (`log.rs`, `shadow.rs`, `history.rs`, `index.rs`); `rise-history` and `risex-index`,
   which read through `Reader`.
 - **I/O and threads**: `LogHandle::push` does no I/O; it clones an `Arc<Block>` and calls `try_send` on a
   bounded `std::sync::mpsc` queue. The conversion (`LoggedBlock::from_block`), every write, sync and the

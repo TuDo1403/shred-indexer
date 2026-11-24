@@ -174,6 +174,6 @@ pub fn history(first: u64, last: u64) -> tempfile::TempDir {
     log_blocks(dir.path(), first, last);
     let anchor = dir.path().join("start.snap");
     snapshot(&anchor, first - 1, &start());
-    risex_history::add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    rise_history::add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     dir
 }

@@ -120,7 +120,7 @@ fn log_dir() -> tempfile::TempDir {
         &state,
     )
     .unwrap();
-    risex_history::add_anchor::<risex_dapp::Risex>(dir.path(), &path).unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &path).unwrap();
     risex_index::build::build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
     dir
 }

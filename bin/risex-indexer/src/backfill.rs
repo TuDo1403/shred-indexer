@@ -17,10 +17,10 @@ use std::{
 use alloy::primitives::Address;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
+use rise_history::Stop;
 use rise_log::{LoggedBlock, Reader, write_segment};
 use rise_source::{Block, SourceError};
 use risex_abi::{Event, RisexEvents::RisexEventsEvents};
-use risex_history::Stop;
 use serde::Serialize;
 use tracing::{info, warn};
 

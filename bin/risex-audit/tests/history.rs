@@ -215,7 +215,7 @@ async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
         every: 1,
     })
     .unwrap();
-    risex_history::record_stop(&log, 103, "a market whose grid was not confirmed").unwrap();
+    rise_history::record_stop(&log, 103, "a market whose grid was not confirmed").unwrap();
     let report = status(&StatusArgs { log }).unwrap();
     assert_eq!(report.anchors, [100]);
     assert_eq!(report.state_ranges.len(), 1);

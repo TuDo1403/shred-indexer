@@ -197,7 +197,7 @@ pub fn anchor(dir: &Path) {
         &start(),
     )
     .unwrap();
-    risex_history::add_anchor::<risex_dapp::Risex>(dir, &path).unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir, &path).unwrap();
 }
 
 pub fn build_index(dir: &Path) {

@@ -11,9 +11,9 @@ use std::{
 };
 
 use alloy::primitives::B256;
+use rise_history::{Coverage, HistoryError, StateRange};
 use rise_log::{LogError, LoggedBlock, Reader};
 use risex_dapp::history::History;
-use risex_history::{Coverage, HistoryError, StateRange};
 use risex_index::{INDEX_DIR, Index, IndexError, Pos, Table};
 
 use crate::{

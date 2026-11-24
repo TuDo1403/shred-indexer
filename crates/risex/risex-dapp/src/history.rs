@@ -3,14 +3,14 @@
 
 use std::path::Path;
 
+use rise_history::HistoryError;
 use rise_source::Block;
-use risex_history::HistoryError;
 use risex_state::{CONTRACTS_TAG, reduce::Inexact};
 
 use crate::Risex;
 
 /// The history of a log of RISEx blocks.
-pub type History = risex_history::History<Risex>;
+pub type History = rise_history::History<Risex>;
 
 /// Opens the history of the log directory `dir`: only the segments of the contracts version the RISEx state
 /// implements carry state, so that label is the one place the pairing of reducer and label is made.
@@ -47,7 +47,7 @@ pub struct BlockReport {
 /// It works on the state directly, not through `Dapp::apply`, whose rows are capped.
 pub fn apply_block_reporting(risex: &mut Risex, block: &Block, upto: Option<u32>) -> BlockReport {
     let mut report = BlockReport::default();
-    risex_history::apply_block_with(risex, block, upto, |risex, tx| {
+    rise_history::apply_block_with(risex, block, upto, |risex, tx| {
         let state = &mut risex.state;
         report.errors.extend(
             state

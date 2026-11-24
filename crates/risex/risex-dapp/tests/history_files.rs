@@ -6,8 +6,8 @@ mod history_common;
 use std::fs;
 
 use history_common::{block, rewritten_by, snapshot, start};
+use rise_history::{HistoryError, add_anchor, anchors_dir, snapshots_dir, write_snapshot};
 use risex_dapp::Risex;
-use risex_history::{HistoryError, add_anchor, anchors_dir, snapshots_dir, write_snapshot};
 
 #[test]
 fn an_anchor_is_copied_under_its_block() {

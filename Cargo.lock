@@ -3899,6 +3899,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-history"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "rise-log",
+ "rise-plugin",
+ "rise-source",
+ "rise-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "rise-log"
 version = "0.1.0"
 dependencies = [
@@ -3982,12 +3999,12 @@ name = "risex-api"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "rise-history",
  "rise-log",
  "rise-source",
  "rise-store",
  "risex-abi",
  "risex-dapp",
- "risex-history",
  "risex-index",
  "risex-state",
  "risex-views",
@@ -4006,6 +4023,7 @@ dependencies = [
  "eyre",
  "futures-util",
  "mimalloc",
+ "rise-history",
  "rise-log",
  "rise-order",
  "rise-source",
@@ -4013,7 +4031,6 @@ dependencies = [
  "risex-abi",
  "risex-config",
  "risex-dapp",
- "risex-history",
  "risex-import",
  "risex-index",
  "risex-layout",
@@ -4047,13 +4064,13 @@ dependencies = [
  "alloy",
  "bincode",
  "eyre",
+ "rise-history",
  "rise-log",
  "rise-order",
  "rise-plugin",
  "rise-source",
  "rise-store",
  "risex-abi",
- "risex-history",
  "risex-layout",
  "risex-state",
  "risex-testkit",
@@ -4098,23 +4115,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "risex-history"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "rise-log",
- "rise-plugin",
- "rise-source",
- "rise-store",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tracing",
- "zstd",
-]
-
-[[package]]
 name = "risex-import"
 version = "0.1.0"
 dependencies = [
@@ -4138,12 +4138,12 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "proptest",
+ "rise-history",
  "rise-log",
  "rise-source",
  "rise-store",
  "risex-abi",
  "risex-dapp",
- "risex-history",
  "risex-state",
  "rocksdb",
  "serde",
@@ -4162,6 +4162,7 @@ dependencies = [
  "eyre",
  "futures-util",
  "mimalloc",
+ "rise-history",
  "rise-log",
  "rise-order",
  "rise-plugin",
@@ -4172,7 +4173,6 @@ dependencies = [
  "risex-config",
  "risex-dapp",
  "risex-feed",
- "risex-history",
  "risex-import",
  "risex-index",
  "risex-layout",

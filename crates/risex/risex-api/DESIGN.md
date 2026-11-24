@@ -11,7 +11,7 @@ killed. The system around it is in [`docs/architecture.md`](../../../docs/archit
 ## Boundaries
 
 - **Depends on** `rise-log` (`Reader`, `LoggedBlock`), `risex-index` (the checked lookups `account_txs_in` and
-  `tx_candidates_covered`, `named`, `registers`), `risex-dapp` and `risex-history` (`History::state_at`), `risex-views`
+  `tx_candidates_covered`, `named`, `registers`), `risex-dapp` and `rise-history` (`History::state_at`), `risex-views`
   (`account_view`), `risex-state`, `risex-abi` (`abi_event`, `decode_raw`), `alloy` (primitives, JSON ABI,
   dynamic ABI for the fields of a log), `serde`, `serde_json`, `thiserror`.
 - **Used by** `bin/risex-indexer` (the `api` subcommand).

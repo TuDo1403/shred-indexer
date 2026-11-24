@@ -1,5 +1,5 @@
 //! Choosing the state a run starts from: the indexer's own snapshot, or the newest state the event log can
-//! reach (`risex-history`: an anchor, the log replayed to its end).
+//! reach (`rise-history`: an anchor, the log replayed to its end).
 //!
 //! Either is exact. The state taken is the one at the newer block; the own snapshot on a tie, since it
 //! costs no replay. An own snapshot the log cannot reproduce (the log does not reach it, or has a gap
@@ -9,9 +9,9 @@ use std::{path::Path, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::bail;
+use rise_history::HistoryError;
 use rise_store::{Header, SCHEMA_VERSION, StoreError};
 use risex_dapp::{Risex, history::History};
-use risex_history::HistoryError;
 use risex_state::reducer_version;
 use risex_state::state::State;
 use tracing::{error, info, warn};
@@ -109,7 +109,7 @@ pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option
         if let (Some(log), Some(path)) = (log, own)
             && !in_a_range(header.block)
         {
-            match risex_history::add_anchor::<Risex>(log, path) {
+            match rise_history::add_anchor::<Risex>(log, path) {
                 Ok(block) => info!(block, "the own snapshot is registered as an anchor"),
                 Err(error) => {
                     error!(%error, "the own snapshot could not be registered as an anchor")

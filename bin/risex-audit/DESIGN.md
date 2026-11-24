@@ -10,7 +10,7 @@ nothing live, repairs nothing, and never fills in a value it could not read.
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (`rpc`, `shred`),
-`risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`, `risex-index`, and
+`risex-state`, `risex-views`, `rise-store`, `rise-log`, `rise-history`, `risex-index`, and
 `risex-dapp` (`write_jsonl`, `ErrorRow`, `InexactRow`, `Risex`, `Exact`). It does not link `risex-indexer`. The allocator is mimalloc (`src/main.rs`).
 
 **Network.** One JSON-RPC endpoint (`--rpc`) that serves historical state and, where a command traces,
@@ -159,7 +159,7 @@ each locked item is `moved` (not a failure), `changed` or `missing`, with the Ru
 
 **`log`, `history`, `index`.** `log pack` writes recorded blocks through the `OpenSegment` the live writer
 uses; `log stat` reads every block, which verifies every sealed segment's checksum. `history` wraps
-`risex-history`. `index check` scans the covered ranges without the builder, compares the tables `acct`,
+`rise-history`. `index check` scans the covered ranges without the builder, compares the tables `acct`,
 `addr`, `pend`, `txh` and `kind` entry by entry, and samples the queries (accounts, hashes, event kinds).
 
 ## Invariants

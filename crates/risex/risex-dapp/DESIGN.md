@@ -11,7 +11,7 @@ without linking the service (`cargo tree -p risex-audit -e normal` lists no `ris
 ## Boundaries
 
 - **Depends on** `alloy` primitives, `eyre`, `serde`, `serde_json`, `tracing`, `risex-layout`, `rise-order`,
-  `rise-plugin`, `risex-history`, `rise-source` (types only, its features off), `risex-state` (`Cargo.toml`).
+  `rise-plugin`, `rise-history`, `rise-source` (types only, its features off), `risex-state` (`Cargo.toml`).
 - **Must not depend on** a binary, on `risex-audit`, on `risex-monitor`, or on anything that starts a thread,
   reads a clock or opens a socket. The files it touches are the one `write_jsonl` is given and, in `Exact::load`, the roots and the layout it is handed.
 - **Used by** `bin/risex-indexer` and `bin/risex-audit` (`replay`, `shadow`, `statediff`, `views`,

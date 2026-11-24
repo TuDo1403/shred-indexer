@@ -5,9 +5,9 @@ use std::{path::PathBuf, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
+use rise_history::{Coverage, Stop, snapshots_dir};
 use rise_log::Reader;
 use risex_dapp::Risex;
-use risex_history::{Coverage, Stop, snapshots_dir};
 use serde::Serialize;
 
 /// The `history` subcommands.
@@ -45,7 +45,7 @@ pub struct AnchorReport {
 /// Runs `history anchor`.
 pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
     Ok(AnchorReport {
-        block: risex_history::add_anchor::<Risex>(&args.log, &args.snapshot)?,
+        block: rise_history::add_anchor::<Risex>(&args.log, &args.snapshot)?,
     })
 }
 

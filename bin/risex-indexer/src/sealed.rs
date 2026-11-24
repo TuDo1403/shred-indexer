@@ -318,7 +318,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
             self.history_stopped,
         ) {
             self.history_stopped = true;
-            if let Err(error) = risex_history::record_stop(log_dir, first.block, &first.cause) {
+            if let Err(error) = rise_history::record_stop(log_dir, first.block, &first.cause) {
                 error!(block = first.block, %error, "the stop could not be recorded: ending the run");
                 self.stop_error = Some(
                     eyre::Report::new(error)

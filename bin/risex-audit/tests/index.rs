@@ -255,7 +255,7 @@ fn anchor_with_user_six(dir: &Path) {
         &state,
     )
     .unwrap();
-    risex_history::add_anchor::<risex_dapp::Risex>(dir, &path).unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir, &path).unwrap();
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn check_expects_the_addresses_of_the_newest_anchor() {
             &state,
         )
         .unwrap();
-        risex_history::add_anchor::<risex_dapp::Risex>(conflict.path(), &path).unwrap();
+        rise_history::add_anchor::<risex_dapp::Risex>(conflict.path(), &path).unwrap();
     }
     // The builder refuses it; the audit reads the index of a build made before the anchor arrived.
     let plain = tempfile::tempdir().unwrap();

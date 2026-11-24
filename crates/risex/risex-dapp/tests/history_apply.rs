@@ -5,9 +5,9 @@ mod history_common;
 
 use alloy::primitives::{Address, I256};
 use history_common::{INDEXES, TOKEN, USER, amount, balance_after, block, deposit, start, wad};
+use rise_history::{apply_block, apply_block_with};
 use rise_source::Block;
 use risex_dapp::Risex;
-use risex_history::{apply_block, apply_block_with};
 
 fn balance(state: &risex_state::state::State) -> I256 {
     state.balance(TOKEN, USER)

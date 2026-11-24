@@ -1,6 +1,6 @@
 [package]
-name = "risex-history"
-description = "The state of the RISEx perps contracts at any past block or transaction, from the event log"
+name = "rise-history"
+description = "The state of a dapp at any past block or transaction, from the event log"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true

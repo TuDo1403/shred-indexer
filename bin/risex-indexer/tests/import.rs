@@ -4,8 +4,8 @@
 use std::fs;
 
 use alloy::primitives::{Address, B256};
+use rise_history::Coverage;
 use risex_config::{Emitters, load_tokens};
-use risex_history::Coverage;
 use risex_import::{
     import::{ImportCtx, MapStorage},
     state::{BootstrapCtx, ImportReport},

@@ -4,7 +4,7 @@
 that says which block, which chain and which reducer wrote it. It writes that file, reads it back, and refuses
 a file it cannot trust. It does not know the state: the caller names the reducer with a string, and for RISEx
 that string is `risex_state::reducer_version()`. It does not decide when a snapshot is taken or where it is kept, does not compress, does not
-migrate a file written by another reducer, and holds no history (that is `risex-history`). The system around
+migrate a file written by another reducer, and holds no history (that is `rise-history`). The system around
 it is described in [`docs/architecture.md`](../../../docs/architecture.md).
 
 ## Boundaries
@@ -12,7 +12,7 @@ it is described in [`docs/architecture.md`](../../../docs/architecture.md).
 - **Depends on** `bincode`, `serde`, `alloy` (`B256`, `Keccak256`) and `thiserror` (`Cargo.toml`); no other
   workspace crate.
 - **Used by** `bin/risex-indexer` (`src/start.rs` reads the run's own snapshot; `src/sealed/snapshots.rs` and
-  `src/run.rs` write), `crates/rise/risex-history` (`src/engine.rs`, `src/files.rs`: anchors and derived snapshots,
+  `src/run.rs` write), `crates/rise/rise-history` (`src/engine.rs`, `src/files.rs`: anchors and derived snapshots,
   kept compressed through `encode` and `decode`), `bin/risex-audit`, and tests and benchmarks of other crates
   that load a fixture state.
 - **Pure:** `encode`, `decode`. **File I/O:** `write`, `read`, `read_compatible`. The
@@ -95,7 +95,7 @@ header field as well as the state.
   reordered an old snapshot "would still decode, into the wrong fields" (the pin test's comment). Not done: a
   self-describing format.
 - **`read_compatible` beside `read`.** Why: the crate version "changes with releases that leave the encoding
-  and the meaning of the state alone". `risex-history` reads anchors with it
+  and the meaning of the state alone". `rise-history` reads anchors with it
   ([`2026-11-state-engine.md`](../../../docs/audit/2026-11-state-engine.md)); the indexer's start uses `read`.
 - **Not compressed.** Why: "the mainnet state is small" (`src/lib.rs`): 4.26 MB, 2.5 MB with `zstd`, in
   [`2026-11-bootstrap-shadow.md`](../../../docs/audit/2026-11-bootstrap-shadow.md) §3. Compression is the

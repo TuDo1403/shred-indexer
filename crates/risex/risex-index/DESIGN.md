@@ -12,7 +12,7 @@ query takes a range. The system around it is described in
 ## Boundaries
 
 - **Depends on** (`Cargo.toml`): `rocksdb`; `rise-log` (`Reader`); `risex-abi` (`decode_raw`, `Event`);
-  `risex-history` (`anchors_dir`, `Coverage`), `risex-dapp` (`history::History`, `apply_block_reporting`); `risex-state` (`Inexact`, order id
+  `rise-history` (`anchors_dir`, `Coverage`), `risex-dapp` (`history::History`, `apply_block_reporting`); `risex-state` (`Inexact`, order id
   types); `rise-store` (`read_compatible`, for an anchor's registry); `alloy` primitives, `serde`, `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer/src/main.rs` (the `index` subcommand runs `build::build` on a blocking
   task); `bin/risex-audit/src/index.rs` (`stat`, `account`, `tx`, `check`).

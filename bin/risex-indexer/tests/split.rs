@@ -293,7 +293,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
             .collect();
         reference(&blocks[..upto], &shreds).sealed().state.clone()
     };
-    let history = risex_history::snapshots_dir(&dir.path().join("log"));
+    let history = rise_history::snapshots_dir(&dir.path().join("log"));
     for block in [102, 105, 108] {
         let file = std::fs::read(history.join(format!("{block}.snap.zst"))).unwrap();
         let (header, held) = rise_store::decode::<risex_state::state::State>(

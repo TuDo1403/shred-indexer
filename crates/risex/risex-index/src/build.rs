@@ -149,7 +149,7 @@ enum InexactError {
     #[error(transparent)]
     Index(#[from] IndexError),
     #[error("history: {0}")]
-    History(#[from] risex_history::HistoryError),
+    History(#[from] rise_history::HistoryError),
 }
 
 impl From<rise_log::LogError> for InexactError {
@@ -392,7 +392,7 @@ fn adopt(
 /// The anchors directory or `coverage.json` cannot be read.
 pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
     let coverage =
-        risex_history::Coverage::load(log).map_err(|e| IndexError::Anchor(e.to_string()))?;
+        rise_history::Coverage::load(log).map_err(|e| IndexError::Anchor(e.to_string()))?;
     Ok(coverage.anchors().last().copied())
 }
 
@@ -402,7 +402,7 @@ pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
 /// # Errors
 /// The anchor cannot be read or does not match this build's state encoding.
 pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, IndexError> {
-    let path = risex_history::anchors_dir(log).join(format!("{block}.snap"));
+    let path = rise_history::anchors_dir(log).join(format!("{block}.snap"));
     let (_, state) = rise_store::read_compatible::<risex_state::state::State>(
         &path,
         &risex_state::reducer_version(),
@@ -522,7 +522,7 @@ fn index_inexact(
     sealed: &[(u64, u64)],
     report: &mut BuildReport,
 ) -> Result<(), InexactError> {
-    if sealed.is_empty() || !risex_history::anchors_dir(log).is_dir() {
+    if sealed.is_empty() || !rise_history::anchors_dir(log).is_dir() {
         return Ok(());
     }
     let history = risex_dapp::history::open(log)?;

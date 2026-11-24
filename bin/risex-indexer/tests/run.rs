@@ -1500,7 +1500,7 @@ async fn a_run_writes_a_history_snapshot_at_each_multiple() {
     assert_eq!(report.history_snapshots_written, 3);
     assert_eq!(report.history_snapshot_failures, 0);
     assert!(report.ok());
-    let snapshots = risex_history::snapshots_dir(&log_dir(dir.path()));
+    let snapshots = rise_history::snapshots_dir(&log_dir(dir.path()));
     let mut names: Vec<_> = std::fs::read_dir(&snapshots)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -1538,7 +1538,7 @@ async fn a_run_writes_no_history_snapshot_when_told_not_to_or_with_no_log() {
         .await
         .unwrap();
     assert_eq!(report.history_snapshots_written, 0);
-    assert!(!risex_history::snapshots_dir(&log_dir(dir.path())).exists());
+    assert!(!rise_history::snapshots_dir(&log_dir(dir.path())).exists());
     // A history interval with no log directory is nothing to write to.
     let other = tempfile::tempdir().unwrap();
     let options = RunOptions {
@@ -1567,7 +1567,7 @@ async fn a_run_that_stops_itself_records_the_stop() {
         .unwrap();
     let stopped = report.stopped_on.unwrap();
     assert_eq!(stopped.block, START + 1);
-    let coverage = risex_history::Coverage::load(&log_dir(dir.path())).unwrap();
+    let coverage = rise_history::Coverage::load(&log_dir(dir.path())).unwrap();
     let stops: Vec<_> = coverage
         .stops()
         .iter()
@@ -1646,10 +1646,10 @@ async fn a_run_that_continues_past_an_error_still_records_the_stop_and_writes_no
         .unwrap();
     assert!(report.stopped_on.is_none());
     assert_eq!(report.blocks, 4);
-    let coverage = risex_history::Coverage::load(&log_dir(dir.path())).unwrap();
+    let coverage = rise_history::Coverage::load(&log_dir(dir.path())).unwrap();
     let stops: Vec<_> = coverage.stops().iter().map(|s| s.block).collect();
     assert_eq!(stops, [START + 1]);
-    let snapshots = risex_history::snapshots_dir(&log_dir(dir.path()));
+    let snapshots = rise_history::snapshots_dir(&log_dir(dir.path()));
     let names: Vec<_> = std::fs::read_dir(&snapshots)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -1675,7 +1675,7 @@ async fn the_stop_is_recorded_before_the_reports_are_written() {
     )
     .await;
     assert!(result.is_err());
-    let coverage = risex_history::Coverage::load(&log_dir(dir.path())).unwrap();
+    let coverage = rise_history::Coverage::load(&log_dir(dir.path())).unwrap();
     let stops: Vec<_> = coverage.stops().iter().map(|s| s.block).collect();
     assert_eq!(stops, [START + 1]);
 }

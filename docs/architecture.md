@@ -36,7 +36,7 @@ crates/
     rise-order      orders shreds and sealed blocks into transactions, seals and rollbacks (pure)
     rise-store      the snapshot file of one state
     rise-log        the event log: every sealed block's logs, append-only
-    risex-history   the state at any past block, from anchors and the log
+    rise-history   the state at any past block, from anchors and the log
   risex/   (the RISEx dapp)
     risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
     risex-config    tracked contracts, token decimals, which contracts version applies from which block
@@ -219,14 +219,14 @@ account's record of its own sealed state) and the index of block starts the pend
 with an error and attaches to the new run. `crates/rise/risex-feed/DESIGN.md` has the format, the rule that
 tells a reader it was lapped, and what an operator must not do.
 
-## 6. History (`rise-log`, `risex-history`, `risex-index`)
+## 6. History (`rise-log`, `rise-history`, `risex-index`)
 
 ```mermaid
 flowchart LR
   SS[sealed side] --> L[(event log<br/>open.rxl + sealed segments)]
   BF[backfill<br/>archive RPC] --> L
   A[(anchors<br/>states imported from the chain)] --> H
-  L --> H[risex-history<br/>state at any block or tx]
+  L --> H[rise-history<br/>state at any block or tx]
   L --> I[(risex-index<br/>RocksDB)]
 ```
 

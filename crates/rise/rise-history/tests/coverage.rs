@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path};
 
-use risex_history::{Coverage, StateRange, record_stop};
+use rise_history::{Coverage, StateRange, record_stop};
 
 /// A log directory with empty files standing for the anchors: only their names are read.
 fn dir_with_anchors(anchors: &[u64]) -> tempfile::TempDir {

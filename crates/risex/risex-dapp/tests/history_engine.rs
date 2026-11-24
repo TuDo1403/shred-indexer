@@ -1,11 +1,11 @@
 //! `History`: the state at a block or after a transaction, from an anchor, snapshots and the log.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-mod common;
+mod history_common;
 
 use std::fs;
 
-use common::{
+use history_common::{
     INDEXES, TOKEN, USER, balance_after, block, history, log_blocks, log_these, rewritten_by, start,
 };
 use rise_log::LogError;
@@ -204,7 +204,7 @@ fn a_gap_before_the_block_is_an_error_naming_the_first_missing_block() {
         &(115..=160).map(|n| block(n, &INDEXES)).collect::<Vec<_>>(),
     );
     let anchor = dir.path().join("start.snap");
-    common::snapshot(&anchor, 100, &start());
+    history_common::snapshot(&anchor, 100, &start());
     add_anchor(dir.path(), &anchor).unwrap();
     let history = History::open(dir.path()).unwrap();
     // The block is in the log, after the gap: the state still cannot be reached.
@@ -250,13 +250,13 @@ fn a_reducer_error_inside_a_range_is_an_error_not_a_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks: Vec<_> = (101..=110).map(|n| block(n, &INDEXES)).collect();
     // Block 105's second transaction deposits for an account the registry does not know.
-    blocks[4].txs[1].logs = vec![common::deposit(
+    blocks[4].txs[1].logs = vec![history_common::deposit(
         alloy::primitives::Address::repeat_byte(0xbb),
         5,
     )];
     log_these(dir.path(), &blocks);
     let anchor = dir.path().join("start.snap");
-    common::snapshot(&anchor, 100, &start());
+    history_common::snapshot(&anchor, 100, &start());
     add_anchor(dir.path(), &anchor).unwrap();
     let history = History::open(dir.path()).unwrap();
     assert!(history.state_at(104, None).is_ok());
@@ -332,13 +332,13 @@ fn fill_snapshots_replaces_one_of_another_build() {
 fn fill_snapshots_stops_at_a_reducer_error_and_records_the_stop() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks: Vec<_> = (101..=140).map(|n| block(n, &INDEXES)).collect();
-    blocks[24].txs[1].logs = vec![common::deposit(
+    blocks[24].txs[1].logs = vec![history_common::deposit(
         alloy::primitives::Address::repeat_byte(0xbb),
         5,
     )]; // block 125
     log_these(dir.path(), &blocks);
     let anchor = dir.path().join("start.snap");
-    common::snapshot(&anchor, 100, &start());
+    history_common::snapshot(&anchor, 100, &start());
     add_anchor(dir.path(), &anchor).unwrap();
     let history = History::open(dir.path()).unwrap();
     let error = history.fill_snapshots(10).unwrap_err();
@@ -420,7 +420,7 @@ fn an_offered_state_starts_the_replay_from_its_block() {
     let dir = history(101, 160);
     let history = History::open(dir.path()).unwrap();
     let scratch = dir.path().join("offered.snap");
-    common::snapshot(&scratch, 140, &replayed(101, 140));
+    history_common::snapshot(&scratch, 140, &replayed(101, 140));
     let (header, state) =
         rise_store::read::<State>(&scratch, &risex_state::reducer_version()).unwrap();
     history.offer(&header, &state);
@@ -436,7 +436,7 @@ fn an_offered_state_outside_every_range_is_never_a_start() {
     let dir = history(101, 160);
     let history = History::open(dir.path()).unwrap();
     let scratch = dir.path().join("offered.snap");
-    common::snapshot(&scratch, 90, &replayed(101, 100));
+    history_common::snapshot(&scratch, 90, &replayed(101, 100));
     let (header, state) =
         rise_store::read::<State>(&scratch, &risex_state::reducer_version()).unwrap();
     history.offer(&header, &state);

@@ -1,10 +1,10 @@
 //! `apply_block`: the order a block is applied in, and where `upto` stops it.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-mod common;
+mod history_common;
 
 use alloy::primitives::{Address, I256};
-use common::{INDEXES, TOKEN, USER, amount, balance_after, block, deposit, start, wad};
+use history_common::{INDEXES, TOKEN, USER, amount, balance_after, block, deposit, start, wad};
 use rise_source::Block;
 use risex_history::{apply_block, apply_block_with};
 

@@ -4044,10 +4044,13 @@ name = "risex-dapp"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "bincode",
  "eyre",
+ "rise-log",
  "rise-order",
  "rise-plugin",
  "rise-source",
+ "rise-store",
  "risex-abi",
  "risex-history",
  "risex-layout",
@@ -4055,7 +4058,9 @@ dependencies = [
  "risex-testkit",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
+ "zstd",
 ]
 
 [[package]]

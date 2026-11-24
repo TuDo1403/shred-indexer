@@ -1,11 +1,11 @@
 //! State exists only where the log's contracts label is the reducer's (`risex_state::CONTRACTS_TAG`).
 #![allow(missing_docs, clippy::unwrap_used)]
 
-mod common;
+mod history_common;
 
 use std::path::Path;
 
-use common::{CM, INDEXES, block, history, snapshot, start};
+use history_common::{CM, INDEXES, block, history, snapshot, start};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use risex_history::{History, StateRange, add_anchor};
 use risex_state::CONTRACTS_TAG;

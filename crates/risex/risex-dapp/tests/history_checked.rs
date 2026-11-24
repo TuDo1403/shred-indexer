@@ -1,11 +1,11 @@
 //! `History::fill_snapshots_with`: a replay that calls a check after every block it applies.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-mod common;
+mod history_common;
 
 use std::fs;
 
-use common::{INDEXES, block, history, log_these, snapshot, start};
+use history_common::{INDEXES, block, history, log_these, snapshot, start};
 use rise_source::Block;
 use risex_history::{Coverage, History, Stop, add_anchor, apply_block, snapshots_dir};
 use risex_state::state::State;
@@ -100,7 +100,7 @@ fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
 fn a_reducer_error_does_the_same() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks: Vec<_> = (101..=140).map(|n| block(n, &INDEXES)).collect();
-    blocks[24].txs[1].logs = vec![common::deposit(
+    blocks[24].txs[1].logs = vec![history_common::deposit(
         alloy::primitives::Address::repeat_byte(0xbb),
         5,
     )]; // block 125

@@ -1,11 +1,11 @@
 //! Anchors and history snapshots on disk.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-mod common;
+mod history_common;
 
 use std::fs;
 
-use common::{block, rewritten_by, snapshot, start};
+use history_common::{block, rewritten_by, snapshot, start};
 use risex_history::{HistoryError, add_anchor, anchors_dir, snapshots_dir, write_snapshot};
 
 #[test]

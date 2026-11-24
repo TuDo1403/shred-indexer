@@ -3,15 +3,18 @@
 
 use std::fs;
 
-use alloy::primitives::{Address, B256};
-use risex_config::{Emitters, load_tokens};
+use alloy::primitives::{Address, B256, U256};
+use risex_config::{Emitters, Versions, load_tokens};
 use risex_history::Coverage;
 use risex_import::{
     import::{ImportCtx, MapStorage},
     state::{BootstrapCtx, ImportReport},
 };
 use risex_indexer::{
-    import::{ImportAt, Next, import_start, refuse_failed_books, save_and_start, start_or_import},
+    import::{
+        ImportAt, Next, check_implementations, import_start, refuse_failed_books, save_and_start,
+        start_or_import,
+    },
     start::{StartFrom, find_start},
 };
 use risex_layout::{layout::Layout, roots::Roots};
@@ -151,4 +154,51 @@ fn import_is_not_reached_when_a_start_is_found() {
         panic!("nothing on disk and no --import must fail");
     };
     assert!(message.contains("risex-audit bootstrap"), "{message}");
+}
+
+/// The EIP-1967 implementation slot.
+const IMPLEMENTATION_SLOT: &str =
+    "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+
+/// Storage where every tracked proxy runs its v0.1.31 implementation, as listed in config/versions.toml.
+fn at_v0_1_31(emitters: &Emitters, versions: &Versions) -> MapStorage {
+    let slot: U256 = IMPLEMENTATION_SLOT.parse().unwrap();
+    let mut map = MapStorage::default();
+    for proxy in emitters.addresses() {
+        let name = emitters.name(&proxy).unwrap();
+        let implementation = versions.at(27_922_370).unwrap().implementations[name][0];
+        map.0.insert(
+            (proxy, slot),
+            U256::from_be_slice(implementation.as_slice()),
+        );
+    }
+    map
+}
+
+/// An upgrade while nothing was following has no `Upgraded` log to stop on: the import reads every tracked
+/// proxy's implementation at its block and refuses one the versions file does not list.
+#[test]
+fn an_import_refuses_an_implementation_the_versions_file_does_not_list() {
+    let emitters = Emitters::load(CONFIG.as_ref()).unwrap();
+    let versions = Versions::load(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/versions.toml").as_ref(),
+        &emitters,
+    )
+    .unwrap();
+    let mut storage = at_v0_1_31(&emitters, &versions);
+    check_implementations(&mut storage, &emitters, &versions, 27_922_370).unwrap();
+
+    let oracle = emitters.address("oracle").unwrap();
+    let slot: U256 = IMPLEMENTATION_SLOT.parse().unwrap();
+    storage.0.insert((oracle, slot), U256::from(1));
+    let error = check_implementations(&mut storage, &emitters, &versions, 27_922_370)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        format!(
+            "at block 27922370 oracle runs {}, which config/versions.toml does not list",
+            Address::with_last_byte(1)
+        )
+    );
 }

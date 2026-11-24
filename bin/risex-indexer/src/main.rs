@@ -427,6 +427,7 @@ async fn starting_state(
                 roots: roots.expect("--import requires --roots"),
                 layout: layout.expect("--import requires --layout"),
                 relayers: args.relayers.as_deref(),
+                versions: &args.versions,
             };
             let kept = (args.out_snapshot.as_path(), args.log.as_deref());
             import_at_tip(provider, &args.rpc, emitters, &args.config, files, kept).await

@@ -39,15 +39,17 @@ RUN apt-get update -q && apt-get install -y -q --no-install-recommends valgrind 
 RUN rustup toolchain install ${channel} --profile minimal -c rustfmt -c clippy
 EOF
 
-# Two differences from CI, both because this is arm64 under Valgrind 3.24: gungraun turns ASLR off through
-# `setarch`, which Docker's default seccomp profile refuses, so ASLR stays on (GUNGRAUN_ALLOW_ASLR); and
-# `keccak` picks the ARMv8 SHA3 instructions (EOR3) that Valgrind cannot decode and dies with SIGILL, so it is
-# pinned to its portable backend. The counts are comparable with each other, not with CI's x86_64 ones.
-docker run --rm --platform linux/arm64 -w /work \
+# gungraun turns ASLR off through `setarch -R` (personality ADDR_NO_RANDOMIZE), which Docker's default seccomp
+# profile refuses. With ASLR on, address-derived hash seeds change the layout and so the instruction counts by
+# over 1 % from run to run. Dropping the seccomp profile is the narrowest option that permits it: adding
+# SYS_ADMIN alone does not. One difference from CI remains, because this is arm64 under Valgrind 3.24: `keccak`
+# picks the ARMv8 SHA3 instructions (EOR3) that Valgrind cannot decode and dies with SIGILL, so it is pinned to
+# its portable backend. The counts are comparable with each other, not with CI's x86_64 ones.
+docker run --rm --platform linux/arm64 --security-opt seccomp=unconfined -w /work \
     -v "$tmp/tree:/work:ro" -v "$tmp/out:/out" \
     -v risex-gate-cargo:/cargo -v risex-gate-target:/target \
     -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
-    -e GUNGRAUN_ALLOW_ASLR=yes -e 'RUSTFLAGS=--cfg keccak_backend="soft"' \
+    -e 'RUSTFLAGS=--cfg keccak_backend="soft"' \
     "$image" bash -c 'export PATH=/cargo/bin:$PATH
         cargo install gungraun-runner --version "$0" --locked
         scripts/gate-run.sh /out/gate.json' "$runner"

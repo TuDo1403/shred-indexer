@@ -190,7 +190,8 @@ struct RunArgs {
     /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
     #[arg(long)]
     log: Option<PathBuf>,
-    /// The contract versions file; the log's header comes from its newest entry.
+    /// The contract versions file: the log's header comes from its newest entry, and an upgrade of a tracked
+    /// proxy to an implementation it does not list stops the run.
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
     /// Blocks in each sealed segment of the log.
@@ -442,6 +443,7 @@ async fn starting_state(
                 roots: roots.expect("--import requires --roots"),
                 layout: layout.expect("--import requires --layout"),
                 relayers: args.relayers.as_deref(),
+                versions: &args.versions,
             };
             let kept = (args.out_snapshot.as_path(), args.log.as_deref());
             import_at_tip(provider, &args.rpc, emitters, &args.config, files, kept).await
@@ -467,11 +469,11 @@ async fn live_run(
     status: Option<Arc<Status>>,
     signals: watch::Receiver<u32>,
 ) -> eyre::Result<risex_indexer::run::RunReport> {
+    let versions = Versions::load(&args.versions, &ctx.emitters)?;
     let log = args
         .log
         .clone()
         .map(|dir| {
-            let versions = Versions::load(&args.versions, &ctx.emitters)?;
             risex_log::spawn(risex_log::WriterConfig {
                 dir,
                 meta: versions.meta(versions.newest(), ctx.emitters.chain_id()),
@@ -500,6 +502,7 @@ async fn live_run(
         feed_full_every: args.feed_full_every,
         poll: SEALED_POLL,
         tracked: ctx.emitters.clone(),
+        versions,
         monitor: args.monitor.then(|| MonitorOptions {
             shards: usize::try_from(args.shards).unwrap_or(1),
             wake: !args.monitor_no_wake,

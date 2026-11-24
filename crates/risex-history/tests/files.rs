@@ -53,7 +53,7 @@ fn an_anchor_of_another_state_revision_is_refused_naming_the_file_and_both_revis
         panic!("{error}")
     };
     assert_eq!(path, &src);
-    assert!(why.contains("state-3") && why.contains("+state-4"), "{why}");
+    assert!(why.contains("state-3") && why.contains("+state-5"), "{why}");
     assert!(!anchors_dir(&log).join("100.snap").exists());
 }
 

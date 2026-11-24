@@ -5,6 +5,7 @@ risex.storage.orderbook.MarketBook src/libraries/storages/order-book/MarketBookS
 risex.storage.payout.Payout src/libraries/storages/payout/PayoutStorage.sol PayoutStorage PayoutStorage
 risex.storage.peripheries.CollateralTransfer src/libraries/storages/peripheries/CollateralTransferStorage.sol CollateralTransferStorage CollateralTransferStorage
 risex.storage.peripheries.TradingFeeClaimer src/libraries/storages/peripheries/TradingFeeClaimerStorage.sol TradingFeeClaimerStorage TradingFeeClaimerStorage
+risex.storage.peripheries.VenueTransfer src/libraries/storages/peripheries/VenueTransferStorage.sol VenueTransferStorage VenueTransferStorage
 risex.storage.collateral.Guard src/libraries/storages/perps/collateral/CollateralGuardStorage.sol CollateralGuardStorage CollateralGuardStorage
 risex.storage.collateral.LimitKeeper src/libraries/storages/perps/collateral/CollateralLimitKeeperStorage.sol CollateralLimitKeeperStorage CollateralLimitKeeperStorage
 risex.storage.perps.market.CompactFundingRate src/libraries/storages/perps/market/CompactFundingRateStorage.sol CompactFundingRateStorage CompactFundingRateStorage

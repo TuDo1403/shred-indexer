@@ -247,6 +247,7 @@ impl Engine for Real {
         let (rpc, config) = (self.args.rpc.clone(), self.args.config.clone());
         let snapshot = self.args.out_snapshot.clone();
         let log = self.args.log.clone().unwrap_or_default();
+        let versions = self.args.versions.clone();
         // On a task of its own: the import's reads wait synchronously, so the service cannot stop it between
         // two of them. A process told to stop leaves the task behind and ends (see `main`), with nothing
         // written: the snapshot is written whole or not at all, at the end.
@@ -255,6 +256,7 @@ impl Engine for Real {
                 roots: ROOTS.as_ref(),
                 layout: LAYOUT.as_ref(),
                 relayers: None,
+                versions: &versions,
             };
             let kept = (snapshot.as_path(), Some(log.as_path()));
             import_at_tip(&provider, &rpc, &emitters, &config, files, kept).await

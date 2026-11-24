@@ -536,19 +536,15 @@ fn liquidation_fee_of_another_protocol_is_ignored() {
     assert_eq!(s.apply(&FM, &fee), Ok(Applied::Ignored));
     assert_eq!(s, before);
 }
+/// `SetMarketLock` is reduced since contracts v0.1.31 (it delists and relists): `tests/reduce_delist.rs`.
 #[test]
-fn funding_config_and_snapshot_events_are_not_reduced_yet() {
+fn funding_snapshot_events_are_not_reduced_yet() {
     let mut s = state();
     let before = s.clone();
-    let lock = Event::Risex(Ev::SetMarketLock(E::SetMarketLock {
-        marketId: M,
-        unlocked: false,
-    }));
     let snapshot = Event::Risex(Ev::SnapshotPremiumIndex(E::SnapshotPremiumIndex {
         marketId: M,
         ..Default::default()
     }));
-    assert_eq!(s.apply(&PM, &lock).unwrap(), Applied::Ignored);
     assert_eq!(s.apply(&FUNDING, &snapshot).unwrap(), Applied::Ignored);
     assert_eq!(s, before);
 }

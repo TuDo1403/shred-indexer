@@ -50,7 +50,7 @@ impl Accumulated {
 
     /// One fill of everything accumulated, if anything.
     ///
-    /// @sol :359 `_settleAccumulated`
+    /// @sol :353 `_settleAccumulated`
     fn settle(
         &mut self,
         position: &mut Position,
@@ -72,7 +72,7 @@ impl Accumulated {
 /// zero, and that effective size. Zero counts as non-negative, so a short bought exactly to zero flips and
 /// a long sold exactly to zero does not.
 ///
-/// @sol :462 `_takerFlipState`
+/// @sol :456 `_takerFlipState`
 /// Diverges: a size above `type(int256).max` is an error where Solidity's cast wraps.
 fn flip_state(
     stored: i128,
@@ -99,7 +99,7 @@ fn flip_state(
 /// The trigger step of a level that flips, 1-based within the level's segment, or `None` when it does not
 /// flip. A short's closing step is rounded up; a long's is the step after its last closing one.
 ///
-/// @sol :512 `_loadFlipBoundary`
+/// @sol :506 `_loadFlipBoundary`
 /// Diverges: a step above `type(uint32).max` saturates to it where Solidity reverts; such a step is
 /// outside every segment, so the caller finds no boundary there.
 pub fn trigger_step(
@@ -129,8 +129,8 @@ pub fn trigger_step(
 /// boundary maker's side; its trading fee is the difference of the cumulative fee of the quote so far, so
 /// the fees telescope to the level's. Whatever else the level charged goes to its last slice.
 ///
-/// @sol :529 `_settleSlices`
-/// @sol :555 `_settleNextSlice`
+/// @sol :523 `_settleSlices`
+/// @sol :549 `_settleNextSlice`
 /// Diverges: each run's quote is recomputed where Solidity takes the three quotes of the fill boundary.
 /// Diverges: in a liquidation the level's surcharge goes on the last slice where Solidity charges each
 /// slice its share of the raw surcharge and refunds the excess at the flush (R§2.1).
@@ -165,7 +165,7 @@ fn slices(
 /// The trading fee the slices of a flipping level sum to, for the caller to check against the event's.
 /// `None` for a level with no runs.
 ///
-/// @sol :555 `_settleNextSlice`
+/// @sol :549 `_settleNextSlice`
 pub(crate) fn sliced_taker_fee(
     level: &TakenLevel,
     taker_fee_ppm: i32,
@@ -185,9 +185,9 @@ pub(crate) fn sliced_taker_fee(
 /// The levels in order, up to but not including the final flush. Returns the profit realized so far and
 /// what is still accumulated.
 ///
-/// @sol :77 onTakeLevel
-/// @sol :488 `_replayFlip`
-/// @sol :576 `_settleSlice`
+/// @sol :75 onTakeLevel
+/// @sol :482 `_replayFlip`
+/// @sol :570 `_settleSlice`
 fn replay(
     position: &mut Position,
     levels: &[TakenLevel],
@@ -236,7 +236,7 @@ pub(crate) fn pending(
 /// Returns the realized profit to credit to the taker. `taker_fee_ppm` is the taker's composite rate, which
 /// prices the slices. On error `position` may hold the fills applied before it: pass a copy.
 ///
-/// @sol :263 flushPlacement
+/// @sol :257 flushPlacement
 pub fn settle_placement(
     position: &mut Position,
     levels: &[TakenLevel],

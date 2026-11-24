@@ -9,14 +9,14 @@ use alloy::primitives::{I256, U256};
 
 /// `balance < maintenanceMargin`: `liquidate()` accepts it.
 ///
-/// @sol :62 isUnhealthy
+/// @sol :65 isUnhealthy
 pub fn isUnhealthy(balance: I256, maintenanceMargin: U256) -> Result<bool, MathError> {
     Ok(balance < signed(maintenanceMargin)?)
 }
 
 /// `balance <= maintenanceMargin * CLOSEOUT_MARGIN_FACTOR`: a takeover, not a liquidation.
 ///
-/// @sol :72 isInCloseout
+/// @sol :75 isInCloseout
 pub fn isInCloseout(balance: I256, maintenanceMargin: U256) -> Result<bool, MathError> {
     let closeout = sMulWad(
         signed(maintenanceMargin)?,

@@ -1,4 +1,4 @@
-//! Settled RISEx perps state rebuilt from events, bit for bit as contracts v0.1.30 store it.
+//! Settled RISEx perps state rebuilt from events, bit for bit as contracts v0.1.30 and v0.1.31 store it.
 //!
 //! Pure: no I/O, no clocks, no floats. Every formula follows
 //! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
@@ -31,4 +31,4 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Bumped by hand whenever the encoding or the meaning of [`state::State`] changes. A snapshot records it
 /// beside [`VERSION`], which alone would not change between two commits; a test in `risex-store` pins the
 /// encoding of a fixed state to it.
-pub const STATE_REVISION: u32 = 4;
+pub const STATE_REVISION: u32 = 5;

@@ -49,13 +49,13 @@ impl Feed {
     /// @sol :282 getPrice
     /// @sol :370 `_orFallback`
     /// @sol :382 `_fallback`
-    /// @sol :400 `_offPrimary`
-    /// @sol :408 `_isFallbackOnly`
-    /// @sol :473 `_ageNs`
-    /// @sol :431 `_narrow`
-    /// @sol :452 `_validate`
-    /// @sol :466 resolveMaxAge
-    /// @sol :480 `_secondsToNs`
+    /// @sol :402 `_offPrimary`
+    /// @sol :414 `_isFallbackOnly`
+    /// @sol :479 `_ageNs`
+    /// @sol :437 `_narrow`
+    /// @sol :458 `_validate`
+    /// @sol :472 resolveMaxAge
+    /// @sol :486 `_secondsToNs`
     /// Diverges: the per-transaction pin is not modelled: a Stork update logged after a transaction's first
     /// oracle read is seen here and not by the contract. No recorded transaction carries both.
     pub fn price(&self, now: u64) -> Option<U256> {
@@ -96,6 +96,9 @@ pub struct MarketOracle {
     pub index_feed: Option<B256>,
     /// Price id of the external mark feed. `None` = not bound.
     pub mark_feed: Option<B256>,
+    /// Delisted (contracts v0.1.31, `price.delisted`): every price is the settlement price the delist wrote
+    /// into both impact prices, and no feed is read.
+    pub delisted: bool,
 }
 
 /// What `getPerpsPrices` returns.
@@ -171,13 +174,14 @@ impl Oracle {
     }
 
     /// Whether everything the market's mark depends on is known: the market is seeded, and both feeds it
-    /// is bound to are, each with its Stork observation.
+    /// is bound to are, each with its Stork observation. A delisted market reads no feed, so it needs none.
     pub fn is_seeded(&self, market: u16) -> bool {
         self.seeded_markets.contains(&market)
             && self.markets.get(&market).is_some_and(|m| {
-                [m.index_feed, m.mark_feed]
-                    .iter()
-                    .all(|id| id.is_some_and(|id| self.feed_known(&id)))
+                m.delisted
+                    || [m.index_feed, m.mark_feed]
+                        .iter()
+                        .all(|id| id.is_some_and(|id| self.feed_known(&id)))
             })
     }
 
@@ -196,12 +200,14 @@ impl Oracle {
     /// Index, mark and normalized impact prices at block time `now` (M§2.3). `None` when the market is not
     /// seeded (see [`Oracle::is_seeded`]), or a feed has no price: the contract's views revert there.
     ///
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:80 getPerpsPrices
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:160 `_viewFeeds`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:171 `_prices`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:184 `_mark`
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:196 `_median`
-    /// @sol src/libraries/oracles/LibMarkPrice.sol:82 impactPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:85 getPerpsPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:218 `_viewFeeds`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:265 `_prices`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:278 `_mark`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:290 `_median`
+    /// @sol src/libraries/oracles/LibMarkPrice.sol:84 impactPrices
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:230 `_frozenPrices`
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:258 `_settlementPrice`
     pub fn prices(&self, market: u16, now: u64) -> Option<Prices> {
         if !self.is_seeded(market) {
             return None;
@@ -213,6 +219,16 @@ impl Oracle {
     /// made again.
     pub(crate) fn prices_of_seeded(&self, market: u16, now: u64) -> Option<Prices> {
         let m = self.markets.get(&market)?;
+        if m.delisted {
+            // The settlement price, which the delist wrote into both impact prices.
+            let price = m.impact_bid;
+            return Some(Prices {
+                index: price,
+                mark: price,
+                bid: price,
+                ask: price,
+            });
+        }
         let index = self.feeds.get(&m.index_feed?)?.price(now)?;
         let external = self.feeds.get(&m.mark_feed?)?.price(now)?;
         let or_index = |stored: U256| if stored.is_zero() { index } else { stored };

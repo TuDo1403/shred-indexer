@@ -94,6 +94,7 @@ pub fn sample() -> State {
     inputs.premium_ema = -8;
     inputs.index_feed = Some(feed);
     inputs.mark_feed = Some(B256::repeat_byte(0xfd));
+    inputs.delisted = true;
 
     let mut gaps = GapBook::default();
     gaps.seed(market, user, Gaps { bid: 1, ask: 2 });

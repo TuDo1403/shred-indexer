@@ -191,11 +191,6 @@ fn a_dropped_book_is_one_market_not_every_unit() {
     // No unit is reported: the market is.
     assert!(changes.iter().all(|c| c.market.is_some()), "{changes:?}");
     assert_eq!(monitor.workers[0].shard().bookless(), [2]);
-    assert_eq!(
-        monitor.workers[0].shard_mut().take_bookless_change(),
-        Some(vec![2])
-    );
-    assert_eq!(monitor.workers[0].shard_mut().take_bookless_change(), None);
     assert_equals_sweep(&monitor, &s);
     // The book comes back: each Cross unit has a verdict again, and the unhealthy one is reported.
     s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));

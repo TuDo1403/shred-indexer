@@ -54,7 +54,6 @@ pub struct Shard {
     /// Whether the table had a market without a book at the last commit. While it has, every Cross unit is
     /// unknown and none is tracked: the set of such markets is what is reported (see [`Shard::bookless`]).
     bookless: bool,
-    bookless_changed: bool,
     suspect: Option<At>,
     dirty_users: Vec<u32>,
     /// Buffers kept between commits and records so that they are allocated once: the accounts a mark move
@@ -146,11 +145,6 @@ impl Shard {
         self.table.bookless().collect()
     }
 
-    /// The markets without a book, if they changed since the last call.
-    pub fn take_bookless_change(&mut self) -> Option<Vec<u16>> {
-        std::mem::take(&mut self.bookless_changed).then(|| self.bookless())
-    }
-
     /// Since when the monitored state is suspect: the transaction of the first reducer error not yet settled.
     pub const fn suspect(&self) -> Option<At> {
         self.suspect
@@ -238,7 +232,6 @@ impl Shard {
     fn commit(&mut self, changes: &mut Vec<Change>) {
         let was = self.bookless;
         self.bookless = self.table.has_bookless();
-        self.bookless_changed |= was != self.bookless;
         // Both lists are emptied and put back below, so the next transaction pushes into the same memory.
         let mut users = std::mem::take(&mut self.dirty_users);
         let mut markets = std::mem::take(&mut self.dirty_markets);

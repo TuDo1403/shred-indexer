@@ -211,7 +211,7 @@ impl Publisher {
 
     /// Whether a transaction was noted since the last flush that left something to publish: what it touched, or a
     /// reducer error. How many were noted is the caller's (the host's batch).
-    fn pending(&self) -> bool {
+    const fn pending(&self) -> bool {
         self.noted.oracle
             || !self.noted.users.is_empty()
             || !self.noted.markets.is_empty()

@@ -1,4 +1,4 @@
-//! Stored structs decoded from their raw storage words, as contracts v0.1.30 pack them.
+//! Stored structs decoded from their raw storage words, as contracts v0.1.30 and v0.1.31 pack them.
 //!
 //! One decoder per struct, shared by the verifier (which reads a transaction's pre-state) and the bootstrap
 //! (which reads storage at a block), so the two cannot disagree on a field. The packing is that of

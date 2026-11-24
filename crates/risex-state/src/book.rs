@@ -1,4 +1,4 @@
-//! One market's order-book queue as contracts v0.1.30 store it: per tick a FIFO of resting orders, the
+//! One market's order-book queue as contracts v0.1.30 and v0.1.31 store it: per tick a FIFO of resting orders, the
 //! counters that say how far takers consumed it, and the fill segments not yet settled.
 //!
 //! Every rule follows `docs/research/2026-11-order-book-queue.md` (cited as Q§x). All arithmetic is in size

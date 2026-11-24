@@ -2,7 +2,7 @@
 //! function, with the Solidity name and argument order and this crate's integer types.
 //!
 //! Every item carries `@sol <file>:<line> <name>`: where the Solidity item is declared at contracts tag
-//! `v0.1.30` (the file is the module's `@sol-file` when left out). `risex-audit mirror` checks every such
+//! `v0.1.31` (the file is the module's `@sol-file` when left out). `risex-audit mirror` checks every such
 //! line against a contracts checkout and, after an upgrade, lists the items to read again. A deliberate
 //! difference from the Solidity is on a line starting `Diverges:`.
 //!

@@ -383,7 +383,7 @@ impl State {
                     Side::Sell
                 };
                 // Floored for both parties, whatever their side: not the directional rounding of a book fill.
-                // @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:94 place
+                // @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place
                 let quote = mulWad(e.size, e.price)?;
                 let funding = e.accumulatedFundingPayment;
                 self.fill(

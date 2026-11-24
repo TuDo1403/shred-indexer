@@ -1,268 +1,276 @@
 {
   "storage": [
     {
-      "astId": 33607,
+      "astId": 33778,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_oracles_Feed",
       "offset": 0,
       "slot": "0",
-      "type": "t_struct(OracleFeedStorage)30829_storage"
+      "type": "t_struct(OracleFeedStorage)30961_storage"
     },
     {
-      "astId": 33610,
+      "astId": 33781,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_oracles_Perps",
       "offset": 0,
       "slot": "196610",
-      "type": "t_struct(OraclePerpsStorage)30856_storage"
+      "type": "t_struct(OraclePerpsStorage)30988_storage"
     },
     {
-      "astId": 33613,
+      "astId": 33784,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_oracles_Spot",
       "offset": 0,
       "slot": "327683",
-      "type": "t_struct(OracleSpotStorage)30880_storage"
+      "type": "t_struct(OracleSpotStorage)31012_storage"
     },
     {
-      "astId": 33616,
+      "astId": 33787,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_orderbook_MarketBook",
       "offset": 0,
       "slot": "393219",
-      "type": "t_struct(MarketBookStorage)30922_storage"
+      "type": "t_struct(MarketBookStorage)31054_storage"
     },
     {
-      "astId": 33619,
+      "astId": 33790,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_payout_Payout",
       "offset": 0,
       "slot": "393222",
-      "type": "t_struct(PayoutStorage)30985_storage"
+      "type": "t_struct(PayoutStorage)31117_storage"
     },
     {
-      "astId": 33622,
+      "astId": 33793,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_peripheries_CollateralTransfer",
       "offset": 0,
       "slot": "393229",
-      "type": "t_struct(CollateralTransferStorage)31008_storage"
+      "type": "t_struct(CollateralTransferStorage)31140_storage"
     },
     {
-      "astId": 33625,
+      "astId": 33796,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_peripheries_TradingFeeClaimer",
       "offset": 0,
       "slot": "393231",
-      "type": "t_struct(TradingFeeClaimerStorage)31033_storage"
+      "type": "t_struct(TradingFeeClaimerStorage)31165_storage"
     },
     {
-      "astId": 33628,
+      "astId": 33799,
+      "contract": "harness/Harness.sol:Harness",
+      "label": "risex_storage_peripheries_VenueTransfer",
+      "offset": 0,
+      "slot": "393233",
+      "type": "t_struct(VenueTransferStorage)31190_storage"
+    },
+    {
+      "astId": 33802,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_collateral_Guard",
       "offset": 0,
-      "slot": "393233",
-      "type": "t_struct(CollateralGuardStorage)31070_storage"
+      "slot": "393235",
+      "type": "t_struct(CollateralGuardStorage)31227_storage"
     },
     {
-      "astId": 33631,
+      "astId": 33805,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_collateral_LimitKeeper",
       "offset": 0,
-      "slot": "393238",
-      "type": "t_struct(CollateralLimitKeeperStorage)31101_storage"
+      "slot": "393240",
+      "type": "t_struct(CollateralLimitKeeperStorage)31258_storage"
     },
     {
-      "astId": 33634,
+      "astId": 33808,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_perps_market_CompactFundingRate",
       "offset": 0,
-      "slot": "393240",
-      "type": "t_struct(CompactFundingRateStorage)31151_storage"
+      "slot": "393242",
+      "type": "t_struct(CompactFundingRateStorage)31308_storage"
     },
     {
-      "astId": 33637,
+      "astId": 33811,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_perps_market_PerpsMarket",
       "offset": 0,
-      "slot": "393241",
-      "type": "t_struct(PerpsMarketStorage)31181_storage"
+      "slot": "393243",
+      "type": "t_struct(PerpsMarketStorage)31338_storage"
     },
     {
-      "astId": 33640,
+      "astId": 33814,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_perps_market_TradingAccount",
       "offset": 0,
-      "slot": "393243",
-      "type": "t_struct(TradingAccountStorage)31229_storage"
+      "slot": "393245",
+      "type": "t_struct(TradingAccountStorage)31386_storage"
     },
     {
-      "astId": 33643,
+      "astId": 33817,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_perps_portfolio_Portfolio",
       "offset": 0,
-      "slot": "393247",
-      "type": "t_struct(PortfolioStorage)31256_storage"
+      "slot": "393249",
+      "type": "t_struct(PortfolioStorage)31413_storage"
     },
     {
-      "astId": 33646,
+      "astId": 33820,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_Authorization",
       "offset": 0,
-      "slot": "393248",
-      "type": "t_struct(AuthorizationRegistryStorage)31283_storage"
+      "slot": "393250",
+      "type": "t_struct(AuthorizationRegistryStorage)31440_storage"
     },
     {
-      "astId": 33649,
+      "astId": 33823,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_CollateralManager",
       "offset": 0,
-      "slot": "393249",
-      "type": "t_struct(CollateralManagerRegistryStorage)31373_storage"
+      "slot": "393251",
+      "type": "t_struct(CollateralManagerRegistryStorage)31530_storage"
     },
     {
-      "astId": 33652,
+      "astId": 33826,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_FeeManager",
       "offset": 0,
-      "slot": "393255",
-      "type": "t_struct(FeeManagerRegistryStorage)31568_storage"
+      "slot": "393257",
+      "type": "t_struct(FeeManagerRegistryStorage)31725_storage"
     },
     {
-      "astId": 33655,
+      "astId": 33829,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_FundingRate",
       "offset": 0,
-      "slot": "393256",
-      "type": "t_struct(FundingRateRegistryStorage)31643_storage"
+      "slot": "393258",
+      "type": "t_struct(FundingRateRegistryStorage)31800_storage"
     },
     {
-      "astId": 33658,
+      "astId": 33832,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_OrdersManager",
       "offset": 0,
-      "slot": "393259",
-      "type": "t_struct(OrdersManagerRegistryStorage)31781_storage"
+      "slot": "393261",
+      "type": "t_struct(OrdersManagerRegistryStorage)31938_storage"
     },
     {
-      "astId": 33661,
+      "astId": 33835,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_PayoutManager",
       "offset": 0,
-      "slot": "393261",
-      "type": "t_struct(PayoutManagerRegistryStorage)31841_storage"
+      "slot": "393263",
+      "type": "t_struct(PayoutManagerRegistryStorage)31998_storage"
     },
     {
-      "astId": 33664,
+      "astId": 33838,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_PerpsManager",
       "offset": 0,
-      "slot": "393262",
-      "type": "t_struct(PerpsManagerRegistryStorage)31902_storage"
+      "slot": "393264",
+      "type": "t_struct(PerpsManagerRegistryStorage)32061_storage"
     },
     {
-      "astId": 33667,
+      "astId": 33841,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_SpotManager",
       "offset": 0,
-      "slot": "393269",
-      "type": "t_struct(SpotManagerRegistryStorage)32187_storage"
+      "slot": "393271",
+      "type": "t_struct(SpotManagerRegistryStorage)32356_storage"
     },
     {
-      "astId": 33670,
+      "astId": 33844,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_registry_TokenManager",
       "offset": 0,
-      "slot": "393274",
-      "type": "t_struct(TokenManagerRegistryStorage)32391_storage"
+      "slot": "393276",
+      "type": "t_struct(TokenManagerRegistryStorage)32560_storage"
     },
     {
-      "astId": 33673,
+      "astId": 33847,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_shared_account_AccountRegistry",
       "offset": 0,
-      "slot": "393277",
-      "type": "t_struct(AccountRegistryStorage)32492_storage"
+      "slot": "393279",
+      "type": "t_struct(AccountRegistryStorage)32661_storage"
     },
     {
-      "astId": 33676,
+      "astId": 33850,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_shared_fee_BuilderCode",
       "offset": 0,
-      "slot": "393280",
-      "type": "t_struct(BuilderCodeStorage)32550_storage"
+      "slot": "393282",
+      "type": "t_struct(BuilderCodeStorage)32719_storage"
     },
     {
-      "astId": 33679,
+      "astId": 33853,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_shared_fee_Fee",
       "offset": 0,
-      "slot": "393286",
-      "type": "t_struct(FeeStorage)32614_storage"
+      "slot": "393288",
+      "type": "t_struct(FeeStorage)32783_storage"
     },
     {
-      "astId": 33682,
+      "astId": 33856,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_shared_hook_Hook",
       "offset": 0,
-      "slot": "393291",
-      "type": "t_struct(HookStorage)32646_storage"
+      "slot": "393293",
+      "type": "t_struct(HookStorage)32815_storage"
     },
     {
-      "astId": 33685,
+      "astId": 33859,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_shared_permit_PermitWithdraw",
       "offset": 0,
-      "slot": "393293",
-      "type": "t_struct(PermitWithdrawStorage)32670_storage"
+      "slot": "393295",
+      "type": "t_struct(PermitWithdrawStorage)32839_storage"
     },
     {
-      "astId": 33688,
+      "astId": 33862,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_AccessManagerAllowlist",
       "offset": 0,
-      "slot": "393294",
-      "type": "t_struct(Layout)32715_storage"
+      "slot": "393296",
+      "type": "t_struct(Layout)32884_storage"
     },
     {
-      "astId": 33691,
+      "astId": 33865,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_CampaignParticipantManager",
       "offset": 0,
-      "slot": "393298",
-      "type": "t_struct(CampaignParticipantManagerStorage)32762_storage"
+      "slot": "393300",
+      "type": "t_struct(CampaignParticipantManagerStorage)32931_storage"
     },
     {
-      "astId": 33694,
+      "astId": 33868,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_PartialPauseManaged",
       "offset": 0,
-      "slot": "393303",
-      "type": "t_struct(Layout)32787_storage"
+      "slot": "393305",
+      "type": "t_struct(Layout)32956_storage"
     },
     {
-      "astId": 33697,
+      "astId": 33871,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_shared_token_Token",
       "offset": 0,
-      "slot": "393304",
-      "type": "t_struct(TokenStorage)32821_storage"
+      "slot": "393306",
+      "type": "t_struct(TokenStorage)32990_storage"
     },
     {
-      "astId": 33700,
+      "astId": 33874,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_spot_Account",
       "offset": 0,
-      "slot": "393306",
-      "type": "t_struct(SpotAccountStorage)32856_storage"
+      "slot": "393308",
+      "type": "t_struct(SpotAccountStorage)33025_storage"
     },
     {
-      "astId": 33703,
+      "astId": 33877,
       "contract": "harness/Harness.sol:Harness",
       "label": "risex_storage_spot_Market",
       "offset": 0,
-      "slot": "393308",
-      "type": "t_struct(SpotMarketStorage)32891_storage"
+      "slot": "393310",
+      "type": "t_struct(SpotMarketStorage)33060_storage"
     }
   ],
   "types": {
@@ -271,29 +279,29 @@
       "label": "address",
       "numberOfBytes": "20"
     },
-    "t_array(t_struct(FeedEma)13117_storage)65536_storage": {
+    "t_array(t_struct(FeedEma)13206_storage)65536_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.FeedEma[65536]",
       "numberOfBytes": "2097152",
-      "base": "t_struct(FeedEma)13117_storage"
+      "base": "t_struct(FeedEma)13206_storage"
     },
-    "t_array(t_struct(FeedState)13105_storage)65536_storage": {
+    "t_array(t_struct(FeedState)13194_storage)65536_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.FeedState[65536]",
       "numberOfBytes": "4194304",
-      "base": "t_struct(FeedState)13105_storage"
+      "base": "t_struct(FeedState)13194_storage"
     },
-    "t_array(t_struct(PerpsMarketState)13151_storage)65536_storage": {
+    "t_array(t_struct(PerpsMarketState)13243_storage)65536_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.PerpsMarketState[65536]",
       "numberOfBytes": "4194304",
-      "base": "t_struct(PerpsMarketState)13151_storage"
+      "base": "t_struct(PerpsMarketState)13243_storage"
     },
-    "t_array(t_struct(SpotBinding)13155_storage)65536_storage": {
+    "t_array(t_struct(SpotBinding)13247_storage)65536_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.SpotBinding[65536]",
       "numberOfBytes": "2097152",
-      "base": "t_struct(SpotBinding)13155_storage"
+      "base": "t_struct(SpotBinding)13247_storage"
     },
     "t_array(t_uint256)128_storage": {
       "encoding": "inplace",
@@ -331,11 +339,11 @@
       "numberOfBytes": "32",
       "base": "t_uint64"
     },
-    "t_array(t_userDefinedValueType(RestingOrderId)33177)dyn_storage": {
+    "t_array(t_userDefinedValueType(RestingOrderId)33346)dyn_storage": {
       "encoding": "dynamic_array",
       "label": "RestingOrderId[]",
       "numberOfBytes": "32",
-      "base": "t_userDefinedValueType(RestingOrderId)33177"
+      "base": "t_userDefinedValueType(RestingOrderId)33346"
     },
     "t_bool": {
       "encoding": "inplace",
@@ -357,7 +365,7 @@
       "label": "contract IAccountRegistry",
       "numberOfBytes": "20"
     },
-    "t_contract(IBlocklist)15034": {
+    "t_contract(IBlocklist)15134": {
       "encoding": "inplace",
       "label": "contract IBlocklist",
       "numberOfBytes": "20"
@@ -367,17 +375,17 @@
       "label": "contract ICollateralManager",
       "numberOfBytes": "20"
     },
-    "t_contract(IFeeManager)13014": {
+    "t_contract(IFeeManager)13103": {
       "encoding": "inplace",
       "label": "contract IFeeManager",
       "numberOfBytes": "20"
     },
-    "t_contract(IFundingRate)11439": {
+    "t_contract(IFundingRate)11468": {
       "encoding": "inplace",
       "label": "contract IFundingRate",
       "numberOfBytes": "20"
     },
-    "t_contract(IOrdersManager)14693": {
+    "t_contract(IOrdersManager)14793": {
       "encoding": "inplace",
       "label": "contract IOrdersManager",
       "numberOfBytes": "20"
@@ -387,22 +395,22 @@
       "label": "contract IPerpsManager",
       "numberOfBytes": "20"
     },
-    "t_contract(IRISExAuthorization)15402": {
+    "t_contract(IRISExAuthorization)15502": {
       "encoding": "inplace",
       "label": "contract IRISExAuthorization",
       "numberOfBytes": "20"
     },
-    "t_contract(IRISExOracle)13556": {
+    "t_contract(IRISExOracle)13656": {
       "encoding": "inplace",
       "label": "contract IRISExOracle",
       "numberOfBytes": "20"
     },
-    "t_contract(ISpotManager)11601": {
+    "t_contract(ISpotManager)11682": {
       "encoding": "inplace",
       "label": "contract ISpotManager",
       "numberOfBytes": "20"
     },
-    "t_contract(ITokenManager)12085": {
+    "t_contract(ITokenManager)12174": {
       "encoding": "inplace",
       "label": "contract ITokenManager",
       "numberOfBytes": "20"
@@ -412,12 +420,12 @@
       "label": "enum IPerpsAccount.MarginMode",
       "numberOfBytes": "1"
     },
-    "t_enum(OrderSide)13760": {
+    "t_enum(OrderSide)13860": {
       "encoding": "inplace",
       "label": "enum IOrdersManager.OrderSide",
       "numberOfBytes": "1"
     },
-    "t_enum(PayoutSource)14826": {
+    "t_enum(PayoutSource)14926": {
       "encoding": "inplace",
       "label": "enum IPayoutManager.PayoutSource",
       "numberOfBytes": "1"
@@ -475,47 +483,47 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_bytes4,t_bool)"
     },
-    "t_mapping(t_address,t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)32910,t_uint256)))": {
+    "t_mapping(t_address,t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33079,t_uint256)))": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => mapping(uint16 => mapping(Currency => uint256)))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)32910,t_uint256))"
+      "value": "t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33079,t_uint256))"
     },
-    "t_mapping(t_address,t_struct(Bucket)17210_storage)": {
+    "t_mapping(t_address,t_struct(Bucket)17306_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct LibRateLimiter.Bucket)",
       "numberOfBytes": "32",
-      "value": "t_struct(Bucket)17210_storage"
+      "value": "t_struct(Bucket)17306_storage"
     },
-    "t_mapping(t_address,t_struct(FeeTier)12254_storage)": {
+    "t_mapping(t_address,t_struct(FeeTier)12343_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct IFeeManager.FeeTier)",
       "numberOfBytes": "32",
-      "value": "t_struct(FeeTier)12254_storage"
+      "value": "t_struct(FeeTier)12343_storage"
     },
-    "t_mapping(t_address,t_struct(PayoutOperatorWindow)30950_storage)": {
+    "t_mapping(t_address,t_struct(PayoutOperatorWindow)31082_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct PayoutOperatorWindow)",
       "numberOfBytes": "32",
-      "value": "t_struct(PayoutOperatorWindow)30950_storage"
+      "value": "t_struct(PayoutOperatorWindow)31082_storage"
     },
-    "t_mapping(t_address,t_struct(ProtocolRegistration)13737_storage)": {
+    "t_mapping(t_address,t_struct(ProtocolRegistration)13837_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct IOrdersManager.ProtocolRegistration)",
       "numberOfBytes": "32",
-      "value": "t_struct(ProtocolRegistration)13737_storage"
+      "value": "t_struct(ProtocolRegistration)13837_storage"
     },
-    "t_mapping(t_address,t_struct(ProtocolVaultConfig)12242_storage)": {
+    "t_mapping(t_address,t_struct(ProtocolVaultConfig)12331_storage)": {
       "encoding": "mapping",
       "key": "t_address",
       "label": "mapping(address => struct IFeeManager.ProtocolVaultConfig)",
       "numberOfBytes": "32",
-      "value": "t_struct(ProtocolVaultConfig)12242_storage"
+      "value": "t_struct(ProtocolVaultConfig)12331_storage"
     },
     "t_mapping(t_address,t_uint256)": {
       "encoding": "mapping",
@@ -566,33 +574,33 @@
       "numberOfBytes": "32",
       "value": "t_bool"
     },
-    "t_mapping(t_enum(OrderSide)13760,t_mapping(t_uint256,t_uint256))": {
+    "t_mapping(t_enum(OrderSide)13860,t_mapping(t_uint256,t_uint256))": {
       "encoding": "mapping",
-      "key": "t_enum(OrderSide)13760",
+      "key": "t_enum(OrderSide)13860",
       "label": "mapping(enum IOrdersManager.OrderSide => mapping(uint256 => uint256))",
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint256,t_uint256)"
     },
-    "t_mapping(t_enum(PayoutSource)14826,t_mapping(t_address,t_struct(PayoutOperatorWindow)30950_storage))": {
+    "t_mapping(t_enum(PayoutSource)14926,t_mapping(t_address,t_struct(PayoutOperatorWindow)31082_storage))": {
       "encoding": "mapping",
-      "key": "t_enum(PayoutSource)14826",
+      "key": "t_enum(PayoutSource)14926",
       "label": "mapping(enum IPayoutManager.PayoutSource => mapping(address => struct PayoutOperatorWindow))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_address,t_struct(PayoutOperatorWindow)30950_storage)"
+      "value": "t_mapping(t_address,t_struct(PayoutOperatorWindow)31082_storage)"
     },
-    "t_mapping(t_enum(PayoutSource)14826,t_mapping(t_address,t_uint64))": {
+    "t_mapping(t_enum(PayoutSource)14926,t_mapping(t_address,t_uint64))": {
       "encoding": "mapping",
-      "key": "t_enum(PayoutSource)14826",
+      "key": "t_enum(PayoutSource)14926",
       "label": "mapping(enum IPayoutManager.PayoutSource => mapping(address => uint64))",
       "numberOfBytes": "32",
       "value": "t_mapping(t_address,t_uint64)"
     },
-    "t_mapping(t_enum(PayoutSource)14826,t_struct(SourceConfig)14852_storage)": {
+    "t_mapping(t_enum(PayoutSource)14926,t_struct(SourceConfig)14952_storage)": {
       "encoding": "mapping",
-      "key": "t_enum(PayoutSource)14826",
+      "key": "t_enum(PayoutSource)14926",
       "label": "mapping(enum IPayoutManager.PayoutSource => struct IPayoutManager.SourceConfig)",
       "numberOfBytes": "32",
-      "value": "t_struct(SourceConfig)14852_storage"
+      "value": "t_struct(SourceConfig)14952_storage"
     },
     "t_mapping(t_uint16,t_mapping(t_uint32,t_mapping(t_address,t_uint256)))": {
       "encoding": "mapping",
@@ -608,40 +616,40 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint32,t_struct(TradingAccount)10095_storage)"
     },
-    "t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)32910,t_uint256))": {
+    "t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33079,t_uint256))": {
       "encoding": "mapping",
       "key": "t_uint16",
       "label": "mapping(uint16 => mapping(Currency => uint256))",
       "numberOfBytes": "32",
-      "value": "t_mapping(t_userDefinedValueType(Currency)32910,t_uint256)"
+      "value": "t_mapping(t_userDefinedValueType(Currency)33079,t_uint256)"
     },
-    "t_mapping(t_uint16,t_struct(BuilderInfo)12236_storage)": {
+    "t_mapping(t_uint16,t_struct(BuilderInfo)12325_storage)": {
       "encoding": "mapping",
       "key": "t_uint16",
       "label": "mapping(uint16 => struct IFeeManager.BuilderInfo)",
       "numberOfBytes": "32",
-      "value": "t_struct(BuilderInfo)12236_storage"
+      "value": "t_struct(BuilderInfo)12325_storage"
     },
-    "t_mapping(t_uint16,t_struct(CompactFundingRateState)31144_storage)": {
+    "t_mapping(t_uint16,t_struct(CompactFundingRateState)31301_storage)": {
       "encoding": "mapping",
       "key": "t_uint16",
       "label": "mapping(uint16 => struct CompactFundingRateState)",
       "numberOfBytes": "32",
-      "value": "t_struct(CompactFundingRateState)31144_storage"
+      "value": "t_struct(CompactFundingRateState)31301_storage"
     },
-    "t_mapping(t_uint16,t_struct(FeeTier)12254_storage)": {
+    "t_mapping(t_uint16,t_struct(FeeTier)12343_storage)": {
       "encoding": "mapping",
       "key": "t_uint16",
       "label": "mapping(uint16 => struct IFeeManager.FeeTier)",
       "numberOfBytes": "32",
-      "value": "t_struct(FeeTier)12254_storage"
+      "value": "t_struct(FeeTier)12343_storage"
     },
-    "t_mapping(t_uint16,t_struct(MarketBook)30907_storage)": {
+    "t_mapping(t_uint16,t_struct(MarketBook)31039_storage)": {
       "encoding": "mapping",
       "key": "t_uint16",
       "label": "mapping(uint16 => struct MarketBook)",
       "numberOfBytes": "32",
-      "value": "t_struct(MarketBook)30907_storage"
+      "value": "t_struct(MarketBook)31039_storage"
     },
     "t_mapping(t_uint16,t_struct(PerpsMarket)10624_storage)": {
       "encoding": "mapping",
@@ -650,12 +658,12 @@
       "numberOfBytes": "32",
       "value": "t_struct(PerpsMarket)10624_storage"
     },
-    "t_mapping(t_uint16,t_struct(SpotMarketConfig)11627_storage)": {
+    "t_mapping(t_uint16,t_struct(SpotMarketConfig)11708_storage)": {
       "encoding": "mapping",
       "key": "t_uint16",
       "label": "mapping(uint16 => struct ISpotMarketConfig.SpotMarketConfig)",
       "numberOfBytes": "32",
-      "value": "t_struct(SpotMarketConfig)11627_storage"
+      "value": "t_struct(SpotMarketConfig)11708_storage"
     },
     "t_mapping(t_uint256,t_uint256)": {
       "encoding": "mapping",
@@ -664,12 +672,12 @@
       "numberOfBytes": "32",
       "value": "t_uint256"
     },
-    "t_mapping(t_uint32,t_array(t_userDefinedValueType(RestingOrderId)33177)dyn_storage)": {
+    "t_mapping(t_uint32,t_array(t_userDefinedValueType(RestingOrderId)33346)dyn_storage)": {
       "encoding": "mapping",
       "key": "t_uint32",
       "label": "mapping(uint32 => RestingOrderId[])",
       "numberOfBytes": "32",
-      "value": "t_array(t_userDefinedValueType(RestingOrderId)33177)dyn_storage"
+      "value": "t_array(t_userDefinedValueType(RestingOrderId)33346)dyn_storage"
     },
     "t_mapping(t_uint32,t_int256)": {
       "encoding": "mapping",
@@ -685,26 +693,26 @@
       "numberOfBytes": "32",
       "value": "t_mapping(t_address,t_uint256)"
     },
-    "t_mapping(t_uint32,t_struct(FeeTier)12254_storage)": {
+    "t_mapping(t_uint32,t_struct(FeeTier)12343_storage)": {
       "encoding": "mapping",
       "key": "t_uint32",
       "label": "mapping(uint32 => struct IFeeManager.FeeTier)",
       "numberOfBytes": "32",
-      "value": "t_struct(FeeTier)12254_storage"
+      "value": "t_struct(FeeTier)12343_storage"
     },
-    "t_mapping(t_uint32,t_struct(FillSegment)27697_storage)": {
+    "t_mapping(t_uint32,t_struct(FillSegment)27829_storage)": {
       "encoding": "mapping",
       "key": "t_uint32",
       "label": "mapping(uint32 => struct LibPriceLevelQueue.FillSegment)",
       "numberOfBytes": "32",
-      "value": "t_struct(FillSegment)27697_storage"
+      "value": "t_struct(FillSegment)27829_storage"
     },
-    "t_mapping(t_uint32,t_struct(OpenOrders)21173_storage)": {
+    "t_mapping(t_uint32,t_struct(OpenOrders)21305_storage)": {
       "encoding": "mapping",
       "key": "t_uint32",
       "label": "mapping(uint32 => struct OpenOrders)",
       "numberOfBytes": "32",
-      "value": "t_struct(OpenOrders)21173_storage"
+      "value": "t_struct(OpenOrders)21305_storage"
     },
     "t_mapping(t_uint32,t_struct(Portfolio)10053_storage)": {
       "encoding": "mapping",
@@ -748,53 +756,53 @@
       "numberOfBytes": "32",
       "value": "t_uint64"
     },
-    "t_mapping(t_userDefinedValueType(Currency)32910,t_mapping(t_uint32,t_int256))": {
+    "t_mapping(t_userDefinedValueType(Currency)33079,t_mapping(t_uint32,t_int256))": {
       "encoding": "mapping",
-      "key": "t_userDefinedValueType(Currency)32910",
+      "key": "t_userDefinedValueType(Currency)33079",
       "label": "mapping(Currency => mapping(uint32 => int256))",
       "numberOfBytes": "32",
       "value": "t_mapping(t_uint32,t_int256)"
     },
-    "t_mapping(t_userDefinedValueType(Currency)32910,t_struct(FeeBalance)32575_storage)": {
+    "t_mapping(t_userDefinedValueType(Currency)33079,t_struct(FeeBalance)32744_storage)": {
       "encoding": "mapping",
-      "key": "t_userDefinedValueType(Currency)32910",
+      "key": "t_userDefinedValueType(Currency)33079",
       "label": "mapping(Currency => struct FeeBalance)",
       "numberOfBytes": "32",
-      "value": "t_struct(FeeBalance)32575_storage"
+      "value": "t_struct(FeeBalance)32744_storage"
     },
-    "t_mapping(t_userDefinedValueType(Currency)32910,t_uint256)": {
+    "t_mapping(t_userDefinedValueType(Currency)33079,t_uint256)": {
       "encoding": "mapping",
-      "key": "t_userDefinedValueType(Currency)32910",
+      "key": "t_userDefinedValueType(Currency)33079",
       "label": "mapping(Currency => uint256)",
       "numberOfBytes": "32",
       "value": "t_uint256"
     },
-    "t_mapping(t_userDefinedValueType(RestingOrderId)33177,t_struct(OrderMetadata)23837_storage)": {
+    "t_mapping(t_userDefinedValueType(RestingOrderId)33346,t_struct(OrderMetadata)23969_storage)": {
       "encoding": "mapping",
-      "key": "t_userDefinedValueType(RestingOrderId)33177",
+      "key": "t_userDefinedValueType(RestingOrderId)33346",
       "label": "mapping(RestingOrderId => struct LibOrderById.OrderMetadata)",
       "numberOfBytes": "32",
-      "value": "t_struct(OrderMetadata)23837_storage"
+      "value": "t_struct(OrderMetadata)23969_storage"
     },
-    "t_mapping(t_userDefinedValueType(Tick)30048,t_struct(TickLevel)27726_storage)": {
+    "t_mapping(t_userDefinedValueType(Tick)30180,t_struct(TickLevel)27858_storage)": {
       "encoding": "mapping",
-      "key": "t_userDefinedValueType(Tick)30048",
+      "key": "t_userDefinedValueType(Tick)30180",
       "label": "mapping(Tick => struct LibPriceLevelQueue.TickLevel)",
       "numberOfBytes": "32",
-      "value": "t_struct(TickLevel)27726_storage"
+      "value": "t_struct(TickLevel)27858_storage"
     },
     "t_string_storage": {
       "encoding": "bytes",
       "label": "string",
       "numberOfBytes": "32"
     },
-    "t_struct(AccountOrderRiskStorage)31215_storage": {
+    "t_struct(AccountOrderRiskStorage)31372_storage": {
       "encoding": "inplace",
       "label": "struct AccountOrderRiskStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 31206,
+          "astId": 31363,
           "contract": "harness/Harness.sol:Harness",
           "label": "rootByUserId",
           "offset": 0,
@@ -802,7 +810,7 @@
           "type": "t_mapping(t_uint32,t_uint256)"
         },
         {
-          "astId": 31209,
+          "astId": 31366,
           "contract": "harness/Harness.sol:Harness",
           "label": "dirtyMarketBuckets",
           "offset": 0,
@@ -810,7 +818,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 31214,
+          "astId": 31371,
           "contract": "harness/Harness.sol:Harness",
           "label": "dirtyMarketsByBucket",
           "offset": 0,
@@ -819,13 +827,13 @@
         }
       ]
     },
-    "t_struct(AccountRegistryStorage)32492_storage": {
+    "t_struct(AccountRegistryStorage)32661_storage": {
       "encoding": "inplace",
       "label": "struct AccountRegistryStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 32481,
+          "astId": 32650,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_currentUserId",
           "offset": 0,
@@ -833,7 +841,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 32486,
+          "astId": 32655,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_userIdByAccount",
           "offset": 0,
@@ -841,7 +849,7 @@
           "type": "t_mapping(t_address,t_uint32)"
         },
         {
-          "astId": 32491,
+          "astId": 32660,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_packedAddresses",
           "offset": 0,
@@ -865,13 +873,13 @@
         }
       ]
     },
-    "t_struct(AuthorizationRegistryStorage)31283_storage": {
+    "t_struct(AuthorizationRegistryStorage)31440_storage": {
       "encoding": "inplace",
       "label": "struct AuthorizationRegistryStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 31282,
+          "astId": 31439,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 0,
@@ -895,13 +903,13 @@
         }
       ]
     },
-    "t_struct(Bucket)17210_storage": {
+    "t_struct(Bucket)17306_storage": {
       "encoding": "inplace",
       "label": "struct LibRateLimiter.Bucket",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 17201,
+          "astId": 17297,
           "contract": "harness/Harness.sol:Harness",
           "label": "capacity",
           "offset": 0,
@@ -909,7 +917,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 17203,
+          "astId": 17299,
           "contract": "harness/Harness.sol:Harness",
           "label": "refillPerBlock",
           "offset": 16,
@@ -917,7 +925,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 17205,
+          "astId": 17301,
           "contract": "harness/Harness.sol:Harness",
           "label": "available",
           "offset": 0,
@@ -925,7 +933,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 17207,
+          "astId": 17303,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastBlock",
           "offset": 16,
@@ -933,7 +941,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 17209,
+          "astId": 17305,
           "contract": "harness/Harness.sol:Harness",
           "label": "enabled",
           "offset": 24,
@@ -942,13 +950,13 @@
         }
       ]
     },
-    "t_struct(BuilderCodeStorage)32550_storage": {
+    "t_struct(BuilderCodeStorage)32719_storage": {
       "encoding": "inplace",
       "label": "struct BuilderCodeStorage",
       "numberOfBytes": "192",
       "members": [
         {
-          "astId": 32518,
+          "astId": 32687,
           "contract": "harness/Harness.sol:Harness",
           "label": "nextBuilderId",
           "offset": 0,
@@ -956,7 +964,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 32520,
+          "astId": 32689,
           "contract": "harness/Harness.sol:Harness",
           "label": "maxBuilderFeeBpsCap",
           "offset": 2,
@@ -964,39 +972,39 @@
           "type": "t_uint16"
         },
         {
-          "astId": 32525,
+          "astId": 32694,
           "contract": "harness/Harness.sol:Harness",
           "label": "builderInfoById",
           "offset": 0,
           "slot": "1",
-          "type": "t_mapping(t_uint16,t_struct(BuilderInfo)12236_storage)"
+          "type": "t_mapping(t_uint16,t_struct(BuilderInfo)12325_storage)"
         },
         {
-          "astId": 32528,
+          "astId": 32697,
           "contract": "harness/Harness.sol:Harness",
           "label": "builderFeeApprovals",
           "offset": 0,
           "slot": "2",
-          "type": "t_struct(BuilderFeeApprovalStorage)15601_storage"
+          "type": "t_struct(BuilderFeeApprovalStorage)15701_storage"
         },
         {
-          "astId": 32538,
+          "astId": 32707,
           "contract": "harness/Harness.sol:Harness",
           "label": "builderFeesByProtocol",
           "offset": 0,
           "slot": "3",
-          "type": "t_mapping(t_address,t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)32910,t_uint256)))"
+          "type": "t_mapping(t_address,t_mapping(t_uint16,t_mapping(t_userDefinedValueType(Currency)33079,t_uint256)))"
         },
         {
-          "astId": 32544,
+          "astId": 32713,
           "contract": "harness/Harness.sol:Harness",
           "label": "vaultConfigByProtocol",
           "offset": 0,
           "slot": "4",
-          "type": "t_mapping(t_address,t_struct(ProtocolVaultConfig)12242_storage)"
+          "type": "t_mapping(t_address,t_struct(ProtocolVaultConfig)12331_storage)"
         },
         {
-          "astId": 32549,
+          "astId": 32718,
           "contract": "harness/Harness.sol:Harness",
           "label": "protocolByFeeVault",
           "offset": 0,
@@ -1005,13 +1013,13 @@
         }
       ]
     },
-    "t_struct(BuilderFeeApprovalStorage)15601_storage": {
+    "t_struct(BuilderFeeApprovalStorage)15701_storage": {
       "encoding": "inplace",
       "label": "struct BuilderFeeApprovalStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 15600,
+          "astId": 15700,
           "contract": "harness/Harness.sol:Harness",
           "label": "wordByKey",
           "offset": 0,
@@ -1020,13 +1028,13 @@
         }
       ]
     },
-    "t_struct(BuilderInfo)12236_storage": {
+    "t_struct(BuilderInfo)12325_storage": {
       "encoding": "inplace",
       "label": "struct IFeeManager.BuilderInfo",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 12233,
+          "astId": 12322,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeRecipient",
           "offset": 0,
@@ -1034,7 +1042,7 @@
           "type": "t_address"
         },
         {
-          "astId": 12235,
+          "astId": 12324,
           "contract": "harness/Harness.sol:Harness",
           "label": "isActive",
           "offset": 20,
@@ -1043,13 +1051,13 @@
         }
       ]
     },
-    "t_struct(CampaignParticipantManagerStorage)32762_storage": {
+    "t_struct(CampaignParticipantManagerStorage)32931_storage": {
       "encoding": "inplace",
       "label": "struct CampaignParticipantManagerStorage",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 32742,
+          "astId": 32911,
           "contract": "harness/Harness.sol:Harness",
           "label": "collateralManager",
           "offset": 0,
@@ -1057,7 +1065,7 @@
           "type": "t_contract(ICollateralManager)9659"
         },
         {
-          "astId": 32746,
+          "astId": 32915,
           "contract": "harness/Harness.sol:Harness",
           "label": "participants",
           "offset": 0,
@@ -1065,7 +1073,7 @@
           "type": "t_struct(AddressSet)1116_storage"
         },
         {
-          "astId": 32749,
+          "astId": 32918,
           "contract": "harness/Harness.sol:Harness",
           "label": "campaignEnabled",
           "offset": 0,
@@ -1073,7 +1081,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 32752,
+          "astId": 32921,
           "contract": "harness/Harness.sol:Harness",
           "label": "seededCapitalRecipient",
           "offset": 1,
@@ -1081,15 +1089,15 @@
           "type": "t_address"
         },
         {
-          "astId": 32756,
+          "astId": 32925,
           "contract": "harness/Harness.sol:Harness",
           "label": "bridgeBlocklist",
           "offset": 0,
           "slot": "3",
-          "type": "t_contract(IBlocklist)15034"
+          "type": "t_contract(IBlocklist)15134"
         },
         {
-          "astId": 32761,
+          "astId": 32930,
           "contract": "harness/Harness.sol:Harness",
           "label": "fundedAmount",
           "offset": 0,
@@ -1098,44 +1106,44 @@
         }
       ]
     },
-    "t_struct(CollateralGuardStorage)31070_storage": {
+    "t_struct(CollateralGuardStorage)31227_storage": {
       "encoding": "inplace",
       "label": "struct CollateralGuardStorage",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 31061,
+          "astId": 31218,
           "contract": "harness/Harness.sol:Harness",
           "label": "tokenBuckets",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_address,t_struct(Bucket)17210_storage)"
+          "type": "t_mapping(t_address,t_struct(Bucket)17306_storage)"
         },
         {
-          "astId": 31065,
+          "astId": 31222,
           "contract": "harness/Harness.sol:Harness",
           "label": "globalBucket",
           "offset": 0,
           "slot": "1",
-          "type": "t_struct(Bucket)17210_storage"
+          "type": "t_struct(Bucket)17306_storage"
         },
         {
-          "astId": 31069,
+          "astId": 31226,
           "contract": "harness/Harness.sol:Harness",
           "label": "cumulativeWindow",
           "offset": 0,
           "slot": "3",
-          "type": "t_struct(Window)16103_storage"
+          "type": "t_struct(Window)16199_storage"
         }
       ]
     },
-    "t_struct(CollateralLimitKeeperStorage)31101_storage": {
+    "t_struct(CollateralLimitKeeperStorage)31258_storage": {
       "encoding": "inplace",
       "label": "struct CollateralLimitKeeperStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 31096,
+          "astId": 31253,
           "contract": "harness/Harness.sol:Harness",
           "label": "collateralManager",
           "offset": 0,
@@ -1143,7 +1151,7 @@
           "type": "t_contract(ICollateralManager)9659"
         },
         {
-          "astId": 31100,
+          "astId": 31257,
           "contract": "harness/Harness.sol:Harness",
           "label": "policy",
           "offset": 0,
@@ -1152,37 +1160,37 @@
         }
       ]
     },
-    "t_struct(CollateralManagerRegistryStorage)31373_storage": {
+    "t_struct(CollateralManagerRegistryStorage)31530_storage": {
       "encoding": "inplace",
       "label": "struct CollateralManagerRegistryStorage",
       "numberOfBytes": "192",
       "members": [
         {
-          "astId": 31353,
+          "astId": 31510,
           "contract": "harness/Harness.sol:Harness",
           "label": "ordersManager",
           "offset": 0,
           "slot": "0",
-          "type": "t_contract(IOrdersManager)14693"
+          "type": "t_contract(IOrdersManager)14793"
         },
         {
-          "astId": 31357,
+          "astId": 31514,
           "contract": "harness/Harness.sol:Harness",
           "label": "fundingRate",
           "offset": 0,
           "slot": "1",
-          "type": "t_contract(IFundingRate)11439"
+          "type": "t_contract(IFundingRate)11468"
         },
         {
-          "astId": 31361,
+          "astId": 31518,
           "contract": "harness/Harness.sol:Harness",
           "label": "risexOracle",
           "offset": 0,
           "slot": "2",
-          "type": "t_contract(IRISExOracle)13556"
+          "type": "t_contract(IRISExOracle)13656"
         },
         {
-          "astId": 31365,
+          "astId": 31522,
           "contract": "harness/Harness.sol:Harness",
           "label": "perpsManager",
           "offset": 0,
@@ -1190,7 +1198,7 @@
           "type": "t_contract(IPerpsManager)9912"
         },
         {
-          "astId": 31369,
+          "astId": 31526,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 0,
@@ -1198,7 +1206,7 @@
           "type": "t_contract(IAccountRegistry)9247"
         },
         {
-          "astId": 31372,
+          "astId": 31529,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeManager",
           "offset": 0,
@@ -1207,13 +1215,13 @@
         }
       ]
     },
-    "t_struct(CollateralTransferStorage)31008_storage": {
+    "t_struct(CollateralTransferStorage)31140_storage": {
       "encoding": "inplace",
       "label": "struct CollateralTransferStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 31004,
+          "astId": 31136,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_transferFee",
           "offset": 0,
@@ -1221,7 +1229,7 @@
           "type": "t_uint256"
         },
         {
-          "astId": 31007,
+          "astId": 31139,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_feeRecipient",
           "offset": 0,
@@ -1230,13 +1238,13 @@
         }
       ]
     },
-    "t_struct(CompactFundingRateState)31144_storage": {
+    "t_struct(CompactFundingRateState)31301_storage": {
       "encoding": "inplace",
       "label": "struct CompactFundingRateState",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 31121,
+          "astId": 31278,
           "contract": "harness/Harness.sol:Harness",
           "label": "accumulated",
           "offset": 0,
@@ -1244,7 +1252,7 @@
           "type": "t_int128"
         },
         {
-          "astId": 31123,
+          "astId": 31280,
           "contract": "harness/Harness.sol:Harness",
           "label": "currentFundingRate",
           "offset": 16,
@@ -1252,7 +1260,7 @@
           "type": "t_int96"
         },
         {
-          "astId": 31125,
+          "astId": 31282,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastUpdatedAt",
           "offset": 28,
@@ -1260,7 +1268,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 31127,
+          "astId": 31284,
           "contract": "harness/Harness.sol:Harness",
           "label": "floor",
           "offset": 0,
@@ -1268,7 +1276,7 @@
           "type": "t_int96"
         },
         {
-          "astId": 31129,
+          "astId": 31286,
           "contract": "harness/Harness.sol:Harness",
           "label": "cap",
           "offset": 12,
@@ -1276,7 +1284,7 @@
           "type": "t_int96"
         },
         {
-          "astId": 31131,
+          "astId": 31288,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastSnapshotAt",
           "offset": 24,
@@ -1284,7 +1292,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 31133,
+          "astId": 31290,
           "contract": "harness/Harness.sol:Harness",
           "label": "cutoverAt",
           "offset": 28,
@@ -1292,7 +1300,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 31135,
+          "astId": 31292,
           "contract": "harness/Harness.sol:Harness",
           "label": "interestRate",
           "offset": 0,
@@ -1300,7 +1308,7 @@
           "type": "t_int96"
         },
         {
-          "astId": 31137,
+          "astId": 31294,
           "contract": "harness/Harness.sol:Harness",
           "label": "dampener",
           "offset": 12,
@@ -1308,7 +1316,7 @@
           "type": "t_int96"
         },
         {
-          "astId": 31139,
+          "astId": 31296,
           "contract": "harness/Harness.sol:Harness",
           "label": "activeWeightedPremiumSum",
           "offset": 0,
@@ -1316,7 +1324,7 @@
           "type": "t_int128"
         },
         {
-          "astId": 31141,
+          "astId": 31298,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastPremium",
           "offset": 0,
@@ -1324,7 +1332,7 @@
           "type": "t_int224"
         },
         {
-          "astId": 31143,
+          "astId": 31300,
           "contract": "harness/Harness.sol:Harness",
           "label": "totalSnapshots",
           "offset": 28,
@@ -1333,28 +1341,28 @@
         }
       ]
     },
-    "t_struct(CompactFundingRateStorage)31151_storage": {
+    "t_struct(CompactFundingRateStorage)31308_storage": {
       "encoding": "inplace",
       "label": "struct CompactFundingRateStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 31150,
+          "astId": 31307,
           "contract": "harness/Harness.sol:Harness",
           "label": "marketState",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_uint16,t_struct(CompactFundingRateState)31144_storage)"
+          "type": "t_mapping(t_uint16,t_struct(CompactFundingRateState)31301_storage)"
         }
       ]
     },
-    "t_struct(Config)13749_storage": {
+    "t_struct(Config)13849_storage": {
       "encoding": "inplace",
       "label": "struct IOrdersManager.Config",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 13746,
+          "astId": 13846,
           "contract": "harness/Harness.sol:Harness",
           "label": "stepSize",
           "offset": 0,
@@ -1362,7 +1370,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 13748,
+          "astId": 13848,
           "contract": "harness/Harness.sol:Harness",
           "label": "stepPrice",
           "offset": 8,
@@ -1371,13 +1379,13 @@
         }
       ]
     },
-    "t_struct(CustomFee)12247_storage": {
+    "t_struct(CustomFee)12336_storage": {
       "encoding": "inplace",
       "label": "struct IFeeManager.CustomFee",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 12244,
+          "astId": 12333,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeBps",
           "offset": 0,
@@ -1385,7 +1393,7 @@
           "type": "t_int16"
         },
         {
-          "astId": 12246,
+          "astId": 12335,
           "contract": "harness/Harness.sol:Harness",
           "label": "isSet",
           "offset": 2,
@@ -1394,13 +1402,13 @@
         }
       ]
     },
-    "t_struct(EpochBitmap)24882_storage": {
+    "t_struct(EpochBitmap)25014_storage": {
       "encoding": "inplace",
       "label": "struct LibEpochBitmap.EpochBitmap",
       "numberOfBytes": "128",
       "members": [
         {
-          "astId": 24868,
+          "astId": 25000,
           "contract": "harness/Harness.sol:Harness",
           "label": "level3",
           "offset": 0,
@@ -1408,7 +1416,7 @@
           "type": "t_mapping(t_uint256,t_uint256)"
         },
         {
-          "astId": 24873,
+          "astId": 25005,
           "contract": "harness/Harness.sol:Harness",
           "label": "level2",
           "offset": 0,
@@ -1416,7 +1424,7 @@
           "type": "t_mapping(t_uint256,t_uint256)"
         },
         {
-          "astId": 24878,
+          "astId": 25010,
           "contract": "harness/Harness.sol:Harness",
           "label": "level1",
           "offset": 0,
@@ -1424,7 +1432,7 @@
           "type": "t_mapping(t_uint256,t_uint256)"
         },
         {
-          "astId": 24881,
+          "astId": 25013,
           "contract": "harness/Harness.sol:Harness",
           "label": "level0",
           "offset": 0,
@@ -1433,21 +1441,21 @@
         }
       ]
     },
-    "t_struct(EpochExpiryQueue)25614_storage": {
+    "t_struct(EpochExpiryQueue)25746_storage": {
       "encoding": "inplace",
       "label": "struct LibEpochExpiryQueue.EpochExpiryQueue",
       "numberOfBytes": "224",
       "members": [
         {
-          "astId": 25596,
+          "astId": 25728,
           "contract": "harness/Harness.sol:Harness",
           "label": "interval",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(Interval)26086_storage"
+          "type": "t_struct(Interval)26218_storage"
         },
         {
-          "astId": 25599,
+          "astId": 25731,
           "contract": "harness/Harness.sol:Harness",
           "label": "bucketSize",
           "offset": 0,
@@ -1455,7 +1463,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 25602,
+          "astId": 25734,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastCleanedEpoch",
           "offset": 2,
@@ -1463,30 +1471,30 @@
           "type": "t_uint32"
         },
         {
-          "astId": 25609,
+          "astId": 25741,
           "contract": "harness/Harness.sol:Harness",
           "label": "expiringOrders",
           "offset": 0,
           "slot": "2",
-          "type": "t_mapping(t_uint32,t_array(t_userDefinedValueType(RestingOrderId)33177)dyn_storage)"
+          "type": "t_mapping(t_uint32,t_array(t_userDefinedValueType(RestingOrderId)33346)dyn_storage)"
         },
         {
-          "astId": 25613,
+          "astId": 25745,
           "contract": "harness/Harness.sol:Harness",
           "label": "activeEpochs",
           "offset": 0,
           "slot": "3",
-          "type": "t_struct(EpochBitmap)24882_storage"
+          "type": "t_struct(EpochBitmap)25014_storage"
         }
       ]
     },
-    "t_struct(FeeBalance)32575_storage": {
+    "t_struct(FeeBalance)32744_storage": {
       "encoding": "inplace",
       "label": "struct FeeBalance",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 32572,
+          "astId": 32741,
           "contract": "harness/Harness.sol:Harness",
           "label": "totalCollected",
           "offset": 0,
@@ -1494,7 +1502,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 32574,
+          "astId": 32743,
           "contract": "harness/Harness.sol:Harness",
           "label": "pendingDeferred",
           "offset": 16,
@@ -1503,13 +1511,13 @@
         }
       ]
     },
-    "t_struct(FeeManagerRegistryStorage)31568_storage": {
+    "t_struct(FeeManagerRegistryStorage)31725_storage": {
       "encoding": "inplace",
       "label": "struct FeeManagerRegistryStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 31567,
+          "astId": 31724,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 0,
@@ -1518,13 +1526,13 @@
         }
       ]
     },
-    "t_struct(FeeStorage)32614_storage": {
+    "t_struct(FeeStorage)32783_storage": {
       "encoding": "inplace",
       "label": "struct FeeStorage",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 32579,
+          "astId": 32748,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeVault",
           "offset": 0,
@@ -1532,7 +1540,7 @@
           "type": "t_address"
         },
         {
-          "astId": 32582,
+          "astId": 32751,
           "contract": "harness/Harness.sol:Harness",
           "label": "defaultMakerFeeBps",
           "offset": 20,
@@ -1540,7 +1548,7 @@
           "type": "t_int16"
         },
         {
-          "astId": 32585,
+          "astId": 32754,
           "contract": "harness/Harness.sol:Harness",
           "label": "defaultTakerFeeBps",
           "offset": 22,
@@ -1548,7 +1556,7 @@
           "type": "t_int16"
         },
         {
-          "astId": 32588,
+          "astId": 32757,
           "contract": "harness/Harness.sol:Harness",
           "label": "liquidationFeeReceiverId",
           "offset": 24,
@@ -1556,69 +1564,69 @@
           "type": "t_uint32"
         },
         {
-          "astId": 32594,
+          "astId": 32763,
           "contract": "harness/Harness.sol:Harness",
           "label": "marketFeeTiers",
           "offset": 0,
           "slot": "1",
-          "type": "t_mapping(t_uint16,t_struct(FeeTier)12254_storage)"
+          "type": "t_mapping(t_uint16,t_struct(FeeTier)12343_storage)"
         },
         {
-          "astId": 32600,
+          "astId": 32769,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeTiers",
           "offset": 0,
           "slot": "2",
-          "type": "t_mapping(t_uint32,t_struct(FeeTier)12254_storage)"
+          "type": "t_mapping(t_uint32,t_struct(FeeTier)12343_storage)"
         },
         {
-          "astId": 32606,
+          "astId": 32775,
           "contract": "harness/Harness.sol:Harness",
           "label": "relayerFeeTiers",
           "offset": 0,
           "slot": "3",
-          "type": "t_mapping(t_address,t_struct(FeeTier)12254_storage)"
+          "type": "t_mapping(t_address,t_struct(FeeTier)12343_storage)"
         },
         {
-          "astId": 32613,
+          "astId": 32782,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeBalances",
           "offset": 0,
           "slot": "4",
-          "type": "t_mapping(t_userDefinedValueType(Currency)32910,t_struct(FeeBalance)32575_storage)"
+          "type": "t_mapping(t_userDefinedValueType(Currency)33079,t_struct(FeeBalance)32744_storage)"
         }
       ]
     },
-    "t_struct(FeeTier)12254_storage": {
+    "t_struct(FeeTier)12343_storage": {
       "encoding": "inplace",
       "label": "struct IFeeManager.FeeTier",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 12250,
+          "astId": 12339,
           "contract": "harness/Harness.sol:Harness",
           "label": "maker",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(CustomFee)12247_storage"
+          "type": "t_struct(CustomFee)12336_storage"
         },
         {
-          "astId": 12253,
+          "astId": 12342,
           "contract": "harness/Harness.sol:Harness",
           "label": "taker",
           "offset": 0,
           "slot": "1",
-          "type": "t_struct(CustomFee)12247_storage"
+          "type": "t_struct(CustomFee)12336_storage"
         }
       ]
     },
-    "t_struct(FeedEma)13117_storage": {
+    "t_struct(FeedEma)13206_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.FeedEma",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 13108,
+          "astId": 13197,
           "contract": "harness/Harness.sol:Harness",
           "label": "ema",
           "offset": 0,
@@ -1626,7 +1634,7 @@
           "type": "t_uint88"
         },
         {
-          "astId": 13110,
+          "astId": 13199,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastBlock",
           "offset": 11,
@@ -1634,7 +1642,7 @@
           "type": "t_uint40"
         },
         {
-          "astId": 13112,
+          "astId": 13201,
           "contract": "harness/Harness.sol:Harness",
           "label": "updateCount",
           "offset": 16,
@@ -1642,7 +1650,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13114,
+          "astId": 13203,
           "contract": "harness/Harness.sol:Harness",
           "label": "alphaBps",
           "offset": 18,
@@ -1650,7 +1658,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13116,
+          "astId": 13205,
           "contract": "harness/Harness.sol:Harness",
           "label": "minBlocks",
           "offset": 20,
@@ -1659,13 +1667,13 @@
         }
       ]
     },
-    "t_struct(FeedState)13105_storage": {
+    "t_struct(FeedState)13194_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.FeedState",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 13085,
+          "astId": 13174,
           "contract": "harness/Harness.sol:Harness",
           "label": "priceId",
           "offset": 0,
@@ -1673,7 +1681,7 @@
           "type": "t_bytes32"
         },
         {
-          "astId": 13087,
+          "astId": 13176,
           "contract": "harness/Harness.sol:Harness",
           "label": "fallbackPrice",
           "offset": 0,
@@ -1681,7 +1689,7 @@
           "type": "t_uint88"
         },
         {
-          "astId": 13089,
+          "astId": 13178,
           "contract": "harness/Harness.sol:Harness",
           "label": "fallbackTimestampNs",
           "offset": 11,
@@ -1689,7 +1697,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 13091,
+          "astId": 13180,
           "contract": "harness/Harness.sol:Harness",
           "label": "sourceDeviationBps",
           "offset": 19,
@@ -1697,7 +1705,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13093,
+          "astId": 13182,
           "contract": "harness/Harness.sol:Harness",
           "label": "registered",
           "offset": 21,
@@ -1705,7 +1713,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 13095,
+          "astId": 13184,
           "contract": "harness/Harness.sol:Harness",
           "label": "halted",
           "offset": 22,
@@ -1713,7 +1721,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 13098,
+          "astId": 13187,
           "contract": "harness/Harness.sol:Harness",
           "label": "emaDeviationBps",
           "offset": 23,
@@ -1721,7 +1729,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13101,
+          "astId": 13190,
           "contract": "harness/Harness.sol:Harness",
           "label": "maxAgeSeconds",
           "offset": 25,
@@ -1729,7 +1737,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13104,
+          "astId": 13193,
           "contract": "harness/Harness.sol:Harness",
           "label": "fallbackOnly",
           "offset": 27,
@@ -1738,13 +1746,13 @@
         }
       ]
     },
-    "t_struct(FillSegment)27697_storage": {
+    "t_struct(FillSegment)27829_storage": {
       "encoding": "inplace",
       "label": "struct LibPriceLevelQueue.FillSegment",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 27690,
+          "astId": 27822,
           "contract": "harness/Harness.sol:Harness",
           "label": "sizeSteps",
           "offset": 0,
@@ -1752,7 +1760,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27692,
+          "astId": 27824,
           "contract": "harness/Harness.sol:Harness",
           "label": "matchSeq",
           "offset": 4,
@@ -1760,7 +1768,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27694,
+          "astId": 27826,
           "contract": "harness/Harness.sol:Harness",
           "label": "fundingSnapshotX128",
           "offset": 8,
@@ -1768,7 +1776,7 @@
           "type": "t_int128"
         },
         {
-          "astId": 27696,
+          "astId": 27828,
           "contract": "harness/Harness.sol:Harness",
           "label": "takerFeeBps",
           "offset": 24,
@@ -1777,29 +1785,29 @@
         }
       ]
     },
-    "t_struct(FundingRateRegistryStorage)31643_storage": {
+    "t_struct(FundingRateRegistryStorage)31800_storage": {
       "encoding": "inplace",
       "label": "struct FundingRateRegistryStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 31634,
+          "astId": 31791,
           "contract": "harness/Harness.sol:Harness",
           "label": "ordersManager",
           "offset": 0,
           "slot": "0",
-          "type": "t_contract(IOrdersManager)14693"
+          "type": "t_contract(IOrdersManager)14793"
         },
         {
-          "astId": 31638,
+          "astId": 31795,
           "contract": "harness/Harness.sol:Harness",
           "label": "risexOracle",
           "offset": 0,
           "slot": "1",
-          "type": "t_contract(IRISExOracle)13556"
+          "type": "t_contract(IRISExOracle)13656"
         },
         {
-          "astId": 31642,
+          "astId": 31799,
           "contract": "harness/Harness.sol:Harness",
           "label": "perpsManager",
           "offset": 0,
@@ -1808,13 +1816,13 @@
         }
       ]
     },
-    "t_struct(Heap)26168_storage": {
+    "t_struct(Heap)26300_storage": {
       "encoding": "inplace",
       "label": "struct LibDirtyTickIndexedHeap.Heap",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 26162,
+          "astId": 26294,
           "contract": "harness/Harness.sol:Harness",
           "label": "keys",
           "offset": 0,
@@ -1822,7 +1830,7 @@
           "type": "t_array(t_uint64)dyn_storage"
         },
         {
-          "astId": 26167,
+          "astId": 26299,
           "contract": "harness/Harness.sol:Harness",
           "label": "posPlusOnePacked",
           "offset": 0,
@@ -1831,21 +1839,21 @@
         }
       ]
     },
-    "t_struct(HookStorage)32646_storage": {
+    "t_struct(HookStorage)32815_storage": {
       "encoding": "inplace",
       "label": "struct HookStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 32642,
+          "astId": 32811,
           "contract": "harness/Harness.sol:Harness",
           "label": "registrationByProtocol",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_address,t_struct(ProtocolRegistration)13737_storage)"
+          "type": "t_mapping(t_address,t_struct(ProtocolRegistration)13837_storage)"
         },
         {
-          "astId": 32645,
+          "astId": 32814,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastProtocolId",
           "offset": 0,
@@ -1854,13 +1862,13 @@
         }
       ]
     },
-    "t_struct(Interval)26086_storage": {
+    "t_struct(Interval)26218_storage": {
       "encoding": "inplace",
       "label": "struct LibInterval.Interval",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 26082,
+          "astId": 26214,
           "contract": "harness/Harness.sol:Harness",
           "label": "duration",
           "offset": 0,
@@ -1868,7 +1876,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 26085,
+          "astId": 26217,
           "contract": "harness/Harness.sol:Harness",
           "label": "genesisTimestamp",
           "offset": 4,
@@ -1877,13 +1885,13 @@
         }
       ]
     },
-    "t_struct(Layout)32715_storage": {
+    "t_struct(Layout)32884_storage": {
       "encoding": "inplace",
       "label": "struct AllowlistStorage.Layout",
       "numberOfBytes": "128",
       "members": [
         {
-          "astId": 32692,
+          "astId": 32861,
           "contract": "harness/Harness.sol:Harness",
           "label": "whitelistEnabled",
           "offset": 0,
@@ -1891,7 +1899,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 32695,
+          "astId": 32864,
           "contract": "harness/Harness.sol:Harness",
           "label": "blacklistEnabled",
           "offset": 1,
@@ -1899,7 +1907,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 32700,
+          "astId": 32869,
           "contract": "harness/Harness.sol:Harness",
           "label": "whitelistedAccounts",
           "offset": 0,
@@ -1907,7 +1915,7 @@
           "type": "t_mapping(t_address,t_bool)"
         },
         {
-          "astId": 32705,
+          "astId": 32874,
           "contract": "harness/Harness.sol:Harness",
           "label": "blacklistedAccounts",
           "offset": 0,
@@ -1915,7 +1923,7 @@
           "type": "t_mapping(t_address,t_bool)"
         },
         {
-          "astId": 32714,
+          "astId": 32883,
           "contract": "harness/Harness.sol:Harness",
           "label": "selectorBlacklist",
           "offset": 0,
@@ -1924,13 +1932,13 @@
         }
       ]
     },
-    "t_struct(Layout)32787_storage": {
+    "t_struct(Layout)32956_storage": {
       "encoding": "inplace",
       "label": "struct PartialPauseManagedStorage.Layout",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 32786,
+          "astId": 32955,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_pausedFn",
           "offset": 0,
@@ -1939,44 +1947,44 @@
         }
       ]
     },
-    "t_struct(MarketBook)30907_storage": {
+    "t_struct(MarketBook)31039_storage": {
       "encoding": "inplace",
       "label": "struct MarketBook",
       "numberOfBytes": "512",
       "members": [
         {
-          "astId": 30903,
+          "astId": 31035,
           "contract": "harness/Harness.sol:Harness",
           "label": "queue",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(PriceLevelQueue)27776_storage"
+          "type": "t_struct(PriceLevelQueue)27908_storage"
         },
         {
-          "astId": 30906,
+          "astId": 31038,
           "contract": "harness/Harness.sol:Harness",
           "label": "orderById",
           "offset": 0,
           "slot": "7",
-          "type": "t_struct(OrderById)23856_storage"
+          "type": "t_struct(OrderById)23988_storage"
         }
       ]
     },
-    "t_struct(MarketBookStorage)30922_storage": {
+    "t_struct(MarketBookStorage)31054_storage": {
       "encoding": "inplace",
       "label": "struct MarketBookStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 30913,
+          "astId": 31045,
           "contract": "harness/Harness.sol:Harness",
           "label": "bookByMarketId",
           "offset": 0,
           "slot": "0",
-          "type": "t_mapping(t_uint16,t_struct(MarketBook)30907_storage)"
+          "type": "t_mapping(t_uint16,t_struct(MarketBook)31039_storage)"
         },
         {
-          "astId": 30916,
+          "astId": 31048,
           "contract": "harness/Harness.sol:Harness",
           "label": "currentHeaderVersion",
           "offset": 0,
@@ -1984,7 +1992,7 @@
           "type": "t_uint8"
         },
         {
-          "astId": 30921,
+          "astId": 31053,
           "contract": "harness/Harness.sol:Harness",
           "label": "headerVersionStartBlock",
           "offset": 0,
@@ -1993,13 +2001,13 @@
         }
       ]
     },
-    "t_struct(MinTree)21861_storage": {
+    "t_struct(MinTree)21993_storage": {
       "encoding": "inplace",
       "label": "struct LibPackedMinTree.MinTree",
       "numberOfBytes": "4384",
       "members": [
         {
-          "astId": 21852,
+          "astId": 21984,
           "contract": "harness/Harness.sol:Harness",
           "label": "min16",
           "offset": 0,
@@ -2007,7 +2015,7 @@
           "type": "t_array(t_uint256)128_storage"
         },
         {
-          "astId": 21857,
+          "astId": 21989,
           "contract": "harness/Harness.sol:Harness",
           "label": "min256",
           "offset": 0,
@@ -2015,7 +2023,7 @@
           "type": "t_array(t_uint256)8_storage"
         },
         {
-          "astId": 21860,
+          "astId": 21992,
           "contract": "harness/Harness.sol:Harness",
           "label": "min4096",
           "offset": 0,
@@ -2024,13 +2032,13 @@
         }
       ]
     },
-    "t_struct(OpenOrders)21173_storage": {
+    "t_struct(OpenOrders)21305_storage": {
       "encoding": "inplace",
       "label": "struct OpenOrders",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 21170,
+          "astId": 21302,
           "contract": "harness/Harness.sol:Harness",
           "label": "buyBitmap",
           "offset": 0,
@@ -2038,7 +2046,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 21172,
+          "astId": 21304,
           "contract": "harness/Harness.sol:Harness",
           "label": "sellBitmap",
           "offset": 16,
@@ -2047,13 +2055,13 @@
         }
       ]
     },
-    "t_struct(OracleFeedStorage)30829_storage": {
+    "t_struct(OracleFeedStorage)30961_storage": {
       "encoding": "inplace",
       "label": "struct OracleFeedStorage",
       "numberOfBytes": "6291520",
       "members": [
         {
-          "astId": 30814,
+          "astId": 30946,
           "contract": "harness/Harness.sol:Harness",
           "label": "nextFeedSlot",
           "offset": 0,
@@ -2061,7 +2069,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 30818,
+          "astId": 30950,
           "contract": "harness/Harness.sol:Harness",
           "label": "feedSlots",
           "offset": 0,
@@ -2069,38 +2077,38 @@
           "type": "t_mapping(t_bytes32,t_uint16)"
         },
         {
-          "astId": 30823,
+          "astId": 30955,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeds",
           "offset": 0,
           "slot": "2",
-          "type": "t_array(t_struct(FeedState)13105_storage)65536_storage"
+          "type": "t_array(t_struct(FeedState)13194_storage)65536_storage"
         },
         {
-          "astId": 30828,
+          "astId": 30960,
           "contract": "harness/Harness.sol:Harness",
           "label": "emas",
           "offset": 0,
           "slot": "131074",
-          "type": "t_array(t_struct(FeedEma)13117_storage)65536_storage"
+          "type": "t_array(t_struct(FeedEma)13206_storage)65536_storage"
         }
       ]
     },
-    "t_struct(OraclePerpsStorage)30856_storage": {
+    "t_struct(OraclePerpsStorage)30988_storage": {
       "encoding": "inplace",
       "label": "struct OraclePerpsStorage",
       "numberOfBytes": "4194336",
       "members": [
         {
-          "astId": 30852,
+          "astId": 30984,
           "contract": "harness/Harness.sol:Harness",
           "label": "markets",
           "offset": 0,
           "slot": "0",
-          "type": "t_array(t_struct(PerpsMarketState)13151_storage)65536_storage"
+          "type": "t_array(t_struct(PerpsMarketState)13243_storage)65536_storage"
         },
         {
-          "astId": 30855,
+          "astId": 30987,
           "contract": "harness/Harness.sol:Harness",
           "label": "maxMarketId",
           "offset": 0,
@@ -2109,59 +2117,59 @@
         }
       ]
     },
-    "t_struct(OracleSpotStorage)30880_storage": {
+    "t_struct(OracleSpotStorage)31012_storage": {
       "encoding": "inplace",
       "label": "struct OracleSpotStorage",
       "numberOfBytes": "2097152",
       "members": [
         {
-          "astId": 30879,
+          "astId": 31011,
           "contract": "harness/Harness.sol:Harness",
           "label": "markets",
           "offset": 0,
           "slot": "0",
-          "type": "t_array(t_struct(SpotBinding)13155_storage)65536_storage"
+          "type": "t_array(t_struct(SpotBinding)13247_storage)65536_storage"
         }
       ]
     },
-    "t_struct(OrderById)23856_storage": {
+    "t_struct(OrderById)23988_storage": {
       "encoding": "inplace",
       "label": "struct LibOrderById.OrderById",
       "numberOfBytes": "288",
       "members": [
         {
-          "astId": 23842,
+          "astId": 23974,
           "contract": "harness/Harness.sol:Harness",
           "label": "expiryQueue",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(EpochExpiryQueue)25614_storage"
+          "type": "t_struct(EpochExpiryQueue)25746_storage"
         },
         {
-          "astId": 23849,
+          "astId": 23981,
           "contract": "harness/Harness.sol:Harness",
           "label": "metadataByOrderId",
           "offset": 0,
           "slot": "7",
-          "type": "t_mapping(t_userDefinedValueType(RestingOrderId)33177,t_struct(OrderMetadata)23837_storage)"
+          "type": "t_mapping(t_userDefinedValueType(RestingOrderId)33346,t_struct(OrderMetadata)23969_storage)"
         },
         {
-          "astId": 23855,
+          "astId": 23987,
           "contract": "harness/Harness.sol:Harness",
           "label": "openOrdersByUserId",
           "offset": 0,
           "slot": "8",
-          "type": "t_mapping(t_uint32,t_struct(OpenOrders)21173_storage)"
+          "type": "t_mapping(t_uint32,t_struct(OpenOrders)21305_storage)"
         }
       ]
     },
-    "t_struct(OrderMetadata)23837_storage": {
+    "t_struct(OrderMetadata)23969_storage": {
       "encoding": "inplace",
       "label": "struct LibOrderById.OrderMetadata",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 23815,
+          "astId": 23947,
           "contract": "harness/Harness.sol:Harness",
           "label": "sizeSteps",
           "offset": 0,
@@ -2169,7 +2177,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 23817,
+          "astId": 23949,
           "contract": "harness/Harness.sol:Harness",
           "label": "filledSteps",
           "offset": 4,
@@ -2177,7 +2185,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 23819,
+          "astId": 23951,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeBps",
           "offset": 8,
@@ -2185,7 +2193,7 @@
           "type": "t_int16"
         },
         {
-          "astId": 23821,
+          "astId": 23953,
           "contract": "harness/Harness.sol:Harness",
           "label": "builderFeeBps",
           "offset": 10,
@@ -2193,15 +2201,15 @@
           "type": "t_uint16"
         },
         {
-          "astId": 23824,
+          "astId": 23956,
           "contract": "harness/Harness.sol:Harness",
           "label": "tick",
           "offset": 12,
           "slot": "0",
-          "type": "t_userDefinedValueType(Tick)30048"
+          "type": "t_userDefinedValueType(Tick)30180"
         },
         {
-          "astId": 23826,
+          "astId": 23958,
           "contract": "harness/Harness.sol:Harness",
           "label": "epochId",
           "offset": 15,
@@ -2209,7 +2217,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 23828,
+          "astId": 23960,
           "contract": "harness/Harness.sol:Harness",
           "label": "builderId",
           "offset": 19,
@@ -2217,7 +2225,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 23830,
+          "astId": 23962,
           "contract": "harness/Harness.sol:Harness",
           "label": "seqId",
           "offset": 21,
@@ -2225,7 +2233,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 23832,
+          "astId": 23964,
           "contract": "harness/Harness.sol:Harness",
           "label": "queueIndexInEpoch",
           "offset": 23,
@@ -2233,7 +2241,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 23834,
+          "astId": 23966,
           "contract": "harness/Harness.sol:Harness",
           "label": "claimedStepsPlusOne",
           "offset": 25,
@@ -2241,7 +2249,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 23836,
+          "astId": 23968,
           "contract": "harness/Harness.sol:Harness",
           "label": "flags",
           "offset": 29,
@@ -2297,21 +2305,21 @@
         }
       ]
     },
-    "t_struct(OrdersManagerRegistryStorage)31781_storage": {
+    "t_struct(OrdersManagerRegistryStorage)31938_storage": {
       "encoding": "inplace",
       "label": "struct OrdersManagerRegistryStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 31773,
+          "astId": 31930,
           "contract": "harness/Harness.sol:Harness",
           "label": "epochInterval",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(Interval)26086_storage"
+          "type": "t_struct(Interval)26218_storage"
         },
         {
-          "astId": 31776,
+          "astId": 31933,
           "contract": "harness/Harness.sol:Harness",
           "label": "epochBucketSize",
           "offset": 0,
@@ -2319,7 +2327,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 31780,
+          "astId": 31937,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 2,
@@ -2328,13 +2336,13 @@
         }
       ]
     },
-    "t_struct(PayoutManagerRegistryStorage)31841_storage": {
+    "t_struct(PayoutManagerRegistryStorage)31998_storage": {
       "encoding": "inplace",
       "label": "struct PayoutManagerRegistryStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 31840,
+          "astId": 31997,
           "contract": "harness/Harness.sol:Harness",
           "label": "collateralManager",
           "offset": 0,
@@ -2343,13 +2351,13 @@
         }
       ]
     },
-    "t_struct(PayoutOperatorWindow)30950_storage": {
+    "t_struct(PayoutOperatorWindow)31082_storage": {
       "encoding": "inplace",
       "label": "struct PayoutOperatorWindow",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 30947,
+          "astId": 31079,
           "contract": "harness/Harness.sol:Harness",
           "label": "spentWad",
           "offset": 0,
@@ -2357,7 +2365,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 30949,
+          "astId": 31081,
           "contract": "harness/Harness.sol:Harness",
           "label": "windowStart",
           "offset": 16,
@@ -2366,13 +2374,13 @@
         }
       ]
     },
-    "t_struct(PayoutStorage)30985_storage": {
+    "t_struct(PayoutStorage)31117_storage": {
       "encoding": "inplace",
       "label": "struct PayoutStorage",
       "numberOfBytes": "224",
       "members": [
         {
-          "astId": 30955,
+          "astId": 31087,
           "contract": "harness/Harness.sol:Harness",
           "label": "consumedPayoutIds",
           "offset": 0,
@@ -2380,54 +2388,54 @@
           "type": "t_mapping(t_bytes32,t_bool)"
         },
         {
-          "astId": 30961,
+          "astId": 31093,
           "contract": "harness/Harness.sol:Harness",
           "label": "sourceConfig",
           "offset": 0,
           "slot": "1",
-          "type": "t_mapping(t_enum(PayoutSource)14826,t_struct(SourceConfig)14852_storage)"
+          "type": "t_mapping(t_enum(PayoutSource)14926,t_struct(SourceConfig)14952_storage)"
         },
         {
-          "astId": 30969,
+          "astId": 31101,
           "contract": "harness/Harness.sol:Harness",
           "label": "operatorWindows",
           "offset": 0,
           "slot": "2",
-          "type": "t_mapping(t_enum(PayoutSource)14826,t_mapping(t_address,t_struct(PayoutOperatorWindow)30950_storage))"
+          "type": "t_mapping(t_enum(PayoutSource)14926,t_mapping(t_address,t_struct(PayoutOperatorWindow)31082_storage))"
         },
         {
-          "astId": 30976,
+          "astId": 31108,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastCreditAt",
           "offset": 0,
           "slot": "3",
-          "type": "t_mapping(t_enum(PayoutSource)14826,t_mapping(t_address,t_uint64))"
+          "type": "t_mapping(t_enum(PayoutSource)14926,t_mapping(t_address,t_uint64))"
         },
         {
-          "astId": 30979,
+          "astId": 31111,
           "contract": "harness/Harness.sol:Harness",
           "label": "globalRateLimit",
           "offset": 0,
           "slot": "4",
-          "type": "t_struct(Bucket)17210_storage"
+          "type": "t_struct(Bucket)17306_storage"
         },
         {
-          "astId": 30984,
+          "astId": 31116,
           "contract": "harness/Harness.sol:Harness",
           "label": "tokenRateLimits",
           "offset": 0,
           "slot": "6",
-          "type": "t_mapping(t_address,t_struct(Bucket)17210_storage)"
+          "type": "t_mapping(t_address,t_struct(Bucket)17306_storage)"
         }
       ]
     },
-    "t_struct(PermitWithdrawStorage)32670_storage": {
+    "t_struct(PermitWithdrawStorage)32839_storage": {
       "encoding": "inplace",
       "label": "struct PermitWithdrawStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 32669,
+          "astId": 32838,
           "contract": "harness/Harness.sol:Harness",
           "label": "nonces",
           "offset": 0,
@@ -2436,13 +2444,13 @@
         }
       ]
     },
-    "t_struct(PerpsEmaState)13143_storage": {
+    "t_struct(PerpsEmaState)13235_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.PerpsEmaState",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 13134,
+          "astId": 13226,
           "contract": "harness/Harness.sol:Harness",
           "label": "premiumEma",
           "offset": 0,
@@ -2450,7 +2458,7 @@
           "type": "t_int96"
         },
         {
-          "astId": 13136,
+          "astId": 13228,
           "contract": "harness/Harness.sol:Harness",
           "label": "lastPremiumUpdate",
           "offset": 12,
@@ -2458,7 +2466,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 13138,
+          "astId": 13230,
           "contract": "harness/Harness.sol:Harness",
           "label": "timeConstantSeconds",
           "offset": 20,
@@ -2466,7 +2474,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 13140,
+          "astId": 13232,
           "contract": "harness/Harness.sol:Harness",
           "label": "minUpdateInterval",
           "offset": 24,
@@ -2474,7 +2482,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 13142,
+          "astId": 13234,
           "contract": "harness/Harness.sol:Harness",
           "label": "maxPremiumBps",
           "offset": 28,
@@ -2483,37 +2491,37 @@
         }
       ]
     },
-    "t_struct(PerpsManagerRegistryStorage)31902_storage": {
+    "t_struct(PerpsManagerRegistryStorage)32061_storage": {
       "encoding": "inplace",
       "label": "struct PerpsManagerRegistryStorage",
       "numberOfBytes": "224",
       "members": [
         {
-          "astId": 31877,
+          "astId": 32036,
           "contract": "harness/Harness.sol:Harness",
           "label": "fundingRate",
           "offset": 0,
           "slot": "0",
-          "type": "t_contract(IFundingRate)11439"
+          "type": "t_contract(IFundingRate)11468"
         },
         {
-          "astId": 31881,
+          "astId": 32040,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeManager",
           "offset": 0,
           "slot": "1",
-          "type": "t_contract(IFeeManager)13014"
+          "type": "t_contract(IFeeManager)13103"
         },
         {
-          "astId": 31885,
+          "astId": 32044,
           "contract": "harness/Harness.sol:Harness",
           "label": "risexAuthorization",
           "offset": 0,
           "slot": "2",
-          "type": "t_contract(IRISExAuthorization)15402"
+          "type": "t_contract(IRISExAuthorization)15502"
         },
         {
-          "astId": 31889,
+          "astId": 32048,
           "contract": "harness/Harness.sol:Harness",
           "label": "collateralManager",
           "offset": 0,
@@ -2521,23 +2529,23 @@
           "type": "t_contract(ICollateralManager)9659"
         },
         {
-          "astId": 31893,
+          "astId": 32052,
           "contract": "harness/Harness.sol:Harness",
           "label": "ordersManager",
           "offset": 0,
           "slot": "4",
-          "type": "t_contract(IOrdersManager)14693"
+          "type": "t_contract(IOrdersManager)14793"
         },
         {
-          "astId": 31897,
+          "astId": 32056,
           "contract": "harness/Harness.sol:Harness",
           "label": "risexOracle",
           "offset": 0,
           "slot": "5",
-          "type": "t_contract(IRISExOracle)13556"
+          "type": "t_contract(IRISExOracle)13656"
         },
         {
-          "astId": 31901,
+          "astId": 32060,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 0,
@@ -2602,7 +2610,7 @@
         {
           "astId": 10623,
           "contract": "harness/Harness.sol:Harness",
-          "label": "deprecatedImpactPriceInitialized",
+          "label": "delistSettlementStarted",
           "offset": 30,
           "slot": "4",
           "type": "t_bool"
@@ -2704,36 +2712,36 @@
         }
       ]
     },
-    "t_struct(PerpsMarketState)13151_storage": {
+    "t_struct(PerpsMarketState)13243_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.PerpsMarketState",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 13147,
+          "astId": 13239,
           "contract": "harness/Harness.sol:Harness",
           "label": "price",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(PerpsPriceState)13131_storage"
+          "type": "t_struct(PerpsPriceState)13223_storage"
         },
         {
-          "astId": 13150,
+          "astId": 13242,
           "contract": "harness/Harness.sol:Harness",
           "label": "ema",
           "offset": 0,
           "slot": "1",
-          "type": "t_struct(PerpsEmaState)13143_storage"
+          "type": "t_struct(PerpsEmaState)13235_storage"
         }
       ]
     },
-    "t_struct(PerpsMarketStorage)31181_storage": {
+    "t_struct(PerpsMarketStorage)31338_storage": {
       "encoding": "inplace",
       "label": "struct PerpsMarketStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 31174,
+          "astId": 31331,
           "contract": "harness/Harness.sol:Harness",
           "label": "marketCount",
           "offset": 0,
@@ -2741,7 +2749,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 31180,
+          "astId": 31337,
           "contract": "harness/Harness.sol:Harness",
           "label": "marketById",
           "offset": 0,
@@ -2750,13 +2758,13 @@
         }
       ]
     },
-    "t_struct(PerpsPriceState)13131_storage": {
+    "t_struct(PerpsPriceState)13223_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.PerpsPriceState",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 13120,
+          "astId": 13209,
           "contract": "harness/Harness.sol:Harness",
           "label": "impactBidPrice",
           "offset": 0,
@@ -2764,7 +2772,7 @@
           "type": "t_uint88"
         },
         {
-          "astId": 13122,
+          "astId": 13211,
           "contract": "harness/Harness.sol:Harness",
           "label": "impactAskPrice",
           "offset": 11,
@@ -2772,7 +2780,7 @@
           "type": "t_uint88"
         },
         {
-          "astId": 13124,
+          "astId": 13213,
           "contract": "harness/Harness.sol:Harness",
           "label": "externalIndexFeedSlot",
           "offset": 22,
@@ -2780,7 +2788,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13126,
+          "astId": 13215,
           "contract": "harness/Harness.sol:Harness",
           "label": "externalMarkFeedSlot",
           "offset": 24,
@@ -2788,7 +2796,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13128,
+          "astId": 13217,
           "contract": "harness/Harness.sol:Harness",
           "label": "externalIndexReadLimit",
           "offset": 26,
@@ -2796,12 +2804,20 @@
           "type": "t_uint16"
         },
         {
-          "astId": 13130,
+          "astId": 13219,
           "contract": "harness/Harness.sol:Harness",
           "label": "externalMarkReadLimit",
           "offset": 28,
           "slot": "0",
           "type": "t_uint16"
+        },
+        {
+          "astId": 13222,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "delisted",
+          "offset": 30,
+          "slot": "0",
+          "type": "t_bool"
         }
       ]
     },
@@ -2867,13 +2883,13 @@
         }
       ]
     },
-    "t_struct(PortfolioStorage)31256_storage": {
+    "t_struct(PortfolioStorage)31413_storage": {
       "encoding": "inplace",
       "label": "struct PortfolioStorage",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 31255,
+          "astId": 31412,
           "contract": "harness/Harness.sol:Harness",
           "label": "portfolioByUserId",
           "offset": 0,
@@ -2937,21 +2953,21 @@
         }
       ]
     },
-    "t_struct(PriceLevelQueue)27776_storage": {
+    "t_struct(PriceLevelQueue)27908_storage": {
       "encoding": "inplace",
       "label": "struct LibPriceLevelQueue.PriceLevelQueue",
       "numberOfBytes": "224",
       "members": [
         {
-          "astId": 27731,
+          "astId": 27863,
           "contract": "harness/Harness.sol:Harness",
           "label": "config",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(Config)13749_storage"
+          "type": "t_struct(Config)13849_storage"
         },
         {
-          "astId": 27734,
+          "astId": 27866,
           "contract": "harness/Harness.sol:Harness",
           "label": "nextMatchSeq",
           "offset": 0,
@@ -2959,7 +2975,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27737,
+          "astId": 27869,
           "contract": "harness/Harness.sol:Harness",
           "label": "dirtyLevelCount",
           "offset": 4,
@@ -2967,7 +2983,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27740,
+          "astId": 27872,
           "contract": "harness/Harness.sol:Harness",
           "label": "deferredEnabled",
           "offset": 8,
@@ -2975,7 +2991,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 27743,
+          "astId": 27875,
           "contract": "harness/Harness.sol:Harness",
           "label": "impactBidEndRank",
           "offset": 9,
@@ -2983,7 +2999,7 @@
           "type": "t_uint24"
         },
         {
-          "astId": 27745,
+          "astId": 27877,
           "contract": "harness/Harness.sol:Harness",
           "label": "impactAskEndRank",
           "offset": 12,
@@ -2991,7 +3007,7 @@
           "type": "t_uint24"
         },
         {
-          "astId": 27748,
+          "astId": 27880,
           "contract": "harness/Harness.sol:Harness",
           "label": "impactNotionalUsdc",
           "offset": 15,
@@ -2999,46 +3015,46 @@
           "type": "t_uint72"
         },
         {
-          "astId": 27755,
+          "astId": 27887,
           "contract": "harness/Harness.sol:Harness",
           "label": "tickLevel",
           "offset": 0,
           "slot": "2",
-          "type": "t_mapping(t_userDefinedValueType(Tick)30048,t_struct(TickLevel)27726_storage)"
+          "type": "t_mapping(t_userDefinedValueType(Tick)30180,t_struct(TickLevel)27858_storage)"
         },
         {
-          "astId": 27763,
+          "astId": 27895,
           "contract": "harness/Harness.sol:Harness",
           "label": "sideLevel",
           "offset": 0,
           "slot": "3",
-          "type": "t_mapping(t_enum(OrderSide)13760,t_mapping(t_uint256,t_uint256))"
+          "type": "t_mapping(t_enum(OrderSide)13860,t_mapping(t_uint256,t_uint256))"
         },
         {
-          "astId": 27771,
+          "astId": 27903,
           "contract": "harness/Harness.sol:Harness",
           "label": "sideLiquidityAggregate",
           "offset": 0,
           "slot": "4",
-          "type": "t_mapping(t_enum(OrderSide)13760,t_mapping(t_uint256,t_uint256))"
+          "type": "t_mapping(t_enum(OrderSide)13860,t_mapping(t_uint256,t_uint256))"
         },
         {
-          "astId": 27775,
+          "astId": 27907,
           "contract": "harness/Harness.sol:Harness",
           "label": "dirtyHeadHeap",
           "offset": 0,
           "slot": "5",
-          "type": "t_struct(Heap)26168_storage"
+          "type": "t_struct(Heap)26300_storage"
         }
       ]
     },
-    "t_struct(ProtocolRegistration)13737_storage": {
+    "t_struct(ProtocolRegistration)13837_storage": {
       "encoding": "inplace",
       "label": "struct IOrdersManager.ProtocolRegistration",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 13734,
+          "astId": 13834,
           "contract": "harness/Harness.sol:Harness",
           "label": "hookBitmap",
           "offset": 0,
@@ -3046,7 +3062,7 @@
           "type": "t_uint224"
         },
         {
-          "astId": 13736,
+          "astId": 13836,
           "contract": "harness/Harness.sol:Harness",
           "label": "protocolId",
           "offset": 28,
@@ -3055,13 +3071,13 @@
         }
       ]
     },
-    "t_struct(ProtocolVaultConfig)12242_storage": {
+    "t_struct(ProtocolVaultConfig)12331_storage": {
       "encoding": "inplace",
       "label": "struct IFeeManager.ProtocolVaultConfig",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 12239,
+          "astId": 12328,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeVault",
           "offset": 0,
@@ -3069,7 +3085,7 @@
           "type": "t_address"
         },
         {
-          "astId": 12241,
+          "astId": 12330,
           "contract": "harness/Harness.sol:Harness",
           "label": "outstandingFeesWad",
           "offset": 20,
@@ -3101,13 +3117,13 @@
         }
       ]
     },
-    "t_struct(SourceConfig)14852_storage": {
+    "t_struct(SourceConfig)14952_storage": {
       "encoding": "inplace",
       "label": "struct IPayoutManager.SourceConfig",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 14843,
+          "astId": 14943,
           "contract": "harness/Harness.sol:Harness",
           "label": "minAmountWad",
           "offset": 0,
@@ -3115,7 +3131,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 14845,
+          "astId": 14945,
           "contract": "harness/Harness.sol:Harness",
           "label": "operatorWindowLimitWad",
           "offset": 16,
@@ -3123,7 +3139,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 14847,
+          "astId": 14947,
           "contract": "harness/Harness.sol:Harness",
           "label": "windowSeconds",
           "offset": 0,
@@ -3131,7 +3147,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 14849,
+          "astId": 14949,
           "contract": "harness/Harness.sol:Harness",
           "label": "creditCooldownSeconds",
           "offset": 8,
@@ -3139,7 +3155,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 14851,
+          "astId": 14951,
           "contract": "harness/Harness.sol:Harness",
           "label": "isEnabled",
           "offset": 16,
@@ -3148,13 +3164,13 @@
         }
       ]
     },
-    "t_struct(SpotAccountStorage)32856_storage": {
+    "t_struct(SpotAccountStorage)33025_storage": {
       "encoding": "inplace",
       "label": "struct SpotAccountStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 32848,
+          "astId": 33017,
           "contract": "harness/Harness.sol:Harness",
           "label": "lockedBalance",
           "offset": 0,
@@ -3162,7 +3178,7 @@
           "type": "t_mapping(t_uint16,t_mapping(t_uint32,t_mapping(t_address,t_uint256)))"
         },
         {
-          "astId": 32855,
+          "astId": 33024,
           "contract": "harness/Harness.sol:Harness",
           "label": "totalLockedBalance",
           "offset": 0,
@@ -3171,13 +3187,13 @@
         }
       ]
     },
-    "t_struct(SpotBinding)13155_storage": {
+    "t_struct(SpotBinding)13247_storage": {
       "encoding": "inplace",
       "label": "struct IRISExOracle.SpotBinding",
       "numberOfBytes": "32",
       "members": [
         {
-          "astId": 13154,
+          "astId": 13246,
           "contract": "harness/Harness.sol:Harness",
           "label": "externalIndexFeedSlot",
           "offset": 0,
@@ -3186,37 +3202,37 @@
         }
       ]
     },
-    "t_struct(SpotManagerRegistryStorage)32187_storage": {
+    "t_struct(SpotManagerRegistryStorage)32356_storage": {
       "encoding": "inplace",
       "label": "struct SpotManagerRegistryStorage",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 32170,
+          "astId": 32339,
           "contract": "harness/Harness.sol:Harness",
           "label": "ordersManager",
           "offset": 0,
           "slot": "0",
-          "type": "t_contract(IOrdersManager)14693"
+          "type": "t_contract(IOrdersManager)14793"
         },
         {
-          "astId": 32174,
+          "astId": 32343,
           "contract": "harness/Harness.sol:Harness",
           "label": "tokenManager",
           "offset": 0,
           "slot": "1",
-          "type": "t_contract(ITokenManager)12085"
+          "type": "t_contract(ITokenManager)12174"
         },
         {
-          "astId": 32178,
+          "astId": 32347,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeManager",
           "offset": 0,
           "slot": "2",
-          "type": "t_contract(IFeeManager)13014"
+          "type": "t_contract(IFeeManager)13103"
         },
         {
-          "astId": 32182,
+          "astId": 32351,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 0,
@@ -3224,22 +3240,22 @@
           "type": "t_contract(IAccountRegistry)9247"
         },
         {
-          "astId": 32186,
+          "astId": 32355,
           "contract": "harness/Harness.sol:Harness",
           "label": "risexOracle",
           "offset": 0,
           "slot": "4",
-          "type": "t_contract(IRISExOracle)13556"
+          "type": "t_contract(IRISExOracle)13656"
         }
       ]
     },
-    "t_struct(SpotMarketConfig)11627_storage": {
+    "t_struct(SpotMarketConfig)11708_storage": {
       "encoding": "inplace",
       "label": "struct ISpotMarketConfig.SpotMarketConfig",
       "numberOfBytes": "160",
       "members": [
         {
-          "astId": 11609,
+          "astId": 11690,
           "contract": "harness/Harness.sol:Harness",
           "label": "name",
           "offset": 0,
@@ -3247,7 +3263,7 @@
           "type": "t_string_storage"
         },
         {
-          "astId": 11611,
+          "astId": 11692,
           "contract": "harness/Harness.sol:Harness",
           "label": "unlocked",
           "offset": 0,
@@ -3255,7 +3271,7 @@
           "type": "t_bool"
         },
         {
-          "astId": 11613,
+          "astId": 11694,
           "contract": "harness/Harness.sol:Harness",
           "label": "baseToken",
           "offset": 1,
@@ -3263,7 +3279,7 @@
           "type": "t_address"
         },
         {
-          "astId": 11615,
+          "astId": 11696,
           "contract": "harness/Harness.sol:Harness",
           "label": "quoteToken",
           "offset": 0,
@@ -3271,7 +3287,7 @@
           "type": "t_address"
         },
         {
-          "astId": 11617,
+          "astId": 11698,
           "contract": "harness/Harness.sol:Harness",
           "label": "minOrderSize",
           "offset": 0,
@@ -3279,7 +3295,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 11619,
+          "astId": 11700,
           "contract": "harness/Harness.sol:Harness",
           "label": "maxOrderSize",
           "offset": 16,
@@ -3287,7 +3303,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 11621,
+          "astId": 11702,
           "contract": "harness/Harness.sol:Harness",
           "label": "stepSize",
           "offset": 0,
@@ -3295,7 +3311,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 11623,
+          "astId": 11704,
           "contract": "harness/Harness.sol:Harness",
           "label": "stepPrice",
           "offset": 8,
@@ -3303,7 +3319,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 11626,
+          "astId": 11707,
           "contract": "harness/Harness.sol:Harness",
           "label": "matchPriceBandBps",
           "offset": 16,
@@ -3312,13 +3328,13 @@
         }
       ]
     },
-    "t_struct(SpotMarketStorage)32891_storage": {
+    "t_struct(SpotMarketStorage)33060_storage": {
       "encoding": "inplace",
       "label": "struct SpotMarketStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 32879,
+          "astId": 33048,
           "contract": "harness/Harness.sol:Harness",
           "label": "totalMarkets",
           "offset": 0,
@@ -3326,15 +3342,15 @@
           "type": "t_uint16"
         },
         {
-          "astId": 32885,
+          "astId": 33054,
           "contract": "harness/Harness.sol:Harness",
           "label": "spotMarketConfig",
           "offset": 0,
           "slot": "1",
-          "type": "t_mapping(t_uint16,t_struct(SpotMarketConfig)11627_storage)"
+          "type": "t_mapping(t_uint16,t_struct(SpotMarketConfig)11708_storage)"
         },
         {
-          "astId": 32890,
+          "astId": 33059,
           "contract": "harness/Harness.sol:Harness",
           "label": "marketIdByPairHash",
           "offset": 0,
@@ -3343,52 +3359,52 @@
         }
       ]
     },
-    "t_struct(TickIndex)23274_storage": {
+    "t_struct(TickIndex)23406_storage": {
       "encoding": "inplace",
       "label": "struct LibTickIndex.TickIndex",
       "numberOfBytes": "14528",
       "members": [
         {
-          "astId": 23269,
+          "astId": 23401,
           "contract": "harness/Harness.sol:Harness",
           "label": "sums",
           "offset": 0,
           "slot": "0",
-          "type": "t_struct(Tree)21911_storage"
+          "type": "t_struct(Tree)22043_storage"
         },
         {
-          "astId": 23273,
+          "astId": 23405,
           "contract": "harness/Harness.sol:Harness",
           "label": "mins",
           "offset": 0,
           "slot": "317",
-          "type": "t_struct(MinTree)21861_storage"
+          "type": "t_struct(MinTree)21993_storage"
         }
       ]
     },
-    "t_struct(TickLevel)27726_storage": {
+    "t_struct(TickLevel)27858_storage": {
       "encoding": "inplace",
       "label": "struct LibPriceLevelQueue.TickLevel",
       "numberOfBytes": "14624",
       "members": [
         {
-          "astId": 27703,
+          "astId": 27835,
           "contract": "harness/Harness.sol:Harness",
           "label": "orderIds",
           "offset": 0,
           "slot": "0",
-          "type": "t_array(t_userDefinedValueType(RestingOrderId)33177)dyn_storage"
+          "type": "t_array(t_userDefinedValueType(RestingOrderId)33346)dyn_storage"
         },
         {
-          "astId": 27707,
+          "astId": 27839,
           "contract": "harness/Harness.sol:Harness",
           "label": "tickIndex",
           "offset": 0,
           "slot": "1",
-          "type": "t_struct(TickIndex)23274_storage"
+          "type": "t_struct(TickIndex)23406_storage"
         },
         {
-          "astId": 27710,
+          "astId": 27842,
           "contract": "harness/Harness.sol:Harness",
           "label": "liveOrders",
           "offset": 0,
@@ -3396,7 +3412,7 @@
           "type": "t_uint16"
         },
         {
-          "astId": 27712,
+          "astId": 27844,
           "contract": "harness/Harness.sol:Harness",
           "label": "totalClaimableSteps",
           "offset": 2,
@@ -3404,7 +3420,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 27714,
+          "astId": 27846,
           "contract": "harness/Harness.sol:Harness",
           "label": "totalSettledSteps",
           "offset": 10,
@@ -3412,7 +3428,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 27716,
+          "astId": 27848,
           "contract": "harness/Harness.sol:Harness",
           "label": "segmentHead",
           "offset": 18,
@@ -3420,7 +3436,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27718,
+          "astId": 27850,
           "contract": "harness/Harness.sol:Harness",
           "label": "segmentTail",
           "offset": 22,
@@ -3428,7 +3444,7 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27720,
+          "astId": 27852,
           "contract": "harness/Harness.sol:Harness",
           "label": "segmentOffset",
           "offset": 26,
@@ -3436,30 +3452,30 @@
           "type": "t_uint32"
         },
         {
-          "astId": 27725,
+          "astId": 27857,
           "contract": "harness/Harness.sol:Harness",
           "label": "fillSegmentByIndex",
           "offset": 0,
           "slot": "456",
-          "type": "t_mapping(t_uint32,t_struct(FillSegment)27697_storage)"
+          "type": "t_mapping(t_uint32,t_struct(FillSegment)27829_storage)"
         }
       ]
     },
-    "t_struct(TokenManagerRegistryStorage)32391_storage": {
+    "t_struct(TokenManagerRegistryStorage)32560_storage": {
       "encoding": "inplace",
       "label": "struct TokenManagerRegistryStorage",
       "numberOfBytes": "96",
       "members": [
         {
-          "astId": 32383,
+          "astId": 32552,
           "contract": "harness/Harness.sol:Harness",
           "label": "spotManager",
           "offset": 0,
           "slot": "0",
-          "type": "t_contract(ISpotManager)11601"
+          "type": "t_contract(ISpotManager)11682"
         },
         {
-          "astId": 32387,
+          "astId": 32556,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountRegistry",
           "offset": 0,
@@ -3467,7 +3483,7 @@
           "type": "t_contract(IAccountRegistry)9247"
         },
         {
-          "astId": 32390,
+          "astId": 32559,
           "contract": "harness/Harness.sol:Harness",
           "label": "feeManager",
           "offset": 0,
@@ -3476,13 +3492,13 @@
         }
       ]
     },
-    "t_struct(TokenStorage)32821_storage": {
+    "t_struct(TokenStorage)32990_storage": {
       "encoding": "inplace",
       "label": "struct TokenStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 32812,
+          "astId": 32981,
           "contract": "harness/Harness.sol:Harness",
           "label": "supportedTokens",
           "offset": 0,
@@ -3490,12 +3506,12 @@
           "type": "t_struct(AddressSet)1116_storage"
         },
         {
-          "astId": 32820,
+          "astId": 32989,
           "contract": "harness/Harness.sol:Harness",
           "label": "balance",
           "offset": 0,
           "slot": "1",
-          "type": "t_mapping(t_userDefinedValueType(Currency)32910,t_mapping(t_uint32,t_int256))"
+          "type": "t_mapping(t_userDefinedValueType(Currency)33079,t_mapping(t_uint32,t_int256))"
         }
       ]
     },
@@ -3530,13 +3546,13 @@
         }
       ]
     },
-    "t_struct(TradingAccountStorage)31229_storage": {
+    "t_struct(TradingAccountStorage)31386_storage": {
       "encoding": "inplace",
       "label": "struct TradingAccountStorage",
       "numberOfBytes": "128",
       "members": [
         {
-          "astId": 31224,
+          "astId": 31381,
           "contract": "harness/Harness.sol:Harness",
           "label": "tradingAccountByMarketId",
           "offset": 0,
@@ -3544,22 +3560,22 @@
           "type": "t_mapping(t_uint16,t_mapping(t_uint32,t_struct(TradingAccount)10095_storage))"
         },
         {
-          "astId": 31228,
+          "astId": 31385,
           "contract": "harness/Harness.sol:Harness",
           "label": "accountOrderRisk",
           "offset": 0,
           "slot": "1",
-          "type": "t_struct(AccountOrderRiskStorage)31215_storage"
+          "type": "t_struct(AccountOrderRiskStorage)31372_storage"
         }
       ]
     },
-    "t_struct(TradingFeeClaimerStorage)31033_storage": {
+    "t_struct(TradingFeeClaimerStorage)31165_storage": {
       "encoding": "inplace",
       "label": "struct TradingFeeClaimerStorage",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 31029,
+          "astId": 31161,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_feeManager",
           "offset": 0,
@@ -3567,7 +3583,7 @@
           "type": "t_address"
         },
         {
-          "astId": 31032,
+          "astId": 31164,
           "contract": "harness/Harness.sol:Harness",
           "label": "s_recipient",
           "offset": 0,
@@ -3576,13 +3592,13 @@
         }
       ]
     },
-    "t_struct(Tree)21911_storage": {
+    "t_struct(Tree)22043_storage": {
       "encoding": "inplace",
       "label": "struct LibPackedSumTree.Tree",
       "numberOfBytes": "10144",
       "members": [
         {
-          "astId": 21900,
+          "astId": 22032,
           "contract": "harness/Harness.sol:Harness",
           "label": "sum4096",
           "offset": 0,
@@ -3590,7 +3606,7 @@
           "type": "t_array(t_uint256)2_storage"
         },
         {
-          "astId": 21905,
+          "astId": 22037,
           "contract": "harness/Harness.sol:Harness",
           "label": "sum256",
           "offset": 0,
@@ -3598,7 +3614,7 @@
           "type": "t_array(t_uint256)22_storage"
         },
         {
-          "astId": 21910,
+          "astId": 22042,
           "contract": "harness/Harness.sol:Harness",
           "label": "sum16",
           "offset": 0,
@@ -3607,13 +3623,36 @@
         }
       ]
     },
-    "t_struct(Window)16103_storage": {
+    "t_struct(VenueTransferStorage)31190_storage": {
+      "encoding": "inplace",
+      "label": "struct VenueTransferStorage",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 31186,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_tokenManager",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_address"
+        },
+        {
+          "astId": 31189,
+          "contract": "harness/Harness.sol:Harness",
+          "label": "s_collateralManager",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_address"
+        }
+      ]
+    },
+    "t_struct(Window)16199_storage": {
       "encoding": "inplace",
       "label": "struct LibCumulativeWindow.Window",
       "numberOfBytes": "64",
       "members": [
         {
-          "astId": 16094,
+          "astId": 16190,
           "contract": "harness/Harness.sol:Harness",
           "label": "total",
           "offset": 0,
@@ -3621,7 +3660,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 16096,
+          "astId": 16192,
           "contract": "harness/Harness.sol:Harness",
           "label": "windowStart",
           "offset": 16,
@@ -3629,7 +3668,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 16098,
+          "astId": 16194,
           "contract": "harness/Harness.sol:Harness",
           "label": "windowBlocks",
           "offset": 24,
@@ -3637,7 +3676,7 @@
           "type": "t_uint64"
         },
         {
-          "astId": 16100,
+          "astId": 16196,
           "contract": "harness/Harness.sol:Harness",
           "label": "limit",
           "offset": 0,
@@ -3645,7 +3684,7 @@
           "type": "t_uint128"
         },
         {
-          "astId": 16102,
+          "astId": 16198,
           "contract": "harness/Harness.sol:Harness",
           "label": "previousTotal",
           "offset": 16,
@@ -3729,17 +3768,17 @@
       "label": "uint96",
       "numberOfBytes": "12"
     },
-    "t_userDefinedValueType(Currency)32910": {
+    "t_userDefinedValueType(Currency)33079": {
       "encoding": "inplace",
       "label": "Currency",
       "numberOfBytes": "20"
     },
-    "t_userDefinedValueType(RestingOrderId)33177": {
+    "t_userDefinedValueType(RestingOrderId)33346": {
       "encoding": "inplace",
       "label": "RestingOrderId",
       "numberOfBytes": "5"
     },
-    "t_userDefinedValueType(Tick)30048": {
+    "t_userDefinedValueType(Tick)30180": {
       "encoding": "inplace",
       "label": "Tick",
       "numberOfBytes": "3"

@@ -85,6 +85,19 @@ fn delisted_prices_ignore_halted_feeds() {
     assert_eq!(s.prices(M), Some(frozen()));
 }
 
+/// `getPerpsExternalMarkPrice` of a delisted market is the settlement price too (`_feedRead`), with the mark
+/// feed halted and stale.
+#[test]
+fn delisted_external_mark_is_the_settlement_price() {
+    let mut s = delisted();
+    assert_eq!(
+        s.apply(&ORACLE, &halt(MARK_FEED, true)),
+        Ok(Applied::Changed)
+    );
+    s.begin_block(100_000);
+    assert_eq!(s.external_mark(M), Some(settlement()));
+}
+
 #[test]
 fn oracle_data_of_a_delisted_market_passes() {
     let mut s = delisted();

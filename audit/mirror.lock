@@ -40,6 +40,7 @@ src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:302 _applyProje
 src/libraries/exchanges/perps/engine/risk/LibPerpsRiskResolution.sol:65 isUnhealthy a9b0fdb8efcc5175 crates/risex-state/src/sol/LibPerpsRiskResolution.rs::isUnhealthy
 src/libraries/exchanges/perps/engine/risk/LibPerpsRiskResolution.sol:75 isInCloseout 324bab41fe47941c crates/risex-state/src/sol/LibPerpsRiskResolution.rs::isInCloseout
 src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place 1a99c9a7f2447c65 crates/risex-state/src/reduce.rs::State::apply
+src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:208 closeAtPrice 7ac117f8fd9f6164 crates/risex-state/src/reduce.rs::State::settle_delisted
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:75 onTakeLevel 1df009c5e11c333f crates/risex-state/src/taker.rs::replay
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:230 _creditMakerFill ffa4b3df698ecdef crates/risex-state/src/gaps.rs::credit_maker_chunk
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:257 flushPlacement 1d84d921b9d7ba4c crates/risex-state/src/taker.rs::settle_placement
@@ -51,6 +52,7 @@ src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:523 _sett
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:549 _settleNextSlice d3ba980ef900b110 crates/risex-state/src/taker.rs::sliced_taker_fee
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:549 _settleNextSlice d3ba980ef900b110 crates/risex-state/src/taker.rs::slices
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:570 _settleSlice b5cca7e2b3cf650d crates/risex-state/src/taker.rs::replay
+src/libraries/exchanges/perps/funding-rate/LibFundingRateV2.sol:146 seed 75d36786fd4fb742 crates/risex-state/src/state.rs::Funding::restart
 src/libraries/misc/LibConstant.sol:49 BPS_DENOMINATOR c2dab673950bd728 crates/risex-state/src/sol/LibConstant.rs::BPS_DENOMINATOR
 src/libraries/misc/LibConstant.sol:58 CLOSEOUT_MARGIN_FACTOR 6b221f98f1031d3c crates/risex-state/src/sol/LibConstant.rs::CLOSEOUT_MARGIN_FACTOR
 src/libraries/misc/LibMathHelper.sol:20 toWad 9ca2fb51471849f1 crates/risex-state/src/sol/LibMathHelper.rs::toWad
@@ -81,12 +83,18 @@ src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:550 add 73aff9
 src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:639 getTotalSizeUntilPrice 334c28f8ead7981f crates/risex-views/src/market.rs::size_until_price
 src/libraries/order-book/price-level-queue/LibTick.sol:38 toPriceUnchecked 2e05a1d2722aefdd crates/risex-state/src/sol/LibTick.rs::toPriceUnchecked
 src/protocols/exchanges/perps/collateral/CollateralManager.sol:559 _storedTotalTokenBalanceInUSDCByUserId ee0aebbb757d0b8c crates/risex-views/src/account.rs::stored
+src/protocols/exchanges/perps/engine/extensions/PerpsRiskManagement.sol:109 settleDelisted a33e115161847d44 crates/risex-state/src/reduce.rs::State::settle_delisted
+src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding be4e0129fa519485 crates/risex-state/src/state.rs::Funding::restart
 src/protocols/fee/FeeManager.sol:847 _addBuilderFeeBps 444646ee3467c382 crates/risex-state/src/reduce.rs::composite_rate
 src/protocols/oracles/extensions/OraclePerps.sol:85 getPerpsPrices 867730ef9ce9001b crates/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:218 _viewFeeds 007ee49360c3c054 crates/risex-state/src/oracle.rs::Oracle::prices
+src/protocols/oracles/extensions/OraclePerps.sol:230 _frozenPrices 55fa577cfdf545ef crates/risex-state/src/oracle.rs::Oracle::prices
+src/protocols/oracles/extensions/OraclePerps.sol:240 _feedRead f3528c49b80ce943 crates/risex-state/src/state.rs::State::external_mark
+src/protocols/oracles/extensions/OraclePerps.sol:258 _settlementPrice 4b427d4290e02fef crates/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:265 _prices d60f165ccc5c1d59 crates/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:278 _mark 6be7f59e00aa1d3c crates/risex-state/src/oracle.rs::Oracle::prices
 src/protocols/oracles/extensions/OraclePerps.sol:290 _median ea8dfe74158c6266 crates/risex-state/src/oracle.rs::Oracle::prices
+src/protocols/oracles/extensions/OraclePerps.sol:311 getPerpsExternalMarkPrice 3a7e7144c8a3cbec crates/risex-state/src/state.rs::State::external_mark
 src/protocols/order-book/OrdersManager.sol:561 _emitPlaceOrder 6095f774ea438f69 crates/risex-state/src/reduce.rs::composite_rate
 src/protocols/order-book/extensions/OrderBookViews.sol:35 getTotalSizeUntilPrice 612a657f772d8fe8 crates/risex-views/src/market.rs::size_until_price
 src/protocols/order-book/extensions/OrderBookViews.sol:58 getCurrentFillBoundary 2d8a05afb6c9d06e crates/risex-state/src/book/query.rs::Book::fill_boundary

@@ -1,6 +1,6 @@
 [package]
 name = "risex-risk"
-description = "The liquidatable monitor as a plugin: the records it extracts, the worker that keeps the verdicts, and the feed's sink"
+description = "The liquidatable monitor as a plugin: the records it extracts, the worker that keeps the verdicts, and the bytes of its feed"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true

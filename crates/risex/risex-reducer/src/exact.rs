@@ -306,7 +306,7 @@ mod tests {
     }
 
     fn exact() -> Exact {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../audit");
         Exact::load(
             std::path::Path::new(&format!("{dir}/roots.toml")),
             std::path::Path::new(&format!("{dir}/layout/layout.json")),

@@ -5,7 +5,7 @@
 //! on every market row, every unit and the doubt, and on every account the pending side published after the cut;
 //! on the others it holds the full set's record, which is listed when it is not the follower's, with its cause
 //! and how many blocks it stayed different. Needs a log; ignored otherwise. The same checks as
-//! `crates/risex-monitor/tests/feed_join.rs`, streaming the blocks.
+//! `crates/risex/risex-monitor/tests/feed_join.rs`, streaming the blocks.
 //!
 //! `RISEX_MONITOR_LOG=<copy of data/mainnet> RISEX_MONITOR_FROM=<anchor block> RISEX_MONITOR_TO=<last block>
 //! [RISEX_JOIN_LAG=3] [RISEX_JOIN_EVERY=250] [RISEX_JOIN_FOLLOW=60] [RISEX_MONITOR_ROLLBACKS=<every n blocks>]

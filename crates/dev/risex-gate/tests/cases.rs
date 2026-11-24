@@ -24,7 +24,7 @@ fn reduce_all_ends_in_the_recorded_end_state() {
     reduce.run();
     let dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
+        "/../../../fixtures/replay"
     ));
     let recorded = zstd::decode_all(&std::fs::read(dir.join("end.snap.zst")).unwrap()[..]).unwrap();
     let (_, recorded) = risex_store::decode(&recorded).unwrap();

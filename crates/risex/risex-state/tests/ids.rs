@@ -41,7 +41,10 @@ fn opposite_side() {
 
 #[test]
 fn mainnet_place_order_owner() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/26708390.json");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/26708390.json"
+    );
     let block = parse_envelope(26_708_390, &std::fs::read(path).unwrap()).unwrap();
     let hash = b256!("675357510d13e83dd318d99cb64f53e032abca33d1b993587b582b8ebd7c6540");
     let tx = block.txs.iter().find(|t| t.tx_hash == hash).unwrap();

@@ -8,7 +8,10 @@ use risex_abi::{DecodeError, Event, decode, event_name};
 use risex_source::{Block, parse_envelope};
 
 fn fixture() -> Block {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/26708390.json");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/26708390.json"
+    );
     parse_envelope(26_708_390, &std::fs::read(path).unwrap()).unwrap()
 }
 

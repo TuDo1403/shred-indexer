@@ -17,7 +17,7 @@ pub const FIRST: u64 = 26_946_853;
 fn replay_dir() -> &'static Path {
     Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
+        "/../../../fixtures/replay"
     ))
 }
 

@@ -13,7 +13,7 @@ const LAST: u64 = 26_946_952;
 fn codec(c: &mut Criterion) {
     let dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
+        "/../../../fixtures/replay"
     ));
     let blocks: Vec<LoggedBlock> = Reader::open(dir)
         .unwrap()

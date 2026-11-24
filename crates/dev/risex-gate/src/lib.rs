@@ -138,7 +138,7 @@ impl Reduce {
 }
 
 /// The shred stream's 200 recorded frames.
-const FRAMES: &str = include_str!("../../risex-source/benches/frames/frames.jsonl");
+const FRAMES: &str = include_str!("../../../rise/risex-source/benches/frames/frames.jsonl");
 
 /// Case 5's input: each block's transactions as one shred each, and the block.
 type Sealed = Vec<(Vec<Shred>, Block)>;

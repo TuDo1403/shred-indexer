@@ -10,7 +10,7 @@ use risex_history::History;
 fn the_fixture_replays_to_its_recorded_end_state() {
     let dir = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/replay"
+        "/../../../fixtures/replay"
     ));
     let end = History::open(dir)
         .unwrap()

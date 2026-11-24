@@ -4,7 +4,7 @@
 use alloy::primitives::b256;
 use risex_source::{BlockSource, FileSource, SourceError, parse_envelope, write_envelope};
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
 
 #[tokio::test]
 async fn reads_fixture_block() {

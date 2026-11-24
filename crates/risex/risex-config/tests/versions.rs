@@ -7,7 +7,7 @@ use alloy::primitives::Address;
 use risex_config::{Emitters, Versions};
 
 fn emitters() -> Emitters {
-    Emitters::load(Path::new("../../config/mainnet.toml")).unwrap()
+    Emitters::load(Path::new("../../../config/mainnet.toml")).unwrap()
 }
 
 fn two(text: &str) -> Result<Versions, risex_config::ConfigError> {
@@ -73,7 +73,7 @@ fn load_refuses_an_empty_file() {
 
 #[test]
 fn the_reducer_entry_label_is_the_store_tag() {
-    let v = Versions::load(Path::new("../../config/versions.toml"), &emitters()).unwrap();
+    let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters()).unwrap();
     let reducer: Vec<_> = v.iter().filter(|v| v.reducer).collect();
     assert_eq!(reducer.len(), 1);
     assert_eq!(reducer[0].contracts, risex_store::CONTRACTS_TAG);
@@ -84,7 +84,7 @@ fn the_reducer_entry_label_is_the_store_tag() {
 #[test]
 fn the_live_meta_is_unchanged() {
     let emitters = emitters();
-    let v = Versions::load(Path::new("../../config/versions.toml"), &emitters).unwrap();
+    let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters).unwrap();
     let meta = v.meta(v.at(u64::MAX).unwrap(), emitters.chain_id());
     assert_eq!(meta.chain_id, emitters.chain_id());
     assert_eq!(meta.contracts, risex_store::CONTRACTS_TAG);

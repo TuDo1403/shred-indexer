@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 /// A parent hash for the headers that do not test it.
 const PARENT: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/26708390.json");
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../fixtures/26708390.json"
+);
 
 fn fixture() -> Value {
     serde_json::from_slice(&std::fs::read(FIXTURE).unwrap()).unwrap()

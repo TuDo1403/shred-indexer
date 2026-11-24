@@ -14,7 +14,7 @@ const COLLATERAL_MANAGER: &str = "0x2c03c7d7e2974c6599b6b108879109281ef3f818";
 
 /// The storage slots the fixture's pre-state holds for `contract`.
 fn pre_slots(fixture: &str, contract: &str) -> Vec<U256> {
-    let path = format!("{ROOT}/../../fixtures/verify/{fixture}/pre.json");
+    let path = format!("{ROOT}/../../../fixtures/verify/{fixture}/pre.json");
     let pre: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     pre[contract]["storage"]
         .as_object()
@@ -35,8 +35,11 @@ fn slots<'a>(roots: &'a Roots, layout: &'a Layout) -> Slots<'a> {
 
 fn inputs() -> (Roots, Layout) {
     (
-        Roots::load(Path::new(&format!("{ROOT}/../../audit/roots.toml"))).unwrap(),
-        Layout::load(Path::new(&format!("{ROOT}/../../audit/layout/layout.json"))).unwrap(),
+        Roots::load(Path::new(&format!("{ROOT}/../../../audit/roots.toml"))).unwrap(),
+        Layout::load(Path::new(&format!(
+            "{ROOT}/../../../audit/layout/layout.json"
+        )))
+        .unwrap(),
     )
 }
 
@@ -53,7 +56,7 @@ fn a_takers_position_open_interest_and_balance_are_the_slots_verify_reads() {
     assert!(pm.contains(&s.open_interest(2).unwrap().slot));
 
     let cm = pre_slots("taker_fill", COLLATERAL_MANAGER);
-    let config = Path::new(&format!("{ROOT}/../../config/mainnet.toml")).to_owned();
+    let config = Path::new(&format!("{ROOT}/../../../config/mainnet.toml")).to_owned();
     let held = load_tokens(&config)
         .unwrap()
         .keys()

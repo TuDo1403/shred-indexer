@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `rise-engine`, `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
-`risex-monitor`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `rise-history`,
+`risex-risk`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `rise-history`,
 `risex-index`. The loop that runs a dapp (both sides, the start, the status, the service loop) is
 [`rise-engine`](../../crates/rise/rise-engine/DESIGN.md); this crate is RISEx's side of it (`src/glue.rs`) and the
 commands. File names below that begin `rise-engine/src` are in that crate.
@@ -32,15 +32,15 @@ The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 | `--out-snapshot` | | `run`: every `--snapshot-every` sealed blocks and at the end; with `--import`, first the imported state |
 | `--out/errors.jsonl`, `--out/inexact.jsonl` | | `run`, at the end (`rise-engine/src/run.rs::write_outputs`) |
 | `--log` directory | `run` (start state), `backfill`, `index` | `run`: segments through `rise-log`'s writer, history snapshots, an anchor, a recorded stop. `backfill`: whole sealed segments, never `open.rxl`; with `--replay`, history snapshots and stops. `index`: `<log>/index` only |
-| `--monitor-out` | | `run --monitor`: JSON lines (`risex-monitor/src/monitor/consumer.rs`) |
+| `--monitor-out` | | `run --monitor`: JSON lines (`rise-engine/src/host/outbox.rs`, `risex-risk/src/worker.rs`) |
 | `--record` directory; `--out` file | | `scan --rpc`: `<number>.json` per block; `follow`, `backfill`, `index`: a copy of the report |
 
 | Thread (`run`) | Created in | Runs |
 |---|---|---|
 | main runtime (`#[tokio::main]`) | `main.rs` | the shred stream task, the signal task, the sealed fetch and `Ahead`'s read-ahead tasks, the sealed side |
 | `pending` (8 MiB stack, current-thread runtime) | `rise-engine/src/pending.rs::on_own_thread` | `drive`, the orderer, the pending reducer, the monitor's publisher and a direct shard |
-| `monitor-shard-N` | `risex-monitor`, `monitor.rs::Monitor::start`, when `--shards` is above 1 | one `Shard` each |
-| `monitor-consumer` | `Monitor::start` | `consumer.rs::consume` |
+| `risk-worker-N` | `rise-engine/src/host/runner.rs::Slot::start`, when `--shards` is above 1 | one `RiskWorker` each |
+| `risk-consumer` | `Slot::start` | `host/outbox.rs::consume` |
 | blocking pool | `main.rs`, `sealed/snapshots.rs`, `rise-engine/src/run.rs` | `choose_start`, snapshot writes, `LogHandle::finish`; elsewhere the index build and the replay |
 | event log writer | `rise_log::spawn` | appends and syncs (architecture §7) |
 
@@ -76,7 +76,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | File | Responsibility |
 |---|---|
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
-| `src/lib.rs` | The module list and the re-export of `latency` and `monitor` from `risex-monitor`. |
+| `src/lib.rs` | The module list. |
 | `src/api.rs` | The `api` command: the routes, query parsing, the error bodies and statuses, the slow-request log, the refresh thread; `src/openapi.json` is the hand-written description it serves. |
 | `rise-engine/src/start.rs` | `find_start` and `choose_start`: the own snapshot or the newest state the event log reaches. |
 | `src/import.rs` | `run --import`: `start_or_import`, `import_at_tip`, `import_start`, `save_and_start`, `refuse_failed_books`. |
@@ -94,12 +94,12 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/grid.rs` | `confirm_grid` and the `GRID_*` limits: the grid check of a new market, with retries, for the sealed side, the storage read and `backfill`. |
 | `rise-engine/src/pending.rs` | `PendingSide`: the callback of `drive` for a run, the rollback's `restore`, the thread, signal forwarding. |
 | `rise-engine/src/sealed.rs` | `SealedSide`: applies sealed blocks, pushes them to the log, finds causes, records the stop, starts snapshots. `ToSealed`, `Progress`. |
-| `src/glue.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes` (what a block did that makes the sealed state untrustworthy), the settling of marks from the node, the status figures, the rows, `RisexReport`; `Watch`, the monitor as the engine's `Observer`; `BookConfigs`, `ExactFiles`. |
+| `src/glue.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes` (what a block did that makes the sealed state untrustworthy), the settling of marks from the node, the status figures, the rows, `RisexReport`; `BookConfigs`, `ExactFiles`. |
 | `src/start.rs` | The engine's `find_start` and `choose_start` bound to RISEx's reducer and the labels of its log. |
 | `rise-engine/src/sealed/snapshots.rs` | `SealedSide::snapshots` and the snapshot writers (`write_snapshot`, `write_history_snapshot`, `reap`). |
-| `risex-monitor/src/monitor.rs` | `Monitor`: publisher, runners (direct or threads), queues, overflow and recovery, `MonitorReport`. |
-| `risex-monitor/src/monitor/runner.rs` | The runners: direct or one thread per shard, and the outbox that delivers changes. |
-| `risex-monitor/src/monitor/consumer.rs` | The consumer thread: one JSON line per change or unit, a line when the doubt changes, counts. |
+| `src/monitor.rs` | `MonitorOptions` (the monitor's settings) and the plugin and host options they make. |
+| `rise-engine/src/host/` | `Host`: batching, the doubt, the seal order, `Slot` (a plugin's workers, direct or threads, queues, overflow and rebuild), the outbox and consumer. |
+| `risex-risk/src/` | `Risk` (pending half), `RiskWorker` (`RiskOut`, the lines of the output), `Feed` (the ring's sink). |
 | `rise-engine/src/follow.rs` | `Digest`, `SealCheck` and the `follow` command's run. |
 | `src/backfill.rs` | The fetch pass (`missing`, `run`) and the replay pass (`replay`). |
 | `src/scan.rs` | The `scan` command and its report. |

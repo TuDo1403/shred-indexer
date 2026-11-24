@@ -39,14 +39,14 @@ crates/
     rise-history   the state at any past block, from anchors and the log
     rise-plugin     the seam: the `Dapp`, `Plugin`, `Worker` and `Codec` traits and the effects a worker raises
     rise-engine     the run loop over any dapp: the follow loop, the pending and sealed sides, the start state, snapshots,
-                    status, the service loop (the dapp's side is `Glue`; the pending-side monitor is `Observer`)
+                    status, the service loop, the plugin host (the dapp's side is `Glue`)
   risex/   (the RISEx dapp)
     risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
     risex-config    tracked contracts, token decimals, which contracts version applies from which block
-    risex-monitor   the liquidatable monitor's shard threads, runner and consumer
     risex-dapp      the apply-and-report step over a state and the exact settling of marks, shared by both binaries
     risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
     risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
+  (crates/plugins/risex-risk: the liquidatable monitor as a plugin, `Risk` over the publisher, `RiskWorker` over the shard)
     risex-index     lookups over the log (RocksDB), rebuildable
     risex-api       the read layer of the account history service over the log, the index and the state engine (no HTTP)
     risex-import    the whole state read out of the contracts' raw storage at one block

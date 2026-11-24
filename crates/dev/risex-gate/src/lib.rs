@@ -224,7 +224,7 @@ pub struct FeedReplay {
 /// The ring's size: more than the opening set and the pass write.
 const FEED_BYTES: u64 = 256 << 20;
 
-/// One emission into the ring: a commit with the position and the clock, as `risex-monitor` writes it.
+/// One emission into the ring: a commit with the position and the clock, as `risex-risk`'s `Feed` writes it.
 fn feed(writer: &mut Writer, update: &Update, at: At) {
     if matches!(update, Update::Commit) {
         let wall_ns = SystemTime::now()

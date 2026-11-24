@@ -5,7 +5,7 @@ account's margin, balances and health, a market's prices, funding and depth, and
 (`sweep`). It also holds the pure half of the liquidatable monitor: risk records, market rows, `verdicts`,
 the `Publisher`, the `Shard` and the thresholds of the wake filter. It deliberately holds no formula of its own
 (the arithmetic is `risex_state::margin`), no I/O, no clock, no thread and no queue: shard threads, delivery
-to a consumer and the decision when to flush are in `crates/risex/risex-monitor/src/monitor.rs`. A number that depends
+to a consumer and the decision when to flush are the host's (`crates/rise/rise-engine/src/host`) and `risex-risk`'s. A number that depends
 on something the state does not know is `None` with a reason, never a guess (`src/lib.rs`). The system around
 it is in [`docs/architecture.md`](../../../docs/architecture.md) §5; "the spec" below is the monitor's design,
 [`2026-11-15-liquidatable-monitor-design.md`](../../../docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md).
@@ -14,7 +14,7 @@ it is in [`docs/architecture.md`](../../../docs/architecture.md) §5; "the spec"
 
 - **Depends on** `risex-state` and `alloy` primitives only (`Cargo.toml`). `risex-abi`,
   `rise-source`, `rise-store`, `risex-testkit` and `criterion` are test and benchmark dependencies.
-- **Used by** `risex-monitor` (`src/monitor.rs`, `src/monitor/consumer.rs`), `bin/risex-indexer` (`src/glue.rs`, which drives the monitor for the engine's pending side) and
+- **Used by** `risex-risk` (the plugin over the publisher and the shard), `bin/risex-indexer` (`src/glue.rs`) and
   `bin/risex-audit` (`src/views.rs`, the comparison with the chain's views).
 - **Pure.** Every function reads a `&State` or its own data. The one `&mut State` is
   `Publisher::note_tx` and `after_tx`, which drain the state's touched lists (`State::take_touched_into`);
@@ -182,19 +182,19 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
 ## Invariants
 
 - **The monitor equals `sweep`.** After every transaction (or every flush) the shards' units equal the units
-  of `sweep` on the same state, verdicts and unknowns included: `tests/monitor_replay.rs`,
-  `tests/monitor_batch.rs`, `tests/common/mod.rs` (`assert_equals_sweep`); on mainnet blocks
+  of `sweep` on the same state, verdicts and unknowns included: `crates/plugins/risex-risk/tests/monitor_replay.rs`,
+  `crates/plugins/risex-risk/tests/monitor_batch.rs`, `crates/plugins/risex-risk/tests/common/mod.rs` (`assert_equals_sweep`); on mainnet blocks
   `bin/risex-indexer/tests/monitor_log.rs`.
 - **A record reproduces the view.** `verdicts(record, table)` equals the verdicts of the account's view:
   `tests/risk.rs`. Both are gathered by the one `gather` (`src/account.rs`).
 - **The wake filter equals the exact recheck** after every update, and its heaps stay bounded (`Wake::push`): `tests/wake.rs`.
 - **A fresh start equals the maintained shard, and a rollback equals a fresh start from the restored state:**
-  `tests/monitor.rs`.
+  `crates/plugins/risex-risk/tests/monitor.rs`.
 - **A verdict that exists only between two updates of one transaction is never reported:** `Shard::apply`
-  checks at `Commit`; `tests/monitor.rs`.
+  checks at `Commit`; `crates/plugins/risex-risk/tests/monitor.rs`.
 - **A touched account is folded once per flush:** `publish_users` sorts and deduplicates;
-  `tests/monitor_batch.rs`.
-- **A seal keeps what pending published for later blocks:** `Publisher::sealed`; `tests/monitor.rs`
+  `crates/plugins/risex-risk/tests/monitor_batch.rs`.
+- **A seal keeps what pending published for later blocks:** `Publisher::sealed`; `crates/plugins/risex-risk/tests/monitor.rs`
   (`a_seal_leaves_what_pending_published_for_later_blocks_to_a_rollback`).
 - **A batch of notes is of one block, and the time does not move with notes unflushed:** `debug_assert` in
   `note_tx` and `time_moved`; `bin/risex-indexer/tests/monitor_batch.rs`.
@@ -262,9 +262,9 @@ tracks no Cross unit and reports the set of bookless markets instead (`Shard::bo
 |---|---|
 | `tests/account.rs`, `tests/market.rs`, `tests/sweep.rs` | The views on built states: health bands, each `Unknown`, best prices and depth, `sweep` equal to `account_view` |
 | `tests/risk.rs` | A record and the table reproduce the view, on the fixture, with the mark moved and with fills pending |
-| `tests/monitor.rs` | The exact recheck case by case: recheck, stale feed, leverage change, dropped book, suspect, rollback, fresh start |
-| `tests/monitor_batch.rs` | Note and flush: folded once, a batch of one is `after_tx`, a rollback with notes unflushed, equality at every flush for batches of 1, 8 and 32 |
-| `tests/monitor_replay.rs` | Equality with the full pass over the replay fixture; ignored tests after every transaction, 1 and 4 shards, the exact recheck and the wake filter |
+| `crates/plugins/risex-risk/tests/monitor.rs` | The exact recheck case by case: recheck, stale feed, leverage change, dropped book, suspect, rollback, fresh start |
+| `crates/plugins/risex-risk/tests/monitor_batch.rs` | Note and flush: folded once, a batch of one is `after_tx`, a rollback with notes unflushed, equality at every flush for batches of 1, 8 and 32 |
+| `crates/plugins/risex-risk/tests/monitor_replay.rs` | Equality with the full pass over the replay fixture; ignored tests after every transaction, 1 and 4 shards, the exact recheck and the wake filter |
 | `tests/wake.rs` | The wake filter equal to the exact recheck and to `verdicts` on 1,500 random populations (20,000 ignored), and its corner cases |
 
 Benchmarks: `benches/views.rs` (the views and a state clone over `RISEX_SNAPSHOT`), `benches/risk.rs`
@@ -280,7 +280,7 @@ Documents:
   equality over two mainnet ranges, the review fixes.
 - [`2026-11-monitor-loop-cost.md`](../../../docs/audit/2026-11-monitor-loop-cost.md): where the cost went,
   batching, and §5: 0 differences over 12,368 blocks with 247 injected rollbacks, 1 and 4 shards.
-- `tests/monitor_property.rs`: the monitor equals the full pass after every flush over random populations and histories of changes, flushes, seals, rollbacks, resets of one shard (with and without a doubt held) and stale reads, for 1, 2 and 4 shards, wake on and off; counters assert every branch was reached. `tests/monitor_batch_span.rs`: what a release build does with a batch that spans two blocks. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
+- `crates/plugins/risex-risk/tests/monitor_property.rs`: the monitor equals the full pass after every flush over random populations and histories of changes, flushes, seals, rollbacks, resets of one shard (with and without a doubt held) and stale reads, for 1, 2 and 4 shards, wake on and off; counters assert every branch was reached. `crates/plugins/risex-risk/tests/monitor_batch_span.rs`: what a release build does with a batch that spans two blocks. [`2026-11-types-and-proofs.md`](../../../docs/audit/2026-11-types-and-proofs.md).
 
 ## Known limits
 

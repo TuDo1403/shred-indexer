@@ -1,19 +1,17 @@
 # rise-engine: design
 
 `rise-engine` runs any `rise_plugin::Dapp` over the chain: it follows the shred stream and the sealed blocks, keeps a
-pending and a sealed copy of the dapp's state, checks every seal, logs blocks, writes snapshots and reports. It was
-part of `bin/risex-indexer`; the binary now holds the commands and RISEx's side of it (`src/glue.rs` there).
-`docs/architecture.md` §3 to §7 describe the mechanism, `bin/risex-indexer/DESIGN.md` the commands.
+pending and a sealed copy of the dapp's state, checks every seal, logs blocks, writes snapshots and reports.
+The binary holds the commands and RISEx's side (`src/glue.rs` there). `docs/architecture.md` §3 to §7 describe
+the mechanism, `bin/risex-indexer/DESIGN.md` the commands.
 
 ## Boundaries
 
 - **Depends on** `rise-plugin`, `rise-source` (feature `shred`), `rise-order`, `rise-log`, `rise-store`,
   `rise-history`, `alloy` primitives, `tokio`, `serde`, `eyre`, `tracing` (`Cargo.toml`). It knows no dapp and no
   plugin; `scripts/check-layers.sh` enforces it.
-- **The dapp's side** is two traits in `src/glue.rs`: `Glue<D>` (the sealed side's checks and reads, which may do
-  I/O: `begin`, `causes`, `settle`, `rows`, `report`, the status `figures` and `audit`, `write_full`) and
-  `Observer<D>` (what watches the pending state; none of its calls may wait). `Observer` is the liquidatable
-  monitor's call surface until the host replaces it.
+- **The dapp's side** is `Glue<D>` (`src/glue.rs`): the sealed side's checks and reads, which may do I/O, the
+  status `figures` and `begin`, which says which plugins the host runs on the pending state.
 - **Opens** the files and threads of a run: the log, the snapshots, the pending thread, the metrics listener.
 
 ## Modules
@@ -25,7 +23,8 @@ part of `bin/risex-indexer`; the binary now holds the commands and RISEx's side 
 | `src/sealed.rs`, `sealed/snapshots.rs` | `SealedSide`: applies sealed blocks, logs them, finds causes, records the stop; the snapshot writers. |
 | `src/phase.rs` | `Phase` and `Event` (one transition function), `PhaseCell` (the shared value), `Exit` (the 0/1/2/3 table). |
 | `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R, M>`: the dapp's report `R` is flattened and read through `Deref`. |
-| `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the observer's counters; `Trust`; `Histogram`. |
+| `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the host's counters; `Trust`; `Histogram`. |
+| `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers (below). |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
 | `src/start.rs`, `recovery.rs`, `service.rs` | The start state (own snapshot or the log's); the budget of re-imports; the service loop. |
 | `src/status.rs`, `metrics.rs`, `serve.rs` | The run's figures, their Prometheus text, the listener. |
@@ -42,6 +41,9 @@ part of `bin/risex-indexer`; the binary now holds the commands and RISEx's side 
   side ends it on a cause, the run finishes it. The loop's drain and the health verdict read it; nothing per shred
   or per transaction touches it (`src/phase.rs` tests: every transition as a literal row, the cell against the
   fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
+- The host extracts once per batch (`--monitor-batch`), never across a block, and before a seal, a rollback's
+  republish and a time move; one `Health::on` rebuilds a worker that fell behind; only a critical plugin's dead
+  worker ends the run (`tests/host.rs`, `bin/risex-indexer/tests/monitor_batch.rs`, `monitor_shards.rs`).
 - The exit code is `Exit::code` of how the run ended, 0, 1, 2 or 3 (`phase.rs`, `bin/risex-indexer/tests/run.rs`).
 - `Trust` is one pure value (`tests/trust.rs`, `bin/risex-indexer/tests/trust_model.rs`).
 - The shred path calls `Glue::figures` at its status tick only; every other `Glue` call is on the sealed side or at
@@ -49,7 +51,7 @@ part of `bin/risex-indexer`; the binary now holds the commands and RISEx's side 
 
 ## Decisions
 
-- `Glue` and `Observer` are traits with a RISEx implementation in the binary, not a toy dapp here: the engine's
+- `Glue` is a trait with a RISEx implementation in the binary, not a toy dapp here: the engine's
   tests are the binary's, over RISEx, so no test stands in for the real reducer.
 - `RunReport<R, M>` keeps the report's JSON as it was: the dapp's fields sit beside the engine's. A caller reads
   `report.exact_patched` as before, through `Deref`.

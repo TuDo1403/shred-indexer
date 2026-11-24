@@ -8,7 +8,7 @@ readonly LIMIT=800
 readonly ENFORCE=1
 
 # path:reason, one per line.
-readonly ALLOW="crates/risex-state/src/reduce.rs: the reducer's exhaustive event match and the helpers it calls: one job, kept whole"
+readonly ALLOW="crates/risex/risex-state/src/reduce.rs: the reducer's exhaustive event match and the helpers it calls: one job, kept whole"
 
 cd "$(git rev-parse --show-toplevel)"
 failed=0

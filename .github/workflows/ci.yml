@@ -74,7 +74,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Each library alone
         run: |
-          for crate in crates/*; do
+          for crate in crates/*/*; do
             cargo check --locked -p "$(basename "$crate")"
           done
       - name: Tests
@@ -89,7 +89,7 @@ jobs:
         run: cargo bench --locked --workspace --no-run
 
   # Instructions and allocations of ten cases, the merge base against the head, in one job (scripts/check-gate.sh,
-  # crates/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared runner.
+  # crates/dev/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared runner.
   gate:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -115,8 +115,8 @@ jobs:
           scripts/check-gate.sh --self-test
           base=$(git merge-base "origin/${BASE_REF}" HEAD)
           # A branch cut before the gate existed has nothing to be compared with.
-          if ! git cat-file -e "${base}:crates/risex-gate/Cargo.toml" 2>/dev/null; then
-            echo "no baseline: the merge base ${base} has no crates/risex-gate"
+          if ! git cat-file -e "${base}:scripts/gate-run.sh" 2>/dev/null; then
+            echo "no baseline: the merge base ${base} has no scripts/gate-run.sh"
             exit 0
           fi
           git worktree add ../base "$base"

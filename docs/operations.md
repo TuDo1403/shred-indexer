@@ -307,7 +307,7 @@ procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`,
 
 ## 15. The feed
 
-`--feed <path>` (with `--monitor`) makes the monitor write every update its publisher emits into a ring in a
+`--feed <path>` (with `--monitor` or `--plugin risk`) makes the monitor write every update its publisher emits into a ring in a
 shared-memory file; another process on the same host reads it with no cost to the indexer beyond one copy of each
 update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (`<RISEX_VOLUME>-feed`) that the
 `watch` service mounts read-only. The format and the rule are in `crates/rise/rise-feed/DESIGN.md`.

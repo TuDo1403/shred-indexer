@@ -15,7 +15,7 @@ pub struct Entry {
 /// The plugins, one line each.
 pub const TABLE: &[Entry] = &[Entry {
     name: "risk",
-    flags: "--shards, --monitor-batch, --monitor-queue, --monitor-out and --monitor-no-wake",
+    flags: "--shards, --monitor-batch, --monitor-queue, --monitor-out, --monitor-no-wake and --feed",
 }];
 
 /// `--plugin`'s parser: a name in [`TABLE`], which is returned. A message that says what is wrong otherwise.
@@ -42,6 +42,11 @@ pub fn parse(spec: &str) -> Result<String, String> {
 /// Whether `name` is among the plugins a run was given.
 pub fn enabled(given: &[String], name: &str) -> bool {
     given.iter().any(|given| given == name)
+}
+
+/// Whether the risk plugin is on: `--monitor` (`monitor`), or the name among the `given` plugins.
+pub fn risk_on(monitor: bool, given: &[String]) -> bool {
+    monitor || enabled(given, "risk")
 }
 
 #[cfg(test)]

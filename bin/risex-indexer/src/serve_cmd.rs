@@ -149,18 +149,12 @@ impl ServeArgs {
     /// The arguments `run` would get from the flags matching these settings: the data directory's layout,
     /// `--import` (used only when the directory is empty) and today's defaults for the rest.
     pub(crate) fn run_args(&self) -> eyre::Result<RunArgs> {
-        let risk =
-            self.monitor_enabled || risex_indexer::plugins::enabled(&self.plugins_enabled, "risk");
-        if self.feed_path.is_some() && !risk {
-            bail!(
-                "FEED__PATH is set and MONITOR__ENABLED is false, with no risk in PLUGINS__ENABLED: the feed is the monitor's"
-            );
-        }
+        let risk = risex_indexer::plugins::risk_on(self.monitor_enabled, &self.plugins_enabled);
         if self.data_dir.as_os_str().is_empty() {
             bail!("DATA__DIR is empty");
         }
         let data = self.data();
-        Ok(RunArgs {
+        let run = RunArgs {
             config: self.app_env.config.into(),
             snapshot: Some(data.snapshot()),
             ws: self.rpc_ws_url.clone(),
@@ -191,7 +185,14 @@ impl ServeArgs {
             relayers: None,
             metrics: Some(self.listen_metrics),
             health_shred_silence: 30,
-        })
+        };
+        if run.feed_without_risk() {
+            bail!(
+                "FEED__PATH is set and risk is off (MONITOR__ENABLED is false and PLUGINS__ENABLED has no risk): \
+                 the feed is the monitor's"
+            );
+        }
+        Ok(run)
     }
 }
 
@@ -525,6 +526,53 @@ mod tests {
         let run = [run_urls, &LAYOUT, &["--plugin=risk"]].concat();
         let (s, r) = both(&serve, &run);
         assert_eq!(s, r);
+        // And its feed too: the same flag whether risk is on by `--monitor` or by name.
+        let serve = [
+            serve_urls,
+            &[
+                "--monitor-enabled=false",
+                "--plugins-enabled=risk",
+                "--feed-path=/feed/updates.ring",
+            ],
+        ]
+        .concat();
+        let run = [
+            run_urls,
+            &LAYOUT,
+            &["--plugin=risk", "--feed=/feed/updates.ring"],
+        ]
+        .concat();
+        let (s, r) = both(&serve, &run);
+        assert_eq!(s, r);
+    }
+
+    /// The feed is risk's, whichever way risk is on, and nothing else's: `run` and `serve` ask the same question.
+    #[test]
+    fn a_feed_needs_risk_by_the_flag_or_by_name() {
+        let run = |extra: &[&str]| {
+            let args = [
+                &[
+                    "x",
+                    "run",
+                    "--config=c",
+                    "--ws=ws://n",
+                    "--rpc=http://n",
+                    "--snapshot=s",
+                    "--out-snapshot=s",
+                    "--out=o",
+                    "--feed=f",
+                ],
+                extra,
+            ]
+            .concat();
+            let Command::Run(run) = Cli::try_parse_from(args).unwrap().command else {
+                panic!()
+            };
+            run.feed_without_risk()
+        };
+        assert!(run(&[]));
+        assert!(!run(&["--monitor"]));
+        assert!(!run(&["--plugin=risk"]));
     }
 
     /// A plugin the binary does not have, and options given to one that takes none, are refused where the flag

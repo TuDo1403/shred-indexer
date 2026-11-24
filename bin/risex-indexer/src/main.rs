@@ -212,8 +212,8 @@ struct RunArgs {
     #[arg(long)]
     monitor: bool,
     /// Run a plugin by name (repeatable). `risk` is what `--monitor` is, and keeps its own flags (`--shards`,
-    /// `--monitor-batch`, `--monitor-queue`, `--monitor-out`, `--monitor-no-wake`); a plugin's options are not
-    /// given here. What a plugin asks to be sent and the alerts it raises are written to `intents.jsonl` and
+    /// `--monitor-batch`, `--monitor-queue`, `--monitor-out`, `--monitor-no-wake`, `--feed`); a plugin's options
+    /// are not given here. What a plugin asks to be sent and the alerts it raises are written to `intents.jsonl` and
     /// `alerts.jsonl` under `--out`, each when its first line is.
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse)]
     plugin: Vec<String>,
@@ -235,11 +235,11 @@ struct RunArgs {
     /// before a seal, before a rollback and before the block's time moves.
     #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     monitor_batch: u64,
-    /// With `--monitor`, also write every update the monitor's publisher emits into a ring in this file, for
-    /// readers in other processes (`feed-watch`). The file is created (or a new run begins in it) at the
-    /// start; an error creating it ends the start, and nothing about it fails the run afterwards. Put it on
-    /// a local file system both sides can map, not on a network one.
-    #[arg(long, requires = "monitor")]
+    /// With `--monitor` or `--plugin risk`, also write every update the monitor's publisher emits into a ring in
+    /// this file, for readers in other processes (`feed-watch`). The file is created (or a new run begins in
+    /// it) at the start; an error creating it ends the start, and nothing about it fails the run afterwards.
+    /// Put it on a local file system both sides can map, not on a network one.
+    #[arg(long)]
     feed: Option<PathBuf>,
     /// With `--feed`, the ring's size in bytes (rounded up to a power of two, and to at least four of the
     /// largest frames). A reader that falls this far behind is told it was lapped.
@@ -516,7 +516,7 @@ async fn live_run(
         sealed_queue: SEALED_QUEUE,
         pending_thread: true,
     };
-    let risk = args.monitor || risex_indexer::plugins::enabled(&args.plugin, "risk");
+    let risk = args.risk();
     let monitor = risk.then(|| MonitorOptions {
         shards: usize::try_from(args.shards).unwrap_or(1),
         wake: !args.monitor_no_wake,
@@ -553,7 +553,22 @@ async fn live_run(
     Ok(report)
 }
 
+impl RunArgs {
+    /// Whether the risk plugin is on, by `--monitor` or by name.
+    pub(crate) fn risk(&self) -> bool {
+        risex_indexer::plugins::risk_on(self.monitor, &self.plugin)
+    }
+
+    /// A feed is risk's ring: given with risk off, nothing would write it. `run` and `serve` both ask.
+    pub(crate) fn feed_without_risk(&self) -> bool {
+        self.feed.is_some() && !self.risk()
+    }
+}
+
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
+    if args.feed_without_risk() {
+        bail!("--feed is risk's ring: give --monitor or --plugin risk as well");
+    }
     let paths = rise_engine::run::RunPaths {
         out_snapshot: args.out_snapshot.clone(),
         out: args.out.clone(),

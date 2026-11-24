@@ -190,21 +190,32 @@ async fn without_a_feed_the_report_and_the_status_line_say_nothing_of_one() {
     );
 }
 
-/// `--feed` is for the monitor's updates: without `--monitor` it is refused before anything starts, and so
-/// is `--feed-size` without `--feed`.
+/// `--feed` is for risk's updates: without `--monitor` or `--plugin risk` it is refused before anything starts, and
+/// so is `--feed-size` without `--feed`.
 #[test]
-fn the_feed_flags_need_the_monitor_and_each_other() {
+fn the_feed_flags_need_risk_and_each_other() {
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
             .arg("run")
+            .args([
+                "--config=/nonexistent/c.toml",
+                "--ws=ws://127.0.0.1:1",
+                "--rpc=http://127.0.0.1:1",
+                "--snapshot=/nonexistent/s",
+                "--out-snapshot=/nonexistent/o",
+                "--out=/nonexistent/out",
+            ])
             .args(args)
             .output()
             .unwrap();
         (out.status.code(), String::from_utf8(out.stderr).unwrap())
     };
     let (code, stderr) = run(&["--feed", "/tmp/never-created.ring"]);
-    assert_eq!(code, Some(2));
-    assert!(stderr.contains("--monitor"), "{stderr}");
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("--monitor") && stderr.contains("--plugin risk"),
+        "{stderr}"
+    );
     let (code, stderr) = run(&["--monitor", "--feed-size", "1024"]);
     assert_eq!(code, Some(2));
     assert!(stderr.contains("--feed"), "{stderr}");

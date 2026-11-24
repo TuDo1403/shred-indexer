@@ -20,7 +20,7 @@ use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
 use rise_engine::{
-    run::{OnError, RunOptions},
+    run::RunOptions,
     serve::{ListenerGuard, serve_on_thread},
     service::counted,
     status::{Limits, Status},
@@ -42,7 +42,10 @@ use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;
 
+mod on_error;
 mod serve_cmd;
+
+use on_error::OnErrorArg;
 
 #[derive(Debug, Parser)]
 #[command(name = "shred-indexer", version, about)]
@@ -149,25 +152,6 @@ struct BackfillArgs {
     /// Blocks between the history snapshots of `--replay`.
     #[arg(long, default_value_t = 3_600)]
     history_every: u64,
-}
-
-/// What a run does when the sealed state can no longer be trusted: the flag's values for [`OnError`].
-#[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
-enum OnErrorArg {
-    /// End the run at once, without writing the state.
-    #[default]
-    Stop,
-    /// Record it and go on: a verification run has to see everything that goes wrong.
-    Continue,
-}
-
-impl From<OnErrorArg> for OnError {
-    fn from(arg: OnErrorArg) -> Self {
-        match arg {
-            OnErrorArg::Stop => Self::Stop,
-            OnErrorArg::Continue => Self::Continue,
-        }
-    }
 }
 
 #[derive(Debug, Args)]

@@ -32,7 +32,7 @@ use tokio::sync::watch;
 use tracing::info;
 use url::Url;
 
-use crate::{Ctx, OnErrorArg, RunArgs};
+use crate::{Ctx, RunArgs, on_error::OnErrorArg};
 
 /// An environment this build can run in: the name `APP_ENV` takes and the files it selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

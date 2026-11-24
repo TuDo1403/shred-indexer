@@ -46,6 +46,8 @@ pub fn enabled(given: &[String], name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::{enabled, parse};
 
     #[test]

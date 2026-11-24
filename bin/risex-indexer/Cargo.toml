@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde", "providers", "provider-http"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 eyre = "0.6"
 futures-util = "0.3"
 mimalloc = { version = "0.1", default-features = false }

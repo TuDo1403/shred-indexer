@@ -1,0 +1,138 @@
+# One replica with one volume. Modelled on apps/rise-replica's StatefulSet (volumeClaimTemplates, a storage class
+# by name) and on the bridge's pod (env, probes, resources). The indexer is a single instance: two processes on the
+# same /data are refused by a lock, so this is never scaled past 1.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Values.name }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: {{ .Values.name }}
+    owner: {{ .Values.owner | default "nobody" }}
+  annotations:
+    version: {{ .Values.imageVersion | quote }}
+    chartVersion: {{ .Chart.Version }}
+spec:
+  serviceName: {{ .Values.name }}
+  replicas: 1
+  # A parked or importing pod is not ready by design; with OrderedReady a rollout would wait for it to become ready
+  # and a new image or RECOVERY__REIMPORT would never take effect without deleting the pod.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: {{ .Values.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.name }}
+        namespace: {{ .Values.namespace }}
+        imageVersion: {{ .Values.imageVersion | quote }}
+    spec:
+      # SIGTERM ends the process in every phase within 90 s: the run's drain takes up to 60 s, the rest is
+      # the index builder and the history service. docs/operations.md section 2.
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 90 }}
+      # The image runs as uid 10001; the volume must be writable by it.
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: {{ .Values.name }}
+        image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
+        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
+        # The image's entrypoint is `shred-indexer` and its command `serve`.
+        args: ["serve"]
+        {{- with .Values.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.envFrom }}
+        envFrom:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        env:
+        {{- include "envvar_inject" .Values | indent 8 }}
+        {{- if .Values.feed.enabled }}
+        - name: FEED__PATH
+          value: /feed/updates.ring
+        {{- end }}
+        ports:
+        {{- range .Values.services.multiPort }}
+        - containerPort: {{ .internalPort }}
+          name: {{ .internalPortName }}
+          protocol: {{ .protocol | default "TCP" }}
+        {{- end }}
+        # Liveness is /livez: 200 whenever the process answers, also while importing or parked, so that a pod
+        # waiting for a person is not killed into the same state. Readiness is /healthz: 503 while importing,
+        # parked or unhealthy.
+        startupProbe:
+          httpGet: { path: /livez, port: metric }
+          periodSeconds: 5
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: { path: /livez, port: metric }
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 6
+        readinessProbe:
+          httpGet: { path: /healthz, port: metric }
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 3
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        {{- if .Values.feed.enabled }}
+        - name: feed
+          mountPath: /feed
+        {{- end }}
+      {{- if .Values.indexSidecar.enabled }}
+      # The account index builder as a process of its own (INDEX__ENABLED is off by default: the in-process builder
+      # was not shown to leave the live loop alone). It reads the segments the indexer seals and keeps /data/log/index,
+      # which the history service reads. Never beside INDEX__ENABLED=true: one writer of the store.
+      - name: index
+        image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
+        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
+        args: ["index", "--log", "/data/log"]
+        {{- with .Values.indexSidecar.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        env:
+        - name: RUST_LOG
+          value: info
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      {{- end }}
+      {{- if .Values.feed.enabled }}
+      volumes:
+      # The feed's ring is rewritten at the indexer's pace and nothing in it outlives a stop: memory.
+      - name: feed
+        emptyDir:
+          medium: Memory
+          sizeLimit: {{ .Values.feed.sizeLimit | default "2Gi" }}
+      {{- end }}
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      storageClassName: {{ .Values.storage.className }}
+      resources:
+        requests:
+          storage: {{ .Values.storage.size }}

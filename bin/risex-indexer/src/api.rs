@@ -293,7 +293,7 @@ async fn read<T: Send + 'static>(
 }
 
 /// The answer to one request line.
-async fn handle(
+pub(crate) async fn handle(
     source: Arc<Source>,
     config: ApiConfig,
     timeout: Duration,
@@ -411,22 +411,16 @@ pub async fn serve_api(
     .await;
 }
 
-/// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
-/// `--refresh-secs`.
-pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
-    let limits = args.limits();
-    let dir = args.log.clone();
-    let source = Arc::new(tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await??);
-    let listener = TcpListener::bind(args.listen).await?;
-    info!(addr = %listener.local_addr()?, log = %args.log.display(), "the account history service is listening");
-
-    // The handles are reopened on a thread of their own: it reads the open segment, which is not a thing to
-    // do on the runtime that answers requests.
-    let done = Arc::new(AtomicBool::new(false));
-    let refresher = {
-        let (source, done) = (Arc::clone(&source), Arc::clone(&done));
-        let every = Duration::from_secs(args.refresh_secs);
-        std::thread::Builder::new().name("api-refresh".into()).spawn(move || {
+/// Reopens `source`'s handles every `every` until `done` is set. A thread of its own: it reads the open
+/// segment, which is not a thing to do on the runtime that answers requests.
+pub(crate) fn refresher(
+    source: Arc<Source>,
+    every: Duration,
+    done: Arc<AtomicBool>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("api-refresh".into())
+        .spawn(move || {
             let mut waited = Duration::ZERO;
             while !done.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(100));
@@ -438,8 +432,24 @@ pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
                     }
                 }
             }
-        })?
-    };
+        })
+}
+
+/// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
+/// `--refresh-secs`.
+pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
+    let limits = args.limits();
+    let dir = args.log.clone();
+    let source = Arc::new(tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await??);
+    let listener = TcpListener::bind(args.listen).await?;
+    info!(addr = %listener.local_addr()?, log = %args.log.display(), "the account history service is listening");
+
+    let done = Arc::new(AtomicBool::new(false));
+    let refresher = refresher(
+        Arc::clone(&source),
+        Duration::from_secs(args.refresh_secs),
+        Arc::clone(&done),
+    )?;
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let config = ApiConfig {

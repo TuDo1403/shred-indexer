@@ -172,6 +172,25 @@ pub struct Snapshot {
     pub feed_full_failures: u64,
     /// The block of the last full set written; 0 before the first.
     pub feed_full_block: u64,
+    /// What `serve` adds; zero for a `run`.
+    pub service: ServiceFigures,
+}
+
+/// What `serve`'s loop and its companion threads know, as plain values (see `service::Service`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceFigures {
+    /// 1 while the chain's state is being imported.
+    pub importing: u64,
+    /// 1 while the service is parked: running nothing, waiting to be told to stop.
+    pub parked: u64,
+    /// Imports this process made after a stop on a cause.
+    pub reimports: u64,
+    /// Passes the index builder finished, and passes that failed.
+    pub index_passes: u64,
+    /// See [`ServiceFigures::index_passes`].
+    pub index_failures: u64,
+    /// The highest block the index covers; 0 before the first pass.
+    pub index_covered_block: u64,
 }
 
 /// The markets `state` holds and those among them with no mark at the state's time: a feed older than its
@@ -350,6 +369,7 @@ impl Status {
             feed_full_skipped: self.sealed.feed_full_skipped.load(Relaxed),
             feed_full_failures: self.sealed.feed_full_failures.load(Relaxed),
             feed_full_block: self.sealed.feed_full_block.load(Relaxed),
+            service: ServiceFigures::default(),
             negative_equity: self.sealed.negative_equity.load(Relaxed),
             unknown: self.sealed.unknown.load(Relaxed),
             checked_block: self.sealed.checked_block.load(Relaxed),

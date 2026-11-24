@@ -2,7 +2,8 @@
 //!
 //! Only a change is a line: an alert raised that is on already, or cleared that is off, writes nothing.
 //! Each worker's alerts are kept apart, because a worker that was reset or rebuilt says everything it holds
-//! again (a full set), and an alert it no longer raises is then over. An alert is on while any worker holds it.
+//! again (a full set), and an alert it no longer raises is then over. A worker is its plugin and its index in
+//! it: one sink serves every plugin. An alert is on while any worker holds it.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +11,9 @@ use rise_plugin::{Alert, Severity};
 
 /// An alert's identity.
 pub(super) type Key = (&'static str, u64);
+
+/// A worker of the run: its plugin's name and its index among that plugin's workers.
+pub(super) type Owner = (&'static str, usize);
 
 /// One alert that changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,33 +30,34 @@ pub(super) struct Transition {
 /// The alerts each worker holds.
 #[derive(Debug, Default)]
 pub(super) struct Sink {
-    held: Vec<BTreeMap<Key, Severity>>,
+    held: BTreeMap<Owner, BTreeMap<Key, Severity>>,
 }
 
 impl Sink {
     fn on(&self, key: &Key) -> bool {
-        self.held.iter().any(|held| held.contains_key(key))
+        self.held.values().any(|held| held.contains_key(key))
     }
 
-    /// What `alerts` from `worker` change, pushed to `changes`. A `full` set is all the worker holds: what it
+    /// What `alerts` from `owner` change, pushed to `changes`. A `full` set is all the worker holds: what it
     /// held and does not say now is cleared.
     pub(super) fn take(
         &mut self,
-        worker: usize,
+        owner: Owner,
         full: bool,
         alerts: &[Alert],
         changes: &mut Vec<Transition>,
     ) {
-        if self.held.len() <= worker {
-            self.held.resize_with(worker + 1, BTreeMap::new);
-        }
+        self.held.entry(owner).or_default();
         for alert in alerts {
             let key = (alert.name, alert.subject);
             let before = self.on(&key);
             if alert.active {
-                self.held[worker].insert(key, alert.severity);
-            } else {
-                self.held[worker].remove(&key);
+                self.held
+                    .entry(owner)
+                    .or_default()
+                    .insert(key, alert.severity);
+            } else if let Some(held) = self.held.get_mut(&owner) {
+                held.remove(&key);
             }
             if before != self.on(&key) {
                 changes.push(Transition {
@@ -67,7 +72,7 @@ impl Sink {
         if !full {
             return;
         }
-        let gone: Vec<(Key, Severity)> = self.held[worker]
+        let gone: Vec<(Key, Severity)> = self.held[&owner]
             .iter()
             .filter(|(key, _)| {
                 !alerts
@@ -77,7 +82,9 @@ impl Sink {
             .map(|(key, severity)| (*key, *severity))
             .collect();
         for (key, severity) in gone {
-            self.held[worker].remove(&key);
+            if let Some(held) = self.held.get_mut(&owner) {
+                held.remove(&key);
+            }
             if !self.on(&key) {
                 changes.push(Transition {
                     name: key.0,
@@ -114,7 +121,7 @@ mod tests {
         alerts: &[Alert],
     ) -> Vec<(&'static str, u64, bool)> {
         let mut changes = Vec::new();
-        sink.take(worker, full, alerts, &mut changes);
+        sink.take(("p", worker), full, alerts, &mut changes);
         changes
             .iter()
             .map(
@@ -162,7 +169,7 @@ mod tests {
         );
         // The set that clears carries no value: nothing measured it.
         let mut changes = Vec::new();
-        sink.take(0, true, &[], &mut changes);
+        sink.take(("p", 0), true, &[], &mut changes);
         assert!(changes.iter().all(|c| !c.active && c.value.is_none()));
         assert_eq!(changes.len(), 2);
     }
@@ -176,5 +183,18 @@ mod tests {
         assert!(change(&mut sink, 1, false, &raised).is_empty());
         assert!(change(&mut sink, 0, true, &[]).is_empty());
         assert_eq!(change(&mut sink, 1, true, &[]), [("stale", 1, false)]);
+    }
+
+    /// A worker's index is its own among its plugin's: another plugin's worker 0 is not it.
+    #[test]
+    fn a_full_set_is_about_the_workers_of_its_own_plugin() {
+        let mut sink = Sink::default();
+        let mut changes = Vec::new();
+        sink.take(("a", 0), false, &[alert("stale", 1, true, 0)], &mut changes);
+        changes.clear();
+        sink.take(("b", 0), true, &[], &mut changes);
+        assert!(changes.is_empty(), "{changes:?}");
+        sink.take(("a", 0), true, &[], &mut changes);
+        assert_eq!(changes.len(), 1);
     }
 }

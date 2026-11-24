@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tracing::{error, info, warn};
 
 use super::{
-    alerts::{Sink, Transition},
+    alerts::{Owner, Sink, Transition},
     executor::Executor,
 };
 use crate::live::Live;
@@ -89,10 +89,10 @@ impl Dispatch {
         }))
     }
 
-    /// Takes what `worker` raised at `at`: `full` when it is all the worker holds. Returns how many writes failed.
+    /// Takes what the worker `owner` raised at `at`: `full` when it is all the worker holds. Returns how many writes failed.
     pub(super) fn take(
         &self,
-        worker: usize,
+        owner: Owner,
         at: At,
         full: bool,
         intents: &[Intent],
@@ -127,7 +127,7 @@ impl Dispatch {
             written(inner.intents.flush());
         }
         inner.changes.clear();
-        inner.sink.take(worker, full, alerts, &mut inner.changes);
+        inner.sink.take(owner, full, alerts, &mut inner.changes);
         for change in &inner.changes {
             let Transition {
                 name,

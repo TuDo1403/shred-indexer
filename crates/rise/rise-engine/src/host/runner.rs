@@ -373,7 +373,7 @@ where
                 .spawn(move || consume(&taken, out, hold.as_deref(), &effects))?,
         );
         for index in 0..options.workers {
-            let outbox = Outbox::new(index, queue.clone(), Arc::clone(live));
+            let outbox = Outbox::new(P::NAME, index, queue.clone(), Arc::clone(live));
             let worker = self.plugin.worker();
             self.workers.push(if options.workers == 1 {
                 Runner::Direct(Box::new(Direct {

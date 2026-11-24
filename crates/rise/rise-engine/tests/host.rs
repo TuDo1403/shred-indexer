@@ -673,3 +673,56 @@ fn a_restart_raises_each_active_alert_once() {
         !quiet.path().join("alerts.jsonl").exists() && !quiet.path().join("intents.jsonl").exists()
     );
 }
+
+/// A plugin whose worker raises nothing, and whose start comes late: its full set arrives after the other
+/// plugin's alerts are on.
+struct Late;
+
+struct Silent;
+
+impl Worker for Silent {
+    type Record = u64;
+    type Output = ();
+
+    fn on(&mut self, _frame: Frame<u64>, _fx: &mut Effects<()>) {}
+}
+
+impl Plugin<Counter> for Late {
+    type Record = u64;
+    type Worker = Silent;
+    const NAME: &'static str = "late";
+
+    fn note(&mut self, _tx: &TxView<'_, Counter>) {}
+    fn extract(&mut self, _s: &u64, _out: &mut Vec<u64>) {}
+    fn full(&mut self, _s: &u64, _keys: &Keys, _out: &mut Vec<u64>) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    fn route(r: &u64) -> Route {
+        Route::To(*r)
+    }
+    fn worker(&self) -> Silent {
+        Silent
+    }
+}
+
+/// One plugin's full set is about its own workers: another plugin's worker with the same index keeps its alerts.
+#[test]
+fn one_plugins_full_set_leaves_another_plugins_alerts_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut dapp = Counter::new(3);
+    let options = HostOptions {
+        batch: 1,
+        effects: Some(dir.path().to_path_buf()),
+    };
+    let plugins: Vec<Box<dyn rise_engine::host::Hosted<Counter>>> = vec![
+        Box::new(Slot::<Counter, _>::new(Raising, self::options(1))),
+        Box::new(Slot::<Counter, _>::new(Late, self::options(1))),
+    ];
+    Host::start(plugins, &options, &mut dapp).unwrap().finish();
+    let alerts = written(dir.path(), "alerts.jsonl");
+    assert!(
+        alerts.iter().all(|line| line["active"] == true),
+        "{alerts:?}"
+    );
+    assert_eq!(on(&alerts).len(), 2, "{alerts:?}");
+}

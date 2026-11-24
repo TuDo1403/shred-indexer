@@ -15,7 +15,7 @@ use rise_plugin::{Alert, At, Effects, Frame, Intent, Worker};
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
-use super::effects::Dispatch;
+use super::{alerts::Owner, effects::Dispatch};
 use crate::{latency::Histogram, live::Live};
 
 /// What the queue carries: the rows one call of a worker raised, or all it holds, with the doubt in force.
@@ -28,7 +28,7 @@ pub(super) struct Rows<O> {
     pub(super) suspect: Option<At>,
     /// Which worker raised the effects below, and where in the stream: what the dispatch keys alerts by and
     /// reads the block of for intents.
-    pub(super) worker: usize,
+    pub(super) worker: Owner,
     pub(super) at: At,
     /// What the worker raised besides rows. In a full set, all it holds.
     pub(super) intents: Vec<Intent>,
@@ -42,7 +42,8 @@ pub(super) type Stamp = (Instant, At, Instant);
 /// What a worker hands to the consumer: its queue, and whether it has dropped a message.
 #[derive(Debug)]
 pub(super) struct Outbox<O> {
-    /// Which of its plugin's workers this is.
+    /// The plugin this worker is of, and which of its workers this is.
+    plugin: &'static str,
     pub(super) index: usize,
     queue: SyncSender<Rows<O>>,
     /// The counters the status line reads.
@@ -68,8 +69,14 @@ pub(super) struct Outbox<O> {
 }
 
 impl<O> Outbox<O> {
-    pub(super) fn new(index: usize, queue: SyncSender<Rows<O>>, live: Arc<Live>) -> Self {
+    pub(super) fn new(
+        plugin: &'static str,
+        index: usize,
+        queue: SyncSender<Rows<O>>,
+        live: Arc<Live>,
+    ) -> Self {
         Self {
+            plugin,
             index,
             queue,
             live,
@@ -110,7 +117,7 @@ impl<O> Outbox<O> {
                 rows: std::mem::take(&mut fx.out),
                 full: false,
                 suspect,
-                worker: self.index,
+                worker: (self.plugin, self.index),
                 at,
                 intents: std::mem::take(&mut fx.intents),
                 alerts: std::mem::take(&mut fx.alerts),
@@ -159,7 +166,7 @@ impl<O> Outbox<O> {
             rows: std::mem::take(&mut fx.out),
             full: true,
             suspect,
-            worker: self.index,
+            worker: (self.plugin, self.index),
             at,
             intents: std::mem::take(&mut fx.intents),
             alerts: std::mem::take(&mut fx.alerts),
@@ -200,7 +207,7 @@ impl<O> Outbox<O> {
             rows: std::mem::take(&mut fx.out),
             full: true,
             suspect: self.suspect,
-            worker: self.index,
+            worker: (self.plugin, self.index),
             at,
             intents: Vec::new(),
             alerts: std::mem::take(&mut fx.alerts),
@@ -360,7 +367,7 @@ mod tests {
     #[test]
     fn a_full_set_carries_the_doubt_the_shard_holds() {
         let (queue, taken) = sync_channel(4);
-        let mut outbox = Outbox::new(0, queue, Arc::new(Live::default()));
+        let mut outbox = Outbox::new("test", 0, queue, Arc::new(Live::default()));
         let mut fx = Effects::default();
         let at = At { block: 7, tx: 1 };
         outbox.full(&Empty, &mut fx, At { block: 8, tx: 0 }, Some(at));
@@ -376,7 +383,7 @@ mod tests {
             rows: vec![row],
             full: true,
             suspect: None,
-            worker: 0,
+            worker: ("test", 0),
             at: At { block: 0, tx: 0 },
             intents: Vec::new(),
             alerts: Vec::new(),

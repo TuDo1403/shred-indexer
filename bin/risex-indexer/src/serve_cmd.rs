@@ -109,6 +109,10 @@ pub(crate) struct ServeArgs {
     /// How many shards the monitor splits the accounts into.
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
+    /// Plugins to run, by name, separated by commas (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on.
+    /// Unset: none beyond that.
+    #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_delimiter = ',', value_parser = risex_indexer::plugins::parse)]
+    pub(crate) plugins_enabled: Vec<String>,
     /// The monitor's feed ring, for readers in other processes (`run --feed`); put it on a memory volume.
     /// Unset: no feed.
     #[arg(long, env = "FEED__PATH", value_name = "FEED__PATH")]
@@ -145,14 +149,17 @@ impl ServeArgs {
     /// The arguments `run` would get from the flags matching these settings: the data directory's layout,
     /// `--import` (used only when the directory is empty) and today's defaults for the rest.
     pub(crate) fn run_args(&self) -> eyre::Result<RunArgs> {
-        if self.feed_path.is_some() && !self.monitor_enabled {
-            bail!("FEED__PATH is set and MONITOR__ENABLED is false: the feed is the monitor's");
+        let risk =
+            self.monitor_enabled || risex_indexer::plugins::enabled(&self.plugins_enabled, "risk");
+        if self.feed_path.is_some() && !risk {
+            bail!(
+                "FEED__PATH is set and MONITOR__ENABLED is false, with no risk in PLUGINS__ENABLED: the feed is the monitor's"
+            );
         }
         if self.data_dir.as_os_str().is_empty() {
             bail!("DATA__DIR is empty");
         }
         let data = self.data();
-        let monitor = self.monitor_enabled;
         Ok(RunArgs {
             config: self.app_env.config.into(),
             snapshot: Some(data.snapshot()),
@@ -168,11 +175,12 @@ impl ServeArgs {
             versions: self.app_env.versions.into(),
             log_segment_blocks: 1_000,
             log_queue: 600,
-            monitor,
+            monitor: self.monitor_enabled,
+            plugin: self.plugins_enabled.clone(),
             shards: self.monitor_shards,
             monitor_no_wake: false,
             monitor_queue: 1_024,
-            monitor_out: monitor.then(|| data.out().join("verdicts.jsonl")),
+            monitor_out: risk.then(|| data.out().join("verdicts.jsonl")),
             monitor_batch: 32,
             feed: self.feed_path.clone(),
             feed_size: self.feed_size_mb << 20,
@@ -188,11 +196,12 @@ impl ServeArgs {
 }
 
 /// Sections whose variables are `serve`'s: a name in one of them that `serve` does not know is a misspelling.
-const SECTIONS: [&str; 7] = [
+const SECTIONS: [&str; 8] = [
     "RPC__",
     "DATA__",
     "LISTEN__",
     "MONITOR__",
+    "PLUGINS__",
     "FEED__",
     "INDEX__",
     "API__",
@@ -443,7 +452,7 @@ mod tests {
     fn every_setting_maps_onto_the_flag_run_would_get() {
         let serve_urls = &URLS[..2];
         let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 7] = [
+        let rows: [(&[&str], &[&str]); 9] = [
             // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
             // yet carry. A cause is then recorded and gone past, and the state is condemned.
             (
@@ -452,6 +461,12 @@ mod tests {
             ),
             (&[], &["--monitor"]),
             (&["--monitor-shards=4"], &["--monitor", "--shards=4"]),
+            // PLUGINS__ENABLED is `--plugin`, once for each name in the comma-separated list.
+            (&["--plugins-enabled=risk"], &["--monitor", "--plugin=risk"]),
+            (
+                &["--plugins-enabled=risk,risk"],
+                &["--monitor", "--plugin=risk", "--plugin=risk"],
+            ),
             (
                 &["--feed-path=/feed/updates.ring", "--feed-size-mb=128"],
                 &[
@@ -501,12 +516,44 @@ mod tests {
             .collect();
         let (s, r) = both(&serve, &run);
         assert_eq!(s, r);
+        // Risk by name alone is the monitor, output included.
+        let serve = [
+            serve_urls,
+            &["--monitor-enabled=false", "--plugins-enabled=risk"],
+        ]
+        .concat();
+        let run = [run_urls, &LAYOUT, &["--plugin=risk"]].concat();
+        let (s, r) = both(&serve, &run);
+        assert_eq!(s, r);
+    }
+
+    /// A plugin the binary does not have, and options given to one that takes none, are refused where the flag
+    /// is read, with what is known.
+    #[test]
+    fn a_plugin_that_is_unknown_or_given_options_is_refused_with_what_is_known() {
+        let run = |plugin: &str| {
+            let args = [
+                "x",
+                "run",
+                "--config=c",
+                "--ws=ws://n",
+                "--rpc=http://n",
+                "--snapshot=s",
+                "--out-snapshot=s",
+                "--out=o",
+                "--plugin",
+                plugin,
+            ];
+            Cli::try_parse_from(args).unwrap_err().to_string()
+        };
+        assert!(run("funding").contains("the plugins are risk"));
+        assert!(run("risk:shards=2").contains("--shards"));
     }
 
     /// The documented table: every variable, its flag and its default.
     #[test]
     fn every_variable_is_documented_with_its_default() {
-        let table: [(&str, Option<&str>); 13] = [
+        let table: [(&str, Option<&str>); 14] = [
             ("APP_ENV", Some("mainnet")),
             ("RPC__HTTP_URL", None),
             ("RPC__WS_URL", None),
@@ -514,6 +561,7 @@ mod tests {
             ("LISTEN__METRICS", Some("0.0.0.0:9090")),
             ("MONITOR__ENABLED", Some("true")),
             ("MONITOR__SHARDS", Some("1")),
+            ("PLUGINS__ENABLED", None),
             ("FEED__PATH", None),
             ("FEED__SIZE_MB", Some("64")),
             ("INDEX__ENABLED", Some("false")),

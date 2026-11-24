@@ -211,6 +211,12 @@ struct RunArgs {
     /// what changes. The loop never waits for it.
     #[arg(long)]
     monitor: bool,
+    /// Run a plugin by name (repeatable). `risk` is what `--monitor` is, and keeps its own flags (`--shards`,
+    /// `--monitor-batch`, `--monitor-queue`, `--monitor-out`, `--monitor-no-wake`); a plugin's options are not
+    /// given here. What a plugin asks to be sent and the alerts it raises are written to `intents.jsonl` and
+    /// `alerts.jsonl` under `--out`, each when its first line is.
+    #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse)]
+    plugin: Vec<String>,
     /// With `--monitor`, how many shards the accounts are split into.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     shards: u64,
@@ -510,7 +516,8 @@ async fn live_run(
         sealed_queue: SEALED_QUEUE,
         pending_thread: true,
     };
-    let monitor = args.monitor.then(|| MonitorOptions {
+    let risk = args.monitor || risex_indexer::plugins::enabled(&args.plugin, "risk");
+    let monitor = risk.then(|| MonitorOptions {
         shards: usize::try_from(args.shards).unwrap_or(1),
         wake: !args.monitor_no_wake,
         queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
@@ -524,6 +531,7 @@ async fn live_run(
     let glue = Arc::new(
         RisexGlue::new(ctx.books.clone(), ctx.emitters.clone(), versions)
             .with_monitor(monitor)
+            .with_effects(Some(args.out.clone()))
             .with_exact(exact),
     );
     let state_changes = if glue.settles_marks() {

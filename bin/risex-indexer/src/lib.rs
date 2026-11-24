@@ -8,6 +8,7 @@ pub mod glue;
 mod grid;
 pub mod import;
 pub mod monitor;
+pub mod plugins;
 pub mod scan;
 pub mod start;
 mod storage;

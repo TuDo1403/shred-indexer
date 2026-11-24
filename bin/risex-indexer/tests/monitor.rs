@@ -136,7 +136,9 @@ async fn run_over(
         source,
         shreds,
         &options.run,
-        glue(NoGrids).with_monitor(options.monitor.clone()),
+        glue(NoGrids)
+            .with_monitor(options.monitor.clone())
+            .with_effects(Some(dir.to_path_buf())),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,
@@ -182,6 +184,9 @@ async fn changes_reach_the_consumer_with_their_position() {
     // Every pending transaction was detected on; the time from a shred is taken only once the run is
     // sealing from shreds, which it has not started to do in a run this short.
     assert_eq!(monitor.detect.count, 3);
+    // The risk plugin raises no intent and no alert, so a run with effects on writes neither file.
+    assert!(!dir.path().join("intents.jsonl").exists());
+    assert!(!dir.path().join("alerts.jsonl").exists());
 }
 
 #[tokio::test(start_paused = true)]

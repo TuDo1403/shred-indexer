@@ -68,6 +68,9 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 - `--snapshot-every N` (default 600; 0 writes at the end only); `--history-every N` (default 3,600; needs
   `--log`; 0 writes none); `--log-segment-blocks N` (default 1,000); `--log-queue N` (default 600).
 - `--seconds N`: a time limit; it counts as the first stop signal, never as the second (`main.rs::signals`).
+- `--plugin NAME` (repeatable; `PLUGINS__ENABLED` for `serve`): `risk` is `--monitor`, and its options stay its flags; a plugin's options are
+  not given in the name (`src/plugins.rs`: the table, one row each). Intents and alerts the plugins raise are written to `intents.jsonl`
+  and `alerts.jsonl` under `--out`, each at its first line.
 - `--monitor`, with `--shards N` (default 1, at most 256), `--monitor-batch N` (default 32),
   `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`, and `--feed F` with `--feed-size N` (default 64 MiB; both need `--monitor`) and `--feed-full-every N` (default 10; needs `--feed`; 0 writes none): every update the monitor's publisher emits is also written into a ring in F for readers in other processes, and the sealed side writes every N sealed blocks the full set of its own state beside it, `F.full`, so that a reader can start late or recover from a lap (`crates/rise/rise-feed/DESIGN.md`; `rise-engine/src/sealed/snapshots.rs`).
 
@@ -98,6 +101,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `src/start.rs` | The engine's `find_start` and `choose_start` bound to RISEx's reducer and the labels of its log. |
 | `rise-engine/src/sealed/snapshots.rs` | `SealedSide::snapshots` and the snapshot writers (`write_snapshot`, `write_history_snapshot`, `reap`). |
 | `src/monitor.rs` | `MonitorOptions` (the monitor's settings) and the plugin and host options they make. |
+| `src/plugins.rs` | The table of plugins `--plugin` takes, and its parser. |
 | `rise-engine/src/host/` | `Host`: batching, the doubt, the seal order, `Slot` (a plugin's workers, direct or threads, queues, overflow and rebuild), the outbox and consumer. |
 | `risex-risk/src/` | `Risk` (pending half), `RiskWorker` (`RiskOut`, the lines of the output), `Feed` (the ring's sink). |
 | `rise-engine/src/follow.rs` | `Digest`, `SealCheck` and the `follow` command's run. |

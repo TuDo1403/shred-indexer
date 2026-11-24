@@ -162,6 +162,9 @@ pub struct RisexGlue<B> {
     versions: Versions,
     /// Keeps the set of liquidatable accounts current on the pending state, when given.
     monitor: Option<MonitorOptions>,
+    /// Where the plugins' intents and alerts are written: `intents.jsonl` and `alerts.jsonl`, each when its
+    /// first line is.
+    effects: Option<PathBuf>,
     /// The storage layout files: with them a mark the reducer raises is set from the storage words of its
     /// shred or block (see [`Exact`]). Without them marks stay as the reducer leaves them.
     exact: Option<ExactFiles>,
@@ -176,6 +179,7 @@ impl<B> RisexGlue<B> {
             tracked,
             versions,
             monitor: None,
+            effects: None,
             exact: None,
             sealed: Mutex::default(),
         }
@@ -185,6 +189,13 @@ impl<B> RisexGlue<B> {
     #[must_use]
     pub fn with_monitor(mut self, monitor: Option<MonitorOptions>) -> Self {
         self.monitor = monitor;
+        self
+    }
+
+    /// The same, with the plugins' intents and alerts written under `dir`.
+    #[must_use]
+    pub fn with_effects(mut self, dir: Option<PathBuf>) -> Self {
+        self.effects = dir;
         self
     }
 
@@ -260,10 +271,12 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         // Only the pending side settles from a shred's words: the sealed side reads the node's storage.
         pending.exact = self.load_exact(&pending.state)?;
         self.sealed().exact = self.load_exact(&sealed.state)?;
-        self.monitor
-            .as_ref()
-            .map(MonitorOptions::plugins)
-            .transpose()
+        let Some(monitor) = &self.monitor else {
+            return Ok(None);
+        };
+        let mut plugins = monitor.plugins()?;
+        plugins.options.effects.clone_from(&self.effects);
+        Ok(Some(plugins))
     }
 
     /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of tracked

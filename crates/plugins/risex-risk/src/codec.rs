@@ -35,8 +35,9 @@ const LEG_INPUT: usize = LEG - 4;
 const RECORD: u8 = 1;
 const MARKET: u8 = 2;
 
-/// Why a payload is not a record.
-type Why = &'static str;
+/// A payload that is not a record: no more is said, so that the decoder's results are as small as the values.
+#[derive(Debug)]
+struct Bad;
 
 impl Codec for RiskItem {
     const MAX_BYTES: usize = RECORD_HEAD + LEG * MAX_LEGS;
@@ -70,16 +71,19 @@ impl Codec for RiskItem {
         let item = match kind {
             RECORD => get.record().map(Self::Record),
             MARKET => get.market().map(Self::Market),
-            _ => Err("not a kind of the risk plugin"),
+            _ => Err(Bad),
         };
         // What is left is the padding to the next word.
         item.and_then(|item| {
             if get.0.len() >= 8 || get.0.iter().any(|&b| b != 0) {
-                return Err("padding is not zero, or longer than a word");
+                return Err(Bad);
             }
             Ok(item)
         })
-        .map_err(|why| Malformed { kind, why })
+        .map_err(|Bad| Malformed {
+            kind,
+            why: "not a record of the risk plugin's format",
+        })
     }
 }
 
@@ -188,53 +192,53 @@ const fn unknown_tag(unknown: Unknown) -> u8 {
 struct Get<'a>(&'a [u8]);
 
 impl Get<'_> {
-    fn take(&mut self, n: usize) -> Result<&[u8], Why> {
-        let (head, rest) = self.0.split_at_checked(n).ok_or("too short")?;
+    fn take(&mut self, n: usize) -> Result<&[u8], Bad> {
+        let (head, rest) = self.0.split_at_checked(n).ok_or(Bad)?;
         self.0 = rest;
         Ok(head)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], Why> {
-        self.take(N)?.try_into().map_err(|_| "too short")
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], Bad> {
+        self.take(N)?.try_into().map_err(|_| Bad)
     }
 
-    fn byte(&mut self) -> Result<u8, Why> {
+    fn byte(&mut self) -> Result<u8, Bad> {
         Ok(self.array::<1>()?[0])
     }
 
-    fn flag(&mut self) -> Result<bool, Why> {
+    fn flag(&mut self) -> Result<bool, Bad> {
         match self.byte()? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err("a flag is neither 0 nor 1"),
+            _ => Err(Bad),
         }
     }
 
-    fn zeros(&mut self, n: usize) -> Result<(), Why> {
+    fn zeros(&mut self, n: usize) -> Result<(), Bad> {
         if self.take(n)?.iter().all(|&b| b == 0) {
             Ok(())
         } else {
-            Err("bytes that are zero in the format are not")
+            Err(Bad)
         }
     }
 
-    fn u256(&mut self) -> Result<U256, Why> {
+    fn u256(&mut self) -> Result<U256, Bad> {
         Ok(U256::from_le_bytes(self.array::<32>()?))
     }
 
-    fn i256(&mut self) -> Result<I256, Why> {
+    fn i256(&mut self) -> Result<I256, Bad> {
         Ok(I256::from_le_bytes(self.array::<32>()?))
     }
 
-    fn mode(&mut self) -> Result<MarginMode, Why> {
+    fn mode(&mut self) -> Result<MarginMode, Bad> {
         match self.byte()? {
             0 => Ok(MarginMode::Cross),
             1 => Ok(MarginMode::Isolated),
-            _ => Err("not a margin mode"),
+            _ => Err(Bad),
         }
     }
 
-    fn market(&mut self) -> Result<MarketRow, Why> {
+    fn market(&mut self) -> Result<MarketRow, Bad> {
         Ok(MarketRow {
             market: u16::from_le_bytes(self.array()?),
             mark: if self.flag()? {
@@ -249,7 +253,7 @@ impl Get<'_> {
         })
     }
 
-    fn record(&mut self) -> Result<RiskRecord, Why> {
+    fn record(&mut self) -> Result<RiskRecord, Bad> {
         let user = u32::from_le_bytes(self.array()?);
         let address = Address::from(self.array::<20>()?);
         let active = self.flag()?;
@@ -261,7 +265,7 @@ impl Get<'_> {
         };
         let count = usize::from(u16::from_le_bytes(self.array()?));
         if count > MAX_LEGS {
-            return Err("more legs than a record may have");
+            return Err(Bad);
         }
         let mut legs = Vec::with_capacity(count);
         for _ in 0..count {
@@ -276,7 +280,7 @@ impl Get<'_> {
         })
     }
 
-    fn leg(&mut self) -> Result<Leg, Why> {
+    fn leg(&mut self) -> Result<Leg, Bad> {
         let market = u16::from_le_bytes(self.array()?);
         let margin_mode = self.mode()?;
         let input = match self.byte()? {
@@ -291,7 +295,7 @@ impl Get<'_> {
                     _ => Unknown::Credit,
                 })
             }
-            _ => return Err("not an input tag"),
+            _ => return Err(Bad),
         };
         Ok(Leg {
             market,
@@ -300,7 +304,7 @@ impl Get<'_> {
         })
     }
 
-    fn input(&mut self) -> Result<LegInput, Why> {
+    fn input(&mut self) -> Result<LegInput, Bad> {
         let position = Position {
             size: i128::from_le_bytes(self.array()?),
             quote: i128::from_le_bytes(self.array()?),

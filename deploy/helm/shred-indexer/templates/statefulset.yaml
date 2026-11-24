@@ -97,6 +97,25 @@ spec:
         - name: feed
           mountPath: /feed
         {{- end }}
+      {{- if .Values.indexSidecar.enabled }}
+      # The account index builder as a process of its own (INDEX__ENABLED is off by default: the in-process builder
+      # was not shown to leave the live loop alone). It reads the segments the indexer seals and keeps /data/log/index,
+      # which the history service reads. Never beside INDEX__ENABLED=true: one writer of the store.
+      - name: index
+        image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
+        imagePullPolicy: {{ .Values.imagePullPolicy | default "IfNotPresent" }}
+        args: ["index", "--log", "/data/log"]
+        {{- with .Values.indexSidecar.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        env:
+        - name: RUST_LOG
+          value: info
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      {{- end }}
       {{- if .Values.feed.enabled }}
       volumes:
       # The feed's ring is rewritten at the indexer's pace and nothing in it outlives a stop: memory.

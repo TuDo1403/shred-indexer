@@ -8,8 +8,9 @@ How to run, watch, restart and upgrade `shred-indexer serve` (and, by hand, `run
 
 One process, `shred-indexer serve`, configured by environment variables, with one volume at `/data`. It follows RISE
 mainnet: it catches up from sealed blocks, then applies shreds as they arrive; every 600 sealed blocks it writes the
-sealed state to `/data/state.snap`; it keeps the event log (`/data/log`) and, on threads of the same process, the
-account index and (when `API__LISTEN` is set) the account history service. One port, 9090, serves `GET /livez`,
+sealed state to `/data/state.snap`; it keeps the event log (`/data/log`) and, when `API__LISTEN` is set, serves the account history from it. The account index
+that service reads is built by a second process on the same volume (the `index` service of the compose file, the `index`
+container of the chart): `INDEX__ENABLED`, the builder on a thread of this process, is off by default (below). One port, 9090, serves `GET /livez`,
 `GET /healthz` and `GET /metrics` (Prometheus).
 
 It is a single instance: two processes on the same `/data` are refused (a lock file).
@@ -27,6 +28,7 @@ docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d   
 docker compose -f deploy/compose.yaml logs -f indexer                                # what it is doing
 curl -s localhost:9184/healthz                                                       # importing, starting..., ok
 docker compose -f deploy/compose.yaml restart indexer                                # resumes; never imports again
+# the stack also runs `index`, the account index builder, as a process of its own
 ```
 
 Nothing has to be in the volume. An empty `/data` imports the chain's state at its newest block from `RPC__HTTP_URL`
@@ -41,7 +43,7 @@ Nothing has to be in the volume. An empty `/data` imports the chain's state at i
 | `LISTEN__METRICS` | `0.0.0.0:9090` | `/livez`, `/healthz`, `/metrics`: no authentication, do not publish |
 | `MONITOR__ENABLED`, `MONITOR__SHARDS` | `true`, `1` | the liquidatable-account monitor (1 to 256 shards) |
 | `FEED__PATH`, `FEED__SIZE_MB` | unset (no feed), `64` | the monitor's feed ring (section 15); put it on a memory volume |
-| `INDEX__ENABLED` | `true` | the account index builder, on a thread of the process, one pass a minute |
+| `INDEX__ENABLED` | `false` | the account index builder on a thread of this process, one pass a minute. **Off**: it was not shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so `shred-indexer index --log /data/log` runs as a second container instead. Never both: one writer of the store. Its metrics (`index_*`) are 0 while it is off |
 | `API__LISTEN` | unset (no service) | the account history service (section 16), for example `0.0.0.0:8080`; its port answers `503 starting` until the index exists |
 | `RECOVERY__REIMPORT`, `RECOVERY__REIMPORTS_PER_DAY` | `false`, `3` | what a stop on a cause does (below) |
 | `RUST_LOG` | `info` | the log filter; one that does not parse is an error at start |
@@ -50,7 +52,7 @@ A variable that is set but invalid (`MONITOR__SHARDS=0`, `FEED__SIZE_MB=abc`, `A
 an error that names it; nothing falls back to a default. Each variable also has a flag of the same name in kebab case
 (`--monitor-shards`), which wins over it. The snapshot interval, queue sizes and the health limits are `run`'s
 defaults: they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history
-port stays `503 starting` unless another process builds `log/index`. One flag has no variable on purpose and is hidden
+port stays `503 starting` until a process builds `log/index` (the `index` container). One flag has no variable on purpose and is hidden
 from `--help`: `serve --on-error=continue` records a cause and goes on past it with the state condemned, for
 verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment.
 

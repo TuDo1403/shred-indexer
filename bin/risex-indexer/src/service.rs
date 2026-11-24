@@ -19,6 +19,7 @@ use std::{
 
 use eyre::WrapErr;
 use risex_history::{Coverage, Stop};
+use risex_index::INDEX_DIR;
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
@@ -61,14 +62,18 @@ impl DataDir {
     }
 
     /// Whether the directory is truly empty as far as a start is concerned: no snapshot and nothing in the log
-    /// directory but the lock this process holds. Anything unreadable counts as something there: an import
-    /// must never be the answer to a directory that could not be looked at.
+    /// directory but the lock this process holds and the index store, which a second container (`shred-indexer
+    /// index`) makes the moment it starts and which is derived from segments that are not there. Anything
+    /// unreadable counts as something there: an import must never be the answer to a directory that could not
+    /// be looked at.
     pub fn is_empty(&self) -> bool {
         if self.snapshot().exists() {
             return false;
         }
         match std::fs::read_dir(self.log()) {
-            Ok(mut entries) => entries.all(|entry| entry.is_ok_and(|e| e.file_name() == "LOCK")),
+            Ok(mut entries) => entries.all(|entry| {
+                entry.is_ok_and(|e| e.file_name() == "LOCK" || e.file_name() == INDEX_DIR)
+            }),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         }
     }

@@ -31,6 +31,15 @@ storage:
   # The event log grows about 400 GB a year (13 MB per 1,000 blocks, plus the history snapshots and the index:
   # docs/operations.md section 12). 500Gi is about a year with room for the index; a gp3 volume can be grown in place.
   size: 500Gi
+# The account index builder as a second container of the pod, on the same volume.
+indexSidecar:
+  enabled: true
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
 # The monitor's feed ring, for readers in other processes. No such reader runs in the cluster yet.
 feed:
   enabled: false
@@ -48,8 +57,11 @@ env:
   value: /data
 - name: LISTEN__METRICS
   value: "0.0.0.0:9090"
+# Off: the index builder is the `index` container below. The in-process one (true) was not shown to leave the live
+# loop alone (docs/audit/2026-11-one-command-service.md); measure it on the cluster before turning it on, and
+# never with the container.
 - name: INDEX__ENABLED
-  value: "true"
+  value: "false"
 - name: API__LISTEN
   value: "0.0.0.0:8080"
 # A stop on a cause parks the pod (alive, not ready, /healthz says why). "true" imports the chain's state again

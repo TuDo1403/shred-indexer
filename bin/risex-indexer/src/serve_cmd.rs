@@ -110,8 +110,10 @@ pub(crate) struct ServeArgs {
     /// The feed ring's size, in MiB.
     #[arg(long, env = "FEED__SIZE_MB", value_name = "FEED__SIZE_MB", default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
     pub(crate) feed_size_mb: u64,
-    /// Keep the index store under `log/index` current on a thread of the process (`index`).
-    #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED", default_value_t = true, action = ArgAction::Set)]
+    /// Keep the index store under `log/index` current on a thread of this process. Off by default: it was not
+    /// shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so the builder runs as a
+    /// second container (`shred-indexer index --log <DATA__DIR>/log`) unless this is turned on.
+    #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED", default_value_t = false, action = ArgAction::Set)]
     pub(crate) index_enabled: bool,
     /// Serve the account history here (`api`), for example `0.0.0.0:8080`. Unset: no history service.
     #[arg(long, env = "API__LISTEN", value_name = "API__LISTEN")]
@@ -445,7 +447,7 @@ mod tests {
             ("MONITOR__SHARDS", Some("1")),
             ("FEED__PATH", None),
             ("FEED__SIZE_MB", Some("64")),
-            ("INDEX__ENABLED", Some("true")),
+            ("INDEX__ENABLED", Some("false")),
             ("API__LISTEN", None),
             ("RECOVERY__REIMPORT", Some("false")),
             ("RECOVERY__REIMPORTS_PER_DAY", Some("3")),

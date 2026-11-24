@@ -520,3 +520,27 @@ async fn a_signal_during_an_import_ends_the_service_at_once() {
     assert!(began.elapsed() < Duration::from_secs(5));
     assert!(!data.snapshot().exists());
 }
+
+/// What an empty data directory is to a start: the lock this process holds, and the index store a second container
+/// (`shred-indexer index`, the default way to build the index) makes in the log directory as soon as it starts,
+/// possibly before this process looks. Nothing else: a snapshot, a segment, a stop or an anchor is something.
+#[test]
+fn only_the_lock_and_an_empty_index_make_an_empty_data_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir(dir.path().to_owned());
+    assert!(data.is_empty());
+    std::fs::create_dir_all(data.log().join("index")).unwrap();
+    std::fs::write(data.log().join("LOCK"), "").unwrap();
+    std::fs::write(data.log().join("index").join("CURRENT"), "x").unwrap();
+    assert!(data.is_empty());
+    for something in ["coverage.json", "open.rxl"] {
+        let marked = tempfile::tempdir().unwrap();
+        let data = DataDir(marked.path().to_owned());
+        std::fs::create_dir_all(data.log()).unwrap();
+        std::fs::write(data.log().join(something), "").unwrap();
+        assert!(!data.is_empty(), "{something}");
+    }
+    let snap = tempfile::tempdir().unwrap();
+    std::fs::write(DataDir(snap.path().to_owned()).snapshot(), "").unwrap();
+    assert!(!DataDir(snap.path().to_owned()).is_empty());
+}

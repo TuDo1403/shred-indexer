@@ -7,6 +7,7 @@ pub mod glue;
 pub mod latency;
 pub mod live;
 pub mod metrics;
+pub mod options;
 pub mod progress;
 pub mod recovery;
 pub mod start;

@@ -276,12 +276,7 @@ impl Status {
 
     /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters,
     /// and the label of the contracts it implements. The first call wins.
-    pub fn attach(
-        &self,
-        progress: Arc<Progress>,
-        live: Option<Arc<Live>>,
-        contracts_label: &str,
-    ) {
+    pub fn attach(&self, progress: Arc<Progress>, live: Option<Arc<Live>>, contracts_label: &str) {
         let _ = self.progress.set(progress);
         let _ = self.contracts_label.set(contracts_label.to_owned());
         if let Some(live) = live {

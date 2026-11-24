@@ -67,12 +67,8 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
 
     /// Everything in `block`, just applied to `sealed`, that makes the sealed state untrustworthy, in the
     /// order of their transactions where that is known. `since` counts what `apply` reported before the block.
-    fn causes(
-        &self,
-        sealed: &D,
-        block: &Block,
-        since: Since,
-    ) -> impl Future<Output = Vec<Stopped>>;
+    fn causes(&self, sealed: &D, block: &Block, since: Since)
+    -> impl Future<Output = Vec<Stopped>>;
 
     /// Settles what the events of `block` could not say, from the node at the end of the block. A failure
     /// leaves things as they are: it is not a cause.

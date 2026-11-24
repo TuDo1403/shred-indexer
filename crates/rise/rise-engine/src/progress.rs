@@ -1,6 +1,6 @@
 //! What the sealed side tells the pending side beyond the channel.
 
-use std::sync::atomic::{AtomicU64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// A block and a transaction index that are set once, by the sealed side, and read by anyone without waiting:
 /// the pending thread reads them at every seal, and the status listener at every scrape, and neither may hold

@@ -41,10 +41,7 @@ pub struct Start<S> {
 
 /// Opens the history of the log directory `log`: `Ok(None)` for a directory with no segments yet, a new log
 /// and not a problem; `Err` with why when the log is there and cannot be read.
-fn open_history<D: Dapp>(
-    log: &Path,
-    labels: &[&str],
-) -> Result<Option<History<D>>, HistoryError> {
+fn open_history<D: Dapp>(log: &Path, labels: &[&str]) -> Result<Option<History<D>>, HistoryError> {
     if !log.join(rise_log::SEGMENTS_DIR).exists() {
         return Ok(None);
     }

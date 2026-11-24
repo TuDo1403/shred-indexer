@@ -62,16 +62,22 @@ names. Every task ends with: `cargo clippy --locked --workspace --all-targets --
 `scripts/check-gate.sh`), and a commit per concern. "Proofs" lists what else must give 0 differences; the
 commands are in the table at the end of this phase.
 
-### Task 0: Base on plan 38
+### Task 0: Base on main (plan 38's service, contracts v0.1.31)
 
-**Files:** none of the program's; a merge commit.
+**Files:** a merge commit; `docs/audit/2026-11-converge-baseline.md`.
 
-- [ ] **Step 1:** When the session on `tudo/serve-4c976e` has ended, `git merge --no-ff tudo/serve-4c976e` into
-  `tudo/converge-39`. Conflicts are possible only in `docs/`; keep both sides.
-- [ ] **Step 2:** `cargo nextest run --locked --workspace`: all pass. Rerun `scripts/gate-local.sh HEAD` and add
-  the post-merge row to `docs/audit/2026-11-converge-baseline.md` (source lines per package, test count).
-- [ ] **Step 3:** Link the data: `ln -s /Users/tudo/repo/rise/risex-indexer/data data` and the same for
-  `recordings` (both are git-ignored). Commit the baseline row.
+- [ ] **Step 1:** `git merge --no-ff origin/main` (bef13da: #28 the service, #29 contracts v0.1.31 with delist)
+  into `tudo/converge-39`. Main's edits land in tasks 1–6's paths and names; no old path or crate name returns.
+  `crates/rise/*` stays free of RISEx: `REDUCED_TAGS` joins `CONTRACTS_TAG` in `risex-state`;
+  `rise_log::Reader::coverage_of` and `coverage_except` take `&[&str]` as on main; `rise_history::History::open`
+  takes the label set from its caller in place of one label. Main's pinned values (reducer version, error texts,
+  snapshot bytes, `audit/mirror.lock` hashes) are kept byte for byte.
+- [ ] **Step 2:** clippy and nextest pass; the test count is the pre-merge head's plus the tests main added;
+  `scripts/check-layers.sh` passes.
+- [ ] **Step 3:** Proofs 1a, 1b, 2, 3a, 6a, 6b and 6e with base = bef13da (its paths and package names) and
+  head = the merge: 0 differences. The gate on bef13da and the merge.
+- [ ] **Step 4:** Add the post-merge rows to `docs/audit/2026-11-converge-baseline.md` (bef13da and the merge:
+  source lines per package, test count, gate); later tasks measure against them. Commit.
 
 ### Task 1: Directories (a pure move)
 

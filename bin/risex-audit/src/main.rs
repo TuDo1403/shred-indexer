@@ -163,6 +163,7 @@ async fn main() -> eyre::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&index::tx(&args)?)?);
                 Ok(true)
             }
+            IndexCommand::History(args) => index::print_history(&index::history(&args)?),
             IndexCommand::Check(args) => {
                 let report = index::check(&args)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);

@@ -29,7 +29,7 @@ fn locked(lines: (u32, u32), name: &str) -> LockEntry {
         lines,
         name: name.into(),
         fingerprint: fingerprint(&extract(LIB, lines, name).unwrap()),
-        rust: "crates/risex-state/src/sol/l.rs::f".into(),
+        rust: "crates/risex/risex-state/src/sol/l.rs::f".into(),
     }
 }
 
@@ -139,7 +139,7 @@ impl Position {\n    /// @sol :3 K\n    pub fn apply(&mut self) {\n        // @s
 
 /// A source tree with one cited file, where the command looks for it.
 fn rust_tree(root: &Path) {
-    let dir = root.join("crates/risex-state/src/sol");
+    let dir = root.join("crates/risex/risex-state/src/sol");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("l.rs"), RUST).unwrap();
 }
@@ -149,7 +149,7 @@ fn citations_are_read_with_and_without_the_module_file() {
     let root = tempfile::tempdir().unwrap();
     rust_tree(root.path());
     let cite = |item: &str, sol_file: &str, lines, name: &str| Citation {
-        rust_file: "crates/risex-state/src/sol/l.rs".into(),
+        rust_file: "crates/risex/risex-state/src/sol/l.rs".into(),
         rust_item: item.into(),
         sol_file: sol_file.into(),
         lines,
@@ -196,7 +196,7 @@ fn fixture(contracts: &Path, root: &Path) -> String {
     git(contracts, &["add", "."]);
     git(contracts, &["commit", "-q", "-m", "one"]);
     let pin = git(contracts, &["rev-parse", "HEAD"]);
-    let dir = root.join("crates/risex-state/src");
+    let dir = root.join("crates/risex/risex-state/src");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("l.rs"),
@@ -233,7 +233,10 @@ fn the_command_fails_at_the_pin_when_the_lock_differs() {
     // An empty lock: both citations are unlocked.
     let (code, out) = mirror(contracts.path(), root.path(), &[]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("crates/risex-state/src/l.rs::one"), "{out}");
+    assert!(
+        out.contains("crates/risex/risex-state/src/l.rs::one"),
+        "{out}"
+    );
 
     let (code, out) = mirror(contracts.path(), root.path(), &["--write"]);
     assert_eq!(code, Some(0), "{out}");
@@ -241,7 +244,7 @@ fn the_command_fails_at_the_pin_when_the_lock_differs() {
     assert_eq!(code, Some(0), "{out}");
 
     // A citation whose line is not the start of the item (Review Focus 4).
-    let file = root.path().join("crates/risex-state/src/l.rs");
+    let file = root.path().join("crates/risex/risex-state/src/l.rs");
     fs::write(
         &file,
         fs::read_to_string(&file).unwrap().replace(":10 f", ":11 f"),
@@ -249,7 +252,10 @@ fn the_command_fails_at_the_pin_when_the_lock_differs() {
     .unwrap();
     let (code, out) = mirror(contracts.path(), root.path(), &[]);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("crates/risex-state/src/l.rs::two"), "{out}");
+    assert!(
+        out.contains("crates/risex/risex-state/src/l.rs::two"),
+        "{out}"
+    );
     assert!(!out.contains("l.rs::one"), "{out}");
     // And `--write` refuses to lock it.
     let (code, _) = mirror(contracts.path(), root.path(), &["--write"]);
@@ -326,7 +332,7 @@ fn a_misplaced_or_malformed_citation_is_an_error() {
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("crates/risex-state/src");
+        let dir = root.path().join("crates/risex/risex-state/src");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("l.rs"), rust).unwrap();
         assert!(citations(root.path()).is_err(), "{why}");
@@ -350,7 +356,7 @@ fn a_dependency_that_the_remappings_dropped_is_missing_at_another_revision() {
     git(contracts.path(), &["add", "."]);
     git(contracts.path(), &["commit", "-q", "-m", "one"]);
     let pin = git(contracts.path(), &["rev-parse", "HEAD"]);
-    let src = root.path().join("crates/risex-state/src");
+    let src = root.path().join("crates/risex/risex-state/src");
     fs::create_dir_all(&src).unwrap();
     fs::write(
         src.join("l.rs"),

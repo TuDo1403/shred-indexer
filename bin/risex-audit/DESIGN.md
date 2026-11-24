@@ -150,7 +150,7 @@ account is counted by its reason; a number it knows where the chain reverts is a
 fails inside a batch is asked again alone before it counts as a revert. `--block` is the control: views of
 another block must differ ([views-verification](../../docs/audit/2026-11-views-verification.md)).
 
-**`mirror`** reads every `@sol` line under `crates/risex-state/src` and `crates/risex-views/src`, extracts
+**`mirror`** reads every `@sol` line under `crates/risex/risex-state/src` and `crates/risex/risex-views/src`, extracts
 the Solidity item declared at the cited line, and fingerprints it (16 hex digits of the Keccak-256 of the
 text without comments, whitespace collapsed). At the pinned commit every citation must extract and equal
 `audit/mirror.lock`, and the lock may hold nothing uncited (`bad`, `unlocked`, `stale`). At another revision

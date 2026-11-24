@@ -19,7 +19,10 @@ use clap::Args;
 use eyre::{WrapErr, bail, eyre};
 
 /// The directories scanned for citations, relative to the repository root.
-const SCANNED: [&str; 2] = ["crates/risex-state/src", "crates/risex-views/src"];
+const SCANNED: [&str; 2] = [
+    "crates/risex/risex-state/src",
+    "crates/risex/risex-views/src",
+];
 
 /// The lock file, relative to the repository root.
 const LOCK: &str = "audit/mirror.lock";

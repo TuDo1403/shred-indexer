@@ -10,8 +10,14 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+alloy = { workspace = true, features = ["std"] }
+eyre = "0.6"
+rise-order.workspace = true
 rise-plugin.workspace = true
+rise-source = { workspace = true, features = ["shred"] }
 serde.workspace = true
+tokio.workspace = true
+tracing = "0.1"
 
 [dev-dependencies]
 proptest = "1"

@@ -5,7 +5,6 @@ pub mod api;
 pub mod backfill;
 pub mod books;
 pub mod companions;
-pub mod drive;
 pub mod follow;
 mod grid;
 pub mod import;
@@ -22,5 +21,5 @@ pub mod start;
 pub mod status;
 mod storage;
 
-pub use rise_engine::latency;
+pub use rise_engine::{drive, latency};
 pub use risex_monitor::monitor;

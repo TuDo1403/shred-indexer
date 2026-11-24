@@ -3902,9 +3902,15 @@ dependencies = [
 name = "rise-engine"
 version = "0.1.0"
 dependencies = [
+ "alloy",
+ "eyre",
  "proptest",
+ "rise-order",
  "rise-plugin",
+ "rise-source",
  "serde",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

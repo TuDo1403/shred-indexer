@@ -4,7 +4,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use rise_feed::{
-    Mirror, Opened, ReadError, Reader, Step, Writer,
+    Mirror, Opened, ReadError, Reader, Reading, Step, Writer,
     frame::{Frame, MAX_FRAME},
     full::{full_path, write_full},
 };
@@ -244,8 +244,10 @@ fn a_lapped_mirror_rejoins_and_says_how_many_blocks_it_missed() {
         rig.commit(block);
     }
     assert!(matches!(mirror.step(), Err(ReadError::Lapped { .. })));
+    assert_eq!(mirror.reading(), Reading::Lapped);
     rig.full(38);
     mirror.rejoin(Duration::from_secs(5)).unwrap();
+    assert_eq!(mirror.reading(), Reading::Attached);
     assert!(matches!(
         mirror.opened(),
         Opened::Joined {
@@ -256,4 +258,5 @@ fn a_lapped_mirror_rejoins_and_says_how_many_blocks_it_missed() {
     // It follows from the entry of block 39.
     let commits = drain(&mut mirror);
     assert_eq!(commits, 2, "block 39's and block 40's");
+    assert_eq!(mirror.reading(), Reading::Following);
 }

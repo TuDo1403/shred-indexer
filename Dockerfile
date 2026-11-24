@@ -1,6 +1,8 @@
 # The indexer, the audit tool and the feed's first consumer, in one image. Build from the repository root:
 #   docker build -t shred-indexer .
-# The entry point is the indexer; the audit tool (bootstrap, shadow) is run with --entrypoint risex-audit, and the
+# The entry point is the indexer and the default command is `serve`: configured by environment variables
+# (docs/operations.md section 2), it resumes from /data, imports the chain's state into an empty /data and
+# parks after a stop on a cause. The audit tool (bootstrap, shadow) is run with --entrypoint risex-audit, and the
 # feed consumer with --entrypoint feed-watch.
 
 FROM rust:1.96-bookworm AS build
@@ -30,5 +32,7 @@ COPY audit/roots.toml ./audit/roots.toml
 COPY audit/layout ./audit/layout
 USER indexer
 VOLUME /data
-EXPOSE 9184
+# 9090: /livez, /healthz and /metrics. 8080: the account history service, when API__LISTEN is set.
+EXPOSE 9090 8080
 ENTRYPOINT ["shred-indexer"]
+CMD ["serve"]

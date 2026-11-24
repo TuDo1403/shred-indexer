@@ -213,7 +213,14 @@ fn write_history_snapshot(
     state: State,
 ) -> JoinHandle<bool> {
     spawn_write("history snapshot", point.0, move || {
-        risex_history::write_snapshot(&dir, chain_id, point, &state).map(|_| ())
+        risex_history::write_snapshot(
+            &dir,
+            &risex_state::reducer_version(),
+            chain_id,
+            point,
+            &state,
+        )
+        .map(|_| ())
     })
 }
 

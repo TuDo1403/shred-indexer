@@ -1,8 +1,22 @@
-//! What the event-log history reports about RISEx: the reducer's errors and the positions it could not make
-//! exact, per transaction.
+//! The generic event-log history for RISEx: its reducer, its contracts label, and what the reducer reports
+//! per transaction while a block is applied.
+
+use std::path::Path;
 
 use rise_source::Block;
-use risex_state::{reduce::Inexact, state::State};
+use risex_history::HistoryError;
+use risex_state::{CONTRACTS_TAG, reduce::Inexact};
+
+use crate::Risex;
+
+/// The history of a log of RISEx blocks.
+pub type History = risex_history::History<Risex>;
+
+/// Opens the history of the log directory `dir`: only the segments of the contracts version the RISEx state
+/// implements carry state, so that label is the one place the pairing of reducer and label is made.
+pub fn open(dir: &Path) -> Result<History, HistoryError> {
+    History::open(dir, CONTRACTS_TAG)
+}
 
 /// A position the reducer could not make exact, and the transaction that made it so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,9 +44,11 @@ pub struct BlockReport {
 /// index, and the positions it could not make exact, each with its transaction. What the live reducer reads
 /// off the state after each transaction, the markets it opened and those positions, is taken here too: both
 /// are part of the encoded state, so a state that kept them would differ from the one the live run wrote.
-pub fn apply_block_reporting(state: &mut State, block: &Block, upto: Option<u32>) -> BlockReport {
+/// It works on the state directly, not through `Dapp::apply`, whose rows are capped.
+pub fn apply_block_reporting(risex: &mut Risex, block: &Block, upto: Option<u32>) -> BlockReport {
     let mut report = BlockReport::default();
-    risex_history::apply_block_with(state, block, upto, |state, tx| {
+    risex_history::apply_block_with(risex, block, upto, |risex, tx| {
+        let state = &mut risex.state;
         report.errors.extend(
             state
                 .apply_tx(&tx.logs)

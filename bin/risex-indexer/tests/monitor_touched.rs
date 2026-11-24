@@ -86,7 +86,7 @@ fn the_accounts_a_stretch_touches() {
         from.parse::<u64>().unwrap(),
         to.parse::<u64>().unwrap(),
     );
-    let history = risex_history::History::open(&dir).unwrap();
+    let history = risex_dapp::history::open(&dir).unwrap();
 
     // Pass 1: counts. Windows never span a block, as a batch must not.
     let mut state = history.state_at(from, None).unwrap().state;

@@ -139,7 +139,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
     let rollbacks = env("RISEX_MONITOR_ROLLBACKS").map(|n| n.parse::<u64>().unwrap());
     let ring_dir = tempfile::tempdir().unwrap();
     let ring = ring_dir.path().join("updates.ring");
-    let history = risex_history::History::open(&dir).unwrap();
+    let history = risex_dapp::history::open(&dir).unwrap();
     let start = history.state_at(from, None).unwrap().state;
     let mut sealed = start.clone();
     let mut state = start;

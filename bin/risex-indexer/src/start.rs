@@ -10,7 +10,8 @@ use std::{path::Path, time::Instant};
 use alloy::primitives::B256;
 use eyre::bail;
 use rise_store::{Header, SCHEMA_VERSION, StoreError};
-use risex_history::{History, HistoryError};
+use risex_dapp::{Risex, history::History};
+use risex_history::HistoryError;
 use risex_state::reducer_version;
 use risex_state::state::State;
 use tracing::{error, info, warn};
@@ -46,7 +47,7 @@ fn open_history(log: &Path) -> Result<Option<History>, HistoryError> {
     if !log.join(rise_log::SEGMENTS_DIR).exists() {
         return Ok(None);
     }
-    History::open(log).map(Some)
+    risex_dapp::history::open(log).map(Some)
 }
 
 /// The state on disk to start from, or `None` when there is none: `own` is the indexer's own snapshot,
@@ -108,7 +109,7 @@ pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option
         if let (Some(log), Some(path)) = (log, own)
             && !in_a_range(header.block)
         {
-            match risex_history::add_anchor(log, path) {
+            match risex_history::add_anchor::<Risex>(log, path) {
                 Ok(block) => info!(block, "the own snapshot is registered as an anchor"),
                 Err(error) => {
                     error!(%error, "the own snapshot could not be registered as an anchor")

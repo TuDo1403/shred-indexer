@@ -7,7 +7,8 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use risex_state::state::State;
+use rise_plugin::Dapp;
+use serde::Serialize;
 
 use crate::{
     HistoryError,
@@ -32,16 +33,16 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError>
 /// Keeps `snapshot`, a state imported from the chain, as the anchor of its block in the log directory
 /// `dir`, and returns that block. Any build of the same contracts tag and state revision may have written
 /// it; another revision is refused, naming the file and both revisions. A second anchor at a block that
-/// has one is refused unless it is the same bytes: an anchor is never rewritten.
-pub fn add_anchor(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
+/// has one is refused unless it is the same bytes: an anchor is never rewritten. The whole state is decoded
+/// though only the header is kept, which is what finds bytes left after the state.
+pub fn add_anchor<D: Dapp>(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
     let refused = |why: String| HistoryError::Anchor {
         path: snapshot.to_path_buf(),
         why,
     };
     let bytes = fs::read(snapshot)?;
-    let (header, _) =
-        rise_store::read_compatible::<State>(snapshot, &risex_state::reducer_version())
-            .map_err(|e| refused(e.to_string()))?;
+    let (header, _) = rise_store::read_compatible::<D::State>(snapshot, &D::reducer_version())
+        .map_err(|e| refused(e.to_string()))?;
     let kept = anchors_dir(dir).join(format!("{}.snap", header.block));
     match fs::read(&kept) {
         Ok(existing) if existing == bytes => return Ok(header.block),
@@ -64,24 +65,18 @@ pub fn add_anchor(dir: &Path, snapshot: &Path) -> Result<u64, HistoryError> {
 /// level keeps both short.
 const SNAPSHOT_LEVEL: i32 = 3;
 
-/// Writes `state` as the history snapshot of `block` (number, hash, timestamp): the `rise-store` file,
-/// compressed, at `snapshots/<block>.snap.zst`, whole or not at all.
-pub fn write_snapshot(
+/// Writes `state` as the history snapshot of `block` (number, hash, timestamp), written by the reducer
+/// build `reducer`: the `rise-store` file, compressed, at `snapshots/<block>.snap.zst`, whole or not at all.
+pub fn write_snapshot<S: Serialize>(
     dir: &Path,
+    reducer: &str,
     chain_id: u64,
     (block, hash, timestamp): (u64, B256, u64),
-    state: &State,
+    state: &S,
 ) -> Result<PathBuf, HistoryError> {
     let snapshots = snapshots_dir(dir);
     fs::create_dir_all(&snapshots)?;
-    let (_, bytes) = rise_store::encode(
-        &risex_state::reducer_version(),
-        chain_id,
-        block,
-        hash,
-        timestamp,
-        state,
-    )?;
+    let (_, bytes) = rise_store::encode(reducer, chain_id, block, hash, timestamp, state)?;
     let path = snapshots.join(format!("{block}.snap.zst"));
     write_whole(&path, &zstd::encode_all(&bytes[..], SNAPSHOT_LEVEL)?)?;
     Ok(path)

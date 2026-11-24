@@ -3986,6 +3986,7 @@ dependencies = [
  "rise-source",
  "rise-store",
  "risex-abi",
+ "risex-dapp",
  "risex-history",
  "risex-index",
  "risex-state",
@@ -4101,12 +4102,10 @@ name = "risex-history"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "bincode",
  "rise-log",
+ "rise-plugin",
  "rise-source",
  "rise-store",
- "risex-abi",
- "risex-state",
  "serde",
  "serde_json",
  "tempfile",

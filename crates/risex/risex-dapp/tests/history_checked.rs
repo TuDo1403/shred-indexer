@@ -7,15 +7,16 @@ use std::fs;
 
 use history_common::{INDEXES, block, history, log_these, snapshot, start};
 use rise_source::Block;
-use risex_history::{Coverage, History, Stop, add_anchor, apply_block, snapshots_dir};
+use risex_dapp::{Risex, history::open};
+use risex_history::{Coverage, Stop, add_anchor, apply_block, snapshots_dir};
 use risex_state::state::State;
 
 fn replayed(first: u64, last: u64) -> State {
-    let mut state = start();
+    let mut risex = Risex::new(start());
     for number in first..=last {
-        assert!(apply_block(&mut state, &block(number, &INDEXES), None).is_empty());
+        assert!(apply_block(&mut risex, &block(number, &INDEXES), None).is_none());
     }
-    state
+    risex.state
 }
 
 /// A log of blocks 101..=200 with two anchors: block 100 and block 150 (the state the first one reaches).
@@ -23,7 +24,7 @@ fn two_ranges() -> tempfile::TempDir {
     let dir = history(101, 200);
     let anchor = dir.path().join("second.snap");
     snapshot(&anchor, 150, &replayed(101, 150));
-    add_anchor(dir.path(), &anchor).unwrap();
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     dir
 }
 
@@ -41,7 +42,7 @@ fn snapshot_names(dir: &std::path::Path) -> Vec<String> {
 fn the_check_sees_every_replayed_block_in_order() {
     let dir = history(101, 160);
     let mut seen = Vec::new();
-    let report = History::open(dir.path())
+    let report = open(dir.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |state: &State, block: &Block| {
             // The state handed over is the one after the block.
@@ -59,7 +60,7 @@ fn the_check_sees_every_replayed_block_in_order() {
 #[test]
 fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
     let dir = two_ranges();
-    let report = History::open(dir.path())
+    let report = open(dir.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             if block.number == 125 {
@@ -76,7 +77,7 @@ fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
             cause: "market 7 grid".into()
         }]
     );
-    let reopened = History::open(dir.path()).unwrap();
+    let reopened = open(dir.path()).unwrap();
     let ranges = reopened.state_ranges();
     assert_eq!((ranges[0].anchor, ranges[0].last), (100, 124));
     assert_eq!(Coverage::load(dir.path()).unwrap().stops(), report.stops);
@@ -107,28 +108,22 @@ fn a_reducer_error_does_the_same() {
     log_these(dir.path(), &blocks);
     let anchor = dir.path().join("start.snap");
     snapshot(&anchor, 100, &start());
-    add_anchor(dir.path(), &anchor).unwrap();
-    let report = History::open(dir.path())
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    let report = open(dir.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, _: &Block| Ok(()))
         .unwrap();
     assert_eq!(report.stops.len(), 1);
     assert_eq!(report.stops[0].block, 125);
-    assert_eq!(
-        History::open(dir.path()).unwrap().state_ranges()[0].last,
-        124
-    );
+    assert_eq!(open(dir.path()).unwrap().state_ranges()[0].last, 124);
     assert_eq!(snapshot_names(dir.path()), ["110.snap.zst", "120.snap.zst"]);
 }
 
 #[test]
 fn fill_snapshots_is_unchanged() {
     let (a, b) = (history(101, 160), history(101, 160));
-    assert_eq!(
-        History::open(a.path()).unwrap().fill_snapshots(10).unwrap(),
-        6
-    );
-    History::open(b.path())
+    assert_eq!(open(a.path()).unwrap().fill_snapshots(10).unwrap(), 6);
+    open(b.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, _: &Block| Ok(()))
         .unwrap();
@@ -148,12 +143,9 @@ fn fill_snapshots_is_unchanged() {
 #[test]
 fn an_unchecked_snapshot_does_not_shorten_a_checked_fill() {
     let dir = history(101, 160);
-    History::open(dir.path())
-        .unwrap()
-        .fill_snapshots(10)
-        .unwrap();
+    open(dir.path()).unwrap().fill_snapshots(10).unwrap();
     let mut seen = Vec::new();
-    let report = History::open(dir.path())
+    let report = open(dir.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             seen.push(block.number);
@@ -168,7 +160,7 @@ fn an_unchecked_snapshot_does_not_shorten_a_checked_fill() {
 #[test]
 fn a_checked_fill_resumes_where_it_stopped() {
     let dir = history(101, 160);
-    let first = History::open(dir.path())
+    let first = open(dir.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             if block.number == 137 {
@@ -182,7 +174,7 @@ fn a_checked_fill_resumes_where_it_stopped() {
     // The snapshot at 130 is where the check had reached; the second call starts after it and ends at the
     // block before the stop.
     let mut seen = Vec::new();
-    let second = History::open(dir.path())
+    let second = open(dir.path())
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             seen.push(block.number);

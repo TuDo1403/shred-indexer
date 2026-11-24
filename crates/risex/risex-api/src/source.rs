@@ -12,7 +12,8 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_log::{LogError, LoggedBlock, Reader};
-use risex_history::{Coverage, History, HistoryError, StateRange};
+use risex_dapp::history::History;
+use risex_history::{Coverage, HistoryError, StateRange};
 use risex_index::{INDEX_DIR, Index, IndexError, Pos, Table};
 
 use crate::{
@@ -85,7 +86,7 @@ struct Set {
 impl Set {
     fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {
         let reader = Reader::open(&shared.dir).map_err(internal)?;
-        let history = History::open(&shared.dir).map_err(internal)?;
+        let history = risex_dapp::history::open(&shared.dir).map_err(internal)?;
         let stops = Coverage::load(&shared.dir)
             .map_err(internal)?
             .stops()

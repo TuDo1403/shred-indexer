@@ -13,6 +13,7 @@ use alloy::{
 };
 use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
 use risex_abi::RisexEvents as E;
+use risex_dapp::Risex;
 use risex_history::add_anchor;
 use risex_index::{
     Index, IndexError, Pos, TABLES, Table,
@@ -149,7 +150,7 @@ fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
         &state,
     )
     .expect("snapshot");
-    add_anchor(dir, &path).expect("anchor");
+    add_anchor::<Risex>(dir, &path).expect("anchor");
 }
 
 fn try_run(dir: &Path) -> Result<BuildReport, IndexError> {

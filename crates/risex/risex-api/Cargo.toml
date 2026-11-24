@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std", "json-abi", "dyn-abi"] }
 risex-abi.workspace = true
+risex-dapp.workspace = true
 risex-history.workspace = true
 risex-index.workspace = true
 rise-log.workspace = true

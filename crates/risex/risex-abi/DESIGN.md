@@ -11,7 +11,7 @@ interprets no event; what an event means is `risex-state`'s concern.
 - **Depends on** `alloy` (the `sol!` macro, `SolEvent`, `SolEventInterface`, the JSON ABI types),
   `serde_json`, `thiserror` and `foldhash` (`Cargo.toml`). No workspace crate at run time; `rise-source` is
   a dev-dependency only, to read the fixture block in the test and the benchmark.
-- **Used by** `risex-state`, `risex-views`, `risex-history`, `risex-index` and both binaries (their
+- **Used by** `risex-state`, `risex-views`, `risex-index`, `risex-dapp` (tests only) and both binaries (their
   `Cargo.toml` files).
 - **Features:** none.
 - **Pure.** No I/O, no clock, no async. `abi/risex_events.json` is embedded at compile time, by the `sol!`

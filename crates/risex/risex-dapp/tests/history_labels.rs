@@ -7,7 +7,8 @@ use std::path::Path;
 
 use history_common::{CM, INDEXES, block, history, snapshot, start};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
-use risex_history::{History, StateRange, add_anchor};
+use risex_dapp::{Risex, history::open};
+use risex_history::{StateRange, add_anchor};
 use risex_state::CONTRACTS_TAG;
 
 const OTHER: &str = "v0.1.29";
@@ -33,7 +34,7 @@ fn log_labelled(dir: &Path, label: &str, first: u64, last: u64) {
 #[test]
 fn a_log_of_one_label_is_unchanged() {
     let dir = history(101, 160);
-    let ranges = History::open(dir.path()).unwrap().state_ranges();
+    let ranges = open(dir.path()).unwrap().state_ranges();
     assert_eq!(
         ranges,
         [StateRange {
@@ -48,7 +49,7 @@ fn a_state_range_ends_at_a_segment_of_another_contracts_label() {
     let dir = history(101, 130);
     log_labelled(dir.path(), OTHER, 131, 140);
     log_labelled(dir.path(), CONTRACTS_TAG, 141, 150);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     assert_eq!(
         history.state_ranges(),
         [StateRange {
@@ -69,8 +70,8 @@ fn an_anchor_inside_another_label_starts_no_range() {
     log_labelled(dir.path(), OTHER, 131, 140);
     let inside = dir.path().join("inside.snap");
     snapshot(&inside, 135, &start());
-    add_anchor(dir.path(), &inside).unwrap();
-    let history = History::open(dir.path()).unwrap();
+    add_anchor::<Risex>(dir.path(), &inside).unwrap();
+    let history = open(dir.path()).unwrap();
     assert_eq!(
         history.state_ranges(),
         [StateRange {
@@ -87,8 +88,8 @@ fn an_anchor_on_the_last_block_of_another_label_starts_a_range_into_the_next() {
     log_labelled(dir.path(), CONTRACTS_TAG, 141, 150);
     let boundary = dir.path().join("boundary.snap");
     snapshot(&boundary, 140, &start());
-    add_anchor(dir.path(), &boundary).unwrap();
-    let history = History::open(dir.path()).unwrap();
+    add_anchor::<Risex>(dir.path(), &boundary).unwrap();
+    let history = open(dir.path()).unwrap();
     assert_eq!(
         history.state_ranges(),
         [

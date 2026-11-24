@@ -22,7 +22,6 @@ use common::{GatedSource, env, shreds};
 use rise_source::{Block, shred::StreamItem};
 use rise_store::{Header, SCHEMA_VERSION};
 use risex_config::Emitters;
-use risex_history::History;
 use risex_indexer::{
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
     start::{Start, StartFrom},
@@ -94,7 +93,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
     let dir = Path::new(&dir);
 
     // The newest state range with room for `want` blocks after its anchor, else the widest.
-    let history = History::open(dir).unwrap();
+    let history = risex_dapp::history::open(dir).unwrap();
     let ranges = history.state_ranges();
     let range = ranges
         .iter()

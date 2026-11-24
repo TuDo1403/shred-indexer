@@ -6,7 +6,8 @@ use std::{path::PathBuf, time::Instant};
 use alloy::primitives::B256;
 use eyre::WrapErr;
 use rise_log::Reader;
-use risex_history::{Coverage, History, Stop, snapshots_dir};
+use risex_dapp::Risex;
+use risex_history::{Coverage, Stop, snapshots_dir};
 use serde::Serialize;
 
 /// The `history` subcommands.
@@ -44,7 +45,7 @@ pub struct AnchorReport {
 /// Runs `history anchor`.
 pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
     Ok(AnchorReport {
-        block: risex_history::add_anchor(&args.log, &args.snapshot)?,
+        block: risex_history::add_anchor::<Risex>(&args.log, &args.snapshot)?,
     })
 }
 
@@ -71,7 +72,7 @@ pub struct SnapshotsReport {
 /// Runs `history snapshots`.
 pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
     let began = Instant::now();
-    let written = History::open(&args.log)?.fill_snapshots(args.every)?;
+    let written = risex_dapp::history::open(&args.log)?.fill_snapshots(args.every)?;
     Ok(SnapshotsReport {
         written,
         millis: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -114,7 +115,7 @@ pub struct StateAtReport {
 
 /// Runs `history state-at`.
 pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
-    let history = History::open(&args.log)?;
+    let history = risex_dapp::history::open(&args.log)?;
     let began = Instant::now();
     let at = history.state_at(args.block, args.tx)?;
     let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);

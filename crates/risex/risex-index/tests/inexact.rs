@@ -9,6 +9,7 @@ use alloy::{
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
+use risex_dapp::Risex;
 use risex_history::{add_anchor, record_stop};
 use risex_index::{
     Index, IndexError, InexactMark, Pos, Table,
@@ -125,7 +126,7 @@ fn anchor(dir: &Path, at: u64) {
         &state(),
     )
     .expect("snapshot");
-    add_anchor(dir, &path).expect("anchor");
+    add_anchor::<Risex>(dir, &path).expect("anchor");
 }
 
 fn run(dir: &Path) -> BuildReport {

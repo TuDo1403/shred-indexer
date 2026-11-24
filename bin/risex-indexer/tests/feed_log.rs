@@ -83,7 +83,7 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     });
     let ring_dir = tempfile::tempdir().unwrap();
     let ring = ring_dir.path().join("updates.ring");
-    let history = risex_history::History::open(&dir).unwrap();
+    let history = risex_dapp::history::open(&dir).unwrap();
     let mut state = history.state_at(from, None).unwrap().state;
     let largest_market = state
         .markets()

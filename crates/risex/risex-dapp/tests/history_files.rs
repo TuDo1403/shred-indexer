@@ -6,6 +6,7 @@ mod history_common;
 use std::fs;
 
 use history_common::{block, rewritten_by, snapshot, start};
+use risex_dapp::Risex;
 use risex_history::{HistoryError, add_anchor, anchors_dir, snapshots_dir, write_snapshot};
 
 #[test]
@@ -14,11 +15,11 @@ fn an_anchor_is_copied_under_its_block() {
     let src = dir.path().join("in.snap");
     snapshot(&src, 100, &start());
     let log = dir.path().join("log");
-    assert_eq!(add_anchor(&log, &src).unwrap(), 100);
+    assert_eq!(add_anchor::<Risex>(&log, &src).unwrap(), 100);
     let kept = anchors_dir(&log).join("100.snap");
     assert_eq!(fs::read(&kept).unwrap(), fs::read(&src).unwrap());
     // Adding it again is a no-op; nothing else is in the directory.
-    assert_eq!(add_anchor(&log, &src).unwrap(), 100);
+    assert_eq!(add_anchor::<Risex>(&log, &src).unwrap(), 100);
     assert_eq!(fs::read_dir(anchors_dir(&log)).unwrap().count(), 1);
 }
 
@@ -31,8 +32,8 @@ fn a_second_anchor_at_the_same_block_with_other_content_is_refused() {
     other.begin_block(5);
     snapshot(&second, 100, &other);
     let log = dir.path().join("log");
-    add_anchor(&log, &first).unwrap();
-    let error = add_anchor(&log, &second).unwrap_err();
+    add_anchor::<Risex>(&log, &first).unwrap();
+    let error = add_anchor::<Risex>(&log, &second).unwrap_err();
     assert!(matches!(error, HistoryError::Anchor { .. }), "{error}");
     // The first stays as it was.
     assert_eq!(
@@ -48,7 +49,7 @@ fn an_anchor_of_another_state_revision_is_refused_naming_the_file_and_both_revis
     snapshot(&src, 100, &start());
     rewritten_by(&src, "0.1.0+contracts-v0.1.30+state-3");
     let log = dir.path().join("log");
-    let error = add_anchor(&log, &src).unwrap_err();
+    let error = add_anchor::<Risex>(&log, &src).unwrap_err();
     let HistoryError::Anchor { path, why } = &error else {
         panic!("{error}")
     };
@@ -66,7 +67,7 @@ fn an_anchor_of_another_crate_version_of_the_same_revision_is_kept() {
     let (_, encoding) = current.split_once('+').unwrap();
     rewritten_by(&src, &format!("0.0.1+{encoding}"));
     let log = dir.path().join("log");
-    assert_eq!(add_anchor(&log, &src).unwrap(), 100);
+    assert_eq!(add_anchor::<Risex>(&log, &src).unwrap(), 100);
 }
 
 #[test]
@@ -76,7 +77,7 @@ fn a_file_that_is_not_a_snapshot_is_not_an_anchor() {
     fs::write(&src, b"junk").unwrap();
     let log = dir.path().join("log");
     assert!(matches!(
-        add_anchor(&log, &src),
+        add_anchor::<Risex>(&log, &src),
         Err(HistoryError::Anchor { .. })
     ));
 }
@@ -85,7 +86,14 @@ fn a_file_that_is_not_a_snapshot_is_not_an_anchor() {
 fn a_history_snapshot_is_written_whole_under_its_block_and_reads_back() {
     let dir = tempfile::tempdir().unwrap();
     let b = block(120, &[]);
-    let path = write_snapshot(dir.path(), 4153, (120, b.hash, b.timestamp), &start()).unwrap();
+    let path = write_snapshot(
+        dir.path(),
+        &risex_state::reducer_version(),
+        4153,
+        (120, b.hash, b.timestamp),
+        &start(),
+    )
+    .unwrap();
     assert_eq!(path, snapshots_dir(dir.path()).join("120.snap.zst"));
     let names: Vec<_> = fs::read_dir(snapshots_dir(dir.path()))
         .unwrap()

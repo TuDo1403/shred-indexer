@@ -12,8 +12,8 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
 rise-log.workspace = true
+rise-plugin.workspace = true
 rise-source.workspace = true
-risex-state.workspace = true
 rise-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -22,6 +22,4 @@ tracing = "0.1"
 zstd.workspace = true
 
 [dev-dependencies]
-bincode.workspace = true
-risex-abi.workspace = true
 tempfile.workspace = true

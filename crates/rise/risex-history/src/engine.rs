@@ -4,9 +4,8 @@ use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
 
 use alloy::primitives::B256;
 use rise_log::{LogError, Reader};
+use rise_plugin::Dapp;
 use rise_source::Block;
-use risex_state::CONTRACTS_TAG;
-use risex_state::state::State;
 use tracing::warn;
 
 use crate::{
@@ -19,19 +18,19 @@ const CACHE: usize = 8;
 
 /// A state as of the end of a block.
 #[derive(Debug, Clone)]
-struct End {
+struct End<S> {
     chain_id: u64,
     block: u64,
     hash: B256,
     timestamp: u64,
-    state: State,
+    state: S,
 }
 
 /// The state at a point, and how it was reached.
 #[derive(Debug, Clone)]
-pub struct StateAt {
+pub struct StateAt<S> {
     /// The state.
-    pub state: State,
+    pub state: S,
     /// The chain it belongs to.
     pub chain_id: u64,
     /// The block it is in.
@@ -50,7 +49,7 @@ pub struct StateAt {
 }
 
 /// The check of a checked fill: called with the state after a block and the block.
-type Check<'a> = dyn FnMut(&State, &Block) -> Result<(), String> + 'a;
+type Check<'a, S> = dyn FnMut(&S, &Block) -> Result<(), String> + 'a;
 
 /// What a fill did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -65,20 +64,24 @@ pub struct FillReport {
 
 /// The state of the contracts at any block or transaction a log directory has state for.
 #[derive(Debug)]
-pub struct History {
+pub struct History<D: Dapp> {
     dir: PathBuf,
+    /// The label of the segments whose blocks the reducer `D` implements.
+    label: String,
     reader: Reader,
     coverage: Coverage,
     /// The most recent end-of-block states the engine replayed to, oldest first.
-    cache: Mutex<VecDeque<End>>,
+    cache: Mutex<VecDeque<End<D::State>>>,
 }
 
-impl History {
+impl<D: Dapp> History<D> {
     /// Opens the log directory `dir`: its segments, anchors and stops as they are now. A log that grows
-    /// afterwards is seen by opening again.
-    pub fn open(dir: &std::path::Path) -> Result<Self, HistoryError> {
+    /// afterwards is seen by opening again. Only segments labelled `label` carry state: it names the
+    /// contracts version `D` implements.
+    pub fn open(dir: &std::path::Path, label: &str) -> Result<Self, HistoryError> {
         Ok(Self {
             dir: dir.to_path_buf(),
+            label: label.to_owned(),
             reader: Reader::open(dir)?,
             coverage: Coverage::load(dir)?,
             cache: Mutex::new(VecDeque::new()),
@@ -89,7 +92,7 @@ impl History {
     /// indexer's own snapshot. A later query inside a range whose point is after that block replays from
     /// it, which is shorter than from the anchor. The caller vouches that the state is the one the log gives;
     /// a state outside every range is never used, so there is nothing to check here.
-    pub fn offer(&self, header: &rise_store::Header, state: &State) {
+    pub fn offer(&self, header: &rise_store::Header, state: &D::State) {
         let Ok(mut cache) = self.cache.lock() else {
             return;
         };
@@ -112,8 +115,8 @@ impl History {
     /// after it is the reducer's).
     pub fn state_ranges(&self) -> Vec<StateRange> {
         let (ours, other) = (
-            self.reader.coverage_of(CONTRACTS_TAG),
-            self.reader.coverage_except(CONTRACTS_TAG),
+            self.reader.coverage_of(&self.label),
+            self.reader.coverage_except(&self.label),
         );
         let holds = |ranges: &[(u64, u64)], block: u64| {
             ranges.iter().any(|&(a, b)| a <= block && block <= b)
@@ -144,11 +147,12 @@ impl History {
         }
         // The range ended before the block: the log holds it under another contracts label, or a stop ended
         // it, or the log lacks the next block.
-        if let Some(label) = self.reader.label_at(block).filter(|&l| l != CONTRACTS_TAG) {
+        if let Some(label) = self.reader.label_at(block).filter(|&l| l != self.label) {
             return Err(HistoryError::NoState {
                 block,
                 why: format!(
-                    "the log holds block {block} under contracts {label}, the reducer is for {CONTRACTS_TAG}"
+                    "the log holds block {block} under contracts {label}, the reducer is for {}",
+                    self.label
                 ),
             });
         }
@@ -174,7 +178,7 @@ impl History {
 
     /// Reads the history snapshot of `block`, or says why it is not used and returns `None`: it is
     /// missing, or damaged, or another reducer build wrote it, or its header is of another block.
-    fn read_snapshot(&self, block: u64) -> Option<End> {
+    fn read_snapshot(&self, block: u64) -> Option<End<D::State>> {
         let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
         let skipped = |why: &dyn std::fmt::Display| {
             warn!(path = %path.display(), %why, "history snapshot skipped");
@@ -190,7 +194,7 @@ impl History {
         let raw = zstd::decode_all(&bytes[..])
             .map_err(|error| skipped(&error))
             .ok()?;
-        let (header, state) = rise_store::decode::<State>(&raw, &risex_state::reducer_version())
+        let (header, state) = rise_store::decode::<D::State>(&raw, &D::reducer_version())
             .map_err(|error| skipped(&error))
             .ok()?;
         if header.block != block {
@@ -228,7 +232,7 @@ impl History {
 
     /// The newest state at or before the end of `target` that is certain, inside `range`: a cached state, a
     /// history snapshot this build reads, or the anchor.
-    fn start_for(&self, range: StateRange, target: u64) -> Result<End, HistoryError> {
+    fn start_for(&self, range: StateRange, target: u64) -> Result<End<D::State>, HistoryError> {
         let cached = self
             .cache
             .lock()
@@ -256,15 +260,13 @@ impl History {
     }
 
     /// The state of `range`'s anchor.
-    fn anchor_end(&self, range: StateRange) -> Result<End, HistoryError> {
+    fn anchor_end(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
         let path = anchors_dir(&self.dir).join(format!("{}.snap", range.anchor));
-        let (header, state) =
-            rise_store::read_compatible::<State>(&path, &risex_state::reducer_version()).map_err(
-                |error| HistoryError::Anchor {
-                    path: path.clone(),
-                    why: error.to_string(),
-                },
-            )?;
+        let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
+            .map_err(|error| HistoryError::Anchor {
+                path: path.clone(),
+                why: error.to_string(),
+            })?;
         Ok(End {
             chain_id: header.chain_id,
             block: header.block,
@@ -277,7 +279,7 @@ impl History {
     /// Where a checked fill of `range` starts: the snapshot a checked fill wrote last, which the marker
     /// names, or else the anchor. A snapshot written by anything else says nothing about the blocks
     /// before it having been checked.
-    fn checked_start(&self, range: StateRange) -> Result<End, HistoryError> {
+    fn checked_start(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
         let marked = read_checked(&self.dir)
             .get(&range.anchor)
             .copied()
@@ -288,15 +290,15 @@ impl History {
 
     /// The state at the end of `target`, replayed from the best start inside `range`, and the block it
     /// started from.
-    fn reach(&self, range: StateRange, target: u64) -> Result<(End, u64), HistoryError> {
+    fn reach(&self, range: StateRange, target: u64) -> Result<(End<D::State>, u64), HistoryError> {
         let mut end = self.start_for(range, target)?;
         let from = end.block;
         if target > from {
+            // The state is moved into the reducer for the replay and back out of it before it is kept.
+            let mut reducer = D::new(end.state);
             for logged in self.reader.blocks(from + 1, target) {
                 let block = logged?.to_block();
-                if let Some((tx_index, error)) =
-                    apply_block(&mut end.state, &block, None).into_iter().next()
-                {
+                if let Some((tx_index, error)) = apply_block(&mut reducer, &block, None) {
                     return Err(HistoryError::Reducer {
                         block: block.number,
                         tx_index,
@@ -307,6 +309,7 @@ impl History {
                 end.hash = block.hash;
                 end.timestamp = block.timestamp;
             }
+            end.state = reducer.into_state();
             let mut cache = self
                 .cache
                 .lock()
@@ -329,7 +332,11 @@ impl History {
     ///
     /// An error names why: no anchor at or before the block, a stop ended the state, the log lacks a block
     /// between the state it would start from and this one, or the reducer failed inside the range.
-    pub fn state_at(&self, block: u64, tx_index: Option<u32>) -> Result<StateAt, HistoryError> {
+    pub fn state_at(
+        &self,
+        block: u64,
+        tx_index: Option<u32>,
+    ) -> Result<StateAt<D::State>, HistoryError> {
         let range = self.range_of(block)?;
         let Some(upto) = tx_index else {
             let (end, from) = self.reach(range, block)?;
@@ -350,17 +357,15 @@ impl History {
                 why: "it is an anchor: only the state at its end exists".to_owned(),
             });
         }
-        let (mut end, from) = self.reach(range, block - 1)?;
+        let (end, from) = self.reach(range, block - 1)?;
         let logged = self
             .reader
             .blocks(block, block)
             .next()
             .ok_or(LogError::Gap { block })??;
         let logged = logged.to_block();
-        if let Some((tx_index, error)) = apply_block(&mut end.state, &logged, Some(upto))
-            .into_iter()
-            .next()
-        {
+        let mut reducer = D::new(end.state);
+        if let Some((tx_index, error)) = apply_block(&mut reducer, &logged, Some(upto)) {
             return Err(HistoryError::Reducer {
                 block,
                 tx_index,
@@ -368,7 +373,7 @@ impl History {
             });
         }
         Ok(StateAt {
-            state: end.state,
+            state: reducer.into_state(),
             chain_id: end.chain_id,
             block,
             hash: logged.hash,
@@ -380,7 +385,7 @@ impl History {
     }
 
     /// The newest state history can reach: the end of the last state range.
-    pub fn latest(&self) -> Result<StateAt, HistoryError> {
+    pub fn latest(&self) -> Result<StateAt<D::State>, HistoryError> {
         let last = self
             .state_ranges()
             .last()
@@ -415,7 +420,7 @@ impl History {
     pub fn fill_snapshots_with(
         &self,
         every: u64,
-        check: &mut Check<'_>,
+        check: &mut Check<'_, D::State>,
     ) -> Result<FillReport, HistoryError> {
         self.fill(every, Some(check)).map(|(report, _)| report)
     }
@@ -425,7 +430,7 @@ impl History {
     fn fill(
         &self,
         every: u64,
-        mut check: Option<&mut Check<'_>>,
+        mut check: Option<&mut Check<'_, D::State>>,
     ) -> Result<(FillReport, Vec<HistoryError>), HistoryError> {
         let mut report = FillReport::default();
         let mut errors = Vec::new();
@@ -441,7 +446,7 @@ impl History {
                 .step_by(step)
                 .filter(|&block| self.read_snapshot(block).is_none())
                 .collect();
-            let (mut end, last) = if check.is_some() {
+            let (end, last) = if check.is_some() {
                 (self.checked_start(range)?, range.last)
             } else {
                 let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
@@ -453,11 +458,11 @@ impl History {
             if end.block >= last {
                 continue;
             }
+            let mut reducer = D::new(end.state);
             for logged in self.reader.blocks(end.block + 1, last) {
                 let block = logged?.to_block();
                 report.blocks_replayed += 1;
-                let stop = if let Some((tx_index, error)) =
-                    apply_block(&mut end.state, &block, None).into_iter().next()
+                let stop = if let Some((tx_index, error)) = apply_block(&mut reducer, &block, None)
                 {
                     errors.push(HistoryError::Reducer {
                         block: block.number,
@@ -468,7 +473,7 @@ impl History {
                 } else {
                     check
                         .as_mut()
-                        .and_then(|check| check(&end.state, &block).err())
+                        .and_then(|check| check(reducer.state(), &block).err())
                 };
                 if let Some(cause) = stop {
                     record_stop(&self.dir, block.number, &cause)?;
@@ -481,9 +486,10 @@ impl History {
                 if missing.get(next) == Some(&block.number) {
                     write_snapshot(
                         &self.dir,
+                        &D::reducer_version(),
                         end.chain_id,
                         (block.number, block.hash, block.timestamp),
-                        &end.state,
+                        reducer.state(),
                     )?;
                     report.written += 1;
                     next += 1;

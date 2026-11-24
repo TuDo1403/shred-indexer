@@ -7,7 +7,10 @@ use alloy::{
 };
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
-use risex_dapp::history::{InexactAt, apply_block_reporting};
+use risex_dapp::{
+    Risex,
+    history::{InexactAt, apply_block_reporting},
+};
 use risex_history::apply_block;
 use risex_state::{
     book::Book,
@@ -93,7 +96,7 @@ fn block() -> Block {
 
 #[test]
 fn apply_block_reports_inexact_with_its_transaction() {
-    let mut s = state();
+    let mut s = Risex::new(state());
     let report = apply_block_reporting(&mut s, &block(), None);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(
@@ -117,7 +120,7 @@ fn apply_block_reports_inexact_with_its_transaction() {
 
 #[test]
 fn upto_limits_what_is_reported() {
-    let mut s = state();
+    let mut s = Risex::new(state());
     let report = apply_block_reporting(&mut s, &block(), Some(5));
     assert_eq!(report.inexact.len(), 1);
     assert_eq!(report.inexact[0].tx_index, 3);
@@ -125,11 +128,11 @@ fn upto_limits_what_is_reported() {
 
 #[test]
 fn apply_block_is_unchanged() {
-    let (mut plain, mut reporting) = (state(), state());
+    let (mut plain, mut reporting) = (Risex::new(state()), Risex::new(state()));
     let errors = apply_block(&mut plain, &block(), None);
     let report = apply_block_reporting(&mut reporting, &block(), None);
-    assert_eq!(errors, report.errors);
-    assert_eq!(plain, reporting);
+    assert_eq!(errors.is_none(), report.errors.is_empty());
+    assert_eq!(plain.state, reporting.state);
     // The reports are not part of the state: both forms take them off it.
-    assert!(plain.inexact().is_empty());
+    assert!(plain.state.inexact().is_empty());
 }

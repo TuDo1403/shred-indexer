@@ -9,25 +9,23 @@ use history_common::{
     INDEXES, TOKEN, USER, balance_after, block, history, log_blocks, log_these, rewritten_by, start,
 };
 use rise_log::LogError;
-use risex_history::{History, HistoryError, add_anchor, apply_block, record_stop, snapshots_dir};
+use risex_dapp::{Risex, history::open};
+use risex_history::{HistoryError, add_anchor, apply_block, record_stop, snapshots_dir};
 use risex_state::state::State;
 
 /// The state after blocks `first..=last` applied to the fixture start by hand.
 fn replayed(first: u64, last: u64) -> State {
-    let mut state = start();
+    let mut risex = Risex::new(start());
     for number in first..=last {
-        assert!(apply_block(&mut state, &block(number, &INDEXES), None).is_empty());
+        assert!(apply_block(&mut risex, &block(number, &INDEXES), None).is_none());
     }
-    state
+    risex.state
 }
 
 #[test]
 fn the_state_at_a_block_equals_a_replay_to_it() {
     let dir = history(101, 160);
-    let at = History::open(dir.path())
-        .unwrap()
-        .state_at(130, None)
-        .unwrap();
+    let at = open(dir.path()).unwrap().state_at(130, None).unwrap();
     assert_eq!(at.state, replayed(101, 130));
     assert_eq!(at.state.balance(TOKEN, USER), balance_after(101..131, None));
     let b = block(130, &[]);
@@ -41,7 +39,7 @@ fn the_state_at_a_block_equals_a_replay_to_it() {
 #[test]
 fn the_state_at_a_transaction_then_the_rest_equals_the_block() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     let whole = history.state_at(130, None).unwrap().state;
     for upto in [0, 1, 2, 3, 4, 5, 6] {
         let at = history.state_at(130, Some(upto)).unwrap();
@@ -71,7 +69,7 @@ fn the_state_at_a_transaction_then_the_rest_equals_the_block() {
 #[test]
 fn a_transaction_of_the_anchor_block_has_no_state() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     // The anchor is the end of block 100: there is no state before it to apply a part of it to.
     assert!(matches!(
         history.state_at(100, Some(0)),
@@ -84,44 +82,29 @@ fn a_transaction_of_the_anchor_block_has_no_state() {
 #[test]
 fn a_snapshot_shortens_the_replay_and_changes_nothing() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     let without = history.state_at(135, None).unwrap();
     assert_eq!((without.from, without.replayed), (100, 35));
     // 110, 120, 130, 140, 150, 160.
     assert_eq!(history.fill_snapshots(10).unwrap(), 6);
-    let with = History::open(dir.path())
-        .unwrap()
-        .state_at(135, None)
-        .unwrap();
+    let with = open(dir.path()).unwrap().state_at(135, None).unwrap();
     assert_eq!((with.from, with.replayed), (130, 5));
     assert_eq!(with.state, without.state);
-    let at_snapshot = History::open(dir.path())
-        .unwrap()
-        .state_at(140, None)
-        .unwrap();
+    let at_snapshot = open(dir.path()).unwrap().state_at(140, None).unwrap();
     assert_eq!((at_snapshot.from, at_snapshot.replayed), (140, 0));
     assert_eq!(at_snapshot.state, replayed(101, 140));
     // A transaction is applied to the state before its block: the snapshot of 130 serves block 131, and
     // block 130 itself starts from 120.
-    let tx = History::open(dir.path())
-        .unwrap()
-        .state_at(130, Some(2))
-        .unwrap();
+    let tx = open(dir.path()).unwrap().state_at(130, Some(2)).unwrap();
     assert_eq!((tx.from, tx.replayed), (120, 10));
-    let tx = History::open(dir.path())
-        .unwrap()
-        .state_at(131, Some(2))
-        .unwrap();
+    let tx = open(dir.path()).unwrap().state_at(131, Some(2)).unwrap();
     assert_eq!((tx.from, tx.replayed), (130, 1));
 }
 
 #[test]
 fn a_snapshot_of_another_build_is_skipped() {
     let dir = history(101, 160);
-    History::open(dir.path())
-        .unwrap()
-        .fill_snapshots(10)
-        .unwrap();
+    open(dir.path()).unwrap().fill_snapshots(10).unwrap();
     // Make the snapshot of 130 one that another reducer release wrote.
     let path = snapshots_dir(dir.path()).join("130.snap.zst");
     let raw = zstd::decode_all(&fs::read(&path).unwrap()[..]).unwrap();
@@ -133,10 +116,7 @@ fn a_snapshot_of_another_build_is_skipped() {
         zstd::encode_all(&fs::read(&scratch).unwrap()[..], 3).unwrap(),
     )
     .unwrap();
-    let at = History::open(dir.path())
-        .unwrap()
-        .state_at(135, None)
-        .unwrap();
+    let at = open(dir.path()).unwrap().state_at(135, None).unwrap();
     // The newest one it can read is 120; the answer is the same.
     assert_eq!((at.from, at.replayed), (120, 15));
     assert_eq!(at.state, replayed(101, 135));
@@ -145,20 +125,14 @@ fn a_snapshot_of_another_build_is_skipped() {
 #[test]
 fn a_damaged_snapshot_is_skipped() {
     let dir = history(101, 160);
-    History::open(dir.path())
-        .unwrap()
-        .fill_snapshots(10)
-        .unwrap();
+    open(dir.path()).unwrap().fill_snapshots(10).unwrap();
     fs::write(snapshots_dir(dir.path()).join("130.snap.zst"), b"not zstd").unwrap();
     fs::write(
         snapshots_dir(dir.path()).join("120.snap.zst"),
         zstd::encode_all(&b"not a snapshot"[..], 3).unwrap(),
     )
     .unwrap();
-    let at = History::open(dir.path())
-        .unwrap()
-        .state_at(135, None)
-        .unwrap();
+    let at = open(dir.path()).unwrap().state_at(135, None).unwrap();
     assert_eq!((at.from, at.replayed), (110, 25));
     assert_eq!(at.state, replayed(101, 135));
 }
@@ -166,17 +140,11 @@ fn a_damaged_snapshot_is_skipped() {
 #[test]
 fn a_snapshot_under_another_blocks_name_is_not_trusted() {
     let dir = history(101, 160);
-    History::open(dir.path())
-        .unwrap()
-        .fill_snapshots(10)
-        .unwrap();
+    open(dir.path()).unwrap().fill_snapshots(10).unwrap();
     let dir_s = snapshots_dir(dir.path());
     // The snapshot of 150 copied over the name of 130: its header says 150.
     fs::copy(dir_s.join("150.snap.zst"), dir_s.join("130.snap.zst")).unwrap();
-    let at = History::open(dir.path())
-        .unwrap()
-        .state_at(135, None)
-        .unwrap();
+    let at = open(dir.path()).unwrap().state_at(135, None).unwrap();
     assert_eq!((at.from, at.replayed), (120, 15));
     assert_eq!(at.state, replayed(101, 135));
 }
@@ -184,7 +152,7 @@ fn a_snapshot_under_another_blocks_name_is_not_trusted() {
 #[test]
 fn a_block_before_the_first_anchor_has_no_state() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     let error = history.state_at(99, None).unwrap_err();
     assert!(
         matches!(error, HistoryError::NoState { block: 99, .. }),
@@ -205,8 +173,8 @@ fn a_gap_before_the_block_is_an_error_naming_the_first_missing_block() {
     );
     let anchor = dir.path().join("start.snap");
     history_common::snapshot(&anchor, 100, &start());
-    add_anchor(dir.path(), &anchor).unwrap();
-    let history = History::open(dir.path()).unwrap();
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    let history = open(dir.path()).unwrap();
     // The block is in the log, after the gap: the state still cannot be reached.
     let error = history.state_at(120, None).unwrap_err();
     assert!(
@@ -219,10 +187,7 @@ fn a_gap_before_the_block_is_an_error_naming_the_first_missing_block() {
 #[test]
 fn a_block_the_log_has_not_reached_names_the_first_block_it_lacks() {
     let dir = history(101, 160);
-    let error = History::open(dir.path())
-        .unwrap()
-        .state_at(200, None)
-        .unwrap_err();
+    let error = open(dir.path()).unwrap().state_at(200, None).unwrap_err();
     assert!(
         matches!(error, HistoryError::Log(LogError::Gap { block: 161 })),
         "{error}"
@@ -233,7 +198,7 @@ fn a_block_the_log_has_not_reached_names_the_first_block_it_lacks() {
 fn a_block_past_a_stop_has_no_state() {
     let dir = history(101, 160);
     record_stop(dir.path(), 120, "market 7's grid was not confirmed").unwrap();
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     assert!(history.state_at(119, None).is_ok());
     for block in [120, 121, 160] {
         let error = history.state_at(block, None).unwrap_err();
@@ -257,8 +222,8 @@ fn a_reducer_error_inside_a_range_is_an_error_not_a_state() {
     log_these(dir.path(), &blocks);
     let anchor = dir.path().join("start.snap");
     history_common::snapshot(&anchor, 100, &start());
-    add_anchor(dir.path(), &anchor).unwrap();
-    let history = History::open(dir.path()).unwrap();
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    let history = open(dir.path()).unwrap();
     assert!(history.state_at(104, None).is_ok());
     let error = history.state_at(108, None).unwrap_err();
     assert!(
@@ -277,7 +242,7 @@ fn a_reducer_error_inside_a_range_is_an_error_not_a_state() {
 #[test]
 fn fill_snapshots_writes_one_per_interval_and_is_idempotent() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     assert_eq!(history.fill_snapshots(25).unwrap(), 2); // 125, 150
     assert_eq!(history.fill_snapshots(25).unwrap(), 0);
     let names: Vec<_> = {
@@ -292,10 +257,7 @@ fn fill_snapshots_writes_one_per_interval_and_is_idempotent() {
     // A finer interval adds the ones between and keeps the files it finds.
     assert_eq!(history.fill_snapshots(5).unwrap(), 12 - 2);
     // Each equals the replay to its block.
-    let at = History::open(dir.path())
-        .unwrap()
-        .state_at(125, None)
-        .unwrap();
+    let at = open(dir.path()).unwrap().state_at(125, None).unwrap();
     assert_eq!(
         (at.from, at.replayed, at.state),
         (125, 0, replayed(101, 125))
@@ -305,7 +267,7 @@ fn fill_snapshots_writes_one_per_interval_and_is_idempotent() {
 #[test]
 fn fill_snapshots_replaces_one_of_another_build() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     history.fill_snapshots(10).unwrap();
     let path = snapshots_dir(dir.path()).join("130.snap.zst");
     let scratch = dir.path().join("scratch.snap");
@@ -321,10 +283,7 @@ fn fill_snapshots_replaces_one_of_another_build() {
     )
     .unwrap();
     assert_eq!(history.fill_snapshots(10).unwrap(), 1);
-    let at = History::open(dir.path())
-        .unwrap()
-        .state_at(130, None)
-        .unwrap();
+    let at = open(dir.path()).unwrap().state_at(130, None).unwrap();
     assert_eq!((at.from, at.replayed), (130, 0));
 }
 
@@ -339,8 +298,8 @@ fn fill_snapshots_stops_at_a_reducer_error_and_records_the_stop() {
     log_these(dir.path(), &blocks);
     let anchor = dir.path().join("start.snap");
     history_common::snapshot(&anchor, 100, &start());
-    add_anchor(dir.path(), &anchor).unwrap();
-    let history = History::open(dir.path()).unwrap();
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    let history = open(dir.path()).unwrap();
     let error = history.fill_snapshots(10).unwrap_err();
     assert!(
         matches!(
@@ -354,7 +313,7 @@ fn fill_snapshots_stops_at_a_reducer_error_and_records_the_stop() {
         "{error}"
     );
     // The ones before the error were written; the stop is recorded, so that 125 on has no state.
-    let reopened = History::open(dir.path()).unwrap();
+    let reopened = open(dir.path()).unwrap();
     assert!(reopened.state_at(124, None).is_ok());
     assert!(matches!(
         reopened.state_at(125, None),
@@ -368,14 +327,11 @@ fn fill_snapshots_stops_at_a_reducer_error_and_records_the_stop() {
 #[test]
 fn latest_is_the_end_of_the_last_range() {
     let dir = history(101, 160);
-    let latest = History::open(dir.path()).unwrap().latest().unwrap();
+    let latest = open(dir.path()).unwrap().latest().unwrap();
     assert_eq!((latest.block, latest.state), (160, replayed(101, 160)));
     // With a stop in the way it is the block before.
     record_stop(dir.path(), 150, "x").unwrap();
-    assert_eq!(
-        History::open(dir.path()).unwrap().latest().unwrap().block,
-        149
-    );
+    assert_eq!(open(dir.path()).unwrap().latest().unwrap().block, 149);
 }
 
 #[test]
@@ -383,7 +339,7 @@ fn latest_without_an_anchor_says_so() {
     let dir = tempfile::tempdir().unwrap();
     log_blocks(dir.path(), 101, 110);
     assert!(matches!(
-        History::open(dir.path()).unwrap().latest(),
+        open(dir.path()).unwrap().latest(),
         Err(HistoryError::NoState { .. })
     ));
 }
@@ -391,7 +347,7 @@ fn latest_without_an_anchor_says_so() {
 #[test]
 fn a_state_asked_for_twice_is_the_same_and_the_second_starts_from_the_first() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     let first = history.state_at(130, None).unwrap();
     assert_eq!(first.from, 100);
     let second = history.state_at(135, None).unwrap();
@@ -405,7 +361,7 @@ fn a_state_asked_for_twice_is_the_same_and_the_second_starts_from_the_first() {
 #[test]
 fn only_eight_states_are_cached() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     for n in 110..=140 {
         history.state_at(n, None).unwrap();
     }
@@ -418,7 +374,7 @@ fn only_eight_states_are_cached() {
 #[test]
 fn an_offered_state_starts_the_replay_from_its_block() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     let scratch = dir.path().join("offered.snap");
     history_common::snapshot(&scratch, 140, &replayed(101, 140));
     let (header, state) =
@@ -434,7 +390,7 @@ fn an_offered_state_starts_the_replay_from_its_block() {
 #[test]
 fn an_offered_state_outside_every_range_is_never_a_start() {
     let dir = history(101, 160);
-    let history = History::open(dir.path()).unwrap();
+    let history = open(dir.path()).unwrap();
     let scratch = dir.path().join("offered.snap");
     history_common::snapshot(&scratch, 90, &replayed(101, 100));
     let (header, state) =

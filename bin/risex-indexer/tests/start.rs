@@ -13,6 +13,7 @@ use common::{ALICE, CM, TOKEN, state};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
+use risex_dapp::Risex;
 use risex_history::{Coverage, add_anchor, apply_block, record_stop};
 use risex_indexer::start::{StartFrom, choose_start};
 use risex_state::state::State;
@@ -63,11 +64,11 @@ fn log(dir: &Path, first: u64, last: u64) {
 
 /// The state after blocks `first..=last` applied to `state()`.
 fn replayed(first: u64, last: u64) -> State {
-    let mut state = state();
+    let mut risex = Risex::new(state());
     for number in first..=last {
-        assert!(apply_block(&mut state, &block(number), None).is_empty());
+        assert!(apply_block(&mut risex, &block(number), None).is_none());
     }
-    state
+    risex.state
 }
 
 /// Writes `state` as the snapshot of `number` at `path`.
@@ -91,7 +92,7 @@ fn history() -> tempfile::TempDir {
     log(dir.path(), 101, 120);
     let anchor = dir.path().join("anchor.snap");
     snapshot(&anchor, 100, &state());
-    add_anchor(dir.path(), &anchor).unwrap();
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     dir
 }
 
@@ -183,7 +184,7 @@ fn an_own_snapshot_after_a_gap_is_taken_and_becomes_an_anchor() {
     log(dir.path(), 115, 120);
     let anchor = dir.path().join("anchor.snap");
     snapshot(&anchor, 100, &state());
-    add_anchor(dir.path(), &anchor).unwrap();
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     let own = dir.path().join("own.snap");
     snapshot(&own, 118, &replayed(101, 118));
     let start = choose_start(Some(&own), Some(dir.path())).unwrap();

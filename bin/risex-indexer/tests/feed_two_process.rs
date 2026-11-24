@@ -133,7 +133,7 @@ fn two_watchers_beside_the_monitor_see_what_it_reports() {
         work.path().join("updates.ring"),
         work.path().join("monitor.jsonl"),
     );
-    let history = risex_history::History::open(&dir).unwrap();
+    let history = risex_dapp::history::open(&dir).unwrap();
     let mut state = history.state_at(from, None).unwrap().state;
     let mut monitor = Monitor::start(
         &MonitorOptions {

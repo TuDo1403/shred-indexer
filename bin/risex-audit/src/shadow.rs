@@ -14,7 +14,7 @@ use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
 use rise_log::Reader;
 use rise_source::{Block, BlockSource, FileSource};
-use risex_dapp::{ErrorRow, InexactRow, write_jsonl};
+use risex_dapp::{ErrorRow, InexactRow, Risex, write_jsonl};
 use risex_history::apply_block_with;
 use serde::Serialize;
 
@@ -108,11 +108,12 @@ impl Blocks<'_> {
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
-    let (header, mut state) = rise_store::read::<risex_state::state::State>(
+    let (header, state) = rise_store::read::<risex_state::state::State>(
         &args.snapshot,
         &risex_state::reducer_version(),
     )
     .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let mut risex = Risex::new(state);
     ensure!(
         header.block + 1 == args.from && args.from <= args.to,
         "the snapshot is as of block {}: the first block to apply is {}, not {}",
@@ -142,7 +143,8 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
             .wrap_err_with(|| format!("recorded block {number}"))?;
         // The order of block time and transactions is `risex-history`'s, shared with the state engine; what
         // is done around each transaction is this command's.
-        apply_block_with(&mut state, &block, None, |state, tx| {
+        apply_block_with(&mut risex, &block, None, |risex, tx| {
+            let state = &mut risex.state;
             let began = Instant::now();
             let failed = state.apply_tx(&tx.logs);
             let took = began.elapsed();
@@ -198,7 +200,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         args.to,
         end.0,
         end.1,
-        &state,
+        &risex.state,
     )?;
     Ok(report)
 }

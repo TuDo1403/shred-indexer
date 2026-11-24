@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use risex_history::History;
+use risex_dapp::history::open;
 
 #[test]
 fn the_fixture_replays_to_its_recorded_end_state() {
@@ -12,10 +12,7 @@ fn the_fixture_replays_to_its_recorded_end_state() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../fixtures/replay"
     ));
-    let end = History::open(dir)
-        .unwrap()
-        .state_at(26_946_952, None)
-        .unwrap();
+    let end = open(dir).unwrap().state_at(26_946_952, None).unwrap();
     assert_eq!(end.from, 26_946_852, "replayed from the anchor");
     // The recorded state is compared as a state: a snapshot's bytes follow the order of its hash maps, so
     // two encodings of one state differ and a hash of them would pin nothing.

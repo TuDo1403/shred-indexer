@@ -49,7 +49,7 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
         0 => usize::MAX,
         n => n,
     });
-    let history = risex_history::History::open(&dir).unwrap();
+    let history = risex_dapp::history::open(&dir).unwrap();
     let mut state = history.state_at(from, None).unwrap().state;
     let largest = state
         .markets()

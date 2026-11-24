@@ -1,12 +1,12 @@
 //! Mid-block states on a real log: the state after a transaction, plus the rest of its block, is the state
 //! after the block. Ignored: it needs a log directory with an anchor of recorded mainnet blocks.
 //!
-//! `RISEX_HISTORY_DIR=<log dir> RISEX_HISTORY_BLOCKS=<n,n,..> cargo test -p risex-history --release \
-//!  --test mainnet_log -- --ignored --nocapture`
+//! `RISEX_HISTORY_DIR=<log dir> RISEX_HISTORY_BLOCKS=<n,n,..> cargo test -p risex-dapp --release \
+//!  --test history_mainnet_log -- --ignored --nocapture`
 #![allow(missing_docs, clippy::unwrap_used)]
 
 use rise_log::Reader;
-use risex_history::History;
+use risex_dapp::history::open;
 
 #[test]
 #[ignore = "needs RISEX_HISTORY_DIR and RISEX_HISTORY_BLOCKS"]
@@ -18,7 +18,7 @@ fn a_state_after_a_transaction_plus_the_rest_of_the_block_is_the_state_after_the
         .map(|n| n.trim().parse().unwrap())
         .collect();
     let dir = std::path::Path::new(&dir);
-    let history = History::open(dir).unwrap();
+    let history = open(dir).unwrap();
     let reader = Reader::open(dir).unwrap();
     for number in blocks {
         let block = reader

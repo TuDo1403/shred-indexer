@@ -16,7 +16,7 @@ use common::{ALICE, CM, PM, TOKEN, state};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
-use risex_history::{Coverage, History};
+use risex_history::Coverage;
 use risex_indexer::{backfill::replay, run::BookConfigs};
 
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
@@ -84,7 +84,7 @@ fn log_dir(dir: &Path) {
         &state(),
     )
     .unwrap();
-    risex_history::add_anchor(dir, &anchor).unwrap();
+    risex_history::add_anchor::<risex_dapp::Risex>(dir, &anchor).unwrap();
 }
 
 #[derive(Clone)]
@@ -159,7 +159,10 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     );
     assert_eq!(Coverage::load(dir.path()).unwrap().stops(), report.stops);
     assert_eq!(
-        History::open(dir.path()).unwrap().state_ranges()[0].last,
+        risex_dapp::history::open(dir.path())
+            .unwrap()
+            .state_ranges()[0]
+            .last,
         104
     );
     // Only the snapshot before the stop.

@@ -15,7 +15,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
   `foldhash` (the hasher of the state's maps), `serde`, `thiserror`. The dev-dependencies `rise-source`,
   `rise-store` (the moved snapshot tests), `risex-testkit`, `proptest` and `criterion` are for tests and the benchmark only; the
   comment in `Cargo.toml` says the library stays free of I/O crates.
-- **Used by** (the `Cargo.toml` files that name it): `risex-views`, `risex-history`,
+- **Used by** (the `Cargo.toml` files that name it): `risex-views`, `risex-dapp`,
   `risex-index`, `risex-config`, and the binaries `risex-indexer` and `risex-audit`.
 - **Pure**: no I/O, no clocks, no floats (`src/lib.rs`). The one input no event carries is the block
   timestamp, which the caller passes with `State::begin_block` (`src/state.rs`, `src/oracle.rs`).

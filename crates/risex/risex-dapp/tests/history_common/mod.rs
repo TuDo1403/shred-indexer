@@ -10,6 +10,7 @@ use alloy::{
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
+use risex_dapp::Risex;
 use risex_state::state::{Contracts, State};
 
 pub const TOKEN: Address = Address::repeat_byte(0x70);
@@ -173,6 +174,6 @@ pub fn history(first: u64, last: u64) -> tempfile::TempDir {
     log_blocks(dir.path(), first, last);
     let anchor = dir.path().join("start.snap");
     snapshot(&anchor, first - 1, &start());
-    risex_history::add_anchor(dir.path(), &anchor).unwrap();
+    risex_history::add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     dir
 }

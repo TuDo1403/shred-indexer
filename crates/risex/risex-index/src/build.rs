@@ -20,8 +20,10 @@ use std::{
 use alloy::primitives::{Address, B256};
 use rise_log::Reader;
 use risex_abi::decode_raw;
-use risex_dapp::history::apply_block_reporting;
-use risex_history::History;
+use risex_dapp::{
+    Risex,
+    history::{History, apply_block_reporting},
+};
 use risex_state::reduce::Inexact;
 use serde::Serialize;
 
@@ -523,7 +525,7 @@ fn index_inexact(
     if sealed.is_empty() || !risex_history::anchors_dir(log).is_dir() {
         return Ok(());
     }
-    let history = History::open(log)?;
+    let history = risex_dapp::history::open(log)?;
     let sealed = merge(sealed);
     // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (the live indexer
     // registers its own snapshot as one at every start) means the state engine now answers from an imported
@@ -568,13 +570,13 @@ fn replay_inexact(
     report: &mut BuildReport,
 ) -> Result<(), InexactError> {
     let started = Instant::now();
-    let mut state = history.state_at(from - 1, None)?.state;
+    let mut risex = Risex::new(history.state_at(from - 1, None)?.state);
     let reader = Reader::open(log)?;
     let (mut batch, mut chunk_from, mut marks) = (index.batch(), from, 0u64);
     for logged in reader.blocks(from, to) {
         let logged = logged?;
         let block = logged.to_block();
-        let reported = apply_block_reporting(&mut state, &block, None);
+        let reported = apply_block_reporting(&mut risex, &block, None);
         if let Some((tx_index, error)) = reported.errors.first() {
             // A checked run stops state at the first such error, so this is a log the state ranges and the
             // replay disagree on: cover nothing past the last good block and say so.

@@ -1512,7 +1512,7 @@ async fn a_run_writes_a_history_snapshot_at_each_multiple() {
         .map(|n| state_in(&snapshots.join(format!("{n}.snap.zst"))))
         .into();
     std::fs::remove_dir_all(&snapshots).unwrap();
-    let history = risex_history::History::open(&log_dir(dir.path())).unwrap();
+    let history = risex_dapp::history::open(&log_dir(dir.path())).unwrap();
     // With the snapshots gone the first replay starts from the anchor.
     assert_eq!(history.state_at(100, None).unwrap().from, START - 1);
     for (block, held) in [100, 102, 104].into_iter().zip(held) {
@@ -1522,7 +1522,7 @@ async fn a_run_writes_a_history_snapshot_at_each_multiple() {
     assert_eq!(held_balance(&history, 104), tokens(25));
 }
 
-fn held_balance(history: &risex_history::History, block: u64) -> I256 {
+fn held_balance(history: &risex_dapp::history::History, block: u64) -> I256 {
     history
         .state_at(block, None)
         .unwrap()
@@ -1575,7 +1575,7 @@ async fn a_run_that_stops_itself_records_the_stop() {
         .collect();
     assert_eq!(stops, [(START + 1, stopped.cause)]);
     // The block that stopped the run is in the log, and state ends before it.
-    let history = risex_history::History::open(&log_dir(dir.path())).unwrap();
+    let history = risex_dapp::history::open(&log_dir(dir.path())).unwrap();
     assert_eq!(history.latest().unwrap().block, START);
 }
 

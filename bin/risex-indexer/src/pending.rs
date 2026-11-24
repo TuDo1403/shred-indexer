@@ -386,7 +386,7 @@ pub fn finish_observer<D: Dapp, O: Observer<D>>(
 /// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`]).
 // Eight as `PendingSide::run`, whose arguments these are.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn on_thread<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
+pub fn on_thread<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
     side: PendingSide<D, G>,
     start: u64,
     shreds: mpsc::Receiver<StreamItem>,
@@ -437,10 +437,7 @@ async fn signal(signal: oneshot::Receiver<()>) {
 
 /// Sends on `to` when `signal` resolves, and never resolves itself: polled until the pending side ends,
 /// it keeps `to` until then, so the thread never sees a sender dropped unsent while it runs.
-pub(crate) async fn forward(
-    signal: impl Future<Output = ()>,
-    to: oneshot::Sender<()>,
-) -> Infallible {
+pub async fn forward(signal: impl Future<Output = ()>, to: oneshot::Sender<()>) -> Infallible {
     signal.await;
     // Nobody receives only when the pending side ended already: there is no one left to tell.
     let _ = to.send(());

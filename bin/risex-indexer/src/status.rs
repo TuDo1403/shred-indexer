@@ -14,10 +14,8 @@ use std::{
 
 use rise_log::LogStats;
 use rise_source::shred::StreamStats;
-use crate::glue::check_accounts;
-use risex_state::state::State;
 
-use rise_engine::{live::Live, progress::Progress};
+use rise_engine::{glue::Audit, live::Live, progress::Progress};
 
 use crate::drive::DriveTick;
 
@@ -111,6 +109,7 @@ pub struct Status {
     stream: Arc<StreamStats>,
     progress: OnceLock<Arc<Progress>>,
     live: OnceLock<Arc<Live>>,
+    contracts_label: OnceLock<String>,
     log: Mutex<Option<LogStats>>,
     /// Replaced at the tick. A reader holds the lock only to clone the pointer; the tick does not wait for it
     /// (see [`Status::tick`]).
@@ -177,6 +176,8 @@ pub struct Snapshot {
     pub feed_full_block: u64,
     /// What `serve` adds; zero for a `run`.
     pub service: ServiceFigures,
+    /// Which contracts the reducer implements, for the build-info metric; empty before a run attached.
+    pub contracts_label: String,
 }
 
 /// What `serve`'s loop and its companion threads know, as plain values (see `service::Service`).
@@ -197,11 +198,10 @@ pub struct ServiceFigures {
 }
 
 impl SealedCounters {
-    /// Leaves the result of [`check_accounts`] on `state` as of `block`.
-    pub(crate) fn checked(&self, state: &State, block: u64) {
-        let (negative, unknown) = check_accounts(state);
-        self.negative_equity.store(negative, Relaxed);
-        self.unknown.store(unknown, Relaxed);
+    /// Leaves the result of an audit of a state as of `block`.
+    pub(crate) fn checked(&self, audit: Audit, block: u64) {
+        self.negative_equity.store(audit.negative_equity, Relaxed);
+        self.unknown.store(audit.unknown, Relaxed);
         self.checked_block.store(block, Relaxed);
     }
 }
@@ -266,16 +266,23 @@ impl Status {
             stream,
             progress: OnceLock::new(),
             live: OnceLock::new(),
+            contracts_label: OnceLock::new(),
             log: Mutex::new(None),
             ticked: Mutex::new(None),
             sealed: SealedCounters::default(),
         }
     }
 
-    /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters.
-    /// The first call wins.
-    pub(crate) fn attach(&self, progress: Arc<Progress>, live: Option<Arc<Live>>) {
+    /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters,
+    /// and the label of the contracts it implements. The first call wins.
+    pub(crate) fn attach(
+        &self,
+        progress: Arc<Progress>,
+        live: Option<Arc<Live>>,
+        contracts_label: &str,
+    ) {
         let _ = self.progress.set(progress);
+        let _ = self.contracts_label.set(contracts_label.to_owned());
         if let Some(live) = live {
             let _ = self.live.set(live);
         }
@@ -334,6 +341,7 @@ impl Status {
             feed_full_failures: self.sealed.feed_full_failures.load(Relaxed),
             feed_full_block: self.sealed.feed_full_block.load(Relaxed),
             service: ServiceFigures::default(),
+            contracts_label: self.contracts_label.get().cloned().unwrap_or_default(),
             negative_equity: self.sealed.negative_equity.load(Relaxed),
             unknown: self.sealed.unknown.load(Relaxed),
             checked_block: self.sealed.checked_block.load(Relaxed),

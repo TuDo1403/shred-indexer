@@ -5,6 +5,7 @@ use std::{
 };
 
 use alloy::primitives::B256;
+use rise_engine::glue::Audit;
 use rise_source::Block;
 use risex_state::state::State;
 use tokio::task::JoinHandle;
@@ -12,6 +13,7 @@ use tracing::{error, info};
 
 use super::SealedSide;
 use crate::{
+    glue::check_accounts,
     options::{BookConfigs, RunReport},
     status::Status,
 };
@@ -192,7 +194,14 @@ fn write_snapshot(
         .map(|_| ());
         if let Some(status) = &status {
             if written.is_ok() {
-                status.sealed.checked(&state, block);
+                let (negative_equity, unknown) = check_accounts(&state);
+                status.sealed.checked(
+                    Audit {
+                        negative_equity,
+                        unknown,
+                    },
+                    block,
+                );
             } else {
                 status
                     .sealed

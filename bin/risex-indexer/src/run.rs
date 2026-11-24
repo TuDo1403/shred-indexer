@@ -146,7 +146,11 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
     let ring = feed_ring(options, monitor.as_ref());
     let progress = Arc::new(Progress::new(header.block));
     if let Some(status) = &status {
-        status.attach(Arc::clone(&progress), monitor.as_ref().map(Monitor::live));
+        status.attach(
+            Arc::clone(&progress),
+            monitor.as_ref().map(Monitor::live),
+            risex_state::CONTRACTS_TAG,
+        );
     }
     // What a shred's words cannot say, the state remembers: the gaps a mark made it forget.
     pending_state

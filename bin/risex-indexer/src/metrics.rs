@@ -59,7 +59,7 @@ pub fn render(snapshot: &Snapshot) -> String {
         m.0,
         "shred_indexer_build_info{{version=\"{}\",contracts_tag=\"{}\"}} 1",
         env!("CARGO_PKG_VERSION"),
-        risex_state::CONTRACTS_TAG
+        snapshot.contracts_label
     );
     m.gauge(
         "shred_indexer_uptime_seconds",

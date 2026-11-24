@@ -1,5 +1,5 @@
-//! The full set: every market row and every active account's record of a state as of one block, in the ring's
-//! frame format, in a file beside the ring. A reader that starts late (or was lapped) loads it, then follows the
+//! The full set: the records a plugin holds for a state as of one block, in the ring's frame format, in a file
+//! beside the ring. A reader that starts late (or was lapped) loads it, then follows the
 //! ring from the block index ([`crate::Mirror::join`]).
 //!
 //! The file is little-endian words: the magic `RISEFULL`, the version (1), the run id of the ring it belongs
@@ -13,8 +13,7 @@ use crate::{
     frame::{self, Frame, MAX_FRAME, decode},
     ring::ReadError,
 };
-use risex_state::state::State;
-use risex_views::{At, Publisher, Update};
+use rise_plugin::{At, Codec, Dapp, Keys, Plugin};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -30,14 +29,13 @@ const SUM: usize = 8;
 
 /// What a full-set file holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FullSet {
+pub struct FullSet<R> {
     /// The run of the ring it was written for; the caller refuses a file of another.
     pub run: u64,
     /// The block of the sealed state it was made from.
     pub block: u64,
-    /// The publisher's start, in its order: a reset, every market's row, every active account's record, a
-    /// commit (carrying `block`).
-    pub frames: Vec<Frame>,
+    /// The plugin's start, in its order: a reset, the records of [`Plugin::full`], a commit (carrying `block`).
+    pub frames: Vec<Frame<R>>,
 }
 
 /// Where the full set of the ring at `ring` is.
@@ -55,36 +53,43 @@ fn checksum(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Writes every market row and every active account's record of `state`, as of `block`, for the ring `run`, to
-/// `path`: whole or not at all. Returns the file's size in bytes. An account with more legs than a frame takes
-/// is an error, since a reader that went on without it would miss an account.
-pub fn write_full(path: &Path, run: u64, block: u64, state: &State) -> io::Result<u64> {
+/// Writes the records of `plugin` for the whole of `state`, as of `block`, for the ring `run` of `id`, to `path`:
+/// whole or not at all. Returns the file's size in bytes. `plugin` is a fresh one, since a full set is what a
+/// reader that joins starts from. A record the codec refuses is an error, since a reader that went on without it
+/// would miss it.
+pub fn write_full<D: Dapp, P: Plugin<D>>(
+    path: &Path,
+    id: u8,
+    run: u64,
+    block: u64,
+    plugin: &mut P,
+    state: &D::State,
+) -> io::Result<u64>
+where
+    P::Record: Codec,
+{
+    let mut records = Vec::new();
+    plugin.full(state, &Keys::all(), &mut records);
     let mut bytes = Vec::with_capacity(1 << 21);
     bytes.extend_from_slice(&MAGIC);
     for word in [VERSION, run, block, 0] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
     let mut scratch = Box::new([0u8; MAX_FRAME]);
-    let (mut count, mut failed) = (0u64, false);
-    Publisher::new(1).start(state, &mut |_, update| {
-        let encoded = if matches!(update, Update::Commit) {
-            Ok(frame::encode_commit(At { block, tx: 0 }, 0, &mut scratch))
-        } else {
-            frame::encode_update(&update, &mut scratch)
-        };
-        match encoded {
-            Ok(len) => {
-                bytes.extend_from_slice(&scratch[..len]);
-                count += 1;
-            }
-            Err(_) => failed = true,
-        }
-    });
-    if failed {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a record has more legs than a frame carries",
-        ));
+    let commit = Frame::Commit {
+        at: At { block, tx: 0 },
+        wall_ns: 0,
+    };
+    let mut count = 0u64;
+    let frames = std::iter::once(Frame::Reset)
+        .chain(records.into_iter().map(Frame::Record))
+        .chain(std::iter::once(commit));
+    for frame in frames {
+        let len = frame::encode(&frame, id, &mut scratch).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "a record does not fit a frame")
+        })?;
+        bytes.extend_from_slice(&scratch[..len]);
+        count += 1;
     }
     bytes[HEAD - 8..HEAD].copy_from_slice(&count.to_le_bytes());
     let sum = checksum(&bytes);
@@ -108,7 +113,7 @@ pub fn write_full(path: &Path, run: u64, block: u64, state: &State) -> io::Resul
 
 /// Reads the full-set file at `path`. A file that is short, of another magic or version, whose checksum is wrong
 /// or whose frames are not exactly what its header counts is an error and nothing of it is returned.
-pub fn read_full(path: &Path) -> Result<FullSet, ReadError> {
+pub fn read_full<R: Codec>(path: &Path, plugin: u8) -> Result<FullSet<R>, ReadError> {
     let bytes = fs::read(path)?;
     if bytes.len() < HEAD + SUM || !bytes.len().is_multiple_of(8) {
         return Err(ReadError::Malformed);
@@ -128,12 +133,12 @@ pub fn read_full(path: &Path) -> Result<FullSet, ReadError> {
         if at + 8 > body {
             return Err(ReadError::Malformed);
         }
-        let (len, _) = frame::split_header(word(at));
+        let (len, _, _) = frame::split_header(word(at));
         let end = at + len as usize * 8;
         if len == 0 || end > body {
             return Err(ReadError::Malformed);
         }
-        frames.push(decode(&bytes[at..end])?);
+        frames.push(decode(&bytes[at..end], plugin)?);
         at = end;
     }
     if at != body {

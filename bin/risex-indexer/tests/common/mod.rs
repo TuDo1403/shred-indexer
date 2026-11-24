@@ -33,7 +33,7 @@ use risex_indexer::{
     monitor::MonitorOptions,
     start::{Start, choose_start},
 };
-use risex_risk::{Risk, RiskReport, RiskWorker, Unit};
+use risex_risk::{RING_ID, Risk, RiskReport, RiskWorker, Unit};
 use risex_state::state::{Contracts, State};
 use tokio::sync::mpsc;
 
@@ -477,4 +477,16 @@ pub fn after_tx(
 ) {
     host.note_tx(d, &no_logs(at.tx), failed, at, received);
     host.flush(d);
+}
+
+/// The full set of a fresh risk plugin over `state`, for the ring `run`.
+pub fn write_full(path: &Path, run: u64, block: u64, state: &State) -> std::io::Result<u64> {
+    rise_feed::full::write_full::<Risex, _>(
+        path,
+        RING_ID,
+        run,
+        block,
+        &mut Risk::new(1, false),
+        state,
+    )
 }

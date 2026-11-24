@@ -2,9 +2,11 @@
 #![allow(clippy::expect_used, unsafe_code)]
 
 use alloy::primitives::Address;
-use rise_feed::frame::{Frame, MAX_FRAME, MAX_LEGS, encode};
+use rise_feed::frame::{Frame, MAX_FRAME, encode};
+use rise_plugin::At;
+use risex_risk::{MAX_LEGS, RING_ID, RiskItem, RiskRecord};
 use risex_state::position::MarginMode;
-use risex_views::{At, Leg, RiskRecord, Unknown, Update};
+use risex_views::{Leg, Unknown};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -34,7 +36,7 @@ static COUNTING: Counting = Counting;
 
 #[test]
 fn encode_allocates_nothing() {
-    let record = Frame::Update(Update::Record(RiskRecord {
+    let record = Frame::Record(RiskItem::Record(RiskRecord {
         user: 1,
         address: Address::ZERO,
         active: true,
@@ -48,19 +50,14 @@ fn encode_allocates_nothing() {
             MAX_LEGS
         ],
     }));
-    let commit = Frame::Commit {
+    let commit: Frame<RiskItem> = Frame::Commit {
         at: At { block: 1, tx: 2 },
         wall_ns: 3,
     };
     let mut out = Box::new([0u8; MAX_FRAME]);
     let before = ALLOCS.load(Relaxed);
-    for frame in [
-        &record,
-        &commit,
-        &Frame::Lost,
-        &Frame::Update(Update::Reset),
-    ] {
-        encode(frame, &mut out).expect("fits");
+    for frame in [&record, &commit, &Frame::Lost, &Frame::Reset] {
+        encode(frame, RING_ID, &mut out).expect("fits");
     }
     assert_eq!(ALLOCS.load(Relaxed), before);
 }

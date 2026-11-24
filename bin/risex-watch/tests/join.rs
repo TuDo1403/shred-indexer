@@ -3,11 +3,11 @@
 //! until the writer laps it rejoins, says so, and goes on, or, with `--no-rejoin`, exits 1 as before.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use rise_feed::{
-    Mirror, ReadError, Reader, Writer,
-    frame::Frame,
-    full::{full_path, write_full},
-};
+mod common;
+
+use common::{push_update, write_full};
+use rise_feed::{Mirror, ReadError, Reader, Writer, frame::Frame, full::full_path};
+use risex_risk::{RING_ID, RiskItem, mirror_worker};
 use risex_views::{At, Publisher, Shard, Update};
 use risex_watch::watch::{Line, Watcher};
 use std::{
@@ -38,7 +38,7 @@ fn write_joinable_ring(
     state.report_touched(true);
     state.take_touched();
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-    let mut writer = Writer::create(path, bytes).unwrap();
+    let mut writer = Writer::create(path, bytes, RING_ID).unwrap();
     let mut publisher = Publisher::new(1);
     let mut shard = Shard::with_wake(true);
     let mut watcher = Watcher::default();
@@ -57,7 +57,7 @@ fn write_joinable_ring(
             commits.push((at, lines));
             counted.set(commits.len());
         } else {
-            writer.push_update(&update);
+            push_update(writer, &update);
             if let Update::Record(record) = &update {
                 users.push(record.user);
             }
@@ -123,10 +123,10 @@ fn a_watcher_started_after_the_opening_set_was_overwritten_joins_and_reports_wha
     let ring = dir.path().join("updates.ring");
     let (commits, cut) = write_joinable_ring(&ring, 32 << 20, 25, 19);
     assert!(
-        matches!(Reader::open(&ring), Err(ReadError::TooLate)),
+        matches!(Reader::open(&ring, RING_ID), Err(ReadError::TooLate)),
         "the test needs the opening set gone"
     );
-    let joined = Mirror::join(&ring, true, Duration::ZERO);
+    let joined = Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(true));
     assert!(
         joined.is_ok(),
         "and the cut still there: {:?}",
@@ -184,13 +184,13 @@ fn a_watcher_started_after_the_opening_set_was_overwritten_joins_and_reports_wha
 /// Returns the writer, to lap the program while it sleeps.
 fn opening_set_only(ring: &Path) -> Writer {
     let state = risex_testkit::replay_state();
-    let mut writer = Writer::create(ring, 4 << 20).unwrap();
+    let mut writer = Writer::create(ring, 4 << 20, RING_ID).unwrap();
     Publisher::new(1).start(&state, &mut |_, update| match update {
         Update::Commit => {
             writer.push_commit(At { block: 0, tx: 0 }, 1);
         }
         update => {
-            writer.push_update(&update);
+            push_update(&mut writer, &update);
         }
     });
     writer
@@ -201,7 +201,7 @@ fn opening_set_only(ring: &Path) -> Writer {
 fn lap_it(writer: &mut Writer, ring: &Path) {
     let state = risex_testkit::replay_state();
     for _ in 0..(4 << 20) / 8 + 1_000 {
-        writer.push(&Frame::Update(Update::Settled));
+        writer.push(&Frame::<RiskItem>::Settled);
     }
     writer.block_starts(101, None);
     writer.push_commit(At { block: 101, tx: 0 }, 2);

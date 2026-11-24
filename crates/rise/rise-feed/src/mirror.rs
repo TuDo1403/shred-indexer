@@ -1,19 +1,21 @@
-//! A mirror: the ring's frames applied to a [`Shard`], the code the in-process monitor runs, so a consumer
-//! reads accounts, positions, margins and verdicts from its own memory. It starts from the ring's first frame
-//! when that is still there, and otherwise joins: the full set the sealed side wrote ([`crate::full`]), then
-//! the ring from the block index ([`crate::ring::Reader::entry_after`]).
+//! A mirror: the ring's frames handed to a [`Worker`], the code the in-process host runs, so a consumer reads
+//! what the worker holds from its own memory. It starts from the ring's first frame when that is still there,
+//! and otherwise joins: the full set the sealed side wrote ([`crate::full`]), then the ring from the block index
+//! ([`crate::ring::Reader::entry_after`]).
+
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rise_plugin::{At, Codec, Effects, Frame as Handed, Worker};
 
 use crate::{
     frame::Frame,
     full::{full_path, read_full},
     ring::{ReadError, Reader},
-};
-use risex_views::{At, Change, Shard, Update};
-use std::{
-    io,
-    path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
 };
 
 /// How long [`Mirror::open`] waits for a full set and an entry it can join from, when it starts late: several
@@ -42,38 +44,94 @@ pub enum Opened {
 
 /// What one [`Mirror::step`] did.
 #[derive(Debug)]
-pub enum Step<'a> {
+pub enum Step<'a, O> {
     /// The reader has caught up: nothing new in the ring.
     Idle,
-    /// A frame was applied to the shard.
+    /// A frame was handed to the worker.
     Applied,
-    /// A commit was applied: the end of the updates of one transaction. `changes` are the units whose verdict
-    /// changed with it (until the next step), `wall_ns` is the writer's clock when it committed.
+    /// A commit was handed to the worker: the end of the records of one transaction. `out` is what the worker
+    /// raised with it (until the next step), `wall_ns` is the writer's clock when it committed.
     Committed {
         /// The position of the transaction.
         at: At,
         /// The writer's wall clock, nanoseconds since the epoch.
         wall_ns: u64,
-        /// What changed.
-        changes: &'a [Change],
+        /// The rows the worker raised.
+        out: &'a [O],
     },
 }
 
-/// A reader of the ring and the shard it feeds.
-#[derive(Debug)]
-pub struct Mirror {
+/// Where a mirror stands with its ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// Opened or joined, and no frame read since.
+    Attached,
+    /// Reading frames.
+    Following,
+    /// The writer got ahead of the reader: only a rejoin helps.
+    Lapped,
+    /// A rejoin is under way.
+    Rejoining,
+}
+
+/// What happens to a [`Reading`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// A frame was read.
+    Frame,
+    /// The reader was lapped.
+    Lapped,
+    /// A rejoin began.
+    Rejoin,
+    /// The rejoin made a mirror (`true`) or did not.
+    Rejoined(bool),
+}
+
+impl Reading {
+    /// The reading after `event`: the one place a mirror's reading changes.
+    #[must_use]
+    pub const fn on(self, event: Event) -> Self {
+        match (event, self) {
+            (Event::Rejoin, _) | (Event::Lapped | Event::Frame, Self::Rejoining) => Self::Rejoining,
+            (Event::Rejoined(true), Self::Rejoining) => Self::Attached,
+            (Event::Rejoined(false), Self::Rejoining) | (Event::Lapped, _) => Self::Lapped,
+            (Event::Frame, Self::Attached | Self::Following) => Self::Following,
+            (Event::Frame | Event::Rejoined(_), reading) => reading,
+        }
+    }
+}
+
+/// A reader of the ring and the worker it feeds.
+pub struct Mirror<W: Worker> {
     reader: Reader,
-    shard: Shard,
+    worker: W,
+    /// Makes the empty worker a join starts from.
+    make: Box<dyn Fn() -> W + Send>,
+    plugin: u8,
     path: PathBuf,
-    wake: bool,
     opened: Opened,
+    reading: Reading,
     /// The newest block a commit named.
     last_block: u64,
     scratch: Vec<u8>,
-    changes: Vec<Change>,
-    /// The users whose record frames were applied since the last commit, and the commit just applied.
-    records: Vec<u32>,
-    committed: bool,
+    /// What the worker raised since the last step.
+    fx: Effects<W::Output>,
+    /// No frame has been handed to the worker yet: it has nothing to forget, so an opening `Reset` is not
+    /// handed to it, and what its first commit finds is reported as changes, as a shard fed the same updates
+    /// reports them.
+    fresh: bool,
+}
+
+impl<W: Worker> fmt::Debug for Mirror<W> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Mirror")
+            .field("path", &self.path)
+            .field("plugin", &self.plugin)
+            .field("opened", &self.opened)
+            .field("reading", &self.reading)
+            .field("last_block", &self.last_block)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why one attempt to join did not make a mirror.
@@ -84,68 +142,152 @@ enum Attempt {
     Fatal(ReadError),
 }
 
-impl Mirror {
-    fn new(reader: Reader, shard: Shard, path: &Path, wake: bool, opened: Opened) -> Self {
-        Self {
-            reader,
-            shard,
-            path: path.to_path_buf(),
-            wake,
-            opened,
-            last_block: 0,
-            scratch: Vec::new(),
-            changes: Vec::new(),
-            records: Vec::new(),
-            committed: false,
-        }
-    }
+/// What a join made: the reader, the worker that holds the full set, and the full set's block.
+struct Joined<W> {
+    reader: Reader,
+    worker: W,
+    block: u64,
+}
 
-    /// Attaches to the ring at `path`: at its first frame when that is still there, and otherwise by joining
-    /// ([`Mirror::join`]), waiting up to a minute for a full set and an entry to join from. `wake` is the
-    /// shard's wake filter, which the in-process monitor uses too.
-    pub fn open(path: &Path, wake: bool) -> Result<Self, ReadError> {
-        Self::open_within(path, wake, OPEN_PATIENCE)
+/// Hands one frame of the ring to the worker; a lost marker is an error.
+fn hand<W: Worker>(
+    worker: &mut W,
+    fx: &mut Effects<W::Output>,
+    frame: Frame<W::Record>,
+) -> Result<(), ReadError> {
+    worker.on(
+        match frame {
+            Frame::Record(record) => Handed::Record(record),
+            Frame::Suspect(at) => Handed::Suspect(at),
+            Frame::Settled => Handed::Settled,
+            Frame::Reset => Handed::Reset,
+            Frame::Commit { at, .. } => Handed::Commit(at),
+            Frame::Lost => return Err(ReadError::Lost),
+        },
+        fx,
+    );
+    Ok(())
+}
+
+impl<W: Worker> Mirror<W>
+where
+    W::Record: Codec,
+{
+    /// Attaches to the ring of `plugin` at `path`: at its first frame when that is still there, and otherwise
+    /// by joining ([`Mirror::join`]), waiting up to a minute for a full set and an entry to join from. `make`
+    /// makes the empty worker that the frames are handed to.
+    pub fn open(
+        path: &Path,
+        plugin: u8,
+        make: impl Fn() -> W + Send + 'static,
+    ) -> Result<Self, ReadError> {
+        Self::open_within(path, plugin, OPEN_PATIENCE, make)
     }
 
     /// [`Mirror::open`], waiting `patience` (not a minute) for something to join from when it must join.
-    pub fn open_within(path: &Path, wake: bool, patience: Duration) -> Result<Self, ReadError> {
-        match Reader::open(path) {
-            Ok(reader) => Ok(Self::new(
-                reader,
-                Shard::with_wake(wake),
-                path,
-                wake,
-                Opened::FromStart,
-            )),
-            Err(ReadError::TooLate) => Self::join(path, wake, patience),
+    pub fn open_within(
+        path: &Path,
+        plugin: u8,
+        patience: Duration,
+        make: impl Fn() -> W + Send + 'static,
+    ) -> Result<Self, ReadError> {
+        match Reader::open(path, plugin) {
+            Ok(reader) => {
+                let worker = make();
+                Ok(Self::new(
+                    reader,
+                    worker,
+                    Box::new(make),
+                    path,
+                    plugin,
+                    Opened::FromStart,
+                    0,
+                ))
+            }
+            Err(ReadError::TooLate) => Self::join(path, plugin, patience, make),
             Err(error) => Err(error),
         }
     }
 
-    /// Joins from the newest full set of the ring's run: the full set is applied to a fresh shard, then the doubt
-    /// recorded with the first block entry above the full set's block, then one commit (whose changes are not
-    /// reported, as the monitor's own start's are not), and the mirror follows the ring from that entry. A mirror
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        reader: Reader,
+        worker: W,
+        make: Box<dyn Fn() -> W + Send>,
+        path: &Path,
+        plugin: u8,
+        opened: Opened,
+        last_block: u64,
+    ) -> Self {
+        Self {
+            reader,
+            worker,
+            make,
+            plugin,
+            path: path.to_path_buf(),
+            fresh: matches!(opened, Opened::FromStart),
+            opened,
+            reading: Reading::Attached,
+            last_block,
+            scratch: Vec::new(),
+            fx: Effects::default(),
+        }
+    }
+
+    /// Joins from the newest full set of the ring's run: the full set is handed to a fresh worker, then the
+    /// doubt recorded with the first block entry above the full set's block, then one commit (whose rows are not
+    /// reported, as the host's own start's are not), and the mirror follows the ring from that entry. A mirror
     /// that joined during a doubt starts suspect.
     ///
     /// It never guesses. A full set of another run, one that is damaged or absent, no entry above its block
     /// yet, and an entry whose place in the ring is already overwritten all wait, looking again every 50 ms, for
     /// a newer file or entry; when `patience` has passed the error of the last look is returned
     /// ([`ReadError::OtherRun`], [`ReadError::Malformed`], [`ReadError::NoJoin`] for no file, no entry and an
-    /// overwritten place). A ring
-    /// that is not a ring is an error at once.
-    pub fn join(path: &Path, wake: bool, patience: Duration) -> Result<Self, ReadError> {
+    /// overwritten place). A ring that is not a ring is an error at once.
+    pub fn join(
+        path: &Path,
+        plugin: u8,
+        patience: Duration,
+        make: impl Fn() -> W + Send + 'static,
+    ) -> Result<Self, ReadError> {
+        let Joined {
+            reader,
+            worker,
+            block,
+        } = Self::joined(path, plugin, patience, &make)?;
+        let opened = Opened::Joined {
+            block,
+            missed_blocks: None,
+        };
+        Ok(Self::new(
+            reader,
+            worker,
+            Box::new(make),
+            path,
+            plugin,
+            opened,
+            block,
+        ))
+    }
+
+    fn joined(
+        path: &Path,
+        plugin: u8,
+        patience: Duration,
+        make: &dyn Fn() -> W,
+    ) -> Result<Joined<W>, ReadError> {
         let deadline = Instant::now() + patience;
         loop {
-            match Self::try_join(path, wake) {
-                Ok(mirror) => return Ok(mirror),
+            match Self::try_join(path, plugin, make) {
+                Ok(joined) => return Ok(joined),
                 Err(Attempt::Wait(_)) if Instant::now() < deadline => thread::sleep(JOIN_POLL),
                 Err(Attempt::Wait(error) | Attempt::Fatal(error)) => return Err(error),
             }
         }
     }
 
-    fn try_join(path: &Path, wake: bool) -> Result<Self, Attempt> {
-        let full = match read_full(&full_path(path)) {
+    fn try_join(path: &Path, plugin: u8, make: &dyn Fn() -> W) -> Result<Joined<W>, Attempt> {
+        let full = match read_full::<W::Record>(&full_path(path), plugin) {
             Ok(full) => full,
             Err(ReadError::Io(error)) if error.kind() != io::ErrorKind::NotFound => {
                 return Err(Attempt::Fatal(ReadError::Io(error)));
@@ -154,7 +296,7 @@ impl Mirror {
             Err(ReadError::Io(_)) => return Err(Attempt::Wait(ReadError::NoJoin)),
             Err(error) => return Err(Attempt::Wait(error)),
         };
-        let index = Reader::attach(path).map_err(Attempt::Fatal)?;
+        let index = Reader::attach(path, plugin).map_err(Attempt::Fatal)?;
         if full.run != index.run_id() {
             return Err(Attempt::Wait(ReadError::OtherRun));
         }
@@ -165,47 +307,55 @@ impl Mirror {
             }
             Err(error) => return Err(Attempt::Fatal(error)),
         };
-        let mut shard = Shard::with_wake(wake);
-        let mut changes = Vec::new();
+        let mut worker = make();
+        let mut fx = Effects::default();
+        // A full set that holds a lost marker is damaged: there is no such frame in one that was written.
         for frame in full.frames {
-            match frame {
-                Frame::Update(update) => shard.apply(update, &mut changes),
-                Frame::Commit { .. } => shard.apply(Update::Commit, &mut changes),
-                Frame::Lost => return Err(Attempt::Fatal(ReadError::Malformed)),
-            }
+            hand(&mut worker, &mut fx, frame).map_err(|_| Attempt::Fatal(ReadError::Malformed))?;
         }
-        if let Some(at) = entry.doubt {
-            shard.apply(Update::Suspect(at), &mut changes);
+        let at = At {
+            block: full.block,
+            tx: 0,
+        };
+        if let Some(doubt) = entry.doubt {
+            worker.on(Handed::Suspect(doubt), &mut fx);
         }
-        shard.apply(Update::Commit, &mut changes);
-        let reader = match Reader::at(path, &entry) {
+        worker.on(Handed::Commit(at), &mut fx);
+        let reader = match Reader::at(path, plugin, &entry) {
             Ok(reader) => reader,
             Err(ReadError::TooLate | ReadError::OtherRun) => {
                 return Err(Attempt::Wait(ReadError::NoJoin));
             }
             Err(error) => return Err(Attempt::Fatal(error)),
         };
-        let opened = Opened::Joined {
+        Ok(Joined {
+            reader,
+            worker,
             block: full.block,
-            missed_blocks: None,
-        };
-        let mut mirror = Self::new(reader, shard, path, wake, opened);
-        mirror.last_block = full.block;
-        Ok(mirror)
+        })
     }
 
     /// Replaces this mirror, which was lapped, with one joined from the ring now ([`Mirror::join`]). Its
     /// [`Opened::Joined::missed_blocks`] is the blocks between this mirror's last commit and the join. On an
     /// error this mirror is unchanged (and still lapped).
     pub fn rejoin(&mut self, patience: Duration) -> Result<(), ReadError> {
-        let mut next = Self::join(&self.path, self.wake, patience)?;
-        if let Opened::Joined { block, .. } = next.opened {
-            next.opened = Opened::Joined {
-                block,
-                missed_blocks: Some(block.saturating_sub(self.last_block)),
-            };
-        }
-        *self = next;
+        self.reading = self.reading.on(Event::Rejoin);
+        let joined = Self::joined(&self.path, self.plugin, patience, &*self.make);
+        self.reading = self.reading.on(Event::Rejoined(joined.is_ok()));
+        let Joined {
+            reader,
+            worker,
+            block,
+        } = joined?;
+        self.reader = reader;
+        self.worker = worker;
+        self.opened = Opened::Joined {
+            block,
+            missed_blocks: Some(block.saturating_sub(self.last_block)),
+        };
+        self.last_block = block;
+        self.fresh = false;
+        self.fx.out.clear();
         Ok(())
     }
 
@@ -214,46 +364,62 @@ impl Mirror {
         &self.opened
     }
 
-    /// Applies the next frame, if there is one. An error is final for this reader: the mirror may be behind or
-    /// missing an account. [`Mirror::rejoin`] makes it whole again from the ring now.
-    pub fn step(&mut self) -> Result<Step<'_>, ReadError> {
-        self.changes.clear();
-        if std::mem::take(&mut self.committed) {
-            self.records.clear();
-        }
-        Ok(match self.reader.next(&mut self.scratch)? {
-            None => Step::Idle,
-            Some(Frame::Update(update)) => {
-                if let Update::Record(record) = &update {
-                    self.records.push(record.user);
+    /// Where this mirror stands with its ring.
+    pub const fn reading(&self) -> Reading {
+        self.reading
+    }
+
+    /// Hands the next frame to the worker, if there is one. An error is final for this reader: the mirror may be
+    /// behind or missing an account. [`Mirror::rejoin`] makes it whole again from the ring now.
+    pub fn step(&mut self) -> Result<Step<'_, W::Output>, ReadError> {
+        self.step_seen(|_| {})
+    }
+
+    /// [`Mirror::step`], showing `seen` each record just before the worker gets it: a reader that wants the keys a
+    /// commit touched collects them here.
+    pub fn step_seen(
+        &mut self,
+        seen: impl FnOnce(&W::Record),
+    ) -> Result<Step<'_, W::Output>, ReadError> {
+        self.fx.out.clear();
+        let frame = match self.reader.next::<W::Record>(&mut self.scratch) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return Ok(Step::Idle),
+            Err(error) => {
+                if matches!(error, ReadError::Lapped { .. }) {
+                    self.reading = self.reading.on(Event::Lapped);
                 }
-                self.shard.apply(update, &mut self.changes);
-                Step::Applied
+                return Err(error);
             }
-            Some(Frame::Commit { at, wall_ns }) => {
-                self.shard.apply(Update::Commit, &mut self.changes);
-                self.committed = true;
+        };
+        self.reading = self.reading.on(Event::Frame);
+        let commit = match &frame {
+            Frame::Commit { at, wall_ns } => Some((*at, *wall_ns)),
+            Frame::Record(record) => {
+                seen(record);
+                None
+            }
+            _ => None,
+        };
+        if !std::mem::take(&mut self.fresh) || !matches!(frame, Frame::Reset) {
+            hand(&mut self.worker, &mut self.fx, frame)?;
+        }
+        Ok(match commit {
+            None => Step::Applied,
+            Some((at, wall_ns)) => {
                 self.last_block = self.last_block.max(at.block);
                 Step::Committed {
                     at,
                     wall_ns,
-                    changes: &self.changes,
+                    out: &self.fx.out,
                 }
             }
-            // `Reader::next` turns a lost frame into an error.
-            Some(Frame::Lost) => return Err(ReadError::Lost),
         })
     }
 
-    /// After a [`Step::Committed`]: the users whose records the commit carried (until the next step), repeats
-    /// included. A reader that wants the accounts a commit touched asks here.
-    pub fn records(&self) -> &[u32] {
-        &self.records
-    }
-
-    /// The shard the frames were applied to.
-    pub const fn shard(&self) -> &Shard {
-        &self.shard
+    /// The worker the frames are handed to.
+    pub const fn worker(&self) -> &W {
+        &self.worker
     }
 
     /// The reader, for its run id.

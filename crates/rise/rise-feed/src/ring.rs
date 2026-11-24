@@ -50,16 +50,16 @@
 //! A reader never writes to the file and the writer never reads anything a reader did.
 
 use crate::{
-    frame::{self, Frame, MAX_FRAME, Malformed, decode},
+    frame::{self, FILLER, Frame, MAX_FRAME, Refused, decode},
     map::{Map, ReadOnly},
 };
-use risex_views::{At, Update};
+use rise_plugin::{At, Codec};
 use std::{
     collections::hash_map::RandomState,
     fs::{self, File, OpenOptions},
     hash::{BuildHasher, Hasher},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{Ordering, fence},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -90,9 +90,6 @@ const SCAN_TRIES: usize = 8;
 const M: u64 = (MAX_FRAME / 8) as u64;
 /// The most words a push reaches past the counter.
 const GUARD: u64 = 2 * M;
-/// The kind of the filler word.
-const FILLER: u8 = 0;
-
 /// The smallest ring, in bytes.
 const MIN_BYTES: u64 = 4 * MAX_FRAME as u64;
 
@@ -101,29 +98,35 @@ const MIN_BYTES: u64 = 4 * MAX_FRAME as u64;
 pub enum Pushed {
     /// The frame is in the ring.
     Written,
-    /// The frame could not be a frame (a record of more than [`frame::MAX_LEGS`] legs); a `Lost` frame was
-    /// written in its place, which every reader stops at.
+    /// The frame could not be a frame (a record its codec refused); a `Lost` frame was written in its place,
+    /// which every reader stops at.
     TooLarge,
 }
 
 /// The one writer of a ring.
 #[derive(Debug)]
 pub struct Writer {
+    pub(crate) path: PathBuf,
     map: Map,
     /// Words of data.
     capacity: u64,
     /// `written`, as this thread knows it: nobody else writes it.
     written: u64,
     run: u64,
+    /// Whose ring this is: written in every frame's header.
+    plugin: u8,
     /// One frame's bytes, built before they are stored.
     scratch: Box<[u8; MAX_FRAME]>,
     /// The entries of the block index written so far, and the last block among them.
     entries: usize,
     last_block: Option<u64>,
+    /// What the sink counted of the frames it was handed (`tap.rs`).
+    pub(crate) frames: u64,
+    pub(crate) lost: u64,
 }
 
 impl Writer {
-    /// Creates the ring at `path`, or begins a new run in the file that is there when it is a ring of the right size
+    /// Creates the ring of `plugin` at `path`, or begins a new run in the file that is there when it is a ring of the right size
     /// (readers attached to the old run then find another run id and stop). A ring of another size is retired
     /// (its run id is changed in the old file, so that readers attached to it stop with an error instead of waiting
     /// for frames that never come), removed and made again, because a file that shrinks under a mapping faults
@@ -134,7 +137,7 @@ impl Writer {
     /// another.
     ///
     /// One writer per path: a second process creating the same ring corrupts it.
-    pub fn create(path: &Path, capacity_bytes: u64) -> io::Result<Self> {
+    pub fn create(path: &Path, capacity_bytes: u64, plugin: u8) -> io::Result<Self> {
         let capacity = capacity_bytes.max(MIN_BYTES).next_power_of_two() / 8;
         let len = (HEADER_WORDS as u64 + capacity) * 8;
         let (old_run, reuse) = match fs::metadata(path) {
@@ -199,13 +202,17 @@ impl Writer {
         words[W_WRITTEN].store(0, Ordering::Release);
         words[W_MAGIC].store(MAGIC, Ordering::Release);
         Ok(Self {
+            path: path.to_path_buf(),
             map,
             capacity,
             written: 0,
             run,
+            plugin,
             scratch: Box::new([0; MAX_FRAME]),
             entries: 0,
             last_block: None,
+            frames: 0,
+            lost: 0,
         })
     }
 
@@ -245,16 +252,16 @@ impl Writer {
     }
 
     /// Writes `frame`. Never blocks, never allocates, never reads a reader's doing.
-    pub fn push(&mut self, frame: &Frame) -> Pushed {
-        match frame::encode(frame, &mut self.scratch) {
+    pub fn push<R: Codec>(&mut self, frame: &Frame<R>) -> Pushed {
+        match frame::encode(frame, self.plugin, &mut self.scratch) {
             Ok(bytes) => self.store(bytes),
             Err(_) => self.lost(),
         }
     }
 
-    /// Writes `update` as a frame, without taking it.
-    pub fn push_update(&mut self, update: &Update) -> Pushed {
-        match frame::encode_update(update, &mut self.scratch) {
+    /// Writes `record` as a frame, without taking it.
+    pub fn push_record<R: Codec>(&mut self, record: &R) -> Pushed {
+        match frame::encode_record(record, self.plugin, &mut self.scratch) {
             Ok(bytes) => self.store(bytes),
             Err(_) => self.lost(),
         }
@@ -262,12 +269,12 @@ impl Writer {
 
     /// Writes a commit frame.
     pub fn push_commit(&mut self, at: At, wall_ns: u64) -> Pushed {
-        let bytes = frame::encode_commit(at, wall_ns, &mut self.scratch);
+        let bytes = frame::encode_commit(at, wall_ns, self.plugin, &mut self.scratch);
         self.store(bytes)
     }
 
     fn lost(&mut self) -> Pushed {
-        let bytes = frame::encode_lost(&mut self.scratch);
+        let bytes = frame::encode_lost(self.plugin, &mut self.scratch);
         self.store(bytes);
         Pushed::TooLarge
     }
@@ -282,7 +289,10 @@ impl Writer {
         // Keeps these stores behind the store of the counter that published the push before.
         fence(Ordering::Release);
         let (start, advance) = if words > room {
-            data[at].store(frame::header_word(room as u32, FILLER), Ordering::Relaxed);
+            data[at].store(
+                frame::header_word(room as u32, FILLER, 0),
+                Ordering::Relaxed,
+            );
             (0, room + words)
         } else {
             (at, words)
@@ -362,8 +372,8 @@ pub enum ReadError {
     /// The file belongs to another run of the writer.
     #[error("the ring is another run's")]
     OtherRun,
-    /// The file is not a ring of this format and version.
-    #[error("not a ring of this format and version")]
+    /// The file is not a ring of this format and version, or holds the frames of another plugin.
+    #[error("not a ring of this format and version, or of another plugin")]
     Unsupported,
     /// What is in the file contradicts the format.
     #[error("the ring holds something that is not a frame")]
@@ -379,9 +389,12 @@ pub enum ReadError {
     Io(#[from] io::Error),
 }
 
-impl From<Malformed> for ReadError {
-    fn from(_: Malformed) -> Self {
-        Self::Malformed
+impl From<Refused> for ReadError {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::Malformed => Self::Malformed,
+            Refused::Plugin => Self::Unsupported,
+        }
     }
 }
 
@@ -404,15 +417,17 @@ pub struct Reader {
     map: ReadOnly,
     capacity: u64,
     run: u64,
+    /// The plugin whose frames it reads.
+    plugin: u8,
     /// The next word to read, counted from the start of the run.
     position: u64,
 }
 
 impl Reader {
-    /// Attaches at the first frame of the run that is in the file. [`ReadError::TooLate`] when the opening
-    /// frames may be overwritten already.
-    pub fn open(path: &Path) -> Result<Self, ReadError> {
-        let (reader, written) = Self::map_header(path)?;
+    /// Attaches at the first frame of the run that is in the file, to read the frames of `plugin`.
+    /// [`ReadError::TooLate`] when the opening frames may be overwritten already.
+    pub fn open(path: &Path, plugin: u8) -> Result<Self, ReadError> {
+        let (reader, written) = Self::map_header(path, plugin)?;
         if written > reader.capacity - GUARD {
             return Err(ReadError::TooLate);
         }
@@ -421,8 +436,8 @@ impl Reader {
 
     /// Attaches at the writer's place now, whatever it is: for a reader that joins ([`Reader::entry_after`],
     /// [`Reader::at`]) and cannot have the opening frames. It reads what is written from here on.
-    pub fn attach(path: &Path) -> Result<Self, ReadError> {
-        let (mut reader, written) = Self::map_header(path)?;
+    pub fn attach(path: &Path, plugin: u8) -> Result<Self, ReadError> {
+        let (mut reader, written) = Self::map_header(path, plugin)?;
         reader.position = written;
         Ok(reader)
     }
@@ -430,8 +445,8 @@ impl Reader {
     /// Attaches at the frame boundary an index entry names. [`ReadError::OtherRun`] when the entry is of another
     /// run than the file's, [`ReadError::TooLate`] when the writer is already past the room a reader may be
     /// behind by.
-    pub fn at(path: &Path, entry: &Entry) -> Result<Self, ReadError> {
-        let (mut reader, written) = Self::map_header(path)?;
+    pub fn at(path: &Path, plugin: u8, entry: &Entry) -> Result<Self, ReadError> {
+        let (mut reader, written) = Self::map_header(path, plugin)?;
         if reader.run != entry.run {
             return Err(ReadError::OtherRun);
         }
@@ -507,7 +522,7 @@ impl Reader {
     }
 
     /// Maps the file and checks its header; a reader at the first word, and the counter it saw.
-    fn map_header(path: &Path) -> Result<(Self, u64), ReadError> {
+    fn map_header(path: &Path, plugin: u8) -> Result<(Self, u64), ReadError> {
         let map = ReadOnly::open(&File::open(path)?).map_err(|error| match error.kind() {
             io::ErrorKind::InvalidData => ReadError::Malformed,
             _ => ReadError::Io(error),
@@ -540,6 +555,7 @@ impl Reader {
                 map,
                 capacity,
                 run,
+                plugin,
                 position: 0,
             },
             written,
@@ -558,7 +574,7 @@ impl Reader {
 
     /// The next frame, or `None` when the reader has caught up. `scratch` is where the frame's bytes are
     /// copied; keep it between calls so that it does not allocate once it is big enough.
-    pub fn next(&mut self, scratch: &mut Vec<u8>) -> Result<Option<Frame>, ReadError> {
+    pub fn next<R: Codec>(&mut self, scratch: &mut Vec<u8>) -> Result<Option<Frame<R>>, ReadError> {
         // Every word the reader loads is relaxed (the mapping is read-only): the acquire of the counter is a
         // fence after its load, and the one before the second load is the one of the rule.
         let word = |index: usize| self.map.load(index).unwrap_or(0);
@@ -579,7 +595,7 @@ impl Reader {
         }
         loop {
             let at = (self.position & (self.capacity - 1)) as usize;
-            let (len, kind) = frame::split_header(word(HEADER_WORDS + at));
+            let (len, kind, _) = frame::split_header(word(HEADER_WORDS + at));
             let len_words = u64::from(len);
             // What a torn header can say: it is only trusted after the second check below.
             let sane = (1..=M).contains(&len_words)
@@ -607,7 +623,7 @@ impl Reader {
                 self.position += len_words;
                 continue;
             }
-            return match decode(scratch)? {
+            return match decode(scratch, self.plugin)? {
                 Frame::Lost => Err(ReadError::Lost),
                 frame => {
                     self.position += len_words;

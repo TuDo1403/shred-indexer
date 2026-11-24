@@ -7,12 +7,12 @@ mod common;
 
 use common::{after_tx, risk, start_monitor, units};
 use rise_engine::host::HostReport;
-use risex_dapp::Risex;
 use rise_feed::{Mirror, ReadError, Reader, Step, frame::Frame};
+use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
-use risex_risk::RiskReport;
+use risex_risk::{RING_ID, RiskItem, RiskReport, RiskWorker, mirror_worker};
 use risex_testkit::{reference_units, replay_fixture, scale_mark};
-use risex_views::{At, Update};
+use risex_views::At;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -44,14 +44,14 @@ struct Kinds {
 }
 
 fn kinds(path: &Path) -> Kinds {
-    let mut reader = Reader::open(path).unwrap();
+    let mut reader = Reader::open(path, RING_ID).unwrap();
     let mut scratch = Vec::new();
     let mut kinds = Kinds::default();
-    while let Some(frame) = reader.next(&mut scratch).unwrap() {
+    while let Some(frame) = reader.next::<RiskItem>(&mut scratch).unwrap() {
         match frame {
-            Frame::Update(Update::Record(_)) => kinds.records += 1,
-            Frame::Update(Update::Market(_)) => kinds.markets += 1,
-            Frame::Update(Update::Reset) => kinds.resets += 1,
+            Frame::Record(RiskItem::Record(_)) => kinds.records += 1,
+            Frame::Record(RiskItem::Market(_)) => kinds.markets += 1,
+            Frame::Reset => kinds.resets += 1,
             Frame::Commit { .. } => kinds.commits += 1,
             _ => kinds.other += 1,
         }
@@ -59,7 +59,7 @@ fn kinds(path: &Path) -> Kinds {
     kinds
 }
 
-fn drain(mirror: &mut Mirror) {
+fn drain(mirror: &mut Mirror<RiskWorker>) {
     while !matches!(mirror.step().unwrap(), Step::Idle) {}
 }
 
@@ -91,11 +91,11 @@ fn replay(run: &Run, blocks: usize) -> (HostReport, RiskReport, Kinds, Kinds) {
         opts.shard_hold = Some((Arc::clone(&lock), Some(shard)));
     }
     let mut monitor = start_monitor(&opts, &mut state).unwrap();
-    let mut mirror = Mirror::open(&path, run.wake).unwrap();
+    let mut mirror = Mirror::open(&path, RING_ID, mirror_worker(run.wake)).unwrap();
     let opening = kinds(&path);
     drain(&mut mirror);
     assert_eq!(
-        mirror.shard().units(),
+        mirror.worker().shard().units(),
         reference_units(&state.state, true),
         "the opening set"
     );
@@ -131,7 +131,7 @@ fn replay(run: &Run, blocks: usize) -> (HostReport, RiskReport, Kinds, Kinds) {
             );
             drain(&mut mirror);
             assert_eq!(
-                mirror.shard().units(),
+                mirror.worker().shard().units(),
                 reference_units(&state.state, true),
                 "after the rollback of block {}",
                 block.number
@@ -178,7 +178,7 @@ fn replay(run: &Run, blocks: usize) -> (HostReport, RiskReport, Kinds, Kinds) {
         }
         drain(&mut mirror);
         assert_eq!(
-            mirror.shard().units(),
+            mirror.worker().shard().units(),
             reference_units(&state.state, true),
             "after block {}",
             block.number
@@ -292,7 +292,7 @@ fn a_ring_of_another_run_is_refused_by_an_old_mirror() {
     let path = dir.path().join("updates.ring");
     let mut state = Risex::new(replay_fixture(1).0);
     let first = start_monitor(&options(&path, 1, true), &mut state).unwrap();
-    let mut mirror = Mirror::open(&path, true).unwrap();
+    let mut mirror = Mirror::open(&path, RING_ID, mirror_worker(true)).unwrap();
     first.finish();
     let mut state = Risex::new(replay_fixture(1).0);
     let second = start_monitor(&options(&path, 1, true), &mut state).unwrap();

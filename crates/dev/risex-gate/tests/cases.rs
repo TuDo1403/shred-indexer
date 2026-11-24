@@ -78,7 +78,7 @@ fn feed_write_leaves_a_ring_that_a_mirror_reads_back_to_the_same_units() {
         frames += 1;
     }
     assert!(frames > 1_000, "{frames} frames: the pass wrote little");
-    assert_eq!(mirror.shard().units(), replay.shard.units());
+    assert_eq!(mirror.worker().shard().units(), replay.shard.units());
 }
 
 #[test]

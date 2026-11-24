@@ -8,11 +8,12 @@ mod common;
 
 use common::start_monitor;
 use rise_engine::host::Host;
-use risex_dapp::Risex;
 use rise_feed::{Entry, Reader, frame::Frame};
+use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RING_ID, RiskItem};
 use risex_testkit::replay_fixture;
-use risex_views::{At, Update};
+use risex_views::At;
 use std::path::Path;
 
 fn options(path: &Path) -> MonitorOptions {
@@ -163,7 +164,7 @@ fn drive(run: &Run, blocks: usize) -> Left {
 
 /// Every entry of the index, by block.
 fn entries(path: &Path) -> Vec<Entry> {
-    let reader = Reader::attach(path).unwrap();
+    let reader = Reader::attach(path, RING_ID).unwrap();
     let mut out = Vec::new();
     let mut after = 0;
     while let Some(entry) = reader.entry_after(after).unwrap() {
@@ -174,11 +175,11 @@ fn entries(path: &Path) -> Vec<Entry> {
 }
 
 /// The frames of the ring from its first, each with the ring position after it.
-fn frames(path: &Path) -> Vec<(Frame, u64)> {
-    let mut reader = Reader::open(path).unwrap();
+fn frames(path: &Path) -> Vec<(Frame<RiskItem>, u64)> {
+    let mut reader = Reader::open(path, RING_ID).unwrap();
     let mut scratch = Vec::new();
     let mut out = Vec::new();
-    while let Some(frame) = reader.next(&mut scratch).unwrap() {
+    while let Some(frame) = reader.next::<RiskItem>(&mut scratch).unwrap() {
         out.push((frame, reader.position()));
     }
     out
@@ -262,7 +263,7 @@ fn a_rollback_makes_no_entry_and_the_replay_of_its_block_makes_none() {
         assert!(
             frames
                 .iter()
-                .any(|(frame, _)| matches!(frame, Frame::Update(Update::Settled))),
+                .any(|(frame, _)| matches!(frame, Frame::Settled)),
             "the rollback's settling is in the ring"
         );
     }

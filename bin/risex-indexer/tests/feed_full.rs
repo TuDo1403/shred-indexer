@@ -13,15 +13,16 @@ use common::{
     with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions};
-use rise_source::Block;
 use rise_feed::{
     Reader,
     frame::Frame,
     full::{full_path, read_full},
 };
+use rise_source::Block;
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
+use risex_risk::{RING_ID, RiskItem};
 use risex_views::{At, Publisher, Update};
 
 struct NoGrids;
@@ -85,11 +86,11 @@ async fn the_full_set_is_of_the_last_multiple_and_holds_the_sealed_records_of_th
     let ring = dir.path().join("updates.ring");
     let report = run_over(dir.path(), blocks(7), OnError::Continue, true, 7).await;
     assert!(report.states_equal);
-    let set = read_full(&full_path(&ring)).unwrap();
+    let set = read_full::<RiskItem>(&full_path(&ring), RING_ID).unwrap();
     assert_eq!(set.block, START + 6, "the seventh sealed block");
     assert_eq!(
         set.run,
-        Reader::attach(&ring).unwrap().run_id(),
+        Reader::attach(&ring, RING_ID).unwrap().run_id(),
         "the ring's run"
     );
     // The run ended at that block, so the sealed state it wrote is the state the full set is of.
@@ -108,8 +109,21 @@ async fn the_full_set_is_of_the_last_multiple_and_holds_the_sealed_records_of_th
                 },
                 wall_ns: 0,
             },
-            update => Frame::Update(update),
+            Update::Record(record) => Frame::Record(RiskItem::Record(record)),
+            Update::Market(row) => Frame::Record(RiskItem::Market(row)),
+            Update::Suspect(at) => Frame::Suspect(at),
+            Update::Settled => Frame::Settled,
+            Update::Reset => Frame::Reset,
         });
+    });
+    // The full set lists the markets by ascending id; the publisher's start, in the order of the state's map.
+    let rows = expected
+        .iter()
+        .filter(|frame| matches!(frame, Frame::Record(RiskItem::Market(_))))
+        .count();
+    expected[1..=rows].sort_by_key(|frame| match frame {
+        Frame::Record(RiskItem::Market(row)) => row.market,
+        _ => u16::MAX,
     });
     assert_eq!(set.frames, expected);
 }
@@ -122,7 +136,7 @@ async fn a_condemned_run_writes_no_full_set_from_the_cause_on() {
     // `Continue`, goes on past it.
     blocks[2].txs = vec![deposit(0x33, Address::repeat_byte(0xbb))];
     run_over(dir.path(), blocks, OnError::Continue, true, 1).await;
-    let set = read_full(&full_path(&dir.path().join("updates.ring"))).unwrap();
+    let set = read_full::<RiskItem>(&full_path(&dir.path().join("updates.ring")), RING_ID).unwrap();
     assert!(
         set.block < START + 2,
         "a full set of block {} was written at or after the cause",

@@ -4,14 +4,46 @@ use std::cell::Cell;
 
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
 use risex_state::{state::State, touched::Touched};
-use risex_views::{Publisher, Update};
+use risex_views::{MarketRow, Publisher, RiskRecord, Update};
 use serde::{Deserialize, Serialize};
 
 use crate::verdicts::RiskWorker;
 
 /// What `extract` produces: the record of an account or the row of a market, as the ring carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RiskItem(pub(crate) Update);
+pub enum RiskItem {
+    /// An account's inputs: for the worker that owns the account.
+    Record(RiskRecord),
+    /// A market's shared values: for every worker.
+    Market(MarketRow),
+}
+
+impl RiskItem {
+    /// The account of a record; `None` for a market's row.
+    pub const fn user(&self) -> Option<u32> {
+        match self {
+            Self::Record(record) => Some(record.user),
+            Self::Market(_) => None,
+        }
+    }
+
+    /// The record or the row an update carries, or the update when it is a marker.
+    pub fn of(update: Update) -> Result<Self, Update> {
+        match update {
+            Update::Record(record) => Ok(Self::Record(record)),
+            Update::Market(row) => Ok(Self::Market(row)),
+            marker => Err(marker),
+        }
+    }
+
+    /// The update this item is.
+    pub fn into_update(self) -> Update {
+        match self {
+            Self::Record(record) => Update::Record(record),
+            Self::Market(row) => Update::Market(row),
+        }
+    }
+}
 
 /// The monitor's plugin. It never reads the state but through the publisher, and pays per transaction only
 /// for the accounts the transaction touched.
@@ -67,16 +99,15 @@ fn keep(
     records: &mut u64,
     market_rows: &mut u64,
 ) -> impl FnMut(Option<usize>, Update) {
-    move |_, update| match update {
-        Update::Record(_) => {
-            *records += 1;
-            out.push(RiskItem(update));
+    move |_, update| {
+        let Ok(item) = RiskItem::of(update) else {
+            return;
+        };
+        match item {
+            RiskItem::Record(_) => *records += 1,
+            RiskItem::Market(_) => *market_rows += 1,
         }
-        Update::Market(_) => {
-            *market_rows += 1;
-            out.push(RiskItem(update));
-        }
-        Update::Suspect(_) | Update::Settled | Update::Reset | Update::Commit => {}
+        out.push(item);
     }
 }
 
@@ -130,9 +161,9 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Risk {
     }
 
     fn route(r: &RiskItem) -> Route {
-        match &r.0 {
-            Update::Record(record) => Route::To(u64::from(record.user)),
-            _ => Route::All,
+        match r {
+            RiskItem::Record(record) => Route::To(u64::from(record.user)),
+            RiskItem::Market(_) => Route::All,
         }
     }
 

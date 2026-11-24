@@ -2,9 +2,11 @@
 //! every block, and the same changes at every commit, the opening set's included.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use rise_feed::{Mirror, Step, Writer};
+use rise_feed::{Mirror, Step, Writer, frame::Frame};
+use rise_plugin::At;
+use risex_risk::{RING_ID, RiskItem, RiskOut, RiskWorker, mirror_worker};
 use risex_state::state::State;
-use risex_views::{At, Change, Publisher, Shard, Update};
+use risex_views::{Change, Publisher, Shard, Update};
 
 /// A publisher feeding one in-process shard and a ring, the way the monitor does: each emission once.
 struct Harness {
@@ -26,9 +28,24 @@ impl Harness {
             self.clock += 1;
             self.writer.push_commit(self.at, self.clock);
         } else {
-            self.writer.push_update(&update);
-            if let Update::Record(record) = &update {
-                self.users.push(record.user);
+            match &update {
+                Update::Record(record) => {
+                    self.writer.push_record(&RiskItem::Record(record.clone()));
+                    self.users.push(record.user);
+                }
+                Update::Market(row) => {
+                    self.writer.push_record(&RiskItem::Market(*row));
+                }
+                Update::Suspect(at) => {
+                    self.writer.push(&Frame::<RiskItem>::Suspect(*at));
+                }
+                Update::Settled => {
+                    self.writer.push(&Frame::<RiskItem>::Settled);
+                }
+                Update::Reset => {
+                    self.writer.push(&Frame::<RiskItem>::Reset);
+                }
+                Update::Commit => unreachable!("a commit is written above"),
             }
         }
         let mut changes = Vec::new();
@@ -43,23 +60,26 @@ impl Harness {
 
 /// What the mirror made of the ring, to compare with the harness.
 fn drain(
-    mirror: &mut Mirror,
+    mirror: &mut Mirror<RiskWorker>,
     commits: &mut Vec<(At, Vec<Change>)>,
     touched: &mut Vec<(At, Vec<u32>)>,
 ) -> usize {
-    let mut applied = 0;
+    let (mut applied, mut users) = (0, Vec::new());
     loop {
-        match mirror.step().expect("a healthy ring") {
+        match mirror
+            .step_seen(|item| users.extend(item.user()))
+            .expect("a healthy ring")
+        {
             Step::Idle => return applied,
             Step::Applied => applied += 1,
-            Step::Committed {
-                at,
-                wall_ns,
-                changes,
-            } => {
+            Step::Committed { at, wall_ns, out } => {
                 assert!(wall_ns > 0);
-                commits.push((at, changes.to_vec()));
-                touched.push((at, mirror.records().to_vec()));
+                let changes = out.iter().filter_map(|row| match row {
+                    RiskOut::Change { change, .. } => Some(*change),
+                    RiskOut::Unit { .. } => None,
+                });
+                commits.push((at, changes.collect()));
+                touched.push((at, std::mem::take(&mut users)));
                 applied += 1;
             }
         }
@@ -72,7 +92,7 @@ fn start(state: &mut State, path: &std::path::Path) -> Harness {
     Harness {
         publisher: Publisher::new(1),
         shard: Shard::new(),
-        writer: Writer::create(path, 4 << 20).unwrap(),
+        writer: Writer::create(path, 4 << 20, RING_ID).unwrap(),
         commits: Vec::new(),
         users: Vec::new(),
         touched: Vec::new(),
@@ -95,7 +115,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
     }
     let mut percent = opening;
     let mut harness = start(&mut state, &path);
-    let mut mirror = Mirror::open(&path, false).unwrap();
+    let mut mirror = Mirror::open(&path, RING_ID, mirror_worker(false)).unwrap();
     // Publishes the opening set.
     let mut publisher = std::mem::replace(&mut harness.publisher, Publisher::new(1));
     publisher.start(&state, &mut |_, update| harness.emit(update));
@@ -107,7 +127,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
         seen, harness.commits,
         "the opening set and its commit, with the changes a fresh shard makes"
     );
-    assert_eq!(mirror.shard().units(), harness.shard.units());
+    assert_eq!(mirror.worker().shard().units(), harness.shard.units());
     let opening_changes = harness.commits[0].1.len();
     if opening < 100 {
         assert!(
@@ -162,7 +182,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
         harness.publisher = publisher;
         drain(&mut mirror, &mut seen, &mut users);
         assert_eq!(
-            mirror.shard().units(),
+            mirror.worker().shard().units(),
             harness.shard.units(),
             "block {}",
             block.number
@@ -176,7 +196,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
     assert!(users.iter().any(|(_, users)| !users.is_empty()));
     for user in 0..2000u32 {
         assert_eq!(
-            mirror.shard().record(user),
+            mirror.worker().shard().record(user),
             harness.shard.record(user),
             "record {user}"
         );

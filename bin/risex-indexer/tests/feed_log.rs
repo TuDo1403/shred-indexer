@@ -12,14 +12,15 @@
 mod common;
 
 use common::{after_tx, env, monitor_options, start_monitor, units};
-use risex_dapp::Risex;
 use rise_feed::{
     Mirror, Reader, Step,
     frame::{Frame, MAX_FRAME, encode},
 };
+use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_testkit::scale_mark;
-use risex_views::{At, Update};
+use risex_views::At;
 use std::{path::PathBuf, time::Instant};
 
 /// What the ring carried, from a reader of its own.
@@ -36,24 +37,24 @@ struct Stats {
 }
 
 fn count(reader: &mut Reader, stats: &mut Stats, scratch: &mut Vec<u8>, buf: &mut [u8; MAX_FRAME]) {
-    while let Some(frame) = reader.next(scratch).unwrap() {
-        let bytes = encode(&frame, buf).unwrap();
+    while let Some(frame) = reader.next::<RiskItem>(scratch).unwrap() {
+        let bytes = encode(&frame, RING_ID, buf).unwrap();
         stats.frames += 1;
         stats.bytes += bytes as u64;
         stats.largest = stats.largest.max(bytes);
         match frame {
-            Frame::Update(Update::Record(record)) => {
+            Frame::Record(RiskItem::Record(record)) => {
                 stats.records += 1;
                 stats.largest_legs = stats.largest_legs.max(record.legs.len());
             }
-            Frame::Update(Update::Market(_)) => stats.markets += 1,
+            Frame::Record(RiskItem::Market(_)) => stats.markets += 1,
             Frame::Commit { .. } => stats.commits += 1,
             _ => stats.other += 1,
         }
     }
 }
 
-fn drain(mirror: &mut Mirror) {
+fn drain(mirror: &mut Mirror<RiskWorker>) {
     while !matches!(mirror.step().unwrap(), Step::Idle) {}
 }
 
@@ -104,14 +105,18 @@ fn the_mirror_equals_the_monitor_over_the_log() {
         &mut state,
     )
     .unwrap();
-    let mut mirror = Mirror::open(&ring, wake).unwrap();
-    let mut counter = Reader::open(&ring).unwrap();
+    let mut mirror = Mirror::open(&ring, RING_ID, mirror_worker(wake)).unwrap();
+    let mut counter = Reader::open(&ring, RING_ID).unwrap();
     let (mut stats, mut scratch, mut buf) =
         (Stats::default(), Vec::new(), Box::new([0u8; MAX_FRAME]));
     drain(&mut mirror);
     count(&mut counter, &mut stats, &mut scratch, &mut buf);
     let opening = (stats.frames, stats.bytes, stats.records);
-    assert_eq!(mirror.shard().units(), units(&mut monitor), "at the start");
+    assert_eq!(
+        mirror.worker().shard().units(),
+        units(&mut monitor),
+        "at the start"
+    );
     let pushes: [(bool, u64); 5] = [
         (false, 90),
         (false, 70),
@@ -158,7 +163,7 @@ fn the_mirror_equals_the_monitor_over_the_log() {
             );
             drain(&mut mirror);
             assert_eq!(
-                mirror.shard().units(),
+                mirror.worker().shard().units(),
                 units(&mut monitor),
                 "after the rollback of block {}",
                 block.number
@@ -214,7 +219,7 @@ fn the_mirror_equals_the_monitor_over_the_log() {
         count(&mut counter, &mut stats, &mut scratch, &mut buf);
         max_block_bytes = max_block_bytes.max(stats.bytes - before);
         assert_eq!(
-            mirror.shard().units(),
+            mirror.worker().shard().units(),
             units(&mut monitor),
             "after block {}",
             block.number

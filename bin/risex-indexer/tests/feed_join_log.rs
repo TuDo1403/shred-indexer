@@ -14,18 +14,19 @@
 
 mod common;
 
-use common::{env, monitor_options, start_monitor};
+use common::{env, monitor_options, start_monitor, write_full};
 use rise_engine::host::Host;
-use rise_source::Block;
-use risex_dapp::Risex;
 use rise_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
-    full::{full_path, read_full, write_full},
+    full::{full_path, read_full},
 };
+use rise_source::Block;
+use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_state::state::State;
-use risex_views::{At, RiskRecord, Update};
+use risex_views::{At, RiskRecord};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
@@ -70,14 +71,15 @@ fn seal(monitor: &mut Host<Risex>, state: &Risex, block: &Block) {
     monitor.sealed(state, block.number);
 }
 
-fn drain(mirror: &mut Mirror, last: &mut HashMap<u32, u64>) {
+fn drain(mirror: &mut Mirror<RiskWorker>, last: &mut HashMap<u32, u64>) {
+    let mut users = Vec::new();
     loop {
-        match mirror.step().unwrap() {
+        match mirror.step_seen(|item| users.extend(item.user())).unwrap() {
             Step::Idle => return,
             Step::Applied => {}
             Step::Committed { .. } => {
                 let position = mirror.reader().position();
-                for &user in mirror.records() {
+                for user in users.drain(..) {
                     last.insert(user, position);
                 }
             }
@@ -86,7 +88,7 @@ fn drain(mirror: &mut Mirror, last: &mut HashMap<u32, u64>) {
 }
 
 struct Joined {
-    mirror: Mirror,
+    mirror: Mirror<RiskWorker>,
     block: u64,
     cut: u64,
     full: HashMap<u32, RiskRecord>,
@@ -156,7 +158,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
         &mut state,
     )
     .unwrap();
-    let mut follower = Mirror::open(&ring, true).unwrap();
+    let mut follower = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
     let (mut last, mut scratch) = (HashMap::new(), HashMap::new());
     drain(&mut follower, &mut last);
     let mut window: VecDeque<Block> = VecDeque::new();
@@ -205,8 +207,8 @@ fn joined_readers_equal_the_follower_over_the_log() {
             drain(&mut join.mirror, &mut scratch);
             for &market in &markets {
                 assert_eq!(
-                    join.mirror.shard().row(market),
-                    follower.shard().row(market),
+                    join.mirror.worker().shard().row(market),
+                    follower.worker().shard().row(market),
                     "market {market} after block {} (join {}, block {})",
                     block_number(&window),
                     join.index,
@@ -216,8 +218,8 @@ fn joined_readers_equal_the_follower_over_the_log() {
             let mut differ = 0u64;
             for &user in &users {
                 let (j, f) = (
-                    join.mirror.shard().record(user),
-                    follower.shard().record(user),
+                    join.mirror.worker().shard().record(user),
+                    follower.worker().shard().record(user),
                 );
                 let republished = last.get(&user).is_some_and(|&at| at > join.cut);
                 let expected = if republished { f } else { join.full.get(&user) };
@@ -238,19 +240,23 @@ fn joined_readers_equal_the_follower_over_the_log() {
                 }
             }
             comparisons += users.len() as u64;
-            let (ju, fu) = (join.mirror.shard().units(), follower.shard().units());
+            let (ju, fu) = (
+                join.mirror.worker().shard().units(),
+                follower.worker().shard().units(),
+            );
             for unit in ju.iter().chain(&fu) {
                 if ju.contains(unit) != fu.contains(unit) {
                     assert!(
-                        join.mirror.shard().record(unit.0) != follower.shard().record(unit.0),
+                        join.mirror.worker().shard().record(unit.0)
+                            != follower.worker().shard().record(unit.0),
                         "a unit of account {} differs and its record does not: {unit:?}",
                         unit.0
                     );
                 }
             }
             assert_eq!(
-                join.mirror.shard().suspect(),
-                follower.shard().suspect(),
+                join.mirror.worker().shard().suspect(),
+                follower.worker().shard().suspect(),
                 "the doubt"
             );
             let _ = differ;
@@ -267,21 +273,24 @@ fn joined_readers_equal_the_follower_over_the_log() {
             .unwrap();
             let wrote = began_write.elapsed();
             let began_join = Instant::now();
-            let mirror = Mirror::join(&ring, true, Duration::ZERO).unwrap();
+            let mirror = Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(true)).unwrap();
             let joined = began_join.elapsed();
             let Opened::Joined { block, .. } = *mirror.opened() else {
                 panic!("a join is a join");
             };
             assert_eq!(block, sealed_number);
-            let cut = Reader::attach(&ring)
+            let cut = Reader::attach(&ring, RING_ID)
                 .unwrap()
                 .entry_after(block)
                 .unwrap()
                 .unwrap()
                 .position;
             let mut full = HashMap::new();
-            for frame in read_full(&full_path(&ring)).unwrap().frames {
-                if let Frame::Update(Update::Record(record)) = frame {
+            for frame in read_full::<RiskItem>(&full_path(&ring), RING_ID)
+                .unwrap()
+                .frames
+            {
+                if let Frame::Record(RiskItem::Record(record)) = frame {
                     full.insert(record.user, record);
                 }
             }
@@ -299,7 +308,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
             let began_catch_up = Instant::now();
             drain(&mut join.mirror, &mut scratch);
             join.time[2] = began_catch_up.elapsed();
-            suspect_joins += u64::from(join.mirror.shard().suspect().is_some());
+            suspect_joins += u64::from(join.mirror.worker().shard().suspect().is_some());
             let _ = &mut join;
             joins.push(join);
         }

@@ -2,6 +2,8 @@
 //! itself against a ring a publisher wrote.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
+
 use alloy::primitives::{Address, I256, U256};
 use risex_state::{
     gaps::Gaps,
@@ -349,6 +351,7 @@ fn a_line_is_one_json_object_with_the_lag() {
 // The program against a ring.
 
 use rise_feed::{Pushed, Writer, frame::Frame};
+use risex_risk::{RING_ID, RiskItem};
 use risex_views::Publisher;
 use std::{
     path::Path,
@@ -364,7 +367,7 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
     state.report_touched(true);
     state.take_touched();
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-    let mut writer = Writer::create(path, 256 << 20).unwrap();
+    let mut writer = Writer::create(path, 256 << 20, RING_ID).unwrap();
     let mut publisher = Publisher::new(1);
     let mut shard = Shard::with_wake(true);
     let mut watcher = Watcher::default();
@@ -382,7 +385,7 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
             users.clear();
             commits.push((at, lines));
         } else {
-            assert_eq!(writer.push_update(&update), Pushed::Written);
+            assert_eq!(common::push_update(writer, &update), Pushed::Written);
             if let Update::Record(record) = &update {
                 users.push(record.user);
             }
@@ -501,9 +504,9 @@ fn a_reader_that_cannot_go_on_exits_1_with_the_reason() {
     assert_eq!(ran.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&ran.stderr).contains("feed-watch:"));
     // A lost frame.
-    let mut writer = Writer::create(&ring, 1 << 20).unwrap();
+    let mut writer = Writer::create(&ring, 1 << 20, RING_ID).unwrap();
     writer.push_commit(At { block: 1, tx: 0 }, 5);
-    writer.push(&Frame::Lost);
+    writer.push(&Frame::<RiskItem>::Lost);
     let ran = feed_watch(&["--feed", path, "--until-idle-ms", "10"]);
     assert_eq!(ran.status.code(), Some(1));
     assert!(
@@ -545,7 +548,7 @@ fn a_reader_that_cannot_go_on_exits_1_with_the_reason() {
 fn a_reader_that_is_lapped_while_it_sleeps_exits_1() {
     let dir = tempfile::tempdir().unwrap();
     let ring = dir.path().join("updates.ring");
-    let mut writer = Writer::create(&ring, 1 << 10).unwrap();
+    let mut writer = Writer::create(&ring, 1 << 10, RING_ID).unwrap();
     // The reader attaches to an empty ring and sleeps two seconds between polls.
     let child = Command::new(env!("CARGO_BIN_EXE_feed-watch"))
         .args([

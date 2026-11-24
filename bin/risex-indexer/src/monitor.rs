@@ -9,8 +9,9 @@ use rise_engine::{
     glue::Plugins,
     host::{HostOptions, Slot, SlotOptions},
 };
+use rise_feed::Writer;
 use risex_dapp::Risex;
-use risex_risk::{Feed, Risk};
+use risex_risk::{RING_ID, Risk};
 
 /// How the monitor runs.
 #[derive(Debug, Clone)]
@@ -35,7 +36,7 @@ pub struct MonitorOptions {
     /// shard it is for, or every shard when that is `None`.
     pub shard_hold: Option<(Arc<Mutex<()>>, Option<usize>)>,
     /// The feed: the path of the ring file and its size in bytes. Every frame the host hands the shards is also
-    /// written there, once, for readers in other processes (`risex-feed`). `None`: no ring, and nothing is paid
+    /// written there, once, for readers in other processes (`rise-feed`). `None`: no ring, and nothing is paid
     /// for one but a branch per frame.
     pub feed: Option<(PathBuf, u64)>,
 }
@@ -57,7 +58,9 @@ impl MonitorOptions {
         )
         .with_figures(risex_risk::figures);
         if let Some((path, size)) = &self.feed {
-            slot = slot.with_tap(Box::new(Feed::create(path, *size)?));
+            let ring = Writer::create(path, *size, RING_ID)
+                .map_err(|error| eyre::eyre!("creating the feed at {}: {error}", path.display()))?;
+            slot = slot.with_tap(Box::new(ring));
         }
         Ok(Plugins {
             hosted: vec![Box::new(slot)],

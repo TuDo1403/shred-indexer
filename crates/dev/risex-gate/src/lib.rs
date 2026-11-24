@@ -17,6 +17,7 @@ use std::{
 };
 
 use alloy::primitives::Log;
+use rise_feed::{Mirror, Step, Writer, frame::Frame as Framed};
 use rise_order::Orderer;
 use rise_source::{
     Block,
@@ -25,7 +26,7 @@ use rise_source::{
         wire::{Frame, ShredNoState},
     },
 };
-use rise_feed::{Mirror, Step, Writer};
+use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
 
@@ -224,15 +225,29 @@ pub struct FeedReplay {
 /// The ring's size: more than the opening set and the pass write.
 const FEED_BYTES: u64 = 256 << 20;
 
-/// One emission into the ring: a commit with the position and the clock, as `risex-risk`'s `Feed` writes it.
-fn feed(writer: &mut Writer, update: &Update, at: At) {
-    if matches!(update, Update::Commit) {
-        let wall_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos() as u64);
-        writer.push_commit(at, wall_ns);
-    } else {
-        writer.push_update(update);
+/// One emission into the ring, and the update back for the shard: a commit with the position and the clock, as
+/// `rise-feed`'s writer writes it for the host.
+fn feed(writer: &mut Writer, update: Update, at: At) -> Update {
+    match RiskItem::of(update) {
+        Ok(item) => {
+            writer.push_record(&item);
+            item.into_update()
+        }
+        Err(Update::Commit) => {
+            let wall_ns = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos() as u64);
+            writer.push_commit(at, wall_ns);
+            Update::Commit
+        }
+        Err(marker) => {
+            match marker {
+                Update::Suspect(at) => writer.push(&Framed::<RiskItem>::Suspect(at)),
+                Update::Settled => writer.push(&Framed::<RiskItem>::Settled),
+                _ => writer.push(&Framed::<RiskItem>::Reset),
+            };
+            marker
+        }
     }
 }
 
@@ -244,8 +259,8 @@ impl FeedReplay {
             std::process::id(),
             std::thread::current().id()
         ));
-        let mut writer =
-            Writer::create(&path, FEED_BYTES).expect("the temporary directory is writable");
+        let mut writer = Writer::create(&path, FEED_BYTES, RING_ID)
+            .expect("the temporary directory is writable");
         let mut state = start_state();
         state.report_touched(true);
         state.take_touched();
@@ -254,8 +269,7 @@ impl FeedReplay {
         let mut changes = Vec::new();
         let start = At { block: 0, tx: 0 };
         publisher.start(&state, &mut |_, update| {
-            feed(&mut writer, &update, start);
-            shard.apply(update, &mut changes);
+            shard.apply(feed(&mut writer, update, start), &mut changes);
         });
         Self {
             state,
@@ -283,8 +297,7 @@ impl FeedReplay {
                 self.publisher.note_tx(&mut self.state, !clean, at);
                 let (shard, writer) = (&mut self.shard, &mut self.writer);
                 self.publisher.flush(&self.state, &mut |_, update| {
-                    feed(writer, &update, at);
-                    shard.apply(update, &mut changes)
+                    shard.apply(feed(writer, update, at), &mut changes)
                 });
                 changes.clear();
             }
@@ -293,8 +306,9 @@ impl FeedReplay {
     }
 
     /// A mirror attached to the ring, at its first frame.
-    pub fn mirror(&self) -> Mirror {
-        Mirror::open(&self.path, true).expect("the ring holds the opening set and the pass")
+    pub fn mirror(&self) -> Mirror<RiskWorker> {
+        Mirror::open(&self.path, RING_ID, mirror_worker(true))
+            .expect("the ring holds the opening set and the pass")
     }
 
     /// The ring's file.
@@ -319,7 +333,7 @@ impl Drop for FeedReplay {
 /// Case 12: a ring [`FeedReplay`] filled in `setup`, and a mirror that steps to its end.
 #[derive(Debug)]
 struct FeedRead {
-    mirror: Mirror,
+    mirror: Mirror<RiskWorker>,
     /// Keeps the ring's file until the case is dropped.
     _ring: FeedReplay,
 }
@@ -471,7 +485,7 @@ pub const CASES: &[Case] = &[
         run: |data| {
             let read = downcast::<FeedRead>(data);
             while !matches!(read.mirror.step().expect("the ring is whole"), Step::Idle) {}
-            black_box(read.mirror.shard().units().len());
+            black_box(read.mirror.worker().shard().units().len());
         },
     },
 ];

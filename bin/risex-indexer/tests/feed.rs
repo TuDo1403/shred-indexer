@@ -16,12 +16,13 @@ use common::{
 };
 use rise_engine::live::Live;
 use rise_engine::run::{OnError, RunOptions};
+use rise_feed::{Mirror, Step};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
-use rise_feed::{Mirror, Step};
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
+use risex_risk::{RING_ID, mirror_worker};
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);
@@ -132,7 +133,7 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
     assert_eq!(risk(&monitor).units_now, 1, "Bob is in closeout");
     assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
     assert_eq!(monitor.feed_lost, 0);
-    let mut mirror = Mirror::open(&ring, true).unwrap();
+    let mut mirror = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
     let mut commits = 0;
     loop {
         match mirror.step().unwrap() {
@@ -146,7 +147,7 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
         "the opening set's commit and a commit per transaction"
     );
     assert_eq!(
-        mirror.shard().units().len() as u64,
+        mirror.worker().shard().units().len() as u64,
         risk(&monitor).units_now
     );
     let (_, ended) = rise_store::read::<State>(
@@ -155,7 +156,7 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
     )
     .unwrap();
     assert_eq!(
-        mirror.shard().units(),
+        mirror.worker().shard().units(),
         risex_testkit::reference_units(&ended, true)
     );
 }

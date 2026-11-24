@@ -8,16 +8,17 @@
 
 mod common;
 
-use common::start_monitor;
+use common::{start_monitor, write_full};
 use rise_engine::host::Host;
-use rise_source::Block;
-use risex_dapp::Risex;
 use rise_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
-    full::{full_path, read_full, write_full},
+    full::{full_path, read_full},
 };
+use rise_source::Block;
+use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_state::state::State;
 use risex_testkit::replay_fixture;
 use risex_views::{At, RiskRecord};
@@ -63,7 +64,7 @@ struct Plan {
 
 /// A reader that joined: where, from which records, and what it has differed on.
 struct Joined {
-    mirror: Mirror,
+    mirror: Mirror<RiskWorker>,
     block: u64,
     /// The ring position it follows from.
     cut: u64,
@@ -135,14 +136,15 @@ fn seal(monitor: &mut Host<Risex>, state: &Risex, block: &Block) {
 }
 
 /// Steps `mirror` to the end of the ring.
-fn drain(mirror: &mut Mirror, last: &mut HashMap<u32, u64>) {
+fn drain(mirror: &mut Mirror<RiskWorker>, last: &mut HashMap<u32, u64>) {
+    let mut users = Vec::new();
     loop {
-        match mirror.step().unwrap() {
+        match mirror.step_seen(|item| users.extend(item.user())).unwrap() {
             Step::Idle => return,
             Step::Applied => {}
             Step::Committed { .. } => {
                 let position = mirror.reader().position();
-                for &user in mirror.records() {
+                for user in users.drain(..) {
                     last.insert(user, position);
                 }
             }
@@ -153,15 +155,15 @@ fn drain(mirror: &mut Mirror, last: &mut HashMap<u32, u64>) {
 /// The accounts that differ between `joined` and `follower`, with why.
 fn differing(
     joined: &Joined,
-    follower: &Mirror,
+    follower: &Mirror<RiskWorker>,
     last: &HashMap<u32, u64>,
     users: &[u32],
 ) -> BTreeMap<u32, &'static str> {
     let mut out = BTreeMap::new();
     for &user in users {
         let (j, f) = (
-            joined.mirror.shard().record(user),
-            follower.shard().record(user),
+            joined.mirror.worker().shard().record(user),
+            follower.worker().shard().record(user),
         );
         // The rule being tested: an account the pending side published after the cut is the follower's; any
         // other is what the full set said, or nothing when it did not carry the account.
@@ -193,20 +195,23 @@ fn differing(
 
 /// Joined and follower hold the same markets and, but for the accounts in `differ`, the same units.
 fn same_market_and_units(
-    joined: &Mirror,
-    follower: &Mirror,
+    joined: &Mirror<RiskWorker>,
+    follower: &Mirror<RiskWorker>,
     markets: &[u16],
     differ: &BTreeMap<u32, &'static str>,
     at: &str,
 ) {
     for &market in markets {
         assert_eq!(
-            joined.shard().row(market),
-            follower.shard().row(market),
+            joined.worker().shard().row(market),
+            follower.worker().shard().row(market),
             "market {market} {at}"
         );
     }
-    let (j, f) = (joined.shard().units(), follower.shard().units());
+    let (j, f) = (
+        joined.worker().shard().units(),
+        follower.worker().shard().units(),
+    );
     for unit in j.iter().chain(&f) {
         if (j.contains(unit) != f.contains(unit)) && !differ.contains_key(&unit.0) {
             panic!(
@@ -216,8 +221,8 @@ fn same_market_and_units(
         }
     }
     assert_eq!(
-        joined.shard().suspect(),
-        follower.shard().suspect(),
+        joined.worker().shard().suspect(),
+        follower.worker().shard().suspect(),
         "the doubt {at}"
     );
 }
@@ -230,7 +235,7 @@ fn run(start: State, blocks: &[Block], plan: Plan) -> Outcome {
     let mut history = vec![sealed.clone()];
     let mut state = Risex::new(start);
     let mut monitor = start_monitor(&options(&ring), &mut state).unwrap();
-    let mut follower = Mirror::open(&ring, true).unwrap();
+    let mut follower = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
     let (mut last, mut scratch) = (HashMap::new(), HashMap::new());
     drain(&mut follower, &mut last);
     let mut joins: Vec<Joined> = Vec::new();
@@ -316,20 +321,24 @@ fn run(start: State, blocks: &[Block], plan: Plan) -> Outcome {
             }
             let run_id = follower.reader().run_id();
             write_full(&full_path(&ring), run_id, sealed_block.number, &content).unwrap();
-            let mut mirror = Mirror::join(&ring, true, Duration::ZERO).unwrap();
+            let mut mirror =
+                Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(true)).unwrap();
             let Opened::Joined { block, .. } = *mirror.opened() else {
                 panic!("a join is a join");
             };
             assert_eq!(block, sealed_block.number);
-            let cut = Reader::attach(&ring)
+            let cut = Reader::attach(&ring, RING_ID)
                 .unwrap()
                 .entry_after(block)
                 .unwrap()
                 .unwrap()
                 .position;
             let mut records = HashMap::new();
-            for frame in read_full(&full_path(&ring)).unwrap().frames {
-                if let Frame::Update(risex_views::Update::Record(record)) = frame {
+            for frame in read_full::<RiskItem>(&full_path(&ring), RING_ID)
+                .unwrap()
+                .frames
+            {
+                if let Frame::Record(RiskItem::Record(record)) = frame {
                     records.insert(record.user, record);
                 }
             }
@@ -349,7 +358,7 @@ fn run(start: State, blocks: &[Block], plan: Plan) -> Outcome {
                 *outcome.differing.entry(cause).or_default() += 1;
                 join.differed.insert(user, (cause, None));
             }
-            outcome.suspect_joins += usize::from(join.mirror.shard().suspect().is_some());
+            outcome.suspect_joins += usize::from(join.mirror.worker().shard().suspect().is_some());
             joins.push(join);
             outcome.joins += 1;
         }

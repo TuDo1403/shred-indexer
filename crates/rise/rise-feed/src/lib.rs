@@ -7,6 +7,7 @@ pub mod full;
 mod map;
 mod mirror;
 pub mod ring;
+mod tap;
 
-pub use mirror::{Mirror, Opened, Step};
+pub use mirror::{Event, Mirror, Opened, Reading, Step};
 pub use ring::{Entry, Pushed, ReadError, Reader, Writer};

@@ -6,7 +6,7 @@ use rise_feed::{
     Entry, Pushed, ReadError, Reader, Writer,
     frame::{Frame, MAX_FRAME},
 };
-use risex_views::{At, Update};
+use rise_plugin::At;
 use std::{
     fs::OpenOptions,
     io::{Seek, SeekFrom, Write},
@@ -19,31 +19,34 @@ const GUARD: u64 = 2 * (MAX_FRAME as u64 / 8);
 /// Entries of the index, as the format says.
 const ENTRIES: u64 = 1024;
 
+mod common;
+use common::{PLUGIN, Toy};
+
 fn dir() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
     (dir, path)
 }
 
-const fn commit(n: u64) -> Frame {
+const fn commit(n: u64) -> Frame<Toy> {
     Frame::Commit {
         at: At { block: n, tx: 0 },
         wall_ns: n,
     }
 }
 
-fn push(writer: &mut Writer, frame: &Frame) {
+fn push(writer: &mut Writer, frame: &Frame<Toy>) {
     assert!(matches!(writer.push(frame), Pushed::Written));
 }
 
 fn entry_after(path: &Path, after: u64) -> Result<Option<Entry>, ReadError> {
-    Reader::attach(path).unwrap().entry_after(after)
+    Reader::attach(path, PLUGIN).unwrap().entry_after(after)
 }
 
 #[test]
 fn entries_are_recorded_and_found() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     push(&mut writer, &commit(1));
     let first = writer.written_words();
     writer.block_starts(10, None);
@@ -82,7 +85,7 @@ fn entries_are_recorded_and_found() {
 #[test]
 fn a_block_not_above_the_last_is_ignored() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     writer.block_starts(10, None);
     push(&mut writer, &commit(1));
     // The same block again, and an older one (a replay after a rollback): no entry.
@@ -99,7 +102,7 @@ fn a_block_not_above_the_last_is_ignored() {
 #[test]
 fn the_index_wraps_and_the_oldest_entry_is_gone() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     for block in 1..=ENTRIES {
         writer.block_starts(block, None);
         push(&mut writer, &commit(block));
@@ -125,70 +128,73 @@ fn the_index_wraps_and_the_oldest_entry_is_gone() {
 #[test]
 fn a_reader_at_an_entry_reads_exactly_the_frames_pushed_after_it() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     push(&mut writer, &commit(1));
     push(&mut writer, &commit(2));
     writer.block_starts(5, None);
     push(&mut writer, &commit(3));
     push(&mut writer, &commit(4));
     let entry = entry_after(&path, 0).unwrap().unwrap();
-    let mut reader = Reader::at(&path, &entry).unwrap();
+    let mut reader = Reader::at(&path, PLUGIN, &entry).unwrap();
     let mut scratch = Vec::new();
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(commit(3)));
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(commit(4)));
-    assert_eq!(reader.next(&mut scratch).unwrap(), None);
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(commit(3)));
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(commit(4)));
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), None);
     push(&mut writer, &commit(5));
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(commit(5)));
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(commit(5)));
 }
 
 /// An entry at a place that falls on a filler (the frame did not fit before the end) is still read from there.
 #[test]
 fn an_entry_before_a_wrap_reads_across_the_filler() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     let mut scratch = Vec::new();
     // One-word frames up to two words from the end of the ring: a record does not fit there.
     while CAP - writer.written_words() % CAP != 2 {
-        push(&mut writer, &Frame::Update(Update::Settled));
+        push(&mut writer, &Frame::Settled);
     }
     writer.block_starts(7, None);
     push(&mut writer, &commit(1));
     push(&mut writer, &commit(2));
     let entry = entry_after(&path, 0).unwrap().unwrap();
     // The ring has not come around, so the entry is whole; the commits are two words each and the second wraps.
-    let mut reader = Reader::at(&path, &entry).unwrap();
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(commit(1)));
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(commit(2)));
+    let mut reader = Reader::at(&path, PLUGIN, &entry).unwrap();
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(commit(1)));
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(commit(2)));
 }
 
 #[test]
 fn an_entry_whose_position_is_overwritten_is_too_late() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     writer.block_starts(3, None);
     let entry = entry_after(&path, 0).unwrap().unwrap();
     assert_eq!(entry.position, 0);
     while writer.written_words() < CAP - GUARD {
-        push(&mut writer, &Frame::Update(Update::Settled));
+        push(&mut writer, &Frame::Settled);
     }
     assert!(
-        Reader::at(&path, &entry).is_ok(),
+        Reader::at(&path, PLUGIN, &entry).is_ok(),
         "the position is still whole"
     );
-    push(&mut writer, &Frame::Update(Update::Settled));
-    assert!(matches!(Reader::at(&path, &entry), Err(ReadError::TooLate)));
+    push(&mut writer, &Frame::Settled);
+    assert!(matches!(
+        Reader::at(&path, PLUGIN, &entry),
+        Err(ReadError::TooLate)
+    ));
 }
 
 #[test]
 fn an_entry_of_another_run_is_refused() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     writer.block_starts(3, None);
     let entry = entry_after(&path, 0).unwrap().unwrap();
     drop(writer);
-    let _again = Writer::create(&path, SMALL).unwrap();
+    let _again = Writer::create(&path, SMALL, PLUGIN).unwrap();
     assert!(matches!(
-        Reader::at(&path, &entry),
+        Reader::at(&path, PLUGIN, &entry),
         Err(ReadError::OtherRun)
     ));
 }
@@ -197,13 +203,19 @@ fn an_entry_of_another_run_is_refused() {
 #[test]
 fn a_version_1_ring_is_unsupported_and_replaced_by_create() {
     let (_dir, path) = dir();
-    drop(Writer::create(&path, SMALL).unwrap());
+    drop(Writer::create(&path, SMALL, PLUGIN).unwrap());
     let mut file = OpenOptions::new().write(true).open(&path).unwrap();
     file.seek(SeekFrom::Start(8)).unwrap();
     file.write_all(&1u64.to_le_bytes()).unwrap();
     drop(file);
-    assert!(matches!(Reader::open(&path), Err(ReadError::Unsupported)));
-    assert!(matches!(Reader::attach(&path), Err(ReadError::Unsupported)));
+    assert!(matches!(
+        Reader::open(&path, PLUGIN),
+        Err(ReadError::Unsupported)
+    ));
+    assert!(matches!(
+        Reader::attach(&path, PLUGIN),
+        Err(ReadError::Unsupported)
+    ));
     // A version 1 file as version 1 wrote it: its header, then the data, a different length.
     let old = path.with_extension("v1");
     let mut bytes = vec![0u8; (16 + CAP as usize) * 8];
@@ -212,11 +224,12 @@ fn a_version_1_ring_is_unsupported_and_replaced_by_create() {
     bytes[16..24].copy_from_slice(&CAP.to_le_bytes());
     bytes[24..32].copy_from_slice(&5u64.to_le_bytes());
     std::fs::write(&old, bytes).unwrap();
-    let mut writer = Writer::create(&old, SMALL).expect("a ring of an older version is replaced");
+    let mut writer =
+        Writer::create(&old, SMALL, PLUGIN).expect("a ring of an older version is replaced");
     push(&mut writer, &commit(1));
-    assert!(Reader::open(&old).is_ok());
+    assert!(Reader::open(&old, PLUGIN).is_ok());
     // The file at the same length with an older version in it: begun anew too.
-    let mut writer = Writer::create(&path, SMALL).expect("the same size, an older version");
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).expect("the same size, an older version");
     push(&mut writer, &commit(1));
-    assert!(Reader::open(&path).is_ok());
+    assert!(Reader::open(&path, PLUGIN).is_ok());
 }

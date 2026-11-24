@@ -5,11 +5,31 @@
 use rise_feed::{
     ReadError,
     frame::Frame,
-    full::{FullSet, full_path, read_full, write_full},
+    full::{FullSet, full_path, read_full},
 };
+use rise_plugin::At;
+use risex_dapp::Risex;
+use risex_risk::{RING_ID, Risk, RiskItem};
 use risex_testkit::{reference_units, replay_state};
-use risex_views::{At, Publisher, Shard, Update};
+use risex_views::{Publisher, Shard, Update};
 use std::path::{Path, PathBuf};
+
+/// The full set of a fresh risk plugin over `state`.
+fn write_full(
+    path: &Path,
+    run: u64,
+    block: u64,
+    state: &risex_state::state::State,
+) -> std::io::Result<u64> {
+    rise_feed::full::write_full::<Risex, _>(
+        path,
+        RING_ID,
+        run,
+        block,
+        &mut Risk::new(1, false),
+        state,
+    )
+}
 
 fn dir() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -18,7 +38,7 @@ fn dir() -> (tempfile::TempDir, PathBuf) {
 }
 
 /// What the publisher's start emits for the state, as the frames of a full set of `block`.
-fn expected(state: &risex_state::state::State, block: u64) -> Vec<Frame> {
+fn expected(state: &risex_state::state::State, block: u64) -> Vec<Frame<RiskItem>> {
     let mut frames = Vec::new();
     Publisher::new(1).start(state, &mut |_, update| {
         frames.push(match update {
@@ -26,14 +46,27 @@ fn expected(state: &risex_state::state::State, block: u64) -> Vec<Frame> {
                 at: At { block, tx: 0 },
                 wall_ns: 0,
             },
-            update => Frame::Update(update),
+            Update::Record(record) => Frame::Record(RiskItem::Record(record)),
+            Update::Market(row) => Frame::Record(RiskItem::Market(row)),
+            Update::Suspect(at) => Frame::Suspect(at),
+            Update::Settled => Frame::Settled,
+            Update::Reset => Frame::Reset,
         });
+    });
+    // The full set lists the markets by ascending id; the publisher's start, in the order of the state's map.
+    let rows = frames
+        .iter()
+        .filter(|frame| matches!(frame, Frame::Record(RiskItem::Market(_))))
+        .count();
+    frames[1..=rows].sort_by_key(|frame| match frame {
+        Frame::Record(RiskItem::Market(row)) => row.market,
+        _ => u16::MAX,
     });
     frames
 }
 
-fn read(path: &Path) -> Result<FullSet, ReadError> {
-    read_full(path)
+fn read(path: &Path) -> Result<FullSet<RiskItem>, ReadError> {
+    read_full(path, RING_ID)
 }
 
 #[test]
@@ -50,7 +83,13 @@ fn what_is_written_is_read_back_and_is_the_publishers_start() {
     let mut changes = Vec::new();
     for frame in set.frames {
         match frame {
-            Frame::Update(update) => shard.apply(update, &mut changes),
+            Frame::Record(RiskItem::Record(record)) => {
+                shard.apply(Update::Record(record), &mut changes);
+            }
+            Frame::Record(RiskItem::Market(row)) => shard.apply(Update::Market(row), &mut changes),
+            Frame::Suspect(at) => shard.apply(Update::Suspect(at), &mut changes),
+            Frame::Settled => shard.apply(Update::Settled, &mut changes),
+            Frame::Reset => shard.apply(Update::Reset, &mut changes),
             Frame::Commit { .. } => shard.apply(Update::Commit, &mut changes),
             Frame::Lost => panic!("a full set has no lost marker"),
         }

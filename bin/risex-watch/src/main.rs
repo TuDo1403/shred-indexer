@@ -2,7 +2,7 @@
 //! account whose balance crossed zero (`DESIGN.md`).
 //!
 //! It starts from the ring's first frame when that is still there and otherwise joins from the full set the
-//! sealed side writes beside the ring (`risex_feed::Mirror::open`); when the writer laps it, it rejoins the same
+//! sealed side writes beside the ring (`rise_feed::Mirror::open`); when the writer laps it, it rejoins the same
 //! way, says so with one line `{"rejoined":{"block":..,"missed_blocks":..}}`, and goes on (`--no-rejoin` exits
 //! 1 instead). After a join the units already below zero are the starting set and make no line; commits read
 //! while catching up to the ring's head are not lag samples.
@@ -16,7 +16,8 @@
 
 use clap::Parser;
 use rise_feed::{Mirror, Opened, ReadError, Step};
-use risex_views::At;
+use risex_risk::{RING_ID, RiskOut, mirror_worker};
+use risex_views::{At, Change};
 use risex_watch::watch::{Lag, Watcher};
 use std::{
     fs::File,
@@ -74,7 +75,7 @@ fn main() -> ExitCode {
 
 fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let patience = Duration::from_millis(args.join_wait_ms);
-    let mut mirror = Mirror::open_within(&args.feed, true, patience)?;
+    let mut mirror = Mirror::open_within(&args.feed, RING_ID, patience, mirror_worker(true))?;
     let mut out: Box<dyn Write> = match &args.out {
         Some(path) => Box::new(BufWriter::new(File::create(path)?)),
         None => Box::new(BufWriter::new(io::stdout())),
@@ -83,12 +84,14 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     // A join starts from the state it holds: what is below zero then is not news.
     let mut catching_up = matches!(mirror.opened(), Opened::Joined { .. });
     if catching_up {
-        watcher.seed(mirror.shard());
+        watcher.seed(mirror.worker().shard());
     }
     let mut lag = Lag::default();
     let (mut seen, mut idle_since) = (false, None::<Instant>);
+    // The users whose records came since the last commit.
+    let mut users = Vec::new();
     loop {
-        let step = match mirror.step() {
+        let step = match mirror.step_seen(|item| users.extend(item.user())) {
             Ok(step) => step,
             Err(ReadError::Lapped { .. }) if !args.no_rejoin => {
                 mirror.rejoin(patience)?;
@@ -104,7 +107,8 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     "{}",
                     serde_json::json!({"rejoined": {"block": block, "missed_blocks": missed_blocks}})
                 )?;
-                for line in watcher.reseed(mirror.shard(), At { block, tx: 0 }) {
+                users.clear();
+                for line in watcher.reseed(mirror.worker().shard(), At { block, tx: 0 }) {
                     writeln!(out, "{}", line.json(0))?;
                 }
                 out.flush()?;
@@ -134,7 +138,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             Step::Committed {
                 at,
                 wall_ns,
-                changes,
+                out: rows,
             } => {
                 // The lag at the moment the commit was read, before anything is computed from it.
                 let lag_us = now_ns().saturating_sub(wall_ns) / 1_000;
@@ -143,8 +147,15 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     lag.record(lag_us);
                 }
                 (seen, idle_since) = (true, None);
-                let changes = changes.to_vec();
-                let lines = watcher.commit(mirror.shard(), mirror.records(), &changes, at);
+                let changes: Vec<Change> = rows
+                    .iter()
+                    .filter_map(|row| match row {
+                        RiskOut::Change { change, .. } => Some(*change),
+                        RiskOut::Unit { .. } => None,
+                    })
+                    .collect();
+                let lines = watcher.commit(mirror.worker().shard(), &users, &changes, at);
+                users.clear();
                 if !lines.is_empty() {
                     for line in &lines {
                         writeln!(out, "{}", line.json(lag_us))?;

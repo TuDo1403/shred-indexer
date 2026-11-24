@@ -3922,12 +3922,8 @@ dependencies = [
 name = "rise-feed"
 version = "0.1.0"
 dependencies = [
- "alloy",
  "memmap2",
- "proptest",
- "risex-state",
- "risex-testkit",
- "risex-views",
+ "rise-plugin",
  "stateright",
  "tempfile",
  "thiserror",
@@ -4127,6 +4123,7 @@ dependencies = [
  "rise-source",
  "rise-store",
  "risex-abi",
+ "risex-risk",
  "risex-state",
  "risex-testkit",
  "risex-views",
@@ -4230,7 +4227,6 @@ name = "risex-risk"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "eyre",
  "proptest",
  "rise-feed",
  "rise-plugin",
@@ -4300,6 +4296,8 @@ dependencies = [
  "alloy",
  "clap",
  "rise-feed",
+ "risex-dapp",
+ "risex-risk",
  "risex-state",
  "risex-testkit",
  "risex-views",

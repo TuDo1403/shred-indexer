@@ -8,9 +8,11 @@ use rise_feed::{
     frame::{Frame, MAX_FRAME},
     full::{full_path, write_full},
 };
+use rise_plugin::At;
+use risex_dapp::Risex;
+use risex_risk::{RING_ID, Risk, RiskItem, RiskWorker, mirror_worker};
 use risex_state::state::State;
 use risex_testkit::replay_state;
-use risex_views::{At, Update};
 use std::{
     path::PathBuf,
     thread,
@@ -31,7 +33,7 @@ struct Rig {
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let ring = dir.path().join("updates.ring");
-    let writer = Writer::create(&ring, SMALL).unwrap();
+    let writer = Writer::create(&ring, SMALL, RING_ID).unwrap();
     Rig {
         _dir: dir,
         ring,
@@ -44,16 +46,18 @@ impl Rig {
     /// Pushes one-word frames until the first word of the ring is overwritten.
     fn overwrite_the_start(&mut self) {
         while self.writer.written_words() <= CAP - GUARD {
-            self.writer.push(&Frame::Update(Update::Settled));
+            self.writer.push(&Frame::<RiskItem>::Settled);
         }
-        self.writer.push(&Frame::Update(Update::Settled));
+        self.writer.push(&Frame::<RiskItem>::Settled);
     }
 
     fn full(&self, block: u64) {
-        write_full(
+        write_full::<Risex, _>(
             &full_path(&self.ring),
+            RING_ID,
             self.writer.run_id(),
             block,
+            &mut Risk::new(1, false),
             &self.state,
         )
         .unwrap();
@@ -64,7 +68,7 @@ impl Rig {
     }
 }
 
-fn drain(mirror: &mut Mirror) -> u64 {
+fn drain(mirror: &mut Mirror<RiskWorker>) -> u64 {
     let mut commits = 0;
     loop {
         match mirror.step().unwrap() {
@@ -79,7 +83,7 @@ fn drain(mirror: &mut Mirror) -> u64 {
 fn a_ring_whose_first_frame_is_there_is_opened_from_the_start() {
     let mut rig = rig();
     rig.commit(1);
-    let mirror = Mirror::open(&rig.ring, true).unwrap();
+    let mirror = Mirror::open(&rig.ring, RING_ID, mirror_worker(true)).unwrap();
     assert!(matches!(mirror.opened(), Opened::FromStart));
 }
 
@@ -87,12 +91,15 @@ fn a_ring_whose_first_frame_is_there_is_opened_from_the_start() {
 fn a_late_open_joins_from_the_full_set_and_follows_from_the_entry() {
     let mut rig = rig();
     rig.overwrite_the_start();
-    assert!(matches!(Reader::open(&rig.ring), Err(ReadError::TooLate)));
+    assert!(matches!(
+        Reader::open(&rig.ring, RING_ID),
+        Err(ReadError::TooLate)
+    ));
     rig.full(10);
     rig.writer.block_starts(11, None);
     rig.commit(11);
     rig.commit(12);
-    let mut mirror = Mirror::open(&rig.ring, true).unwrap();
+    let mut mirror = Mirror::open(&rig.ring, RING_ID, mirror_worker(true)).unwrap();
     assert!(matches!(
         mirror.opened(),
         Opened::Joined {
@@ -100,7 +107,10 @@ fn a_late_open_joins_from_the_full_set_and_follows_from_the_entry() {
             missed_blocks: None
         }
     ));
-    assert!(mirror.shard().accounts() > 0, "the full set was applied");
+    assert!(
+        mirror.worker().shard().accounts() > 0,
+        "the full set was applied"
+    );
     // The full set's own commit was applied by the join; the ring's two come from the entry on.
     assert_eq!(drain(&mut mirror), 2, "the frames from the entry on");
     rig.commit(13);
@@ -115,29 +125,36 @@ fn a_join_during_a_doubt_starts_suspect() {
     let doubt = At { block: 9, tx: 3 };
     rig.writer.block_starts(11, Some(doubt));
     rig.commit(11);
-    let mut mirror = Mirror::join(&rig.ring, true, Duration::ZERO).unwrap();
-    assert_eq!(mirror.shard().suspect(), Some(doubt));
+    let mut mirror = Mirror::join(&rig.ring, RING_ID, Duration::ZERO, mirror_worker(true)).unwrap();
+    assert_eq!(mirror.worker().shard().suspect(), Some(doubt));
     // Until the ring says it is settled.
-    rig.writer.push(&Frame::Update(Update::Settled));
+    rig.writer.push(&Frame::<RiskItem>::Settled);
     rig.commit(12);
     drain(&mut mirror);
-    assert_eq!(mirror.shard().suspect(), None);
+    assert_eq!(mirror.worker().shard().suspect(), None);
 }
 
 #[test]
 fn a_full_set_of_another_run_is_refused() {
     let mut rig = rig();
     rig.overwrite_the_start();
-    write_full(
+    write_full::<Risex, _>(
         &full_path(&rig.ring),
+        RING_ID,
         rig.writer.run_id() ^ 1,
         10,
+        &mut Risk::new(1, false),
         &rig.state,
     )
     .unwrap();
     rig.writer.block_starts(11, None);
     let began = Instant::now();
-    let refused = Mirror::join(&rig.ring, true, Duration::from_millis(300));
+    let refused = Mirror::join(
+        &rig.ring,
+        RING_ID,
+        Duration::from_millis(300),
+        mirror_worker(true),
+    );
     assert!(matches!(refused, Err(ReadError::OtherRun)), "{refused:?}");
     assert!(began.elapsed() >= Duration::from_millis(300), "it waited");
 }
@@ -147,7 +164,12 @@ fn a_damaged_or_missing_full_set_is_an_error_after_the_wait_and_never_a_partial_
     let mut rig = rig();
     rig.overwrite_the_start();
     rig.writer.block_starts(11, None);
-    let refused = Mirror::join(&rig.ring, true, Duration::from_millis(200));
+    let refused = Mirror::join(
+        &rig.ring,
+        RING_ID,
+        Duration::from_millis(200),
+        mirror_worker(true),
+    );
     assert!(
         matches!(refused, Err(ReadError::NoJoin)),
         "no file: {refused:?}"
@@ -158,7 +180,12 @@ fn a_damaged_or_missing_full_set_is_an_error_after_the_wait_and_never_a_partial_
     let middle = bytes.len() / 2;
     bytes[middle] ^= 1;
     std::fs::write(&path, bytes).unwrap();
-    let refused = Mirror::join(&rig.ring, true, Duration::from_millis(200));
+    let refused = Mirror::join(
+        &rig.ring,
+        RING_ID,
+        Duration::from_millis(200),
+        mirror_worker(true),
+    );
     assert!(matches!(refused, Err(ReadError::Malformed)), "{refused:?}");
 }
 
@@ -169,7 +196,9 @@ fn a_join_with_no_entry_above_the_block_waits_for_the_next_entry() {
     rig.writer.block_starts(10, None);
     rig.full(10);
     let ring = rig.ring.clone();
-    let joining = thread::spawn(move || Mirror::join(&ring, true, Duration::from_secs(20)));
+    let joining = thread::spawn(move || {
+        Mirror::join(&ring, RING_ID, Duration::from_secs(20), mirror_worker(true))
+    });
     thread::sleep(Duration::from_millis(200));
     assert!(!joining.is_finished(), "no entry above block 10 yet");
     rig.writer.block_starts(11, None);
@@ -186,7 +215,9 @@ fn a_join_whose_entry_was_overwritten_waits_for_the_next_file() {
     rig.overwrite_the_start();
     rig.full(4);
     let ring = rig.ring.clone();
-    let joining = thread::spawn(move || Mirror::join(&ring, true, Duration::from_secs(20)));
+    let joining = thread::spawn(move || {
+        Mirror::join(&ring, RING_ID, Duration::from_secs(20), mirror_worker(true))
+    });
     thread::sleep(Duration::from_millis(200));
     assert!(!joining.is_finished(), "the entry's place is overwritten");
     rig.writer.block_starts(6, None);
@@ -201,14 +232,14 @@ fn a_lapped_mirror_rejoins_and_says_how_many_blocks_it_missed() {
     let mut rig = rig();
     rig.writer.block_starts(5, None);
     rig.commit(5);
-    let mut mirror = Mirror::open(&rig.ring, true).unwrap();
+    let mut mirror = Mirror::open(&rig.ring, RING_ID, mirror_worker(true)).unwrap();
     assert!(matches!(mirror.opened(), Opened::FromStart));
     drain(&mut mirror);
     // The writer goes on for blocks, the mirror does not read: lapped.
     for block in 6..=40 {
         rig.writer.block_starts(block, None);
         for _ in 0..CAP / 20 {
-            rig.writer.push(&Frame::Update(Update::Settled));
+            rig.writer.push(&Frame::<RiskItem>::Settled);
         }
         rig.commit(block);
     }

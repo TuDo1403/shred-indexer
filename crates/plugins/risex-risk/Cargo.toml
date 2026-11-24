@@ -10,9 +10,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-eyre = "0.6"
+alloy = { workspace = true, features = ["std"] }
 rise-plugin.workspace = true
-rise-feed.workspace = true
 risex-state.workspace = true
 risex-views.workspace = true
 serde.workspace = true
@@ -20,8 +19,8 @@ serde_json.workspace = true
 
 [dev-dependencies]
 # The fixtures the moved tests share with `risex-views`' own are read from there (`tests/common/mod.rs`).
-alloy = { workspace = true, features = ["std"] }
 proptest = "1"
+rise-feed.workspace = true
 rise-source.workspace = true
 risex-abi.workspace = true
 risex-dapp.workspace = true

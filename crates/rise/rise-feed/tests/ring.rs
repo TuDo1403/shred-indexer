@@ -2,13 +2,11 @@
 //! and a writer at full speed against readers of several speeds.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use alloy::primitives::{Address, I256, U256};
 use rise_feed::{
     Pushed, ReadError, Reader, Writer,
-    frame::{Frame, MAX_FRAME, MAX_LEGS},
+    frame::{Frame, MAX_FRAME},
 };
-use risex_state::position::MarginMode;
-use risex_views::{At, Leg, MarketRow, RiskRecord, Unknown, Update};
+use rise_plugin::At;
 use std::{
     fs::OpenOptions,
     io::{Seek, SeekFrom, Write},
@@ -30,73 +28,41 @@ const SMALL: u64 = 4 * MAX_FRAME as u64;
 const CAP: u64 = SMALL.next_power_of_two() / 8;
 const GUARD: u64 = 2 * (MAX_FRAME as u64 / 8);
 
+mod common;
+use common::{PLUGIN, Toy, commit, one_word, record};
+
 fn dir() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
     (dir, path)
 }
 
-const fn commit(n: u64) -> Frame {
-    Frame::Commit {
-        at: At {
-            block: n,
-            tx: (n % 7) as u32,
-        },
-        wall_ns: n.wrapping_mul(0x9E37_79B9_7F4A_7C15),
-    }
+/// The frame of the sizes the old record-and-market frames were: a market row, 12 words.
+fn market(n: u64) -> Frame<Toy> {
+    record(12, n)
 }
 
-fn market(n: u64) -> Frame {
-    Frame::Update(Update::Market(MarketRow {
-        market: (n % 50) as u16,
-        mark: Some(U256::from(n)),
-        accumulated_funding: n as i128,
-        maintenance_margin_factor: U256::from(n + 1),
-        has_book: n.is_multiple_of(2),
-    }))
-}
-
-fn record(user: u32, legs: usize) -> Frame {
-    Frame::Update(Update::Record(RiskRecord {
-        user,
-        address: Address::repeat_byte(user as u8),
-        active: true,
-        stored: Some(I256::try_from(i64::from(user)).unwrap()),
-        legs: vec![
-            Leg {
-                market: 1,
-                margin_mode: MarginMode::Cross,
-                input: Err(Unknown::NoBook),
-            };
-            legs
-        ],
-    }))
-}
-
-/// One word: a header only.
-const fn one_word() -> Frame {
-    Frame::Update(Update::Settled)
-}
-
-fn push(writer: &mut Writer, frame: &Frame) {
+fn push(writer: &mut Writer, frame: &Frame<Toy>) {
     assert!(matches!(writer.push(frame), Pushed::Written));
 }
 
-fn next(reader: &mut Reader) -> Option<Frame> {
-    reader.next(&mut Vec::new()).expect("a frame or idle")
+fn next(reader: &mut Reader) -> Option<Frame<Toy>> {
+    reader
+        .next::<Toy>(&mut Vec::new())
+        .expect("a frame or idle")
 }
 
 #[test]
 fn what_is_written_is_read_back_in_order() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
-    let mut reader = Reader::open(&path).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    let mut reader = Reader::open(&path, PLUGIN).unwrap();
     assert_eq!(next(&mut reader), None, "opened before any write");
-    let frames: Vec<Frame> = (0..200)
+    let frames: Vec<Frame<Toy>> = (0..200)
         .map(|n| match n % 4 {
             0 => commit(n),
             1 => market(n),
-            2 => record(n as u32, (n % 5) as usize),
+            2 => record(9 + 29 * (n % 5) as usize, n),
             _ => one_word(),
         })
         .collect();
@@ -105,7 +71,10 @@ fn what_is_written_is_read_back_in_order() {
     }
     let mut scratch = Vec::new();
     for frame in &frames {
-        assert_eq!(reader.next(&mut scratch).unwrap().as_ref(), Some(frame));
+        assert_eq!(
+            reader.next::<Toy>(&mut scratch).unwrap().as_ref(),
+            Some(frame)
+        );
     }
     assert_eq!(next(&mut reader), None, "caught up");
     push(&mut writer, &commit(7));
@@ -125,17 +94,17 @@ fn fill_to(room: u64, writer: &mut Writer, reader: &mut Reader, scratch: &mut Ve
 #[test]
 fn a_wrap_at_every_offset() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
-    let mut reader = Reader::open(&path).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    let mut reader = Reader::open(&path, PLUGIN).unwrap();
     let mut scratch = Vec::new();
     // Frames of 1, 3, 4, 9, 12 and 38 words.
     let tests = [
         one_word(),
-        Frame::Update(Update::Suspect(At { block: 1, tx: 2 })),
+        Frame::Suspect(At { block: 1, tx: 2 }),
         commit(5),
-        record(3, 0),
+        record(9, 3),
         market(9),
-        record(4, 1),
+        record(38, 4),
     ];
     let sizes = [1u64, 3, 4, 9, 12, 38];
     let (mut padded, mut exact) = (0, 0);
@@ -150,11 +119,11 @@ fn a_wrap_at_every_offset() {
             padded += u64::from(words > room);
             exact += u64::from(words == room);
             assert_eq!(
-                reader.next(&mut scratch).unwrap().as_ref(),
+                reader.next::<Toy>(&mut scratch).unwrap().as_ref(),
                 Some(frame),
                 "room {room}, {words} words"
             );
-            assert_eq!(reader.next(&mut scratch).unwrap(), None);
+            assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), None);
         }
     }
     // Every pair of (room, frame) was a padded one when the frame is longer, and each frame fitted exactly once.
@@ -164,17 +133,20 @@ fn a_wrap_at_every_offset() {
 #[test]
 fn too_late_once_the_opening_frames_may_be_overwritten() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     while writer.written_words() < CAP - GUARD {
         push(&mut writer, &one_word());
     }
     assert_eq!(writer.written_words(), CAP - GUARD);
-    let mut early = Reader::open(&path).expect("the frames are all still there");
+    let mut early = Reader::open(&path, PLUGIN).expect("the frames are all still there");
     push(&mut writer, &one_word());
-    assert!(matches!(Reader::open(&path), Err(ReadError::TooLate)));
+    assert!(matches!(
+        Reader::open(&path, PLUGIN),
+        Err(ReadError::TooLate)
+    ));
     // The reader that attached in time is lapped now, by one word.
     assert!(matches!(
-        early.next(&mut Vec::new()),
+        early.next::<Toy>(&mut Vec::new()),
         Err(ReadError::Lapped { at: 0, written }) if written == CAP - GUARD + 1
     ));
 }
@@ -182,28 +154,28 @@ fn too_late_once_the_opening_frames_may_be_overwritten() {
 #[test]
 fn a_reader_that_keeps_within_the_guard_is_not_lapped_and_one_word_beyond_is() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
-    let mut reader = Reader::open(&path).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    let mut reader = Reader::open(&path, PLUGIN).unwrap();
     let mut scratch = Vec::new();
     for _ in 0..3 * CAP {
         push(&mut writer, &one_word());
-        assert_eq!(reader.next(&mut scratch).unwrap(), Some(one_word()));
+        assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(one_word()));
     }
     // Now a gap of exactly the most the rule allows.
     for _ in 0..CAP - GUARD {
         push(&mut writer, &one_word());
     }
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(one_word()));
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(one_word()));
     for _ in 0..2 {
         push(&mut writer, &one_word());
     }
     assert!(matches!(
-        reader.next(&mut scratch),
+        reader.next::<Toy>(&mut scratch),
         Err(ReadError::Lapped { .. })
     ));
     // And it stays lapped: no guessing where to go on.
     assert!(matches!(
-        reader.next(&mut scratch),
+        reader.next::<Toy>(&mut scratch),
         Err(ReadError::Lapped { .. })
     ));
 }
@@ -211,9 +183,9 @@ fn a_reader_that_keeps_within_the_guard_is_not_lapped_and_one_word_beyond_is() {
 #[test]
 fn a_new_run_in_the_same_file_has_a_new_id_and_an_old_reader_stops() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
-    let mut idle = Reader::open(&path).unwrap();
-    let mut reading = Reader::open(&path).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    let mut idle = Reader::open(&path, PLUGIN).unwrap();
+    let mut reading = Reader::open(&path, PLUGIN).unwrap();
     for n in 0..10 {
         push(&mut writer, &commit(n));
     }
@@ -222,20 +194,20 @@ fn a_new_run_in_the_same_file_has_a_new_id_and_an_old_reader_stops() {
     assert_eq!(reading.run_id(), first);
     drop(writer);
 
-    let mut again = Writer::create(&path, SMALL).unwrap();
+    let mut again = Writer::create(&path, SMALL, PLUGIN).unwrap();
     assert_ne!(again.run_id(), first);
     assert_eq!(again.written_words(), 0);
     // Nothing written yet: the reader that read cannot tell the file is new from its counter going back.
     assert!(matches!(
-        reading.next(&mut Vec::new()),
+        reading.next::<Toy>(&mut Vec::new()),
         Err(ReadError::OtherRun)
     ));
     push(&mut again, &commit(99));
     assert!(matches!(
-        idle.next(&mut Vec::new()),
+        idle.next::<Toy>(&mut Vec::new()),
         Err(ReadError::OtherRun)
     ));
-    let mut fresh = Reader::open(&path).unwrap();
+    let mut fresh = Reader::open(&path, PLUGIN).unwrap();
     assert_eq!(next(&mut fresh), Some(commit(99)));
     assert_eq!(fresh.run_id(), again.run_id());
 }
@@ -243,23 +215,26 @@ fn a_new_run_in_the_same_file_has_a_new_id_and_an_old_reader_stops() {
 #[test]
 fn a_file_of_another_size_is_replaced_and_its_readers_are_told_not_left_waiting() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
-    let mut reader = Reader::open(&path).unwrap();
-    let mut idle = Reader::open(&path).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    let mut reader = Reader::open(&path, PLUGIN).unwrap();
+    let mut idle = Reader::open(&path, PLUGIN).unwrap();
     push(&mut writer, &commit(1));
-    let mut bigger = Writer::create(&path, 4 * SMALL).unwrap();
+    let mut bigger = Writer::create(&path, 4 * SMALL, PLUGIN).unwrap();
     push(&mut bigger, &commit(2));
     // The old readers still map the old, whole file (nothing faults), and the old run is retired in it: a
     // reader that had read, and one that had not, are both told, instead of waiting for frames that never come.
     assert!(matches!(
-        reader.next(&mut Vec::new()),
+        reader.next::<Toy>(&mut Vec::new()),
         Err(ReadError::OtherRun)
     ));
     assert!(matches!(
-        idle.next(&mut Vec::new()),
+        idle.next::<Toy>(&mut Vec::new()),
         Err(ReadError::OtherRun)
     ));
-    assert_eq!(next(&mut Reader::open(&path).unwrap()), Some(commit(2)));
+    assert_eq!(
+        next(&mut Reader::open(&path, PLUGIN).unwrap()),
+        Some(commit(2))
+    );
 }
 
 /// The ring is allocated whole at the start: a ring on a full memory file system is an error then, not a bus
@@ -268,7 +243,7 @@ fn a_file_of_another_size_is_replaced_and_its_readers_are_told_not_left_waiting(
 fn a_ring_is_allocated_whole_at_create() {
     use std::os::unix::fs::MetadataExt;
     let (_dir, path) = dir();
-    let writer = Writer::create(&path, SMALL).unwrap();
+    let writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     let meta = std::fs::metadata(&path).unwrap();
     assert!(
         meta.blocks() * 512 >= meta.len(),
@@ -284,23 +259,23 @@ fn a_ring_is_allocated_whole_at_create() {
 fn a_file_that_is_not_a_ring_is_never_replaced() {
     let (_dir, path) = dir();
     std::fs::write(&path, b"a state snapshot, not a ring").unwrap();
-    assert!(Writer::create(&path, SMALL).is_err());
+    assert!(Writer::create(&path, SMALL, PLUGIN).is_err());
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"a state snapshot, not a ring"
     );
     // The same size: a ring-sized file that is not a ring.
-    let writer = Writer::create(&path.with_extension("size"), SMALL).unwrap();
+    let writer = Writer::create(&path.with_extension("size"), SMALL, PLUGIN).unwrap();
     let len = std::fs::metadata(path.with_extension("size"))
         .unwrap()
         .len();
     drop(writer);
     std::fs::write(&path, vec![7u8; len as usize]).unwrap();
-    assert!(Writer::create(&path, SMALL).is_err());
+    assert!(Writer::create(&path, SMALL, PLUGIN).is_err());
     assert!(std::fs::read(&path).unwrap().iter().all(|&b| b == 7));
     // An empty file (a placeholder) and a missing one are fine.
     std::fs::write(&path, b"").unwrap();
-    assert!(Writer::create(&path, SMALL).is_ok());
+    assert!(Writer::create(&path, SMALL, PLUGIN).is_ok());
 }
 
 fn header_of(path: &PathBuf) -> Vec<u8> {
@@ -310,7 +285,7 @@ fn header_of(path: &PathBuf) -> Vec<u8> {
 #[test]
 fn a_file_that_is_not_a_ring_of_this_version_is_refused() {
     let (_dir, path) = dir();
-    let writer = Writer::create(&path, SMALL).unwrap();
+    let writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     drop(writer);
     let patch = |at: u64, bytes: &[u8]| {
         let mut file = OpenOptions::new().write(true).open(&path).unwrap();
@@ -320,30 +295,36 @@ fn a_file_that_is_not_a_ring_of_this_version_is_refused() {
     let good = header_of(&path);
     assert_eq!(&good[..8], b"RISEFEED");
     patch(0, b"RISEFEEX");
-    assert!(matches!(Reader::open(&path), Err(ReadError::Unsupported)));
+    assert!(matches!(
+        Reader::open(&path, PLUGIN),
+        Err(ReadError::Unsupported)
+    ));
     patch(0, b"RISEFEED");
     patch(8, &3u64.to_le_bytes());
-    assert!(matches!(Reader::open(&path), Err(ReadError::Unsupported)));
+    assert!(matches!(
+        Reader::open(&path, PLUGIN),
+        Err(ReadError::Unsupported)
+    ));
     patch(8, &2u64.to_le_bytes());
     patch(16, &(CAP + 8).to_le_bytes());
     assert!(
-        matches!(Reader::open(&path), Err(ReadError::Malformed)),
+        matches!(Reader::open(&path, PLUGIN), Err(ReadError::Malformed)),
         "a capacity that is no power of two"
     );
     patch(16, &(CAP * 2).to_le_bytes());
     assert!(
-        matches!(Reader::open(&path), Err(ReadError::Malformed)),
+        matches!(Reader::open(&path, PLUGIN), Err(ReadError::Malformed)),
         "a capacity the file does not have"
     );
     patch(16, &CAP.to_le_bytes());
-    assert!(Reader::open(&path).is_ok(), "put back");
+    assert!(Reader::open(&path, PLUGIN).is_ok(), "put back");
     std::fs::write(&path, b"short").unwrap();
     assert!(matches!(
-        Reader::open(&path),
+        Reader::open(&path, PLUGIN),
         Err(ReadError::Malformed | ReadError::Io(_))
     ));
     assert!(matches!(
-        Reader::open(&path.with_extension("none")),
+        Reader::open(&path.with_extension("none"), PLUGIN),
         Err(ReadError::Io(_))
     ));
 }
@@ -351,53 +332,54 @@ fn a_file_that_is_not_a_ring_of_this_version_is_refused() {
 #[test]
 fn a_frame_too_large_leaves_a_lost_marker_and_every_reader_stops_there() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
-    let mut reader = Reader::open(&path).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    let mut reader = Reader::open(&path, PLUGIN).unwrap();
     push(&mut writer, &commit(1));
     let mut scratch = Vec::new();
-    assert_eq!(writer.push(&record(1, MAX_LEGS + 1)), Pushed::TooLarge);
+    assert_eq!(
+        writer.push(&Frame::Record(Toy(vec![0; MAX_FRAME]))),
+        Pushed::TooLarge
+    );
     push(&mut writer, &commit(2));
-    assert_eq!(reader.next(&mut scratch).unwrap(), Some(commit(1)));
-    assert!(matches!(reader.next(&mut scratch), Err(ReadError::Lost)));
+    assert_eq!(reader.next::<Toy>(&mut scratch).unwrap(), Some(commit(1)));
+    assert!(matches!(
+        reader.next::<Toy>(&mut scratch),
+        Err(ReadError::Lost)
+    ));
     // It does not go past: the frame after the marker is not for a reader that missed an account.
-    assert!(matches!(reader.next(&mut scratch), Err(ReadError::Lost)));
-    let mut late = Reader::open(&path).unwrap();
+    assert!(matches!(
+        reader.next::<Toy>(&mut scratch),
+        Err(ReadError::Lost)
+    ));
+    let mut late = Reader::open(&path, PLUGIN).unwrap();
     assert_eq!(next(&mut late), Some(commit(1)));
-    assert!(matches!(late.next(&mut scratch), Err(ReadError::Lost)));
+    assert!(matches!(
+        late.next::<Toy>(&mut scratch),
+        Err(ReadError::Lost)
+    ));
 }
 
 /// What a writer thread publishes: frame `n` is a function of `n` alone, so a reader can check each frame it
 /// gets against its own count, and a torn or out-of-order frame is a different frame.
 struct Source {
-    templates: Vec<RiskRecord>,
+    /// The words of the records, which go from one to a thousand and more.
+    words: Vec<usize>,
 }
 
 impl Source {
     fn new() -> Self {
-        let templates = (0..16)
-            .map(|k| {
-                let Frame::Update(Update::Record(mut record)) =
-                    record(0, if k == 0 { 40 } else { k % 6 })
-                else {
-                    unreachable!()
-                };
-                for (i, leg) in record.legs.iter_mut().enumerate() {
-                    leg.market = (k * 1000 + i) as u16;
-                }
-                record
-            })
-            .collect();
-        Self { templates }
+        Self {
+            words: (0..16)
+                .map(|k| if k == 0 { 1159 } else { 9 + 29 * (k % 6) })
+                .collect(),
+        }
     }
 
-    /// Frame `n`: every sixty-fourth a record built from a template with `n` in it, the rest commits that carry a
+    /// Frame `n`: every sixty-fourth a record of a size by `n` and bytes by `n`, the rest commits that carry a
     /// checksum of `n`.
-    fn frame(&self, n: u64) -> Frame {
+    fn frame(&self, n: u64) -> Frame<Toy> {
         if n.is_multiple_of(64) {
-            let mut record = self.templates[(n / 64 % 16) as usize].clone();
-            record.user = n as u32;
-            record.stored = Some(I256::try_from(n as i64 ^ 0x5555).unwrap());
-            Frame::Update(Update::Record(record))
+            record(self.words[(n / 64 % 16) as usize], n)
         } else {
             commit(n)
         }
@@ -424,7 +406,7 @@ fn follow(
     loop {
         // Read before the frame is asked for: a `None` after the writer is done is a reader that is caught up.
         let writer_done = stop.load(Acquire);
-        match reader.next(&mut scratch) {
+        match reader.next::<Toy>(&mut scratch) {
             Ok(Some(frame)) => {
                 assert_eq!(
                     frame,
@@ -447,7 +429,7 @@ fn follow(
 #[test]
 fn a_writer_at_full_speed_and_readers_of_several_speeds() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, 4 << 20).unwrap();
+    let mut writer = Writer::create(&path, 4 << 20, PLUGIN).unwrap();
     let source = Arc::new(Source::new());
     let stop = Arc::new(AtomicBool::new(false));
     let start = Arc::new(Barrier::new(5));
@@ -474,7 +456,7 @@ fn a_writer_at_full_speed_and_readers_of_several_speeds() {
                 (path.clone(), source.clone(), stop.clone(), start.clone());
             thread::spawn(move || {
                 // Attached before the first frame: each reader has the opening frames.
-                let reader = Reader::open(&path).unwrap();
+                let reader = Reader::open(&path, PLUGIN).unwrap();
                 start.wait();
                 (name, follow(reader, &source, &stop, pause))
             })
@@ -523,10 +505,10 @@ fn a_writer_at_full_speed_and_readers_of_several_speeds() {
 #[test]
 fn a_paced_writer_and_a_spinning_reader_lose_nothing() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL).unwrap();
+    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
     let source = Arc::new(Source::new());
     let stop = Arc::new(AtomicBool::new(false));
-    let reader = Reader::open(&path).unwrap();
+    let reader = Reader::open(&path, PLUGIN).unwrap();
     let follower = {
         let (source, stop) = (source.clone(), stop.clone());
         thread::spawn(move || follow(reader, &source, &stop, |_| {}))

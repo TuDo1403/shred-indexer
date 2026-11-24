@@ -1,6 +1,6 @@
 [package]
 name = "rise-feed"
-description = "The consumer feed: the monitor's updates as frames in a shared-memory ring, and a reader and a mirror over it"
+description = "The consumer feed: a plugin's frames in a shared-memory ring, and a reader and a mirror over it"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true
@@ -10,14 +10,10 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-alloy = { workspace = true, features = ["std"] }
 memmap2.workspace = true
+rise-plugin.workspace = true
 thiserror.workspace = true
-risex-state.workspace = true
-risex-views.workspace = true
 
 [dev-dependencies]
-risex-testkit.workspace = true
-proptest = "1"
 stateright = "0.31.0"
 tempfile.workspace = true

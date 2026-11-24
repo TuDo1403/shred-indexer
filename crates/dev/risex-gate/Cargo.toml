@@ -18,6 +18,7 @@ rise-source.workspace = true
 risex-state.workspace = true
 rise-store.workspace = true
 risex-testkit.workspace = true
+risex-risk.workspace = true
 risex-views.workspace = true
 serde_json.workspace = true
 

@@ -128,7 +128,7 @@ impl Worker for RiskWorker {
 
     fn on(&mut self, frame: Frame<RiskItem>, fx: &mut Effects<RiskOut>) {
         let update = match frame {
-            Frame::Record(item) => item.0,
+            Frame::Record(item) => item.into_update(),
             Frame::Suspect(at) => Update::Suspect(at),
             Frame::Settled => Update::Settled,
             Frame::Reset => {

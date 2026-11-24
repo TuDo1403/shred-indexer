@@ -22,4 +22,5 @@ pub mod start;
 pub mod status;
 mod storage;
 
-pub use risex_monitor::{latency, monitor};
+pub use rise_engine::latency;
+pub use risex_monitor::monitor;

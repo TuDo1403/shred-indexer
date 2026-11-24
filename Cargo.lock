@@ -4169,6 +4169,7 @@ dependencies = [
  "eyre",
  "futures-util",
  "mimalloc",
+ "rise-engine",
  "rise-history",
  "rise-log",
  "rise-order",
@@ -4217,6 +4218,7 @@ version = "0.1.0"
 dependencies = [
  "eyre",
  "proptest",
+ "rise-engine",
  "rise-source",
  "risex-feed",
  "risex-state",

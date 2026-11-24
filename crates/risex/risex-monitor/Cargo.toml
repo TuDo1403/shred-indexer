@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 eyre = "0.6"
+rise-engine.workspace = true
 risex-feed.workspace = true
 risex-state.workspace = true
 risex-views.workspace = true

@@ -14,7 +14,7 @@ use std::{
 use risex_views::{At, Change, Shard, Update};
 
 use super::{Live, Message, MonitorReport, Unit, feed::Feed};
-use crate::latency::Histogram;
+use rise_engine::latency::Histogram;
 
 /// What a shard hands to the consumer: its queue, and whether it has dropped a message.
 #[derive(Debug)]

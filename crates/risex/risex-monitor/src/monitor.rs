@@ -25,7 +25,7 @@ use risex_views::{At, Change, Publisher, Shard, Update, Verdict};
 use crate::trust::{Told, Trust};
 use serde::Serialize;
 
-use crate::latency::{Histogram, Summary};
+use rise_engine::latency::{Histogram, Summary};
 
 mod consumer;
 mod feed;

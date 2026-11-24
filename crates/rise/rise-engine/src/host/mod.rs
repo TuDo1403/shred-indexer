@@ -2,9 +2,9 @@
 //!
 //! The pending thread applies each transaction and hands the host what it touched; the host notes it for every
 //! plugin and, at a flush, has each plugin extract records from the state and hands them, in order, to the
-//! plugin's workers as [`rise_plugin::Frame`]s. One worker is a direct call on the loop's thread; several are threads, each
-//! behind a bounded queue the loop never waits on (see `runner`). What a worker raises goes to its plugin's
-//! consumer, which writes one JSON line per row.
+//! plugin's workers as [`rise_plugin::Frame`]s. One worker is a direct call on the loop's thread; several are
+//! threads, each behind a bounded queue the loop never waits on (see `runner`). What a worker raises goes to its
+//! plugin's consumer, which writes one JSON line per row.
 //!
 //! The host owns what no plugin may decide: the batch (a flush never spans two blocks, and comes before a
 //! seal, a rollback's republish and a time move), [`Trust`] and the frames that tell the workers of a doubt,

@@ -18,14 +18,19 @@ branch: `tudo/converge-39`. Phase 0 may start before the merge; phase 1 starts a
    book-to-oracle drift alert.
 3. Two effects a worker emits: intents, which one executor deduplicates (dry-run only), and alerts, which one
    sink raises and clears.
-4. Scale: workers on cores, replicas owning a partition of the work.
-5. Every crate converges under the stop rule.
-6. Docs cut to what is current and not derivable from the code.
+4. A replay mode: the same host and plugins driven from the event log over blocks `[a, b]`, and a worker's
+   `finish` that writes an artifact. `risex-airdrop` uses it; every plugin proof runs in it.
+5. Scale: workers on cores, replicas owning a partition of the work.
+6. Every crate converges under the stop rule. `risex-state` is split into shared parts (book, oracle, accounts)
+   and a perps part, so spot is one more part.
+7. Docs cut to what is current and not derivable from the code.
 
 ## Non-goals
 
-Signing or sending transactions. A storage-slot mirror. A second dapp. A generic index or API. Shipping state
-between machines. Another contracts version.
+Signing or sending transactions. A storage-slot mirror. A second dapp. The spot reducer (mainnet has 0 spot
+markets: built when it launches, as a part of `risex-state`, since spot shares the orders manager, fee manager,
+account registry and oracle with perps). A generic index or API. Shipping state between machines. Another
+contracts version.
 
 ## Anti-goals (a failure even if it works)
 
@@ -61,7 +66,7 @@ between machines. Another contracts version.
 ```
 crates/rise/     rise-source rise-order rise-log rise-store rise-history rise-feed rise-plugin rise-engine
 crates/risex/    risex-abi risex-config risex-state risex-layout risex-import risex-dapp risex-views risex-index risex-api
-crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift
+crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift risex-airdrop
 crates/dev/      risex-testkit risex-gate
 bin/             risex-indexer (shred-indexer)  risex-audit  risex-watch (feed-watch)
 ```
@@ -82,17 +87,21 @@ bin/             risex-indexer (shred-indexer)  risex-audit  risex-watch (feed-w
 ### The seam (`rise-plugin`)
 
 ```rust
-pub trait Dapp: 'static {
-    type State: Clone + Send + Serialize + DeserializeOwned;
-    type Touched: Default;
-    type Event;
-    const REVISION: u32;
-    fn decode(log: &Log) -> Result<Option<Self::Event>, Undecodable>;
-    // `words`: the storage writes a shred lists, when it has them; RISEx settles its inexact marks from them
+/// The dapp's reducer: its state and the capped rows of what went wrong. Pure.
+pub trait Dapp: Clone + Send + 'static {
+    type State: Clone + PartialEq + Send + Serialize + DeserializeOwned;
+    type Touched: Default + Send;
+    fn reducer_version() -> String;                 // in the snapshot header, compared whole
+    fn new(state: Self::State) -> Self;
+    fn state(&self) -> &Self::State;
+    // `words`: the shred's storage writes, when it has them; RISEx settles its inexact marks from them
     // (`Exact::at_shred_end`, on the pending thread today, stays there).
-    fn apply(s: &mut Self::State, at: At, tx: &TxLogs, words: Option<&Words>, t: &mut Self::Touched)
-        -> Result<(), ApplyError>;
-    fn begin_block(s: &mut Self::State, block: u64, ts: u64);
+    fn apply(&mut self, block: u64, ts: u64, tx: &TxLogs, words: Option<&str>) -> Applied; // error counts
+    fn begin_block(&mut self, block: u64, ts: u64);
+    fn stand_in(&self) -> Self;                     // empty, same contracts: pending during a rollback
+    fn copy_for(&self, old: &Self) -> Self;         // sealed copy keeping `old`'s reporting switches
+    fn report_touched(&mut self, on: bool);
+    fn take_touched_into(&mut self, into: &mut Self::Touched);
 }
 ```
 
@@ -114,6 +123,7 @@ pub trait Plugin<D: Dapp>: Send {
 pub trait Worker: Send {
     type Record;
     fn on(&mut self, f: Frame<'_, Self::Record>, fx: &mut Effects); // Effects: intents and alerts
+    fn finish(&mut self, _out: &Path) -> io::Result<()> { Ok(()) }     // end of a replay range
 }
 ```
 
@@ -141,6 +151,7 @@ pub trait Worker: Send {
 | `risex-limits` | collateral deposits and withdrawals; `LimitsSynced`, `ConfigUpdated`, `PolicyUpdated` | the manager's TVL; the TVL the buckets were derived from; the policy | `CollateralLimitKeeper.sync()` when TVL moved more than a set share since the last sync, dry-run |
 | `risex-stale` | `ValueUpdate` | each feed's `stork_timestamp_ns` | an alert per feed while block time − its timestamp exceeds a set age, evaluated at each `Time` |
 | `risex-drift` | touched markets | `State::prices`: index, impact bid, impact ask | an alert per market while the impact mid is more than a set number of basis points from the index for a set number of blocks; cleared below a lower bound |
+| `risex-airdrop` (replay) | touched users | each user's token balances in RISEx | at `finish`: per user the time-weighted average balance over `[a, b]`, an OpenZeppelin `StandardMerkleTree` (leaf `keccak256(keccak256(abi.encode(address, uint256)))`, sorted pairs), its root and one proof per user as JSON |
 | delist (later) | `setPerpsDelisted` (after v0.1.30) | positions of delisted markets | `settleDelisted` |
 | epoch cleaning (later) | `time` | the expiry queue | `cleanExpiredEpochs` |
 | copy trade (later) | fills of followed accounts | the fill | the mirrored order |
@@ -164,6 +175,14 @@ Proofs over the recorded mainnet range:
   blocks): the TVL the plugin computes equals the `tvl` of every `LimitsSynced` in the range, and its intents
   equal a brute-force pass of the threshold rule over every block.
 - `risex-stale`, `risex-drift`: every raise and clear equals a brute-force pass over every block of the range.
+- `risex-airdrop`: amounts equal a brute-force pass reading every user's balances at every block of the range;
+  the root and proofs equal those of OpenZeppelin's `@openzeppelin/merkle-tree` for a committed input.
+
+### Replay mode
+
+`shred-indexer replay --log D --from a --to b --plugin <name>[:opts] --out DIR`: the state at `a − 1` from
+history, then each sealed block of the log through the same host (no shreds, no rollbacks), the `Time` frames
+from block timestamps, and `finish` on every worker at `b`. Intents and alerts go to `DIR` as JSON lines.
 
 ### Scaling
 
@@ -185,7 +204,7 @@ following, lapped, rejoining), a worker (live, behind, resetting, dead), an inte
 | Phase | What | Who |
 |---|---|---|
 | 0 Baseline | gate numbers, source lines per crate, test list, proof outputs of `main` in one short table | this session |
-| 1 Platform | serial, one writer, in order: directory and renames (pure moves); `rise-plugin` and the `Dapp` impl; `rise-engine` out of the binary; the host from `risex-monitor` and `risex-risk` from views and monitor; generic feed frames; the effects (dry-run executor, alert sink); `risex-funding`, `risex-stale`, `risex-drift`; the keeper in the RISEx mirror and `risex-limits`; `--partition`; docs cut | a review agent plans and reviews, a fix agent implements |
+| 1 Platform | serial, one writer, in order: directory and renames (pure moves); `rise-plugin` and the `Dapp` impl; `rise-engine` out of the binary; the host from `risex-monitor` and `risex-risk` from views and monitor; generic feed frames; the effects (dry-run executor, alert sink); replay mode; `risex-funding`, `risex-stale`, `risex-drift`; the keeper in the RISEx mirror and `risex-limits`; `risex-airdrop`; `--partition`; docs cut | a review agent plans and reviews, a fix agent implements |
 | 2 Per crate | parallel sessions, own worktree, own crates only: rise ingest (source, order); rise storage (log, store, history); reducer (state, abi, dapp); risk (views, risk, feed, watch); engine (engine, plugin, indexer bin); bootstrap (import, layout, config); read side (index, api); verification (audit, gate, testkit) | per session: review agent review, fix agent fixes, review agent re-review |
 | 3 Cross-cutting | whole-repo review: architecture, duplication across crates, a profile of the live path | a review agent reviews, a fix agent fixes, serial |
 
@@ -217,6 +236,8 @@ Exact signatures, files inside a crate, the order of work inside a phase, which 
 ## Calls made without the owner (override any)
 
 The crate names and directories; `risex-funding` as the second plugin, dry-run (delist is not in v0.1.30); the
-three plugins from the owner's ideas built in phase 1;
+the plugins from the owner's ideas built in phase 1; the airdrop's amount as a time-weighted average of the
+balances inside RISEx (not wallet balances, which no mirror holds) and OpenZeppelin's leaf format; spot designed
+for and not built;
 alerts on block time; a dry-run executor only; lanes designed and not built; critical and non-critical plugins; risk's records not
 made allocation-free in phase 1; the eight phase-2 groups; the docs deletion rule; no checkpoint between phases.

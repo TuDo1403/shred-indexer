@@ -14,6 +14,42 @@ reducer = false
 
 [[version]]
 from = 26616862          # the block of the v0.1.30 upgrade
-contracts = "v0.1.30"    # the label stored in every segment's Meta; equals risex_state::CONTRACTS_TAG
+contracts = "v0.1.30"    # the label stored in every segment's Meta; one of risex_state::REDUCED_TAGS
 reducer = true           # state exists in this range
 # tracked = [...]        # omitted: the addresses of config/mainnet.toml [emitters]
+
+# Per proxy of config/mainnet.toml [emitters], the implementation it runs in this range, read from its EIP-1967
+# slot and its `Upgraded` logs (docs/audit/2026-11-release-v0.1.31.md, section 1). An `Upgraded` log to an
+# implementation the entry holding its block, or the one before it, does not list stops the live run.
+[version.implementations]
+perps_manager      = ["0x5562ab69bbbbb160e9cabb983d4ec381717f5c44"]
+orders_manager     = ["0x0c041ffb0731b192738d3af43fc69439e1c2bb09"]
+oracle             = ["0xee0f869403f59a4177b2c1357d70d31cd53ffac2"]
+funding            = ["0x35d57191142f09125bd8bdf99b583111b33ed8ca"]
+fee_manager        = ["0x379a6321f5e3659930c5096d209a6bce0f8acfbd"]
+collateral_manager = ["0x13143dd166341fed9fc3b6e87f28d8a36f55f5b0"]
+authorization      = ["0xcccb0483342d77abc4337f3e12514ec8e78b3e28"]
+account_registry   = ["0x531a0c7687cbaf02383b21443619487eb18b91e5"]
+router             = ["0xce1be14b2558ea6a473d7ad4e269c1f8b9dffff9"]
+stork              = ["0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"]
+fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]
+
+# The v0.1.31 upgrade: nine proxies moved in one transaction; stork and fallback_oracle did not. v0.1.31 adds
+# events (DelistedPositionSettled) and changes no event v0.1.30 emits, so one reducer reduces both labels.
+[[version]]
+from = 27364401
+contracts = "v0.1.31"
+reducer = true
+
+[version.implementations]
+perps_manager      = ["0xe24d8970a1f9a440d8a9a651edfa66d10d6dcb59"]
+orders_manager     = ["0x838f2e944e0274ef98b05ac3adfc206e6895ff22"]
+oracle             = ["0x299f9eaf750cffeac8b19b177fd68b4c90398d1e"]
+funding            = ["0xd272ec309a34b0ab30587ed6c6773685badd4fcd"]
+fee_manager        = ["0x121078359b804a0e579b0bfcab28f1e3826dce1d"]
+collateral_manager = ["0x2314e7363883323ce3f81ea220c85ad064e7a50b"]
+authorization      = ["0x93942b94868f451e40f52b8e4e6a7494f8ea9585"]
+account_registry   = ["0x7cfe6f2843428d085ea4f30770521f6c8b1ea2d5"]
+router             = ["0xdadcbbaefb3ed83d6d4b2e68648b3d0f6d715f1f"]
+stork              = ["0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"]
+fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]

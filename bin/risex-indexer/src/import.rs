@@ -7,12 +7,12 @@
 use std::{path::Path, time::Instant};
 
 use alloy::{
-    primitives::{Address, B256},
+    primitives::{Address, B256, U256, uint},
     providers::{Provider, RootProvider},
 };
 use eyre::{WrapErr, bail, eyre};
 use rise_source::{BlockSource, RpcSource};
-use risex_config::{Emitters, load_tokens};
+use risex_config::{Emitters, Versions, load_tokens};
 use risex_import::{
     import::{ImportCtx, Storage},
     state::{BootstrapCtx, ImportReport, Patient, import_state, read_relayers},
@@ -84,6 +84,35 @@ pub fn import_start(
     save_and_start(state, report, at, out_snapshot, log)
 }
 
+/// The EIP-1967 slot a proxy keeps its implementation's address in.
+const IMPLEMENTATION_SLOT: U256 =
+    uint!(0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc_U256);
+
+/// Refuses an import of a chain whose tracked proxies run an implementation `versions` does not list at
+/// `block`. A run stops on the `Upgraded` log of an upgrade it follows; this is the check for one that happened
+/// while nothing was following, read once at the start.
+pub fn check_implementations(
+    storage: &mut impl Storage,
+    emitters: &Emitters,
+    versions: &Versions,
+    block: u64,
+) -> eyre::Result<()> {
+    for proxy in emitters.addresses() {
+        let name = emitters.name(&proxy).unwrap_or("an unnamed emitter");
+        let word = storage.words(proxy, &[IMPLEMENTATION_SLOT])?;
+        let word = word
+            .first()
+            .ok_or_else(|| eyre!("no implementation word for {name}"))?;
+        let implementation = Address::from_word(B256::from(*word));
+        if !versions.known_implementation(block, name, implementation) {
+            bail!(
+                "at block {block} {name} runs {implementation}, which config/versions.toml does not list"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Refuses an imported state that lacks a book, writes the rest to `out_snapshot`, and starts from that file
 /// through [`find_start`], which with `log` also registers it there as an anchor. Nothing is written for a
 /// refused state.
@@ -123,6 +152,8 @@ pub struct ImportFiles<'a> {
     pub layout: &'a Path,
     /// Addresses, one per line, that may hold a relayer fee tier.
     pub relayers: Option<&'a Path>,
+    /// The contract versions file: a tracked proxy running an implementation it does not list is refused.
+    pub versions: &'a Path,
 }
 
 /// Imports the chain's state at the newest block of `rpc` and starts from it: see [`import_start`]. Runs on
@@ -169,6 +200,12 @@ pub async fn import_at_tip(
     };
     let started = Instant::now();
     let mut storage = Patient::new(rpc.clone(), block);
+    check_implementations(
+        &mut storage,
+        emitters,
+        &Versions::load(files.versions, emitters)?,
+        block,
+    )?;
     let at = ImportAt {
         chain_id: emitters.chain_id(),
         block,

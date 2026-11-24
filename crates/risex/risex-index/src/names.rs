@@ -71,6 +71,10 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
             out.push(Named::Address(e.fromAccount));
             out.push(Named::Address(e.toAccount));
         }
+        // The settlement of a delisted market's position (contracts v0.1.31).
+        R::DelistedPositionSettled(e) => {
+            out.push(Named::User(e.userId));
+        }
         R::Deposited(e) => {
             out.push(Named::Address(e.payer));
             out.push(Named::Address(e.account));
@@ -271,6 +275,7 @@ pub fn named(event: &Event, out: &mut Vec<Named>) {
         | R::UpdateMarketConfig_1(_)
         | R::UpdateMarketFeeTier(_)
         | R::UpdateRelayerFeeTier(_)
+        | R::Upgraded(_)
         | R::WhitelistEnabled(_)
         | R::WindowConfigured(_)
         | R::WindowReset(_)

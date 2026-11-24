@@ -506,6 +506,31 @@ fn halted_feed_imports_as_halted() {
     assert_eq!(oracle.prices(1, 1000), None);
 }
 
+/// v0.1.31: a delisted market's `price.delisted` bit. Its prices are then the stored impact bid, with no feed
+/// read: here the feeds are halted.
+#[test]
+fn import_reads_the_delisted_flag() {
+    let f = Fixture::new();
+    let mut map = f.oracle();
+    let path = [
+        Step::Member("markets"),
+        Step::Index(1),
+        Step::Member("price"),
+        Step::Member("delisted"),
+    ];
+    f.set(&mut map, ORACLE, PERPS_ORACLE, &path, U256::from(1));
+    f.feed(&mut map, 1, "halted", U256::from(1));
+    let oracle = import_oracle(&mut map, &f.ctx(), ORACLE, STORK, 1).unwrap();
+    assert!(oracle.market(1).unwrap().delisted);
+    let prices = oracle.prices(1, 1000).unwrap();
+    assert_eq!(
+        (prices.index, prices.mark, prices.bid, prices.ask),
+        (e18(99), e18(99), e18(99), e18(99))
+    );
+    let live = import_oracle(&mut f.oracle(), &f.ctx(), ORACLE, STORK, 1).unwrap();
+    assert!(!live.market(1).unwrap().delisted);
+}
+
 #[test]
 fn negative_stork_value_imports_signed() {
     let f = Fixture::new();

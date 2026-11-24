@@ -189,11 +189,11 @@ fn read_compatible_refuses_another_state_revision_naming_both() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("state-3") && message.contains("state-4"),
+        message.contains("state-3") && message.contains("state-5"),
         "{message}"
     );
     // Another contracts tag is as foreign as another revision.
-    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-4");
+    rewritten_by(&path, "0.1.0+contracts-v0.0.1+state-5");
     assert!(matches!(
         read_compatible(&path),
         Err(StoreError::Reducer { .. })
@@ -308,11 +308,11 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     let dir = tempfile::tempdir().unwrap();
     let (path, header) = written(dir.path());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(risex_state::STATE_REVISION, 4);
-    assert!(header.reducer.ends_with("+state-4"), "{}", header.reducer);
+    assert_eq!(risex_state::STATE_REVISION, 5);
+    assert!(header.reducer.ends_with("+state-5"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0xe8ce5d4292b4092c33a4fa53ad45d5d55a4f9317db337096329e6c715469c42b"
+        "0x52140386b3c0ba8f26fb01e696aa74b966ee472ffcfc5e98540bed988215038b"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"

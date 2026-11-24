@@ -66,8 +66,8 @@ pub struct FillReport {
 #[derive(Debug)]
 pub struct History<D: Dapp> {
     dir: PathBuf,
-    /// The label of the segments whose blocks the reducer `D` implements.
-    label: String,
+    /// The labels of the segments whose blocks the reducer `D` reduces.
+    labels: Vec<String>,
     reader: Reader,
     coverage: Coverage,
     /// The most recent end-of-block states the engine replayed to, oldest first.
@@ -76,12 +76,12 @@ pub struct History<D: Dapp> {
 
 impl<D: Dapp> History<D> {
     /// Opens the log directory `dir`: its segments, anchors and stops as they are now. A log that grows
-    /// afterwards is seen by opening again. Only segments labelled `label` carry state: it names the
-    /// contracts version `D` implements.
-    pub fn open(dir: &std::path::Path, label: &str) -> Result<Self, HistoryError> {
+    /// afterwards is seen by opening again. Only segments labelled with one of `labels` carry state: they name
+    /// the contracts versions `D` reduces.
+    pub fn open(dir: &std::path::Path, labels: &[&str]) -> Result<Self, HistoryError> {
         Ok(Self {
             dir: dir.to_path_buf(),
-            label: label.to_owned(),
+            labels: labels.iter().map(|&label| label.to_owned()).collect(),
             reader: Reader::open(dir)?,
             coverage: Coverage::load(dir)?,
             cache: Mutex::new(VecDeque::new()),
@@ -110,13 +110,14 @@ impl<D: Dapp> History<D> {
 
     /// The ranges that have state, given what the log holds.
     ///
-    /// Only segments labelled with the contracts version the reducer implements carry state: a range ends at
+    /// Only segments labelled with a contracts version the reducer reduces carry state: a range ends at
     /// the block before a segment of another label, and an anchor inside one starts no range (unless the block
     /// after it is the reducer's).
     pub fn state_ranges(&self) -> Vec<StateRange> {
+        let labels: Vec<&str> = self.labels.iter().map(String::as_str).collect();
         let (ours, other) = (
-            self.reader.coverage_of(&self.label),
-            self.reader.coverage_except(&self.label),
+            self.reader.coverage_of(&labels),
+            self.reader.coverage_except(&labels),
         );
         let holds = |ranges: &[(u64, u64)], block: u64| {
             ranges.iter().any(|&(a, b)| a <= block && block <= b)
@@ -147,12 +148,16 @@ impl<D: Dapp> History<D> {
         }
         // The range ended before the block: the log holds it under another contracts label, or a stop ended
         // it, or the log lacks the next block.
-        if let Some(label) = self.reader.label_at(block).filter(|&l| l != self.label) {
+        if let Some(label) = self
+            .reader
+            .label_at(block)
+            .filter(|l| !self.labels.iter().any(|ours| ours == l))
+        {
             return Err(HistoryError::NoState {
                 block,
                 why: format!(
                     "the log holds block {block} under contracts {label}, the reducer is for {}",
-                    self.label
+                    self.labels.join(" and ")
                 ),
             });
         }

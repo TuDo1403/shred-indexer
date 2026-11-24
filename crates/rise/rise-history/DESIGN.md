@@ -2,8 +2,8 @@
 
 `rise-history` gives the state of the contracts at the end of any sealed block, or after any transaction
 inside one, by loading a state that is certain and replaying the event log from it. It is generic over a
-dapp's reducer (`D: Dapp`, from `rise-plugin`) and over the label of the log segments that reducer reads
-(`History::open(dir, label)`); it names no contract. It keeps three things beside the log: anchors,
+dapp's reducer (`D: Dapp`, from `rise-plugin`) and over the labels of the log segments that reducer reads
+(`History::open(dir, labels)`); it names no contract. It keeps three things beside the log: anchors,
 derived snapshots and the list of stops. It also owns the one routine by which a block is applied to a
 reducer. It deliberately does not import state from the chain (an anchor is handed to
 it), does not return a partial or approximate state (a state is exact or an error naming the block,
@@ -15,7 +15,7 @@ around it is described in [`docs/architecture.md`](../../../docs/architecture.md
 - **Depends on** (`Cargo.toml`): `rise-log` (`Reader`, `LogError`), `rise-plugin` (`Dapp`), `rise-store`
   (snapshot encoding, `read_compatible`), `rise-source` (`Block`, `TxLogs`), `zstd`, `serde` /
   `serde_json`, `alloy` primitives, `thiserror`, `tracing`. No `crates/risex/` package.
-- **Used by**: `risex-dapp` (`history.rs`: `History<Risex>` opened with `CONTRACTS_TAG`, and the report
+- **Used by**: `risex-dapp` (`history.rs`: `History<Risex>` opened with `REDUCED_TAGS`, and the report
   `apply_block_reporting`); through it `bin/risex-indexer` (`start.rs`: `offer`, `add_anchor`; `sealed.rs`:
   `record_stop`, `write_snapshot`; `backfill.rs`: `fill_snapshots_with`), `bin/risex-audit` (`history.rs`,
   `shadow.rs` through `apply_block_with`), `risex-index`, `risex-api`.
@@ -76,7 +76,7 @@ The anchors are not listed in `coverage.json`: `Coverage::load` reads them from 
 `Coverage::state_ranges(log)` gives one range per anchor: it starts at the anchor and runs to the end of the
 log's run of consecutive blocks that contains `anchor + 1`. It is cut at the block before the first stop
 after the anchor and at the block before the next anchor. An anchor the log does not follow is a range of
-one block. `History::state_ranges` passes only the coverage of segments whose contracts label is the one
+one block. `History::state_ranges` passes only the coverage of segments whose contracts label is one
 `History::open` was given, and drops an anchor that lies under another label unless the next block is the
 reducer's.
 
@@ -133,7 +133,7 @@ that range, and the fill goes on to the next range.
   `a_damaged_snapshot_is_skipped`, `a_snapshot_under_another_blocks_name_is_not_trusted`).
 - A snapshot changes how long a replay is and not its result (`risex-dapp` `tests/history_engine.rs`
   `a_snapshot_shortens_the_replay_and_changes_nothing`).
-- State exists only under the reducer's contracts label (`risex-dapp` `tests/history_labels.rs`).
+- State exists only under a contracts label the reducer reduces (`risex-dapp` `tests/history_labels.rs`).
 - Stops are kept in order, one per block, the first cause standing (`tests/coverage.rs`
   `stops_are_kept_across_loads_in_order_and_once_per_block`).
 - A `coverage.json` that does not parse is an error and is left alone (`tests/coverage.rs`

@@ -27,7 +27,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 
 | File | Responsibility |
 |---|---|
-| `src/lib.rs` | Module list, the `HashMap`/`HashSet` aliases on `foldhash`, `VERSION`, `STATE_REVISION`, `CONTRACTS_TAG` and `reducer_version()` (the string a snapshot records: `"<VERSION>+contracts-<tag>+state-<revision>"`, passed to `rise-store`) |
+| `src/lib.rs` | Module list, the `HashMap`/`HashSet` aliases on `foldhash`, `VERSION`, `STATE_REVISION`, `CONTRACTS_TAG`, `REDUCED_TAGS` and `reducer_version()` (the string a snapshot records: `"<VERSION>+contracts-<tag>+state-<revision>"`, passed to `rise-store`) |
 | `src/state.rs` | `State`, `Contracts`, `Market`, `Funding`, `FeeTier`; getters, seeding setters, the reporting setters every write goes through |
 | `src/reduce.rs` | `State::apply`, `apply_tx`, `end_tx`; the taker accumulator; `ReduceError`, `TxReport`, `TxError`, `Inexact`, `Applied` |
 | `src/position.rs` | `Position` and `Position::apply_fill`, the single transition that writes a position (R§2.0) |

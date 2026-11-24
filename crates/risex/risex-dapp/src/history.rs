@@ -5,17 +5,17 @@ use std::path::Path;
 
 use rise_history::HistoryError;
 use rise_source::Block;
-use risex_state::{CONTRACTS_TAG, reduce::Inexact};
+use risex_state::{REDUCED_TAGS, reduce::Inexact};
 
 use crate::Risex;
 
 /// The history of a log of RISEx blocks.
 pub type History = rise_history::History<Risex>;
 
-/// Opens the history of the log directory `dir`: only the segments of the contracts version the RISEx state
-/// implements carry state, so that label is the one place the pairing of reducer and label is made.
+/// Opens the history of the log directory `dir`: only the segments of the contracts versions the RISEx state
+/// reduces carry state, so those labels are the one place the pairing of reducer and labels is made.
 pub fn open(dir: &Path) -> Result<History, HistoryError> {
-    History::open(dir, CONTRACTS_TAG)
+    History::open(dir, &REDUCED_TAGS)
 }
 
 /// A position the reducer could not make exact, and the transaction that made it so.

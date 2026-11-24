@@ -33,6 +33,24 @@ zstd -19 end.snap -o fixtures/replay/end.snap.zst
 Check: `risex-audit history state-at --log fixtures/replay --block 26946952 --out-snapshot at.snap`, then
 `risex-audit diff-snapshots --out diff.jsonl at.snap end.snap`: 0 different.
 
+The anchor and the end state were made again at contracts v0.1.31 (plan 39), when the reducer string
+changed: the recording's `start.snap` is the older reducer's, so the anchor was imported again from the archive
+node at the same block, and the end state is its shadow replay over the same recorded blocks. The segment is
+unchanged. The commands:
+
+```bash
+risex-audit bootstrap --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json \
+  --rpc https://archive.rpc.risechain.com --block 26946852 --out start.snap
+risex-audit shadow --snapshot start.snap --dir recordings/replay-26946853/blocks \
+  --from 26946853 --to 26946952 --out-snapshot end.snap --out shadow-out
+git rm fixtures/replay/anchors/26946852.snap
+risex-audit history anchor --log fixtures/replay --snapshot start.snap
+zstd -19 end.snap -o fixtures/replay/end.snap.zst
+```
+
+Checks: the shadow replay has 0 errors; `end.snap` against a fresh import at block 26,946,952
+(`risex-audit diff-snapshots`): 0 different; `history state-at` at 26,946,952 against `end.snap`: 0 different.
+
 ## When it must be made again
 
 When `STATE_REVISION` or the log's `FORMAT` changes, the files no longer read: make them again from the

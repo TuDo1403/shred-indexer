@@ -9,7 +9,7 @@ use alloy::primitives::{Address, B256, U256};
 use eyre::WrapErr;
 use rise_log::LogStats;
 use rise_order::Stats;
-use risex_config::Emitters;
+use risex_config::{Emitters, Versions};
 use serde::Serialize;
 
 use crate::{
@@ -79,6 +79,9 @@ pub struct RunOptions {
     pub poll: Duration,
     /// The tracked contracts: a log of one of them that does not decode is an error.
     pub tracked: Emitters,
+    /// The contract versions file: an `Upgraded` log of a tracked proxy to an implementation it does not list
+    /// for that block stops the run, since the reducer may not know the events the new code emits.
+    pub versions: Versions,
     /// Keeps the set of liquidatable accounts current on the pending state, when given.
     pub monitor: Option<MonitorOptions>,
     /// Messages the pending side may send ahead of the sealed side, sealed blocks mostly; when that many

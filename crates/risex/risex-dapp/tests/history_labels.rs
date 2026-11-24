@@ -1,4 +1,4 @@
-//! State exists only where the log's contracts label is the reducer's (`risex_state::CONTRACTS_TAG`).
+//! State exists only where the log's contracts label is one the reducer reduces (`risex_state::REDUCED_TAGS`).
 #![allow(missing_docs, clippy::unwrap_used)]
 
 mod history_common;
@@ -103,4 +103,24 @@ fn an_anchor_on_the_last_block_of_another_label_starts_a_range_into_the_next() {
             }
         ]
     );
+}
+
+#[test]
+fn both_reduced_tags_have_state() {
+    let dir = history(101, 130);
+    log_labelled(dir.path(), "v0.1.30", 131, 140);
+    log_labelled(dir.path(), "v0.1.31", 141, 150);
+    log_labelled(dir.path(), OTHER, 151, 160);
+    let history = open(dir.path()).unwrap();
+    assert_eq!(
+        history.state_ranges(),
+        [StateRange {
+            anchor: 100,
+            last: 150
+        }]
+    );
+    assert!(history.state_at(135, None).is_ok());
+    assert!(history.state_at(145, None).is_ok());
+    let error = history.state_at(155, None).unwrap_err().to_string();
+    assert!(error.contains(OTHER), "{error}");
 }

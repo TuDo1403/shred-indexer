@@ -16,8 +16,11 @@ use crate::{
     oracle::Prices,
     position::{MarginMode, to_uint112},
     sol::{
-        FixedPointMathLib::mulWad, LibMathHelper::toWad, LibOrderBookQuote::quoteMakerFill,
-        LibPerpsFee::tradingFee, LibTick::toPriceUnchecked,
+        FixedPointMathLib::{mulWad, mulWadUp},
+        LibMathHelper::toWad,
+        LibOrderBookQuote::quoteMakerFill,
+        LibPerpsFee::tradingFee,
+        LibTick::toPriceUnchecked,
     },
     state::{CustomFee, FeeTier, Funding, Market, State},
     taker::{self, TakenLevel, settle_placement, trigger_step},
@@ -173,6 +176,22 @@ pub enum ReduceError {
         mark: U256,
         /// `indexPrice` of the event.
         index: U256,
+    },
+    /// A delisted market's settlement (`DelistedPositionSettled`, contracts v0.1.31) whose realized profit is not
+    /// what the mirror's fill credits, or one in a market the mirror does not hold as delisted
+    /// (`mirrored: None`). Nothing is written.
+    #[error(
+        "delisted settlement of user {user} in market {market}: the event credits {event}, the mirror {mirrored:?}"
+    )]
+    DelistSettlement {
+        /// The market.
+        market: u16,
+        /// The user whose position was closed.
+        user: u32,
+        /// The profit the mirror's fill credits. `None` = the market is not delisted in the mirror.
+        mirrored: Option<I256>,
+        /// `realizedPnl` of the event.
+        event: I256,
     },
 }
 
@@ -383,7 +402,7 @@ impl State {
                     Side::Sell
                 };
                 // Floored for both parties, whatever their side: not the directional rounding of a book fill.
-                // @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:94 place
+                // @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place
                 let quote = mulWad(e.size, e.price)?;
                 let funding = e.accumulatedFundingPayment;
                 self.fill(
@@ -562,6 +581,21 @@ impl State {
             // A market the state holds keeps its grid: the stored step size and step price come from the
             // book config, which emits nothing (R§5.3), so the event's are not taken over a seeded pair.
             Ev::OpenMarket_0(e) if *emitter == c.perps_manager => self.open_market(e),
+            // Contracts v0.1.31 (`setMarketUnlocked`): locking delists the market, after the oracle wrote the
+            // settlement price into both impact prices (`PerpsImpactPricesUpdated`, the log before). Unlocking
+            // relists it and restarts its funding, which emits nothing. No market was locked under v0.1.30
+            // (docs/audit/2026-11-release-v0.1.31.md), so one rule holds for both labels.
+            Ev::SetMarketLock(e) if *emitter == c.perps_manager => {
+                if e.unlocked {
+                    let now = u32::try_from(self.now).map_err(|_| MathError::Overflow)?;
+                    self.market_mut_or_err(e.marketId)?.funding.restart(now);
+                }
+                self.market_oracle_event(e.marketId).delisted = !e.unlocked;
+                Ok(Applied::Changed)
+            }
+            Ev::DelistedPositionSettled(e) if *emitter == c.perps_manager => {
+                self.settle_delisted(e)
+            }
             Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => self.set_market_config(
                 e.marketId,
                 e.newConfig.maxLeverage,
@@ -582,7 +616,7 @@ impl State {
             }
             // Takeover, ADL and RiskResolution are markers after the events that carry the change;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
-            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced: SetMarketLock,
+            // here (R§2.4 to R§2.6, R§2.10). Not yet reduced:
             // SetInterestRate, SetFundingDampener, SetFundingClamp.
             _ => Ok(Applied::Ignored),
         }
@@ -1183,6 +1217,54 @@ impl State {
         if acc.levels.iter().any(|level| level.runs.is_some()) {
             self.sliced_closes.push((market_id, user));
         }
+        Ok(Applied::Changed)
+    }
+
+    /// A delisted market's settlement: the user's whole position closed at the settlement price with no fee and
+    /// funding up to the market's accumulated, as one fill. A long sells for `mulWad(|size|, P_s)`, a short buys
+    /// back for `mulWadUp`. The profit goes to the user's balance in the quote token, whatever the margin mode, as
+    /// for any fill. The fill is tried on a copy first: a profit that is not the event's writes nothing.
+    ///
+    /// @sol src/protocols/exchanges/perps/engine/extensions/PerpsRiskManagement.sol:109 settleDelisted
+    /// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:208 closeAtPrice
+    fn settle_delisted(
+        &mut self,
+        e: &risex_abi::RisexEvents::DelistedPositionSettled,
+    ) -> Result<Applied, ReduceError> {
+        let error = |mirrored| ReduceError::DelistSettlement {
+            market: e.marketId,
+            user: e.userId,
+            mirrored,
+            event: e.realizedPnl,
+        };
+        // While delisted both impact prices hold the settlement price, which every price read serves.
+        let price = match self.oracle.market(e.marketId) {
+            Some(m) if m.delisted => m.impact_bid,
+            _ => return Err(error(None)),
+        };
+        let market = self
+            .markets
+            .get(&e.marketId)
+            .ok_or(ReduceError::UnknownMarket(e.marketId))?;
+        let size = e.size.unsigned_abs();
+        let (side, quote) = if e.size.is_negative() {
+            (Side::Buy, mulWadUp(size, price)?)
+        } else {
+            (Side::Sell, mulWad(size, price)?)
+        };
+        let funding = market.funding.accumulated;
+        let mut position = self
+            .positions
+            .get(&(e.marketId, e.userId))
+            .copied()
+            .unwrap_or_default();
+        let pnl = position
+            .apply_fill(funding, size, quote, I256::ZERO, side, market.max_leverage)?
+            .pnl;
+        if pnl != e.realizedPnl {
+            return Err(error(Some(pnl)));
+        }
+        self.fill(e.marketId, e.userId, funding, size, quote, I256::ZERO, side)?;
         Ok(Applied::Changed)
     }
 

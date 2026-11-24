@@ -112,7 +112,7 @@ pub fn staged_gaps(
 /// Adds the credit of a maker chunk (M§4.8) to `position`, which already holds the chunk's fill. Nothing
 /// for a Cross position.
 ///
-/// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:236 `_creditMakerFill`
+/// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:230 `_creditMakerFill`
 pub(crate) fn credit_maker_chunk(
     position: &mut Position,
     size_before: i128,

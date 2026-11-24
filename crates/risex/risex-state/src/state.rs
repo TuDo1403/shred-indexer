@@ -66,6 +66,17 @@ pub struct Funding {
     pub last_updated_at: u32,
 }
 
+impl Funding {
+    /// A relist's fresh funding window: the cursor at `now`, `accumulated` and the rate kept. The contract also
+    /// zeroes its active weighted premium sum and moves its snapshot cursor, neither of which is held here.
+    ///
+    /// @sol src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding
+    /// @sol src/libraries/exchanges/perps/funding-rate/LibFundingRateV2.sol:146 seed
+    pub const fn restart(&mut self, now: u32) {
+        self.last_updated_at = now;
+    }
+}
+
 /// One side of a fee tier, as `IFeeManager.CustomFee` stores it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct CustomFee {
@@ -553,13 +564,20 @@ impl State {
         self.oracle.prices(market, self.now)
     }
 
-    /// The price of the market's mark feed at the current block's timestamp (`getPerpsExternalMarkPrice`).
-    /// `None` when the market's oracle is not seeded or the feed has no price.
+    /// The price of the market's mark feed at the current block's timestamp (`getPerpsExternalMarkPrice`);
+    /// for a delisted market, the settlement price, with no feed read. `None` when the market's oracle is not
+    /// seeded or the feed has no price.
+    ///
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:311 getPerpsExternalMarkPrice
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:240 `_feedRead`
     pub fn external_mark(&self, market: u16) -> Option<U256> {
         if !self.oracle.is_seeded(market) {
             return None;
         }
-        let feed = self.oracle.market(market)?.mark_feed?;
-        self.oracle.feed(&feed)?.price(self.now)
+        let m = self.oracle.market(market)?;
+        if m.delisted {
+            return Some(m.impact_bid);
+        }
+        self.oracle.feed(&m.mark_feed?)?.price(self.now)
     }
 }

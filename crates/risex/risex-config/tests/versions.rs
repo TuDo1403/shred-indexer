@@ -71,13 +71,69 @@ fn load_refuses_an_empty_file() {
     assert!(two("").is_err());
 }
 
+/// The reducer entries are the reducer's reduced tags, in order, and the newest is the reducer's own tag.
 #[test]
-fn the_reducer_entry_label_is_the_store_tag() {
+fn the_reducer_entry_labels_are_the_store_tags() {
     let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters()).unwrap();
     let reducer: Vec<_> = v.iter().filter(|v| v.reducer).collect();
-    assert_eq!(reducer.len(), 1);
-    assert_eq!(reducer[0].contracts, risex_state::CONTRACTS_TAG);
+    let labels: Vec<_> = reducer.iter().map(|v| v.contracts.as_str()).collect();
+    assert_eq!(labels, risex_state::REDUCED_TAGS);
     assert_eq!(reducer[0].from, 26_616_862);
+    assert_eq!(v.newest().contracts, risex_state::CONTRACTS_TAG);
+}
+
+fn mainnet() -> Versions {
+    Versions::load(Path::new("../../../config/versions.toml"), &emitters()).unwrap()
+}
+
+#[test]
+fn v0_1_31_starts_at_27364401() {
+    let v = mainnet();
+    assert_eq!(v.at(27_364_400).unwrap().contracts, "v0.1.30");
+    assert_eq!(v.at(27_364_401).unwrap().contracts, "v0.1.31");
+}
+
+#[test]
+fn implementations_are_parsed() {
+    let v = mainnet();
+    let v0_1_31: Address = "0x299f9eaf750cffeac8b19b177fd68b4c90398d1e"
+        .parse()
+        .unwrap();
+    let v0_1_30: Address = "0xee0f869403f59a4177b2c1357d70d31cd53ffac2"
+        .parse()
+        .unwrap();
+    assert!(v.known_implementation(27_364_401, "oracle", v0_1_31));
+    assert!(!v.known_implementation(27_364_401, "oracle", Address::with_last_byte(1)));
+    assert!(!v.known_implementation(27_364_401, "perps_manager", v0_1_31));
+    // The entry before counts: an `Upgraded` at the boundary block belongs to the new entry.
+    assert!(v.known_implementation(27_364_401, "oracle", v0_1_30));
+    // A proxy the file does not name has no known implementation.
+    assert!(!v.known_implementation(27_364_401, "nobody", v0_1_30));
+    // Stork never moved; its implementation is listed in both reduced entries.
+    let stork: Address = "0x376adc2c9698e6f3a8ad7a52810c5341dc7cdef0"
+        .parse()
+        .unwrap();
+    assert!(v.known_implementation(27_364_401, "stork", stork));
+    assert!(v.known_implementation(26_616_862, "stork", stork));
+}
+
+/// Blocks spanning a boundary land in two parts, each with its own label: the backfill writes one segment
+/// per part. (The live writer labels with the newest entry; see the plan 39 ledger.)
+#[test]
+fn segment_is_cut_at_a_version_boundary() {
+    let v = mainnet();
+    let cut: Vec<_> = v
+        .split(27_364_391, 27_364_410)
+        .into_iter()
+        .map(|(a, b, v)| (a, b, v.contracts.clone()))
+        .collect();
+    assert_eq!(
+        cut,
+        [
+            (27_364_391, 27_364_400, "v0.1.30".into()),
+            (27_364_401, 27_364_410, "v0.1.31".into())
+        ]
+    );
 }
 
 /// The live writer's `Meta` is what it was before the versions file: the contracts tag and the emitters.

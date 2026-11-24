@@ -96,8 +96,10 @@ An image, a compose stack (the indexer, Prometheus, Grafana) and alert rules are
 docker compose --env-file deploy/env/mainnet.env -f deploy/compose.yaml up -d
 ```
 
-`shred-indexer run --metrics 127.0.0.1:9184` serves `/metrics` and `/healthz`. How to start (a snapshot is
-needed first), watch, restart after each kind of exit, and upgrade: [`docs/operations.md`](docs/operations.md).
+The image's command is `shred-indexer serve`, configured by environment variables: an empty volume imports the
+chain's state, every restart resumes from the latest, and a stop on a cause parks the process instead of
+restarting it. `/livez`, `/healthz` and `/metrics` are on port 9090. How to run, watch, restart after each kind of
+stop, and upgrade: [`docs/operations.md`](docs/operations.md).
 
 ## Build and test
 

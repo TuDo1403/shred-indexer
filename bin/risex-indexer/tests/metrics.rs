@@ -78,6 +78,12 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_accounts_negative_equity", "gauge"),
     ("shred_indexer_accounts_unknown", "gauge"),
     ("shred_indexer_accounts_checked_block", "gauge"),
+    ("shred_indexer_importing", "gauge"),
+    ("shred_indexer_parked", "gauge"),
+    ("shred_indexer_reimports_total", "counter"),
+    ("shred_indexer_index_passes_total", "counter"),
+    ("shred_indexer_index_failures_total", "counter"),
+    ("shred_indexer_index_covered_block", "gauge"),
     ("shred_indexer_shred_to_applied_seconds", "histogram"),
 ];
 

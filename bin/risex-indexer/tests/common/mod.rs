@@ -22,7 +22,7 @@ use rise_source::{
     shred::{Shred, StreamItem},
 };
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
-use risex_config::Emitters;
+use risex_config::{Emitters, Versions};
 use risex_indexer::{
     monitor::MonitorOptions,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, run},
@@ -127,11 +127,22 @@ pub fn options() -> RunOptions {
             "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\""
         ))
         .unwrap(),
+        versions: no_implementations(),
         monitor: None,
         sealed_queue: 1_024,
         pending_thread: false,
         exact: None,
     }
+}
+
+/// A versions file of one entry from block 0 that lists no implementation: any upgrade of a tracked proxy
+/// stops the run.
+pub fn no_implementations() -> Versions {
+    Versions::parse(
+        "[[version]]\nfrom = 0\ncontracts = \"test\"\nreducer = true\n",
+        &Emitters::empty(),
+    )
+    .unwrap()
 }
 
 pub fn paths(dir: &Path) -> RunPaths {

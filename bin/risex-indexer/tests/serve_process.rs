@@ -1,0 +1,368 @@
+//! The process around the run: one listener that answers `/livez`, `/healthz` and `/metrics` in every phase, the
+//! index builder on a thread of its own that a failure cannot end, and the history service whose port answers
+//! `503 starting` until the index it reads exists.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+mod common;
+
+use alloy::{
+    primitives::{Address, B256, Log, U256},
+    sol_types::SolEvent,
+};
+use rise_log::{LoggedBlock, Meta, OpenSegment};
+use rise_source::shred::StreamStats;
+use rise_source::{Block, TxLogs};
+use risex_abi::RisexEvents::DepositedCollateral;
+use risex_api::Limits;
+use risex_index::{INDEX_DIR, Index, Table};
+use risex_indexer::{
+    api::ApiConfig,
+    companions::{spawn_builder, spawn_history},
+    drive::DriveTick,
+    latency::Histogram,
+    serve::serve_service,
+    service::{Phase, Service},
+    status::{Limits as HealthLimits, Status, Ticked},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+const CM: Address = Address::repeat_byte(3);
+const TOKEN: Address = Address::repeat_byte(0x70);
+const ALICE: Address = Address::repeat_byte(0xaa);
+
+/// One request and the whole answer: the status line and the body.
+async fn get(addr: SocketAddr, path: &str) -> (String, String) {
+    let mut conn = TcpStream::connect(addr).await.unwrap();
+    conn.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut text = String::new();
+    conn.read_to_string(&mut text).await.unwrap();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    (head.lines().next().unwrap().to_owned(), body.to_owned())
+}
+
+async fn listening(service: &Arc<Service>) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(serve_service(
+        listener,
+        Arc::clone(service),
+        HealthLimits::default(),
+        std::future::pending(),
+    ));
+    addr
+}
+
+fn ticked() -> Ticked {
+    Ticked {
+        at: Instant::now(),
+        drive: DriveTick {
+            blocks: 10,
+            pending_tip: 110,
+            next_sealed: 110,
+            orderer: rise_order::Stats {
+                seals_from_shreds: 5,
+                ..Default::default()
+            },
+            stream_gaps: 0,
+            seconds_since_shred: 0,
+            receipts_since_shreds: 0,
+            applied: Histogram::default(),
+            fetch_timeouts: 0,
+            fetch_errors: 0,
+            stalled_seconds_max: 0,
+            seconds_since_sealed: 0,
+        },
+        sealed_backlog: 0,
+        sealed_backlog_max: 0,
+        pending_errors: 0,
+        markets: 1,
+        markets_without_mark: 0,
+        monitor_dead: None,
+    }
+}
+
+/// `/livez` is 200 in every phase, so that Kubernetes does not kill a pod that is importing or parked;
+/// `/healthz` says which phase it is and is not 200 until the run is following.
+#[tokio::test]
+async fn livez_answers_in_every_phase_and_healthz_says_which() {
+    let service = Arc::new(Service::default());
+    let addr = listening(&service).await;
+    let parked = Phase::Parked("stopped on a cause at block 7: no user id".into());
+    for (phase, code, says) in [
+        (Phase::Starting, "503", "starting"),
+        (Phase::Importing { reimport: false }, "503", "importing"),
+        (Phase::Importing { reimport: true }, "503", "importing"),
+        (
+            parked,
+            "503",
+            "parked: stopped on a cause at block 7: no user id",
+        ),
+    ] {
+        service.set_phase(phase.clone());
+        let (live, body) = get(addr, "/livez").await;
+        assert!(live.contains(" 200 "), "{phase:?}: {live}");
+        assert!(body.contains("alive"), "{body}");
+        let (health, body) = get(addr, "/healthz").await;
+        assert!(health.contains(&format!(" {code} ")), "{phase:?}: {health}");
+        assert!(body.starts_with(says), "{phase:?}: {body}");
+    }
+
+    // Running: the run's own verdict, as today: starting while it catches up, ok once it follows.
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    service.attach(Arc::clone(&status));
+    service.set_phase(Phase::Running);
+    let (health, body) = get(addr, "/healthz").await;
+    assert!(
+        health.contains(" 200 ") && body.starts_with("starting"),
+        "{health} {body}"
+    );
+    status.tick(ticked());
+    let (health, body) = get(addr, "/healthz").await;
+    assert!(
+        health.contains(" 200 ") && body == "ok\n",
+        "{health} {body}"
+    );
+    let (live, _) = get(addr, "/livez").await;
+    assert!(live.contains(" 200 "));
+}
+
+/// The metrics say the phase: importing and parked are 1 in their phases and 0 in the others, and the
+/// re-imports and the index's passes are counted.
+#[tokio::test]
+async fn metrics_say_the_phase_and_count_what_the_process_did() {
+    let service = Arc::new(Service::default());
+    let addr = listening(&service).await;
+    let value = |text: &str, name: &str| -> u64 {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("{name} is not there"))
+            .parse()
+            .unwrap()
+    };
+    let (_, text) = get(addr, "/metrics").await;
+    for name in [
+        "shred_indexer_parked",
+        "shred_indexer_importing",
+        "shred_indexer_reimports_total",
+        "shred_indexer_index_passes_total",
+        "shred_indexer_index_failures_total",
+        "shred_indexer_index_covered_block",
+    ] {
+        assert_eq!(value(&text, name), 0, "{name}");
+    }
+    service.set_phase(Phase::Importing { reimport: true });
+    let (_, text) = get(addr, "/metrics").await;
+    assert_eq!(value(&text, "shred_indexer_importing"), 1);
+    service.set_phase(Phase::Parked("x".into()));
+    let (_, text) = get(addr, "/metrics").await;
+    assert_eq!(value(&text, "shred_indexer_parked"), 1);
+    assert_eq!(value(&text, "shred_indexer_importing"), 0);
+}
+
+fn meta() -> Meta {
+    Meta {
+        chain_id: 4153,
+        contracts: "v0.1.30".into(),
+        tracked: vec![CM],
+    }
+}
+
+fn logged(number: u64) -> LoggedBlock {
+    let data = DepositedCollateral {
+        payer: ALICE,
+        receiver: ALICE,
+        token: TOKEN,
+        amount: U256::from(number * 1_000),
+    }
+    .encode_log_data();
+    let block = Block {
+        parent_hash: None,
+        number,
+        hash: B256::repeat_byte(number as u8),
+        timestamp: 1_000 + number,
+        txs: vec![TxLogs {
+            tx_index: 0,
+            tx_hash: B256::repeat_byte(0x40),
+            from: ALICE,
+            first_log_index: 0,
+            logs: vec![Log { address: CM, data }],
+        }],
+    };
+    LoggedBlock::from_block(&block, &meta().tracked)
+}
+
+/// Seals blocks `first..=last` as a segment of the log in `dir`.
+fn seal(dir: &std::path::Path, first: u64, last: u64) {
+    let mut open = OpenSegment::open(dir, &meta()).unwrap();
+    for number in first..=last {
+        open.append(&logged(number)).unwrap();
+    }
+    open.seal(3).unwrap();
+}
+
+/// Waits up to ten seconds for `ready`.
+fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        assert!(Instant::now() < until, "{what} did not happen");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The builder is a thread of the process: a segment sealed while the process serves is indexed, and what it did
+/// is counted.
+#[test]
+fn the_builder_indexes_a_segment_sealed_while_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = Arc::new(Service::default());
+    let builder = spawn_builder(
+        dir.path().to_owned(),
+        Duration::from_millis(20),
+        Arc::clone(&service),
+    )
+    .unwrap();
+    // Nothing to index yet, and nothing created: the data directory is still empty to a start.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!dir.path().join(INDEX_DIR).exists());
+    assert_eq!(service.figures().index_passes, 0);
+
+    seal(dir.path(), 101, 110);
+    wait_for("the first pass", || {
+        service.figures().index_covered_block == 110
+    });
+    assert!(service.figures().index_passes >= 1);
+    assert_eq!(service.figures().index_failures, 0);
+    seal(dir.path(), 111, 120);
+    wait_for("the second segment", || {
+        service.figures().index_covered_block == 120
+    });
+    builder.stop_within(Duration::from_secs(10));
+    let index = Index::open_read_only(&dir.path().join(INDEX_DIR)).unwrap();
+    assert_eq!(index.coverage(Table::Txh).unwrap(), [(101, 120)]);
+}
+
+/// A builder that cannot work (its store cannot be opened) counts the failure, tries again at the next pass, and
+/// does the work when it can: nothing it does ends the process.
+#[test]
+fn a_builder_failure_is_counted_and_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 101, 110);
+    // A file where the store's directory belongs.
+    std::fs::write(dir.path().join(INDEX_DIR), "in the way").unwrap();
+    let service = Arc::new(Service::default());
+    let builder = spawn_builder(
+        dir.path().to_owned(),
+        Duration::from_millis(20),
+        Arc::clone(&service),
+    )
+    .unwrap();
+    wait_for("a counted failure", || {
+        service.figures().index_failures >= 2
+    });
+    assert_eq!(service.figures().index_passes, 0);
+    std::fs::remove_file(dir.path().join(INDEX_DIR)).unwrap();
+    wait_for("a pass after the fault is gone", || {
+        service.figures().index_covered_block == 110
+    });
+    builder.stop_within(Duration::from_secs(10));
+}
+
+/// The history service's port answers `503 starting` until the index it reads exists, then serves.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_port_says_starting_until_the_index_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let history = spawn_history(
+        listener,
+        dir.path().to_owned(),
+        Limits::default(),
+        ApiConfig::default(),
+        Duration::from_millis(50),
+    );
+    let (status, body) = get(addr, "/v1/status").await;
+    assert!(status.contains(" 503 "), "{status}");
+    assert!(body.starts_with("starting"), "{body}");
+
+    // The index is made (by the builder, in the process), and the service opens it.
+    seal(dir.path(), 101, 110);
+    let mut state = risex_state::state::State::new(risex_state::state::Contracts {
+        perps_manager: Address::repeat_byte(1),
+        orders_manager: Address::repeat_byte(2),
+        collateral_manager: CM,
+        fee_manager: Address::repeat_byte(4),
+        funding: Address::repeat_byte(5),
+        account_registry: Address::repeat_byte(6),
+        oracle: Address::repeat_byte(7),
+        stork: Address::repeat_byte(8),
+    });
+    state.register(ALICE, 9);
+    let snap = dir.path().join("start.snap");
+    let b = logged(100);
+    rise_store::write(
+        &snap,
+        &risex_state::reducer_version(),
+        4153,
+        100,
+        B256::repeat_byte(100),
+        1_100,
+        &state,
+    )
+    .unwrap();
+    let _ = b;
+    rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &snap).unwrap();
+    risex_index::build::build(
+        dir.path(),
+        true,
+        Duration::ZERO,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, body) = get(addr, "/v1/status").await;
+        if status.contains(" 200 ") {
+            assert!(body.contains('{'), "{body}");
+            break;
+        }
+        assert!(Instant::now() < until, "still {status}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    history.stop(Duration::from_secs(10)).await;
+}
+
+/// While the index directory exists and the log has no segment yet (the `index` container makes the first at once,
+/// and an import takes minutes), the history service waits quietly: it does not try to open a log that is not
+/// there twice a second.
+#[tokio::test(flavor = "current_thread")]
+async fn the_history_service_waits_quietly_for_a_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(INDEX_DIR)).unwrap();
+    let (captured, _guard) = common::capture();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let history = spawn_history(
+        listener,
+        dir.path().to_owned(),
+        Limits::default(),
+        ApiConfig::default(),
+        Duration::from_millis(50),
+    );
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    history.stop(Duration::from_secs(5)).await;
+    assert!(
+        !captured.log().contains("cannot open"),
+        "{}",
+        captured.log()
+    );
+}

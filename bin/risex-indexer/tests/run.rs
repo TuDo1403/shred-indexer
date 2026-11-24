@@ -1679,3 +1679,123 @@ async fn the_stop_is_recorded_before_the_reports_are_written() {
     let stops: Vec<_> = coverage.stops().iter().map(|s| s.block).collect();
     assert_eq!(stops, [START + 1]);
 }
+
+// An `Upgraded` log of a tracked proxy is checked against the versions file (contracts v0.1.31 on).
+
+const ORACLE: Address = Address::repeat_byte(4);
+const STORK: Address = Address::repeat_byte(5);
+/// The oracle's v0.1.31 implementation, which the versions file of [`upgrade_options`] lists.
+const ORACLE_V0_1_31: Address =
+    alloy::primitives::address!("299f9eaf750cffeac8b19b177fd68b4c90398d1e");
+
+/// A transaction whose one log is the ERC-1967 `Upgraded(implementation)` of `proxy`.
+fn upgraded(proxy: Address, implementation: Address) -> TxLogs {
+    use alloy::sol_types::SolEvent;
+    TxLogs {
+        tx_index: 0,
+        tx_hash: B256::repeat_byte(0x66),
+        from: Default::default(),
+        first_log_index: 0,
+        logs: vec![Log {
+            address: proxy,
+            data: risex_abi::RisexEvents::Upgraded { implementation }.encode_log_data(),
+        }],
+    }
+}
+
+/// [`options`] with the oracle and Stork tracked, and a versions file that lists the oracle's v0.1.31
+/// implementation and one for Stork.
+fn upgrade_options() -> RunOptions {
+    let tracked = risex_config::Emitters::parse(&format!(
+        "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{}\"\n\
+         oracle = \"{ORACLE}\"\nstork = \"{STORK}\"",
+        common::PM
+    ))
+    .unwrap();
+    let versions = risex_config::Versions::parse(
+        &format!(
+            "[[version]]\nfrom = 0\ncontracts = \"v0.1.31\"\nreducer = true\n\
+             [version.implementations]\noracle = [\"{ORACLE_V0_1_31}\"]\nstork = [\"{}\"]\n",
+            Address::repeat_byte(0x55)
+        ),
+        &tracked,
+    )
+    .unwrap();
+    RunOptions {
+        tracked,
+        versions,
+        ..options()
+    }
+}
+
+/// Runs two blocks, the second holding `tx` alone.
+async fn run_with_upgrade(dir: &Path, tx: TxLogs) -> RunReport {
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![tx];
+    let grids = Grids::new(Err("no market was opened".to_owned()));
+    run_with(
+        dir,
+        blocks.clone(),
+        shreds(&blocks),
+        &upgrade_options(),
+        &grids,
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_implementation_is_a_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let unknown = Address::with_last_byte(1);
+    let report = run_with_upgrade(dir.path(), upgraded(ORACLE, unknown)).await;
+    let stopped = report.stopped_on.clone().unwrap();
+    assert_eq!(
+        (stopped.block, stopped.tx_index, stopped.tx_hash),
+        (START + 1, 0, B256::repeat_byte(0x66))
+    );
+    assert_eq!(
+        stopped.cause,
+        format!(
+            "contracts upgraded at block {}: oracle now runs {unknown}, which config/versions.toml does not list",
+            START + 1
+        )
+    );
+    assert_eq!(report.exit_code(), 2);
+    assert!(!dir.path().join("out.snap").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn known_upgrade_is_not_a_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_with_upgrade(dir.path(), upgraded(ORACLE, ORACLE_V0_1_31)).await;
+    assert_eq!(report.stopped_on, None);
+    assert!(report.ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_upgrade_of_stork_is_a_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_with_upgrade(dir.path(), upgraded(STORK, ORACLE_V0_1_31)).await;
+    let stopped = report.stopped_on.unwrap();
+    assert!(
+        stopped.cause.starts_with(&format!(
+            "contracts upgraded at block {}: stork now runs",
+            START + 1
+        )),
+        "{}",
+        stopped.cause
+    );
+}
+
+/// An `Upgraded` of a contract the run does not track is not its business.
+#[tokio::test(start_paused = true)]
+async fn upgrade_of_an_untracked_contract_is_not_a_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = run_with_upgrade(
+        dir.path(),
+        upgraded(Address::repeat_byte(0x99), Address::ZERO),
+    )
+    .await;
+    assert_eq!(report.stopped_on, None);
+}

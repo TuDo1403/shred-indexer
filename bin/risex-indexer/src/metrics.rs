@@ -324,8 +324,44 @@ pub fn render(snapshot: &Snapshot) -> String {
         "The block that state is of; 0 before the first check.",
         snapshot.checked_block,
     );
+    service(&mut m, snapshot);
     latency(&mut m, d);
     m.0
+}
+
+/// What `serve` adds to a run's figures: its phase and its companion threads.
+fn service(m: &mut Out, snapshot: &Snapshot) {
+    let s = snapshot.service;
+    m.gauge(
+        "shred_indexer_importing",
+        "1 while the chain's state is being imported.",
+        s.importing,
+    );
+    m.gauge(
+        "shred_indexer_parked",
+        "1 while the service is parked after a stop on a cause: alive, running nothing. /healthz says why.",
+        s.parked,
+    );
+    m.counter(
+        "shred_indexer_reimports_total",
+        "Imports of the chain's state this process made after a stop on a cause (RECOVERY__REIMPORT). Each is also logged at error.",
+        s.reimports,
+    );
+    m.counter(
+        "shred_indexer_index_passes_total",
+        "Passes the index builder finished.",
+        s.index_passes,
+    );
+    m.counter(
+        "shred_indexer_index_failures_total",
+        "Passes the index builder could not finish; it tries again at the next one.",
+        s.index_failures,
+    );
+    m.gauge(
+        "shred_indexer_index_covered_block",
+        "The highest block the account index covers; 0 before the first pass.",
+        s.index_covered_block,
+    );
 }
 
 /// The shred-to-applied histogram: the 256 internal buckets folded to the `le` bounds above. A bucket that

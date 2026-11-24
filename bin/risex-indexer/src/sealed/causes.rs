@@ -1,4 +1,6 @@
+use alloy::sol_types::SolEvent;
 use rise_source::Block;
+use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use tracing::info;
 
 use super::SealedSide;
@@ -9,8 +11,8 @@ use crate::{
 
 impl<'a, G: BookConfigs> SealedSide<'a, G> {
     /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of tracked
-    /// contracts that did not decode, new reducer errors, and grids of new markets the order book does not
-    /// confirm. `reported` and `undecodable_before` are the reducer's counts before the block.
+    /// contracts that did not decode, upgrades of tracked proxies to an implementation the versions file does
+    /// not list, new reducer errors, and grids of new markets the order book does not confirm. `reported` and `undecodable_before` are the reducer's counts before the block.
     pub(super) async fn causes(
         &mut self,
         block: &Block,
@@ -63,6 +65,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
                 cause: format!("a log of {name} ({address}) does not decode: {error}"),
             });
         }
+        self.unknown_upgrades(block, &mut causes);
         // The rows of this block's errors are the newest ones.
         let new = ((sealed.errors - reported) as usize).min(sealed.error_rows.len());
         let new = sealed.error_rows.iter().skip(sealed.error_rows.len() - new);
@@ -97,5 +100,42 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
         }
         self.confirmed = sealed.opened.len();
         causes
+    }
+
+    /// The `Upgraded` logs in `block` of tracked proxies to an implementation the versions file does not list
+    /// for that block, as causes: the new code may emit what the reducer does not know. Checked on the sealed
+    /// side only; the pending side never looks.
+    fn unknown_upgrades(&self, block: &Block, causes: &mut Vec<Stopped>) {
+        for tx in &block.txs {
+            for log in &tx.logs {
+                if log.topics().first() != Some(&Upgraded::SIGNATURE_HASH) {
+                    continue;
+                }
+                let Some(name) = self.options.tracked.name(&log.address) else {
+                    continue;
+                };
+                // One that does not decode is already a cause in `causes`.
+                let Ok(Event::Risex(RisexEventsEvents::Upgraded(e))) = risex_abi::decode(log)
+                else {
+                    continue;
+                };
+                if !self
+                    .options
+                    .versions
+                    .known_implementation(block.number, name, e.implementation)
+                {
+                    causes.push(Stopped {
+                        block: block.number,
+                        tx_index: tx.tx_index,
+                        tx_hash: tx.tx_hash,
+                        cause: format!(
+                            "contracts upgraded at block {}: {name} now runs {}, which config/versions.toml does \
+                             not list",
+                            block.number, e.implementation
+                        ),
+                    });
+                }
+            }
+        }
     }
 }

@@ -75,8 +75,9 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 - **`split` parts do not overlap, do not cross a boundary, and cover only blocks some entry covers.** Test
   `split_cuts_at_a_boundary`.
 - **`newest()` equals `at(u64::MAX)`.** Test `newest_is_the_last_entry`.
-- **The shipped versions file has exactly one entry with `reducer = true`, labelled
-  `risex_state::CONTRACTS_TAG`, from block 26,616,862.** Test `the_reducer_entry_label_is_the_store_tag`.
+- **The shipped versions file's `reducer = true` entries are labelled `risex_state::REDUCED_TAGS`, the first
+  from block 26,616,862, and the newest entry is `risex_state::CONTRACTS_TAG`.** Test
+  `the_reducer_entry_labels_are_the_store_tags`.
 - **The live writer's `Meta` is the chain id, the store tag and the emitters' addresses.** Test
   `the_live_meta_is_unchanged`.
 - **The shipped `config/mainnet.toml` names all eight reducer contracts.** Test

@@ -1,0 +1,79 @@
+# RISE mainnet. Chart: deploy/helm/shred-indexer; what to add to the argocd repository: deploy/helm/README.md.
+name: shred-indexer
+namespace: risex-indexer
+owner: devops
+# The tag is a placeholder: the ECR repository and the build that pushes to it are the owner's.
+imageName: 538073092968.dkr.ecr.ap-northeast-1.amazonaws.com/risechain/shred-indexer
+imageVersion: CHANGE-ME
+terminationGracePeriodSeconds: 90
+# Placeholder sizing, to be set from what the pod uses on the cluster: the state is a few MB to a few hundred MB in
+# memory, the history service keeps up to 512 MiB of decoded segments, the feed ring (when on) 64 MiB.
+resources:
+  requests:
+    cpu: "2"
+    memory: 2Gi
+  limits:
+    memory: 4Gi
+services:
+  multiPort:
+  - port: 9090
+    portName: metric
+    internalPort: 9090
+    internalPortName: metric
+  - port: 8080
+    portName: api
+    internalPort: 8080
+    internalPortName: api
+storage:
+  # gp3, Retain: the data outlives the pod. Never EFS: the event log's open segment and the snapshot's rename need a
+  # local file system.
+  className: rise-standard-rwo
+  # The event log grows about 400 GB a year (13 MB per 1,000 blocks, plus the history snapshots and the index:
+  # docs/operations.md section 12). 500Gi is about a year with room for the index; a gp3 volume can be grown in place.
+  size: 500Gi
+# The account index builder as a second container of the pod, on the same volume.
+indexSidecar:
+  enabled: true
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+# The monitor's feed ring, for readers in other processes. No such reader runs in the cluster yet.
+feed:
+  enabled: false
+env:
+- name: APP_ENV
+  value: mainnet
+# The in-cluster RISE node the bridge reads (HTTP). The import reads the chain's storage at its newest block from it.
+- name: RPC__HTTP_URL
+  value: "http://rise-ec2-nodes-replica-headless-svc.rise-mainnet-ec2-nodes.svc.cluster.local.:8545"
+# The same node's WebSocket (the shreds subscription): port 8546, as in apps/rise-ec2-nodes/values.yaml. Confirm
+# that this replica serves `shreds`; if not, point it at the node that does.
+- name: RPC__WS_URL
+  value: "ws://rise-ec2-nodes-replica-headless-svc.rise-mainnet-ec2-nodes.svc.cluster.local.:8546"
+- name: DATA__DIR
+  value: /data
+- name: LISTEN__METRICS
+  value: "0.0.0.0:9090"
+# Off: the index builder is the `index` container below. The in-process one (true) was not shown to leave the live
+# loop alone (docs/audit/2026-11-one-command-service.md); measure it on the cluster before turning it on, and
+# never with the container.
+- name: INDEX__ENABLED
+  value: "false"
+- name: API__LISTEN
+  value: "0.0.0.0:8080"
+# A stop on a cause parks the pod (alive, not ready, /healthz says why). "true" imports the chain's state again
+# instead, at most RECOVERY__REIMPORTS_PER_DAY times in 24 hours.
+- name: RECOVERY__REIMPORT
+  value: "false"
+- name: RUST_LOG
+  value: info
+serviceMonitor:
+  matchLabels:
+    app: shred-indexer
+  endpoint:
+    portName: metric
+    path: /metrics
+    interval: 10s

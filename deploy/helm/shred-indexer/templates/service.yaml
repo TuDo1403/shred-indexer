@@ -1,0 +1,24 @@
+# Headless: the StatefulSet's governing service, and what the ServiceMonitor selects. Nothing is load balanced:
+# there is one replica, and neither port has authentication, so nothing outside the cluster is given one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.name }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: {{ .Values.name }}
+    owner: {{ .Values.owner | default "nobody" }}
+spec:
+  clusterIP: None
+  # Not ready is a state this service has on purpose (importing, parked): Prometheus must scrape it then, and the
+  # ServiceParked alert is read from exactly that pod.
+  publishNotReadyAddresses: true
+  selector:
+    app: {{ .Values.name }}
+  ports:
+  {{- range .Values.services.multiPort }}
+  - name: {{ .portName }}
+    port: {{ .port }}
+    targetPort: {{ .internalPortName }}
+    protocol: {{ .protocol | default "TCP" }}
+  {{- end }}

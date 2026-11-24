@@ -1,0 +1,625 @@
+//! What `serve` does at a start and after a stop on a cause: the decision table (every row, the budget at its
+//! edge, a budget a previous process left in `recovery.json`), then real runs over the run tests' fixture:
+//! an empty directory imports, a restart resumes, a planted cause parks and stays up, and with re-import on a
+//! restart imports again and goes on.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::{
+    future::pending,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use alloy::primitives::{Address, B256};
+use common::{
+    POLL, SNAPSHOT_HASH, START, VecSource, blocks, deposit, options, shreds, with_snapshot_block,
+};
+use rise_history::{Stop, record_stop};
+use rise_source::Block;
+use risex_import::state::ImportReport;
+use risex_indexer::{
+    import::{ImportAt, save_and_start},
+    recovery::{Begin, Budget, Policy, begin},
+    run::{BookConfigs, RunPaths, RunReport},
+    service::{DataDir, Engine, Phase, Service, counted, serve},
+    start::Start,
+};
+use tokio::sync::watch;
+
+fn at(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
+
+fn stop(block: u64) -> Stop {
+    Stop {
+        block,
+        cause: "a reducer error".into(),
+    }
+}
+
+const DAY: u64 = 86_400;
+const OFF: Policy = Policy {
+    reimport: false,
+    per_day: 3,
+};
+const ON: Policy = Policy {
+    reimport: true,
+    per_day: 3,
+};
+
+/// Every row of the start table.
+#[test]
+fn the_start_decision_table() {
+    let none = Budget::default();
+    let now = at(10 * DAY);
+    let s = [stop(150)];
+    let many = [stop(150), stop(170), stop(180)];
+    // (state found at, directory empty, stops, policy, budget) -> what begins
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(Option<u64>, bool, &[Stop], Policy, &Budget, Begin)> = vec![
+        // Nothing on disk: import; anything on disk and no state: refuse, never import over it.
+        (None, true, &[], OFF, &none, Begin::Import),
+        (None, true, &[], ON, &none, Begin::Import),
+        (None, false, &[], OFF, &none, Begin::Refuse),
+        (None, false, &s, ON, &none, Begin::Refuse),
+        // A state at or past every stop (or no stop): resume.
+        (Some(100), false, &[], OFF, &none, Begin::Resume),
+        (Some(149), false, &[], ON, &none, Begin::Resume),
+        (Some(150), false, &s, OFF, &none, Begin::Resume),
+        (Some(900), false, &s, ON, &none, Begin::Resume),
+        // A state below a stop would replay into it: park, or re-import when allowed.
+        (
+            Some(149),
+            false,
+            &s,
+            OFF,
+            &none,
+            Begin::Park { stop: stop(150) },
+        ),
+        (
+            Some(149),
+            false,
+            &s,
+            ON,
+            &none,
+            Begin::ReimportAfter { stop: stop(150) },
+        ),
+        // The stop that is replayed into is the first one above the state, not the last.
+        (
+            Some(160),
+            false,
+            &many,
+            OFF,
+            &none,
+            Begin::Park { stop: stop(170) },
+        ),
+    ];
+    for (found, empty, stops, policy, budget, want) in rows {
+        assert_eq!(
+            begin(found, empty, stops, policy, budget, now),
+            want,
+            "{found:?} {empty} {stops:?} {policy:?}"
+        );
+    }
+}
+
+/// The budget counts the imports of the last 24 hours: the third is allowed, the fourth is not, and the first
+/// of them stops counting when it is 24 hours old.
+#[test]
+fn the_budget_at_its_edge() {
+    let now = 10 * DAY;
+    let spent = |n: usize| Budget::of((0..n).map(|i| now - 100 * i as u64).collect());
+    let decide = |budget: &Budget, now: u64| begin(Some(1), false, &[stop(2)], ON, budget, at(now));
+    assert_eq!(
+        decide(&spent(2), now),
+        Begin::ReimportAfter { stop: stop(2) }
+    );
+    assert_eq!(decide(&spent(3), now), Begin::Park { stop: stop(2) });
+    // The oldest of three is exactly 24 hours old a day after it: it no longer counts.
+    let three = Budget::of(vec![now - 300, now - 200, now - 100]);
+    assert_eq!(
+        decide(&three, now - 300 + DAY - 1),
+        Begin::Park { stop: stop(2) }
+    );
+    assert_eq!(
+        decide(&three, now - 300 + DAY),
+        Begin::ReimportAfter { stop: stop(2) }
+    );
+    // A budget of none never allows one.
+    let never = Policy {
+        reimport: true,
+        per_day: 0,
+    };
+    assert_eq!(
+        begin(
+            Some(1),
+            false,
+            &[stop(2)],
+            never,
+            &Budget::default(),
+            at(now)
+        ),
+        Begin::Park { stop: stop(2) }
+    );
+}
+
+/// The budget lives in the data directory: a process that starts after another one spent it finds it spent,
+/// and a file that does not parse is an error, not an empty budget.
+#[test]
+fn the_budget_survives_the_process_and_a_damaged_file_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("recovery.json");
+    assert_eq!(Budget::load(&file).unwrap(), Budget::default());
+    let mut budget = Budget::default();
+    for secs in [100, 200, 300] {
+        budget.record(&file, at(secs)).unwrap();
+    }
+    let reloaded = Budget::load(&file).unwrap();
+    assert_eq!(reloaded, Budget::of(vec![100, 200, 300]));
+    assert_eq!(
+        begin(Some(1), false, &[stop(2)], ON, &reloaded, at(400)),
+        Begin::Park { stop: stop(2) }
+    );
+    std::fs::write(&file, "{ not json").unwrap();
+    assert!(Budget::load(&file).is_err());
+}
+
+struct NoGrids;
+
+impl BookConfigs for NoGrids {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        Err(eyre::eyre!("no market was opened"))
+    }
+}
+
+/// An engine over the run tests' fixture: the import writes a state at `import_at` as the real one writes the
+/// chain's, and the run is the real `run` over `blocks`, served after [`POLL`], until the process is told to
+/// stop `stop_after` after it starts.
+struct Fixture {
+    data: DataDir,
+    blocks: Vec<Block>,
+    /// The block and hash each import in turn is at; the last one repeats.
+    import_at: Vec<(u64, B256)>,
+    stop_after: Duration,
+    imports: Arc<Mutex<Vec<u64>>>,
+    runs: Arc<Mutex<Vec<u64>>>,
+    /// What the event log's writer did in each run.
+    logs: Arc<Mutex<Vec<Option<rise_log::LogStats>>>>,
+    /// Told to stop after this many runs have ended: a test that parks does not send the signal itself.
+    signal: watch::Sender<u32>,
+}
+
+impl Engine for Fixture {
+    async fn import(&mut self) -> eyre::Result<Start> {
+        let (block, hash) = if self.import_at.len() > 1 {
+            self.import_at.remove(0)
+        } else {
+            self.import_at[0]
+        };
+        self.imports.lock().unwrap().push(block);
+        let at = ImportAt {
+            chain_id: 4153,
+            block,
+            hash,
+            timestamp: 999,
+        };
+        let (start, _) = save_and_start(
+            common::state(),
+            ImportReport::default(),
+            at,
+            &self.data.snapshot(),
+            Some(&self.data.log()),
+        )?;
+        Ok(start)
+    }
+
+    async fn run(
+        &mut self,
+        start: Start,
+        signals: watch::Receiver<u32>,
+    ) -> eyre::Result<RunReport> {
+        self.runs.lock().unwrap().push(start.header.block);
+        let paths = RunPaths {
+            out_snapshot: self.data.snapshot(),
+            out: self.data.out(),
+            log: Some(self.data.log()),
+        };
+        let after = start.header.block;
+        let ahead: Vec<Block> = self
+            .blocks
+            .iter()
+            .filter(|b| b.number > after)
+            .cloned()
+            .collect();
+        let source = VecSource {
+            blocks: with_snapshot_block(self.blocks.clone()),
+            latency: POLL,
+        };
+        let (limit, signal) = (self.stop_after, self.signal.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(limit).await;
+            signal.send_modify(|n| *n += 1);
+        });
+        let log = rise_log::spawn(common::log_config(&self.data.0)).unwrap();
+        let report = common::run_started(
+            &paths,
+            start,
+            source,
+            shreds(&ahead),
+            &options(),
+            &NoGrids,
+            counted(signals, 1),
+            pending(),
+            Some(log),
+        )
+        .await?;
+        self.logs.lock().unwrap().push(report.log);
+        Ok(report)
+    }
+}
+
+struct Run {
+    data: DataDir,
+    service: Arc<Service>,
+    imports: Arc<Mutex<Vec<u64>>>,
+    runs: Arc<Mutex<Vec<u64>>>,
+    logs: Arc<Mutex<Vec<Option<rise_log::LogStats>>>>,
+}
+
+/// Blocks 100..106, the second with a deposit to an account the registry does not know: a cause at 101.
+fn chain_with_a_cause() -> Vec<Block> {
+    let mut chain = blocks(6);
+    chain[1].txs = vec![deposit(9, Address::repeat_byte(0xbb))];
+    chain
+}
+
+/// One start of the service over `data`: `serve` until the process is told to stop, `stop_after` after the
+/// run starts, or at once when the service parks (a parked process waits for the signal: it is sent when the
+/// test has looked, `look_at_park`). Returns the exit code and what happened.
+async fn start_of(
+    data: &Path,
+    chain: Vec<Block>,
+    import_at: (u64, B256),
+    policy: Policy,
+    look_at_park: impl FnOnce(&Service) + Send + 'static,
+) -> (u8, Run) {
+    start_of_many(data, chain, vec![import_at], policy, look_at_park).await
+}
+
+/// [`start_of`] with the block each import in turn is at.
+async fn start_of_many(
+    data: &Path,
+    chain: Vec<Block>,
+    import_at: Vec<(u64, B256)>,
+    policy: Policy,
+    look_at_park: impl FnOnce(&Service) + Send + 'static,
+) -> (u8, Run) {
+    let (signal, signals) = watch::channel(0u32);
+    let service = Arc::new(Service::default());
+    let run = Run {
+        data: DataDir(data.to_owned()),
+        service: Arc::clone(&service),
+        imports: Arc::default(),
+        runs: Arc::default(),
+        logs: Arc::default(),
+    };
+    let mut engine = Fixture {
+        data: DataDir(data.to_owned()),
+        blocks: chain,
+        import_at,
+        stop_after: Duration::from_millis(600),
+        imports: Arc::clone(&run.imports),
+        runs: Arc::clone(&run.runs),
+        logs: Arc::clone(&run.logs),
+        signal: signal.clone(),
+    };
+    // A parked service is looked at, then told to stop.
+    let looker = {
+        let (service, signal) = (Arc::clone(&service), signal.clone());
+        let look = Mutex::new(Some(look_at_park));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                if matches!(service.phase(), Phase::Parked(_)) {
+                    if let Some(look) = look.lock().unwrap().take() {
+                        look(&service);
+                    }
+                    signal.send_modify(|n| *n += 1);
+                    return;
+                }
+            }
+        })
+    };
+    let code = serve(&mut engine, &run.data, policy, &service, signals)
+        .await
+        .unwrap();
+    looker.abort();
+    (code, run)
+}
+
+const fn clean_import() -> (u64, B256) {
+    (START - 1, SNAPSHOT_HASH)
+}
+
+/// An empty directory imports, runs, and ends cleanly when told to; the next start finds the state the run
+/// wrote and resumes from it without an import.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_directory_imports_and_a_restart_resumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, first) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(*first.imports.lock().unwrap(), [START - 1]);
+    assert_eq!(*first.runs.lock().unwrap(), [START - 1]);
+
+    let (code, second) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert!(second.imports.lock().unwrap().is_empty(), "imported again");
+    let (header, _) = rise_store::read::<risex_state::state::State>(
+        &second.data.snapshot(),
+        &risex_state::reducer_version(),
+    )
+    .unwrap();
+    assert_eq!(*second.runs.lock().unwrap(), [header.block]);
+    assert_eq!(
+        header.block,
+        START + 3,
+        "the first start's run wrote its end"
+    );
+}
+
+/// A run that stops on a cause does not exit: the service parks, says why, and a restart parks again without
+/// running. Nothing is imported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_planted_cause_parks_and_stays_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&seen);
+    let (code, first) = start_of(
+        dir.path(),
+        chain_with_a_cause(),
+        clean_import(),
+        OFF,
+        move |s| {
+            *slot.lock().unwrap() = Some(s.phase());
+        },
+    )
+    .await;
+    assert_eq!(code, 0, "a parked service ends on the signal, cleanly");
+    let Some(Phase::Parked(why)) = seen.lock().unwrap().take() else {
+        panic!("not parked")
+    };
+    assert!(why.contains("no user id") && why.contains("101"), "{why}");
+    assert_eq!(first.runs.lock().unwrap().len(), 1, "no second run");
+    assert_eq!(*first.imports.lock().unwrap(), [START - 1]);
+    // The cause stays recorded for the history.
+    let stops = rise_history::Coverage::load(&first.data.log()).unwrap();
+    assert_eq!(stops.stops().len(), 1);
+
+    // A restart: the state on disk would replay into the stop, so it parks without running.
+    let (code, second) = start_of(
+        dir.path(),
+        chain_with_a_cause(),
+        clean_import(),
+        OFF,
+        |_| {},
+    )
+    .await;
+    assert_eq!(code, 0);
+    assert!(
+        second.runs.lock().unwrap().is_empty(),
+        "ran into the cause again"
+    );
+    assert!(second.imports.lock().unwrap().is_empty());
+}
+
+/// With re-import on, the state that would replay into the stop is kept aside, the chain's state is imported
+/// past the stop, the import is counted in `recovery.json`, and the run goes on from it. A third start finds a
+/// state past the stop and resumes.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_reimport_on_a_stop_is_repaired_once_and_the_run_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    // The cause is recorded, and the state on disk is below it.
+    let (_, first) = start_of(
+        dir.path(),
+        chain_with_a_cause(),
+        clean_import(),
+        OFF,
+        |_| {},
+    )
+    .await;
+    assert_eq!(first.runs.lock().unwrap().len(), 1);
+
+    let past = (START + 2, B256::repeat_byte(3));
+    let (code, second) = start_of(dir.path(), chain_with_a_cause(), past, ON, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(*second.imports.lock().unwrap(), [START + 2]);
+    assert_eq!(second.service.reimports(), 1);
+    assert_eq!(
+        *second.runs.lock().unwrap(),
+        [START + 2],
+        "ran from the import"
+    );
+    assert!(
+        dir.path()
+            .join(format!("state.snap.stopped-{}", START + 1))
+            .exists(),
+        "the stopped state is kept"
+    );
+    // The event log's writer went on across the gap the stop and the import leave: a new segment, no failure.
+    let log = second.logs.lock().unwrap()[0].unwrap();
+    assert!(!log.failed && log.gaps >= 1, "{log:?}");
+    let spent = Budget::load(&dir.path().join("recovery.json")).unwrap();
+    assert_eq!(spent.len(), 1);
+
+    // Past the stop now: a restart resumes, and nothing more is imported.
+    let (_, third) = start_of(dir.path(), chain_with_a_cause(), past, ON, |_| {}).await;
+    assert!(third.imports.lock().unwrap().is_empty());
+    assert_eq!(third.runs.lock().unwrap().len(), 1);
+}
+
+/// With the budget spent, re-import on parks instead: a stop that comes back does not loop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spent_budget_parks_even_with_reimport_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, _) = start_of(
+        dir.path(),
+        chain_with_a_cause(),
+        clean_import(),
+        OFF,
+        |_| {},
+    )
+    .await;
+    let now = SystemTime::now();
+    let mut budget = Budget::default();
+    for _ in 0..3 {
+        budget
+            .record(&dir.path().join("recovery.json"), now)
+            .unwrap();
+    }
+    let (code, again) = start_of(
+        dir.path(),
+        chain_with_a_cause(),
+        (START + 2, B256::repeat_byte(3)),
+        ON,
+        |_| {},
+    )
+    .await;
+    assert_eq!(code, 0);
+    assert!(again.imports.lock().unwrap().is_empty());
+    assert!(again.runs.lock().unwrap().is_empty());
+}
+
+/// A directory with something in it and no state to start from is not empty: it is not imported over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_with_a_log_and_no_state_is_not_imported_over() {
+    let dir = tempfile::tempdir().unwrap();
+    record_stop(&dir.path().join("log"), 5, "x").unwrap();
+    let (code, run) = start_of(dir.path(), blocks(2), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert!(run.imports.lock().unwrap().is_empty());
+    assert!(run.runs.lock().unwrap().is_empty());
+    assert!(matches!(run.service.phase(), Phase::Parked(_)));
+}
+
+/// An engine whose import never finishes, for the signal that comes during one.
+struct Never;
+
+impl Engine for Never {
+    async fn import(&mut self) -> eyre::Result<Start> {
+        pending().await
+    }
+
+    async fn run(&mut self, _: Start, _: watch::Receiver<u32>) -> eyre::Result<RunReport> {
+        unreachable!("nothing was imported")
+    }
+}
+
+/// SIGTERM during an import ends the service at once, with nothing written: the import is the longest thing the
+/// service does and the grace period is 90 seconds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_during_an_import_ends_the_service_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (signal, signals) = watch::channel(0u32);
+    let service = Arc::new(Service::default());
+    let data = DataDir(dir.path().to_owned());
+    let watcher = Arc::clone(&service);
+    tokio::spawn(async move {
+        while watcher.phase() != (Phase::Importing { reimport: false }) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        signal.send_modify(|n| *n += 1);
+    });
+    let began = std::time::Instant::now();
+    let code = serve(&mut Never, &data, OFF, &service, signals)
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(!data.snapshot().exists());
+}
+
+/// What an empty data directory is to a start: the lock this process holds, and the index store a second container
+/// (`shred-indexer index`, the default way to build the index) makes in the log directory as soon as it starts,
+/// possibly before this process looks. Nothing else: a snapshot, a segment, a stop or an anchor is something.
+#[test]
+fn only_the_lock_and_an_empty_index_make_an_empty_data_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir(dir.path().to_owned());
+    assert!(data.is_empty());
+    std::fs::create_dir_all(data.log().join("index")).unwrap();
+    std::fs::write(data.log().join("LOCK"), "").unwrap();
+    std::fs::write(data.log().join("index").join("CURRENT"), "x").unwrap();
+    assert!(data.is_empty());
+    for something in ["coverage.json", "open.rxl"] {
+        let marked = tempfile::tempdir().unwrap();
+        let data = DataDir(marked.path().to_owned());
+        std::fs::create_dir_all(data.log()).unwrap();
+        std::fs::write(data.log().join(something), "").unwrap();
+        assert!(!data.is_empty(), "{something}");
+    }
+    let snap = tempfile::tempdir().unwrap();
+    std::fs::write(DataDir(snap.path().to_owned()).snapshot(), "").unwrap();
+    assert!(!DataDir(snap.path().to_owned()).is_empty());
+}
+
+/// The production path: re-import is on from the first start, a run stops on a cause while serving, and the one
+/// process imports again within budget and runs a second time (a new log writer, a new run) without exiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cause_while_serving_is_repaired_in_the_same_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let past = (START + 2, B256::repeat_byte(3));
+    let (code, run) = start_of_many(
+        dir.path(),
+        chain_with_a_cause(),
+        vec![clean_import(), past],
+        ON,
+        |_| {},
+    )
+    .await;
+    assert_eq!(code, 0);
+    assert_eq!(*run.imports.lock().unwrap(), [START - 1, START + 2]);
+    assert_eq!(*run.runs.lock().unwrap(), [START - 1, START + 2]);
+    assert_eq!(run.service.reimports(), 1);
+    let logs = run.logs.lock().unwrap();
+    assert!(logs[1].is_some_and(|log| !log.failed), "{logs:?}");
+}
+
+/// A signal during the decision itself (here a snapshot that is a pipe nobody writes: reading it blocks) ends
+/// the service at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_while_the_start_is_decided_ends_the_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir(dir.path().to_owned());
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(data.snapshot())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (signal, signals) = watch::channel(0u32);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        signal.send_modify(|n| *n += 1);
+    });
+    let service = Service::default();
+    let began = std::time::Instant::now();
+    let code = tokio::time::timeout(
+        Duration::from_secs(5),
+        serve(&mut Never, &data, OFF, &service, signals),
+    )
+    .await
+    .expect("the signal was not seen")
+    .unwrap();
+    assert_eq!(code, 0);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    // Releases the blocked reader, which the test's runtime would wait for at its end (`main` exits instead).
+    drop(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(data.snapshot()),
+    );
+}

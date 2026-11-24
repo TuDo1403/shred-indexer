@@ -11,6 +11,7 @@ use rise_log::LogStats;
 use rise_order::Stats;
 use risex_config::{Emitters, Versions};
 use serde::Serialize;
+pub use rise_engine::stopped::Stopped;
 
 use crate::{
     drive::{FollowReport, LatencyReport, STREAM_LOST_AFTER},
@@ -125,19 +126,6 @@ pub trait BookConfigs {
         let _ = (contract, slot, block);
         async { Err(eyre::eyre!("this endpoint reads no storage")) }
     }
-}
-
-/// Why a run ended itself: what made the sealed state untrustworthy, and where.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Stopped {
-    /// The sealed block.
-    pub block: u64,
-    /// Position of the transaction in it.
-    pub tx_index: u32,
-    /// The transaction.
-    pub tx_hash: B256,
-    /// The reducer error, the log that did not decode, or the grid that was not confirmed.
-    pub cause: String,
 }
 
 /// What a run saw.

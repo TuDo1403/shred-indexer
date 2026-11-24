@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "bin/*"]
+members = ["crates/*/*", "bin/*"]
 resolver = "2"
 
 [workspace.package]
@@ -41,29 +41,29 @@ use_self = "warn"
 
 [workspace.dependencies]
 # internal
-risex-abi = { path = "crates/risex-abi" }
-risex-api = { path = "crates/risex-api" }
-risex-config = { path = "crates/risex-config" }
-risex-feed = { path = "crates/risex-feed" }
-risex-history = { path = "crates/risex-history" }
-risex-import = { path = "crates/risex-import" }
-risex-index = { path = "crates/risex-index" }
-risex-layout = { path = "crates/risex-layout" }
-risex-log = { path = "crates/risex-log" }
-risex-monitor = { path = "crates/risex-monitor" }
-risex-order = { path = "crates/risex-order" }
-risex-reducer = { path = "crates/risex-reducer" }
-risex-source = { path = "crates/risex-source", default-features = false }
-risex-state = { path = "crates/risex-state" }
-risex-store = { path = "crates/risex-store" }
-risex-testkit = { path = "crates/risex-testkit" }
-risex-views = { path = "crates/risex-views" }
+risex-abi = { path = "crates/risex/risex-abi" }
+risex-api = { path = "crates/risex/risex-api" }
+risex-config = { path = "crates/risex/risex-config" }
+risex-feed = { path = "crates/rise/risex-feed" }
+risex-history = { path = "crates/rise/risex-history" }
+risex-import = { path = "crates/risex/risex-import" }
+risex-index = { path = "crates/risex/risex-index" }
+risex-layout = { path = "crates/risex/risex-layout" }
+risex-log = { path = "crates/rise/risex-log" }
+risex-monitor = { path = "crates/risex/risex-monitor" }
+risex-order = { path = "crates/rise/risex-order" }
+risex-reducer = { path = "crates/risex/risex-reducer" }
+risex-source = { path = "crates/rise/risex-source", default-features = false }
+risex-state = { path = "crates/risex/risex-state" }
+risex-store = { path = "crates/rise/risex-store" }
+risex-testkit = { path = "crates/dev/risex-testkit" }
+risex-views = { path = "crates/risex/risex-views" }
 
 # Version 2 because the first consumer, the Rust risk bot, links alloy 2 and will link these crates in-process.
 alloy = { version = "2", default-features = false }
 # Snapshot encoding (serde mode).
 bincode = { version = "2", default-features = false, features = ["std", "serde"] }
-# The feed's ring: one file mapped into memory by the writer and by each reader (crates/risex-feed/DESIGN.md).
+# The feed's ring: one file mapped into memory by the writer and by each reader (crates/rise/risex-feed/DESIGN.md).
 memmap2 = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

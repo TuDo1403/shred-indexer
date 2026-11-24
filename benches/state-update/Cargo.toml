@@ -10,11 +10,11 @@ publish = false
 [dependencies]
 # The liquidator at the commit being measured, exported under external/ (see the README).
 risex-liquidator = { path = "external/risex-liquidator" }
-risex-abi = { path = "../../crates/risex-abi" }
-risex-log = { path = "../../crates/risex-log" }
-risex-state = { path = "../../crates/risex-state" }
-risex-store = { path = "../../crates/risex-store" }
-risex-views = { path = "../../crates/risex-views" }
+risex-abi = { path = "../../crates/risex/risex-abi" }
+risex-log = { path = "../../crates/rise/risex-log" }
+risex-state = { path = "../../crates/risex/risex-state" }
+risex-store = { path = "../../crates/rise/risex-store" }
+risex-views = { path = "../../crates/risex/risex-views" }
 
 alloy-primitives = "1.6"
 alloy-sol-types = "1.6"

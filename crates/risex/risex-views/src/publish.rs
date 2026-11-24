@@ -6,14 +6,7 @@
 use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
 use risex_state::{state::State, touched::Touched};
 
-/// A position in the transaction stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct At {
-    /// The block.
-    pub block: u64,
-    /// The transaction's index in it.
-    pub tx: u32,
-}
+pub use rise_plugin::At;
 
 /// What a shard is told.
 #[derive(Debug, Clone, PartialEq, Eq)]

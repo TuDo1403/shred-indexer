@@ -3928,6 +3928,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-plugin"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "rise-source",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "rise-source"
 version = "0.1.0"
 dependencies = [
@@ -4240,6 +4250,7 @@ dependencies = [
  "criterion",
  "foldhash",
  "proptest",
+ "rise-plugin",
  "rise-source",
  "risex-abi",
  "risex-state",

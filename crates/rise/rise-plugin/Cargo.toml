@@ -1,0 +1,16 @@
+[package]
+name = "rise-plugin"
+description = "The seam between the engine and a dapp: the Dapp, Plugin, Worker and Codec traits and the effects a worker raises"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+rise-source.workspace = true
+serde.workspace = true
+thiserror.workspace = true

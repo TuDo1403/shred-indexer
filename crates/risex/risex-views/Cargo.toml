@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
+rise-plugin.workspace = true
 risex-state.workspace = true
 # The shard and the wake filter look ids up several times per transaction; `risex-state` hashes with it too.
 foldhash = "0.2"

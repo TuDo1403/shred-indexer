@@ -1,6 +1,8 @@
 //! Helpers the tests and benches of several crates would otherwise each copy. Test support: it unwraps.
 #![allow(clippy::unwrap_used)]
 
+pub mod one_market;
+
 use std::path::Path;
 
 use alloy::primitives::{I256, U256};

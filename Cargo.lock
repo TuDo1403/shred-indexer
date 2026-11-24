@@ -4286,6 +4286,7 @@ dependencies = [
  "rise-store",
  "risex-abi",
  "risex-state",
+ "risex-testkit",
 ]
 
 [[package]]

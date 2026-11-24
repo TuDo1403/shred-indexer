@@ -7,8 +7,8 @@ monitor's units. It is not part of the service: nothing under any crate's `src` 
 
 ## Boundaries
 
-- **Depends on** `risex-state`, `rise-store`, `rise-log`, `rise-source`, `risex-views` and `alloy`.
-- **Used by** the `tests/` and `benches/` targets of `risex-state`, `risex-views`, `rise-order` and
+- **Depends on** `risex-state`, `rise-store`, `rise-log`, `rise-source`, `risex-views`, `risex-risk` and `alloy`.
+- **Used by** the `tests/` and `benches/` targets of `risex-state`, `risex-views`, `risex-risk`, `rise-order` and
   `risex-indexer`, and by `risex-gate`.
 - **Dev-dependency cycle.** The crates below it (`risex-state`, `risex-views`, `rise-order`) name it as a
   dev-dependency while it depends on them. Cargo allows that for integration tests and benchmarks, which link
@@ -18,7 +18,8 @@ monitor's units. It is not part of the service: nothing under any crate's `src` 
 
 ## Key functions
 
-`replay_state`, `replay_blocks(n)`, `replay_fixture(n)`; `multiplied`, `scale_mark`; `renumbered`, `shreds_of`
+`replay_state`, `replay_blocks(n)`, `replay_fixture(n)`; `multiplied`, `scale_mark`; `one_market` (a one-market state with a book, a mark of 100 and complete
+gaps, and the builders over it, for the views' and the risk tests); `renumbered`, `shreds_of`
 (with or without the sender), `sealed_shreds`; `reference_units` (with or without the rule that drops
 account-wide units while a market has no book).
 

@@ -21,6 +21,7 @@ foldhash = "0.2"
 risex-abi.workspace = true
 criterion = "0.7"
 rise-store.workspace = true
+risex-testkit.workspace = true
 
 [[bench]]
 name = "views"

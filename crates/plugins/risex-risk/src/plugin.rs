@@ -6,7 +6,7 @@
 use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
 use risex_state::{state::State, touched::Touched};
 
-use rise_plugin::At;
+use rise_plugin::{At, Keys};
 
 /// What a shard is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,11 +25,6 @@ pub enum Update {
     /// The end of the updates of one transaction (or of a start, or of a rollback's republish): a shard checks
     /// what changed now, not between two updates of one transaction; to every shard.
     Commit,
-}
-
-/// The shard that owns `user`.
-pub const fn shard_of(user: u32, shards: usize) -> usize {
-    user as usize % shards
 }
 
 /// What of a market is not in its row but changes what its holders' records hold: the maximum leverage a
@@ -109,6 +104,11 @@ impl Publisher {
         self.rows_compared
     }
 
+    /// The shard that owns `user`: the host's routing, `Keys::worker_of`.
+    fn shard_of(&self, user: u32) -> usize {
+        Keys::worker_of(u64::from(user), self.shards as u64, 1) as usize
+    }
+
     /// The row of `market` as last published.
     pub fn row(&self, market: u16) -> Option<&MarketRow> {
         self.table.get(market)
@@ -163,7 +163,7 @@ impl Publisher {
         for user in active_users(state) {
             if owns(user) {
                 emit(
-                    Some(shard_of(user, self.shards)),
+                    Some(self.shard_of(user)),
                     Update::Record(record_with(state, user, &mut self.markets)),
                 );
             }
@@ -385,7 +385,7 @@ impl Publisher {
             self.users_since_seal.push((self.block, user));
         }
         emit(
-            Some(shard_of(user, self.shards)),
+            Some(self.shard_of(user)),
             Update::Record(record_with(state, user, &mut self.markets)),
         );
     }

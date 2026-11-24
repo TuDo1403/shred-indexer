@@ -69,7 +69,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
   `--log`; 0 writes none); `--log-segment-blocks N` (default 1,000); `--log-queue N` (default 600).
 - `--seconds N`: a time limit; it counts as the first stop signal, never as the second (`main.rs::signals`).
 - `--monitor`, with `--shards N` (default 1, at most 256), `--monitor-batch N` (default 32),
-  `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`, and `--feed F` with `--feed-size N` (default 64 MiB; both need `--monitor`) and `--feed-full-every N` (default 10; needs `--feed`; 0 writes none): every update the monitor's publisher emits is also written into a ring in F for readers in other processes, and the sealed side writes every N sealed blocks the full set of its own state beside it, `F.full`, so that a reader can start late or recover from a lap (`crates/rise/risex-feed/DESIGN.md`; `rise-engine/src/sealed/snapshots.rs`).
+  `--monitor-queue N` (default 1,024), `--monitor-out F`, `--monitor-no-wake`, and `--feed F` with `--feed-size N` (default 64 MiB; both need `--monitor`) and `--feed-full-every N` (default 10; needs `--feed`; 0 writes none): every update the monitor's publisher emits is also written into a ring in F for readers in other processes, and the sealed side writes every N sealed blocks the full set of its own state beside it, `F.full`, so that a reader can start late or recover from a lap (`crates/rise/rise-feed/DESIGN.md`; `rise-engine/src/sealed/snapshots.rs`).
 
 ## Modules
 

@@ -2,7 +2,7 @@
 
 `feed-watch` is the first consumer of the feed (`docs/superpowers/specs/2026-11-18-consumer-feed-design.md` §11):
 a separate process that follows the ring `shred-indexer run --monitor --feed <path>` writes, keeps its own
-`Shard` through `risex_feed::Mirror`, and prints one JSON line per change. It is the fast signal the slow gauge
+`Shard` (a `RiskWorker`) through `rise_feed::Mirror`, and prints one JSON line per change. It is the fast signal the slow gauge
 `accounts_negative_equity` is the backstop of.
 
 ## What it prints
@@ -48,7 +48,7 @@ something only for a reader that is caught up.
 | 2 | a usage error |
 
 **Joining.** `Mirror::open` starts from the ring's first frame when it is still there and otherwise joins from the
-full set the sealed side writes beside the ring (`crates/rise/risex-feed/DESIGN.md`, "Joining late"), waiting up to
+full set the sealed side writes beside the ring (`crates/rise/rise-feed/DESIGN.md`, "Joining late"), waiting up to
 `--join-wait-ms` (60,000) for a full set and a block entry it can join from. After a join the watcher's below-zero
 set starts from the joined state without lines (`Watcher::seed`), so an account already below zero is not reported
 as crossing when it is next touched, and the commits read before the first idle (the catch-up to the head, up to a

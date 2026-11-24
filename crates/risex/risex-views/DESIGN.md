@@ -10,12 +10,16 @@ on something the state does not know is `None` with a reason, never a guess (`sr
 it is in [`docs/architecture.md`](../../../docs/architecture.md) §5; "the spec" below is the monitor's design,
 [`2026-11-15-liquidatable-monitor-design.md`](../../../docs/superpowers/specs/2026-11-15-liquidatable-monitor-design.md).
 
+The publisher, the shard, the wake filter and the risk records are the monitor's, and live in
+[`risex-risk`](../../plugins/risex-risk/DESIGN.md) (`src/plugin.rs`, `worker.rs`, `wake.rs`, `risk.rs`, with their tests and
+benches); the sections below that describe them stay here until the docs are cut, and name their old files.
+
 ## Boundaries
 
-- **Depends on** `risex-state` and `alloy` primitives only (`Cargo.toml`). `risex-abi`,
-  `rise-source`, `rise-store`, `risex-testkit` and `criterion` are test and benchmark dependencies.
-- **Used by** `risex-risk` (the plugin over the publisher and the shard), `bin/risex-indexer` (`src/glue.rs`) and
-  `bin/risex-audit` (`src/views.rs`, the comparison with the chain's views).
+- **Depends on** `risex-state`, `rise-plugin` (`At`), `alloy` primitives and `foldhash` (the hash maps `risex-risk`
+  shares). `risex-abi`, `rise-store` and `criterion` are test and benchmark dependencies.
+- **Used by** `risex-risk` (`gather`, `stored`, `LegInput`, `MarketLeg`, `Unknown`), `bin/risex-indexer` (`src/glue.rs`)
+  and `bin/risex-audit` (`src/views.rs`, the comparison with the chain's views).
 - **Pure.** Every function reads a `&State` or its own data. The one `&mut State` is
   `Publisher::note_tx` and `after_tx`, which drain the state's touched lists (`State::take_touched_into`);
   those lists are not encoded and not compared
@@ -31,10 +35,8 @@ it is in [`docs/architecture.md`](../../../docs/architecture.md) §5; "the spec"
 | `src/account.rs` | `AccountView`, `MarketLeg`, `Unknown`; `gather`, the one place a leg's inputs are read from the state |
 | `src/market.rs` | `MarketView`, best prices, `size_until_price` |
 | `src/sweep.rs` | Every account's view in one pass; `unhealthy` |
-| `src/risk.rs` | `RiskRecord`, `Leg`, `LegInput`, `MarketRow`, `MarketTable`; `record`, `market_row`, `verdicts` |
-| `src/publish.rs` | `Publisher`: what the reducer touched, turned into `Update`s; `At`, `shard_of` |
-| `src/shard.rs` | `Shard`: records, the table, holders per market, the unhealthy units; `Change` |
-| `src/wake.rs` | The wake filter: per-market running totals of mark moves and the thresholds against them |
+| `src/lib.rs` also | `LegInput` (a leg's inputs to the fold), `gather` and `stored` (public, for `risex-risk`), `HashMap` and `HashSet` |
+| in `risex-risk` | `risk.rs`: `RiskRecord`, `Leg`, `MarketRow`, `MarketTable`, `record`, `market_row`, `verdicts`; `plugin.rs`: `Publisher`, `Update`; `worker.rs`: `Shard`, `Change`; `wake.rs`: the wake filter |
 
 ## Key types and functions
 

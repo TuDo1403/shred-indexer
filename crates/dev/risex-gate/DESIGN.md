@@ -27,7 +27,7 @@ starts a thread could not be gated. `setup` builds the input and is not counted.
 | `flush_widest` | `record`, `Update::Record` and `Update::Commit` for the account with the most legs at the start | the fixture's start state |
 | `sweep` | `unhealthy(&sweep(&state))` | the fixture's start state |
 | `state_clone` | `State::clone` | the fixture's start state |
-| `feed_write` | `monitor_replay`'s pass with every emission of the publisher also written to a ring (`risex_feed::Writer`, a file under the temporary directory named for the process and thread, removed when the case is dropped), a commit with one clock read as the monitor writes it | the fixture |
+| `feed_write` | `monitor_replay`'s pass with every emission of the publisher also written to a ring (`rise_feed::Writer`, a file under the temporary directory named for the process and thread, removed when the case is dropped), a commit with one clock read as the monitor writes it | the fixture |
 | `feed_read` | a `Mirror` stepped from the first frame of a ring `setup` filled with that pass to the end: the reader's decode and the shard's apply | the same |
 
 Three are checked against an end state known from elsewhere (`tests/cases.rs`): `reduce_all` ends in
@@ -45,4 +45,4 @@ end state, and `feed_write`'s ring, read back by a mirror, gives that same shard
   next, and executes a slightly different number of instructions. That cannot be fixed from here without
   changing the state crate, so the gate compares against a measured spread, not against equality
   (`docs/audit/2026-11-gates.md`). The other six are exact over twenty runs.
-- `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/risex-feed/src/map.rs`.)
+- `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/rise-feed/src/map.rs`.)

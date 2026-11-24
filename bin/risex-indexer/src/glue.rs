@@ -20,6 +20,7 @@ use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 use risex_dapp::{Exact, Risex, write_jsonl};
+use risex_feed::full::{full_path, write_full};
 use risex_state::state::State;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -437,7 +438,6 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     }
 
     fn write_full(&self, ring: &Path, run: u64, block: u64, state: &State) -> std::io::Result<()> {
-        risex_feed::full::write_full(&risex_feed::full::full_path(ring), run, block, state)
-            .map(|_| ())
+        write_full(&full_path(ring), run, block, state).map(|_| ())
     }
 }

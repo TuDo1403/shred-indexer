@@ -440,10 +440,6 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         report
     }
 
-    fn contracts_label(&self) -> &str {
-        risex_state::CONTRACTS_TAG
-    }
-
     fn write_full(&self, ring: &Path, run: u64, block: u64, state: &State) -> std::io::Result<()> {
         risex_feed::full::write_full(&risex_feed::full::full_path(ring), run, block, state)
             .map(|_| ())

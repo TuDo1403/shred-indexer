@@ -11,8 +11,16 @@ use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
     metrics::render,
-    status::{Snapshot, Ticked},
+    status::{Snapshot, Status, Ticked},
 };
+
+/// A status that no run has attached to yet already says which contracts the reducer implements.
+#[test]
+fn a_status_not_yet_attached_renders_the_contracts_tag() {
+    let status = Status::new(Arc::default(), "v0.1.31");
+    let text = render(&status.read());
+    assert!(text.contains("contracts_tag=\"v0.1.31\"} 1"), "{text}");
+}
 
 /// Every metric the service exposes. Renaming one breaks a dashboard and a rule: do it on purpose, here.
 const FAMILIES: &[(&str, &str)] = &[

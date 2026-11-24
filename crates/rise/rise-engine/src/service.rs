@@ -124,6 +124,8 @@ pub enum Phase {
 /// while parked: its figures say where the run stopped), and counts of what this process did.
 #[derive(Debug, Default)]
 pub struct Service {
+    /// Which contracts the reducer implements: the build-info label before a run has a status of its own.
+    contracts_label: Arc<str>,
     phase: Mutex<Phase>,
     status: Mutex<Option<Arc<Status>>>,
     reimports: AtomicU64,
@@ -133,6 +135,19 @@ pub struct Service {
 }
 
 impl Service {
+    /// A service whose reducer implements `contracts_label`.
+    pub fn new(contracts_label: &str) -> Self {
+        Self {
+            contracts_label: Arc::from(contracts_label),
+            ..Self::default()
+        }
+    }
+
+    /// The label of the contracts the reducer implements.
+    pub fn contracts_label(&self) -> Arc<str> {
+        Arc::clone(&self.contracts_label)
+    }
+
     /// The phase now.
     pub fn phase(&self) -> Phase {
         self.phase.lock().map(|p| p.clone()).unwrap_or_default()

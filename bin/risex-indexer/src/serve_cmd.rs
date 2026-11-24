@@ -27,6 +27,7 @@ use risex_indexer::{
     import::{ImportFiles, import_at_tip},
     start::Start,
 };
+use risex_state::CONTRACTS_TAG;
 use tokio::sync::watch;
 use tracing::info;
 use url::Url;
@@ -283,7 +284,7 @@ impl Engine for Real {
 
     async fn run(&mut self, start: Start, signals: watch::Receiver<u32>) -> eyre::Result<Report> {
         let stats = Arc::new(StreamStats::default());
-        let status = Arc::new(Status::new(Arc::clone(&stats)));
+        let status = Arc::new(Status::new(Arc::clone(&stats), CONTRACTS_TAG));
         self.service.attach(Arc::clone(&status));
         crate::live_run(&self.args, &self.ctx, start, stats, Some(status), signals).await
     }
@@ -317,7 +318,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         .wrap_err_with(|| format!("creating DATA__DIR {}", data.0.display()))?;
     let listener = std::net::TcpListener::bind(args.listen_metrics)
         .wrap_err_with(|| format!("binding LISTEN__METRICS {}", args.listen_metrics))?;
-    let service = Arc::new(Service::default());
+    let service = Arc::new(Service::new(CONTRACTS_TAG));
     let limits = Limits {
         shred_silence: Duration::from_secs(run_args.health_shred_silence),
         ..Limits::default()

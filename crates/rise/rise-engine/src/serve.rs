@@ -18,7 +18,7 @@ use tracing::warn;
 use crate::{
     metrics::render,
     service::{Phase, Service},
-    status::{Health, Limits, Status},
+    status::{Health, Limits, Snapshot, Status},
 };
 
 /// The most bytes of a request that are read; a longer first line is refused.
@@ -145,10 +145,13 @@ fn answer_service(request: &Request, service: &Service, limits: &Limits) -> Answ
     match request {
         Request::Get(path) if path == "/livez" => ("200 OK", TEXT, "alive\n".to_owned()),
         Request::Get(path) if path == "/metrics" => {
-            let mut snapshot = service
-                .status()
-                .map(|status| status.read())
-                .unwrap_or_default();
+            let mut snapshot = service.status().map_or_else(
+                || Snapshot {
+                    contracts_label: service.contracts_label(),
+                    ..Snapshot::default()
+                },
+                |status| status.read(),
+            );
             snapshot.service = service.figures();
             ("200 OK", PROMETHEUS, render(&snapshot))
         }

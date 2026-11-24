@@ -21,6 +21,7 @@ use risex_indexer::{
     glue::{check_accounts, marks},
     start::choose_start,
 };
+use risex_state::CONTRACTS_TAG;
 use tokio::sync::mpsc;
 
 struct NoBook;
@@ -148,7 +149,7 @@ async fn two_blocks(status: Option<Arc<Status>>) -> String {
 /// A run that is given a status leaves its figures there, and its report is the report of one that is not.
 #[tokio::test(start_paused = true)]
 async fn a_run_leaves_its_figures_in_the_status_and_its_report_is_unchanged() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     let with = two_blocks(Some(Arc::clone(&status))).await;
     let without = two_blocks(None).await;
     assert_eq!(with, without);
@@ -245,7 +246,7 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
         .unwrap();
         std::fs::read(paths(dir.path()).out_snapshot).unwrap()
     }
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     let with = run_with(Some(Arc::clone(&status))).await;
     let without = run_with(None).await;
     assert!(with == without, "the snapshot differs");

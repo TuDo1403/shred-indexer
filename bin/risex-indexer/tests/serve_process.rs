@@ -32,6 +32,7 @@ use risex_indexer::{
     api::ApiConfig,
     companions::{spawn_builder, spawn_history},
 };
+use risex_state::CONTRACTS_TAG;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -121,7 +122,7 @@ async fn livez_answers_in_every_phase_and_healthz_says_which() {
     }
 
     // Running: the run's own verdict, as today: starting while it catches up, ok once it follows.
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     service.attach(Arc::clone(&status));
     service.set_phase(Phase::Running);
     let (health, body) = get(addr, "/healthz").await;
@@ -170,6 +171,17 @@ async fn metrics_say_the_phase_and_count_what_the_process_did() {
     let (_, text) = get(addr, "/metrics").await;
     assert_eq!(value(&text, "shred_indexer_parked"), 1);
     assert_eq!(value(&text, "shred_indexer_importing"), 0);
+}
+
+/// The build-info metric names the contracts before any run has a status: through an import, and for a service
+/// that parks at its start.
+#[tokio::test]
+async fn the_build_info_names_the_contracts_before_a_run_attaches() {
+    let service = Arc::new(Service::new("v0.1.31"));
+    let addr = listening(&service).await;
+    service.set_phase(Phase::Importing { reimport: false });
+    let (_, text) = get(addr, "/metrics").await;
+    assert!(text.contains("contracts_tag=\"v0.1.31\"} 1"), "{text}");
 }
 
 fn meta() -> Meta {

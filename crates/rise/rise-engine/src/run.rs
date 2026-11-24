@@ -149,11 +149,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     let ring = monitor.as_ref().and_then(Observer::feed);
     let progress = Arc::new(Progress::new(header.block));
     if let Some(status) = &status {
-        status.attach(
-            Arc::clone(&progress),
-            monitor.as_ref().map(Observer::live),
-            glue.contracts_label(),
-        );
+        status.attach(Arc::clone(&progress), monitor.as_ref().map(Observer::live));
     }
     let pending = PendingSide {
         reducer: pending_state,

@@ -109,7 +109,7 @@ pub struct Status {
     stream: Arc<StreamStats>,
     progress: OnceLock<Arc<Progress>>,
     live: OnceLock<Arc<Live>>,
-    contracts_label: OnceLock<String>,
+    contracts_label: Arc<str>,
     log: Mutex<Option<LogStats>>,
     /// Replaced at the tick. A reader holds the lock only to clone the pointer; the tick does not wait for it
     /// (see [`Status::tick`]).
@@ -177,8 +177,8 @@ pub struct Snapshot {
     pub feed_full_block: u64,
     /// What `serve` adds; zero for a `run`.
     pub service: ServiceFigures,
-    /// Which contracts the reducer implements, for the build-info metric; empty before a run attached.
-    pub contracts_label: String,
+    /// Which contracts the reducer implements, for the build-info metric.
+    pub contracts_label: Arc<str>,
 }
 
 /// What `serve`'s loop and its companion threads know, as plain values (see `service::Service`).
@@ -260,25 +260,24 @@ impl Snapshot {
 }
 
 impl Status {
-    /// A status for a run whose stream counts into `stream`.
-    pub fn new(stream: Arc<StreamStats>) -> Self {
+    /// A status for a run whose stream counts into `stream`, of a reducer that implements `contracts_label`.
+    pub fn new(stream: Arc<StreamStats>, contracts_label: &str) -> Self {
         Self {
             started: Instant::now(),
             stream,
             progress: OnceLock::new(),
             live: OnceLock::new(),
-            contracts_label: OnceLock::new(),
+            contracts_label: Arc::from(contracts_label),
             log: Mutex::new(None),
             ticked: Mutex::new(None),
             sealed: SealedCounters::default(),
         }
     }
 
-    /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters,
-    /// and the label of the contracts it implements. The first call wins.
-    pub fn attach(&self, progress: Arc<Progress>, live: Option<Arc<Live>>, contracts_label: &str) {
+    /// The handles a run creates after the status does: the sealed side's progress and the monitor's counters.
+    /// The first call wins.
+    pub fn attach(&self, progress: Arc<Progress>, live: Option<Arc<Live>>) {
         let _ = self.progress.set(progress);
-        let _ = self.contracts_label.set(contracts_label.to_owned());
         if let Some(live) = live {
             let _ = self.live.set(live);
         }
@@ -337,7 +336,7 @@ impl Status {
             feed_full_failures: self.sealed.feed_full_failures.load(Relaxed),
             feed_full_block: self.sealed.feed_full_block.load(Relaxed),
             service: ServiceFigures::default(),
-            contracts_label: self.contracts_label.get().cloned().unwrap_or_default(),
+            contracts_label: Arc::clone(&self.contracts_label),
             negative_equity: self.sealed.negative_equity.load(Relaxed),
             unknown: self.sealed.unknown.load(Relaxed),
             checked_block: self.sealed.checked_block.load(Relaxed),
@@ -381,7 +380,7 @@ mod tests {
     /// Review Focus 2: a reader that holds the lock for a second does not hold the pending thread's tick.
     #[test]
     fn a_tick_does_not_wait_for_a_reader() {
-        let status = Arc::new(Status::new(Arc::default()));
+        let status = Arc::new(Status::new(Arc::default(), "test"));
         status.tick(ticked(1));
         let (held, release) = std::sync::mpsc::channel();
         let reader = {
@@ -409,7 +408,7 @@ mod tests {
 
     #[test]
     fn nothing_is_known_before_the_first_tick() {
-        let snapshot = Status::new(Arc::default()).read();
+        let snapshot = Status::new(Arc::default(), "test").read();
         assert!(snapshot.ticked.is_none() && snapshot.ticked_age.is_none());
         assert_eq!(
             (snapshot.cleared, snapshot.stopped, snapshot.log),

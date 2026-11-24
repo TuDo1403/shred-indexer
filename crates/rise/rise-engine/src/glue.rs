@@ -87,9 +87,6 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
     /// The dapp's fields of the report of a run that ended with these two copies.
     fn report(&self, pending: &D, sealed: &D) -> Self::Report;
 
-    /// The label the build-info metric carries: which contracts the reducer implements.
-    fn contracts_label(&self) -> &str;
-
     /// Writes the full set of `state` as of `block` beside the ring at `ring`, which its writer began as run
     /// `run`, for readers that start late.
     fn write_full(

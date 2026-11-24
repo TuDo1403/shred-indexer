@@ -418,7 +418,7 @@ fn start_metrics(
     let listener = std::net::TcpListener::bind(addr)
         .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
     info!(%addr, "serving /metrics and /healthz");
-    let status = Arc::new(Status::new(Arc::clone(stats)));
+    let status = Arc::new(Status::new(Arc::clone(stats), risex_state::CONTRACTS_TAG));
     let limits = Limits {
         shred_silence: Duration::from_secs(shred_silence),
         ..Limits::default()

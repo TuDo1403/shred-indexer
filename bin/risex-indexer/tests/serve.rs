@@ -15,6 +15,7 @@ use rise_engine::{
     status::{Health, Limits, Snapshot, Status, Ticked},
 };
 use rise_source::shred::StreamStats;
+use risex_state::CONTRACTS_TAG;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -187,7 +188,7 @@ fn two_reasons_list_both() {
 
 /// A listener on a free port, over a status that has ticked, and the task that serves it.
 async fn listening() -> (SocketAddr, Arc<Status>, tokio::task::JoinHandle<()>) {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     status.tick(ticked(|_| {}));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -236,7 +237,7 @@ async fn metrics_and_health_are_served_and_the_rest_is_refused() {
 
 #[tokio::test]
 async fn an_unhealthy_run_answers_503_with_its_reasons() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     status.tick(ticked(|t| t.monitor_dead = Some(0)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -350,7 +351,7 @@ async fn idle_connections_are_capped_and_do_not_slow_the_tick() {
 /// and ends when its guard is dropped.
 #[test]
 fn the_listener_runs_on_a_thread_of_its_own_and_ends_with_its_guard() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     // No tokio runtime on this thread: the listener brings its own.
@@ -367,7 +368,7 @@ fn the_listener_runs_on_a_thread_of_its_own_and_ends_with_its_guard() {
 
 #[tokio::test]
 async fn the_listener_ends_with_its_stop() {
-    let status = Arc::new(Status::new(Arc::new(StreamStats::default())));
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(serve(listener, status, Limits::default(), async {

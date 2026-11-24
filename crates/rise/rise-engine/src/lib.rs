@@ -11,6 +11,7 @@ pub mod options;
 pub mod pending;
 pub mod progress;
 pub mod recovery;
+pub mod run;
 pub mod sealed;
 pub mod start;
 pub mod status;

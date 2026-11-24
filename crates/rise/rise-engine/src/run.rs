@@ -9,13 +9,13 @@
 
 use std::{future::Future, sync::Arc};
 
-use alloy::primitives::B256;
-use eyre::{WrapErr, ensure};
-use rise_engine::start::Start;
-use rise_engine::{
+use crate::start::Start;
+use crate::{
     glue::{Glue, Observer},
     progress::Progress,
 };
+use alloy::primitives::B256;
+use eyre::{WrapErr, ensure};
 use rise_log::{LogHandle, LogStats};
 use rise_plugin::Dapp;
 use rise_source::{BlockSource, shred::StreamItem};

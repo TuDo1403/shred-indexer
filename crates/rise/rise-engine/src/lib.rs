@@ -4,4 +4,5 @@ pub mod ahead;
 pub mod drive;
 pub mod follow;
 pub mod latency;
+pub mod recovery;
 pub mod trust;

@@ -12,10 +12,13 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
 eyre = "0.6"
+rise-history.workspace = true
 rise-order.workspace = true
 rise-plugin.workspace = true
 rise-source = { workspace = true, features = ["shred"] }
+rise-store.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing = "0.1"
 

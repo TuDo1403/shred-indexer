@@ -3905,10 +3905,13 @@ dependencies = [
  "alloy",
  "eyre",
  "proptest",
+ "rise-history",
  "rise-order",
  "rise-plugin",
  "rise-source",
+ "rise-store",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]

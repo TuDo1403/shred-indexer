@@ -12,7 +12,7 @@ metrics and serves no query API ([hardening §8](../../docs/audit/2026-11-harden
 ## Boundaries
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (features `rpc`, `shred`),
-`risex-monitor`, `rise-order`, `risex-reducer`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`,
+`risex-monitor`, `rise-order`, `risex-dapp`, `risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`,
 `risex-index`.
 The global allocator is mimalloc, set in `src/main.rs` and not in a library.
 
@@ -74,7 +74,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | File | Responsibility |
 |---|---|
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
-| `src/lib.rs` | The module list and the re-export of `reducer`, `exact` and `write_jsonl` from `risex-reducer` and of `latency` and `monitor` from `risex-monitor`. |
+| `src/lib.rs` | The module list and the re-export of `latency` and `monitor` from `risex-monitor`. |
 | `src/api.rs` | The `api` command: the routes, query parsing, the error bodies and statuses, the slow-request log, the refresh thread; `src/openapi.json` is the hand-written description it serves. |
 | `src/start.rs` | `find_start` and `choose_start`: the own snapshot or the newest state the event log reaches. |
 | `src/import.rs` | `run --import`: `start_or_import`, `import_at_tip`, `import_start`, `save_and_start`, `refuse_failed_books`. |
@@ -84,9 +84,9 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 | `risex-monitor/src/latency.rs` | `Histogram`: 256 fixed buckets, eight per power of two from 8 µs, and its `Summary`. |
 | `src/ahead.rs` | `Ahead`: a `BlockSource` that fetches up to `depth` consecutive blocks at once while behind. |
 | `src/books.rs` | `OrderBook`: `getBookConfig` and `eth_getStorageAt` by block hash, the chain reads besides blocks. |
-| `risex-reducer/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
+| `risex-dapp/src/exact.rs` | `Exact`: sets the marks the reducer raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
 | `src/storage.rs` | `read_words`: the slots a block's marks need, read from the node at the block's hash with the grid check's retries. |
-| `risex-reducer/src/reducer.rs` | `Reducer`: a `State` behind `rise_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
+| `risex-dapp/src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/run.rs` | `run`: checks the start, builds both sides and the channel, joins them, finishes the log, writes the outputs. The options and report types are in `options.rs` and re-exported here; `confirm_grid` is in `grid.rs`. |
 | `src/options.rs` | `RunPaths` and its lock, `OnError`, `RunOptions`, `ExactFiles`, `BookConfigs`, `Stopped`, `RunReport`: the types both sides of a run share (re-exported by `run.rs`). |
 | `src/grid.rs` | `confirm_grid` and the `GRID_*` limits: the grid check of a new market, with retries, for the sealed side, the storage read and `backfill`. |
@@ -166,7 +166,7 @@ names the 16 slowest shreds and transactions and the 8 slowest seals.
 
 ### Two sides and one channel (`pending.rs`, `sealed.rs`, `run.rs`)
 
-`run` clones the start state into a pending and a sealed `Reducer`, and creates one `mpsc` channel of
+`run` clones the start state into a pending and a sealed `Risex`, and creates one `mpsc` channel of
 `sealed_queue` messages (`ToSealed`) and a shared `sealed::Progress`.
 
 **A transaction** (pending side): the monitor publishes notes of an earlier block, the reducer applies the
@@ -181,7 +181,7 @@ the causes, records the first one in the log directory's coverage whatever `--on
 stops or stores the block number in `Progress::cleared`, notes the end of catch-up at the first block sealed
 from shreds, and starts the snapshots that are due.
 
-**A rollback.** The pending side moves its rejected `Reducer` into a `ToSealed::Copy`, leaving an empty
+**A rollback.** The pending side moves its rejected `Risex` into a `ToSealed::Copy`, leaving an empty
 stand-in, and waits on a oneshot. The sealed side reaches the request only after every block sent before it,
 clones its reducer, gives the copy the old state's reporting setting, answers, and then frees the old state.
 The monitor is not flushed before the wait; `rolled_back` republishes from the restored state. If the sealed
@@ -258,7 +258,7 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
    `tests/split_thread.rs::a_full_queue_makes_a_threaded_pending_side_wait_and_loses_nothing`).
 2. A rollback's copy is the sealed state after exactly the blocks sent before the request (`sealed.rs`;
    `tests/split.rs::a_rollback_waits_for_the_sealed_side`).
-3. A run ends in the state a reference `Follower<Reducer>` ends in, joined and threaded
+3. A run ends in the state a reference `Follower<Risex>` ends in, joined and threaded
    (`tests/split.rs::the_split_ends_where_the_follower_does`, `tests/split_thread.rs`).
 4. After a stop cause nothing is applied or logged and no snapshot is written (`run.rs::write_outputs`;
    `tests/split.rs::nothing_after_a_stop_cause_is_applied_or_logged`).
@@ -283,7 +283,7 @@ the perps manager; a stop is a result in the report, not an error. `index` runs
 14. The backfill never touches `open.rxl` and leaves no partial segment
     (`tests/backfill.rs::open_rxl_is_not_touched`, `stop_mid_segment_leaves_no_file`).
 15. Error, undecodable and inexact rows are capped at `ROWS_KEPT` (1,000) while the counts go on
-    (`reducer.rs`; `tests/run.rs::error_rows_are_capped`).
+    (`risex.rs`; `tests/run.rs::error_rows_are_capped`).
 
 ## Decisions
 

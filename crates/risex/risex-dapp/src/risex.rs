@@ -53,7 +53,7 @@ pub struct UndecodableRow {
     pub error: String,
 }
 
-/// How many of the most recent error rows, of the undecodable rows and of the inexact rows, a [`Reducer`] keeps. The counts go
+/// How many of the most recent error rows, of the undecodable rows and of the inexact rows, a [`Risex`] keeps. The counts go
 /// on: a process that runs for weeks must not grow with what it reports.
 pub const ROWS_KEPT: usize = 1_000;
 
@@ -69,7 +69,7 @@ fn push_capped<T>(rows: &mut VecDeque<T>, row: T) {
 /// are kept with their block and transaction. They are copied with the state: a rollback also takes
 /// back what pending reported.
 #[derive(Debug)]
-pub struct Reducer {
+pub struct Risex {
     /// The reducer state.
     pub state: State,
     /// Reducer errors so far.
@@ -98,7 +98,7 @@ pub struct Reducer {
     pub open_gaps: Vec<(u16, u32, Gaps)>,
 }
 
-impl Reducer {
+impl Risex {
     /// A reducer that continues from `state`.
     pub const fn new(state: State) -> Self {
         Self {
@@ -146,7 +146,7 @@ impl Reducer {
     }
 }
 
-impl Clone for Reducer {
+impl Clone for Risex {
     fn clone(&self) -> Self {
         Self {
             state: self.state.clone(),
@@ -180,7 +180,7 @@ impl Clone for Reducer {
     }
 }
 
-impl Apply for Reducer {
+impl Apply for Risex {
     fn begin_block(&mut self, block: u64, timestamp: u64) {
         // Pending may already be in a later block: its time is that block's.
         if block > self.last_block {

@@ -9,8 +9,8 @@ use rise_order::{Apply, tx_logs};
 use rise_source::shred::Shred;
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
+use risex_dapp::{Exact, Risex};
 use risex_layout::fields::Slots;
-use risex_reducer::{exact::Exact, reducer::Reducer};
 use risex_state::{
     reduce::Inexact,
     state::{Contracts, State},
@@ -177,7 +177,7 @@ impl CheckReport {
 #[derive(Debug)]
 pub struct Checker<'a> {
     /// The state, behind the indexer's own reducer: the marks it raises are the live run's.
-    reducer: Reducer,
+    reducer: Risex,
     /// Settles the marks of each shred from its words, in the patch mode.
     exact: Option<Exact>,
     contracts: Contracts,
@@ -204,7 +204,7 @@ impl<'a> Checker<'a> {
         emitters: &'a Emitters,
     ) -> Self {
         let contracts = state.contracts();
-        let mut reducer = Reducer::new(state);
+        let mut reducer = Risex::new(state);
         reducer.last_block = block;
         Self {
             reducer,
@@ -222,7 +222,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Settles each shred's marks from its words, as the live run does (`risex_reducer::exact`).
+    /// Settles each shred's marks from its words, as the live run does (`risex_dapp::Exact`).
     #[must_use]
     pub fn with_exact(mut self, exact: Exact) -> Self {
         self.reducer.state.report_forgotten(true);
@@ -582,7 +582,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     }
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    risex_reducer::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
+    risex_dapp::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
     std::fs::write(
         args.out.join("report.json"),
         serde_json::to_string_pretty(&report)?,

@@ -19,6 +19,7 @@ use rise_log::LogHandle;
 use rise_order::Apply;
 use rise_source::Block;
 use rise_store::Header;
+use risex_dapp::{Exact, Risex};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -26,10 +27,8 @@ use tokio::{
 use tracing::{error, info, warn};
 
 use crate::{
-    exact::Exact,
     latency::Histogram,
     options::{BookConfigs, OnError, RunOptions, RunPaths, RunReport, Stopped},
-    reducer::Reducer,
     status::Status,
     storage::read_words,
 };
@@ -50,8 +49,8 @@ pub(crate) enum ToSealed {
     /// rollback rejects: it is freed here once the answer is sent, not on the pending thread, and its reporting
     /// setting is the copy's.
     Copy {
-        old: Box<Reducer>,
-        answer: oneshot::Sender<Reducer>,
+        old: Box<Risex>,
+        answer: oneshot::Sender<Risex>,
     },
 }
 
@@ -127,7 +126,7 @@ impl Progress {
 /// The sealed side, from the snapshot the run started at to the end of the run.
 pub(crate) struct SealedSide<'a, G> {
     /// The sealed state.
-    reducer: Reducer,
+    reducer: Risex,
     /// Settles the marks of a block from the node's storage, when the run has the layout files.
     exact: Option<Exact>,
     /// No storage is read for a block before this one: a read just failed after its retries, and asking again
@@ -148,7 +147,7 @@ pub(crate) struct SealedSide<'a, G> {
     end: (u64, B256, u64),
     /// When the run started: the catch-up line says how long catching up took.
     started: Instant,
-    /// Markets of `Reducer::opened` already confirmed.
+    /// Markets of `Risex::opened` already confirmed.
     confirmed: usize,
     /// Set when a cause was seen and recorded in the log directory: no history snapshot is written after it.
     history_stopped: bool,
@@ -172,7 +171,7 @@ pub(crate) struct SealedSide<'a, G> {
 /// How the sealed side ended.
 pub(crate) struct SealedEnd {
     /// The sealed state.
-    pub(crate) reducer: Reducer,
+    pub(crate) reducer: Risex,
     /// Block, hash and timestamp of the last block applied.
     pub(crate) end: (u64, B256, u64),
     pub(crate) report: RunReport,
@@ -186,7 +185,7 @@ impl<'a, G: BookConfigs> SealedSide<'a, G> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         exact: Option<Exact>,
-        reducer: Reducer,
+        reducer: Risex,
         paths: &'a RunPaths,
         options: &'a RunOptions,
         books: &'a G,
@@ -443,7 +442,7 @@ use snapshots::{FeedFull, reap};
 /// The copy of the sealed state that replaces the pending state `old` after a rollback: it never reports
 /// or remembers on its own (a copy starts with both off), so it takes what `old` was asked to do, which is
 /// what the monitor and the settling of marks from storage depend on.
-fn copy_for_pending(sealed: &Reducer, old: &Reducer) -> Reducer {
+fn copy_for_pending(sealed: &Risex, old: &Risex) -> Risex {
     let mut copy = sealed.clone();
     copy.state.report_touched(old.state.reporting());
     copy.state.report_forgotten(old.state.forgetting());
@@ -456,7 +455,7 @@ mod tests {
     use risex_state::state::{Contracts, State};
 
     use super::{Progress, copy_for_pending};
-    use crate::reducer::Reducer;
+    use risex_dapp::Risex;
 
     /// The causes are read without a lock (the pending thread must never wait on a status reader): none until
     /// set, then exactly what was set, block zero included.
@@ -471,9 +470,9 @@ mod tests {
         assert_eq!(progress.cleared(), 99);
     }
 
-    fn reducer() -> Reducer {
+    fn reducer() -> Risex {
         let c = Address::repeat_byte;
-        Reducer::new(State::new(Contracts {
+        Risex::new(State::new(Contracts {
             perps_manager: c(1),
             orders_manager: c(2),
             collateral_manager: c(3),

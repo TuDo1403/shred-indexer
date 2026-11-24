@@ -16,7 +16,7 @@ use alloy::{
 use eyre::{WrapErr, ensure};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_config::Emitters;
-use risex_reducer::write_jsonl;
+use risex_dapp::write_jsonl;
 use risex_state::{ids::Side, state::State};
 use risex_views::{
     AccountView, MarketView, account_view, market_view, size_until_price, sweep, unhealthy,

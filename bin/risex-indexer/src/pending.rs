@@ -17,6 +17,7 @@ use std::{
 use eyre::{WrapErr, eyre};
 use rise_order::{Apply, Ordered};
 use rise_source::{BlockSource, shred::StreamItem};
+use risex_dapp::{Exact, Risex};
 use risex_state::state::{Contracts, State};
 use risex_views::At;
 use tokio::sync::{mpsc, oneshot};
@@ -24,9 +25,7 @@ use tracing::{debug, error, warn};
 
 use crate::{
     drive::{FollowReport, Step, drive_steps},
-    exact::Exact,
     monitor::{Monitor, MonitorReport},
-    reducer::Reducer,
     sealed::{Progress, ToSealed},
     status::{Status, Ticked, marks},
 };
@@ -34,7 +33,7 @@ use crate::{
 /// The pending side, from the snapshot the run started at to the end of the run.
 pub(crate) struct PendingSide {
     /// The pending state.
-    pub(crate) reducer: Reducer,
+    pub(crate) reducer: Risex,
     /// Started on `reducer`'s state, when the run has one.
     pub(crate) monitor: Option<Monitor>,
     /// To the sealed side.
@@ -51,7 +50,7 @@ pub(crate) struct PendingSide {
 pub(crate) struct PendingEnd {
     pub(crate) followed: FollowReport,
     /// The pending state.
-    pub(crate) reducer: Reducer,
+    pub(crate) reducer: Risex,
     /// Reducer errors of the pending state: transactions a shred carried and pending could not apply.
     pub(crate) pending_errors: u64,
     pub(crate) monitor: Option<MonitorReport>,
@@ -287,14 +286,14 @@ impl PendingSide {
 /// `reducer` is then not pending's current state: the empty stand-in when the copy never came, or the state
 /// the orderer rejected when the request was refused.
 async fn restore(
-    reducer: &mut Reducer,
+    reducer: &mut Risex,
     to: &mpsc::Sender<ToSealed>,
     contracts: Contracts,
 ) -> ControlFlow<()> {
     let (answer, copy) = oneshot::channel();
     let old = Box::new(std::mem::replace(
         reducer,
-        Reducer::new(State::new(contracts)),
+        Risex::new(State::new(contracts)),
     ));
     if let Err(refused) = to.send(ToSealed::Copy { old, answer }).await {
         if let ToSealed::Copy { old, .. } = refused.0 {
@@ -336,7 +335,7 @@ fn note_backlog(to: &mpsc::Sender<ToSealed>, block: u64, max: &mut u64, was_full
 /// Logs the `failed` newest reducer errors of the pending state, from `tx` of `block`: the first of each block
 /// at `warn`, the others at `debug` (`pending_errors` counts them all). `warned` is the last block warned of.
 fn log_errors(
-    reducer: &Reducer,
+    reducer: &Risex,
     failed: u64,
     block: u64,
     tx: alloy::primitives::B256,
@@ -453,20 +452,18 @@ mod tests {
     use rise_order::Apply;
     use rise_source::TxLogs;
     use risex_abi::RisexEvents::DepositedCollateral;
+    use risex_dapp::Risex;
     use risex_state::state::{Contracts, State};
 
     use super::{At, PendingSide, Progress, finish_monitor, on_own_thread};
-    use crate::{
-        monitor::{Monitor, MonitorOptions},
-        reducer::Reducer,
-    };
+    use crate::monitor::{Monitor, MonitorOptions};
 
     const ALICE: Address = Address::repeat_byte(0xaa);
     const TOKEN: Address = Address::repeat_byte(0x70);
     const CM: Address = Address::repeat_byte(3);
 
     /// Alice (user 9) deposits 5 tokens: the transaction a monitor notes and has not published.
-    fn noted() -> (Reducer, Monitor) {
+    fn noted() -> (Risex, Monitor) {
         let contract = Address::repeat_byte;
         let mut state = State::new(Contracts {
             perps_manager: contract(1),
@@ -491,7 +488,7 @@ mod tests {
             shard_hold: None,
             feed: None,
         };
-        let mut reducer = Reducer::new(state);
+        let mut reducer = Risex::new(state);
         let mut monitor = Monitor::start(&options, &mut reducer.state).unwrap();
         let event = DepositedCollateral {
             payer: ALICE,
@@ -580,7 +577,7 @@ mod tests {
         });
         let (to, _held) = tokio::sync::mpsc::channel(1);
         let side = PendingSide {
-            reducer: Reducer::new(state),
+            reducer: Risex::new(state),
             monitor: None,
             to,
             progress: std::sync::Arc::new(Progress::new(99)),

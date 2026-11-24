@@ -14,6 +14,7 @@ use eyre::{WrapErr, ensure};
 use rise_log::{LogHandle, LogStats};
 use rise_source::{BlockSource, shred::StreamItem};
 use rise_store::Header;
+use risex_dapp::{Exact, Risex, write_jsonl};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info};
 
@@ -22,14 +23,11 @@ pub use crate::options::{
 };
 use crate::{
     drive::block_in_time,
-    exact::Exact,
     monitor::Monitor,
     pending::{PendingEnd, PendingSide, forward, on_thread},
-    reducer::Reducer,
     sealed::{Progress, SealedEnd, SealedSide},
     start::Start,
     status::Status,
-    write_jsonl,
 };
 
 /// The checks before the start: the snapshot is of the endpoint's chain, the sealed queue can hold a block,
@@ -136,7 +134,7 @@ pub async fn run_with_status<B: BlockSource + Send + 'static>(
         replayed: _,
     } = start;
     let start = check_start(options, &header, &mut sealed).await?;
-    let sealed_state = Reducer::new(state);
+    let sealed_state = Risex::new(state);
     let mut pending_state = sealed_state.clone();
     let monitor = options
         .monitor
@@ -258,7 +256,7 @@ async fn publish_log(status: Option<&Status>, log: Option<&LogHandle>) -> std::c
 }
 
 /// The sealed side's report with what the pending side ended with, and the end block.
-fn fill_report(report: &mut RunReport, pending: PendingEnd, sealed: &Reducer, end_block: u64) {
+fn fill_report(report: &mut RunReport, pending: PendingEnd, sealed: &Risex, end_block: u64) {
     report.end_block = end_block;
     report.take_followed(pending.followed);
     report.pending_errors = pending.pending_errors;
@@ -321,7 +319,7 @@ fn write_outputs(
     paths: &RunPaths,
     options: &RunOptions,
     report: &RunReport,
-    sealed: &Reducer,
+    sealed: &Risex,
     end: (u64, B256, u64),
     progress: &Progress,
 ) -> eyre::Result<()> {

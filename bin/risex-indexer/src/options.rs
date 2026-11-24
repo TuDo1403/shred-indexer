@@ -88,7 +88,7 @@ pub struct RunOptions {
     /// side on the run's task: the sealed side's work then never runs between two shreds.
     pub pending_thread: bool,
     /// The storage layout files: with them a mark the reducer raises is set from the storage words of its
-    /// shred or block (see [`crate::exact`]). Without them marks stay as the reducer leaves them.
+    /// shred or block (see [`risex_dapp::Exact`]). Without them marks stay as the reducer leaves them.
     pub exact: Option<ExactFiles>,
 }
 

@@ -176,7 +176,7 @@ snapshot, and `/healthz` says `starting`.
 ## 11. Log lines to search for
 
 `RUST_LOG=info` by default. Since phase 4 the reducer and the monitor have targets of their own:
-`RUST_LOG=info,risex_reducer=debug` shows every reducer error of the pending state (the first of each block is
+`RUST_LOG=info,risex_dapp=debug` shows every reducer error of the pending state (the first of each block is
 at `warn`), `risex_monitor=debug` the monitor.
 
 | Line | Meaning |

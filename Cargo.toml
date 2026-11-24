@@ -44,6 +44,7 @@ use_self = "warn"
 risex-abi = { path = "crates/risex/risex-abi" }
 risex-api = { path = "crates/risex/risex-api" }
 risex-config = { path = "crates/risex/risex-config" }
+risex-dapp = { path = "crates/risex/risex-dapp" }
 risex-feed = { path = "crates/rise/risex-feed" }
 risex-history = { path = "crates/rise/risex-history" }
 risex-import = { path = "crates/risex/risex-import" }
@@ -53,7 +54,6 @@ rise-log = { path = "crates/rise/rise-log" }
 risex-monitor = { path = "crates/risex/risex-monitor" }
 rise-order = { path = "crates/rise/rise-order" }
 rise-plugin = { path = "crates/rise/rise-plugin" }
-risex-reducer = { path = "crates/risex/risex-reducer" }
 rise-source = { path = "crates/rise/rise-source", default-features = false }
 risex-state = { path = "crates/risex/risex-state" }
 rise-store = { path = "crates/rise/rise-store" }

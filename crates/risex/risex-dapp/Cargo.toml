@@ -1,5 +1,5 @@
 [package]
-name = "risex-reducer"
+name = "risex-dapp"
 description = "The apply-and-report step over the state and the exact settling of a shred's marks"
 edition.workspace = true
 publish.workspace = true

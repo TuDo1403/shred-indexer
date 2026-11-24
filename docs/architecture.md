@@ -41,7 +41,7 @@ crates/
     risex-abi       typed decoding of RISEx and Stork events (bindings generated from the contracts' ABI)
     risex-config    tracked contracts, token decimals, which contracts version applies from which block
     risex-monitor   the liquidatable monitor's shard threads, runner, consumer and the latency histogram
-    risex-reducer   the apply-and-report step over a state and the exact settling of marks, shared by both binaries
+    risex-dapp      the apply-and-report step over a state and the exact settling of marks, shared by both binaries
     risex-state     the reducer: events in, contract state out (pure: no I/O, no clock, no floats)
     risex-views     reads over the state: account and market views, risk records, publisher, shards (pure)
     risex-index     lookups over the log (RocksDB), rebuildable
@@ -156,7 +156,7 @@ settlement queue. It costs 0.5 to 0.8 µs a transaction.
 - **What events do not determine is marked, then set from storage.** A taker through zero in a market without a
   book (`TakerFlip`), an Isolated maker's credit with unknown gaps (`IsolatedMakerCredit`) and a gap write
   that cannot be computed (`RestingGap`) are marked `Inexact`, never guessed. With `--layout` and `--roots`,
-  `crates/risex/risex-reducer/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
+  `crates/risex/risex-dapp/src/exact.rs` sets the marked fields from the contracts' storage: the pending side from
   the words of the shred (the stream keeps the text of `stateChanges` and decodes it only when a mark exists;
   a word the shred does not list was not written), the sealed side from the node at the block (`storage.rs`).
   Proof and limits: `docs/audit/2026-11-exact-from-storage.md`. Without the flags the marks stay.

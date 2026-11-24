@@ -20,8 +20,8 @@ use common::{
 use rise_log::LogHandle;
 use rise_order::{Cause, Follower, Ordered};
 use rise_source::{Block, BlockSource, TxLogs};
+use risex_dapp::Risex;
 use risex_indexer::{
-    reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::{Start, choose_start},
 };
@@ -31,7 +31,7 @@ fn tokens(n: u64) -> I256 {
     I256::try_from(n).unwrap() * I256::try_from(1_000_000_000_000_000_000u64).unwrap()
 }
 
-fn balance(reducer: &Reducer) -> I256 {
+fn balance(reducer: &Risex) -> I256 {
     reducer.state.balance(TOKEN, 9)
 }
 
@@ -47,7 +47,7 @@ fn pending_tx(block: &Block) -> Ordered {
 #[test]
 fn reducer_applies_a_deposit_through_the_follower() {
     let block = blocks(1).remove(0);
-    let mut follower = Follower::new(Reducer::new(state()));
+    let mut follower = Follower::new(Risex::new(state()));
     follower.on(&pending_tx(&block));
     assert_eq!(balance(follower.pending()), tokens(5));
     assert_eq!(balance(follower.sealed()), tokens(0));
@@ -64,7 +64,7 @@ fn reducer_applies_a_deposit_through_the_follower() {
 #[test]
 fn rollback_restores_the_reducer_state() {
     let block = blocks(1).remove(0);
-    let mut follower = Follower::new(Reducer::new(state()));
+    let mut follower = Follower::new(Risex::new(state()));
     follower.on(&pending_tx(&block));
     follower.on(&Ordered::Rollback {
         block: START,
@@ -79,9 +79,9 @@ fn rollback_restores_the_reducer_state() {
 #[test]
 fn a_reducer_restored_from_a_moved_copy_keeps_its_reporting_setting() {
     use rise_order::Apply;
-    let mut sealed = Reducer::new(state());
+    let mut sealed = Risex::new(state());
     sealed.apply(START, 1_000, &deposit(7, Address::repeat_byte(0xbb)));
-    let mut pending = Reducer::new(state());
+    let mut pending = Risex::new(state());
     pending.state.report_touched(true);
     pending.apply(START, 1_000, &deposit(1, ALICE));
     pending.restore(sealed.clone());
@@ -97,7 +97,7 @@ fn a_reducer_restored_from_a_moved_copy_keeps_its_reporting_setting() {
 fn reducer_records_an_error_with_its_block_and_transaction() {
     let mut block = blocks(1).remove(0);
     block.txs = vec![deposit(7, Address::repeat_byte(0xbb))];
-    let mut follower = Follower::new(Reducer::new(state()));
+    let mut follower = Follower::new(Risex::new(state()));
     follower.on(&Ordered::Seal {
         block: std::sync::Arc::new(block),
         from_shreds: false,
@@ -118,7 +118,7 @@ fn reducer_records_an_error_with_its_block_and_transaction() {
 fn reducer_keeps_a_log_that_does_not_decode_with_its_block_and_emitter() {
     let mut block = blocks(1).remove(0);
     block.txs = vec![unknown_event(Address::repeat_byte(0xcc))];
-    let mut follower = Follower::new(Reducer::new(state()));
+    let mut follower = Follower::new(Risex::new(state()));
     follower.on(&Ordered::Seal {
         block: std::sync::Arc::new(block),
         from_shreds: false,
@@ -138,7 +138,7 @@ fn reducer_keeps_a_log_that_does_not_decode_with_its_block_and_emitter() {
 fn a_reducer_error_row_names_its_event_and_log() {
     let mut block = blocks(1).remove(0);
     block.txs = vec![deposit(7, Address::repeat_byte(0xbb))];
-    let mut follower = Follower::new(Reducer::new(state()));
+    let mut follower = Follower::new(Risex::new(state()));
     follower.on(&Ordered::Seal {
         block: std::sync::Arc::new(block),
         from_shreds: false,
@@ -156,7 +156,7 @@ fn a_reducer_error_row_names_its_event_and_log() {
 #[test]
 fn logless_transaction_does_not_touch_the_reducer() {
     use rise_order::Apply;
-    let mut reducer = Reducer::new(state());
+    let mut reducer = Risex::new(state());
     let logless = TxLogs {
         tx_index: 0,
         tx_hash: B256::repeat_byte(1),
@@ -1120,7 +1120,7 @@ async fn periodic_snapshot_is_logged_when_it_is_written() {
 #[test]
 fn error_rows_are_capped() {
     use rise_order::Apply;
-    let mut reducer = Reducer::new(state());
+    let mut reducer = Risex::new(state());
     for i in 0..1_005u32 {
         let mut tx = deposit(1, Address::repeat_byte(0xbb));
         tx.tx_index = i;

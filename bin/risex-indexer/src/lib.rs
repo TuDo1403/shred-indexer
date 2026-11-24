@@ -20,4 +20,3 @@ pub mod status;
 mod storage;
 
 pub use risex_monitor::{latency, monitor};
-pub use risex_reducer::{exact, reducer, write_jsonl};

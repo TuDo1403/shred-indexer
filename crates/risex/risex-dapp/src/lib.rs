@@ -1,8 +1,10 @@
 //! The apply-and-report step over the state and the exact settling of a shred's marks, shared by the service
 //! and the audit tool.
 
-pub mod exact;
+mod exact;
 mod jsonl;
-pub mod reducer;
+mod risex;
 
+pub use exact::{Exact, Words, shred_words};
 pub use jsonl::write_jsonl;
+pub use risex::{ErrorRow, InexactRow, ROWS_KEPT, Risex, UndecodableRow};

@@ -17,13 +17,13 @@ mimalloc = { version = "0.1", default-features = false }
 futures-util = "0.3"
 risex-abi.workspace = true
 risex-config.workspace = true
+risex-dapp.workspace = true
 risex-history.workspace = true
 risex-import.workspace = true
 risex-index.workspace = true
 risex-layout.workspace = true
 rise-log.workspace = true
 rise-order.workspace = true
-risex-reducer.workspace = true
 rise-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
 rise-store.workspace = true

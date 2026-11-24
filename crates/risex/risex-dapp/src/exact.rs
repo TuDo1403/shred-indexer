@@ -36,7 +36,7 @@ use risex_state::{
 };
 use tracing::{debug, warn};
 
-use crate::reducer::Reducer;
+use crate::risex::Risex;
 
 /// The storage words of a shred or of a block, by contract and slot.
 pub type Words = HashMap<(Address, U256), U256>;
@@ -138,7 +138,7 @@ impl Exact {
     /// reads what was touched.
     pub fn at_shred_end(
         exact: Option<&mut Self>,
-        reducer: &mut Reducer,
+        reducer: &mut Risex,
         storage: Option<&std::sync::Arc<str>>,
     ) {
         let (Some(exact), Some(storage), false) = (exact, storage, reducer.open.is_empty()) else {
@@ -160,7 +160,7 @@ impl Exact {
 
     /// Settles the reducer's open marks from `words`, and empties the list. A mark that could not be settled
     /// stays marked in the state and is counted in `unpatched`.
-    pub fn patch(&mut self, reducer: &mut Reducer, words: &Words) {
+    pub fn patch(&mut self, reducer: &mut Risex, words: &Words) {
         for (market, user, why) in std::mem::take(&mut reducer.open) {
             let prior = reducer
                 .open_gaps
@@ -285,7 +285,7 @@ mod tests {
     };
 
     use super::Exact;
-    use crate::reducer::Reducer;
+    use crate::risex::Risex;
 
     const USER: u32 = 9;
     const MARKET: u16 = 2;
@@ -316,7 +316,7 @@ mod tests {
     }
 
     /// A reducer whose state holds a long of 4 in market 2 and a collateral balance of 100, with `marks` open.
-    fn reducer(marks: &[Inexact]) -> Reducer {
+    fn reducer(marks: &[Inexact]) -> Risex {
         let mut state = State::new(contracts());
         state.register(Address::repeat_byte(0xaa), USER);
         state.set_market(
@@ -344,7 +344,7 @@ mod tests {
             },
         );
         state.set_balance(TOKEN, USER, I256::unchecked_from(100));
-        let mut reducer = Reducer::new(state);
+        let mut reducer = Risex::new(state);
         reducer.open = marks.iter().map(|why| (MARKET, USER, *why)).collect();
         reducer
     }

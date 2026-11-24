@@ -11,7 +11,7 @@ nothing live, repairs nothing, and never fills in a value it could not read.
 
 **Crates joined** (`Cargo.toml`): `risex-abi`, `risex-config`, `rise-source` (`rpc`, `shred`),
 `risex-state`, `risex-views`, `rise-store`, `rise-log`, `risex-history`, `risex-index`, and
-`risex-reducer` (`write_jsonl`, `ErrorRow`, `InexactRow`, `Reducer`, `Exact`). It does not link `risex-indexer`. The allocator is mimalloc (`src/main.rs`).
+`risex-dapp` (`write_jsonl`, `ErrorRow`, `InexactRow`, `Risex`, `Exact`). It does not link `risex-indexer`. The allocator is mimalloc (`src/main.rs`).
 
 **Network.** One JSON-RPC endpoint (`--rpc`) that serves historical state and, where a command traces,
 `debug_traceTransaction` (`ctx.rs::ChainArgs`):

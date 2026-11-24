@@ -1,6 +1,6 @@
 //! The run as two halves joined by a bounded channel: the pending side applies shreds, the sealed side
 //! applies, checks and saves sealed blocks. Each test compares the run with the reference
-//! `Follower<Reducer>` over the same orderer output.
+//! `Follower<Risex>` over the same orderer output.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 mod common;
@@ -15,8 +15,8 @@ use common::{
 };
 use rise_order::{Follower, Orderer};
 use rise_source::{Block, TxLogs, shred::Shred};
+use risex_dapp::Risex;
 use risex_indexer::{
-    reducer::Reducer,
     run::{BookConfigs, OnError, RunOptions, RunPaths, RunReport},
     start::choose_start,
 };
@@ -27,7 +27,7 @@ const GRID_CHECK: Duration = Duration::from_secs(3);
 
 /// The reference: `shreds`, then `blocks` in order, through an orderer, as a run takes them when every
 /// shred is delivered up front and each block is served after a poll; its output applied by a follower.
-fn reference(blocks: &[Block], shreds: &[Shred]) -> Follower<Reducer> {
+fn reference(blocks: &[Block], shreds: &[Shred]) -> Follower<Risex> {
     let mut orderer = Orderer::new(START);
     let mut ordered = Vec::new();
     for shred in shreds {
@@ -36,7 +36,7 @@ fn reference(blocks: &[Block], shreds: &[Shred]) -> Follower<Reducer> {
     for block in blocks {
         orderer.on_sealed(block.clone(), &mut ordered).unwrap();
     }
-    let mut reference = Follower::new(Reducer::new(state()));
+    let mut reference = Follower::new(Risex::new(state()));
     for item in &ordered {
         reference.on(item);
     }

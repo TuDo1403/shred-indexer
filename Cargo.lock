@@ -4011,11 +4011,11 @@ dependencies = [
  "rise-store",
  "risex-abi",
  "risex-config",
+ "risex-dapp",
  "risex-history",
  "risex-import",
  "risex-index",
  "risex-layout",
- "risex-reducer",
  "risex-state",
  "risex-views",
  "serde",
@@ -4037,6 +4037,21 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "risex-dapp"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "eyre",
+ "rise-order",
+ "rise-source",
+ "risex-layout",
+ "risex-state",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -4145,13 +4160,13 @@ dependencies = [
  "risex-abi",
  "risex-api",
  "risex-config",
+ "risex-dapp",
  "risex-feed",
  "risex-history",
  "risex-import",
  "risex-index",
  "risex-layout",
  "risex-monitor",
- "risex-reducer",
  "risex-state",
  "risex-testkit",
  "risex-views",
@@ -4193,21 +4208,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tracing",
-]
-
-[[package]]
-name = "risex-reducer"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "eyre",
- "rise-order",
- "rise-source",
- "risex-layout",
- "risex-state",
- "serde",
- "serde_json",
  "tracing",
 ]
 

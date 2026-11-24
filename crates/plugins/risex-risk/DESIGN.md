@@ -14,7 +14,7 @@ still in `risex-views`: `risex-feed` names their types until the generic feed mo
   markets that changed, `full` is the whole state for the keys a worker owns, `time` makes the next extract look
   at every market.
 - **`RiskWorker: Worker`** owns one `Shard`. Its rows are `RiskOut`: a change, or a unit of a full set, each one
-  line of `--monitor-out`. The doubt is the host's: it writes a line when the doubt changes.
+  line of `--monitor-out`. The doubt is the host's: it writes a line when the doubt changes, and a condemned run's lasts through rollbacks.
 - **`Feed: Tap`** writes every frame the workers are handed to the ring once, before it is routed.
 - **Does not open** a thread or a clock; the ring file and its wall clock are `Feed`'s, which is made before any
   thread starts.

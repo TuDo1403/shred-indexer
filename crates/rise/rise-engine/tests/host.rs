@@ -10,7 +10,7 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use rise_engine::host::{Host, HostOptions, Slot, SlotOptions};
+use rise_engine::host::{Host, HostOptions, Slot, SlotOptions, Tap, Written};
 use rise_plugin::{Applied, At, Dapp, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
 use rise_source::TxLogs;
 
@@ -290,4 +290,79 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
     let slot = Slot::<Counter, _>::new(plugin, options(2));
     let host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
     (host, dapp, seen)
+}
+
+/// Records the frames it is handed, as the workers' log does.
+struct Log(Seen);
+
+impl Tap<u64> for Log {
+    fn frame(&mut self, frame: &Frame<u64>) {
+        self.0.lock().unwrap().push(match frame {
+            Frame::Record(count) => format!("record {count}"),
+            Frame::Commit(at) => format!("commit {}.{}", at.block, at.tx),
+            Frame::Suspect(at) => format!("suspect {}.{}", at.block, at.tx),
+            Frame::Settled => "settled".into(),
+            Frame::Reset => "reset".into(),
+            Frame::Time { .. } => "time".into(),
+        });
+    }
+    fn block_starts(&mut self, _block: u64, _doubt: Option<At>) {}
+    fn written(&self) -> Written {
+        Written::default()
+    }
+    fn file(&self) -> Option<(&std::path::Path, u64)> {
+        None
+    }
+}
+
+/// What a worker and a tap see of a rollback, with and without a cause the run went on past.
+fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
+    let (workers, tap) = (Seen::default(), Seen::default());
+    let plugin = Toy::<true> {
+        touched: false,
+        seen: Arc::clone(&workers),
+    };
+    let mut dapp = Counter::new(0);
+    let slot =
+        Slot::<Counter, _>::new(plugin, options(1)).with_tap(Box::new(Log(Arc::clone(&tap))));
+    let mut host = Host::start(vec![Box::new(slot)], &HostOptions { batch: 1 }, &mut dapp).unwrap();
+    if condemned {
+        host.condemned(&dapp, At { block: 5, tx: 0 });
+    }
+    host.rolled_back(&dapp, At { block: 6, tx: 0 });
+    host.finish();
+    (seen(&workers), seen(&tap))
+}
+
+#[test]
+fn a_rollback_settles_the_doubt_unless_the_run_was_condemned_and_every_reader_is_told_alike() {
+    let (workers, tap) = rolled_back(false);
+    assert_eq!(
+        workers,
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "record 0",
+            "settled",
+            "commit 6.0"
+        ]
+    );
+    assert_eq!(tap, workers);
+    // The cause is still in force after the rollback: the doubt is told again, not settled.
+    let (workers, tap) = rolled_back(true);
+    assert_eq!(
+        workers,
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "suspect 5.0",
+            "commit 5.0",
+            "record 0",
+            "suspect 5.0",
+            "commit 6.0"
+        ]
+    );
+    assert_eq!(tap, workers);
 }

@@ -41,9 +41,9 @@ the mechanism, `bin/risex-indexer/DESIGN.md` the commands.
   side ends it on a cause, the run finishes it. The loop's drain and the health verdict read it; nothing per shred
   or per transaction touches it (`src/phase.rs` tests: every transition as a literal row, the cell against the
   fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
-- The host extracts once per batch (`--monitor-batch`), never across a block, and before a seal, a rollback's
-  republish and a time move; one `Health::on` rebuilds a worker that fell behind; only a critical plugin's dead
-  worker ends the run (`tests/host.rs`, `bin/risex-indexer/tests/monitor_batch.rs`, `monitor_shards.rs`).
+- The host extracts once per batch, never across a block, and before a seal, a rollback's republish and a time move;
+  `Health::on` rebuilds a worker that fell behind; a condemned run's doubt lasts through rollbacks, for every reader;
+  only a critical plugin's dead worker ends the run (`tests/host.rs`, `bin/risex-indexer/tests/monitor_*.rs`).
 - The exit code is `Exit::code` of how the run ended, 0, 1, 2 or 3 (`phase.rs`, `bin/risex-indexer/tests/run.rs`).
 - `Trust` is one pure value (`tests/trust.rs`, `bin/risex-indexer/tests/trust_model.rs`).
 - The shred path calls `Glue::figures` at its status tick only; every other `Glue` call is on the sealed side or at

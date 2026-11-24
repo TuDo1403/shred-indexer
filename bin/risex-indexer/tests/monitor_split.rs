@@ -369,4 +369,8 @@ async fn a_rollback_does_not_settle_a_state_the_run_went_on_past_a_cause_in() {
         .filter_map(|line| line.get("suspect").cloned())
         .collect();
     assert!(doubts.last().is_some_and(|d| !d.is_null()), "{doubts:?}");
+    // The doubt outlives the rollback: it is told once, and never as settled in between.
+    assert_eq!(doubts.len(), 1, "{doubts:?}");
+    assert_eq!(doubts[0]["block"], START + 1);
+    assert_eq!(report.monitor.unwrap().suspect_periods, 1);
 }

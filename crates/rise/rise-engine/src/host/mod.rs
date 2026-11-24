@@ -447,9 +447,12 @@ impl<D: Dapp> Host<D> {
         }
     }
 
-    /// Pending was replaced by the sealed state.
+    /// Pending was replaced by the sealed state. A doubt ends with the state it was about, so the workers are told it
+    /// settled; but a condemned run's doubt outlives a rollback (the restored state is as spoiled by the cause),
+    /// and then every reader, the workers, the tap and the consumer, is told the doubt in force and none of them
+    /// that it settled.
     pub fn rolled_back(&mut self, d: &D, at: At) {
-        let told = self.trust.rolled_back(true);
+        self.trust.rolled_back(true);
         let cx = self.cx(at);
         for slot in &mut self.slots {
             slot.publish(d.state(), Step::RolledBack, cx);
@@ -457,10 +460,8 @@ impl<D: Dapp> Host<D> {
         // The plugins took what was noted and not published into the republish.
         self.batch.clear();
         self.rollbacks += 1;
-        // A worker rebuilt here is sent the state without the doubt a condemned run has again, which is told
-        // after it to every worker.
-        self.recover(d.state(), at, None);
-        self.tell(d, told);
+        // A worker rebuilt here is sent the doubt that is in force, as the others were.
+        self.recover(d.state(), at, self.trust.suspect());
     }
 
     /// A step that is not a flush of notes: at `at`, from no shred, with the doubt in force.

@@ -463,8 +463,11 @@ where
         for record in records.drain(..) {
             self.emit(Frame::Record(record), cx, &mut checked);
         }
-        if matches!(step, Step::RolledBack | Step::Settled) {
-            self.emit(Frame::Settled, cx, &mut checked);
+        match (step, cx.suspect) {
+            // A rollback in a condemned run: the doubt is still in force.
+            (Step::RolledBack, Some(at)) => self.emit(Frame::Suspect(at), cx, &mut checked),
+            (Step::RolledBack | Step::Settled, _) => self.emit(Frame::Settled, cx, &mut checked),
+            _ => {}
         }
         self.emit(Frame::Commit(cx.at), cx, &mut checked);
         self.out = records;

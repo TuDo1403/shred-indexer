@@ -6,7 +6,7 @@ mod common;
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
     time::{Duration, Instant},
 };
 
@@ -464,6 +464,36 @@ fn a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards() {
     let report = monitor.finish();
     assert!(report.shard_resets >= 1, "{report:?}");
     assert_eq!(doubts(&out).last(), Some(&false), "{:?}", doubts(&out));
+}
+
+#[test]
+fn a_rollback_in_a_condemned_run_ends_no_doubt_even_for_a_shard_it_rebuilds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut monitor, state, out, blocks) = rebuilt_during_a_doubt(dir.path());
+    // The run went on past the cause of the doubt: the rollback restores a state it spoiled.
+    let cause = At {
+        block: blocks[4].number,
+        tx: blocks[4].txs[0].tx_index,
+    };
+    monitor.condemned(&state, cause);
+    let (told, periods) = (doubts(&out), monitor.live().suspect_periods.load(Relaxed));
+    assert_eq!(told.last(), Some(&true), "{told:?}");
+    let at = At {
+        block: blocks[9].number,
+        tx: 0,
+    };
+    monitor.rolled_back(&state, at);
+    // A shard still behind is rebuilt at the next call after its backoff: wait that out.
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(450));
+        monitor.time_moved(&state, at, blocks[9].timestamp);
+    }
+    let live = monitor.live();
+    let report = monitor.finish();
+    assert!(report.shard_resets >= 1, "{report:?}");
+    // Nothing is told of the doubt after the rollback: it did not end, and it did not begin again.
+    assert_eq!(doubts(&out), told, "the doubt lines after the rollback");
+    assert_eq!(live.suspect_periods.load(Relaxed), periods);
 }
 
 /// A lock a thread panicked holding: the shard or consumer thread that is held by it panics at its next message.

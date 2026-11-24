@@ -38,6 +38,8 @@ use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;
 
+mod serve_cmd;
+
 #[derive(Debug, Parser)]
 #[command(name = "shred-indexer", version, about)]
 struct Cli {
@@ -75,6 +77,10 @@ enum Command {
     /// account's state at a sealed block or after a transaction, from the log directory, its index and its
     /// state engine. Listens on 127.0.0.1:8080 by default; stops on SIGTERM or Ctrl-C.
     Api(risex_indexer::api::ApiArgs),
+    /// The service: resumes from the latest state by itself, imports the chain's state into an empty data
+    /// directory, keeps the index and (when asked) the account history beside the run, and stays up, parked,
+    /// after a stop on a cause. Configured from environment variables (`serve --help`).
+    Serve(serve_cmd::ServeArgs),
 }
 
 #[derive(Debug, Args)]
@@ -656,13 +662,19 @@ async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
 
 #[tokio::main]
 async fn main() -> eyre::Result<ExitCode> {
+    let cli = Cli::parse();
+    // `serve` is configured from the environment, so a `RUST_LOG` that does not parse is its error, not `info`.
+    let filter = if matches!(cli.command, Command::Serve(_)) {
+        serve_cmd::log_filter()?
+    } else {
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
+    };
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+        .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
-    match Cli::parse().command {
+    match cli.command {
+        Command::Serve(args) => run(args.run_args()?).await,
         Command::Scan(args) => scan(args).await,
         Command::Follow(args) => follow(args).await,
         Command::Run(args) => run(args).await,

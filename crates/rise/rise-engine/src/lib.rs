@@ -13,6 +13,7 @@ pub mod progress;
 pub mod recovery;
 pub mod run;
 pub mod sealed;
+pub mod service;
 pub mod start;
 pub mod status;
 pub mod stopped;

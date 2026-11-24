@@ -13,8 +13,11 @@ branch: `tudo/converge-39`. Phase 0 may start before the merge; phase 1 starts a
 ## Goals
 
 1. Engine crates generic over a `Dapp`; RISEx is the only implementation.
-2. One plugin contract. The risk monitor is rebuilt as the first plugin; a funding keeper is the second, dry-run.
-3. An executor contract: plugins emit intents, one executor deduplicates them. Dry-run only.
+2. One plugin contract. The risk monitor is rebuilt as the first plugin. Four small plugins prove the contract
+   fits other shapes: a funding keeper and a limit-sync keeper (intents, dry-run), a Stork staleness alert and a
+   book-to-oracle drift alert.
+3. Two effects a worker emits: intents, which one executor deduplicates (dry-run only), and alerts, which one
+   sink raises and clears.
 4. Scale: workers on cores, replicas owning a partition of the work.
 5. Every crate converges under the stop rule.
 6. Docs cut to what is current and not derivable from the code.
@@ -58,7 +61,7 @@ between machines. Another contracts version.
 ```
 crates/rise/     rise-source rise-order rise-log rise-store rise-history rise-feed rise-plugin rise-engine
 crates/risex/    risex-abi risex-config risex-state risex-layout risex-import risex-dapp risex-views risex-index risex-api
-crates/plugins/  risex-risk risex-funding
+crates/plugins/  risex-risk risex-funding risex-limits risex-stale risex-drift
 crates/dev/      risex-testkit risex-gate
 bin/             risex-indexer (shred-indexer)  risex-audit  risex-watch (feed-watch)
 ```
@@ -110,13 +113,18 @@ pub trait Plugin<D: Dapp>: Send {
 }
 pub trait Worker: Send {
     type Record;
-    fn on(&mut self, f: Frame<'_, Self::Record>, intents: &mut Vec<Intent>);
+    fn on(&mut self, f: Frame<'_, Self::Record>, fx: &mut Effects); // Effects: intents and alerts
 }
 ```
 
 - The host (`rise-engine`) owns batching (≤ 32 transactions; end of burst, before a seal, a rollback or a time
-  move), the control frames (`Commit`, `Suspect`, `Settled`, `Reset`), one bounded queue per worker, overflow as
-  `Reset` plus `full`, `Trust`, the feed write, partition ownership, and a per-plugin extract-time histogram.
+  move), the control frames (`Commit`, `Suspect`, `Settled`, `Reset`, `Time { block, ts }`), one bounded queue
+  per worker, overflow as `Reset` plus `full`, `Trust`, the feed write, partition ownership, and a per-plugin
+  extract-time histogram.
+- What a plugin reads is in `D::State`, mirrored from storage under its exactness proof. A fact the mirror lacks
+  is added to the dapp's reducer (and its import), never kept as plugin memory a restart would lose. A worker
+  keeps only what it can rebuild from `full` and the frames.
+- Options: `--plugin <name>:<key>=<value>,...`, parsed by the plugin.
 - `extract` reads only `&D::State` and has a gate case per plugin. A new plugin's extract does not allocate in
   steady state. `risex-risk` moves as it is (its `RiskRecord` holds a `Vec<Leg>`, its feed bytes stay): its
   bar is no regression, and publishing a leg instead of a record is a measured phase-2 item.
@@ -130,19 +138,32 @@ pub trait Worker: Send {
 |---|---|---|---|
 | `risex-risk` | touched users, markets | `RiskRecord`, `MarketRow` | verdict changes |
 | `risex-funding` | `time`; `SettleFundingRate` | each market's `Funding::last_updated_at` | `settleFundingRate(market)` once an hourly interval has passed unsettled, dry-run |
+| `risex-limits` | collateral deposits and withdrawals; `LimitsSynced`, `ConfigUpdated`, `PolicyUpdated` | the manager's TVL; the TVL the buckets were derived from; the policy | `CollateralLimitKeeper.sync()` when TVL moved more than a set share since the last sync, dry-run |
+| `risex-stale` | `ValueUpdate` | each feed's `stork_timestamp_ns` | an alert per feed while block time − its timestamp exceeds a set age, evaluated at each `Time` |
+| `risex-drift` | touched markets | `State::prices`: index, impact bid, impact ask | an alert per market while the impact mid is more than a set number of basis points from the index for a set number of blocks; cleared below a lower bound |
 | delist (later) | `setPerpsDelisted` (after v0.1.30) | positions of delisted markets | `settleDelisted` |
 | epoch cleaning (later) | `time` | the expiry queue | `cleanExpiredEpochs` |
 | copy trade (later) | fills of followed accounts | the fill | the mirrored order |
 
-### Executor
+### Effects
 
-`Intent { key: [u8; 32], to, data, deadline_block, priority }`. An intent whose key is in flight is dropped
-until its deadline passes. This program builds the dry-run executor (JSON lines; states new, in flight,
-expired). Signer, nonces, submission and the sealed state (confirmation from receipts) come with the first
-plugin that acts.
+- `Intent { key: [u8; 32], to, data, deadline_block, priority }`. An intent whose key is in flight is dropped
+  until its deadline passes. This program builds the dry-run executor (JSON lines; states new, in flight,
+  expired). Signer, nonces, submission and the sealed state (confirmation from receipts) come with the first
+  plugin that acts.
+- `Alert { key, active, severity, fields }`. The sink writes a transition only (raise, clear) as a JSON line and
+  keeps one gauge per active key on `--metrics`, so the existing Prometheus rules page on it.
+- Alerts use block time, so they replay and prove like everything else. A halted chain stops block time; the
+  existing liveness alerts cover that.
 
-`risex-funding`'s proof: over the recorded mainnet range, every `SettleFundingRate` is preceded by the plugin's
-intent for that market and interval, and no intent names an interval already settled.
+Proofs over the recorded mainnet range:
+
+- `risex-funding`: every `SettleFundingRate` is preceded by the plugin's intent for that market and interval,
+  and no intent names an interval already settled.
+- `risex-limits`: every `LimitsSynced` is preceded by an intent once TVL had moved past the threshold; the TVL
+  the plugin computes equals `getTvl()` at sampled blocks. Built only if the keeper emitted `LimitsSynced` on
+  mainnet; otherwise its row stays an example.
+- `risex-stale`, `risex-drift`: every raise and clear equals a brute-force pass over every block of the range.
 
 ### Scaling
 
@@ -164,7 +185,7 @@ following, lapped, rejoining), a worker (live, behind, resetting, dead), an inte
 | Phase | What | Who |
 |---|---|---|
 | 0 Baseline | gate numbers, source lines per crate, test list, proof outputs of `main` in one short table | this session |
-| 1 Platform | serial, one writer, in order: directory and renames (pure moves); `rise-plugin` and the `Dapp` impl; `rise-engine` out of the binary; the host from `risex-monitor` and `risex-risk` from views and monitor; generic feed frames; dry-run executor and `risex-funding`; `--partition`; docs cut | a review agent plans and reviews, a fix agent implements |
+| 1 Platform | serial, one writer, in order: directory and renames (pure moves); `rise-plugin` and the `Dapp` impl; `rise-engine` out of the binary; the host from `risex-monitor` and `risex-risk` from views and monitor; generic feed frames; the effects (dry-run executor, alert sink); `risex-funding`, `risex-stale`, `risex-drift`; the keeper in the RISEx mirror and `risex-limits`; `--partition`; docs cut | a review agent plans and reviews, a fix agent implements |
 | 2 Per crate | parallel sessions, own worktree, own crates only: rise ingest (source, order); rise storage (log, store, history); reducer (state, abi, dapp); risk (views, risk, feed, watch); engine (engine, plugin, indexer bin); bootstrap (import, layout, config); read side (index, api); verification (audit, gate, testkit) | per session: review agent review, fix agent fixes, review agent re-review |
 | 3 Cross-cutting | whole-repo review: architecture, duplication across crates, a profile of the live path | a review agent reviews, a fix agent fixes, serial |
 
@@ -195,6 +216,7 @@ Exact signatures, files inside a crate, the order of work inside a phase, which 
 
 ## Calls made without the owner (override any)
 
-The crate names and directories; `risex-funding` as the second plugin, dry-run (delist is not in v0.1.30); a
-dry-run executor only; lanes designed and not built; critical and non-critical plugins; risk's records not
+The crate names and directories; `risex-funding` as the second plugin, dry-run (delist is not in v0.1.30); the
+three plugins from the owner's ideas built in phase 1, `risex-limits` only if the keeper is live on mainnet;
+alerts on block time; a dry-run executor only; lanes designed and not built; critical and non-critical plugins; risk's records not
 made allocation-free in phase 1; the eight phase-2 groups; the docs deletion rule; no checkpoint between phases.

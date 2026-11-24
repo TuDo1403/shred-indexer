@@ -38,6 +38,22 @@ fn a_user_id_field_names_that_user() {
     assert_eq!(names(&e), vec![Named::User(7)]);
 }
 
+/// Contracts v0.1.31: a delisted market's settlement names the user whose position it closed; a proxy
+/// upgrade names no account.
+#[test]
+fn a_delisted_settlement_names_its_user_and_an_upgrade_no_one() {
+    let e = risex(R::DelistedPositionSettled(E::DelistedPositionSettled {
+        marketId: 21,
+        userId: 613,
+        ..Default::default()
+    }));
+    assert_eq!(names(&e), vec![Named::User(613)]);
+    let e = risex(R::Upgraded(E::Upgraded {
+        implementation: Address::repeat_byte(3),
+    }));
+    assert!(names(&e).is_empty());
+}
+
 #[test]
 fn an_order_id_names_its_owner() {
     // A wide id: bit 0 resting flag, bit 1 side, bits 2.. owner.

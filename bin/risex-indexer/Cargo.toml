@@ -20,7 +20,7 @@ clap = { version = "4", features = ["derive", "env"] }
 eyre = "0.6"
 futures-util = "0.3"
 mimalloc = { version = "0.1", default-features = false }
-risex-feed.workspace = true
+rise-feed.workspace = true
 rise-engine.workspace = true
 risex-abi.workspace = true
 risex-api.workspace = true

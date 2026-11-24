@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 eyre = "0.6"
 rise-plugin.workspace = true
-risex-feed.workspace = true
+rise-feed.workspace = true
 risex-state.workspace = true
 risex-views.workspace = true
 serde.workspace = true

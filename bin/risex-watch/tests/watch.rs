@@ -348,7 +348,7 @@ fn a_line_is_one_json_object_with_the_lag() {
 
 // The program against a ring.
 
-use risex_feed::{Pushed, Writer, frame::Frame};
+use rise_feed::{Pushed, Writer, frame::Frame};
 use risex_views::Publisher;
 use std::{
     path::Path,

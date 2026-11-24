@@ -25,7 +25,7 @@ use rise_source::{
         wire::{Frame, ShredNoState},
     },
 };
-use risex_feed::{Mirror, Step, Writer};
+use rise_feed::{Mirror, Step, Writer};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, Publisher, Shard, Update, record, sweep, unhealthy};
 

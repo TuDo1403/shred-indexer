@@ -14,7 +14,7 @@ use common::{
 };
 use rise_engine::run::{OnError, RunOptions};
 use rise_source::Block;
-use risex_feed::{
+use rise_feed::{
     Reader,
     frame::Frame,
     full::{full_path, read_full},

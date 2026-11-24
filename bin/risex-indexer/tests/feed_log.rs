@@ -13,7 +13,7 @@ mod common;
 
 use common::{after_tx, env, monitor_options, start_monitor, units};
 use risex_dapp::Risex;
-use risex_feed::{
+use rise_feed::{
     Mirror, Reader, Step,
     frame::{Frame, MAX_FRAME, encode},
 };

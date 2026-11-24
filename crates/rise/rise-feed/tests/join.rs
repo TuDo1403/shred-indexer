@@ -3,7 +3,7 @@
 //! an error, never a partial state.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use risex_feed::{
+use rise_feed::{
     Mirror, Opened, ReadError, Reader, Step, Writer,
     frame::{Frame, MAX_FRAME},
     full::{full_path, write_full},

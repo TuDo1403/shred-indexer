@@ -9,7 +9,7 @@ mod common;
 use common::start_monitor;
 use rise_engine::host::Host;
 use risex_dapp::Risex;
-use risex_feed::{Entry, Reader, frame::Frame};
+use rise_feed::{Entry, Reader, frame::Frame};
 use risex_indexer::monitor::MonitorOptions;
 use risex_testkit::replay_fixture;
 use risex_views::{At, Update};

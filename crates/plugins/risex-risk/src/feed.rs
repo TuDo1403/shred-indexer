@@ -11,7 +11,7 @@ use std::{
 };
 
 use rise_plugin::{At, Frame, Tap, Written};
-use risex_feed::{Pushed, Writer};
+use rise_feed::{Pushed, Writer};
 use risex_views::Update;
 
 use crate::plugin::RiskItem;
@@ -90,7 +90,7 @@ impl Tap<RiskItem> for Feed {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use rise_plugin::{At, Effects, Frame, Tap, Worker};
-    use risex_feed::{Mirror, ReadError};
+    use rise_feed::{Mirror, ReadError};
     use risex_state::position::MarginMode;
     use risex_views::{Leg, RiskRecord, Unknown, Update};
 

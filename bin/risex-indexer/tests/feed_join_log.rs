@@ -18,7 +18,7 @@ use common::{env, monitor_options, start_monitor};
 use rise_engine::host::Host;
 use rise_source::Block;
 use risex_dapp::Risex;
-use risex_feed::{
+use rise_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
     full::{full_path, read_full, write_full},

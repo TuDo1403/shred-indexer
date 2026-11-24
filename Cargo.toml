@@ -47,7 +47,7 @@ risex-abi = { path = "crates/risex/risex-abi" }
 risex-api = { path = "crates/risex/risex-api" }
 risex-config = { path = "crates/risex/risex-config" }
 risex-dapp = { path = "crates/risex/risex-dapp" }
-risex-feed = { path = "crates/rise/risex-feed" }
+rise-feed = { path = "crates/rise/rise-feed" }
 rise-engine = { path = "crates/rise/rise-engine" }
 rise-history = { path = "crates/rise/rise-history" }
 risex-import = { path = "crates/risex/risex-import" }
@@ -67,7 +67,7 @@ risex-views = { path = "crates/risex/risex-views" }
 alloy = { version = "2", default-features = false }
 # Snapshot encoding (serde mode).
 bincode = { version = "2", default-features = false, features = ["std", "serde"] }
-# The feed's ring: one file mapped into memory by the writer and by each reader (crates/rise/risex-feed/DESIGN.md).
+# The feed's ring: one file mapped into memory by the writer and by each reader (crates/rise/rise-feed/DESIGN.md).
 memmap2 = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

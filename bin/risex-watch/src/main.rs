@@ -15,7 +15,7 @@
 //! of every commit read: how many, and the median, 99th and 99.9th percentile and maximum, in microseconds.
 
 use clap::Parser;
-use risex_feed::{Mirror, Opened, ReadError, Step};
+use rise_feed::{Mirror, Opened, ReadError, Step};
 use risex_views::At;
 use risex_watch::watch::{Lag, Watcher};
 use std::{

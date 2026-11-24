@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used, unsafe_code)]
 
 use alloy::primitives::Address;
-use risex_feed::frame::{Frame, MAX_FRAME, MAX_LEGS, encode};
+use rise_feed::frame::{Frame, MAX_FRAME, MAX_LEGS, encode};
 use risex_state::position::MarginMode;
 use risex_views::{At, Leg, RiskRecord, Unknown, Update};
 use std::{

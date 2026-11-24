@@ -3919,6 +3919,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rise-feed"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "memmap2",
+ "proptest",
+ "risex-state",
+ "risex-testkit",
+ "risex-views",
+ "stateright",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "rise-history"
 version = "0.1.0"
 dependencies = [
@@ -4102,31 +4117,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "risex-feed"
-version = "0.1.0"
-dependencies = [
- "alloy",
- "memmap2",
- "proptest",
- "risex-state",
- "risex-testkit",
- "risex-views",
- "stateright",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
 name = "risex-gate"
 version = "0.1.0"
 dependencies = [
  "alloy",
  "gungraun",
+ "rise-feed",
  "rise-order",
  "rise-source",
  "rise-store",
  "risex-abi",
- "risex-feed",
  "risex-state",
  "risex-testkit",
  "risex-views",
@@ -4183,6 +4183,7 @@ dependencies = [
  "futures-util",
  "mimalloc",
  "rise-engine",
+ "rise-feed",
  "rise-history",
  "rise-log",
  "rise-order",
@@ -4193,7 +4194,6 @@ dependencies = [
  "risex-api",
  "risex-config",
  "risex-dapp",
- "risex-feed",
  "risex-import",
  "risex-index",
  "risex-layout",
@@ -4232,12 +4232,12 @@ dependencies = [
  "alloy",
  "eyre",
  "proptest",
+ "rise-feed",
  "rise-plugin",
  "rise-source",
  "rise-store",
  "risex-abi",
  "risex-dapp",
- "risex-feed",
  "risex-state",
  "risex-testkit",
  "risex-views",
@@ -4299,7 +4299,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "clap",
- "risex-feed",
+ "rise-feed",
  "risex-state",
  "risex-testkit",
  "risex-views",

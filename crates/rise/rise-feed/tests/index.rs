@@ -2,7 +2,7 @@
 //! way a reader is refused instead of guessing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use risex_feed::{
+use rise_feed::{
     Entry, Pushed, ReadError, Reader, Writer,
     frame::{Frame, MAX_FRAME},
 };

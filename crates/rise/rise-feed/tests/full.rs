@@ -2,7 +2,7 @@
 //! of a ring, written whole or not at all, and read only when it checks.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use risex_feed::{
+use rise_feed::{
     ReadError,
     frame::Frame,
     full::{FullSet, full_path, read_full, write_full},

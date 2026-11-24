@@ -3,7 +3,7 @@
 //! until the writer laps it rejoins, says so, and goes on, or, with `--no-rejoin`, exits 1 as before.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use risex_feed::{
+use rise_feed::{
     Mirror, ReadError, Reader, Writer,
     frame::Frame,
     full::{full_path, write_full},

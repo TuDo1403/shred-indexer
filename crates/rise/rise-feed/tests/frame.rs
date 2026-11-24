@@ -4,7 +4,7 @@
 
 use alloy::primitives::{Address, I256, U256};
 use proptest::{prelude::*, test_runner::TestRunner};
-use risex_feed::frame::{EncodeError, Frame, MAX_FRAME, MAX_LEGS, Malformed, decode, encode};
+use rise_feed::frame::{EncodeError, Frame, MAX_FRAME, MAX_LEGS, Malformed, decode, encode};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},

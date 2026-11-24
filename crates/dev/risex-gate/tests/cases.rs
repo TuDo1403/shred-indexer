@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-use risex_feed::Step;
+use rise_feed::Step;
 use risex_gate::{CASES, FeedReplay, MonitorReplay, Reduce};
 use risex_state::margin::Health;
 use risex_views::{Verdict, sweep, unhealthy};

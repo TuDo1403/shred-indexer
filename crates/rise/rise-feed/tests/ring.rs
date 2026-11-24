@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use alloy::primitives::{Address, I256, U256};
-use risex_feed::{
+use rise_feed::{
     Pushed, ReadError, Reader, Writer,
     frame::{Frame, MAX_FRAME, MAX_LEGS},
 };

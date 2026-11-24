@@ -18,7 +18,7 @@ use rise_engine::live::Live;
 use rise_engine::run::{OnError, RunOptions};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
-use risex_feed::{Mirror, Step};
+use rise_feed::{Mirror, Step};
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;

@@ -20,7 +20,7 @@ use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 use risex_dapp::{Exact, Risex, write_jsonl};
-use risex_feed::full::{full_path, write_full};
+use rise_feed::full::{full_path, write_full};
 use risex_state::state::State;
 use serde::Serialize;
 use std::collections::BTreeMap;

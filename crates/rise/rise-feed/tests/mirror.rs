@@ -2,7 +2,7 @@
 //! every block, and the same changes at every commit, the opening set's included.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use risex_feed::{Mirror, Step, Writer};
+use rise_feed::{Mirror, Step, Writer};
 use risex_state::state::State;
 use risex_views::{At, Change, Publisher, Shard, Update};
 

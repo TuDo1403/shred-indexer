@@ -5,9 +5,9 @@
 
 mod common;
 
-use common::{after_tx, risk, start_monitor, units};
+use common::{after_tx, risk, start_monitor, units, write_full};
 use rise_engine::host::HostReport;
-use rise_feed::{Mirror, ReadError, Reader, Step, frame::Frame};
+use rise_feed::{Mirror, ReadError, Reader, Step, frame::Frame, full::full_path};
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_risk::{RING_ID, Risk, RiskItem, RiskReport, RiskWorker, mirror_worker};
@@ -301,15 +301,20 @@ fn a_ring_of_another_run_is_refused_by_an_old_mirror() {
 }
 
 /// The doubt a run that went on past a cause is in after a rollback begins at the cause, and every reader holds
-/// it: the workers, the consumer (the commits carry it) and a follower of the ring, though each held the doubt of
-/// the earlier failure before.
+/// it where it reads one: the workers, the consumer (its doubt lines and its commits), a follower of the ring at
+/// the end of what is written, and a reader that joins after the rollback, though each held the doubt of the
+/// earlier failure before.
 #[test]
-fn a_rollback_in_a_condemned_run_leaves_the_workers_and_a_follower_at_the_cause() {
+fn a_rollback_in_a_condemned_run_leaves_the_workers_a_follower_a_joiner_and_the_consumer_at_the_cause()
+ {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("updates.ring");
+    let out = dir.path().join("out.jsonl");
     let (state, _) = replay_fixture(100);
     let mut state = Risex::new(state);
-    let mut monitor = start_monitor(&options(&path, 1, true), &mut state).unwrap();
+    let mut opts = options(&path, 1, true);
+    opts.out = Some(out.clone());
+    let mut monitor = start_monitor(&opts, &mut state).unwrap();
     let mut mirror = Mirror::open(&path, RING_ID, mirror_worker(true)).unwrap();
     drain(&mut mirror);
     // A reducer error at one transaction opens a doubt; the run then goes on past a cause at another.
@@ -327,5 +332,31 @@ fn a_rollback_in_a_condemned_run_leaves_the_workers_and_a_follower_at_the_cause(
         Some(cause),
         "the follower"
     );
+    // A joiner after the rollback starts from a block start, which records the doubt in force.
+    monitor.before_tx(&state, 7);
+    after_tx(
+        &mut monitor,
+        &mut state,
+        false,
+        At { block: 7, tx: 0 },
+        None,
+    );
+    let run = mirror.reader().run_id();
+    write_full(&full_path(&path), run, 6, &state.state).unwrap();
+    let joined = Mirror::join(&path, RING_ID, Duration::ZERO, mirror_worker(true)).unwrap();
+    assert_eq!(joined.worker().shard().suspect(), Some(cause), "the joiner");
     monitor.finish();
+    // The consumer's last word on the doubt is the cause, and it was never told the doubt was over.
+    let doubts: Vec<serde_json::Value> = std::fs::read_to_string(&out)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| line.get("suspect").cloned())
+        .collect();
+    let last = doubts.last().unwrap();
+    assert_eq!(
+        (last["block"].as_u64(), last["tx"].as_u64()),
+        (Some(5), Some(9))
+    );
+    assert!(doubts.iter().all(|doubt| !doubt.is_null()), "{doubts:?}");
 }

@@ -303,11 +303,11 @@ pub trait Observer<D: Dapp>: Send { /* the Monitor call surface the pending side
 ### Task 8: The host; `risex-risk`
 
 **Files:** create `crates/rise/rise-engine/src/host/{mod.rs,runner.rs,outbox.rs,batch.rs}` (from
-`risex-monitor`'s `monitor.rs`, `runner.rs`, generic over `P: Plugin<D>`), `crates/plugins/risex-risk` (from
-`risex-views`: `publish.rs` → `plugin.rs`, `shard.rs` → `worker.rs`, `wake.rs`, `risk.rs`; from `risex-monitor`:
-`consumer.rs` → the risk worker's `Output` and its JSON line); delete `crates/risex/risex-monitor` and
-`Observer`. `risex-views` keeps `account.rs`, `market.rs`, `sweep.rs` and makes `LegInput`, `gather`, `stored`
-public for `risex-risk`.
+`risex-monitor`'s `monitor.rs`, `runner.rs`, generic over `P: Plugin<D>`, with a per-plugin frame sink the host
+calls on the pending thread), `crates/plugins/risex-risk` (`Risk` over `risex-views`'s `Publisher`, `RiskWorker`
+over its `Shard`; from `risex-monitor`: `consumer.rs` → the risk worker's `Output` and its JSON line, `feed.rs` →
+the sink that writes the ring); delete `crates/risex/risex-monitor` and `Observer`. `publish.rs`, `shard.rs`,
+`wake.rs` and `risk.rs` stay in `risex-views` until task 9, because `risex-feed` still names their types.
 
 **Interfaces:**
 - Produces: `Host<D>::start(plugins: Vec<Box<dyn Hosted<D>>>, opts: &HostOptions, d: &mut D)` and the same
@@ -321,9 +321,8 @@ public for `risex-risk`.
   sealed through), per-plugin extract histograms. A worker's state is one `enum { Live, Behind, Resetting, Dead }`
   with one transition function, held to today's `monitor_shards` tests.
 
-- [ ] **Step 1:** The monitor tests move to the host and the plugin: `risex-views/tests/monitor*.rs`,
-  `wake.rs`, `shard_read.rs`, `risk.rs` to `crates/plugins/risex-risk/tests/`; `bin/risex-indexer/tests/monitor*.rs`
-  keep their names. Fail to compile.
+- [ ] **Step 1:** The monitor tests move to the host and the plugin: `risex-views/tests/monitor*.rs` to
+  `crates/plugins/risex-risk/tests/`; `bin/risex-indexer/tests/monitor*.rs` keep their names. Fail to compile.
 - [ ] **Step 2:** Write the host and the plugin. Remove the duplicates the inventory found: one `shard_of`
   (drop `% runners.len()`), one `Message::Full` builder, one `Reset` arm, one pending-notes counter (the host's).
 - [ ] **Step 3:** Proofs 3a, 3b (1, 2, 4 shards, `RISEX_MONITOR_ROLLBACKS=50`, with and without wake), 3c,
@@ -334,7 +333,11 @@ public for `risex-risk`.
 **Files:** `crates/rise/risex-feed` → `crates/rise/rise-feed`; `frame.rs` keeps the header and control frames,
 the record and market codec moves to `crates/plugins/risex-risk/src/codec.rs` (`impl Codec for RiskItem`);
 `mirror.rs` becomes `Mirror<W: Worker>`; `full.rs` takes the frames from a fresh plugin's `full` on the sealed
-clone; `bin/risex-watch` uses `Mirror<RiskWorker>`; `risex-gate` cases 11 and 12 follow (names kept).
+clone; `bin/risex-watch` uses `Mirror<RiskWorker>`; `risex-gate` cases 11 and 12 follow (names kept). Once
+`rise-feed` names none of them, `risex-views`'s `publish.rs` → `risex-risk`'s `plugin.rs`, `shard.rs` → `worker.rs`,
+`wake.rs` and `risk.rs` move as pure moves with their tests (`wake.rs`, `shard_read.rs`, `risk.rs`), and
+`risex-views` makes `LegInput`, `gather`, `stored` public for `risex-risk`; the risk sink becomes `rise-feed`'s
+writer driven by the plugin's `Codec`.
 
 **Interfaces:** frame header byte 5 is the plugin id (risk = 0, so its bytes and ring `VERSION` 2 are
 unchanged); `decode` refuses an id the reader was not opened for with `ReadError::Unsupported`. One ring per

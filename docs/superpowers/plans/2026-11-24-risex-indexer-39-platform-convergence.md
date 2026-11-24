@@ -24,7 +24,7 @@ gungraun + Valgrind (gate, in a Linux container), proptest, nextest.
 - Commits: `git -c commit.gpgsign=false commit`; first line `type(scope): subject`, ≤ 100 characters, no full
   stop; no `Co-Authored-By` or `Generated with` line. Nothing is pushed.
 - Binary names `shred-indexer`, `risex-audit`, `feed-watch`, their CLI flags, `deploy/`, snapshot bytes and
-  `REVISION` stay, except where a task says otherwise (task 12 bumps `REVISION`).
+  `REVISION` stay, except where a task says otherwise (task 14 bumps `REVISION`).
 - `crates/rise/*` never depends on `crates/risex/*` or `crates/plugins/*`; a plugin never depends on
   `rise-engine`. `rise-order`, `rise-plugin`, `risex-state`, `risex-views` and every plugin's extract half
   open no file, thread, socket or clock.
@@ -224,7 +224,7 @@ every user of `risex_reducer` (`bin/risex-indexer`, `bin/risex-audit`).
 - Consumes: `rise_plugin::{Dapp, Applied}` (task 3).
 - Produces: `risex_dapp::{Risex, Exact, Words, shred_words, ErrorRow, UndecodableRow, InexactRow, write_jsonl}`.
   `Risex::apply` (the `Dapp` method) = today's `Reducer::apply` then `Exact::at_shred_end` when `words` is
-  `Some` and an `Exact` is loaded (`Risex::with_exact(exact)`); `Applied::errors` = the error rows it added.
+  `Some` and an `Exact` is loaded (`Risex::with_exact(exact)`); `Applied::errors` = the increase of the error counter (today's `failed`; rows are capped, the counter is not).
   `stand_in` = `Risex::new(State::new(self.state.contracts()))`; `copy_for` = today's `copy_for_pending`.
   `rise_order::Apply` stays implemented for `Risex` (the `Follower` reference model uses it).
 
@@ -442,7 +442,7 @@ zero amount left out. `merkle.rs`: OpenZeppelin `StandardMerkleTree` for `(addre
 **Files:** `crates/rise/rise-engine/src/host/mod.rs`, `main.rs`, `serve_cmd.rs` (`PARTITION`).
 
 **Interfaces:** a process owns route keys with `key % N == K`; `note` results for keys it does not own are
-dropped before `extract`; `Route::All` records go to every worker.
+dropped before `extract`; `Route::All` records go to every worker. Within a partition a key goes to worker `(key / N) % S`.
 
 - [ ] **Step 1: Failing test** `two_partitions_together_equal_one` (Review Focus 5) over the fixture.
 - [ ] **Step 2:** Implement.

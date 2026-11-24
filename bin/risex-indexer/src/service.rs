@@ -1,0 +1,317 @@
+//! The service loop of `shred-indexer serve`: decide how to begin, import or run, and after a stop on a cause
+//! decide again. It never ends the process because of a cause: it parks (stays up, says why, waits to be told to
+//! stop) or, when the setting and the budget allow, imports the chain's state again and goes on.
+//!
+//! The loop knows nothing of networks. What it needs from the outside is an [`Engine`]: import the chain's state,
+//! and run from a state. The binary's engine does both against the endpoints; the tests' does both against the
+//! run tests' fixtures. The signals are a counter that `main` raises at every SIGTERM or Ctrl-C (see
+//! [`counted`]): the first asks for an end, in whatever phase.
+
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::SystemTime,
+};
+
+use eyre::WrapErr;
+use risex_history::{Coverage, Stop};
+use tokio::sync::watch;
+use tracing::{error, info, warn};
+
+use crate::{
+    recovery::{Begin, Budget, Policy, begin},
+    run::{RunReport, Stopped},
+    start::{Start, find_start},
+};
+
+/// Resolves once `signals` has counted `n` reasons to stop.
+pub async fn counted(mut signals: watch::Receiver<u32>, n: u32) {
+    // The counting task never ends; if it did, stopping is the safe answer.
+    let _ = signals.wait_for(|count| *count >= n).await;
+}
+
+/// The data directory's layout: everything a run writes, under one path.
+#[derive(Debug, Clone)]
+pub struct DataDir(pub PathBuf);
+
+impl DataDir {
+    /// The event log: its segments, anchors, history snapshots, stops (`coverage.json`) and index.
+    pub fn log(&self) -> PathBuf {
+        self.0.join("log")
+    }
+
+    /// The indexer's own snapshot: read at the start, written every few minutes and at the end.
+    pub fn snapshot(&self) -> PathBuf {
+        self.0.join("state.snap")
+    }
+
+    /// The reports: `errors.jsonl`, `inexact.jsonl`, the monitor's verdicts, the last run's report.
+    pub fn out(&self) -> PathBuf {
+        self.0.join("out")
+    }
+
+    /// The imports after a stop, counted ([`Budget`]).
+    pub fn recovery(&self) -> PathBuf {
+        self.0.join("recovery.json")
+    }
+
+    /// Whether the directory is truly empty as far as a start is concerned: no snapshot and nothing in the log
+    /// directory but the lock this process holds. Anything unreadable counts as something there: an import
+    /// must never be the answer to a directory that could not be looked at.
+    pub fn is_empty(&self) -> bool {
+        if self.snapshot().exists() {
+            return false;
+        }
+        match std::fs::read_dir(self.log()) {
+            Ok(mut entries) => entries.all(|entry| entry.is_ok_and(|e| e.file_name() == "LOCK")),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Keeps the snapshot of a state that stopped as `state.snap.stopped-<block>`, as a link (a copy where a link
+    /// cannot be made), before an import replaces it. One already kept for that stop stays.
+    fn keep_aside(&self, stop: &Stop) -> std::io::Result<()> {
+        let (from, mut to) = (self.snapshot(), self.snapshot().into_os_string());
+        to.push(format!(".stopped-{}", stop.block));
+        let to = PathBuf::from(to);
+        if !from.exists() || to.exists() {
+            return Ok(());
+        }
+        std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(drop))
+    }
+}
+
+/// What the process is doing, as `/healthz` and the metrics say it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// Deciding how to begin.
+    #[default]
+    Starting,
+    /// Importing the chain's state; `reimport` when it is the repair of a stop.
+    Importing {
+        /// Whether this import follows a stop on a cause.
+        reimport: bool,
+    },
+    /// The run is going (catching up or following; `/healthz` judges that from the run's own figures).
+    Running,
+    /// Not running, and why: a stop on a cause, or a start that needs a person. The process waits to be told to
+    /// stop.
+    Parked(String),
+}
+
+/// What the loop tells the listener: the phase, and how many re-imports this process has made.
+#[derive(Debug, Default)]
+pub struct Service {
+    phase: Mutex<Phase>,
+    reimports: AtomicU64,
+}
+
+impl Service {
+    /// The phase now.
+    pub fn phase(&self) -> Phase {
+        self.phase.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    /// Re-imports begun by this process.
+    pub fn reimports(&self) -> u64 {
+        self.reimports.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, phase: Phase) {
+        if let Ok(mut slot) = self.phase.lock() {
+            *slot = phase;
+        }
+    }
+}
+
+/// What the loop needs from outside.
+pub trait Engine {
+    /// Imports the chain's state at its newest block into the data directory's snapshot and starts from it. A
+    /// future that is dropped (the process was told to stop) leaves the snapshot as it was.
+    fn import(&mut self) -> impl Future<Output = eyre::Result<Start>>;
+
+    /// Runs from `start` until `signals` count a reason to stop, or until the run ends itself.
+    fn run(
+        &mut self,
+        start: Start,
+        signals: watch::Receiver<u32>,
+    ) -> impl Future<Output = eyre::Result<RunReport>>;
+}
+
+/// The state on disk, what the start table makes of it, and the budget it was made with.
+async fn decide(data: &DataDir, policy: Policy) -> eyre::Result<(Option<Start>, Begin)> {
+    let (own, log) = (data.snapshot(), data.log());
+    let found = {
+        let (own, log) = (own.clone(), log.clone());
+        tokio::task::spawn_blocking(move || find_start(Some(&own), Some(&log)))
+            .await
+            .wrap_err("choosing the starting state")??
+    };
+    let stops = Coverage::load(&log)
+        .wrap_err("reading the recorded stops")?
+        .stops()
+        .to_vec();
+    let budget = Budget::load(&data.recovery())?;
+    let how = begin(
+        found.as_ref().map(|start| start.header.block),
+        data.is_empty(),
+        &stops,
+        policy,
+        &budget,
+        SystemTime::now(),
+    );
+    Ok((found, how))
+}
+
+/// Stays up, saying `why`, until told to stop.
+async fn park(service: &Service, signals: &watch::Receiver<u32>, why: String) -> u8 {
+    error!(%why, "parked: the service stays up and runs nothing");
+    service.set(Phase::Parked(why));
+    counted(signals.clone(), 1).await;
+    info!("told to stop while parked");
+    0
+}
+
+/// How an import ended.
+enum Imported {
+    Start(Box<Start>),
+    /// The process was told to stop while it ran.
+    Signalled,
+    Failed(String),
+}
+
+/// Imports through `engine`, ending early if the process is told to stop. A failed import is returned, not
+/// retried: it is the most expensive thing the service does, and may fail for a cause (a market whose book
+/// cannot be read) that a retry meets again.
+async fn import<E: Engine>(
+    engine: &mut E,
+    service: &Service,
+    signals: &watch::Receiver<u32>,
+    reimport: bool,
+) -> Imported {
+    service.set(Phase::Importing { reimport });
+    tokio::select! {
+        result = engine.import() => match result {
+            Ok(start) => Imported::Start(Box::new(start)),
+            Err(error) => Imported::Failed(format!("the import failed: {error:#}")),
+        },
+        () = counted(signals.clone(), 1) => Imported::Signalled,
+    }
+}
+
+/// `Stopped` as the sentence `/healthz` and the log give.
+fn describe(stop: &Stop) -> String {
+    format!("stopped on a cause at block {}: {}", stop.block, stop.cause)
+}
+
+/// Runs the service: the exit code of the process when it ends. Ends with 0 when told to stop (in any phase),
+/// and otherwise only when the run ended itself without a cause (a lost source, an error): the code is then
+/// the run's own, and the next start resumes from what the run left.
+pub async fn serve<E: Engine>(
+    engine: &mut E,
+    data: &DataDir,
+    policy: Policy,
+    service: &Service,
+    signals: watch::Receiver<u32>,
+) -> eyre::Result<u8> {
+    // The cause the last run ended on, so that a decision to resume right after it is not trusted: it would
+    // run into the same cause at once, for ever.
+    let mut caused: Option<Stopped> = None;
+    loop {
+        if *signals.borrow() > 0 {
+            return Ok(0);
+        }
+        service.set(Phase::Starting);
+        let (found, how) = match decide(data, policy).await {
+            Ok(decided) => decided,
+            Err(error) => {
+                let why = format!("the start cannot be decided: {error:#}");
+                return Ok(park(service, &signals, why).await);
+            }
+        };
+        let start = match (how, found) {
+            (Begin::Resume, Some(start)) => {
+                if let Some(cause) = &caused {
+                    let why = format!(
+                        "stopped on a cause at block {}: {}; the state on disk is not below it, so a run would only meet it again",
+                        cause.block, cause.cause
+                    );
+                    return Ok(park(service, &signals, why).await);
+                }
+                start
+            }
+            (Begin::Import, _) => match import(engine, service, &signals, false).await {
+                Imported::Start(start) => *start,
+                Imported::Signalled => return Ok(0),
+                Imported::Failed(why) => return Ok(park(service, &signals, why).await),
+            },
+            (Begin::ReimportAfter { stop }, _) => {
+                match reimport(engine, data, service, &signals, &stop).await {
+                    Ok(Imported::Start(start)) => *start,
+                    Ok(Imported::Signalled) => return Ok(0),
+                    Ok(Imported::Failed(why)) => return Ok(park(service, &signals, why).await),
+                    Err(error) => {
+                        let why = format!(
+                            "{}; the re-import could not begin: {error:#}",
+                            describe(&stop)
+                        );
+                        return Ok(park(service, &signals, why).await);
+                    }
+                }
+            }
+            (Begin::Park { stop }, _) => return Ok(park(service, &signals, describe(&stop)).await),
+            (Begin::Refuse, _) | (Begin::Resume, None) => {
+                let why = "the data directory holds a log or other files and no state to start from; not importing over them".into();
+                return Ok(park(service, &signals, why).await);
+            }
+        };
+        service.set(Phase::Running);
+        let report = engine.run(start, signals.clone()).await?;
+        if let Some(stopped) = report.stopped_on {
+            error!(block = stopped.block, tx = %stopped.tx_hash, cause = %stopped.cause, "the run stopped on a cause");
+            caused = Some(stopped);
+            continue;
+        }
+        if *signals.borrow() > 0 {
+            info!(
+                blocks = report.blocks,
+                end_block = report.end_block,
+                "stopped"
+            );
+            return Ok(0);
+        }
+        // Ended by itself, not on a cause: not the loop's to repair. The state it left resumes at the next start.
+        warn!(
+            code = report.exit_code(),
+            "the run ended without being told to and without a cause"
+        );
+        return Ok(report.exit_code().max(1));
+    }
+}
+
+/// The repair of a stop: counts the import in the budget, keeps the stopped state aside, imports. The
+/// budget is written first, so that an import that never ends is spent all the same.
+async fn reimport<E: Engine>(
+    engine: &mut E,
+    data: &DataDir,
+    service: &Service,
+    signals: &watch::Receiver<u32>,
+    stop: &Stop,
+) -> eyre::Result<Imported> {
+    let mut budget = Budget::load(&data.recovery())?;
+    budget.record(&data.recovery(), SystemTime::now())?;
+    data.keep_aside(stop)
+        .wrap_err("keeping the stopped state aside")?;
+    service.reimports.fetch_add(1, Ordering::Relaxed);
+    error!(
+        block = stop.block,
+        cause = %stop.cause,
+        imports_in_the_last_day = budget.len(),
+        "importing the chain's state again after a stop on a cause"
+    );
+    Ok(import(engine, service, signals, true).await)
+}

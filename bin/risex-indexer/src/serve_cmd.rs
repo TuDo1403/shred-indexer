@@ -10,6 +10,7 @@ use std::{net::SocketAddr, path::PathBuf};
 
 use clap::{ArgAction, Args};
 use eyre::bail;
+use risex_indexer::service::DataDir;
 use url::Url;
 
 use crate::{OnError, RunArgs};
@@ -52,27 +53,6 @@ fn environment(name: &str) -> Result<Environment, String> {
                 known.join(", ")
             )
         })
-}
-
-/// The data directory's layout: everything a run writes, under one path.
-#[derive(Debug, Clone)]
-pub(crate) struct DataDir(pub(crate) PathBuf);
-
-impl DataDir {
-    /// The event log: its segments, anchors, history snapshots, stops (`coverage.json`) and index.
-    pub(crate) fn log(&self) -> PathBuf {
-        self.0.join("log")
-    }
-
-    /// The indexer's own snapshot: read at the start, written every few minutes and at the end.
-    pub(crate) fn snapshot(&self) -> PathBuf {
-        self.0.join("state.snap")
-    }
-
-    /// The reports: `errors.jsonl`, `inexact.jsonl`, the monitor's verdicts, the last run's report.
-    pub(crate) fn out(&self) -> PathBuf {
-        self.0.join("out")
-    }
 }
 
 /// `shred-indexer serve`.

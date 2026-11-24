@@ -10,7 +10,7 @@ use rise_engine::host::HostReport;
 use rise_feed::{Mirror, ReadError, Reader, Step, frame::Frame};
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
-use risex_risk::{RING_ID, RiskItem, RiskReport, RiskWorker, mirror_worker};
+use risex_risk::{RING_ID, Risk, RiskItem, RiskReport, RiskWorker, mirror_worker};
 use risex_testkit::{reference_units, replay_fixture, scale_mark};
 use risex_views::At;
 use std::{
@@ -298,4 +298,34 @@ fn a_ring_of_another_run_is_refused_by_an_old_mirror() {
     let second = start_monitor(&options(&path, 1, true), &mut state).unwrap();
     assert!(matches!(mirror.step(), Err(ReadError::OtherRun)));
     second.finish();
+}
+
+/// The doubt a run that went on past a cause is in after a rollback begins at the cause, and every reader holds
+/// it: the workers, the consumer (the commits carry it) and a follower of the ring, though each held the doubt of
+/// the earlier failure before.
+#[test]
+fn a_rollback_in_a_condemned_run_leaves_the_workers_and_a_follower_at_the_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates.ring");
+    let (state, _) = replay_fixture(100);
+    let mut state = Risex::new(state);
+    let mut monitor = start_monitor(&options(&path, 1, true), &mut state).unwrap();
+    let mut mirror = Mirror::open(&path, RING_ID, mirror_worker(true)).unwrap();
+    drain(&mut mirror);
+    // A reducer error at one transaction opens a doubt; the run then goes on past a cause at another.
+    let (failed, cause) = (At { block: 5, tx: 1 }, At { block: 5, tx: 9 });
+    after_tx(&mut monitor, &mut state, true, failed, None);
+    monitor.condemned(&state, cause);
+    drain(&mut mirror);
+    assert_eq!(mirror.worker().shard().suspect(), Some(failed));
+    monitor.rolled_back(&state, At { block: 6, tx: 0 });
+    drain(&mut mirror);
+    let held = monitor.probe::<Risk, _>(|worker: &RiskWorker| worker.shard().suspect());
+    assert_eq!(held, [Some(cause)], "the workers");
+    assert_eq!(
+        mirror.worker().shard().suspect(),
+        Some(cause),
+        "the follower"
+    );
+    monitor.finish();
 }

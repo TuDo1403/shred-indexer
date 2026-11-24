@@ -447,10 +447,10 @@ impl<D: Dapp> Host<D> {
         }
     }
 
-    /// Pending was replaced by the sealed state. A doubt ends with the state it was about, so the workers are told it
-    /// settled; but a condemned run's doubt outlives a rollback (the restored state is as spoiled by the cause),
-    /// and then every reader, the workers, the tap and the consumer, is told the doubt in force and none of them
-    /// that it settled.
+    /// Pending was replaced by the sealed state. A doubt ends with the state it was about, so the workers and the tap
+    /// are told it settled; but a condemned run's doubt outlives a rollback (the restored state is as spoiled by
+    /// the cause), and then they are told it again at the cause, after the settling, and the consumer, whose
+    /// commits carry the doubt in force, is told no settling at all.
     pub fn rolled_back(&mut self, d: &D, at: At) {
         self.trust.rolled_back(true);
         let cx = self.cx(at);

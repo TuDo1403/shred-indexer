@@ -335,7 +335,8 @@ fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
-fn a_rollback_settles_the_doubt_unless_the_run_was_condemned_and_every_reader_is_told_alike() {
+fn a_rollback_settles_the_doubt_and_a_condemned_run_begins_it_again_at_its_cause_for_every_reader()
+{
     let (workers, tap) = rolled_back(false);
     assert_eq!(
         workers,
@@ -349,7 +350,8 @@ fn a_rollback_settles_the_doubt_unless_the_run_was_condemned_and_every_reader_is
         ]
     );
     assert_eq!(tap, workers);
-    // The cause is still in force after the rollback: the doubt is told again, not settled.
+    // The cause is still in force after the rollback: the doubt is settled and begins again at the cause, so that a
+    // reader that held another doubt holds this one.
     let (workers, tap) = rolled_back(true);
     assert_eq!(
         workers,
@@ -360,6 +362,7 @@ fn a_rollback_settles_the_doubt_unless_the_run_was_condemned_and_every_reader_is
             "suspect 5.0",
             "commit 5.0",
             "record 0",
+            "settled",
             "suspect 5.0",
             "commit 6.0"
         ]

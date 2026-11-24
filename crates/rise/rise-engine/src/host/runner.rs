@@ -463,11 +463,14 @@ where
         for record in records.drain(..) {
             self.emit(Frame::Record(record), cx, &mut checked);
         }
-        match (step, cx.suspect) {
-            // A rollback in a condemned run: the doubt is still in force.
-            (Step::RolledBack, Some(at)) => self.emit(Frame::Suspect(at), cx, &mut checked),
-            (Step::RolledBack | Step::Settled, _) => self.emit(Frame::Settled, cx, &mut checked),
-            _ => {}
+        if matches!(step, Step::RolledBack | Step::Settled) {
+            self.emit(Frame::Settled, cx, &mut checked);
+        }
+        // A rollback in a condemned run: the restored state is as spoiled by the cause, so the doubt begins again
+        // there, after the settling. A reader that held the doubt of an earlier failure holds this one, as the
+        // consumer does, which a `Suspect` alone does not give it (it keeps the first).
+        if let (Step::RolledBack, Some(at)) = (step, cx.suspect) {
+            self.emit(Frame::Suspect(at), cx, &mut checked);
         }
         self.emit(Frame::Commit(cx.at), cx, &mut checked);
         self.out = records;

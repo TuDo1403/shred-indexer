@@ -595,6 +595,7 @@ where
     fn finish(mut self: Box<Self>, into: &mut Totals) {
         let mut workers = Vec::new();
         let mut outboxes = Vec::new();
+        let mut ended = 0;
         for runner in std::mem::take(&mut self.workers) {
             match runner {
                 Runner::Direct(direct) => {
@@ -615,6 +616,7 @@ where
                         outboxes.push(outbox);
                     } else {
                         into.report.panicked += 1;
+                        ended += 1;
                     }
                 }
             }
@@ -637,6 +639,7 @@ where
                 self.counts.shard_resets,
                 self.counts.shards_dead,
             ),
+            ended,
         );
         for outbox in outboxes {
             into.add_outbox(outbox);

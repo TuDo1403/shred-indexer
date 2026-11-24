@@ -10,7 +10,10 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use rise_engine::host::{Host, HostOptions, Slot, SlotOptions, Tap, Written};
+use rise_engine::{
+    glue::Sound,
+    host::{Host, HostOptions, Slot, SlotOptions, Tap, Written},
+};
 use rise_plugin::{
     Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Plugin, Route, Severity, TxView, Worker,
 };
@@ -427,6 +430,28 @@ fn a_rollback_settles_the_doubt_and_a_condemned_run_begins_it_again_at_its_cause
         ]
     );
     assert_eq!(tap, workers);
+}
+
+/// A plugin that is not critical loses a worker and the run goes on: nothing ends it, the plugin's report says
+/// how many of its workers ended, and the run is no longer sound.
+#[test]
+fn a_dead_worker_of_a_plugin_that_is_not_critical_does_not_end_the_run() {
+    let (mut host, mut dapp, log) = dying::<false>();
+    for index in 0..20 {
+        tx(&mut dapp, &mut host, 1, index);
+        assert_eq!(host.dead(), None, "the run is not ended by it");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let report = host.finish();
+    // The worker that lived took the frames that came after the other one ended: count 20 is even.
+    assert!(
+        seen(&log).contains(&"record 20".to_string()),
+        "{:?}",
+        seen(&log)
+    );
+    assert_eq!(report.plugins.len(), 1);
+    assert_eq!(report.plugins[0].dead, 1);
+    assert!(!report.sound());
 }
 
 /// Raises, for the count it was last told: `odd` for the count when it is odd, `seen` once there is a count,

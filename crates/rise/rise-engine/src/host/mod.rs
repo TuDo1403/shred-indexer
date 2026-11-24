@@ -105,10 +105,12 @@ impl Totals {
         extract: &Histogram,
         publish: &Histogram,
         (overflows, resets, dead): (u64, u64, u64),
+        ended: u64,
     ) {
         self.report.plugins.push(PluginReport {
             name,
             extract: extract.summary(),
+            dead: ended,
         });
         self.publish.merge(publish);
         self.report.shard_overflows += overflows;
@@ -179,6 +181,9 @@ pub struct PluginReport {
     pub name: &'static str,
     /// The time of one extract, which a batch shares between its transactions.
     pub extract: Summary,
+    /// Worker threads of the plugin that ended while the run went on. Of a plugin that is not critical the run
+    /// goes on without them, and is not sound.
+    pub dead: u64,
 }
 
 /// What the host did.

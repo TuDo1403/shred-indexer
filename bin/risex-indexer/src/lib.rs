@@ -7,7 +7,6 @@ pub mod companions;
 pub mod glue;
 mod grid;
 pub mod import;
-pub mod metrics;
 mod options;
 mod pending;
 pub mod run;
@@ -16,8 +15,7 @@ mod sealed;
 pub mod serve;
 pub mod service;
 pub mod start;
-pub mod status;
 mod storage;
 
-pub use rise_engine::{ahead, drive, follow, latency, recovery};
+pub use rise_engine::{ahead, drive, follow, latency, metrics, recovery, status};
 pub use risex_monitor::monitor;

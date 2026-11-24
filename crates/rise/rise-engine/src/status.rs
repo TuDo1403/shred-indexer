@@ -15,7 +15,7 @@ use std::{
 use rise_log::LogStats;
 use rise_source::shred::StreamStats;
 
-use rise_engine::{glue::Audit, live::Live, progress::Progress};
+use crate::{glue::Audit, live::Live, progress::Progress};
 
 use crate::drive::DriveTick;
 
@@ -114,6 +114,7 @@ pub struct Status {
     /// Replaced at the tick. A reader holds the lock only to clone the pointer; the tick does not wait for it
     /// (see [`Status::tick`]).
     ticked: Mutex<Option<Arc<Ticked>>>,
+    /// What the sealed side counts for the readers.
     pub sealed: SealedCounters,
 }
 

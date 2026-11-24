@@ -3,6 +3,7 @@
 pub mod ahead;
 pub mod drive;
 pub mod follow;
+pub mod glue;
 pub mod latency;
 pub mod live;
 pub mod progress;

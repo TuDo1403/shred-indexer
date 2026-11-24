@@ -138,6 +138,11 @@ impl Monitor {
         self.changes()
     }
 
+    /// How many transactions were noted since the last flush: the host's batch count.
+    pub const fn pending_notes(&self) -> usize {
+        self.noted
+    }
+
     /// Notes what the transaction just applied to `state` touched, publishing nothing.
     pub fn note_tx(&mut self, state: &mut State, errors: bool, block: u64) {
         self.seq += 1;

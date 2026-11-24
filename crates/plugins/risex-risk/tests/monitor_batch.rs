@@ -34,11 +34,11 @@ fn an_account_touched_ten_times_in_a_batch_is_folded_once() {
         s.set_balance(USDC, USER, I256::try_from((100 - n) * W).unwrap());
         monitor.note_tx(&mut s, false, 1);
     }
-    assert_eq!(monitor.risk.pending_notes(), 10);
+    assert_eq!(monitor.pending_notes(), 10);
     assert_eq!(monitor.folds, 0, "noting publishes nothing");
     monitor.flush(&s);
     assert_eq!(monitor.folds, 1, "one record for ten transactions");
-    assert_eq!(monitor.risk.pending_notes(), 0);
+    assert_eq!(monitor.pending_notes(), 0);
     assert_equals_sweep(&monitor, &s);
     // The old way folds it ten times.
     let mut s = base(100 * W);
@@ -109,12 +109,12 @@ fn a_rollback_with_notes_unflushed_republishes_them() {
     assert_eq!(monitor.units().len(), 1);
     scale_mark(&mut s, M, 80, 100);
     monitor.note_tx(&mut s, false, 1);
-    assert_eq!(monitor.risk.pending_notes(), 1);
+    assert_eq!(monitor.pending_notes(), 1);
     // Pending is replaced by sealed.
     let mut restored = sealed;
     restored.report_touched(true);
     monitor.rolled_back(&restored);
-    assert_eq!(monitor.risk.pending_notes(), 0);
+    assert_eq!(monitor.pending_notes(), 0);
     assert_equals_sweep(&monitor, &restored);
     assert!(monitor.units().is_empty());
 }
@@ -179,7 +179,7 @@ fn replay(batch: usize, blocks: usize, stride: usize) -> usize {
             checks += 1;
         }
     }
-    assert_eq!(monitor.risk.pending_notes(), 0);
+    assert_eq!(monitor.pending_notes(), 0);
     println!("batch {batch}: {flushes} flushes, {checks} comparisons");
     checks
 }
@@ -216,7 +216,6 @@ fn a_note_outstanding_at_a_time_move_is_published_before_the_rows() {
         .iter()
         .position(|(_, update)| matches!(update, Update::Record(_)))
         .expect("the noted account was not published");
-    assert_eq!(publisher.pending_notes(), 0);
     let last = sent.len() - 1;
     assert_eq!(sent[last].1, Update::Commit);
     assert!(record < last);

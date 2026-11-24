@@ -85,11 +85,6 @@ impl Risk {
     pub fn row(&self, market: u16) -> Option<&crate::MarketRow> {
         self.publisher.row(market)
     }
-
-    /// How many transactions were noted since the last extract.
-    pub const fn pending_notes(&self) -> usize {
-        self.publisher.pending_notes()
-    }
 }
 
 /// Keeps what the publisher emits that a worker is sent and drops what the host says itself (the doubt, the

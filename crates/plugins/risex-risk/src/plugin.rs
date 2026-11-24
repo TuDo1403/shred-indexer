@@ -66,9 +66,8 @@ pub struct Publisher {
     markets_since_seal: Vec<(u64, u16)>,
     /// The block being published.
     block: u64,
-    /// What the transactions noted since the last flush touched, and how many they are.
+    /// What the transactions noted since the last flush touched.
     noted: Touched,
-    noted_txs: usize,
     /// The first transaction noted since the last flush that had a reducer error.
     suspect: Option<At>,
     /// What the last transaction noted touched, and how many users it named: drained from the state.
@@ -95,7 +94,6 @@ impl Publisher {
             markets_since_seal: Vec::new(),
             block: 0,
             noted: Touched::default(),
-            noted_txs: 0,
             suspect: None,
             scratch: Touched::default(),
             last_touched: 0,
@@ -198,7 +196,7 @@ impl Publisher {
     /// [`Publisher::note_tx`] for a caller that drained what the transaction touched itself.
     pub fn note_touched(&mut self, touched: &Touched, errors: bool, at: At) {
         debug_assert!(
-            self.noted_txs == 0 || self.block == at.block,
+            !self.pending() || self.block == at.block,
             "a batch of notes spans two blocks"
         );
         self.last_touched = touched.users.len();
@@ -209,12 +207,15 @@ impl Publisher {
         self.noted.users.extend_from_slice(&touched.users);
         self.noted.markets.extend_from_slice(&touched.markets);
         self.noted.oracle |= touched.oracle;
-        self.noted_txs += 1;
     }
 
-    /// How many transactions were noted since the last flush.
-    pub const fn pending_notes(&self) -> usize {
-        self.noted_txs
+    /// Whether a transaction was noted since the last flush that left something to publish: what it touched, or a
+    /// reducer error. How many were noted is the caller's (the host's batch).
+    fn pending(&self) -> bool {
+        self.noted.oracle
+            || !self.noted.users.is_empty()
+            || !self.noted.markets.is_empty()
+            || self.suspect.is_some()
     }
 
     /// Publishes what was noted since the last flush, from the state as it is now: a doubt first if a
@@ -223,7 +224,7 @@ impl Publisher {
     /// when nothing was noted. A change that appears and disappears inside the batch is not reported, which
     /// is right because the consumer is told the state at the boundary.
     pub fn flush(&mut self, state: &State, emit: Emit<'_>) {
-        if self.noted_txs == 0 {
+        if !self.pending() {
             return;
         }
         if let Some(at) = self.suspect.take() {
@@ -251,13 +252,12 @@ impl Publisher {
         self.noted.users.clear();
         self.noted.markets.clear();
         self.noted.oracle = false;
-        self.noted_txs = 0;
         emit(None, Update::Commit);
     }
 
     /// The pending state's time moved without a transaction: a seal of a block that had none.
     pub fn time_moved(&mut self, state: &State, emit: Emit<'_>) {
-        debug_assert_eq!(self.noted_txs, 0, "the time moves with notes not flushed");
+        debug_assert!(!self.pending(), "the time moves with notes not flushed");
         // In release the note is published first, as the caller should have done (free when none is noted).
         self.flush(state, emit);
         let mut users = std::mem::take(&mut self.users);
@@ -307,7 +307,6 @@ impl Publisher {
         if std::mem::take(&mut self.noted.oracle) {
             markets.extend(state.markets().map(|(market, _)| market));
         }
-        self.noted_txs = 0;
         self.suspect = None;
         // Ascending and once each, as the sets this was before.
         markets.sort_unstable();

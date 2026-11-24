@@ -59,14 +59,12 @@ fn a_batch_of_two_blocks_is_published_whole_and_stays_for_a_rollback() {
     publisher.note_tx(&mut s, false, At { block: 1, tx: 1 });
     s.set_balance(USDC, 8, i(-70 * W));
     publisher.note_tx(&mut s, false, At { block: 2, tx: 1 });
-    assert_eq!(publisher.pending_notes(), 2);
     let sent = updates(|emit| publisher.flush(&s, emit));
     assert_eq!(
         records(&sent),
         [7, 8],
         "both accounts, from the state as it is"
     );
-    assert_eq!(publisher.pending_notes(), 0);
     // Block 1 seals; block 2 is still pending. A rollback puts pending back to the state after block 1, which
     // holds neither change here (the sealed copy is the state before them): both accounts are published again,
     // since both were tagged with block 2.

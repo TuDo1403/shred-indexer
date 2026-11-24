@@ -131,7 +131,7 @@ fn apply_block_is_unchanged() {
     let (mut plain, mut reporting) = (Risex::new(state()), Risex::new(state()));
     let errors = apply_block(&mut plain, &block(), None);
     let report = apply_block_reporting(&mut reporting, &block(), None);
-    assert_eq!(errors.is_none(), report.errors.is_empty());
+    assert_eq!(errors.as_ref(), report.errors.first());
     assert_eq!(plain.state, reporting.state);
     // The reports are not part of the state: both forms take them off it.
     assert!(plain.state.inexact().is_empty());

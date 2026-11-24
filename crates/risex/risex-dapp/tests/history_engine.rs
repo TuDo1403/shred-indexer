@@ -232,8 +232,8 @@ fn a_reducer_error_inside_a_range_is_an_error_not_a_state() {
             HistoryError::Reducer {
                 block: 105,
                 tx_index: 2,
-                ..
-            }
+                error,
+            } if error.contains("no user id")
         ),
         "{error}"
     );

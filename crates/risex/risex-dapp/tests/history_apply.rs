@@ -98,14 +98,10 @@ fn an_error_names_its_transaction() {
     block.txs[1].logs = vec![deposit(Address::repeat_byte(0xbb), 5)];
     let mut state = Risex::new(start());
     let errors = apply_block(&mut state, &block, None);
-    // The text of the error is the reducer's: it keeps its rows.
-    assert_eq!(state.errors, 1);
-    assert_eq!(errors.as_ref().map(|e| e.0), Some(2));
-    assert_eq!(state.error_rows[0].tx_index, 2);
-    assert!(
-        state.error_rows[0].error.contains("no user id"),
-        "{errors:?}"
-    );
+    let errors: Vec<_> = errors.into_iter().collect();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].0, 2);
+    assert!(errors[0].1.contains("no user id"), "{errors:?}");
     // The first transaction's deposit stays.
     assert_eq!(state.state.balance(TOKEN, USER), wad(amount(101, 0)));
 }

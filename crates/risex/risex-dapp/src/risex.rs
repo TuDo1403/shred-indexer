@@ -305,6 +305,10 @@ impl Dapp for Risex {
         }
     }
 
+    fn last_error(&self) -> Option<&str> {
+        self.error_rows.back().map(|row| row.error.as_str())
+    }
+
     fn begin_block(&mut self, block: u64, ts: u64) {
         Apply::begin_block(self, block, ts);
     }

@@ -104,14 +104,22 @@ impl Reader {
         merged(self.segs.iter())
     }
 
-    /// [`Self::coverage`] of the segments labelled `label` in their header.
-    pub fn coverage_of(&self, label: &str) -> Vec<(u64, u64)> {
-        merged(self.segs.iter().filter(|s| s.contracts == label))
+    /// [`Self::coverage`] of the segments whose header label is one of `labels`.
+    pub fn coverage_of(&self, labels: &[&str]) -> Vec<(u64, u64)> {
+        merged(
+            self.segs
+                .iter()
+                .filter(|s| labels.contains(&s.contracts.as_str())),
+        )
     }
 
-    /// [`Self::coverage`] of the segments labelled anything but `label`.
-    pub fn coverage_except(&self, label: &str) -> Vec<(u64, u64)> {
-        merged(self.segs.iter().filter(|s| s.contracts != label))
+    /// [`Self::coverage`] of the segments whose header label is none of `labels`.
+    pub fn coverage_except(&self, labels: &[&str]) -> Vec<(u64, u64)> {
+        merged(
+            self.segs
+                .iter()
+                .filter(|s| !labels.contains(&s.contracts.as_str())),
+        )
     }
 
     /// The contracts label of a segment that holds `block`; `None` when the log holds none.

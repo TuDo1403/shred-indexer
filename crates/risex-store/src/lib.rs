@@ -28,8 +28,12 @@ pub const SCHEMA_VERSION: u32 = 2;
 /// being trusted.
 const MAX_HEADER_LEN: usize = 4096;
 
-/// The contracts tag the reducer implements.
-pub const CONTRACTS_TAG: &str = "v0.1.30";
+/// The contracts tag the reducer implements: the newest of [`REDUCED_TAGS`].
+pub const CONTRACTS_TAG: &str = "v0.1.31";
+
+/// Every contracts label the reducer reduces, oldest first. v0.1.31 adds events and changes no event v0.1.30
+/// emits, so one reducer covers both with no per-block rule switch (`docs/audit/2026-11-release-v0.1.31.md`).
+pub const REDUCED_TAGS: [&str; 2] = ["v0.1.30", "v0.1.31"];
 
 /// What a snapshot holds and what wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

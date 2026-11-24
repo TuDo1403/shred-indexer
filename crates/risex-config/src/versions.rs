@@ -3,7 +3,7 @@
 //! The event log stores raw logs, so a boundary is needed only where the tracked list changes or a reducer
 //! could exist. The backfill never fetches a block no entry covers, and never lets a segment cross a boundary.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use alloy::primitives::Address;
 use risex_log::Meta;
@@ -27,6 +27,8 @@ struct Entry {
     contracts: String,
     reducer: bool,
     tracked: Option<Vec<Address>>,
+    #[serde(default)]
+    implementations: BTreeMap<String, Vec<Address>>,
 }
 
 /// One entry: it holds from `from` to the block before the next entry's `from`.
@@ -40,6 +42,8 @@ pub struct Version {
     pub reducer: bool,
     /// The addresses whose logs a segment of this range holds, ascending.
     pub tracked: Vec<Address>,
+    /// Per proxy name of `config/mainnet.toml` `[emitters]`, the implementations it runs in this range.
+    pub implementations: BTreeMap<String, Vec<Address>>,
 }
 
 /// The entries of a versions file, oldest first.
@@ -78,6 +82,7 @@ impl Versions {
                 contracts: entry.contracts,
                 reducer: entry.reducer,
                 tracked,
+                implementations: entry.implementations,
             });
         }
         Ok(Self(out))
@@ -91,6 +96,20 @@ impl Versions {
     /// The version `block` belongs to; `None` before the first entry.
     pub fn at(&self, block: u64) -> Option<&Version> {
         self.0.iter().rev().find(|v| v.from <= block)
+    }
+
+    /// Whether `proxy` running `implementation` is expected at `block`: the entry holding `block`, or the one
+    /// before it, lists it. The entry before counts because an `Upgraded` log at a boundary block belongs to
+    /// the new entry, yet the old implementation runs until that log.
+    pub fn known_implementation(&self, block: u64, proxy: &str, implementation: Address) -> bool {
+        let Some(i) = self.0.iter().rposition(|v| v.from <= block) else {
+            return false;
+        };
+        self.0[i.saturating_sub(1)..=i].iter().any(|v| {
+            v.implementations
+                .get(proxy)
+                .is_some_and(|list| list.contains(&implementation))
+        })
     }
 
     /// The newest entry. A file has at least one: `parse` refuses an empty one.

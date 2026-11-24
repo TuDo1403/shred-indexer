@@ -6,7 +6,7 @@ use alloy::primitives::B256;
 use risex_log::{LogError, Reader};
 use risex_source::Block;
 use risex_state::state::State;
-use risex_store::CONTRACTS_TAG;
+use risex_store::REDUCED_TAGS;
 use tracing::warn;
 
 use crate::{
@@ -107,13 +107,13 @@ impl History {
 
     /// The ranges that have state, given what the log holds.
     ///
-    /// Only segments labelled with the contracts version the reducer implements carry state: a range ends at
+    /// Only segments labelled with a contracts version the reducer reduces carry state: a range ends at
     /// the block before a segment of another label, and an anchor inside one starts no range (unless the block
     /// after it is the reducer's).
     pub fn state_ranges(&self) -> Vec<StateRange> {
         let (ours, other) = (
-            self.reader.coverage_of(CONTRACTS_TAG),
-            self.reader.coverage_except(CONTRACTS_TAG),
+            self.reader.coverage_of(&REDUCED_TAGS),
+            self.reader.coverage_except(&REDUCED_TAGS),
         );
         let holds = |ranges: &[(u64, u64)], block: u64| {
             ranges.iter().any(|&(a, b)| a <= block && block <= b)
@@ -144,11 +144,16 @@ impl History {
         }
         // The range ended before the block: the log holds it under another contracts label, or a stop ended
         // it, or the log lacks the next block.
-        if let Some(label) = self.reader.label_at(block).filter(|&l| l != CONTRACTS_TAG) {
+        if let Some(label) = self
+            .reader
+            .label_at(block)
+            .filter(|l| !REDUCED_TAGS.contains(l))
+        {
             return Err(HistoryError::NoState {
                 block,
                 why: format!(
-                    "the log holds block {block} under contracts {label}, the reducer is for {CONTRACTS_TAG}"
+                    "the log holds block {block} under contracts {label}, the reducer is for {}",
+                    REDUCED_TAGS.join(" and ")
                 ),
             });
         }

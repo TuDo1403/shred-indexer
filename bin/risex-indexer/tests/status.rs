@@ -16,7 +16,8 @@ use risex_indexer::{
     run::BookConfigs,
     run::run_with_status,
     start::choose_start,
-    status::{Status, check_accounts, marks},
+    glue::{check_accounts, marks},
+    status::Status,
 };
 use tokio::sync::mpsc;
 
@@ -260,7 +261,7 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
 #[test]
 fn an_account_is_below_zero_by_its_margin_balance_not_its_settled_collateral() {
     use alloy::primitives::{I256, U256};
-    use risex_indexer::status::below_zero;
+    use risex_indexer::glue::below_zero;
     use risex_state::margin::Balances;
     let view = |collateral: i64, cross: i64| risex_views::AccountView {
         user: 9,

@@ -29,7 +29,8 @@ use crate::{
     drive::{FollowReport, Step, drive_steps},
     monitor::{Monitor, MonitorReport},
     sealed::ToSealed,
-    status::{Status, Ticked, marks},
+    glue::marks,
+    status::{Status, Ticked},
 };
 
 /// The pending side, from the snapshot the run started at to the end of the run.

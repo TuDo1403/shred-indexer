@@ -4,6 +4,7 @@ pub mod api;
 pub mod backfill;
 pub mod books;
 pub mod companions;
+pub mod glue;
 mod grid;
 pub mod import;
 pub mod metrics;

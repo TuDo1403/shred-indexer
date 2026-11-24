@@ -18,7 +18,7 @@ use rise_engine::{
     status::{Limits, Status},
 };
 use rise_source::shred::StreamStats;
-use risex_dapp::Risex;
+use risex_dapp::{Risex, history::LABELS};
 use risex_index::INDEX_DIR;
 use risex_indexer::{
     api::ApiConfig,
@@ -27,7 +27,6 @@ use risex_indexer::{
     import::{ImportFiles, import_at_tip},
     start::Start,
 };
-use risex_state::REDUCED_TAGS;
 use tokio::sync::watch;
 use tracing::info;
 use url::Url;
@@ -251,7 +250,7 @@ impl Engine for Real {
     type Report = Report;
 
     fn history_labels(&self) -> &'static [&'static str] {
-        &REDUCED_TAGS
+        LABELS
     }
 
     fn derived_dir(&self) -> &str {

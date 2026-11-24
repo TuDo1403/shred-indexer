@@ -25,7 +25,7 @@ use rise_engine::{
 };
 use rise_history::{Stop, record_stop};
 use rise_source::Block;
-use risex_dapp::Risex;
+use risex_dapp::{Risex, history::LABELS};
 use risex_import::state::ImportReport;
 use risex_index::INDEX_DIR;
 use risex_indexer::glue::BookConfigs;
@@ -33,7 +33,6 @@ use risex_indexer::{
     import::{ImportAt, save_and_start},
     start::Start,
 };
-use risex_state::REDUCED_TAGS;
 use tokio::sync::watch;
 
 fn at(secs: u64) -> SystemTime {
@@ -204,7 +203,7 @@ impl Engine for Fixture {
     type Report = RunReport;
 
     fn history_labels(&self) -> &'static [&'static str] {
-        &REDUCED_TAGS
+        LABELS
     }
 
     fn derived_dir(&self) -> &str {
@@ -530,7 +529,7 @@ impl Engine for Never {
     type Report = RunReport;
 
     fn history_labels(&self) -> &'static [&'static str] {
-        &REDUCED_TAGS
+        LABELS
     }
 
     fn derived_dir(&self) -> &str {

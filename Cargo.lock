@@ -4213,6 +4213,7 @@ dependencies = [
  "risex-index",
  "risex-layout",
  "risex-risk",
+ "risex-stale",
  "risex-state",
  "risex-testkit",
  "risex-views",

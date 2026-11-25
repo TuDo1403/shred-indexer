@@ -13,6 +13,7 @@ use rise_engine::{
 };
 use risex_dapp::Risex;
 use risex_funding::Funding;
+use risex_stale::Stale;
 
 use crate::monitor::MonitorOptions;
 
@@ -53,6 +54,19 @@ pub const RISK: Entry = Entry {
     },
 };
 
+/// One worker, a thousand messages of room: what a plugin that raises a few effects an hour, or one an alert a
+/// block, needs.
+const fn one_worker() -> SlotOptions {
+    SlotOptions {
+        workers: 1,
+        queue: 1_024,
+        worker_queue: 1_024,
+        out: None,
+        hold: None,
+        worker_hold: None,
+    }
+}
+
 /// The funding keeper: one worker, which raises a few intents an hour and writes no rows.
 pub const FUNDING: Entry = Entry {
     name: "funding",
@@ -60,20 +74,23 @@ pub const FUNDING: Entry = Entry {
     build: |_, _| {
         Ok(Box::new(Slot::<Risex, Funding>::new(
             Funding::new(),
-            SlotOptions {
-                workers: 1,
-                queue: 1_024,
-                worker_queue: 1_024,
-                out: None,
-                hold: None,
-                worker_hold: None,
-            },
+            one_worker(),
         )))
     },
 };
 
+/// The Stork staleness alert: one worker, which raises an alert per feed that has gone stale.
+pub const STALE: Entry = Entry {
+    name: "stale",
+    options: |options| Stale::from_options(Some(options)).map(drop),
+    build: |options, _| {
+        let stale = Stale::from_options(options).map_err(|why| eyre::eyre!("stale: {why}"))?;
+        Ok(Box::new(Slot::<Risex, Stale>::new(stale, one_worker())))
+    },
+};
+
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK, FUNDING];
+pub const TABLE: &[Entry] = &[RISK, FUNDING, STALE];
 
 /// A `--plugin` as typed, `name` or `name:options`, in its two parts.
 fn split(spec: &str) -> (&str, Option<&str>) {
@@ -235,7 +252,10 @@ mod tests {
         assert_eq!(parse("funding"), Ok("funding".to_owned()));
         let unknown = parse("nothing").unwrap_err();
         assert!(
-            unknown.contains("nothing") && unknown.contains("risk") && unknown.contains("funding"),
+            unknown.contains("nothing")
+                && unknown.contains("risk")
+                && unknown.contains("funding")
+                && unknown.contains("stale"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -275,6 +295,28 @@ mod tests {
         assert_eq!(built(&["risk"]), None);
         // A spec is returned as typed, so that the row finds its options at build time.
         assert_eq!(parse("risk"), Ok("risk".to_owned()));
+    }
+
+    #[test]
+    fn stale_takes_its_age_and_refuses_anything_else_naming_it() {
+        assert_eq!(parse("stale"), Ok("stale".to_owned()));
+        assert_eq!(
+            parse("stale:max_age_s=5"),
+            Ok("stale:max_age_s=5".to_owned())
+        );
+        assert!(
+            parse("stale:max_age_s=x")
+                .unwrap_err()
+                .contains("max_age_s")
+        );
+        assert!(parse("stale:age=5").unwrap_err().contains("age"));
+        // The row builds with its options, and refuses what it cannot read.
+        let given = |spec: &str| vec![spec.to_owned()];
+        let built = plugins(&given("stale:max_age_s=5"), None).unwrap().unwrap();
+        assert_eq!(built.hosted.len(), 1);
+        assert!(!built.hosted[0].critical());
+        let refused = plugins(&given("stale:max_age_s=x"), None).err().unwrap();
+        assert!(refused.to_string().contains("max_age_s"), "{refused}");
     }
 
     #[test]

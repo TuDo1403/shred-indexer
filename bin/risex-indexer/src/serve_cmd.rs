@@ -110,8 +110,9 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
     /// Plugins to run, by name, separated by commas; a plugin's options follow its name after a `:` and hold commas
-    /// of their own (`drift:raise_bps=100,clear_bps=50,stale`) (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on, and
-    /// `funding` asks for each market's funding to be settled once its hour has passed (dry-run: `intents.jsonl`).
+    /// of their own (`stale:max_age_s=30,funding`) (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on, and
+    /// `funding` asks for each market's funding to be settled once its hour has passed (dry-run: `intents.jsonl`),
+    /// and `stale` alerts (`alerts.jsonl`) while a Stork feed is older than `stale:max_age_s=N` seconds (60).
     /// Unset: none beyond that.
     #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_parser = given)]
     pub(crate) plugins_enabled: Vec<Given>,
@@ -466,10 +467,11 @@ mod tests {
 
     /// Each setting gives `run` exactly what the matching flag gives it, and the rest is `run`'s defaults.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one row for each setting")]
     fn every_setting_maps_onto_the_flag_run_would_get() {
         let serve_urls = &URLS[..2];
         let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 10] = [
+        let rows: [(&[&str], &[&str]); 12] = [
             // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
             // yet carry. A cause is then recorded and gone past, and the state is condemned.
             (
@@ -487,6 +489,20 @@ mod tests {
             (
                 &["--plugins-enabled=risk,funding"],
                 &["--monitor", "--plugin=risk", "--plugin=funding"],
+            ),
+            // Commas inside a plugin's options are the plugin's: a token that is `key=value` continues the one before it.
+            (
+                &["--plugins-enabled=stale:max_age_s=5"],
+                &["--monitor", "--plugin=stale:max_age_s=5"],
+            ),
+            (
+                &["--plugins-enabled=stale:max_age_s=5,risk,funding"],
+                &[
+                    "--monitor",
+                    "--plugin=stale:max_age_s=5",
+                    "--plugin=risk",
+                    "--plugin=funding",
+                ],
             ),
             (
                 &["--feed-path=/feed/updates.ring", "--feed-size-mb=128"],
@@ -614,7 +630,7 @@ mod tests {
             ];
             Cli::try_parse_from(args).unwrap_err().to_string()
         };
-        assert!(run("nothing").contains("the plugins are risk, funding"));
+        assert!(run("nothing").contains("the plugins are risk, funding, stale"));
         assert!(run("risk:shards=2").contains("--shards"));
     }
 

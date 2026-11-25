@@ -27,8 +27,8 @@ flowchart LR
 - **Reduce** (`risex-state`): events in, contract storage out; 0.5 to 0.8 µs a transaction, no I/O.
 - **Pending and sealed sides**: the pending thread only applies shreds and publishes. Disk, chain reads and
   checks run on the sealed side, behind one bounded channel.
-- **Monitor** (`risex-views`): the publisher sends what a transaction touched; shards hold the accounts and
-  compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on mainnet.
+- **Monitor** (`risex-risk`, a plugin over `risex-views`): the publisher sends what a transaction touched; shards
+  hold the accounts and compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on mainnet.
 - **History** (`rise-log`, `rise-history`, `risex-index`): every sealed block's logs, append-only; the
   state at any block and the lookups are rebuilt from it.
 
@@ -84,8 +84,9 @@ other exchanges: [docs/health-detection.md](docs/health-detection.md). Each crat
 
 ## Layout
 
-Libraries are under `crates/` (`rise/` the engine, `risex/` the RISEx dapp, `dev/` the test kit and the speed gate), the two binaries (`shred-indexer`, `risex-audit`) under `bin/`, plans and
-results under `docs/`.
+Libraries are under `crates/` (`rise/` the engine, `risex/` the RISEx dapp, `plugins/` the monitor and the keepers and
+alerts built on it, `dev/` the test kit and the speed gate), the three binaries (`shred-indexer`, `risex-audit`,
+`feed-watch`) under `bin/`, and results under `docs/`.
 
 ## Run
 

@@ -1,9 +1,10 @@
-//! How a plugin's workers run: each one a direct call on the pending thread, or a thread of its own behind a
-//! bounded queue, and what the host does when a queue is full.
+//! How a plugin's workers run: each one a thread of its own behind a bounded queue, never the pending thread,
+//! so that a worker that panics or is slow cannot stop the loop, and what the host does when a queue is full.
 //!
 //! A queue that is full drops the frame and marks the worker behind; when it has room again the worker is
-//! reset and sent its keys again from the state, so that what it reports afterwards equals a fresh start. The
-//! worker's state is [`Health`], moved only by [`Health::on`].
+//! reset and sent its keys again from the state, so that what it reports afterwards equals a fresh start. A
+//! lossless run (a replay) waits for the queue instead, so that nothing is dropped and its results do not depend
+//! on timing. The worker's state is [`Health`], moved only by [`Health::on`].
 
 use std::{
     any::Any,
@@ -15,7 +16,7 @@ use std::{
         mpsc::{SyncSender, TrySendError, channel, sync_channel},
     },
     thread::JoinHandle,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use rise_plugin::{At, Dapp, Effects, Frame, Keys, Partition, Plugin, Route, TxView, Worker};
@@ -50,13 +51,6 @@ enum ToWorker<W: Worker> {
     Probe(Box<dyn FnOnce(&W) + Send>),
 }
 
-/// A worker called directly on the pending thread.
-struct Direct<W: Worker> {
-    worker: W,
-    fx: Effects<W::Output>,
-    outbox: Outbox<W::Output>,
-}
-
 /// A worker on its own thread.
 struct Remote<W: Worker> {
     to: SyncSender<ToWorker<W>>,
@@ -70,11 +64,6 @@ struct Remote<W: Worker> {
 struct Ended<W: Worker> {
     worker: W,
     outbox: Outbox<W::Output>,
-}
-
-enum Runner<W: Worker> {
-    Direct(Box<Direct<W>>),
-    Thread(Remote<W>),
 }
 
 /// The worker thread: takes what it is told until its queue is empty and closed.
@@ -126,7 +115,7 @@ fn work<W: Worker>(
 /// How one plugin's workers and consumer are set up.
 #[derive(Debug, Clone)]
 pub struct SlotOptions {
-    /// How many workers the keys are split between. One is called directly, more are threads.
+    /// How many workers, each a thread, the keys are split between.
     pub workers: usize,
     /// How many messages the consumer's queue holds before a worker drops one.
     pub queue: usize,
@@ -170,7 +159,9 @@ where
     live: Arc<Live>,
     /// The route keys this process follows: a record of another key goes to no worker.
     partition: Partition,
-    workers: Vec<Runner<P::Worker>>,
+    workers: Vec<Remote<P::Worker>>,
+    /// A full worker queue is waited for, not dropped into (see `HostOptions::lossless`).
+    lossless: bool,
     queue: Option<SyncSender<Rows<Out<D, P>>>>,
     consumer: Option<JoinHandle<super::ConsumerReport>>,
     /// What `extract` left, reused.
@@ -195,6 +186,7 @@ where
             live: Arc::new(Live::default()),
             partition: Partition::default(),
             workers: Vec::new(),
+            lossless: false,
             queue: None,
             consumer: None,
             out: Vec::new(),
@@ -227,22 +219,17 @@ where
     ) -> Vec<T> {
         let read = Arc::new(read);
         let mut found = Vec::new();
-        for runner in &self.workers {
-            match runner {
-                Runner::Direct(direct) => found.push(read(&direct.worker)),
-                Runner::Thread(remote) => {
-                    let (reply, wait) = channel();
-                    let read = Arc::clone(&read);
-                    let asked = remote
-                        .to
-                        .send(ToWorker::Probe(Box::new(move |worker| {
-                            let _ = reply.send(read(worker));
-                        })))
-                        .is_ok();
-                    if asked && let Ok(value) = wait.recv() {
-                        found.push(value);
-                    }
-                }
+        for remote in &self.workers {
+            let (reply, wait) = channel();
+            let read = Arc::clone(&read);
+            let asked = remote
+                .to
+                .send(ToWorker::Probe(Box::new(move |worker| {
+                    let _ = reply.send(read(worker));
+                })))
+                .is_ok();
+            if asked && let Ok(value) = wait.recv() {
+                found.push(value);
             }
         }
         found
@@ -251,7 +238,7 @@ where
     /// One frame for every worker, or for the one that owns its key; none when another partition owns the key,
     /// which a plugin that ignores [`Plugin::partition`] still extracts. The tap sees it once, before it is
     /// routed, and not at all when it is not this partition's.
-    fn emit(&mut self, frame: Frame<P::Record>, cx: Cx, checked: &mut Duration) {
+    fn emit(&mut self, frame: Frame<P::Record>, cx: Cx) {
         let route = route_of::<D, P>(&frame);
         if let Route::To(key) = route
             && !self.partition.owns(key)
@@ -265,63 +252,50 @@ where
         match route {
             Route::To(key) => {
                 let at = Keys::worker_of(key, workers as u64, self.partition.n()) as usize;
-                self.send_to(at, frame, cx, checked);
+                self.send_to(at, frame, cx);
             }
             Route::All => {
                 for at in 1..workers {
-                    self.send_to(at, frame.clone(), cx, checked);
+                    self.send_to(at, frame.clone(), cx);
                 }
-                self.send_to(0, frame, cx, checked);
+                self.send_to(0, frame, cx);
             }
         }
     }
 
-    fn send_to(&mut self, at: usize, frame: Frame<P::Record>, cx: Cx, checked: &mut Duration) {
-        match &mut self.workers[at] {
-            Runner::Direct(direct) => {
-                let Direct { worker, fx, outbox } = &mut **direct;
-                if let Frame::Commit(call) = frame {
-                    *checked += outbox.commit(worker, fx, call, cx.received, cx.suspect);
-                } else {
-                    // The time is not a change of what the worker holds: a commit after it alone is no check.
-                    outbox.touched |= !matches!(frame, Frame::Time { .. });
-                    worker.on(frame, fx);
-                }
+    fn send_to(&mut self, at: usize, frame: Frame<P::Record>, cx: Cx) {
+        let remote = &mut self.workers[at];
+        // Held for the commit that follows. A worker that cannot take frames misses it, as it misses the rest,
+        // and is rebuilt from the state.
+        if let Frame::Time { block, ts } = frame {
+            remote.time = (remote.health == Health::Live).then_some((block, ts));
+            return;
+        }
+        if remote.health == Health::Dead {
+            return;
+        }
+        if remote.health != Health::Live {
+            self.drop_one();
+            return;
+        }
+        let message = match frame {
+            Frame::Commit(at) => ToWorker::Commit {
+                at,
+                received: cx.received,
+                suspect: cx.suspect,
+                time: remote.time.take(),
+            },
+            frame => ToWorker::Frame(frame),
+        };
+        match tell(&remote.to, message, self.lossless) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                remote.health = remote.health.on(Event::Dropped(Instant::now()));
+                self.drop_one();
             }
-            Runner::Thread(remote) => {
-                // Held for the commit that follows. A worker that cannot take frames misses it, as it misses the
-                // rest, and is rebuilt from the state.
-                if let Frame::Time { block, ts } = frame {
-                    remote.time = (remote.health == Health::Live).then_some((block, ts));
-                    return;
-                }
-                if remote.health == Health::Dead {
-                    return;
-                }
-                if remote.health != Health::Live {
-                    self.drop_one();
-                    return;
-                }
-                let message = match frame {
-                    Frame::Commit(at) => ToWorker::Commit {
-                        at,
-                        received: cx.received,
-                        suspect: cx.suspect,
-                        time: remote.time.take(),
-                    },
-                    frame => ToWorker::Frame(frame),
-                };
-                match remote.to.try_send(message) {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(_)) => {
-                        remote.health = remote.health.on(Event::Dropped(Instant::now()));
-                        self.drop_one();
-                    }
-                    Err(TrySendError::Disconnected(_)) => {
-                        remote.health = remote.health.on(Event::Gone);
-                        self.counts.shards_dead += 1;
-                    }
-                }
+            Err(TrySendError::Disconnected(_)) => {
+                remote.health = remote.health.on(Event::Gone);
+                self.counts.shards_dead += 1;
             }
         }
     }
@@ -359,31 +333,19 @@ where
                 }
             }
         }
-        for (runner, frames) in self.workers.iter_mut().zip(batches) {
-            match runner {
-                Runner::Direct(direct) => {
-                    let Direct { worker, fx, outbox } = &mut **direct;
-                    for frame in frames {
-                        worker.on(frame, fx);
-                    }
-                    outbox.touched = false;
-                    outbox.full(worker, fx, at, suspect);
-                }
-                Runner::Thread(remote) => {
-                    // A worker that is behind or gone is rebuilt from the state by `recover`.
-                    if remote.health != Health::Live {
-                        continue;
-                    }
-                    remote.time = None;
-                    let batch = ToWorker::Batch {
-                        at,
-                        suspect,
-                        frames,
-                    };
-                    if remote.to.try_send(batch).is_err() {
-                        remote.health = remote.health.on(Event::Dropped(Instant::now()));
-                    }
-                }
+        for (remote, frames) in self.workers.iter_mut().zip(batches) {
+            // A worker that is behind or gone is rebuilt from the state by `recover`.
+            if remote.health != Health::Live {
+                continue;
+            }
+            remote.time = None;
+            let batch = ToWorker::Batch {
+                at,
+                suspect,
+                frames,
+            };
+            if tell(&remote.to, batch, self.lossless).is_err() {
+                remote.health = remote.health.on(Event::Dropped(Instant::now()));
             }
         }
     }
@@ -391,6 +353,20 @@ where
     fn drop_one(&mut self) {
         self.counts.shard_overflows += 1;
         self.live.shard_overflows.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Sends to a worker's thread: never waits, unless the run is lossless, where a full queue is waited for.
+fn tell<W: Worker>(
+    to: &SyncSender<ToWorker<W>>,
+    message: ToWorker<W>,
+    lossless: bool,
+) -> Result<(), TrySendError<ToWorker<W>>> {
+    if lossless {
+        to.send(message)
+            .map_err(|error| TrySendError::Disconnected(error.0))
+    } else {
+        to.try_send(message)
     }
 }
 
@@ -431,6 +407,7 @@ where
         );
         self.live = Arc::clone(live);
         self.partition = partition;
+        self.lossless = lossless;
         // Before the first note and the first `full`, which both leave out what is not this partition's.
         self.plugin.partition(partition);
         let (queue, taken) = sync_channel(options.queue);
@@ -454,28 +431,20 @@ where
             let mut outbox = Outbox::new(P::NAME, index, queue.clone(), Arc::clone(live));
             outbox.lossless = lossless;
             let worker = self.plugin.worker();
-            self.workers.push(if options.workers == 1 {
-                Runner::Direct(Box::new(Direct {
-                    worker,
-                    fx: Effects::default(),
-                    outbox,
-                }))
-            } else {
-                let (to, rx) = sync_channel(options.worker_queue);
-                let hold = options
-                    .worker_hold
-                    .as_ref()
-                    .filter(|(_, only)| only.is_none_or(|only| only == index))
-                    .map(|(lock, _)| Arc::clone(lock));
-                let handle = std::thread::Builder::new()
-                    .name(format!("{}-worker-{index}", P::NAME))
-                    .spawn(move || work(&rx, worker, outbox, hold.as_deref()))?;
-                Runner::Thread(Remote {
-                    to,
-                    handle,
-                    health: Health::Live,
-                    time: None,
-                })
+            let (to, rx) = sync_channel(options.worker_queue);
+            let hold = options
+                .worker_hold
+                .as_ref()
+                .filter(|(_, only)| only.is_none_or(|only| only == index))
+                .map(|(lock, _)| Arc::clone(lock));
+            let handle = std::thread::Builder::new()
+                .name(format!("{}-worker-{index}", P::NAME))
+                .spawn(move || work(&rx, worker, outbox, hold.as_deref()))?;
+            self.workers.push(Remote {
+                to,
+                handle,
+                health: Health::Live,
+                time: None,
             });
         }
         self.queue = Some(queue);
@@ -499,7 +468,6 @@ where
             return;
         }
         let began = Instant::now();
-        let mut checked = Duration::ZERO;
         let mut records = std::mem::take(&mut self.out);
         records.clear();
         match step {
@@ -530,30 +498,30 @@ where
             return;
         }
         match step {
-            Step::Flush { failed: Some(at) } => self.emit(Frame::Suspect(at), cx, &mut checked),
-            Step::Doubt => self.emit(Frame::Suspect(cx.at), cx, &mut checked),
+            Step::Flush { failed: Some(at) } => self.emit(Frame::Suspect(at), cx),
+            Step::Doubt => self.emit(Frame::Suspect(cx.at), cx),
             _ => {}
         }
         for record in records.drain(..) {
-            self.emit(Frame::Record(record), cx, &mut checked);
+            self.emit(Frame::Record(record), cx);
         }
         // After the records, which a time move may have changed: a worker that evaluates at the time sees them.
         if let Step::Time { block, ts } = step {
-            self.emit(Frame::Time { block, ts }, cx, &mut checked);
+            self.emit(Frame::Time { block, ts }, cx);
         }
         if matches!(step, Step::RolledBack | Step::Settled) {
-            self.emit(Frame::Settled, cx, &mut checked);
+            self.emit(Frame::Settled, cx);
         }
         // A rollback in a condemned run: the restored state is as spoiled by the cause, so the doubt begins again
         // there, after the settling. A reader that held the doubt of an earlier failure holds this one, as the
         // consumer does, which a `Suspect` alone does not give it (it keeps the first).
         if let (Step::RolledBack, Some(at)) = (step, cx.suspect) {
-            self.emit(Frame::Suspect(at), cx, &mut checked);
+            self.emit(Frame::Suspect(at), cx);
         }
-        self.emit(Frame::Commit(cx.at), cx, &mut checked);
+        self.emit(Frame::Commit(cx.at), cx);
         self.out = records;
         if matches!(step, Step::Flush { .. }) {
-            self.publish.record(began.elapsed().saturating_sub(checked));
+            self.publish.record(began.elapsed());
         }
     }
 
@@ -563,9 +531,7 @@ where
     fn recover(&mut self, state: &D::State, at: At, suspect: Option<At>) {
         let workers = self.workers.len();
         for index in 0..workers {
-            let Runner::Thread(remote) = &mut self.workers[index] else {
-                continue;
-            };
+            let remote = &mut self.workers[index];
             if !remote.health.due(Instant::now()) {
                 continue;
             }
@@ -593,9 +559,7 @@ where
             self.out = records;
             frames.extend(suspect.map(Frame::Suspect));
             frames.push(Frame::Commit(at));
-            let Runner::Thread(remote) = &mut self.workers[index] else {
-                continue;
-            };
+            let remote = &mut self.workers[index];
             let batch = ToWorker::Batch {
                 at,
                 suspect,
@@ -622,9 +586,9 @@ where
     }
 
     fn dead(&self) -> Option<usize> {
-        self.workers.iter().position(
-            |runner| matches!(runner, Runner::Thread(remote) if remote.health == Health::Dead),
-        )
+        self.workers
+            .iter()
+            .position(|remote| remote.health == Health::Dead)
     }
 
     fn sync(&self) {
@@ -648,29 +612,15 @@ where
         let mut workers = Vec::new();
         let mut outboxes = Vec::new();
         let mut ended = 0;
-        for runner in std::mem::take(&mut self.workers) {
-            match runner {
-                Runner::Direct(direct) => {
-                    let Direct {
-                        worker,
-                        mut fx,
-                        mut outbox,
-                    } = *direct;
-                    outbox.finish(&worker, &mut fx);
-                    workers.push(worker);
-                    outboxes.push(outbox);
-                }
-                Runner::Thread(remote) => {
-                    // The sender goes first: the thread ends when its queue is empty and closed.
-                    drop(remote.to);
-                    if let Ok(Ended { worker, outbox }) = remote.handle.join() {
-                        workers.push(worker);
-                        outboxes.push(outbox);
-                    } else {
-                        into.report.panicked += 1;
-                        ended += 1;
-                    }
-                }
+        for remote in std::mem::take(&mut self.workers) {
+            // The sender goes first: the thread ends when its queue is empty and closed.
+            drop(remote.to);
+            if let Ok(Ended { worker, outbox }) = remote.handle.join() {
+                workers.push(worker);
+                outboxes.push(outbox);
+            } else {
+                into.report.panicked += 1;
+                ended += 1;
             }
         }
         if let Some(out) = into.out.take() {

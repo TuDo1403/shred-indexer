@@ -17,7 +17,7 @@ use risex_risk::{RING_ID, Risk};
 /// How the monitor runs.
 #[derive(Debug, Clone)]
 pub struct MonitorOptions {
-    /// How many shards the accounts are split into. One is called directly, more are threads.
+    /// How many shards the accounts are split into, each a thread.
     pub shards: usize,
     /// Whether a shard re-checks only the accounts a mark move can have changed (the wake filter) and not every holder
     /// of the market that moved (the exact recheck). The units are the same.

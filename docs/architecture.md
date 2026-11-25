@@ -43,9 +43,9 @@ shreds, receipts -> Orderer -> Dapp::apply -> plugins: note, extract -> frames -
 - **Note, flush, extract.** The host notes each transaction to every plugin and flushes (at most 32 transactions, at the end of
   a burst, before a seal, a rollback's republish and a time move: a batch never spans a block). At a flush each plugin
   `extract`s records from the state, and the host routes them as frames to the plugin's workers.
-- **Workers** keep what they can rebuild and raise effects (section 5). One is a direct call on the pending thread; several are
-  threads, each behind a bounded queue the pending thread never waits on: a full queue drops the frame and marks the worker
-  behind, and when there is room it is sent `Reset` and its keys again, so it ends equal to a fresh start.
+- **Workers** keep what they can rebuild and raise effects (section 5). Each is a thread behind a bounded queue the pending
+  thread never waits on, so a worker that panics cannot stop it: a full queue drops the frame and marks the worker behind, and
+  when there is room it is sent `Reset` and its keys again, so it ends equal to a fresh start. A replay waits instead of dropping.
 - **Doubt is explicit.** A reducer error on pending, or a cause the sealed side stopped on, tells every worker the state is
   suspect (`Suspect`); a seal the sealed side has passed, or a rollback, ends it (`Settled`), and a rollback republishes
   everything since the last seal from the restored state.

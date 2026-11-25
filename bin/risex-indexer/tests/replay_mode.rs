@@ -324,6 +324,8 @@ fn a_replay_with_a_full_consumer_queue_waits_and_loses_no_row() {
     let held = hold.lock().unwrap();
     let options = risex_indexer::monitor::MonitorOptions {
         queue: 1,
+        // Small, so that the held consumer stops the shard and then the loop at once, not after thirty blocks.
+        shard_queue: 1,
         hold: Some(Arc::clone(&hold)),
         ..monitor_options()
     };

@@ -97,7 +97,7 @@ impl<O> Outbox<O> {
 
     /// Commits what the worker was sent and delivers what it raised: the worker's check. A worker that was sent
     /// nothing since its last commit has nothing to check and no part in the flush's verdict. The end of the
-    /// delivery of one that did is stamped here. Returns how long the commit took.
+    /// delivery of one that did is stamped here.
     pub(super) fn commit<W: Worker<Output = O>>(
         &mut self,
         worker: &mut W,
@@ -105,7 +105,7 @@ impl<O> Outbox<O> {
         at: At,
         received: Option<Instant>,
         suspect: Option<At>,
-    ) -> Duration {
+    ) {
         let began = Instant::now();
         worker.on(Frame::Commit(at), fx);
         let quiet = fx.out.is_empty()
@@ -133,7 +133,6 @@ impl<O> Outbox<O> {
                 self.stamps.push((received, at, done));
             }
         }
-        done - began
     }
 
     /// Takes the doubt as the one the consumer is told, counting a period that begins.

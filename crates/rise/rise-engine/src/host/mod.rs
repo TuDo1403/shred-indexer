@@ -2,8 +2,8 @@
 //!
 //! The pending thread applies each transaction and hands the host what it touched; the host notes it for every
 //! plugin and, at a flush, has each plugin extract records from the state and hands them, in order, to the
-//! plugin's workers as [`rise_plugin::Frame`]s. One worker is a direct call on the loop's thread; several are
-//! threads, each behind a bounded queue the loop never waits on (see `runner`). What a worker raises goes to its
+//! plugin's workers as [`rise_plugin::Frame`]s. Every worker is a thread of its own behind a bounded queue
+//! the loop never waits on, so that none can stop the loop (see `runner`). What a worker raises goes to its
 //! plugin's consumer, which writes one JSON line per row.
 //!
 //! The host owns what no plugin may decide: the batch (a flush never spans two blocks, and comes before a
@@ -56,9 +56,9 @@ pub struct HostOptions {
     /// The block of the state the host starts on: what the start's effects are judged and written at, since the
     /// start's own position says 0.
     pub block: u64,
-    /// A full queue of a consumer makes the worker wait for it, where it otherwise drops the message and sends
-    /// the full set at the next. For a run with no deadline whose output must not depend on timing: a replay.
-    /// Workers on threads still drop frames when their own queue is full, so it is meant for direct ones.
+    /// A full queue makes the sender wait for it, where it otherwise drops the message and sends the full set at
+    /// the next: the loop for a worker's queue, a worker for its consumer's. For a run with no deadline whose
+    /// output must not depend on timing: a replay.
     pub lossless: bool,
     /// The share of the route keys this process follows, told to every plugin before its first note. A record
     /// whose key another partition owns reaches no worker; `Route::All` records reach every one. The whole
@@ -241,13 +241,12 @@ pub struct HostReport {
     /// From a transaction being noted to its flush: what a batch delays a verdict by.
     pub batch_delay: Summary,
     /// What one call of the loop into the host cost: noting a transaction, with the flush it caused when it
-    /// did, or a flush of its own (a direct worker's check included).
+    /// did, or a flush of its own.
     pub detect: Summary,
-    /// From the arrival of a shred to the end of detecting its transaction: with workers on threads it ends at
-    /// the extract, when the frames are queued and not yet checked.
+    /// From the arrival of a shred to the end of detecting its transaction: it ends at the extract, when the
+    /// frames are queued and not yet checked.
     pub shred_to_detected: Summary,
-    /// The loop's time in one flush of the extract with the hand-over to the workers, a direct worker's check
-    /// not included.
+    /// The loop's time in one flush of the extract with the hand-over to the workers.
     pub publish: Summary,
     /// One worker's time to commit and deliver, for each commit that had updates: a worker a flush gave nothing
     /// is not counted.

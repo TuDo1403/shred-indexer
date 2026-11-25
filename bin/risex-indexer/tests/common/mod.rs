@@ -441,8 +441,7 @@ pub fn units(host: &mut Host<Risex>) -> Vec<Unit> {
     units
 }
 
-/// How many units the shards have checked so far: of the direct shard, and of shard threads once they have
-/// taken what was sent.
+/// How many units the shards have checked so far, once they have taken what was sent.
 pub fn rechecks(host: &mut Host<Risex>) -> u64 {
     host.probe::<Risk, _>(|worker: &RiskWorker| worker.rechecks())
         .into_iter()

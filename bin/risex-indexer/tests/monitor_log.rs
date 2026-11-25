@@ -235,7 +235,8 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
     );
 }
 
-/// How many units the direct shard has checked so far; 0 for shard threads, which are asked at the end.
+/// How many units the one shard has checked so far, once it has taken what was sent (a probe waits for it); 0 for
+/// several shards, which are asked at the end.
 fn direct_rechecks(monitor: &mut rise_engine::host::Host<Risex>, shards: usize) -> u64 {
     if shards == 1 { rechecks(monitor) } else { 0 }
 }

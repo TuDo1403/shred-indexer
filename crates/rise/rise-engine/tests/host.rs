@@ -302,10 +302,10 @@ fn a_worker_thread_is_told_the_time_before_its_commit() {
 #[test]
 fn a_dead_worker_is_reported_and_ends_the_run_only_for_a_critical_plugin() {
     for critical in [true, false] {
-        let (mut host, mut dapp, _) = if critical {
-            dying::<true>()
+        let (mut host, mut dapp, ..) = if critical {
+            dying::<true>(2)
         } else {
-            dying::<false>()
+            dying::<false>(2)
         };
         for index in 0..20 {
             tx(&mut dapp, &mut host, 1, index);
@@ -322,8 +322,9 @@ fn a_dead_worker_is_reported_and_ends_the_run_only_for_a_critical_plugin() {
     }
 }
 
-/// Two workers, the second of which dies on the first record it is sent after the start.
-fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
+/// A plugin with `workers` workers, of which the one that owns the odd counts dies on the first record it is sent
+/// after the start, beside a critical one that does not: its log is the last of the three.
+fn dying<const C: bool>(workers: usize) -> (Host<Counter>, Counter, Seen, Seen) {
     struct Dying<const C: bool>(Toy<C>);
     impl<const C: bool> Plugin<Counter> for Dying<C> {
         type Record = u64;
@@ -357,9 +358,17 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
         seen: Arc::clone(&seen),
     });
     let mut dapp = Counter::new(0);
-    let slot = Slot::<Counter, _>::new(plugin, options(2));
+    let slot = Slot::<Counter, _>::new(plugin, options(workers));
+    let risk = Seen::default();
+    let beside = Slot::<Counter, _>::new(
+        Toy::<true> {
+            touched: false,
+            seen: Arc::clone(&risk),
+        },
+        options(1),
+    );
     let host = Host::start(
-        vec![Box::new(slot)],
+        vec![Box::new(slot), Box::new(beside)],
         &HostOptions {
             batch: 1,
             effects: None,
@@ -370,7 +379,7 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
         &mut dapp,
     )
     .unwrap();
-    (host, dapp, seen)
+    (host, dapp, seen, risk)
 }
 
 /// Records the frames it is handed, as the workers' log does.
@@ -503,7 +512,7 @@ fn a_rollback_that_resets_settles_the_doubt_and_begins_it_again_at_the_cause_in_
 /// how many of its workers ended, and the run is no longer sound.
 #[test]
 fn a_dead_worker_of_a_plugin_that_is_not_critical_does_not_end_the_run() {
-    let (mut host, mut dapp, log) = dying::<false>();
+    let (mut host, mut dapp, log, _) = dying::<false>(2);
     for index in 0..20 {
         tx(&mut dapp, &mut host, 1, index);
         assert_eq!(host.dead(), None, "the run is not ended by it");
@@ -516,9 +525,47 @@ fn a_dead_worker_of_a_plugin_that_is_not_critical_does_not_end_the_run() {
         "{:?}",
         seen(&log)
     );
-    assert_eq!(report.plugins.len(), 1);
-    assert_eq!(report.plugins[0].dead, 1);
+    let dying = report.plugins.iter().find(|p| p.name == "dying").unwrap();
+    assert_eq!(dying.dead, 1);
     assert!(!report.sound());
+}
+
+/// The same with one worker, whose worker has a thread of its own: a panic in it ends that thread, not
+/// the pending thread, and the plugin beside it goes on publishing.
+#[test]
+fn a_one_worker_plugin_that_is_not_critical_dies_on_its_own_thread_and_the_run_goes_on() {
+    let (mut host, mut dapp, _, risk) = dying::<false>(1);
+    for index in 0..20 {
+        tx(&mut dapp, &mut host, 1, index);
+        assert_eq!(host.dead(), None, "the run is not ended by it");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let report = host.finish();
+    assert!(
+        seen(&risk).contains(&"record 20".to_string()),
+        "{:?}",
+        seen(&risk)
+    );
+    let dying = report.plugins.iter().find(|p| p.name == "dying").unwrap();
+    assert_eq!(dying.dead, 1);
+    assert_eq!(report.shards_dead, 1);
+    assert_eq!(report.panicked, 1);
+    assert!(!report.sound());
+}
+
+#[test]
+fn a_one_worker_plugin_that_is_critical_ends_the_run_when_its_worker_dies() {
+    let (mut host, mut dapp, ..) = dying::<true>(1);
+    for index in 0..20 {
+        tx(&mut dapp, &mut host, 1, index);
+        if host.dead().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(host.dead(), Some(0));
+    let report = host.finish();
+    assert_eq!((report.shards_dead, report.panicked), (1, 1));
 }
 
 /// Raises, for the count it was last told: `odd` for the count when it is odd, `seen` once there is a count,
@@ -816,14 +863,14 @@ fn a_rollback_makes_a_worker_forget_the_keys_only_the_rolled_back_blocks_knew() 
         for index in 0..3 {
             tx(&mut dapp, &mut host, 1, index);
         }
-        let before = seen(&held);
-        assert!(
-            before.iter().any(|held| held == "{0, 1, 2, 3}"),
-            "the worker held the rolled-back counts: {before:?}"
-        );
         host.rolled_back(&Counter::new(restored), At { block: 2, tx: 0 });
         host.finish();
+        // The worker is a thread: what it saw is read once it has taken everything.
         let after = seen(&held);
+        assert!(
+            after.iter().any(|held| held == "{0, 1, 2, 3}"),
+            "the worker held the rolled-back counts: {after:?}"
+        );
         assert_eq!(
             after.last().unwrap(),
             &format!("{{{restored}}}"),
@@ -866,11 +913,12 @@ fn a_rollback_is_a_reset_the_records_the_settling_and_a_commit() {
     for index in 0..2 {
         tx(&mut dapp, &mut host, 1, index);
     }
-    let before = seen(&log).len();
     host.rolled_back(&Counter::new(1), At { block: 2, tx: 0 });
     host.finish();
+    // The worker is a thread: what it saw is read once it has taken everything. The last four are the rollback's.
+    let log = seen(&log);
     assert_eq!(
-        seen(&log)[before..],
+        log[log.len() - 4..],
         ["reset", "record 1", "settled", "commit 2.0"]
     );
 }

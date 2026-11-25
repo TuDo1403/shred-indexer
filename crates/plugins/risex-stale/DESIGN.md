@@ -35,26 +35,26 @@ transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
   `StaleRecord::Now`, the time the plugin was last told (before the first, the state's), and the worker evaluates
   at it as at a `Time`. A reset worker is a fresh one, and the set that follows gives it the feeds and the time, so its
   `full_output` (every feed stale at that time) is what it was: a rebuild writes no clear and no second raise.
-- After a restart (an empty sink) the start's `full_output` raises each stale feed once, as of the block before the
-  range or the run.
+- After a restart (an empty sink) the start's `full_output` raises each stale feed once, as of the start's time.
 - `extract` reads only `&State`, and allocates nothing in steady state (the gate's `stale_extract`).
 
 ## Decisions and limits
 
 - **Which feeds:** those a market that is not delisted reads (its index or mark feed). Stork serves feeds the markets
-  do not use, and a delisted market reads none, so a stall of those stalls nothing. The same test is made at `extract`
-  and `full`. A feed already held that loses its last live market (a delisting, a rebinding) stays held, and so
-  alerted, until a reset: no event of the plugin's names the change.
+  do not use, and a delisted market reads none, so a stall of those stalls nothing. `extract` and `full` make the same
+  test. `SetMarketLock`, which delists a market or relists it, is noted: `extract` then decides each feed of that market
+  again, as `Feed` if a live market names it and as `Unwatched` if none does. The worker drops an unwatched feed at the
+  next `Time` and clears its alert there, with the age at that time; a `Feed` for it first keeps it.
 - **Subject:** a feed has no number, only a 32-byte price id. The subject is its first six bytes, big-endian: the id's
   twelve leading hex digits as a number (`printf '%012x'` of the label gives them), below 2^48, so exact in a double
   (JavaScript, jq before 1.7). Two watched feeds with one subject would be one alert, so the first `full` of a run
   panics, naming both ids: the plugin is built before the state is read and cannot refuse after it. A feed that
   comes later with a shared subject is not checked.
-- **`note`** takes every log whose first topic is `ValueUpdate`, whoever emitted it: `extract` reads the state, which
-  took the event only from Stork, so a log from elsewhere says only what the state holds.
+- **`note`** takes every log whose first topic is `ValueUpdate` or `SetMarketLock`, whoever emitted it: `extract` reads
+  the state, which took the event only from its own contract, so a log from elsewhere only says what the state holds.
 - Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/stale_log.rs`, ignored, needs a
   log) every line of `alerts.jsonl` equals what a pass that reads the state at each block derives, in three runs:
   the default age raises nothing (a feed is never two seconds old at a block's end), an age of 1 s raises each of the
-  106 feeds once at the first block and clears none, and, with Stork's updates of four feeds held back for 30 to 140
+  106 feeds once at the first block and clears none (none is unwatched), and, with Stork's updates of four feeds held back for 30 to 140
   blocks (the observation time stands still, the price does not move), the default raises the three that pass 60 s
   and clears them when the updates resume.

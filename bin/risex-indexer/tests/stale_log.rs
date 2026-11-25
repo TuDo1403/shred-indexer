@@ -35,22 +35,23 @@ fn derived(blocks: &[Block], max_age_s: u64, start: State) -> Vec<Change> {
     let mut changes = Vec::new();
     let mut read = |number: u64, now: u64, state: &State| {
         let oracle = state.oracle();
-        let mut feeds: BTreeMap<B256, u64> = BTreeMap::new();
+        // Each feed a market names, with whether a market that is not delisted does: a delisted market reads no feed.
+        let mut feeds: BTreeMap<B256, (u64, bool)> = BTreeMap::new();
         for (market, _) in state.markets() {
-            // A delisted market reads no feed.
-            let Some(m) = oracle.market(market).filter(|m| !m.delisted) else {
+            let Some(m) = oracle.market(market) else {
                 continue;
             };
             for id in [m.index_feed, m.mark_feed].into_iter().flatten() {
                 if let Some(feed) = oracle.feed(&id) {
-                    feeds.insert(id, feed.stork_timestamp_ns);
+                    let watched = feeds.entry(id).or_insert((feed.stork_timestamp_ns, false));
+                    watched.1 |= !m.delisted;
                 }
             }
         }
-        for (id, timestamp_ns) in feeds {
+        for (id, (timestamp_ns, watched)) in feeds {
             let age = i128::from(now) * NS - i128::from(timestamp_ns);
-            // Never observed (0) is not stale; exactly the age is not.
-            let stale = timestamp_ns != 0 && age > i128::from(max_age_s) * NS;
+            // Never observed (0) is not stale; exactly the age is not; a feed no longer watched is not either.
+            let stale = watched && timestamp_ns != 0 && age > i128::from(max_age_s) * NS;
             if on.insert(id, stale).unwrap_or(false) != stale {
                 changes.push(Change::new(number, subject(&id), stale, "Page", age / NS));
             }

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use alloy::{primitives::B256, sol_types::SolEvent};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
-use risex_abi::ValueUpdate;
+use risex_abi::{RisexEvents::SetMarketLock, ValueUpdate};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::{StaleWorker, subject};
@@ -25,6 +25,9 @@ pub enum StaleRecord {
     /// The block time, seconds, that `full` ends with. A worker that was rebuilt has seen no `Time`, and without it
     /// could not say which feeds are stale: it would clear the alerts it held, and raise them again a block later.
     Now(u64),
+    /// A feed that no market that is not delisted names any longer: the worker stops watching it, and clears its alert
+    /// if one is on. A market's lock moves the feeds of that market in and out of this, and nothing else does.
+    Unwatched(B256),
 }
 
 /// The staleness alert's plugin. It keeps only the option and the feeds noted since the last extract.
@@ -35,6 +38,9 @@ pub struct Stale {
     now: u64,
     /// The feeds a `ValueUpdate` named since the last extract, repeats included.
     noted: Vec<B256>,
+    /// The markets a `SetMarketLock` named since the last extract: it delists a market or relists it, which changes
+    /// whether the feeds of that market are watched.
+    locked: Vec<u16>,
     /// The first `full` of the run was made, and its feeds were found to have subjects of their own.
     started: bool,
 }
@@ -47,6 +53,7 @@ impl Stale {
             max_age_s: options.map_or(Ok(DEFAULT_MAX_AGE_S), max_age_s)?,
             now: 0,
             noted: Vec::new(),
+            locked: Vec::new(),
             started: false,
         })
     }
@@ -101,7 +108,7 @@ fn record(s: &State, id: B256) -> Option<StaleRecord> {
 fn refuse_shared_subjects(feeds: &[StaleRecord]) {
     let ids = feeds.iter().filter_map(|record| match record {
         StaleRecord::Feed { id, .. } => Some(id),
-        StaleRecord::Now(_) => None,
+        StaleRecord::Now(_) | StaleRecord::Unwatched(_) => None,
     });
     // Ascending ids are ascending subjects, so a pair that shares one is adjacent.
     for (a, b) in ids.clone().zip(ids.skip(1)) {
@@ -124,19 +131,31 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
         self.now = ts;
     }
 
-    // The emitter is not checked: `extract` reads the state, which took the event only from Stork, so a log from
-    // anywhere else only makes a record that says what the state holds.
+    // The emitter is not checked: `extract` reads the state, which took the event only from its own contract, so a log
+    // from anywhere else only makes a record that says what the state holds.
     fn note(&mut self, tx: &TxView<'_, D>) {
         for log in &tx.logs.logs {
-            if let [signature, id] = log.topics()
-                && *signature == ValueUpdate::SIGNATURE_HASH
-            {
-                self.noted.push(*id);
+            let [signature, topic] = log.topics() else {
+                continue;
+            };
+            if *signature == ValueUpdate::SIGNATURE_HASH {
+                self.noted.push(*topic);
+            } else if *signature == SetMarketLock::SIGNATURE_HASH {
+                self.locked.push(u16::from_be_bytes([topic[30], topic[31]]));
             }
         }
     }
 
     fn extract(&mut self, s: &State, out: &mut Vec<StaleRecord>) {
+        // A lock moves the market's feeds in or out of the watched set: each is decided again, and said either way.
+        self.locked.sort_unstable();
+        self.locked.dedup();
+        for market in self.locked.drain(..) {
+            let feeds = s.oracle().market(market).into_iter();
+            for id in feeds.flat_map(|m| [m.index_feed, m.mark_feed]).flatten() {
+                out.push(record(s, id).unwrap_or(StaleRecord::Unwatched(id)));
+            }
+        }
         self.noted.sort_unstable();
         self.noted.dedup();
         out.extend(self.noted.drain(..).filter_map(|id| record(s, id)));
@@ -145,6 +164,7 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<StaleRecord>) {
         // The full set says everything: what was noted before it is not said again.
         self.noted.clear();
+        self.locked.clear();
         let oracle = s.oracle();
         // Ascending by id, each once: the order does not depend on the state's hash seed.
         let ids: BTreeSet<B256> = s

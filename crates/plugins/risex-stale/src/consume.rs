@@ -29,6 +29,8 @@ pub struct StaleWorker {
     feeds: BTreeMap<B256, u64>,
     /// The feeds whose alert is on, as of the last `Time`.
     raised: BTreeSet<B256>,
+    /// The feeds that are no longer watched: dropped at the next `Time`, which clears the alert of each that is on.
+    unwatched: BTreeSet<B256>,
 }
 
 impl StaleWorker {
@@ -39,6 +41,7 @@ impl StaleWorker {
             now: 0,
             feeds: BTreeMap::new(),
             raised: BTreeSet::new(),
+            unwatched: BTreeSet::new(),
         }
     }
 
@@ -70,7 +73,7 @@ impl StaleWorker {
     fn evaluate(&mut self, ts: u64, fx: &mut Effects<()>) {
         self.now = ts;
         for (id, &timestamp_ns) in &self.feeds {
-            let stale = self.stale(timestamp_ns);
+            let stale = !self.unwatched.contains(id) && self.stale(timestamp_ns);
             if stale != self.raised.contains(id) {
                 if stale {
                     self.raised.insert(*id);
@@ -80,6 +83,8 @@ impl StaleWorker {
                 fx.alerts.push(self.alert(id, timestamp_ns, stale));
             }
         }
+        self.feeds.retain(|id, _| !self.unwatched.contains(id));
+        self.unwatched.clear();
     }
 }
 
@@ -92,6 +97,13 @@ impl Worker for StaleWorker {
         match frame {
             Frame::Record(StaleRecord::Feed { id, timestamp_ns }) => {
                 self.feeds.insert(id, timestamp_ns);
+                // Watched again (the market was relisted).
+                self.unwatched.remove(&id);
+            }
+            // Dropped where a feed is judged, at the next `Time`, so that its clear is said where every other is and
+            // carries the age at that block's time.
+            Frame::Record(StaleRecord::Unwatched(id)) => {
+                self.unwatched.insert(id);
             }
             // Evaluated here, at a block's time and at the time a full set ends with: so that a replay raises what
             // the live run did, and a rebuilt worker holds the alerts it raises in `full_output`. Only a change is
@@ -109,7 +121,9 @@ impl Worker for StaleWorker {
         fx.alerts.extend(
             self.feeds
                 .iter()
-                .filter(|&(_, &timestamp_ns)| self.stale(timestamp_ns))
+                .filter(|&(id, &timestamp_ns)| {
+                    !self.unwatched.contains(id) && self.stale(timestamp_ns)
+                })
                 .map(|(id, &timestamp_ns)| self.alert(id, timestamp_ns, true)),
         );
     }

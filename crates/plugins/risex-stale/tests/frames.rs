@@ -249,3 +249,41 @@ fn a_rebuild_clears_a_feed_that_was_refreshed_and_raises_one_that_went_stale() {
         (vec![subject(&id(2))], vec![subject(&id(1))])
     );
 }
+
+#[test]
+fn an_unwatched_feed_is_dropped_at_the_next_time_and_its_alert_cleared_there() {
+    let mut w = worker();
+    raised(
+        &mut w,
+        [record(1, 100 * NS), record(2, 100 * NS), time(200)],
+    );
+    // Said between blocks: nothing is written until the time, and then a clear for feed 1 only, with its age then.
+    assert!(raised(&mut w, [Frame::Record(StaleRecord::Unwatched(id(1)))]).is_empty());
+    let got = raised(&mut w, [time(201)]);
+    assert_eq!(got.len(), 1);
+    assert!(!got[0].active && got[0].subject == subject(&id(1)) && got[0].value == 101);
+    // Gone: it is not in the full set, and it raises nothing however late.
+    let mut fx = Effects::default();
+    w.full_output(At::default(), &mut fx);
+    assert_eq!(fx.alerts.len(), 1);
+    assert_eq!(fx.alerts[0].subject, subject(&id(2)));
+    assert!(raised(&mut w, [time(5_000)]).is_empty());
+}
+
+#[test]
+fn a_feed_said_to_be_watched_again_before_the_time_is_kept() {
+    let mut w = worker();
+    raised(&mut w, [record(1, 100 * NS), time(200)]);
+    let got = raised(
+        &mut w,
+        [
+            Frame::Record(StaleRecord::Unwatched(id(1))),
+            record(1, 100 * NS),
+            time(201),
+        ],
+    );
+    assert!(got.is_empty());
+    let mut fx = Effects::default();
+    w.full_output(At::default(), &mut fx);
+    assert_eq!(fx.alerts.len(), 1);
+}

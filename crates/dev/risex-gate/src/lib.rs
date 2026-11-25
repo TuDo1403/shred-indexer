@@ -499,7 +499,7 @@ impl StaleExtract {
                         Bytes::new(),
                     ),
                 }),
-                StaleRecord::Now(_) => None,
+                StaleRecord::Now(_) | StaleRecord::Unwatched(_) => None,
             })
             .collect();
         let mut case = Self {

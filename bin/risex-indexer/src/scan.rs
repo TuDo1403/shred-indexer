@@ -69,6 +69,8 @@ pub fn scan_block(block: &Block, emitters: &Emitters, report: &mut Report) {
                         .entry((emitter.to_owned(), name))
                         .or_default() += 1;
                 }
+                // A token emits events the reducer has no use for; only its transfers matter.
+                Err(_) if emitters.is_token(&log.address) => {}
                 Err(e) => report.undecodable.push(Undecodable {
                     block: block.number,
                     tx_index: tx.tx_index,

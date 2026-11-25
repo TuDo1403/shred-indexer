@@ -1,7 +1,7 @@
 //! Which contracts the indexer listens to.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
 };
 
@@ -15,6 +15,8 @@ use crate::ConfigError;
 struct File {
     chain_id: u64,
     emitters: BTreeMap<String, Address>,
+    #[serde(default)]
+    tokens: HashMap<Address, u8>,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +57,8 @@ pub(crate) fn in_file(path: &Path, error: ConfigError) -> ConfigError {
 pub struct Emitters {
     chain_id: u64,
     names: HashMap<Address, String>,
+    /// The `[tokens]` of the file: emitters that are not ours, tracked for the one event the reducer reads.
+    tokens: HashSet<Address>,
 }
 
 impl Emitters {
@@ -85,6 +89,7 @@ impl Emitters {
         Ok(Self {
             chain_id: file.chain_id,
             names,
+            tokens: file.tokens.into_keys().collect(),
         })
     }
 
@@ -124,6 +129,12 @@ impl Emitters {
             oracle: address("oracle")?,
             stork: address("stork")?,
         })
+    }
+
+    /// Whether `address` is a collateral token of the `[tokens]` table. Its contract is not one of ours: a log it
+    /// emits that does not decode is not a reason to stop, as it is for the contracts the reducer implements.
+    pub fn is_token(&self, address: &Address) -> bool {
+        self.tokens.contains(address)
     }
 
     /// The configured name of `address`, if it is one of ours.

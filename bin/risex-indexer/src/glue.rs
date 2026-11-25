@@ -332,6 +332,10 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         }
         let (mut tracked_undecodable, mut unconfirmed_grids) = (0, 0);
         for (block, tx_index, tx_hash, address, error) in undecodable {
+            // A token emits events the reducer has no use for (a mint, a burn); only its transfers matter.
+            if self.tracked.is_token(&address) {
+                continue;
+            }
             let Some(name) = self.tracked.name(&address) else {
                 continue;
             };

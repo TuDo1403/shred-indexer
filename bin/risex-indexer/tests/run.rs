@@ -631,6 +631,37 @@ async fn a_tracked_undecodable_log_is_not_lost_among_a_flood_of_untracked_ones()
     assert_eq!(report.undecodable, 1);
 }
 
+/// A collateral token is tracked for its transfers: a log of it that does not decode (a mint, a burn) is not a
+/// cause, where the same log of a contract the reducer implements is.
+#[tokio::test(start_paused = true)]
+async fn an_undecodable_log_of_a_collateral_token_does_not_stop_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![unknown_event(TOKEN)];
+    let tracked = risex_config::Emitters::parse(&format!(
+        "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{}\"\n\
+         usdc_e = \"{TOKEN}\"\n[tokens]\n\"{TOKEN}\" = 6",
+        common::PM
+    ))
+    .unwrap();
+    let glue = RisexGlue::new(
+        Grids::new(Err("no market was opened".to_owned())),
+        tracked,
+        common::no_implementations(),
+    );
+    let report = run_with_glue(
+        dir.path(),
+        blocks.clone(),
+        shreds(&blocks),
+        &options(),
+        glue,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped_on, None);
+    assert!(report.ok());
+}
+
 #[tokio::test(start_paused = true)]
 async fn undecodable_log_of_an_untracked_contract_is_skipped() {
     let dir = tempfile::tempdir().unwrap();

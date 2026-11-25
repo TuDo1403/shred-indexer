@@ -170,3 +170,35 @@ fn a_config_without_a_contract_names_it() {
     let error = partial.contracts().unwrap_err();
     assert_eq!(error.to_string(), "the config names no `orders_manager`");
 }
+
+/// The limit keeper and the collateral token are tracked, so that the log holds the keeper's events and the
+/// token's transfers: the TVL the keeper derives its limits from is the manager's balance of the token.
+#[test]
+fn the_mainnet_config_tracks_the_limit_keeper_and_the_collateral_token() {
+    let emitters = emitters();
+    let keeper = emitters.address("collateral_limit_keeper").unwrap();
+    assert_eq!(
+        keeper,
+        "0x736fa7302976b42ebc67d301779c31e828070fad"
+            .parse::<Address>()
+            .unwrap()
+    );
+    let token = emitters.address("usdc_e").unwrap();
+    assert!(emitters.addresses().contains(&keeper) && emitters.addresses().contains(&token));
+    // The token is told from the contracts the reducer implements by the `[tokens]` table.
+    assert!(emitters.is_token(&token));
+    assert!(!emitters.is_token(&keeper));
+    // The keeper is a proxy: its upgrade to the v0.1.31 implementation is expected, an unlisted one is not.
+    let versions = Versions::load(Path::new("../../../config/versions.toml"), &emitters).unwrap();
+    let to = |implementation: &str| implementation.parse::<Address>().unwrap();
+    assert!(versions.known_implementation(
+        27_364_401,
+        "collateral_limit_keeper",
+        to("0x70a5d050f05dab319d77a9dad280e3a17f9468c9")
+    ));
+    assert!(!versions.known_implementation(
+        27_364_401,
+        "collateral_limit_keeper",
+        to("0x0101010101010101010101010101010101010101")
+    ));
+}

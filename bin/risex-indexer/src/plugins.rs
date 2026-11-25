@@ -98,6 +98,39 @@ pub fn parse(spec: &str) -> Result<String, String> {
     Ok(spec.to_owned())
 }
 
+/// `PLUGINS__ENABLED`'s text split into `--plugin` specs. Options hold commas (`drift:raise_bps=100,clear_bps=50`), so
+/// a comma ends a plugin only where the next token starts one: a token is an option of the plugin before it when it is
+/// `key=value` and its key holds no `:`. A plugin's name holds neither `=` nor `:`, and an option always holds `=`, so
+/// `risk,funding` is two plugins and `stale:max_age_s=5,drift` is two too.
+fn split_list(list: &str) -> Result<Vec<String>, String> {
+    let mut specs: Vec<String> = Vec::new();
+    if list.is_empty() {
+        return Ok(specs);
+    }
+    for token in list.split(',') {
+        if token
+            .split_once('=')
+            .is_some_and(|(key, _)| !key.contains(':'))
+        {
+            let Some(last) = specs.last_mut() else {
+                return Err(format!("the option {token:?} follows no plugin"));
+            };
+            last.push(',');
+            last.push_str(token);
+        } else {
+            specs.push(token.to_owned());
+        }
+    }
+    Ok(specs)
+}
+
+/// `PLUGINS__ENABLED`'s parser: the plugins of a comma-separated list (`split_list`), each as [`parse`] takes it.
+pub fn parse_list(list: &str) -> Result<Vec<String>, String> {
+    let specs = split_list(list)?;
+    specs.iter().try_for_each(|spec| parse(spec).map(drop))?;
+    Ok(specs)
+}
+
 /// Whether `entry` is among the plugins a run was given.
 pub fn enabled(given: &[String], entry: &Entry) -> bool {
     given.iter().any(|given| split(given).0 == entry.name)
@@ -168,7 +201,33 @@ pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> 
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Entry, FUNDING, RISK, build_from, enabled, parse, plugins};
+    use super::{Entry, FUNDING, RISK, build_from, enabled, parse, parse_list, plugins};
+
+    /// A comma ends a plugin only where the next token is not `key=value`: a plugin's options hold commas.
+    #[test]
+    fn a_list_keeps_the_commas_inside_a_plugins_options() {
+        let list = |text| parse_list(text).unwrap();
+        assert_eq!(list("risk,funding"), ["risk", "funding"]);
+        assert_eq!(list(""), Vec::<String>::new());
+        let spec = |text: &str| parse_list(text).unwrap_err();
+        assert!(spec("shards=2").contains("follows no plugin"));
+        assert!(spec("risk,,funding").contains("unknown plugin"));
+        assert!(spec("risk,nothing").contains("nothing"));
+    }
+
+    /// A name with options is told from an option by its `:`.
+    #[test]
+    fn a_token_with_a_name_and_options_starts_a_plugin() {
+        assert_eq!(
+            super::split_list("a:x=1,y=2,b,c:z=3").unwrap(),
+            ["a:x=1,y=2", "b", "c:z=3"]
+        );
+        assert_eq!(
+            super::split_list("a:x=1,b:y=2").unwrap(),
+            ["a:x=1", "b:y=2"]
+        );
+        assert_eq!(super::split_list("a,b").unwrap(), ["a", "b"]);
+    }
 
     #[test]
     fn a_name_in_the_table_is_taken_and_anything_else_says_what_is_known() {

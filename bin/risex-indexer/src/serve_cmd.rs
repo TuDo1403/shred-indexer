@@ -109,11 +109,12 @@ pub(crate) struct ServeArgs {
     /// How many shards the monitor splits the accounts into.
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
-    /// Plugins to run, by name, separated by commas (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on, and
+    /// Plugins to run, by name, separated by commas; a plugin's options follow its name after a `:` and hold commas
+    /// of their own (`drift:raise_bps=100,clear_bps=50,stale`) (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on, and
     /// `funding` asks for each market's funding to be settled once its hour has passed (dry-run: `intents.jsonl`).
     /// Unset: none beyond that.
-    #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_delimiter = ',', value_parser = risex_indexer::plugins::parse)]
-    pub(crate) plugins_enabled: Vec<String>,
+    #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_parser = given)]
+    pub(crate) plugins_enabled: Vec<Given>,
     /// The monitor's feed ring, for readers in other processes (`run --feed`); put it on a memory volume.
     /// Unset: no feed.
     #[arg(long, env = "FEED__PATH", value_name = "FEED__PATH")]
@@ -141,6 +142,14 @@ pub(crate) struct ServeArgs {
     pub(crate) on_error: OnErrorArg,
 }
 
+/// The plugins one `PLUGINS__ENABLED` (or one `--plugins-enabled`) names: a list whose options hold commas.
+#[derive(Debug, Clone)]
+pub(crate) struct Given(Vec<String>);
+
+fn given(list: &str) -> Result<Given, String> {
+    risex_indexer::plugins::parse_list(list).map(Given)
+}
+
 impl ServeArgs {
     /// The data directory's layout.
     pub(crate) fn data(&self) -> DataDir {
@@ -150,7 +159,12 @@ impl ServeArgs {
     /// The arguments `run` would get from the flags matching these settings: the data directory's layout,
     /// `--import` (used only when the directory is empty) and today's defaults for the rest.
     pub(crate) fn run_args(&self) -> eyre::Result<RunArgs> {
-        let risk = risex_indexer::plugins::risk_on(self.monitor_enabled, &self.plugins_enabled);
+        let plugins: Vec<String> = self
+            .plugins_enabled
+            .iter()
+            .flat_map(|given| given.0.clone())
+            .collect();
+        let risk = risex_indexer::plugins::risk_on(self.monitor_enabled, &plugins);
         if self.data_dir.as_os_str().is_empty() {
             bail!("DATA__DIR is empty");
         }
@@ -171,7 +185,7 @@ impl ServeArgs {
             log_segment_blocks: 1_000,
             log_queue: 600,
             monitor: self.monitor_enabled,
-            plugin: self.plugins_enabled.clone(),
+            plugin: plugins,
             shards: self.monitor_shards,
             monitor_no_wake: false,
             monitor_queue: 1_024,

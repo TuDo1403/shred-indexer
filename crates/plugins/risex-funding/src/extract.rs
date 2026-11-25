@@ -5,7 +5,7 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
-use risex_abi::RisexEvents::SettleFundingRate;
+use risex_abi::RisexEvents::{SetMarketLock, SettleFundingRate, SnapshotPremiumIndex};
 use risex_state::state::State;
 
 use crate::consume::FundingWorker;
@@ -25,9 +25,11 @@ pub struct FundingRecord {
 /// The funding keeper's plugin. It reads the state only at `extract` and `full`.
 #[derive(Debug, Default)]
 pub struct Funding {
-    /// The funding contract, as the state last named it: the first `full` of a run, before any transaction.
+    /// The funding contract and the perps manager, as the state last named them: the first `full` of a run,
+    /// before any transaction.
     funding: Address,
-    /// The markets whose `SettleFundingRate` was noted since the last extract, repeats included.
+    perps_manager: Address,
+    /// The markets whose cursor an event may have moved, noted since the last extract, repeats included.
     noted: Vec<u16>,
 }
 
@@ -36,18 +38,10 @@ impl Funding {
     pub const fn new() -> Self {
         Self {
             funding: Address::ZERO,
+            perps_manager: Address::ZERO,
             noted: Vec::new(),
         }
     }
-}
-
-/// The market a log settled, if it is a `SettleFundingRate`: its first indexed topic, a `uint16` in a word.
-fn settled(log: &Log) -> Option<u16> {
-    let [signature, market] = log.topics() else {
-        return None;
-    };
-    (*signature == SettleFundingRate::SIGNATURE_HASH)
-        .then(|| u16::from_be_bytes([market[30], market[31]]))
 }
 
 /// A market's record; `None` while its cursor is unset (0): no interval is known to have ended.
@@ -60,6 +54,24 @@ fn record(s: &State, market: u16) -> Option<FundingRecord> {
     })
 }
 
+impl Funding {
+    /// The market whose `Funding::last_updated_at` the log may have moved, as the reducer moves it: a settlement
+    /// sets it to the interval's end, a market's first premium snapshot sets it from unset, and unlocking a market
+    /// restarts it at the block's time. The market is the log's first indexed topic, a `uint16` in a word.
+    fn moved(&self, log: &Log) -> Option<u16> {
+        let [signature, market] = log.topics() else {
+            return None;
+        };
+        let writes = if log.address == self.funding {
+            *signature == SettleFundingRate::SIGNATURE_HASH
+                || *signature == SnapshotPremiumIndex::SIGNATURE_HASH
+        } else {
+            log.address == self.perps_manager && *signature == SetMarketLock::SIGNATURE_HASH
+        };
+        writes.then(|| u16::from_be_bytes([market[30], market[31]]))
+    }
+}
+
 impl<D: Dapp<State = State>> Plugin<D> for Funding {
     type Record = FundingRecord;
     type Worker = FundingWorker;
@@ -69,9 +81,7 @@ impl<D: Dapp<State = State>> Plugin<D> for Funding {
 
     fn note(&mut self, tx: &TxView<'_, D>) {
         for log in &tx.logs.logs {
-            if log.address == self.funding
-                && let Some(market) = settled(log)
-            {
+            if let Some(market) = self.moved(log) {
                 self.noted.push(market);
             }
         }
@@ -84,7 +94,8 @@ impl<D: Dapp<State = State>> Plugin<D> for Funding {
     }
 
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<FundingRecord>) {
-        self.funding = s.contracts().funding;
+        let contracts = s.contracts();
+        (self.funding, self.perps_manager) = (contracts.funding, contracts.perps_manager);
         out.extend(s.markets().filter_map(|(market, _)| record(s, market)));
     }
 

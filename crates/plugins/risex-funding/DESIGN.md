@@ -7,8 +7,8 @@ thread, a worker that holds what it can rebuild and raises effects.
 
 ## Boundaries
 
-- **Depends on** `rise-plugin`, `risex-state` (`State::market`, `Funding::last_updated_at`), `risex-abi` (the topic of
-  `SettleFundingRate`) and `alloy`. Never on `rise-engine`; `scripts/check-layers.sh` enforces it.
+- **Depends on** `rise-plugin`, `risex-state` (`State::market`, `Funding::last_updated_at`), `risex-abi` (the topics of
+  the events that move it) and `alloy`. Never on `rise-engine`; `scripts/check-layers.sh` enforces it.
 - **`Funding: Plugin<D>`** for any `D` whose state is the RISEx `State`; not `CRITICAL` (a dead worker is reported and the
   run goes on), `WANTS_TIME`. It has no feed ring, so its record needs no `Codec`.
 - **`FundingWorker: Worker`** keeps each market's cursor, and writes no rows (`Output = ()`): only intents.
@@ -44,9 +44,11 @@ thread, a worker that holds what it can rebuild and raises effects.
 
 - The contract's address rides in each record: the worker has no state to read it from, and a replay has no
   configuration. The plugin learns it from the state at the start's `full`, before any transaction.
-- Only `SettleFundingRate` marks a market. The other writers of the cursor (a market's first premium snapshot, a
-  relist) reach the worker with the next settlement or the next start, as a snapshot every five seconds would
-  otherwise mark every market constantly.
+- A market is marked by every event that moves its `Funding::last_updated_at`, as the reducer moves it: the funding
+  contract's `SettleFundingRate`, its first `SnapshotPremiumIndex` (the cursor from unset), and the perps manager's
+  `SetMarketLock` (unlocking restarts it). A snapshot comes every five seconds for each market, so a record of each
+  market follows it; the worker ignores one that says the cursor it holds. A newly listed or relisted market
+  reaches the worker without a settlement or a restart.
 - A cursor off the hourly grid (a market's first window) ends at the next multiple of 3,600 on the contract's side,
   earlier than `last_updated_at + 3600`: the intent for it comes late, never early.
 - Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/funding_log.rs`, ignored, needs

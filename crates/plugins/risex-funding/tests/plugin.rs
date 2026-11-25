@@ -5,11 +5,11 @@ use alloy::{
     primitives::{Address, B256, Bytes, Log, LogData},
     sol_types::SolEvent,
 };
-use rise_plugin::{At, Keys, Plugin, TxView};
+use rise_plugin::{At, Effects, Frame, Keys, Plugin, TxView, Worker};
 use rise_source::TxLogs;
-use risex_abi::RisexEvents::SettleFundingRate;
+use risex_abi::RisexEvents::{SetMarketLock, SettleFundingRate, SnapshotPremiumIndex};
 use risex_dapp::Risex;
-use risex_funding::{Funding, FundingRecord};
+use risex_funding::{Funding, FundingRecord, FundingWorker, interval_key};
 use risex_state::{state::State, touched::Touched};
 
 fn log(address: Address, topic0: B256, market: u16) -> Log {
@@ -91,13 +91,19 @@ fn only_a_settlement_of_the_funding_contract_is_noted() {
     let (mut funding, state, contract, [a, _]) = started();
     let other = Address::repeat_byte(0x77);
     let settle = SettleFundingRate::SIGNATURE_HASH;
+    let snapshot = SnapshotPremiumIndex::SIGNATURE_HASH;
+    let lock = SetMarketLock::SIGNATURE_HASH;
     let got = extracted(
         &mut funding,
         &state,
-        // The right event from another contract, and another event from the right one.
+        // The right events from another contract, another event from the right one, and a lock from the funding
+        // contract (the perps manager's event).
         vec![
             log(other, settle, a),
+            log(other, snapshot, a),
+            log(other, lock, a),
             log(contract, B256::repeat_byte(1), a),
+            log(contract, lock, a),
         ],
     );
     assert!(got.is_empty());
@@ -117,4 +123,72 @@ fn the_full_set_is_every_market_with_a_cursor() {
         all.iter()
             .all(|r| r.funding == contract && r.last_updated_at != 0)
     );
+}
+
+/// The state's market with its cursor set, as the reducer sets it.
+fn with_cursor(state: &mut State, market: u16, last_updated_at: u32) {
+    let mut changed = state.market(market).unwrap().clone();
+    changed.funding.last_updated_at = last_updated_at;
+    state.set_market(market, changed);
+}
+
+#[test]
+fn a_markets_first_premium_snapshot_mid_run_gets_its_intent_once_its_interval_passes() {
+    let (mut funding, mut state, contract, [market, _]) = started();
+    // A newly listed market has no cursor at the start, so the start's full set has no record of it.
+    with_cursor(&mut state, market, 0);
+    let mut start = Vec::new();
+    Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut start);
+    assert!(start.iter().all(|r| r.market != market));
+    let mut worker = FundingWorker::default();
+    let mut fx = Effects::default();
+    for record in start {
+        worker.on(Frame::Record(record), &mut fx);
+    }
+
+    // Its first snapshot sets the cursor, which only the snapshot says: the record comes with it.
+    let first = 1_700_000_000;
+    with_cursor(&mut state, market, first);
+    let got = extracted(
+        &mut funding,
+        &state,
+        vec![log(contract, SnapshotPremiumIndex::SIGNATURE_HASH, market)],
+    );
+    assert_eq!(
+        got,
+        [FundingRecord {
+            funding: contract,
+            market,
+            last_updated_at: first
+        }]
+    );
+    for record in got {
+        worker.on(Frame::Record(record), &mut fx);
+    }
+    // The interval ends at `first + 3600`: not yet at a block that cannot be followed by one that settles it, and the
+    // intent once it can. No other market is the one asked about.
+    let raised = |worker: &mut FundingWorker, ts: u64| {
+        let mut fx = Effects::default();
+        worker.on(Frame::Time { block: 1, ts }, &mut fx);
+        fx.intents
+            .iter()
+            .any(|intent| intent.key == interval_key(market, u64::from(first) + 3_600))
+    };
+    assert!(!raised(&mut worker, u64::from(first) + 3_598));
+    assert!(raised(&mut worker, u64::from(first) + 3_599));
+}
+
+#[test]
+fn unlocking_a_market_restarts_its_cursor_and_the_record_follows() {
+    let (mut funding, mut state, _, [market, _]) = started();
+    let perps = state.contracts().perps_manager;
+    let restarted = 1_800_000_000;
+    with_cursor(&mut state, market, restarted);
+    let got = extracted(
+        &mut funding,
+        &state,
+        vec![log(perps, SetMarketLock::SIGNATURE_HASH, market)],
+    );
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].market, got[0].last_updated_at), (market, restarted));
 }

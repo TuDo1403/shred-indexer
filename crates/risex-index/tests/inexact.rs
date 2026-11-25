@@ -519,3 +519,35 @@ fn a_stop_with_a_new_segment_waiting_ends_the_replay_at_its_batch() {
         [(101, 1100)]
     );
 }
+
+/// Review focus 4: a damaged segment found by the catch-up ends the replay with a warning, as any non-engine
+/// error of the inexact pass does. The `inex` batches already written stay, and the build returns.
+#[test]
+fn a_damaged_segment_sealed_mid_replay_ends_the_replay_and_keeps_its_batches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    long_log(dir.path(), &[(103, 7)]);
+    let index = open_index(dir.path());
+    let mut calls = 0;
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |_| {
+        calls += 1;
+        if calls == 1 {
+            segment(dir.path(), 2601, 2610, &[]);
+            // Its name no longer says what its head says.
+            let segments = dir.path().join("segments");
+            std::fs::rename(
+                segments.join("2601-2610.rxl"),
+                segments.join("2601-2620.rxl"),
+            )
+            .expect("rename");
+        }
+    });
+    // Batch 2 was written before its catch-up met the damaged name; no batch follows.
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 2100)]
+    );
+    assert_eq!(
+        index.coverage(Table::Acct).expect("coverage"),
+        [(101, 2600)]
+    );
+}

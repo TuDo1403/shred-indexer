@@ -52,8 +52,8 @@ market's book, so one error is reported once. Not errors: an undecodable log, `I
 - **No mark from defaults**: a feed or market counts only once seeded or announced. A held market keeps its grid at
   `OpenMarket` (the book config emits nothing); one opened later takes the event's grid and is listed in
   `opened_markets` for the caller to confirm.
-- **Checked arithmetic where the contract would revert, and `overflow-checks = true` in the release profile**, so a silent
-  wrap is a panic. The liquidation surcharge is taken from the event, not recomputed.
+- **Checked arithmetic where the contract would revert, and `overflow-checks = true` in the release profile** (+0.6 to +0.8 %,
+  `docs/audit/2026-11-free-speed.md`), so a silent wrap is a panic. The liquidation surcharge is taken from the event.
 - **The manager's limits are held for the keeper plugin**: `ConfigUpdated` does not name its bucket (the first of a
   transaction is the global one); per-token buckets are not held.
 - Not reduced: `SetInterestRate`, `SetFundingDampener`, `SetFundingClamp`. `Diverges:` the per-transaction oracle pin;

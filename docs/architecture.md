@@ -6,11 +6,10 @@ and the **pending state**, the sealed state plus the transactions of blocks not 
 pending state run **plugins**: the liquidatable monitor (which accounts are below their maintenance margin, tens of microseconds
 after the shred that caused it), keepers that want transactions sent, and alerts. Every sealed block also goes to an **event log**,
 from which any past state is rebuilt and over which indexes answer lookups. Three properties decide every choice:
-
 1. **Exact.** The state equals contract storage and the monitor a full pass over every account, checked against the chain
    (section 10). What events do not determine is `None` or `Inexact` with a reason, never a guess.
 2. **The shred path waits for nothing.** No disk write, chain read, consumer or plugin may delay applying a shred.
-3. **Everything off that path is rebuildable** from the event log, a snapshot or a `full` set of records.
+3. **Everything off that path is rebuildable** from the event log, a snapshot or a `full` set.
 
 ## 1. Layers
 
@@ -136,15 +135,16 @@ these over HTTP, exact or refused.
 ## 10. How it is known to be right
 
 `risex-audit` holds the checks against the chain, each with a results document under `docs/audit/`: every tracked event decodes
-(`event-completeness`); the state equals contract storage (`reducer-verification`, `contract-mirror`), the order book (`queue-verification`),
-marks and margins (`mark-margin-verification`, `views-verification`); a bootstrapped state follows the chain (`bootstrap-shadow`); pending
-equals sealed at every seal (`live-ordering`); the monitor equals the full pass over 4.7M mainnet transactions and 12,368 blocks with 247
-injected rollbacks (`liquidatable-monitor`, `monitor-loop-cost`, `hot-loop-split`); the log, history and indexes equal chain imports
-(`event-log`, `state-engine`, `index-store`).
+(`2026-11-event-completeness`); the state equals contract storage (`2026-11-reducer-verification`, `2026-11-contract-mirror`), the
+order book (`2026-11-queue-verification`), marks and margins (`2026-11-mark-margin-verification`, `2026-11-views-verification`); a
+bootstrapped state follows the chain (`2026-11-bootstrap-shadow`); pending equals sealed at every seal (`2026-11-live-ordering`);
+the monitor equals the full pass over 4.7M mainnet transactions and 12,368 blocks with 247 injected rollbacks
+(`2026-11-liquidatable-monitor`, `-monitor-loop-cost`, `-hot-loop-split`); the log, history and indexes equal chain imports
+(`2026-11-event-log`, `2026-11-state-engine`, `2026-11-index-store`).
 
 CI runs format, clippy with warnings as errors, the tests, `cargo deny`, `cargo machete`, spelling, and commit-message, file-length and
 layer checks, and builds the documentation with warnings as errors. On pull requests source lines may not rise without a stated reason,
 a declared move must be only a move, and seventeen cases (`crates/dev/risex-gate`) are counted in instructions and allocations on the
 merge base and on the head (`docs/audit/2026-11-gates.md`). Live latency has its own protocol (`docs/benchmarking.md`); the detection
-algorithm is in `docs/health-detection.md`, the comparison with the other two RISEx programs in `README.md`. Not built: a signer for
-a plugin that acts, shards on other machines, a second pending side; an upgrade of the contracts stops the run.
+algorithm is in `docs/health-detection.md`, the comparison with the other two RISEx programs in `README.md`. Not built: a signer, shards
+on other machines, a second pending side; an upgrade of the contracts stops the run.

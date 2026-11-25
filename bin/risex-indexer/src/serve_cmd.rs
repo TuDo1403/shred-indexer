@@ -643,7 +643,7 @@ mod tests {
             ];
             Cli::try_parse_from(args).unwrap_err().to_string()
         };
-        assert!(run("nothing").contains("the plugins are risk, funding, stale, drift"));
+        assert!(run("nothing").contains("the plugins are risk, funding, limits, stale, drift"));
         assert!(run("risk:shards=2").contains("--shards"));
     }
 

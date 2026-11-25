@@ -12,6 +12,7 @@ use rise_engine::{
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
 use risex_dapp::Risex;
+use risex_drift::Drift;
 use risex_funding::Funding;
 use risex_stale::Stale;
 
@@ -89,8 +90,18 @@ pub const STALE: Entry = Entry {
     },
 };
 
+/// The book-drift alert: one worker, which raises an alert per market whose impact mid keeps away from its index.
+pub const DRIFT: Entry = Entry {
+    name: "drift",
+    options: |options| Drift::from_options(Some(options)).map(drop),
+    build: |options, _| {
+        let drift = Drift::from_options(options).map_err(|why| eyre::eyre!("drift: {why}"))?;
+        Ok(Box::new(Slot::<Risex, Drift>::new(drift, one_worker())))
+    },
+};
+
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK, FUNDING, STALE];
+pub const TABLE: &[Entry] = &[RISK, FUNDING, STALE, DRIFT];
 
 /// A `--plugin` as typed, `name` or `name:options`, in its two parts.
 fn split(spec: &str) -> (&str, Option<&str>) {
@@ -255,7 +266,8 @@ mod tests {
             unknown.contains("nothing")
                 && unknown.contains("risk")
                 && unknown.contains("funding")
-                && unknown.contains("stale"),
+                && unknown.contains("stale")
+                && unknown.contains("drift"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -317,6 +329,29 @@ mod tests {
         assert!(!built.hosted[0].critical());
         let refused = plugins(&given("stale:max_age_s=x"), None).err().unwrap();
         assert!(refused.to_string().contains("max_age_s"), "{refused}");
+    }
+
+    #[test]
+    fn drift_takes_its_three_options_and_refuses_anything_else_naming_the_option() {
+        let given = |spec: &str| vec![spec.to_owned()];
+        for ok in [
+            "drift",
+            "drift:blocks=2",
+            "drift:raise_bps=100,clear_bps=50,blocks=5",
+        ] {
+            assert_eq!(parse(ok), Ok(ok.to_owned()));
+            let built = plugins(&given(ok), None).unwrap().unwrap();
+            assert!(!built.hosted[0].critical());
+        }
+        assert!(
+            parse("drift:clear_bps=200")
+                .unwrap_err()
+                .contains("clear_bps")
+        );
+        assert!(parse("drift:blocks=0").unwrap_err().contains("blocks"));
+        assert!(parse("drift:speed=1").unwrap_err().contains("speed"));
+        let refused = plugins(&given("drift:blocks=0"), None).err().unwrap();
+        assert!(refused.to_string().contains("blocks"), "{refused}");
     }
 
     #[test]

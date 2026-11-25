@@ -110,9 +110,11 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
     /// Plugins to run, by name, separated by commas; a plugin's options follow its name after a `:` and hold commas
-    /// of their own (`stale:max_age_s=30,funding`) (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on, and
-    /// `funding` asks for each market's funding to be settled once its hour has passed (dry-run: `intents.jsonl`),
-    /// and `stale` alerts (`alerts.jsonl`) while a Stork feed is older than `stale:max_age_s=N` seconds (60).
+    /// of their own (`drift:raise_bps=100,clear_bps=50,blocks=5,stale`) (`run --plugin`): `risk` is what
+    /// `MONITOR__ENABLED` turns on, `funding` asks for each market's funding to be settled once its hour has passed
+    /// (dry-run: `intents.jsonl`), `stale` alerts (`alerts.jsonl`) while a Stork feed is older than
+    /// `stale:max_age_s=N` seconds (60), and `drift` alerts while a market's impact mid keeps more than
+    /// `drift:raise_bps=N` (100) basis points from its index.
     /// Unset: none beyond that.
     #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_parser = given)]
     pub(crate) plugins_enabled: Vec<Given>,
@@ -471,7 +473,7 @@ mod tests {
     fn every_setting_maps_onto_the_flag_run_would_get() {
         let serve_urls = &URLS[..2];
         let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 12] = [
+        let rows: [(&[&str], &[&str]); 13] = [
             // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
             // yet carry. A cause is then recorded and gone past, and the state is condemned.
             (
@@ -502,6 +504,14 @@ mod tests {
                     "--plugin=stale:max_age_s=5",
                     "--plugin=risk",
                     "--plugin=funding",
+                ],
+            ),
+            (
+                &["--plugins-enabled=drift:raise_bps=100,clear_bps=50,blocks=5,stale"],
+                &[
+                    "--monitor",
+                    "--plugin=drift:raise_bps=100,clear_bps=50,blocks=5",
+                    "--plugin=stale",
                 ],
             ),
             (
@@ -630,7 +640,7 @@ mod tests {
             ];
             Cli::try_parse_from(args).unwrap_err().to_string()
         };
-        assert!(run("nothing").contains("the plugins are risk, funding, stale"));
+        assert!(run("nothing").contains("the plugins are risk, funding, stale, drift"));
         assert!(run("risk:shards=2").contains("--shards"));
     }
 

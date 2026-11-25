@@ -4221,6 +4221,7 @@ dependencies = [
  "risex-api",
  "risex-config",
  "risex-dapp",
+ "risex-drift",
  "risex-funding",
  "risex-import",
  "risex-index",

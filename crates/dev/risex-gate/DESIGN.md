@@ -49,10 +49,9 @@ plugin's `note` and `extract` a thousand rounds over the fixture's start state, 
 ## Decisions and limits
 
 - **The event-name table is built on first look-up**; `blocks()` builds it before any pass, so no case pays for it.
-- **The state's maps hash with a seed random per map**, so a case that iterates one (`reduce_all`,
-  `reduce_reporting`, `sweep`, `monitor_replay`) allocates a few more or fewer times, and runs a slightly
-  different number of instructions, from one run to the next. The gate compares against a measured spread, not
-  equality; the other cases are exact over twenty runs.
+- **The gate hashes with a fixed seed** (`--cfg gate_fixed_hash`, set by `scripts/gate-run.sh`; production seeds its maps at
+  random), so one build counts the same on every run and the gate compares the merge base with the head within the spreads
+  of `scripts/gate-thresholds.json` (measured before the seed was fixed, so looser than needed).
 - **The fixture's anchor is encoded in the iteration order of the importer's seeded maps**, and a state decoded
   from it inserts in that order into maps the gate hashes with a fixed seed. Importing the anchor again lays the
   tables out otherwise with the same entries, so a case that only looks entries up moves by a couple of percent.

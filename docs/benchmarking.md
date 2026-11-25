@@ -11,8 +11,9 @@ pass, on the machine at hand, for looking at a change while working, not for dec
 | Bench | Measures | Input |
 |---|---|---|
 | `risex-state` `reduce` | `replay/all`, `replay/all_reporting`: the reducer per transaction; `kind/<event>`: the transactions that hold one event | `fixtures/replay` |
-| `risex-views` `monitor` | the publisher and a shard for mark moves, one tick, one account, a start and the full pass, at 1, 4 and 16 times the accounts | the replay's start state |
-| `risex-views` `risk`, `views` | one account's record and verdicts; the account and market views | the replay's start state |
+| `risex-risk` `monitor` | the publisher and a shard for mark moves, one tick, one account, a start and the full pass, at 1, 4 and 16 times the accounts | the replay's start state |
+| `risex-risk` `risk`; `risex-views` `views` | one account's record and verdicts; the account and market views | the replay's start state |
+| `risex-indexer` `width` | the monitor on 1, 2, 4 and 8 shards over 16 times the accounts | the replay's start state |
 | `rise-source` `shred_parse` | one frame into a `Shred`, three ways | `benches/frames/frames.jsonl` (200 frames) |
 | `rise-order` `orderer` | shreds then seals through the orderer, per transaction | `fixtures/replay` |
 | `risex-abi` `decode` | decode per log | `fixtures/26708390.json` |
@@ -20,16 +21,15 @@ pass, on the machine at hand, for looking at a change while working, not for dec
 
 ## 2. The gate (CI, every pull request)
 
-`crates/dev/risex-gate` holds thirteen cases (`crates/dev/risex-gate/DESIGN.md`), each a whole pass over a committed input on one thread. Two
-counters, run on the merge base and on the head in one job:
+`crates/dev/risex-gate` holds seventeen cases (`crates/dev/risex-gate/DESIGN.md`), each a whole pass over a committed input on one thread. Two
+counters, run on the merge base and on the head in one job, with the state's hash seeds fixed (`--cfg gate_fixed_hash`):
 
-- **Instructions** (`gungraun`, Valgrind, Linux only): immune to the load of the runner, not to the code path's own randomness (the
-  state's hash maps are seeded at random, so four cases move by a little).
-- **Allocations** (a counting allocator): exact for six cases, a few allocations apart for four.
+- **Instructions** (`gungraun`, Valgrind, Linux only): immune to the load of the runner.
+- **Allocations** (a counting allocator): exact, bar a few allocations in the cases that iterate a hash map.
 
-`scripts/check-gate.sh` compares them (the rules and the numbers are in `docs/audit/2026-11-gates.md`): instructions may not rise
-by more than the larger of 2 % and four times the measured spread of the case, allocations may not rise in an exact case, bytes by
-no more than 5 %. A deliberate cost is stated in a commit message of the pull request:
+`scripts/check-gate.sh` compares them (the rules and the numbers are in `docs/audit/2026-11-gates.md`; the numbers the convergence
+measured its changes against are in `docs/audit/2026-11-converge-baseline.md`): instructions may not rise by more than the larger of
+2 % and four times the measured spread of the case, allocations may not rise in an exact case, bytes by no more than 5 %. A deliberate cost is stated in a commit message of the pull request:
 
 ```
 Perf-Accepted: reduce_all one more map lookup per transaction, for the exactness proof
@@ -53,9 +53,9 @@ why each is there:
    binaries run one after the other see different hours, and the recorded drift between hours is larger than most effects here.
 2. **One binary twice as the control pair.** An effect is the head differing from the base by more than twice the larger of the two
    pairs' own differences, and by at least one histogram bucket (8 sub-buckets per power of two; from 8 us, a bucket is
-   2^(floor(log2 v) - 3)). Two earlier plans took noise for an effect; the pair says how much noise there was.
+   2^(floor(log2 v) - 3)). Noise has been taken for an effect before; the pair says how much noise there was.
 3. **The same stamp for both.** A comparison is valid only if both binaries stamp a latency from the same instant, with the same
-   number of samples per flush. Plan 26's first round compared a stamp taken for every shard of every flush with one taken per flush that
+   number of samples per flush. A round once compared a stamp taken for every shard of every flush with one taken per flush that
    had updates: 415 k samples against 190 k, and the median of the first was diluted by shards that had nothing to check
    (`docs/audit/2026-11-shard-handover.md` section 2). Sample counts within 5 % of each other, in all four runs, are a condition of a valid
    round. The clock matters in the same way: moving the shred stream to the pending thread stamped `recv` when that thread read the socket, so the
@@ -70,7 +70,7 @@ why each is there:
 6. **A quiet machine and link.** The script refuses to start above a one-minute load of 3 or when one `eth_blockNumber` takes more than
    0.3 s (`--force` overrides both and records that it did). Check that no other benchmark is running (`pgrep -fl "shred-indexer|risex-audit"`)
    and say the load in the audit document.
-7. **A claimed gain that does not show is reverted**, and the audit document keeps the numbers (spec rule 8).
+7. **A claimed gain that does not show is reverted**, and the audit document keeps the numbers.
 
 ```bash
 scripts/live-compare.sh --base ./main/shred-indexer --head ./target/release/shred-indexer \

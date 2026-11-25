@@ -1,7 +1,10 @@
 //! The worker over hand-built frames: when it raises the intent to settle a market, and what the intent says.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use alloy::primitives::{Address, B256, keccak256};
+use alloy::{
+    primitives::{Address, B256, U256, keccak256},
+    sol_types::SolValue,
+};
 use rise_plugin::{At, Effects, Frame, Intent, Worker};
 use risex_funding::{FundingRecord, FundingWorker};
 
@@ -28,12 +31,9 @@ fn raised(
     fx.intents
 }
 
-/// `abi.encode(market, interval_end)`, a word each, written out by hand.
+/// `keccak256(abi.encode(market, interval_end))`, by alloy's encoder.
 fn key(market: u16, interval_end: u64) -> B256 {
-    let mut words = [0u8; 64];
-    words[30..32].copy_from_slice(&market.to_be_bytes());
-    words[56..64].copy_from_slice(&interval_end.to_be_bytes());
-    keccak256(words)
+    keccak256((U256::from(market), U256::from(interval_end)).abi_encode_params())
 }
 
 const fn time(block: u64, ts: u64) -> Frame<FundingRecord> {

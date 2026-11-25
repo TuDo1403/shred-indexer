@@ -149,8 +149,8 @@ fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
     assert!(status.success(), "{status:?}");
 }
 
-/// A variable of `serve`'s sections that `serve` does not know is a misspelling, and a misspelling must not be a
-/// default: the start refuses it, naming it.
+/// A variable of `serve`'s sections, or one that starts with `PARTITION`, that `serve` does not know is a misspelling,
+/// and a misspelling must not be a default: the start refuses it, naming it.
 #[test]
 fn a_misspelt_variable_is_refused_naming_it() {
     for name in [
@@ -158,6 +158,8 @@ fn a_misspelt_variable_is_refused_naming_it() {
         "RECOVERY__REIMPORT_PER_DAY",
         "MONITOR__SHARD",
         "API__LISTENS",
+        "PARTITIONS",
+        "PARTITION__K",
     ] {
         let mut vars = URLS.to_vec();
         vars.push((name, "1"));

@@ -231,8 +231,9 @@ impl ServeArgs {
     }
 }
 
-/// Sections whose variables are `serve`'s: a name in one of them that `serve` does not know is a misspelling.
-const SECTIONS: [&str; 8] = [
+/// Name prefixes whose variables are `serve`'s (the sections, and `PARTITION`, which has no section): a name that
+/// starts with one and that `serve` does not know is a misspelling.
+const PREFIXES: [&str; 9] = [
     "RPC__",
     "DATA__",
     "LISTEN__",
@@ -241,10 +242,11 @@ const SECTIONS: [&str; 8] = [
     "FEED__",
     "INDEX__",
     "API__",
+    "PARTITION",
 ];
 
-/// Refuses an environment variable in one of [`SECTIONS`] (or `RECOVERY__`) that no setting has: a misspelt name
-/// would otherwise be a default, silently.
+/// Refuses an environment variable that starts with one of [`PREFIXES`] (or `RECOVERY__`) and that no setting has: a
+/// misspelt name would otherwise be a default, silently (a `PARTITIONS=1/4` would run the whole as `0/1`).
 fn refuse_unknown_variables() -> eyre::Result<()> {
     use clap::CommandFactory;
     let cli = crate::Cli::command();
@@ -259,7 +261,7 @@ fn refuse_unknown_variables() -> eyre::Result<()> {
         .collect();
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy();
-        let ours = SECTIONS.iter().any(|section| name.starts_with(section))
+        let ours = PREFIXES.iter().any(|prefix| name.starts_with(prefix))
             || name.starts_with("RECOVERY__");
         if ours && !known.iter().any(|k| *k == name) {
             bail!(

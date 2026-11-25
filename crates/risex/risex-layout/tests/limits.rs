@@ -8,7 +8,7 @@ use alloy::primitives::{Address, U256, address, uint};
 use risex_layout::{
     decode::decode_token_balance,
     layout::Layout,
-    locate::{Location, Step, extract, locate, token_balance_slot},
+    locate::{Location, Step, address_set_contains, extract, locate, token_balance_slot},
     roots::Roots,
 };
 
@@ -111,5 +111,79 @@ fn a_tokens_balance_of_the_manager_is_the_slot_of_its_mapping_entry() {
     assert_ne!(
         token_balance_slot(Address::ZERO, 9),
         token_balance_slot(manager, 9)
+    );
+}
+
+/// The manager's supported tokens: the set's root is the namespace's first member, and mainnet's holds the bridged USDC in
+/// the packed word of its root slot, with a length of zero (an inline set of one).
+#[test]
+fn the_supported_tokens_set_is_found_and_read_as_the_contract_reads_it() {
+    let (roots, layout) = inputs();
+    let at = locate(
+        &roots,
+        &layout,
+        "risex.storage.shared.token.Token",
+        &[Step::Member("supportedTokens"), Step::Member("_spacer")],
+    )
+    .unwrap();
+    assert_eq!(
+        at.slot,
+        uint!(0x9225a2d8e25375b189f7676090bd6b2890860e3abde43b71ff154cb0823f4f00_U256)
+    );
+    let usdc = address!("e436820ba0c69702c1d3e601d421c0ef38262739");
+    let root = uint!(0x68e83c021f41d757bc9136c841282ff6cff3a151190a698d05c1c086e9f0c4ae_U256);
+    let mut words = std::collections::BTreeMap::new();
+    words.insert(root, U256::from_be_slice(usdc.as_slice()) << 96);
+    let mut read = |slot: U256| Ok::<_, ()>(words.get(&slot).copied().unwrap_or_default());
+    assert_eq!(address_set_contains(at.slot, usdc, &mut read), Ok(true));
+    assert_eq!(
+        address_set_contains(at.slot, Address::repeat_byte(1), &mut read),
+        Ok(false)
+    );
+    assert_eq!(
+        address_set_contains(at.slot, Address::ZERO, &mut read),
+        Ok(false)
+    );
+    // The second and third values sit in the slots after the root.
+    let (b, c) = (Address::repeat_byte(0xb), Address::repeat_byte(0xc));
+    words.insert(
+        root + U256::from(1),
+        U256::from_be_slice(b.as_slice()) << 96,
+    );
+    words.insert(
+        root + U256::from(2),
+        U256::from_be_slice(c.as_slice()) << 96,
+    );
+    let mut read = |slot: U256| Ok::<_, ()>(words.get(&slot).copied().unwrap_or_default());
+    for token in [usdc, b, c] {
+        assert_eq!(address_set_contains(at.slot, token, &mut read), Ok(true));
+    }
+    assert_eq!(
+        address_set_contains(at.slot, Address::repeat_byte(0xd), &mut read),
+        Ok(false)
+    );
+}
+
+/// Past three values the root word holds a length and each value has a slot of its position, which is not zero.
+#[test]
+fn a_larger_set_is_read_by_the_slot_of_the_values_position() {
+    let set = uint!(0x9225a2d8e25375b189f7676090bd6b2890860e3abde43b71ff154cb0823f4f00_U256);
+    let root = alloy::primitives::keccak256(
+        [&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat(),
+    );
+    let root = U256::from_be_bytes(root.0);
+    let held = Address::repeat_byte(7);
+    let position = alloy::primitives::keccak256(
+        [&held.into_word().0[..], &root.to_be_bytes::<32>()[..]].concat(),
+    );
+    let mut words = std::collections::BTreeMap::new();
+    // A length of 4, stored shifted by one, and the value's position.
+    words.insert(root, U256::from(8));
+    words.insert(U256::from_be_bytes(position.0), U256::from(2));
+    let mut read = |slot: U256| Ok::<_, ()>(words.get(&slot).copied().unwrap_or_default());
+    assert_eq!(address_set_contains(set, held, &mut read), Ok(true));
+    assert_eq!(
+        address_set_contains(set, Address::repeat_byte(8), &mut read),
+        Ok(false)
     );
 }

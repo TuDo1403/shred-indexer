@@ -96,7 +96,7 @@ enum Command {
 }
 
 #[derive(Debug, Args)]
-struct IndexArgs {
+pub(crate) struct IndexArgs {
     /// The log directory.
     #[arg(long)]
     log: PathBuf,
@@ -724,7 +724,7 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     )
 }
 
-async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
+pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
     // The build is blocking work: it runs on its own thread and looks at this flag between segments.
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);

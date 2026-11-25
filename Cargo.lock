@@ -4141,6 +4141,7 @@ dependencies = [
  "risex-dapp",
  "risex-funding",
  "risex-risk",
+ "risex-stale",
  "risex-state",
  "risex-testkit",
  "risex-views",

@@ -1,4 +1,4 @@
-//! The thirteen cases of the speed gate (`DESIGN.md`).
+//! The fourteen cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on one thread. `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
@@ -30,11 +30,15 @@ use rise_source::{
         wire::{Frame, ShredNoState},
     },
 };
-use risex_abi::RisexEvents::{SettleFundingRate, SnapshotPremiumIndex};
+use risex_abi::{
+    RisexEvents::{SettleFundingRate, SnapshotPremiumIndex},
+    ValueUpdate,
+};
 use risex_dapp::Risex;
 use risex_funding::{Funding, FundingRecord};
 use risex_risk::{Publisher, Shard, Update, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
+use risex_stale::{Stale, StaleRecord};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{At, sweep, unhealthy};
 
@@ -389,7 +393,7 @@ pub struct FundingExtract {
     records: Vec<FundingRecord>,
 }
 
-/// Rounds in one pass.
+/// Rounds in one pass of an extract case.
 const FUNDING_ROUNDS: usize = 1_000;
 
 impl FundingExtract {
@@ -465,11 +469,86 @@ impl Default for FundingExtract {
     }
 }
 
+/// Case 14: the staleness plugin noting a `ValueUpdate` of every feed a market reads and extracting them, again and
+/// again over one state; `setup` runs one round, as for [`FundingExtract`], so that a pass is a plugin in steady state.
+#[derive(Debug)]
+pub struct StaleExtract {
+    state: State,
+    stale: Stale,
+    /// One transaction that logged a `ValueUpdate` of every feed a market of the state reads.
+    tx: TxLogs,
+    touched: Touched,
+    records: Vec<StaleRecord>,
+}
+
+impl StaleExtract {
+    /// The start state's plugin, started as a run starts it, with an update of each feed to note.
+    pub fn new() -> Self {
+        let state = start_state();
+        let mut stale = Stale::from_options(None).expect("the default option is valid");
+        let mut records = Vec::new();
+        Plugin::<Risex>::full(&mut stale, &state, &Keys::all(), &mut records);
+        let logs = records
+            .iter()
+            .map(|record| Log {
+                address: state.contracts().stork,
+                data: LogData::new_unchecked(
+                    vec![ValueUpdate::SIGNATURE_HASH, record.id],
+                    Bytes::new(),
+                ),
+            })
+            .collect();
+        let mut case = Self {
+            state,
+            stale,
+            tx: TxLogs {
+                tx_index: 0,
+                tx_hash: B256::ZERO,
+                from: Address::ZERO,
+                first_log_index: 0,
+                logs,
+            },
+            touched: Touched::default(),
+            records,
+        };
+        case.round();
+        case
+    }
+
+    /// One transaction noted and extracted: how many records came out.
+    pub fn round(&mut self) -> usize {
+        let view = TxView::<Risex> {
+            at: At::default(),
+            logs: &self.tx,
+            touched: &self.touched,
+            failed: false,
+        };
+        Plugin::<Risex>::note(&mut self.stale, &view);
+        self.records.clear();
+        Plugin::<Risex>::extract(&mut self.stale, &self.state, &mut self.records);
+        black_box(&self.records);
+        self.records.len()
+    }
+
+    /// One pass.
+    pub fn run(&mut self) {
+        for _ in 0..FUNDING_ROUNDS {
+            self.round();
+        }
+    }
+}
+
+impl Default for StaleExtract {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's thirteen cases, in the order of the gate's tables.
+/// The gate's fourteen cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -589,5 +668,10 @@ pub const CASES: &[Case] = &[
         name: "funding_extract",
         setup: || Box::new(FundingExtract::new()),
         run: |data| downcast::<FundingExtract>(data).run(),
+    },
+    Case {
+        name: "stale_extract",
+        setup: || Box::new(StaleExtract::new()),
+        run: |data| downcast::<StaleExtract>(data).run(),
     },
 ];

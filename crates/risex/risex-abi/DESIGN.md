@@ -40,7 +40,8 @@ forge artifacts of the contracts repository and writes `abi/SOURCE`.
   declared by hand.
 - `Transfer`: ERC-20's `Transfer(address indexed from, address indexed to, uint256 value)`, declared by hand: no
   contract of the repository declares it, and a collateral token's transfers to and from the collateral manager
-  are the TVL the limit keeper reads. An ERC-721 transfer (a fourth topic) is `Malformed`.
+  are the TVL the limit keeper reads. Only the shape of an ERC-20 transfer (three topics, one
+  word of data) is tried: an ERC-721's is `UnknownTopic`, which allocates nothing.
 - `Event`: `Risex(RisexEventsEvents)`, `Stork(ValueUpdate)` or `Transfer(Transfer)`. A name the contracts overload (the perps and
   spot `OnTakeLevel`, for example) appears as numbered variants of the generated enum.
 - `decode(&Log) -> Result<Event, DecodeError>`: decodes an `alloy` log. It calls `decode_raw`.

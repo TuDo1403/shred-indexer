@@ -83,13 +83,28 @@ fn an_erc20_transfer_is_its_own_variant_and_has_a_name() {
     assert!(risex_abi::abi_event(&log.topics()[0]).is_some());
 }
 
-/// An ERC-721 transfer has the same topic0 and a fourth topic: it is not an ERC-20 transfer, and is no panic.
+/// An ERC-721 transfer has the same topic0, a fourth topic and no data: it is not an ERC-20 transfer, it is no panic, and
+/// it costs no allocation, as any log of no event of ours: it is an unknown topic, not a malformed event.
 #[test]
-fn an_erc721_transfer_is_malformed() {
-    let mut topics = transfer_log().data.topics().to_vec();
-    topics.push(B256::repeat_byte(1));
-    let log = Log::new_unchecked(Address::ZERO, topics, Bytes::new());
-    assert!(matches!(decode(&log), Err(DecodeError::Malformed { .. })));
+fn an_erc721_transfer_or_a_short_one_is_an_unknown_topic() {
+    let topic0 = transfer_log().topics()[0];
+    let mut four = transfer_log().data.topics().to_vec();
+    four.push(B256::repeat_byte(1));
+    let erc721 = Log::new_unchecked(Address::ZERO, four, Bytes::new());
+    assert!(matches!(decode(&erc721), Err(DecodeError::UnknownTopic(t)) if t == topic0));
+    // Three topics and the wrong amount of data.
+    let short = Log::new_unchecked(
+        Address::ZERO,
+        transfer_log().data.topics().to_vec(),
+        Bytes::new(),
+    );
+    assert!(matches!(decode(&short), Err(DecodeError::UnknownTopic(t)) if t == topic0));
+    let long = Log::new_unchecked(
+        Address::ZERO,
+        transfer_log().data.topics().to_vec(),
+        Bytes::from(vec![0; 64]),
+    );
+    assert!(matches!(decode(&long), Err(DecodeError::UnknownTopic(t)) if t == topic0));
 }
 
 #[test]

@@ -160,7 +160,9 @@ pub fn decode_raw(topics: &[B256], data: &[u8]) -> Result<Event, DecodeError> {
     if !NAMES.contains_key(&topic0) {
         // After the table, not before it: a transfer is a log of no event of ours, and an event of ours pays
         // nothing for it.
-        if topic0 == Transfer::SIGNATURE_HASH {
+        // Only the shape of an ERC-20 transfer: three topics and one word. An ERC-721's has a fourth topic and no
+        // data, and decoding it would fail with a message built on the heap for every one the chain emits.
+        if topic0 == Transfer::SIGNATURE_HASH && topics.len() == 3 && data.len() == 32 {
             return Transfer::decode_raw_log(topics, data)
                 .map(Event::Transfer)
                 .map_err(malformed);

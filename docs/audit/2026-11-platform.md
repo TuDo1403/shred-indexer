@@ -12,8 +12,8 @@ Reproduce: `docs/audit/2026-11-state-changes.md` section 7; `fixtures/replay/REA
 | 3a | `nextest -p risex-indexer --test monitor,monitor_shards,monitor_batch,monitor_split` | none | 30/30 |
 | 3b | `monitor_log` 27,052,810..27,065,178, rollbacks 50, shards 1/2/4, wake `1` and `0` | mainnet-r6 | 6 runs: 0 differences, 12,368 blocks, 247 rollbacks |
 | 3c | `risex-risk` `monitor_replay`, `monitor_batch`, `monitor_property`, `wake` `--ignored` | committed | all pass |
-| 4a | `nextest -p rise-feed -p risex-risk -p risex-watch`; `-p risex-indexer --test feed,feed_full` | committed | 7/7; 132/134 (2 parked load-flaky, each 3/3 alone) |
-| 4b | `feed_log` (shards 1/2/4, wake 1/0), `feed_join_log` (1/2/4), `feed_two_process` | mainnet-r6 | 0 differences (6.26 M frames, 21.3 GB); join pass; two-process equal, 0 lost |
+| 4a | `nextest -p rise-feed -p risex-risk -p risex-watch`; `-p risex-indexer --test feed,feed_full` | committed | 132/134 (2 parked load-flaky, each 3/3 alone); 7/7 |
+| 4b | `feed_log` (shards 1/2/4, wake 1/0), `feed_join_log` (1 shard, wake on: the test fixes both), `feed_two_process` (120 blocks, pace 400 %) | mainnet-r6 | 0 differences (6.26 M frames, 21.3 GB); join pass; two-process equal, 0 lost |
 | 5 | `seal_cost` 12,368 blocks: reference; plain; `RISEX_PENDING_THREAD=1`; `RISEX_ALTER_EVERY=50` | mainnet-r6 | the three equal the reference; reference vs fresh import 27,065,178: 0 different |
 | 6a, 6b | `history_mainnet_log` blocks 26,946,901,26,946,951; `state-at` 26,946,952 | committed | pass; 0 different vs shadow and vs fresh import |
 | 6e | `nextest -p rise-history -p risex-index -p risex-api`; `-p risex-audit --test history,log,index` | none | 122/122; 10/10 |

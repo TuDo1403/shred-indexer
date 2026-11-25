@@ -2,7 +2,10 @@
 
 [files]
 # Recorded chain data, ABIs and storage layouts: hex and names that are not ours to spell.
+# Working plans, specs and the convergence ledger: deleted when the convergence stops, and the commit hashes
+# in them read as words.
 extend-exclude = [
+    "docs/superpowers/",
     "fixtures/",
     "/audit/",
     "crates/risex/risex-abi/abi/",

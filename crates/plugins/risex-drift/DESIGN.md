@@ -45,3 +45,8 @@ or an oracle is off; it is worth a look, not a page, so it is a warning. Alerts 
   restart starts them afresh. The sink clears what the worker held, and a market over the bound is raised again
   after `blocks` blocks. `full_output` is the alerts that are on.
 - It counts at the `Time` frame, after that block's records, so a replay raises what the live run did.
+- Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/drift_log.rs`, ignored, needs a
+  log) every line of `alerts.jsonl` equals what a pass that reads the state at each block derives from scratch. The
+  defaults give 9 raises and 8 clears over 6 markets (one is still on at the end); 10/5/3 give 785 and 763 over 47
+  markets, and 2/1/1 give 19,303 and 19,252. No market lacks a price at any block of the range, so the no-price
+  rule is proved by the worker's tests only.

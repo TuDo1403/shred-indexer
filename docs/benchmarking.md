@@ -48,7 +48,7 @@ runs on the calling thread), and, on macOS, the Valgrind half.
 `scripts/live-compare.sh`, for any change that touches a thread boundary, a queue or I/O, or that claims a latency gain. The rules, and
 why each is there:
 
-1. **Four processes at once, from one fresh bootstrap**: base twice, head twice. The two base runs are a control pair, the two head runs
+1. **Four processes at once, from one fresh bootstrap (two, when the base needs its own)**: base twice, head twice. The two base runs are a control pair, the two head runs
    a second. They see the same stream at the same moment, so the hour, the link and the chain's activity are the same for all four. Two
    binaries run one after the other see different hours, and the recorded drift between hours is larger than most effects here.
 2. **One binary twice as the control pair.** An effect is the head differing from the base by more than twice the larger of the two

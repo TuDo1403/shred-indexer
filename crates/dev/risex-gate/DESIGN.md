@@ -50,6 +50,10 @@ end state, and `feed_write`'s ring, read back by a mirror, gives that same shard
   next, and executes a slightly different number of instructions. That cannot be fixed from here without
   changing the state crate, so the gate compares against a measured spread, not against equality
   (`docs/audit/2026-11-gates.md`). The other six are exact over twenty runs.
+- The fixture's anchor is encoded in the iteration order of the importer's maps, which are seeded at random, and a
+  state decoded from it inserts in that order into maps whose hashing the gate fixes. Importing the anchor again (state
+  revision 6 did) lays the tables out otherwise with the same entries, so a case that only looks entries up
+  (`funding_extract`: +2.29 %, its code unchanged) moves by a couple of percent.
 - `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/rise-feed/src/map.rs`.)
 
 `funding_extract` is the bar a new plugin's extract meets: no allocation in steady state (`tests/cases.rs` asserts it is 0, for `stale_extract`, `drift_extract`, `delist_extract` and `limits_extract` too). All five are new cases: the gate reports them and passes them until a base has them.

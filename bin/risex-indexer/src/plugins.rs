@@ -1,9 +1,9 @@
 //! The plugins this binary can run: the names `--plugin` takes (`PLUGINS__ENABLED` for `serve`), one row each.
 //!
-//! A row is how a plugin's options are read and how it is built. Risk's settings are flags of their own
+//! A row is how a plugin's options are checked and how it is built. Risk's settings are flags of their own
 //! (`--shards`, `--monitor-*`, `--feed`), so a `--plugin risk:key=value` is refused and says so; a plugin with
-//! `key=value` options reads them in its row's `options`. What each row builds is the plugin's slot, which the
-//! host runs.
+//! `key=value` options checks them in its row's `options` and is handed them, as typed, by its `build`. What each
+//! row builds is the plugin's slot, which the host runs.
 
 use std::path::Path;
 
@@ -20,9 +20,12 @@ use crate::monitor::MonitorOptions;
 /// default.
 const BATCH: usize = 32;
 
-/// Makes a plugin's slot for a run. `risk` is the run's flags that are risk's, `None` when risk is off: only risk
-/// reads them.
-pub type Build = fn(risk: Option<&MonitorOptions>) -> eyre::Result<Box<dyn Hosted<Risex>>>;
+/// Makes a plugin's slot for a run. `options` is what followed `name:` in its `--plugin`, as typed, which its
+/// `options` accepted. `risk` is the run's flags that are risk's, `None` when risk is off: only risk reads them.
+pub type Build = fn(
+    options: Option<&str>,
+    risk: Option<&MonitorOptions>,
+) -> eyre::Result<Box<dyn Hosted<Risex>>>;
 
 /// One plugin the binary can run.
 #[derive(Debug)]
@@ -44,7 +47,7 @@ pub const RISK: Entry = Entry {
              --monitor-queue, --monitor-out, --monitor-no-wake and --feed"
         ))
     },
-    build: |risk| {
+    build: |_, risk| {
         risk.ok_or_else(|| eyre::eyre!("risk is on and has no settings"))?
             .slot()
     },
@@ -54,7 +57,7 @@ pub const RISK: Entry = Entry {
 pub const FUNDING: Entry = Entry {
     name: "funding",
     options: |options| Err(format!("funding takes no options ({options:?})")),
-    build: |_| {
+    build: |_, _| {
         Ok(Box::new(Slot::<Risex, Funding>::new(
             Funding::new(),
             SlotOptions {
@@ -72,12 +75,16 @@ pub const FUNDING: Entry = Entry {
 /// The plugins, one line each, in the order the host runs them.
 pub const TABLE: &[Entry] = &[RISK, FUNDING];
 
-/// `--plugin`'s parser: a name in [`TABLE`], which is returned, with its options read. A message that says what
-/// is wrong otherwise.
+/// A `--plugin` as typed, `name` or `name:options`, in its two parts.
+fn split(spec: &str) -> (&str, Option<&str>) {
+    spec.split_once(':')
+        .map_or((spec, None), |(name, options)| (name, Some(options)))
+}
+
+/// `--plugin`'s parser: a name in [`TABLE`] with options its row accepts, which is returned as typed, for the
+/// row's `build`. A message that says what is wrong otherwise.
 pub fn parse(spec: &str) -> Result<String, String> {
-    let (name, options) = spec
-        .split_once(':')
-        .map_or((spec, None), |(name, options)| (name, Some(options)));
+    let (name, options) = split(spec);
     let Some(entry) = TABLE.iter().find(|entry| entry.name == name) else {
         let names: Vec<_> = TABLE.iter().map(|entry| entry.name).collect();
         return Err(format!(
@@ -88,17 +95,36 @@ pub fn parse(spec: &str) -> Result<String, String> {
     if let Some(options) = options {
         (entry.options)(options)?;
     }
-    Ok(name.to_owned())
+    Ok(spec.to_owned())
 }
 
 /// Whether `entry` is among the plugins a run was given.
 pub fn enabled(given: &[String], entry: &Entry) -> bool {
-    given.iter().any(|given| given == entry.name)
+    given.iter().any(|given| split(given).0 == entry.name)
 }
 
 /// Whether the risk plugin is on: `--monitor` (`monitor`), or the name among the `given` plugins.
 pub fn risk_on(monitor: bool, given: &[String]) -> bool {
     monitor || enabled(given, &RISK)
+}
+
+/// The slots of the rows of `table` that `given` names, in the table's order, each once (its first mention gives
+/// its options).
+fn build_from(
+    table: &[Entry],
+    given: &[String],
+    risk: Option<&MonitorOptions>,
+) -> eyre::Result<Vec<Box<dyn Hosted<Risex>>>> {
+    table
+        .iter()
+        .filter_map(|entry| {
+            let (_, options) = given
+                .iter()
+                .map(|given| split(given))
+                .find(|(name, _)| *name == entry.name)?;
+            Some((entry.build)(options, risk))
+        })
+        .collect()
 }
 
 /// The plugins `given` names, built in the table's order, each once, with the host's options; `None` when it
@@ -107,11 +133,7 @@ pub fn plugins(
     given: &[String],
     risk: Option<&MonitorOptions>,
 ) -> eyre::Result<Option<Plugins<Risex>>> {
-    let hosted = TABLE
-        .iter()
-        .filter(|entry| enabled(given, entry))
-        .map(|entry| (entry.build)(risk))
-        .collect::<eyre::Result<Vec<_>>>()?;
+    let hosted = build_from(TABLE, given, risk)?;
     Ok((!hosted.is_empty()).then(|| Plugins {
         hosted,
         options: HostOptions {
@@ -146,7 +168,7 @@ pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> 
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{FUNDING, RISK, enabled, parse, plugins};
+    use super::{Entry, FUNDING, RISK, build_from, enabled, parse, plugins};
 
     #[test]
     fn a_name_in_the_table_is_taken_and_anything_else_says_what_is_known() {
@@ -165,6 +187,35 @@ mod tests {
         );
         assert!(parse("risk:").is_err());
         assert!(parse("funding:every=1").unwrap_err().contains("funding"));
+    }
+
+    /// A row that takes options is handed them as typed, once, whatever the other rows are given.
+    #[test]
+    fn a_rows_options_reach_its_constructor() {
+        const SETS: Entry = Entry {
+            name: "sets",
+            options: |_| Ok(()),
+            build: |options, _| Err(eyre::eyre!("built with {options:?}")),
+        };
+        let built = |given: &[&str]| {
+            let given: Vec<String> = given.iter().map(|spec| (*spec).to_owned()).collect();
+            build_from(&[SETS], &given, None)
+                .err()
+                .map(|e| e.to_string())
+        };
+        assert_eq!(
+            built(&["sets:a=1,b=2"]).as_deref(),
+            Some("built with Some(\"a=1,b=2\")")
+        );
+        assert_eq!(built(&["sets"]).as_deref(), Some("built with None"));
+        // The first mention gives the options; a plugin that is not given is not built.
+        assert_eq!(
+            built(&["sets:x=1", "sets:y=2"]).as_deref(),
+            Some("built with Some(\"x=1\")")
+        );
+        assert_eq!(built(&["risk"]), None);
+        // A spec is returned as typed, so that the row finds its options at build time.
+        assert_eq!(parse("risk"), Ok("risk".to_owned()));
     }
 
     #[test]

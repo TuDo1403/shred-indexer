@@ -126,3 +126,38 @@ fn the_order_the_values_come_in_does_not_change_the_tree() {
     let root = Tree::new(values.clone()).unwrap().root();
     assert_eq!(Tree::new(values.into_iter().rev()).unwrap().root(), root);
 }
+
+/// The root and every proof of a tree `OpenZeppelin`'s own `StandardMerkleTree` made from the same values
+/// (`make_vector.cjs` makes the file), so the layout is checked against the library and not against this crate's reading
+/// of it. Seven leaves leave the tree unbalanced.
+#[test]
+fn the_tree_equals_openzeppelin_for_the_committed_input() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vector.json");
+    let vector: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let values: Vec<(Address, U256)> = vector["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v[0].as_str().unwrap().parse().unwrap(),
+                v[1].as_str().unwrap().parse().unwrap(),
+            )
+        })
+        .collect();
+    let tree = Tree::new(values.clone()).unwrap();
+    assert_eq!(
+        tree.root(),
+        vector["root"].as_str().unwrap().parse::<B256>().unwrap()
+    );
+    for (i, &(address, amount)) in values.iter().enumerate() {
+        let want: Vec<B256> = vector["proofs"][i]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(tree.proof(address, amount).unwrap(), want, "value {i}");
+    }
+}

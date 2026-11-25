@@ -1,51 +1,60 @@
 # risex-risk: design
 
-The liquidatable monitor as a plugin: which accounts are liquidatable, closeable out or unknown, kept current
-beside the follow loop. `Risk` runs on the pending thread, `RiskWorker` off it, and the host
-(`crates/rise/rise-engine/src/host`) runs both. The pure parts (`Publisher`, `Shard`, the margin arithmetic) are here
-too; the older account about them is the monitor's spec and `crates/risex/risex-views/DESIGN.md`, whose sections on them
-describe the files below by their old names.
-
-## Boundaries
-
-- **Depends on** `rise-plugin`, `risex-views` (`gather`, `stored`, `LegInput`, the hash maps), `risex-state`, `alloy`,
-  `serde`, `serde_json`. Never on `rise-engine` or `rise-feed` (a test dependency only); `scripts/check-layers.sh` enforces it.
-- **`Risk: Plugin<D>`** for any `D` whose state is the RISEx `State`; `CRITICAL`, so a dead worker ends the run.
-  `note` folds what a transaction touched, `extract` returns the records of the accounts and the rows of the
-  markets that changed, `full` is the whole state for the keys a worker owns, `time` makes the next extract look
-  at every market.
-- **`RiskWorker: Worker`** owns one `Shard`. Its rows are `RiskOut`: a change, or a unit of a full set, each one
-  line of `--monitor-out`. The doubt is the host's: it writes a line when the doubt changes, and a condemned run's lasts through rollbacks.
-- **`RiskItem: Codec`** is what the ring carries (`src/codec.rs`): a record or a market row, byte for byte as
-  `rise-feed`'s frames always carried them, under plugin id `RING_ID` (0). `rise_feed::Writer` is the host's sink for it
-  and `rise_feed::Mirror<RiskWorker>` (`mirror_worker`) is a reader in another process (`bin/risex-watch`).
-- **Does not open** a thread, a file or a clock; the ring's file and its wall clock are `rise-feed`'s writer, made
-  before any thread starts.
+The liquidatable monitor as a plugin: which accounts are liquidatable, closeable out or unknown, kept current beside
+the follow loop. `Risk` runs on the pending thread, `RiskWorker` off it, and the host (`rise-engine`) runs both. It
+depends on `rise-plugin`, `risex-views` and `risex-state`, never on `rise-engine` (`scripts/check-layers.sh`), and
+opens no thread, file or clock.
 
 | File | Responsibility |
 |---|---|
-| `src/extract.rs` | `Risk`, `RiskItem`, `RiskReport`, `figures`: the pending-thread half |
-| `src/consume.rs` | `RiskWorker`, `RiskOut`: the off-thread half |
+| `src/extract.rs` | `Risk: Plugin<D>` (`CRITICAL`: a dead worker ends the run), `RiskItem`, `RiskReport`, `figures`: the pending-thread half |
+| `src/consume.rs` | `RiskWorker: Worker` owning one `Shard`, `RiskOut` (a change or a unit of a full set: one line of `--monitor-out`) |
 | `src/plugin.rs` | `Publisher`, `Update`: what the reducer touched, as the updates a shard applies |
-| `src/worker.rs` | `Shard`, `Change`: the records, the table, the unhealthy units |
-| `src/wake.rs` | The wake filter; `src/risk.rs`: `RiskRecord`, `MarketTable`, `verdicts`; `src/codec.rs`: the ring's bytes |
+| `src/worker.rs`, `wake.rs` | `Shard`, `Change`: the records, the table, the unhealthy units; the wake filter |
+| `src/risk.rs`, `codec.rs` | `RiskRecord`, `MarketTable`, `verdicts`; `RiskItem: Codec`, the ring's bytes (`RING_ID` 0) |
+
+## How it works
+
+- **Record and row.** A `RiskRecord` is one account's inputs to the margin fold without the market-wide values; a
+  `MarketRow` (mark, funding, maintenance factor, `has_book`) is those, once per market. `verdicts` joins them with the
+  functions the views call, so a record and a view cannot disagree. A leg with no row, book or mark makes the Cross sum
+  unknown; an Isolated leg is a unit of its own.
+- **`Publisher`** drains the state's touched lists at `note_tx` and publishes at `flush`: `Suspect(at)` if a noted
+  transaction had a reducer error; market rows (every market after an oracle write, since a feed names no market),
+  only if changed, adding every holder of a market whose shape changed; one `Record` per user, sorted and de-duplicated,
+  to `user % shards`; `Commit`. The host flushes at 32 notes, at the end of a burst, before the time moves, a seal or a
+  rollback. `rolled_back` publishes again everything since the last seal (the since-seal sets are keyed by block, as
+  pending is routinely ahead of the seal), then `Settled` and `Commit`.
+- **`Shard`** never reads the state: it is a function of the ordered updates, so it can be a call, a thread or another
+  machine. `Commit` rechecks the dirty users and, per dirty market, every holder, or with the wake filter on and a pure
+  mark move only what `Wake::moved` returns; `recheck` reports a `Change` per unit that differs from the tracked one.
+  A verdict that exists only between two updates of one transaction is never reported. The wake filter is only a filter
+  in front of the exact check (the argument is in `wake.rs`).
+- **Unknown** (`NoMark`, `NoBook`, `NoGaps`, `Projection`, `Credit`) is `Verdict::Unknown` with no balance, tracked like
+  an unhealthy unit; while a market has no book no Cross unit is tracked and the bookless set is reported.
+- **Doubt** is the host's: `Suspect` reaches a shard from a flush or the sealed side, a shard keeps the first, and it
+  ends at `Settled`, sent once the sealed side's checks have passed the block it began at.
 
 ## Invariants
 
-- The workers' units equal the full pass over the state after every flush, rollback and rebuild
-  (`tests/monitor*.rs`, over `tests/common`'s host in miniature, which calls the plugin in the order of
-  `Slot::publish` and `Slot::recover` in `rise-engine/src/host/runner.rs`; `bin/risex-indexer/tests/monitor*.rs` through
-  the real host at 1, 2, 4 and 16 workers; `monitor_log.rs` over the recorded log).
-- A worker that is reset and rebuilt equals a fresh start, and what it finds while rebuilding is not reported
-  as changes (`RiskWorker::rebuilding`; `monitor_shards.rs`). A mirror that starts at the ring's first frame is not
-  handed its opening `Reset`, so it reports what the opening set finds, as a shard fed the same updates does.
-- The ring carries each emission once whatever the number of workers, and not what a rebuild sends one
-  (`bin/risex-indexer/tests/feed_monitor.rs`); its bytes are pinned by `tests/frame.rs`.
-- A record routes to `Keys::worker_of(user)`: one partition, `user % workers`, the publisher's routing too.
-- The lines of the output keep their keys (`consume::tests`).
+- **The workers' units equal the full pass (`sweep`) after every flush, rollback and rebuild** (`tests/monitor*.rs` over
+  `tests/common`'s host in miniature; `bin/risex-indexer/tests/monitor*.rs` through the real host at 1, 2, 4 and 16
+  workers; `monitor_log.rs` over the recorded log). A record reproduces the view; the wake filter equals the exact recheck
+  (`tests/wake.rs`); a worker reset and rebuilt equals a fresh start, and what it finds is not reported as changes.
+- **The ring carries each emission once** whatever the number of workers, and not what a rebuild sends one
+  (`feed_monitor.rs`); its bytes are pinned by `tests/frame.rs`. A mirror that starts at the first frame is not handed
+  its opening `Reset`. A record routes by `Keys::worker_of(user, ..)`, so `user % workers` in one partition.
 
-## Decisions
+## Decisions and limits
 
-- `RiskItem` is a record or a row (the publisher's `Update` without its markers), so that the ring writes it without a copy.
-- The full set lists the markets by ascending id (`Plugin::full`), where the publisher's start listed them in the
-  state's map order; a reader never depended on it.
+- **Recheck what changed, then thresholds, in two steps**: the first holds most of the gain and its proof validates the
+  touched lists. The wake filter is the default: faster on small moves and equal to the exact recheck everywhere
+  compared, 7 % slower only when every mark moves 5 % at once (`docs/audit/2026-11-liquidatable-monitor.md`, section 4).
+- **A bookless market is a row, not a leg of every record**: a dropped book would be about 25,000 changes at once. Only
+  `record` takes the book's running totals; the views and `sweep` keep the loop over orders as the reference.
+- **Batching**: 17.8 µs a transaction against a target of 3; a batch of 32 gave 2.03 µs over 2,673,107 transactions
+  (`docs/audit/2026-11-monitor-loop-cost.md`, section 4). Live a batch holds about 1.4, so it saves little there; one
+  flush per block would delay a verdict by up to 5 ms.
+- **The slack is split equally over a unit's markets** (why not by sensitivity is not recorded); stale heap entries are
+  dropped when a heap doubles from 1,024. `MarketTable` is a vector indexed by market id (`shortcut:` in `risk.rs`).
+- `Publisher::start` folds on one thread (458 ms at 16 times the accounts). The monitor reports health only.

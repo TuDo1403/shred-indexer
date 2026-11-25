@@ -49,3 +49,8 @@ what it can rebuild and raises intents.
 - **The per-token buckets are not looked at:** a sync derives every bucket from one TVL, so the global bucket says what
   the rule needs, and the event of a token's bucket names no token; the mirror holds only the global bucket.
 - **The share is of the derived TVL, not of the TVL,** so that the rule is the one the contract's own numbers state.
+- Over blocks 27,052,811 to 27,065,178 of a log that holds the keeper's and the token's logs
+  (`bin/risex-indexer/tests/limits_log.rs`, ignored, needs one): the three `LimitsSynced` (blocks 27,056,086, 27,059,686
+  and 27,063,286, an hour apart) each state the TVL the mirror holds, to the wei, and the plugin's intents equal a pass
+  of the rule over every block at 500, 50, 10, 3 and 1 basis points: 0, 0, 4, 15 and 20. The TVL moves less than 5 % in
+  an hour there, so at the default the plugin would have sent nothing where the bot sent three.

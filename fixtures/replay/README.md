@@ -51,6 +51,12 @@ zstd -19 end.snap -o fixtures/replay/end.snap.zst
 Checks: the shadow replay has 0 errors; `end.snap` against a fresh import at block 26,946,952
 (`risex-audit diff-snapshots`): 0 different; `history state-at` at 26,946,952 against `end.snap`: 0 different.
 
+The anchor and the end state were made again at state revision 6 (the manager's limits and token balances), by
+the same commands with the binaries of that commit and the end state from the segment (`--log fixtures/replay`
+over a copy of it holding the new anchor). The segment is unchanged. The import of that commit does not read the
+limits yet, so the manager's balance of the collateral token is zero in the anchor and in the end state; the
+segment holds no log of the token, which would then move it below zero.
+
 ## When it must be made again
 
 When `STATE_REVISION` or the log's `FORMAT` changes, the files no longer read: make them again from the

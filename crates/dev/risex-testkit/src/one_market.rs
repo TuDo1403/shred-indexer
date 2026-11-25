@@ -67,6 +67,7 @@ pub fn state() -> State {
         perps_manager: Address::ZERO,
         orders_manager: Address::ZERO,
         collateral_manager: Address::ZERO,
+        collateral_limit_keeper: Address::ZERO,
         fee_manager: Address::ZERO,
         funding: Address::ZERO,
         account_registry: Address::ZERO,

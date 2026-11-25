@@ -763,6 +763,7 @@ fn liq_deposit(liq: &Liq, owner: &str) -> u64 {
         account_registry: Default::default(),
         orders_manager: Default::default(),
         collateral_manager: Default::default(),
+        collateral_limit_keeper: Default::default(),
         multicall3: Default::default(),
         risex_adapter: None,
         xlp_take_over_side_car: None,

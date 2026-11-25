@@ -232,6 +232,7 @@ pub fn addresses() -> RISExAddresses {
         account_registry: a("0x1238991cac4e65902c08213e79909a9c813eebc3"),
         orders_manager: a("0xe03c1d5081eb2d0e6bfd62a949c5b12efa44f2cd"),
         collateral_manager: a("0x2c03c7d7e2974c6599b6b108879109281ef3f818"),
+        collateral_limit_keeper: a("0x736fa7302976b42ebc67d301779c31e828070fad"),
         multicall3: Address::ZERO,
         risex_adapter: None,
         xlp_take_over_side_car: None,

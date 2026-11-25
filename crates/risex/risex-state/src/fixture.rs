@@ -17,6 +17,7 @@ use crate::{
     book::{Book, Level, Order, Segment},
     gaps::{GapBook, Gaps},
     ids::{RestingOrderId, Side},
+    limits::{Bucket, Limits, Policy, Token},
     oracle::Oracle,
     position::{MarginMode, Position},
     reduce::{Inexact, TakerFill},
@@ -106,6 +107,7 @@ pub fn sample() -> State {
             perps_manager: Address::repeat_byte(1),
             orders_manager: Address::repeat_byte(2),
             collateral_manager: Address::repeat_byte(3),
+            collateral_limit_keeper: Address::repeat_byte(9),
             fee_manager: Address::repeat_byte(4),
             funding: Address::repeat_byte(5),
             account_registry: Address::repeat_byte(6),
@@ -148,7 +150,31 @@ pub fn sample() -> State {
         market_fee_tiers: HashMap::from_iter([(market, tier(35, -45))]),
         default_maker_fee: -20,
         default_taker_fee: 450,
-        token_decimals: HashMap::from_iter([(token, 6)]),
+        tokens: HashMap::from_iter([(
+            token,
+            Token {
+                decimals: 6,
+                manager_balance: U256::from(55),
+            },
+        )]),
+        limits: Limits {
+            policy: Policy {
+                token_cap_bps: 1_000,
+                global_cap_bps: 1_500,
+                token_window_blocks: 7_200,
+                global_window_blocks: 14_400,
+            },
+            global: Some(Bucket {
+                enabled: true,
+                capacity: 51,
+                refill_per_block: 52,
+            }),
+            pending: Some(Bucket {
+                enabled: true,
+                capacity: 53,
+                refill_per_block: 54,
+            }),
+        },
         books: HashMap::from_iter([(market, book)]),
         inexact: vec![(market, user, Inexact::RestingGap)],
         oracle,

@@ -8,6 +8,7 @@ pub mod book;
 pub mod fixture;
 pub mod gaps;
 pub mod ids;
+pub mod limits;
 pub mod margin;
 pub mod math;
 pub mod oracle;
@@ -38,7 +39,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Bumped by hand whenever the encoding or the meaning of [`state::State`] changes. A snapshot records it
 /// beside [`VERSION`], which alone would not change between two commits; a test of this crate
 /// (`tests/snapshot.rs`) pins the encoding of a fixed state to it.
-pub const STATE_REVISION: u32 = 5;
+pub const STATE_REVISION: u32 = 6;
 
 /// The contracts tag the reducer implements: the newest of [`REDUCED_TAGS`].
 pub const CONTRACTS_TAG: &str = "v0.1.31";

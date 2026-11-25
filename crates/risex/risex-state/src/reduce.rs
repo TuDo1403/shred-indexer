@@ -12,6 +12,7 @@ use crate::{
     book::{Book, BookError, Cancelled, Chunk},
     gaps::{Gaps, credit_maker_chunk, staged_gaps},
     ids::{RestingOrderId, Side, WideOrderId},
+    limits::{Bucket, Policy},
     math::{MathError, WAD},
     oracle::Prices,
     position::{MarginMode, to_uint112},
@@ -177,6 +178,30 @@ pub enum ReduceError {
         /// `indexPrice` of the event.
         index: U256,
     },
+    /// A transfer out of the collateral manager of more than the mirror holds of the token: a transfer into it
+    /// was missed, or the balance was seeded wrong.
+    #[error("the manager's balance of {token} is {balance}, a transfer takes {value}")]
+    ManagerBalanceBelowTransfer {
+        /// The token.
+        token: Address,
+        /// What the mirror holds.
+        balance: U256,
+        /// What the transfer takes.
+        value: U256,
+    },
+    /// `LimitsSynced` with no `ConfigUpdated` of the manager before it in the transaction: the keeper emits the
+    /// global bucket's first.
+    #[error("LimitsSynced of a transaction in which the manager configured no bucket")]
+    SyncWithoutBucket,
+    /// `LimitsSynced` carries a TVL other than the sum of the manager's balances the mirror holds: a transfer
+    /// was missed, or a balance was seeded wrong.
+    #[error("limits synced at TVL {event}, the mirror holds balances worth {mirrored:?}")]
+    LimitsTvl {
+        /// The sum of the mirrored balances at par, WAD. `None` = it cannot be summed.
+        mirrored: Option<U256>,
+        /// `tvl` of the event.
+        event: U256,
+    },
     /// A delisted market's settlement (`DelistedPositionSettled`, contracts v0.1.31) whose realized profit is not
     /// what the mirror's fill credits, or one in a market the mirror does not hold as delisted
     /// (`mirrored: None`). Nothing is written.
@@ -282,8 +307,7 @@ impl State {
                 feed.stork_timestamp_ns = e.timestampNs;
                 return Ok(Applied::Changed);
             }
-            // No balance here depends on a token's transfers yet.
-            Event::Transfer(_) => return Ok(Applied::Ignored),
+            Event::Transfer(e) => return self.token_transfer(emitter, e),
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
@@ -433,6 +457,26 @@ impl State {
             // The debited account is the sender, wherever the tokens went (R§2.9).
             Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => {
                 self.move_collateral(&e.sender, e.token, e.amount, true)
+            }
+            // Which bucket it is, `limits_synced` says.
+            Ev::ConfigUpdated(e) if *emitter == c.collateral_manager => {
+                Ok(self.bucket_configured(Bucket {
+                    enabled: e.config.enabled,
+                    capacity: e.config.capacity,
+                    refill_per_block: e.config.refillPerBlock,
+                }))
+            }
+            Ev::PolicyUpdated(e) if *emitter == c.collateral_limit_keeper => {
+                self.limits.policy = Policy {
+                    token_cap_bps: e.policy.tokenCapBps,
+                    global_cap_bps: e.policy.globalCapBps,
+                    token_window_blocks: e.policy.tokenWindowBlocks,
+                    global_window_blocks: e.policy.globalWindowBlocks,
+                };
+                Ok(Applied::Changed)
+            }
+            Ev::LimitsSynced(e) if *emitter == c.collateral_limit_keeper => {
+                self.limits_synced(e.tvl)
             }
             Ev::CollectedLiquidationFees(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
@@ -850,10 +894,11 @@ impl State {
         debit: bool,
     ) -> Result<Applied, ReduceError> {
         let user = self.user_or_err(account)?;
-        let decimals = *self
-            .token_decimals
+        let decimals = self
+            .tokens
             .get(&token)
-            .ok_or(ReduceError::UnknownTokenDecimals(token))?;
+            .ok_or(ReduceError::UnknownTokenDecimals(token))?
+            .decimals;
         let amount = I256::try_from(toWad(raw, decimals)?).map_err(|_| MathError::Overflow)?;
         self.credit(
             token,
@@ -881,6 +926,7 @@ impl State {
         self.sliced_closes.clear();
         self.adjust_removed.clear();
         self.own_cancels.clear();
+        self.end_limits();
         dangling.map_or(Ok(()), Err)
     }
 

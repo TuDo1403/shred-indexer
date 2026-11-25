@@ -35,6 +35,7 @@ const C: Contracts = Contracts {
     perps_manager: Address::repeat_byte(0xa1),
     orders_manager: Address::repeat_byte(0xa2),
     collateral_manager: Address::repeat_byte(0xa3),
+    collateral_limit_keeper: Address::repeat_byte(0xa9),
     fee_manager: Address::repeat_byte(0xa4),
     funding: Address::repeat_byte(0xa5),
     account_registry: Address::repeat_byte(0xa6),

@@ -72,6 +72,7 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
         perps_manager: contract(1),
         orders_manager: contract(2),
         collateral_manager: CM,
+        collateral_limit_keeper: Address::repeat_byte(0x9a),
         fee_manager: contract(4),
         funding: contract(5),
         account_registry: contract(6),

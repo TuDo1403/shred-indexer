@@ -32,6 +32,7 @@ fn state() -> State {
         perps_manager: PM,
         orders_manager: OM,
         collateral_manager: address!("00000000000000000000000000000000000000a3"),
+        collateral_limit_keeper: address!("00000000000000000000000000000000000000a9"),
         fee_manager: address!("00000000000000000000000000000000000000a4"),
         funding: address!("00000000000000000000000000000000000000a5"),
         account_registry: address!("00000000000000000000000000000000000000a6"),

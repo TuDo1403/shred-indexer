@@ -4,6 +4,7 @@ use crate::{
     book::Book,
     gaps::{GapBook, Gaps},
     ids::Side,
+    limits::{Limits, Token},
     oracle::{Feed, MarketOracle, Oracle, Prices},
     position::Position,
     reduce::{Inexact, TakerFill},
@@ -24,6 +25,8 @@ pub struct Contracts {
     pub orders_manager: Address,
     /// Emits deposits and withdrawals.
     pub collateral_manager: Address,
+    /// Re-derives the manager's withdrawal limits from its TVL: emits `PolicyUpdated` and `LimitsSynced`.
+    pub collateral_limit_keeper: Address,
     /// Emits fee-tier updates and liquidation-fee collection.
     pub fee_manager: Address,
     /// Emits funding settlement and dividends.
@@ -114,7 +117,10 @@ pub struct State {
     pub(crate) market_fee_tiers: HashMap<u16, FeeTier>,
     pub(crate) default_maker_fee: i16,
     pub(crate) default_taker_fee: i16,
-    pub(crate) token_decimals: HashMap<Address, u8>,
+    /// The collateral tokens followed: each one's decimals, and the manager's balance of it.
+    pub(crate) tokens: HashMap<Address, Token>,
+    /// The manager's withdrawal limits and the policy they are derived from.
+    pub(crate) limits: Limits,
     /// Order-book mirrors, for the markets that have one. A market without one is reduced from the fill
     /// events alone.
     pub(crate) books: HashMap<u16, Book>,
@@ -171,7 +177,8 @@ impl State {
             market_fee_tiers: HashMap::default(),
             default_maker_fee: 0,
             default_taker_fee: 0,
-            token_decimals: HashMap::default(),
+            tokens: HashMap::default(),
+            limits: Limits::default(),
             books: HashMap::default(),
             inexact: Vec::new(),
             oracle: Oracle::default(),
@@ -499,8 +506,9 @@ impl State {
         &self.gaps
     }
     /// Seeds a token's ERC-20 decimals, needed to scale deposit and withdrawal amounts.
+    /// The token is followed from here, and the manager's balance of it is zero until seeded.
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {
-        self.token_decimals.insert(token, decimals);
+        self.tokens.entry(token).or_default().decimals = decimals;
     }
 
     /// Positions the reducer could not compute exactly, with why. Cleared by [`State::set_position`].

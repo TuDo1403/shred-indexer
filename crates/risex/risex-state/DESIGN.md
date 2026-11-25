@@ -44,6 +44,7 @@ The system around it is described in [`docs/architecture.md`](../../../docs/arch
 | `src/margin.rs` | `MarketInput`, `Facts`, `market_facts`, `balances`, `isolated`, `health` (M§5) |
 | `src/touched.rs` | `Touched` and `Report<T>` |
 | `src/ids.rs` | `Side`, `WideOrderId`, `RestingOrderId` bit layouts (R§1.2, R§1.4) |
+| `src/limits.rs` | `Policy`, `Bucket`, `Token`: the collateral limit keeper's policy, the manager's global bucket and its balance of each token; the `Transfer`, `ConfigUpdated` and `LimitsSynced` rules |
 | `src/math.rs` | `WAD`, `MathError` |
 | `src/fixture.rs` | A state for pinning the snapshot encoding in `tests/snapshot.rs`; compiled only with the feature `fixture` |
 | `src/sol.rs`, `src/sol/*.rs` | One module per Solidity library, one function per Solidity function: `FixedPointMathLib` (Solady 0.1.26), `LibConstant`, `LibMarginTotals`, `LibMarkPrice`, `LibMathHelper`, `LibOrderBookQuote`, `LibPerpsFee`, `LibPerpsMarginMath`, `LibPerpsRiskResolution`, `LibStepMath`, `LibTick` |
@@ -78,7 +79,7 @@ R§, Q§ and M§ cite [`settled-state-transitions`](../../../docs/research/2026-
   Users, markets and an oracle flag whose inputs to the margin fold a transaction may have changed.
   Lists may repeat, and may report more than changed, never less.
 - **`Inexact`** with `State::take_inexact`, `isolated_unknown`, `gaps` (`None` = unknown): what the
-  reducer did not compute, and why. **`STATE_REVISION`** (`src/lib.rs`) is 4; a snapshot records it.
+  reducer did not compute, and why. **`STATE_REVISION`** (`src/lib.rs`) is 6; a snapshot records it.
 
 ## How it works
 
@@ -234,6 +235,10 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
   ([`reducer-verification`](../../../docs/audit/2026-11-reducer-verification.md) §4).
 - **`foldhash` for the state's maps**: three to four times faster than `SipHash` on these keys and still
   randomly seeded (`src/lib.rs`). Sets whose order reaches the encoding are `BTreeSet` (`src/state.rs`).
+- **The manager's limits are held for the keeper plugin** (`src/limits.rs`). `ConfigUpdated` does not name its bucket:
+  the first of a transaction is the global one, `LimitsSynced` says so, and a transaction without one leaves the
+  global bucket unknown (`None`). The per-token buckets are not held: their event names no token and nothing reads them.
+  A token's `Transfer` to or from the manager moves its balance, and `LimitsSynced` is checked against their sum.
 - **`STATE_REVISION` is bumped by hand**, because `VERSION` alone would not change between two commits
   (`src/lib.rs`).
 - **`State::apply` is one long match**, longer than the lint's limit; four large arms became methods and

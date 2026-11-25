@@ -114,7 +114,7 @@ impl Emitters {
             .map(|(address, _)| *address)
     }
 
-    /// The eight contracts the reducer listens to, by their names in the config. The one lookup by name the
+    /// The nine contracts the reducer listens to, by their names in the config. The one lookup by name the
     /// callers share: a config that lacks one is an error naming it.
     pub fn contracts(&self) -> Result<Contracts, ConfigError> {
         let address =
@@ -123,6 +123,7 @@ impl Emitters {
             perps_manager: address("perps_manager")?,
             orders_manager: address("orders_manager")?,
             collateral_manager: address("collateral_manager")?,
+            collateral_limit_keeper: address("collateral_limit_keeper")?,
             fee_manager: address("fee_manager")?,
             funding: address("funding")?,
             account_registry: address("account_registry")?,

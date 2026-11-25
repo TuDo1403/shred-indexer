@@ -20,6 +20,7 @@ fn state() -> State {
         perps_manager: contract(1),
         orders_manager: contract(2),
         collateral_manager: contract(3),
+        collateral_limit_keeper: contract(9),
         fee_manager: contract(4),
         funding: contract(5),
         account_registry: contract(6),

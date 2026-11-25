@@ -276,6 +276,7 @@ fn registered_account_the_state_holds_nothing_for_is_still_compared() {
         perps_manager: zero,
         orders_manager: zero,
         collateral_manager: zero,
+        collateral_limit_keeper: zero,
         fee_manager: zero,
         funding: zero,
         account_registry: zero,

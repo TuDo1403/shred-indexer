@@ -130,6 +130,7 @@ fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
         perps_manager: addr(0xa1),
         orders_manager: addr(0xa2),
         collateral_manager: addr(0xa3),
+        collateral_limit_keeper: addr(0xa9),
         fee_manager: addr(0xa4),
         funding: addr(0xa5),
         account_registry: addr(0xa6),

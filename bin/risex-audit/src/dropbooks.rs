@@ -90,6 +90,7 @@ mod tests {
             perps_manager: c(1),
             orders_manager: c(2),
             collateral_manager: c(3),
+            collateral_limit_keeper: c(9),
             fee_manager: c(4),
             funding: c(5),
             account_registry: c(6),

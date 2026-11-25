@@ -24,6 +24,7 @@ pub const FM: Address = address!("00000000000000000000000000000000000000a4");
 pub const FUNDING: Address = address!("00000000000000000000000000000000000000a5");
 pub const REGISTRY: Address = address!("00000000000000000000000000000000000000a6");
 pub const ORACLE: Address = address!("00000000000000000000000000000000000000a7");
+pub const KEEPER: Address = address!("00000000000000000000000000000000000000a9");
 pub const STORK: Address = address!("00000000000000000000000000000000000000a8");
 pub const STRANGER: Address = address!("00000000000000000000000000000000000000ff");
 pub const USDC: Address = address!("00000000000000000000000000000000000000c0");
@@ -38,6 +39,7 @@ pub fn state() -> State {
         perps_manager: PM,
         orders_manager: OM,
         collateral_manager: CM,
+        collateral_limit_keeper: KEEPER,
         fee_manager: FM,
         funding: FUNDING,
         account_registry: REGISTRY,

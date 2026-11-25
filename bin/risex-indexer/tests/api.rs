@@ -98,6 +98,7 @@ fn log_dir() -> tempfile::TempDir {
         perps_manager: Address::repeat_byte(1),
         orders_manager: Address::repeat_byte(2),
         collateral_manager: CM,
+        collateral_limit_keeper: Address::repeat_byte(0x9a),
         fee_manager: Address::repeat_byte(4),
         funding: Address::repeat_byte(5),
         account_registry: Address::repeat_byte(6),

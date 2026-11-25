@@ -273,6 +273,7 @@ fn load_world(recs: &[Rec], block: u64) -> Liq {
         account_registry: Address::ZERO,
         orders_manager: Address::ZERO,
         collateral_manager: Address::ZERO,
+        collateral_limit_keeper: Address::ZERO,
         multicall3: Address::ZERO,
         risex_adapter: None,
         xlp_take_over_side_car: None,

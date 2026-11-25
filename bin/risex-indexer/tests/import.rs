@@ -175,6 +175,11 @@ fn at_v0_1_31(emitters: &Emitters, versions: &Versions) -> MapStorage {
     let slot: U256 = IMPLEMENTATION_SLOT.parse().unwrap();
     let mut map = MapStorage::default();
     for proxy in emitters.addresses() {
+        // A token is no proxy of ours: it keeps its implementation elsewhere than the EIP-1967 slot (Circle's
+        // proxy does), and so reads as an empty slot.
+        if emitters.is_token(&proxy) {
+            continue;
+        }
         let name = emitters.name(&proxy).unwrap();
         let implementation = versions.at(27_922_370).unwrap().implementations[name][0];
         map.0.insert(

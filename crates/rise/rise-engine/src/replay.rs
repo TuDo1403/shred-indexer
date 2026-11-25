@@ -51,6 +51,7 @@ pub fn run_range<D: Dapp>(
     plugins: Plugins<D>,
     out: &Path,
 ) -> eyre::Result<Host<D>> {
+    outside(log, out)?;
     let reader =
         Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
     let history = History::<D>::open(log, labels)?;
@@ -64,6 +65,27 @@ pub fn run_range<D: Dapp>(
     );
     let blocks = reader.blocks(from, to).map(|logged| Ok(logged?.to_block()));
     run_from(start.state, start.block, blocks, plugins, out)
+}
+
+/// `out` is not in the log directory: a replay writes under `out` and only reads `log`, which this makes true
+/// whatever path it is given. `out` need not exist, so its nearest ancestor that does is resolved (symlinks
+/// included) and compared with the log's own resolved path.
+fn outside(log: &Path, out: &Path) -> eyre::Result<()> {
+    let resolved = |path: &Path| {
+        path.canonicalize()
+            .wrap_err_with(|| format!("resolving {}", path.display()))
+    };
+    let near = out
+        .ancestors()
+        .find(|ancestor| !ancestor.as_os_str().is_empty() && ancestor.exists())
+        .unwrap_or_else(|| Path::new("."));
+    eyre::ensure!(
+        !resolved(near)?.starts_with(resolved(log)?),
+        "--out {} is inside the log directory {}: a replay only reads the log",
+        out.display(),
+        log.display()
+    );
+    Ok(())
 }
 
 /// The loop of a replay over `blocks`, which must follow the block `at` that `state` is as of, in order and

@@ -280,3 +280,29 @@ fn replaying_a_start_with_unhealthy_accounts_ends_with_the_units_of_the_full_pas
     assert_eq!(units(&mut host), want);
     host.finish_into(out.path()).unwrap();
 }
+
+/// A replay only reads the log directory: an `--out` in it, existing or not, is refused before anything is read.
+#[test]
+fn an_out_inside_the_log_directory_is_refused() {
+    let log = log_with_stops(r#"{"stops":[]}"#);
+    let before = tree(log.path());
+    for out in [
+        log.path().to_path_buf(),
+        log.path().join("segments"),
+        log.path().join("replay").join("out"),
+        log.path().join("segments").join("..").join("replay"),
+    ] {
+        let plugins = monitor_options().plugins().unwrap();
+        let error = run_range::<Risex>(log.path(), LABELS, FIRST, FIRST + 3, plugins, &out)
+            .err()
+            .expect("an out inside the log is refused")
+            .to_string();
+        assert!(error.contains("is inside the log directory"), "{error}");
+    }
+    assert_eq!(tree(log.path()), before);
+    assert!(!log.path().join("replay").exists());
+    // Next to the log, not in it: allowed.
+    let plugins = monitor_options().plugins().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    run_range::<Risex>(log.path(), LABELS, FIRST, FIRST + 3, plugins, out.path()).unwrap();
+}

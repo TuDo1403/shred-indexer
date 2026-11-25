@@ -6,7 +6,8 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 
 use rise_feed::Step;
 use risex_gate::{
-    CASES, DriftExtract, FeedReplay, FundingExtract, MonitorReplay, Reduce, StaleExtract,
+    CASES, DelistExtract, DriftExtract, FeedReplay, FundingExtract, MonitorReplay, Reduce,
+    StaleExtract,
 };
 use risex_risk::Verdict;
 use risex_state::margin::Health;
@@ -14,7 +15,7 @@ use risex_views::{sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {
-    assert_eq!(CASES.len(), 15);
+    assert_eq!(CASES.len(), 16);
     for case in CASES {
         let mut data = (case.setup)();
         (case.run)(&mut *data);
@@ -134,6 +135,18 @@ fn the_drift_case_extracts_a_record_for_every_market() {
     assert_eq!(case.round(), markets);
 }
 
+/// The delist case notes a transaction with two logs for every market and none of them is a delisting: it extracts
+/// nothing, every round, which is the case it is counted for.
+#[test]
+fn the_delist_case_notes_every_log_and_extracts_nothing() {
+    let mut case = DelistExtract::new();
+    let markets = risex_testkit::replay_state().markets().count();
+    assert!(markets > 2, "the fixture has markets");
+    assert_eq!(case.logs(), 2 * markets);
+    assert_eq!(case.round(), 0);
+    assert_eq!(case.round(), 0);
+}
+
 /// One line per case from one run of the counting binary: `(allocs, bytes)` by name.
 fn count() -> BTreeMap<String, (u64, u64)> {
     let out = Command::new(env!("CARGO_BIN_EXE_alloc-count"))
@@ -163,7 +176,7 @@ fn count() -> BTreeMap<String, (u64, u64)> {
 /// The cases whose counts are those of the code alone. The others run code that iterates a hash map seeded
 /// at random (the state's `foldhash::fast::RandomState`), so their counts move by a few allocations between
 /// two runs of one binary; `DESIGN.md` has the measured spread.
-const STABLE: [&str; 9] = [
+const STABLE: [&str; 10] = [
     "reduce_oracle",
     "parse_frames",
     "orderer",
@@ -173,6 +186,7 @@ const STABLE: [&str; 9] = [
     "funding_extract",
     "stale_extract",
     "drift_extract",
+    "delist_extract",
 ];
 
 #[test]
@@ -186,6 +200,7 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     assert_eq!(first["funding_extract"].0, 0);
     assert_eq!(first["stale_extract"].0, 0);
     assert_eq!(first["drift_extract"].0, 0);
+    assert_eq!(first["delist_extract"].0, 0);
     for (name, counts) in &first {
         let other = second[name];
         if STABLE.contains(&name.as_str()) {

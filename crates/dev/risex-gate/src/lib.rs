@@ -1,4 +1,4 @@
-//! The fifteen cases of the speed gate (`DESIGN.md`).
+//! The sixteen cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on one thread. `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
@@ -31,10 +31,11 @@ use rise_source::{
     },
 };
 use risex_abi::{
-    RisexEvents::{SettleFundingRate, SnapshotPremiumIndex},
+    RisexEvents::{SetMarketLock, SettleFundingRate, SnapshotPremiumIndex},
     ValueUpdate,
 };
 use risex_dapp::Risex;
+use risex_delist::{Delist, DelistRecord};
 use risex_drift::{Drift, DriftRecord};
 use risex_funding::{Funding, FundingRecord};
 use risex_risk::{Publisher, Shard, Update, record};
@@ -592,11 +593,104 @@ impl Default for DriftExtract {
     }
 }
 
+/// Case 16: the delist plugin noting a transaction with no delisting in it and extracting, again and again over one
+/// state. The transaction holds, for every market, the manager's logs of other events and a lock from another
+/// contract: what the plugin skips, which is nearly every log it is given. `setup` runs one round, as for
+/// [`FundingExtract`]; a transaction with no lock and no settlement of the manager allocates nothing.
+#[derive(Debug)]
+pub struct DelistExtract {
+    state: State,
+    delist: Delist,
+    tx: TxLogs,
+    touched: Touched,
+    records: Vec<DelistRecord>,
+}
+
+impl DelistExtract {
+    /// The start state's plugin, started as a run starts it.
+    pub fn new() -> Self {
+        let state = start_state();
+        let mut delist = Delist::from_options(None).expect("the default option is valid");
+        let mut records = Vec::new();
+        Plugin::<Risex>::full(&mut delist, &state, &Keys::all(), &mut records);
+        let contracts = state.contracts();
+        let log_of = |address: Address, signature: B256, market: u16| {
+            let mut word = [0u8; 32];
+            word[30..].copy_from_slice(&market.to_be_bytes());
+            Log {
+                address,
+                data: LogData::new_unchecked(vec![signature, B256::from(word)], Bytes::new()),
+            }
+        };
+        let logs = state
+            .markets()
+            .flat_map(|(market, _)| {
+                [
+                    log_of(
+                        contracts.perps_manager,
+                        SettleFundingRate::SIGNATURE_HASH,
+                        market,
+                    ),
+                    log_of(contracts.funding, SetMarketLock::SIGNATURE_HASH, market),
+                ]
+            })
+            .collect();
+        let mut case = Self {
+            state,
+            delist,
+            tx: TxLogs {
+                tx_index: 0,
+                tx_hash: B256::ZERO,
+                from: Address::ZERO,
+                first_log_index: 0,
+                logs,
+            },
+            touched: Touched::default(),
+            records,
+        };
+        case.round();
+        case
+    }
+
+    /// One transaction noted and extracted: how many records came out.
+    pub fn round(&mut self) -> usize {
+        let view = TxView::<Risex> {
+            at: At::default(),
+            logs: &self.tx,
+            touched: &self.touched,
+            failed: false,
+        };
+        Plugin::<Risex>::note(&mut self.delist, &view);
+        self.records.clear();
+        Plugin::<Risex>::extract(&mut self.delist, &self.state, &mut self.records);
+        black_box(&self.records);
+        self.records.len()
+    }
+
+    /// How many logs the transaction holds.
+    pub const fn logs(&self) -> usize {
+        self.tx.logs.len()
+    }
+
+    /// One pass.
+    pub fn run(&mut self) {
+        for _ in 0..FUNDING_ROUNDS {
+            self.round();
+        }
+    }
+}
+
+impl Default for DelistExtract {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's fifteen cases, in the order of the gate's tables.
+/// The gate's sixteen cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -726,5 +820,10 @@ pub const CASES: &[Case] = &[
         name: "drift_extract",
         setup: || Box::new(DriftExtract::new()),
         run: |data| downcast::<DriftExtract>(data).run(),
+    },
+    Case {
+        name: "delist_extract",
+        setup: || Box::new(DelistExtract::new()),
+        run: |data| downcast::<DelistExtract>(data).run(),
     },
 ];

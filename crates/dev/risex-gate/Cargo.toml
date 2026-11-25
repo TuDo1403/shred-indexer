@@ -1,6 +1,6 @@
 [package]
 name = "risex-gate"
-description = "The fifteen cases the speed gate counts, over committed inputs: instructions and allocations"
+description = "The sixteen cases the speed gate counts, over committed inputs: instructions and allocations"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true
@@ -17,6 +17,7 @@ rise-order.workspace = true
 rise-plugin.workspace = true
 rise-source.workspace = true
 risex-dapp.workspace = true
+risex-delist.workspace = true
 risex-drift.workspace = true
 risex-funding.workspace = true
 risex-stale.workspace = true

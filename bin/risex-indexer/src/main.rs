@@ -198,10 +198,9 @@ struct RunArgs {
     /// what changes. The loop never waits for it.
     #[arg(long)]
     monitor: bool,
-    /// Run a plugin by name (repeatable). `risk` is what `--monitor` is, and keeps its own flags (`--shards`,
-    /// `--monitor-batch`, `--monitor-queue`, `--monitor-out`, `--monitor-no-wake`, `--feed`); a plugin's options
-    /// are not given here. What a plugin asks to be sent and the alerts it raises are written to `intents.jsonl` and
-    /// `alerts.jsonl` under `--out`, each when its first line is.
+    /// Run a plugin by name (repeatable). `risk` is what `--monitor` is, and its settings stay the flags it has;
+    /// naming it with `:key=value` says which they are. What a plugin asks to be sent and the alerts it raises are
+    /// written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when its first line is.
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse)]
     plugin: Vec<String>,
     /// With `--monitor`, how many shards the accounts are split into.
@@ -518,6 +517,7 @@ async fn live_run(
     let glue = Arc::new(
         RisexGlue::new(ctx.books.clone(), ctx.emitters.clone(), versions)
             .with_monitor(monitor)
+            .with_plugins(args.plugin.clone())
             .with_effects(Some(args.out.clone()))
             .with_exact(exact),
     );
@@ -554,7 +554,10 @@ impl RunArgs {
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     if args.feed_without_risk() {
-        bail!("--feed is risk's ring: give --monitor or --plugin risk as well");
+        bail!(
+            "--feed is {name}'s ring: give --monitor or --plugin {name} as well",
+            name = risex_indexer::plugins::RISK.name
+        );
     }
     let paths = rise_engine::run::RunPaths {
         out_snapshot: args.out_snapshot.clone(),

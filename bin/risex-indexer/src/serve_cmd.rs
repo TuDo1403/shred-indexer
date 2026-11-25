@@ -188,8 +188,9 @@ impl ServeArgs {
         };
         if run.feed_without_risk() {
             bail!(
-                "FEED__PATH is set and risk is off (MONITOR__ENABLED is false and PLUGINS__ENABLED has no risk): \
-                 the feed is the monitor's"
+                "FEED__PATH is set and {name} is off (MONITOR__ENABLED is false and PLUGINS__ENABLED has no {name}): \
+                 the feed is the monitor's",
+                name = risex_indexer::plugins::RISK.name
             );
         }
         Ok(run)

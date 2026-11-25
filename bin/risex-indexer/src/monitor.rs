@@ -7,7 +7,7 @@ use std::{
 
 use rise_engine::{
     glue::Plugins,
-    host::{HostOptions, Slot, SlotOptions},
+    host::{HostOptions, Hosted, Slot, SlotOptions},
 };
 use rise_feed::Writer;
 use risex_dapp::Risex;
@@ -45,6 +45,19 @@ impl MonitorOptions {
     /// The monitor as the one plugin of a run. A ring that cannot be made is an error here, before any thread
     /// starts, and after it nothing the ring does can fail the run.
     pub fn plugins(&self) -> eyre::Result<Plugins<Risex>> {
+        Ok(Plugins {
+            hosted: vec![self.slot()?],
+            options: HostOptions {
+                batch: self.batch,
+                effects: None,
+                block: 0,
+                lossless: false,
+            },
+        })
+    }
+
+    /// The monitor as a plugin the host runs, with its ring if it has one.
+    pub fn slot(&self) -> eyre::Result<Box<dyn Hosted<Risex>>> {
         let mut slot = Slot::<Risex, Risk>::new(
             Risk::new(self.shards, self.wake),
             SlotOptions {
@@ -62,14 +75,6 @@ impl MonitorOptions {
                 .map_err(|error| eyre::eyre!("creating the feed at {}: {error}", path.display()))?;
             slot = slot.with_tap(Box::new(ring));
         }
-        Ok(Plugins {
-            hosted: vec![Box::new(slot)],
-            options: HostOptions {
-                batch: self.batch,
-                effects: None,
-                block: 0,
-                lossless: false,
-            },
-        })
+        Ok(Box::new(slot))
     }
 }

@@ -27,7 +27,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use tracing::{info, warn};
 
-use crate::{grid::confirm_grid, monitor::MonitorOptions, storage::read_words};
+use crate::{grid::confirm_grid, monitor::MonitorOptions, plugins, storage::read_words};
 
 /// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
 const READ_PAUSE_BLOCKS: u64 = 60;
@@ -160,8 +160,11 @@ pub struct RisexGlue<B> {
     /// The contract versions file: an `Upgraded` log of a tracked proxy to an implementation it does not list
     /// for that block stops the run, since the reducer may not know the events the new code emits.
     versions: Versions,
-    /// Keeps the set of liquidatable accounts current on the pending state, when given.
+    /// Keeps the set of liquidatable accounts current on the pending state, when given: risk's settings, and
+    /// risk is on.
     monitor: Option<MonitorOptions>,
+    /// The plugins named with `--plugin`, besides risk, which `monitor` turns on.
+    plugins: Vec<String>,
     /// Where the plugins' intents and alerts are written: `intents.jsonl` and `alerts.jsonl`, each when its
     /// first line is.
     effects: Option<PathBuf>,
@@ -179,6 +182,7 @@ impl<B> RisexGlue<B> {
             tracked,
             versions,
             monitor: None,
+            plugins: Vec::new(),
             effects: None,
             exact: None,
             sealed: Mutex::default(),
@@ -189,6 +193,13 @@ impl<B> RisexGlue<B> {
     #[must_use]
     pub fn with_monitor(mut self, monitor: Option<MonitorOptions>) -> Self {
         self.monitor = monitor;
+        self
+    }
+
+    /// The same, with the plugins `names` (those of `plugins::TABLE`) on the pending state.
+    #[must_use]
+    pub fn with_plugins(mut self, names: Vec<String>) -> Self {
+        self.plugins = names;
         self
     }
 
@@ -271,10 +282,13 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         // Only the pending side settles from a shred's words: the sealed side reads the node's storage.
         pending.exact = self.load_exact(&pending.state)?;
         self.sealed().exact = self.load_exact(&sealed.state)?;
-        let Some(monitor) = &self.monitor else {
+        let mut given = self.plugins.clone();
+        if self.monitor.is_some() {
+            given.push(plugins::RISK.name.to_owned());
+        }
+        let Some(mut plugins) = plugins::plugins(&given, self.monitor.as_ref())? else {
             return Ok(None);
         };
-        let mut plugins = monitor.plugins()?;
         plugins.options.effects.clone_from(&self.effects);
         Ok(Some(plugins))
     }

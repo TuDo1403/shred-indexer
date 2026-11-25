@@ -1,31 +1,59 @@
 //! The plugins this binary can run: the names `--plugin` takes (`PLUGINS__ENABLED` for `serve`), one row each.
 //!
-//! A name only says which plugin a run has. How a plugin is set up stays in its own flags (a plugin's options
-//! are not parsed here), and what builds it is `RisexGlue::begin`.
+//! A row is how a plugin's options are read and how it is built. Risk's settings are flags of their own
+//! (`--shards`, `--monitor-*`, `--feed`), so a `--plugin risk:key=value` is refused and says so; a plugin with
+//! `key=value` options reads them in its row's `options`. What each row builds is the plugin's slot, which the
+//! host runs.
 
 use std::path::Path;
 
-use rise_engine::glue::Plugins;
+use rise_engine::{
+    glue::Plugins,
+    host::{HostOptions, Hosted},
+};
 use risex_dapp::Risex;
 
 use crate::monitor::MonitorOptions;
+
+/// How many transactions the host notes before it flushes, when no plugin sets it: risk's `--monitor-batch`
+/// default.
+const BATCH: usize = 32;
+
+/// Makes a plugin's slot for a run. `risk` is the run's flags that are risk's, `None` when risk is off: only risk
+/// reads them.
+pub type Build = fn(risk: Option<&MonitorOptions>) -> eyre::Result<Box<dyn Hosted<Risex>>>;
 
 /// One plugin the binary can run.
 #[derive(Debug)]
 pub struct Entry {
     /// What `--plugin` takes.
     pub name: &'static str,
-    /// The flags that set it up, for the message that refuses `name:key=value`.
-    pub flags: &'static str,
+    /// Reads what follows `name:` in `--plugin name:key=value,...`; the message that refuses it otherwise.
+    pub options: fn(&str) -> Result<(), String>,
+    /// Makes the plugin's slot for a run.
+    pub build: Build,
 }
 
-/// The plugins, one line each.
-pub const TABLE: &[Entry] = &[Entry {
+/// The liquidatable monitor.
+pub const RISK: Entry = Entry {
     name: "risk",
-    flags: "--shards, --monitor-batch, --monitor-queue, --monitor-out, --monitor-no-wake and --feed",
-}];
+    options: |options| {
+        Err(format!(
+            "risk takes no options here ({options:?}): its settings are the flags --shards, --monitor-batch, \
+             --monitor-queue, --monitor-out, --monitor-no-wake and --feed"
+        ))
+    },
+    build: |risk| {
+        risk.ok_or_else(|| eyre::eyre!("risk is on and has no settings"))?
+            .slot()
+    },
+};
 
-/// `--plugin`'s parser: a name in [`TABLE`], which is returned. A message that says what is wrong otherwise.
+/// The plugins, one line each, in the order the host runs them.
+pub const TABLE: &[Entry] = &[RISK];
+
+/// `--plugin`'s parser: a name in [`TABLE`], which is returned, with its options read. A message that says what
+/// is wrong otherwise.
 pub fn parse(spec: &str) -> Result<String, String> {
     let (name, options) = spec
         .split_once(':')
@@ -38,58 +66,74 @@ pub fn parse(spec: &str) -> Result<String, String> {
         ));
     };
     if let Some(options) = options {
-        return Err(format!(
-            "{} takes no options here ({options:?}): its settings are the flags {}",
-            entry.name, entry.flags
-        ));
+        (entry.options)(options)?;
     }
     Ok(name.to_owned())
 }
 
-/// Whether `name` is among the plugins a run was given.
-pub fn enabled(given: &[String], name: &str) -> bool {
-    given.iter().any(|given| given == name)
+/// Whether `entry` is among the plugins a run was given.
+pub fn enabled(given: &[String], entry: &Entry) -> bool {
+    given.iter().any(|given| given == entry.name)
 }
 
 /// Whether the risk plugin is on: `--monitor` (`monitor`), or the name among the `given` plugins.
 pub fn risk_on(monitor: bool, given: &[String]) -> bool {
-    monitor || enabled(given, "risk")
+    monitor || enabled(given, &RISK)
+}
+
+/// The plugins `given` names, built in the table's order, each once, with the host's options; `None` when it
+/// names none. `risk` is the run's flags that are risk's.
+pub fn plugins(
+    given: &[String],
+    risk: Option<&MonitorOptions>,
+) -> eyre::Result<Option<Plugins<Risex>>> {
+    let hosted = TABLE
+        .iter()
+        .filter(|entry| enabled(given, entry))
+        .map(|entry| (entry.build)(risk))
+        .collect::<eyre::Result<Vec<_>>>()?;
+    Ok((!hosted.is_empty()).then(|| Plugins {
+        hosted,
+        options: HostOptions {
+            batch: risk.map_or(BATCH, |risk| risk.batch),
+            effects: None,
+            block: 0,
+            lossless: false,
+        },
+    }))
 }
 
 /// The plugins of a replay, each as a run with no flags has it: risk is one worker, batches of 32 and the wake
 /// filter on, as `run`'s flags default, and no feed. What a plugin writes it writes under `out`, as its live run
 /// writes it: risk's changes are the lines of `out/verdicts.jsonl`.
 pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> {
-    eyre::ensure!(
-        enabled(given, "risk"),
-        "a replay needs a plugin: --plugin risk"
-    );
-    MonitorOptions {
+    let risk = MonitorOptions {
         shards: 1,
         wake: true,
         queue: 1_024,
         shard_queue: 65_536,
-        batch: 32,
+        batch: BATCH,
         out: Some(out.join("verdicts.jsonl")),
         hold: None,
         shard_hold: None,
         feed: None,
-    }
-    .plugins()
+    };
+    plugins(given, Some(&risk))?
+        .ok_or_else(|| eyre::eyre!("a replay needs a plugin: --plugin NAME"))
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{enabled, parse};
+    use super::{RISK, enabled, parse};
 
     #[test]
     fn a_name_in_the_table_is_taken_and_anything_else_says_what_is_known() {
         assert_eq!(parse("risk"), Ok("risk".to_owned()));
-        let unknown = parse("funding").unwrap_err();
+        let unknown = parse("nothing").unwrap_err();
         assert!(
-            unknown.contains("funding") && unknown.contains("risk"),
+            unknown.contains("nothing") && unknown.contains("risk"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -103,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_plugin_is_enabled_when_given() {
-        assert!(enabled(&["risk".to_owned()], "risk"));
-        assert!(!enabled(&[], "risk"));
+        assert!(enabled(&["risk".to_owned()], &RISK));
+        assert!(!enabled(&[], &RISK));
     }
 }

@@ -12,7 +12,10 @@ use risex_state::{
     state::{Contracts, FeeTier, Funding, Market, State},
 };
 
-use super::PreState;
+use super::{
+    PreState,
+    limits::{Limits, seed_limits},
+};
 use crate::{
     ctx::{
         ACCOUNT_REGISTRY, FEE, FUNDING_RATE, PERPS_MARKET, TOKEN, TRADING_ACCOUNT, VerifyCtx,
@@ -514,6 +517,8 @@ pub(crate) struct Entities {
     pub(crate) relayer_tiers: BTreeSet<Address>,
     /// Whether an event sets the perps protocol's default maker rate, and its default taker rate.
     pub(crate) default_fees: (bool, bool),
+    /// What the events say of the collateral manager's limits.
+    pub(crate) limits: Limits,
 }
 
 impl Entities {
@@ -523,7 +528,10 @@ impl Entities {
         reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
     )]
     pub(crate) fn collect(c: &Contracts, events: &[(Address, Event)]) -> Self {
-        let mut e = Self::default();
+        let mut e = Self {
+            limits: Limits::collect(c, events),
+            ..Self::default()
+        };
         for (emitter, event) in events {
             let Event::Risex(event) = event else { continue };
             let from = |contract: Address| *emitter == contract;
@@ -757,5 +765,6 @@ pub(super) fn seed(seeder: &mut Seeder<'_>, entities: Entities) -> (State, PreGa
         let balance = seeder.balance(token, user, required);
         state.set_balance(token, user, balance);
     }
+    seed_limits(seeder, &entities.limits, &mut state);
     (state, gaps)
 }

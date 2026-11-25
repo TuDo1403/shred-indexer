@@ -75,6 +75,7 @@ ran to its end exits 1 (`main.rs`). The chain commands share `--config --roots -
 | `src/collect.rs` | The `collect` command, `SlotRow`, `class_of`, `PrestateDiff`. |
 | `src/verify.rs` | `verify_tx`, the `verify` command, `Carried`, the in-scope rule for written slots. |
 | `src/verify/seed.rs` | `Entities` (what a transaction's events name) and `Seeder` (the state seeded from a pre-state, one `Check` per field). |
+| `src/verify/limits.rs` | The manager's limits: its balance of each token a transaction moves (read from the token's own storage), the keeper's policy and the global bucket a sync configures; fixtures `limits_sync`, `token_deposit`, `token_withdrawal`. |
 | (`risex-import`) | `import` (`Storage`, `RpcStorage`, `MapStorage`; `import_book`, `import_oracle`, `import_gaps`), `state` (`import_state`, `ImportReport`, `Patient`) and `ns`. `lib.rs` re-exports `import` under its old path. |
 | `src/bootstrap.rs` | The `bootstrap` command; re-exports `BootstrapCtx`, `ImportReport` and `import_state`. |
 | `src/diff.rs` | `diff_books`, `diff_gaps`, `diff_oracle`. |

@@ -629,3 +629,184 @@ fn a_fee_tier_write_no_event_names_is_uncovered() {
     };
     assert!(uncovered.contains(&format!("{stranger:#x}")), "{uncovered}");
 }
+
+const COLLATERAL_MANAGER: &str = "0x2c03c7d7e2974c6599b6b108879109281ef3f818";
+const KEEPER: &str = "0x736fa7302976b42ebc67d301779c31e828070fad";
+const USDC: &str = "0xe436820ba0c69702c1d3e601d421c0ef38262739";
+const GUARD: &str = "risex.storage.collateral.Guard";
+const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
+
+/// The slot of a member of the manager's global bucket.
+fn bucket_slot(member: &'static str) -> U256 {
+    let path = [Step::Member("globalBucket"), Step::Member(member)];
+    locate(&roots(), &layout(), GUARD, &path).unwrap().slot
+}
+
+/// The slot of the manager's balance of the bridged USDC: the entry of the token's mapping at slot 9.
+fn manager_balance_slot() -> U256 {
+    risex_audit::locate::token_balance_slot(COLLATERAL_MANAGER.parse().unwrap(), 9)
+}
+
+/// Mainnet block 27,984,602: the keeper's `sync()`. Its three logs are the manager's two `ConfigUpdated` and the
+/// keeper's `LimitsSynced`; the manager's balance of the token is read from the token's own storage, and the TVL the
+/// event states is the sum the mirror holds. The global bucket the sync left is what the manager's storage holds.
+#[test]
+fn a_sync_verifies_the_global_bucket_and_the_tvl_against_storage() {
+    let v = verify(&load("limits_sync"));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    // The three members of the bucket and the manager's balance.
+    assert!(v.compared >= 4, "{}", v.compared);
+    assert!(v.changed >= 2, "{v:?}");
+
+    for member in ["capacity", "refillPerBlock"] {
+        let mut wrong = load("limits_sync");
+        let manager: Address = COLLATERAL_MANAGER.parse().unwrap();
+        let slot = bucket_slot(member);
+        let word = wrong.diff.post[&manager].storage[&slot];
+        let at = locate(
+            &roots(),
+            &layout(),
+            GUARD,
+            &[Step::Member("globalBucket"), Step::Member(member)],
+        )
+        .unwrap();
+        // One more wei in the member, the rest of the word as it was.
+        let bumped = word + (U256::from(1) << (8 * usize::from(at.byte_offset)));
+        wrong
+            .diff
+            .post
+            .get_mut(&manager)
+            .unwrap()
+            .storage
+            .insert(slot, bumped);
+        let v = verify(&wrong);
+        assert!(
+            v.mismatches
+                .iter()
+                .any(|m| m.field == format!("globalBucket.{member}")),
+            "{member}: {:#?}",
+            v.mismatches
+        );
+    }
+}
+
+/// A sync whose TVL the mirror does not hold is the reducer's error, which `verify` reports: the balance the
+/// pre-state holds is one wei of the token short.
+#[test]
+fn a_sync_at_another_balance_than_the_events_tvl_is_an_error() {
+    let mut f = load("limits_sync");
+    let (storage, k) = pre_slot(&mut f.pre, USDC, manager_balance_slot());
+    let word = storage[&k].as_str().unwrap().parse::<U256>().unwrap() - U256::from(1);
+    storage.insert(k, Value::String(format!("{word:#066x}")));
+    let error = verify(&f).error.unwrap();
+    assert!(error.contains("limits synced at TVL"), "{error}");
+}
+
+/// A deposit and a withdrawal: the token's transfer moves the manager's balance, which the token's storage then
+/// holds, and a transfer the mirror did not apply is a mismatch.
+#[test]
+fn a_transfer_to_or_from_the_manager_moves_its_balance_as_the_tokens_storage_does() {
+    for case in ["token_deposit", "token_withdrawal"] {
+        let v = verify(&load(case));
+        assert!(v.error.is_none(), "{case}: {:?}", v.error);
+        assert!(v.mismatches.is_empty(), "{case}: {:#?}", v.mismatches);
+        assert!(v.changed >= 1, "{case}: {v:?}");
+
+        let mut wrong = load(case);
+        let token: Address = USDC.parse().unwrap();
+        let slot = manager_balance_slot();
+        let word = wrong.diff.post[&token].storage[&slot];
+        wrong
+            .diff
+            .post
+            .get_mut(&token)
+            .unwrap()
+            .storage
+            .insert(slot, word + U256::from(1));
+        let v = verify(&wrong);
+        assert!(
+            v.mismatches
+                .iter()
+                .any(|m| m.field == "token.balanceOf(manager)"),
+            "{case}: {:#?}",
+            v.mismatches
+        );
+    }
+}
+
+/// `setPolicy`: the keeper stores the policy and emits it. No recorded transaction of it is in reach of the node
+/// (the one policy event is at block 16,608,117), so the transaction is made up: the word before, the event, and
+/// the word it left.
+#[test]
+fn a_policy_update_is_compared_with_the_keepers_storage() {
+    use alloy::sol_types::SolEvent;
+    use risex_abi::RisexEvents::PolicyUpdated;
+    let mut policy = PolicyUpdated::default();
+    policy.policy.tokenCapBps = 1_000;
+    policy.policy.globalCapBps = 1_500;
+    policy.policy.tokenWindowBlocks = 7_200;
+    policy.policy.globalWindowBlocks = 14_400;
+    let keeper: Address = KEEPER.parse().unwrap();
+    let log = Log {
+        address: keeper,
+        data: policy.encode_log_data(),
+    };
+    let path = [Step::Member("policy"), Step::Member("tokenCapBps")];
+    let slot = locate(&roots(), &layout(), LIMIT_KEEPER, &path)
+        .unwrap()
+        .slot;
+    // The four members packed from the low-order end: two `uint16` and two `uint32`.
+    let after = U256::from(1_000)
+        | (U256::from(1_500) << 16)
+        | (U256::from(7_200) << 32)
+        | (U256::from(14_400) << 64);
+    let make = |left: U256| {
+        let mut diff = PrestateDiff::default();
+        diff.post
+            .entry(keeper)
+            .or_default()
+            .storage
+            .insert(slot, left);
+        Fixture {
+            tx: B256::repeat_byte(1),
+            logs: vec![log.clone()],
+            pre: serde_json::json!({ KEEPER: { "storage": { format!("{slot:#066x}"): format!("{:#066x}", U256::from(1)) } } }),
+            diff,
+        }
+    };
+    let v = verify(&make(after));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert_eq!(v.compared, 4);
+    // A word that holds another global window than the event says.
+    let v = verify(&make(after + (U256::from(1) << 64)));
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert_eq!(m.field, "policy.globalWindowBlocks");
+}
+
+/// The attribution of the slots a sync writes names the global bucket's slots as in scope, and the checks cover both
+/// of them; the per-token bucket is written too and is not held, so it is not asked for.
+#[test]
+fn a_syncs_in_scope_writes_are_all_covered() {
+    use risex_audit::{collect::Attributor, trace::Preimages};
+    let f = load("limits_sync");
+    let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
+    let (roots, layout) = (roots(), layout());
+    let rows = Attributor {
+        roots: &roots,
+        layout: &layout,
+        emitters: &emitters,
+    }
+    .attribute(f.tx, 0, "limits", &f.diff, &Preimages::default());
+    let bucket = rows
+        .iter()
+        .filter(|r| r.field.as_deref() == Some("risex.storage.collateral.Guard.globalBucket"))
+        .count();
+    assert_eq!(bucket, 2, "{rows:#?}");
+    let v = verify_with(&f, &rows);
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.uncovered.is_empty(), "{:?}", v.uncovered);
+}

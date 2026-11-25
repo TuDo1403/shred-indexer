@@ -42,6 +42,7 @@ use crate::{
     locate::extract,
 };
 
+mod limits;
 pub(crate) mod seed;
 
 use self::seed::{Entities, Scope, Seeder, seed};
@@ -469,6 +470,12 @@ fn in_scope(row: &SlotRow) -> bool {
         Some("risex.storage.shared.fee.Fee{·}") => {
             changed(&["defaultMakerFeeBps", "defaultTakerFeeBps"])
         }
+        // The manager's global bucket and the keeper's policy: what a sync and `setPolicy` write. The bucket's
+        // available value and last block change with every withdrawal and are not held.
+        Some("risex.storage.collateral.Guard.globalBucket") => {
+            changed(&["capacity", "refillPerBlock", "enabled"])
+        }
+        Some("risex.storage.collateral.LimitKeeper.policy") => true,
         Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),
         Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => changed(&[
             "quote",

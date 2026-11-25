@@ -1,4 +1,4 @@
-//! The twelve cases of the speed gate (`DESIGN.md`).
+//! The thirteen cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on one thread. `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
@@ -16,16 +16,23 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use alloy::primitives::Log;
+use alloy::{
+    primitives::{Address, B256, Bytes, Log, LogData},
+    sol_types::SolEvent,
+};
 use rise_feed::{Mirror, Step, Writer, frame::Frame as Framed};
 use rise_order::Orderer;
+use rise_plugin::{Keys, Plugin, TxView};
 use rise_source::{
-    Block,
+    Block, TxLogs,
     shred::{
         Shred,
         wire::{Frame, ShredNoState},
     },
 };
+use risex_abi::RisexEvents::SettleFundingRate;
+use risex_dapp::Risex;
+use risex_funding::{Funding, FundingRecord};
 use risex_risk::{Publisher, Shard, Update, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_state::{state::State, touched::Touched};
@@ -369,11 +376,95 @@ fn flush_widest() -> Flush {
     Flush { state, shard, user }
 }
 
+/// Case 13: the funding plugin noting a settlement of every market and extracting them, again and again over one
+/// state. `setup` runs one round, which grows the plugin's and the output's buffers: what the gate counts is a
+/// plugin in steady state, which allocates nothing.
+#[derive(Debug)]
+pub struct FundingExtract {
+    state: State,
+    funding: Funding,
+    /// One transaction that settled every market of the state.
+    tx: TxLogs,
+    touched: Touched,
+    records: Vec<FundingRecord>,
+}
+
+/// Rounds in one pass.
+const FUNDING_ROUNDS: usize = 1_000;
+
+impl FundingExtract {
+    /// The start state's plugin, started as a run starts it, with a settlement of each market to note.
+    pub fn new() -> Self {
+        let state = start_state();
+        let mut funding = Funding::new();
+        let mut records = Vec::new();
+        Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut records);
+        let contract: Address = state.contracts().funding;
+        let logs = state
+            .markets()
+            .map(|(market, _)| {
+                let mut word = [0u8; 32];
+                word[30..].copy_from_slice(&market.to_be_bytes());
+                Log {
+                    address: contract,
+                    data: LogData::new_unchecked(
+                        vec![SettleFundingRate::SIGNATURE_HASH, B256::from(word)],
+                        Bytes::new(),
+                    ),
+                }
+            })
+            .collect();
+        let mut case = Self {
+            state,
+            funding,
+            tx: TxLogs {
+                tx_index: 0,
+                tx_hash: B256::ZERO,
+                from: Address::ZERO,
+                first_log_index: 0,
+                logs,
+            },
+            touched: Touched::default(),
+            records,
+        };
+        case.round();
+        case
+    }
+
+    /// One transaction noted and extracted: how many records came out.
+    pub fn round(&mut self) -> usize {
+        let view = TxView::<Risex> {
+            at: At::default(),
+            logs: &self.tx,
+            touched: &self.touched,
+            failed: false,
+        };
+        Plugin::<Risex>::note(&mut self.funding, &view);
+        self.records.clear();
+        Plugin::<Risex>::extract(&mut self.funding, &self.state, &mut self.records);
+        black_box(&self.records);
+        self.records.len()
+    }
+
+    /// One pass.
+    pub fn run(&mut self) {
+        for _ in 0..FUNDING_ROUNDS {
+            self.round();
+        }
+    }
+}
+
+impl Default for FundingExtract {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's twelve cases, in the order of the gate's tables.
+/// The gate's thirteen cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -488,5 +579,10 @@ pub const CASES: &[Case] = &[
             while !matches!(read.mirror.step().expect("the ring is whole"), Step::Idle) {}
             black_box(read.mirror.worker().shard().units().len());
         },
+    },
+    Case {
+        name: "funding_extract",
+        setup: || Box::new(FundingExtract::new()),
+        run: |data| downcast::<FundingExtract>(data).run(),
     },
 ];

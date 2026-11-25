@@ -1,6 +1,6 @@
 # risex-gate
 
-The twelve cases the speed gate counts (`docs/superpowers/specs/2026-11-17-convergence-design.md` section 6,
+The thirteen cases the speed gate counts (`docs/superpowers/specs/2026-11-17-convergence-design.md` section 6,
 `docs/benchmarking.md`). Wall-clock time cannot be gated on a shared runner, so each case is counted twice:
 
 - **Instructions**, by Valgrind through `gungraun` (`benches/instructions.rs`). Linux only; on other systems the
@@ -29,6 +29,7 @@ starts a thread could not be gated. `setup` builds the input and is not counted.
 | `state_clone` | `State::clone` | the fixture's start state |
 | `feed_write` | `monitor_replay`'s pass with every emission of the publisher also written to a ring (`rise_feed::Writer`, a file under the temporary directory named for the process and thread, removed when the case is dropped), a commit with one clock read as the monitor writes it | the fixture |
 | `feed_read` | a `Mirror` stepped from the first frame of a ring `setup` filled with that pass to the end: the reader's decode and the shard's apply | the same |
+| `funding_extract` | `risex-funding`'s `note` of a settlement of every market and its `extract`, a thousand rounds, after one round in `setup` that grows the buffers | the fixture's start state |
 
 Three are checked against an end state known from elsewhere (`tests/cases.rs`): `reduce_all` ends in
 `fixtures/replay/end.snap.zst`, and `monitor_replay`'s shard ends with the units of the full pass over its own
@@ -46,3 +47,5 @@ end state, and `feed_write`'s ring, read back by a mirror, gives that same shard
   changing the state crate, so the gate compares against a measured spread, not against equality
   (`docs/audit/2026-11-gates.md`). The other six are exact over twenty runs.
 - `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/rise-feed/src/map.rs`.)
+
+`funding_extract` is the bar a new plugin's extract meets: no allocation in steady state (`tests/cases.rs` asserts it is 0). It is a new case: the gate reports it and passes it until a base has it.

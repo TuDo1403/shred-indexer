@@ -5,14 +5,14 @@
 use std::{collections::BTreeMap, path::Path, process::Command};
 
 use rise_feed::Step;
-use risex_gate::{CASES, FeedReplay, MonitorReplay, Reduce};
+use risex_gate::{CASES, FeedReplay, FundingExtract, MonitorReplay, Reduce};
 use risex_risk::Verdict;
 use risex_state::margin::Health;
 use risex_views::{sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {
-    assert_eq!(CASES.len(), 12);
+    assert_eq!(CASES.len(), 13);
     for case in CASES {
         let mut data = (case.setup)();
         (case.run)(&mut *data);
@@ -93,6 +93,21 @@ fn the_feed_write_ring_file_is_removed_with_the_case() {
     assert!(!path.exists());
 }
 
+/// The funding case notes a settlement of every market that has a cursor and extracts one record for each, every
+/// round: it does the work it is counted for.
+#[test]
+fn the_funding_case_extracts_a_record_for_every_market_with_a_cursor() {
+    let mut case = FundingExtract::new();
+    let state = risex_testkit::replay_state();
+    let with_cursor = state
+        .markets()
+        .filter(|(_, market)| market.funding.last_updated_at != 0)
+        .count();
+    assert!(with_cursor > 2, "the fixture has markets with a cursor");
+    assert_eq!(case.round(), with_cursor);
+    assert_eq!(case.round(), with_cursor);
+}
+
 /// One line per case from one run of the counting binary: `(allocs, bytes)` by name.
 fn count() -> BTreeMap<String, (u64, u64)> {
     let out = Command::new(env!("CARGO_BIN_EXE_alloc-count"))
@@ -122,13 +137,14 @@ fn count() -> BTreeMap<String, (u64, u64)> {
 /// The cases whose counts are those of the code alone. The others run code that iterates a hash map seeded
 /// at random (the state's `foldhash::fast::RandomState`), so their counts move by a few allocations between
 /// two runs of one binary; `DESIGN.md` has the measured spread.
-const STABLE: [&str; 6] = [
+const STABLE: [&str; 7] = [
     "reduce_oracle",
     "parse_frames",
     "orderer",
     "decode_block",
     "flush_widest",
     "state_clone",
+    "funding_extract",
 ];
 
 #[test]
@@ -138,6 +154,8 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     names.sort_unstable();
     assert_eq!(first.keys().map(String::as_str).collect::<Vec<_>>(), names);
     assert!(first["state_clone"].0 > 0);
+    // A plugin's extract does not allocate in steady state, and a pass is a thousand of them.
+    assert_eq!(first["funding_extract"].0, 0);
     for (name, counts) in &first {
         let other = second[name];
         if STABLE.contains(&name.as_str()) {

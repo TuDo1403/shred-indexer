@@ -520,15 +520,15 @@ fn a_stop_with_a_new_segment_waiting_ends_the_replay_at_its_batch() {
     );
 }
 
-/// Review focus 4: a damaged segment found by the catch-up ends the replay with a warning, as any non-engine
-/// error of the inexact pass does. The `inex` batches already written stay, and the build returns.
+/// Review focus 4: a damaged segment found by the catch-up fails the build, as it fails the event pass at the
+/// top of a pass, so `serve` counts a failed pass. The `inex` batches already written stay.
 #[test]
-fn a_damaged_segment_sealed_mid_replay_ends_the_replay_and_keeps_its_batches() {
+fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
     let dir = tempfile::tempdir().expect("tempdir");
     long_log(dir.path(), &[(103, 7)]);
     let index = open_index(dir.path());
     let mut calls = 0;
-    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |_| {
+    let mut progress = |_: &Index| {
         calls += 1;
         if calls == 1 {
             segment(dir.path(), 2601, 2610, &[]);
@@ -540,7 +540,19 @@ fn a_damaged_segment_sealed_mid_replay_ends_the_replay_and_keeps_its_batches() {
             )
             .expect("rename");
         }
-    });
+    };
+    let result = build_index_with(
+        &index,
+        dir.path(),
+        true,
+        Duration::ZERO,
+        &AtomicBool::new(false),
+        &mut progress,
+    );
+    assert!(
+        matches!(result, Err(IndexError::Log(_))),
+        "the damaged segment is the build's error: {result:?}"
+    );
     // Batch 2 was written before its catch-up met the damaged name; no batch follows.
     assert_eq!(
         index.coverage(Table::Inex).expect("coverage"),

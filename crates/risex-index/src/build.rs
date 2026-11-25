@@ -122,7 +122,9 @@ pub fn build_index_with(
         // A failure here (an unreadable anchor, a reducer error on the way to a block) must not stop the other
         // tables from following the log: the pass is tried again at the next one.
         match index_inexact(index, log, &mut pass, &mut report) {
-            Err(InexactError::Index(e @ IndexError::Engine(_))) => return Err(e),
+            Err(InexactError::Index(e @ IndexError::Engine(_)) | InexactError::EventPass(e)) => {
+                return Err(e);
+            }
             Err(e) => tracing::warn!(error = %e, "the inexact pass failed; the other tables go on"),
             Ok(()) => {}
         }
@@ -194,6 +196,10 @@ fn finish(
 enum InexactError {
     #[error(transparent)]
     Index(#[from] IndexError),
+    /// The event pass a replay ran for segments sealed meanwhile failed: the build's error, as at the top of a
+    /// pass, not a failure of the inexact pass alone.
+    #[error(transparent)]
+    EventPass(IndexError),
     #[error("history: {0}")]
     History(#[from] risex_history::HistoryError),
 }
@@ -700,10 +706,12 @@ fn replay_inexact(
             // wait for a rebuild that can take an hour. A segment sealed while this catch-up runs is caught
             // at the next batch: `seen` is the list the catch-up itself read. The order is fixed, so that
             // a stop is always followed by the return, never by another batch.
-            let names = risex_log::sealed_names(log)?;
+            let names =
+                risex_log::sealed_names(log).map_err(|e| InexactError::EventPass(e.into()))?;
             if names != pass.seen {
                 let before = report.blocks;
-                pass.seen = index_sealed(index, log, pass.stop, report)?;
+                pass.seen =
+                    index_sealed(index, log, pass.stop, report).map_err(InexactError::EventPass)?;
                 tracing::info!(
                     from,
                     through = block.number,

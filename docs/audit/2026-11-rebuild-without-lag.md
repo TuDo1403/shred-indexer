@@ -73,7 +73,6 @@ later, against `BUILDER_STOP` of 10 s. Before this plan it would have run to the
 - The cost of `sealed_names` on production's directory of about 20,000 segments: a `read_dir` of the names, sorted, every 1,000
   replayed blocks. 69 names cost nothing visible.
 - A rebuild of a production-sized log (hours): the replay was measured on 32,000 blocks.
-- The catch-up of a segment that is damaged: pinned by `crates/risex-index/tests/damaged.rs` for the event pass, not by a new test.
 
 ## 5. Reproduce
 

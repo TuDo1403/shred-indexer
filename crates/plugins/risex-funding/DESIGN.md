@@ -43,6 +43,8 @@ thread, a worker that holds what it can rebuild and raises effects.
 
 ## Decisions and limits
 
+- A record whose `last_updated_at` is 0 says nothing is due: the market has no cursor, or it is locked (delisted), which
+  the contract refuses (`ensureMarketUnlocked`, `FundingRateV2.sol:270`). The worker drops the market until a cursor returns.
 - The contract's address rides in each record: the worker has no state to read it from, and a replay has no
   configuration. The plugin learns it from the state at the start's `full`, before any transaction.
 - A market is marked by every event that moves its `Funding::last_updated_at`, as the reducer moves it: the funding

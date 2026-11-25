@@ -76,6 +76,10 @@ impl Worker for FundingWorker {
 
     fn on(&mut self, frame: Frame<FundingRecord>, fx: &mut Effects<()>) {
         match frame {
+            // Nothing is due: no cursor, or a locked market. It is forgotten until a record gives it a cursor.
+            Frame::Record(record) if record.last_updated_at == 0 => {
+                self.windows.remove(&record.market);
+            }
             Frame::Record(record) => {
                 self.to = record.funding;
                 let window = self.windows.entry(record.market).or_insert(Window {

@@ -18,7 +18,8 @@ pub struct FundingRecord {
     pub funding: Address,
     /// The market.
     pub market: u16,
-    /// The end of its last settled interval, seconds: `Funding::last_updated_at`.
+    /// The end of its last settled interval, seconds: `Funding::last_updated_at`. 0 when nothing is due: the market
+    /// has no cursor yet, or it is locked (delisted), and the contract refuses to settle a locked market.
     pub last_updated_at: u32,
 }
 
@@ -44,13 +45,21 @@ impl Funding {
     }
 }
 
-/// A market's record; `None` while its cursor is unset (0): no interval is known to have ended.
+/// A market's record; `None` for a market the state does not hold.
 fn record(s: &State, market: u16) -> Option<FundingRecord> {
-    let last_updated_at = s.market(market)?.funding.last_updated_at;
-    (last_updated_at != 0).then(|| FundingRecord {
+    let held = s.market(market)?;
+    let locked = s
+        .oracle()
+        .market(market)
+        .is_some_and(|oracle| oracle.delisted);
+    Some(FundingRecord {
         funding: s.contracts().funding,
         market,
-        last_updated_at,
+        last_updated_at: if locked {
+            0
+        } else {
+            held.funding.last_updated_at
+        },
     })
 }
 

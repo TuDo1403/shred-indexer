@@ -110,19 +110,18 @@ fn only_a_settlement_of_the_funding_contract_is_noted() {
 }
 
 #[test]
-fn the_full_set_is_every_market_with_a_cursor() {
+fn the_full_set_is_every_market_and_says_nothing_is_due_for_one_with_no_cursor() {
     let (mut funding, state, contract, _) = started();
     let mut all = Vec::new();
     Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut all);
-    let with_cursor = state
-        .markets()
-        .filter(|(_, market)| market.funding.last_updated_at != 0)
-        .count();
-    assert_eq!(all.len(), with_cursor);
-    assert!(
-        all.iter()
-            .all(|r| r.funding == contract && r.last_updated_at != 0)
-    );
+    assert_eq!(all.len(), state.markets().count());
+    assert!(all.iter().all(|r| r.funding == contract));
+    for r in &all {
+        assert_eq!(
+            r.last_updated_at,
+            state.market(r.market).unwrap().funding.last_updated_at
+        );
+    }
 }
 
 /// The state's market with its cursor set, as the reducer sets it.
@@ -139,7 +138,12 @@ fn a_markets_first_premium_snapshot_mid_run_gets_its_intent_once_its_interval_pa
     with_cursor(&mut state, market, 0);
     let mut start = Vec::new();
     Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut start);
-    assert!(start.iter().all(|r| r.market != market));
+    // Its record says nothing is due.
+    assert!(
+        start
+            .iter()
+            .any(|r| r.market == market && r.last_updated_at == 0)
+    );
     let mut worker = FundingWorker::default();
     let mut fx = Effects::default();
     for record in start {
@@ -193,4 +197,48 @@ fn unlocking_a_market_restarts_its_cursor_and_the_record_follows() {
     );
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].market, got[0].last_updated_at), (market, restarted));
+}
+
+#[test]
+fn a_locked_market_is_extracted_and_started_with_nothing_due() {
+    let (mut funding, mut state, _, [market, _]) = started();
+    let perps = state.contracts().perps_manager;
+    state.oracle_mut().market_mut(market).delisted = true;
+    // The lock marks the market, and its record says nothing is due though the state still holds a cursor.
+    let got = extracted(
+        &mut funding,
+        &state,
+        vec![log(perps, SetMarketLock::SIGNATURE_HASH, market)],
+    );
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].market, got[0].last_updated_at), (market, 0));
+    assert!(state.market(market).unwrap().funding.last_updated_at != 0);
+    let mut all = Vec::new();
+    Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut all);
+    assert!(
+        all.iter()
+            .any(|r| r.market == market && r.last_updated_at == 0)
+    );
+
+    // A worker that holds the market drops it, and raises nothing for it however late the time is.
+    let mut worker = FundingWorker::default();
+    let mut fx = Effects::default();
+    worker.on(
+        Frame::Record(FundingRecord {
+            funding: perps,
+            market,
+            last_updated_at: 3_600,
+        }),
+        &mut fx,
+    );
+    worker.on(Frame::Record(got[0]), &mut fx);
+    worker.on(
+        Frame::Time {
+            block: 1,
+            ts: 99_999_999,
+        },
+        &mut fx,
+    );
+    worker.full_output(At::default(), &mut fx);
+    assert!(fx.intents.is_empty());
 }

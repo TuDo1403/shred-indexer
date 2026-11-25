@@ -93,19 +93,15 @@ fn the_feed_write_ring_file_is_removed_with_the_case() {
     assert!(!path.exists());
 }
 
-/// The funding case notes a settlement of every market that has a cursor and extracts one record for each, every
-/// round: it does the work it is counted for.
+/// The funding case notes a settlement of every market and extracts one record for each, every round: it does the
+/// work it is counted for.
 #[test]
-fn the_funding_case_extracts_a_record_for_every_market_with_a_cursor() {
+fn the_funding_case_extracts_a_record_for_every_market() {
     let mut case = FundingExtract::new();
-    let state = risex_testkit::replay_state();
-    let with_cursor = state
-        .markets()
-        .filter(|(_, market)| market.funding.last_updated_at != 0)
-        .count();
-    assert!(with_cursor > 2, "the fixture has markets with a cursor");
-    assert_eq!(case.round(), with_cursor);
-    assert_eq!(case.round(), with_cursor);
+    let markets = risex_testkit::replay_state().markets().count();
+    assert!(markets > 2, "the fixture has markets");
+    assert_eq!(case.round(), markets);
+    assert_eq!(case.round(), markets);
 }
 
 /// One line per case from one run of the counting binary: `(allocs, bytes)` by name.

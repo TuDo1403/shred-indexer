@@ -144,3 +144,27 @@ fn a_full_output_raises_what_is_due_again_and_a_reset_forgets_it() {
         [key(3, END)]
     );
 }
+
+#[test]
+fn a_record_that_says_nothing_is_due_drops_the_market_until_a_cursor_comes_back() {
+    let mut worker = FundingWorker::default();
+    raised(&mut worker, [record(3, LAST), record(4, LAST)]);
+    // Market 3 is locked: it is not raised, and not made up for either.
+    let intents = raised(&mut worker, [record(3, 0), time(11, END - 1)]);
+    assert_eq!(
+        intents.iter().map(|i| i.key).collect::<Vec<_>>(),
+        [key(4, END)]
+    );
+    let mut fx = Effects::default();
+    worker.full_output(At { block: 11, tx: 0 }, &mut fx);
+    assert_eq!(
+        fx.intents.iter().map(|i| i.key).collect::<Vec<_>>(),
+        [key(4, END)]
+    );
+    // Unlocked: its cursor restarts at the block's time (7,500, 300 s into the hour), and its interval is a new one.
+    let again = raised(&mut worker, [record(3, 7_500), time(12, 10_799)]);
+    assert_eq!(
+        again.iter().map(|i| i.key).collect::<Vec<_>>(),
+        [key(3, 10_800)]
+    );
+}

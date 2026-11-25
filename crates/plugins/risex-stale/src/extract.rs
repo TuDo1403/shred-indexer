@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 
 use alloy::{primitives::B256, sol_types::SolEvent};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
-use risex_abi::{RisexEvents::SetMarketLock, ValueUpdate};
+use risex_abi::{
+    RisexEvents::{PerpsFeedsConfigured, SetMarketLock},
+    ValueUpdate,
+};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::{StaleWorker, subject};
@@ -41,6 +44,13 @@ pub struct Stale {
     /// The markets a `SetMarketLock` named since the last extract: it delists a market or relists it, which changes
     /// whether the feeds of that market are watched.
     locked: Vec<u16>,
+    /// A `PerpsFeedsConfigured` came since the last extract: it rebinds a market's feeds, which can leave the old ones
+    /// named by no market and bring new ones in.
+    rebound: bool,
+    /// The feeds the worker was last told to watch: what `full` said, and what `extract` has said since. A rebinding
+    /// leaves the old feed named by no market, and the state does not list its feeds, so this is how it is found.
+    /// Rebuilt by `full`, so a restart loses nothing.
+    watched: BTreeSet<B256>,
     /// The first `full` of the run was made, and its feeds were found to have subjects of their own.
     started: bool,
 }
@@ -54,6 +64,8 @@ impl Stale {
             now: 0,
             noted: Vec::new(),
             locked: Vec::new(),
+            rebound: false,
+            watched: BTreeSet::new(),
             started: false,
         })
     }
@@ -61,6 +73,20 @@ impl Stale {
     /// How old a feed may be before it is stale, seconds.
     pub const fn max_age_s(&self) -> u64 {
         self.max_age_s
+    }
+}
+
+impl Stale {
+    /// Decides again whether `id` is watched, and says so if that is a change or a repeat of a watched feed: `Feed` when a
+    /// market that is not delisted names it, `Unwatched` when none does and it was watched. A feed that was not
+    /// watched and is not now is not said.
+    fn decide(&mut self, s: &State, id: B256, out: &mut Vec<StaleRecord>) {
+        if let Some(feed) = record(s, id) {
+            self.watched.insert(id);
+            out.push(feed);
+        } else if self.watched.remove(&id) {
+            out.push(StaleRecord::Unwatched(id));
+        }
     }
 }
 
@@ -135,36 +161,69 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
     // from anywhere else only makes a record that says what the state holds.
     fn note(&mut self, tx: &TxView<'_, D>) {
         for log in &tx.logs.logs {
-            let [signature, topic] = log.topics() else {
+            let topics = log.topics();
+            let Some(signature) = topics.first() else {
                 continue;
             };
-            if *signature == ValueUpdate::SIGNATURE_HASH {
-                self.noted.push(*topic);
-            } else if *signature == SetMarketLock::SIGNATURE_HASH {
-                self.locked.push(u16::from_be_bytes([topic[30], topic[31]]));
+            if *signature == ValueUpdate::SIGNATURE_HASH
+                && let Some(id) = topics.get(1)
+            {
+                self.noted.push(*id);
+            } else if *signature == SetMarketLock::SIGNATURE_HASH
+                && let Some(market) = topics.get(1)
+            {
+                self.locked
+                    .push(u16::from_be_bytes([market[30], market[31]]));
+            } else if *signature == PerpsFeedsConfigured::SIGNATURE_HASH {
+                self.rebound = true;
             }
         }
     }
 
     fn extract(&mut self, s: &State, out: &mut Vec<StaleRecord>) {
-        // A lock moves the market's feeds in or out of the watched set: each is decided again, and said either way.
-        self.locked.sort_unstable();
-        self.locked.dedup();
-        for market in self.locked.drain(..) {
-            let feeds = s.oracle().market(market).into_iter();
-            for id in feeds.flat_map(|m| [m.index_feed, m.mark_feed]).flatten() {
-                out.push(record(s, id).unwrap_or(StaleRecord::Unwatched(id)));
+        // A rebinding can leave any feed named by no market and bring any in: each feed the worker watches and each a
+        // market names is decided again. The event is rare, so the feeds of the whole state are not a cost.
+        if std::mem::take(&mut self.rebound) {
+            let oracle = s.oracle();
+            let mut ids: Vec<B256> = self.watched.iter().copied().collect();
+            ids.extend(
+                s.markets()
+                    .filter_map(|(market, _)| oracle.market(market))
+                    .flat_map(|m| [m.index_feed, m.mark_feed])
+                    .flatten(),
+            );
+            ids.sort_unstable();
+            ids.dedup();
+            for id in ids {
+                self.decide(s, id, out);
             }
         }
+        // A lock moves the market's feeds in or out of the watched set: each is decided again.
+        self.locked.sort_unstable();
+        self.locked.dedup();
+        let mut locked = std::mem::take(&mut self.locked);
+        for market in locked.drain(..) {
+            let feeds = s.oracle().market(market).into_iter();
+            for id in feeds.flat_map(|m| [m.index_feed, m.mark_feed]).flatten() {
+                self.decide(s, id, out);
+            }
+        }
+        self.locked = locked;
         self.noted.sort_unstable();
         self.noted.dedup();
-        out.extend(self.noted.drain(..).filter_map(|id| record(s, id)));
+        // Taken and put back, so that its capacity is kept: the steady state allocates nothing.
+        let mut noted = std::mem::take(&mut self.noted);
+        for id in noted.drain(..) {
+            self.decide(s, id, out);
+        }
+        self.noted = noted;
     }
 
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<StaleRecord>) {
         // The full set says everything: what was noted before it is not said again.
         self.noted.clear();
         self.locked.clear();
+        self.rebound = false;
         let oracle = s.oracle();
         // Ascending by id, each once: the order does not depend on the state's hash seed.
         let ids: BTreeSet<B256> = s
@@ -177,6 +236,13 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
         if !std::mem::replace(&mut self.started, true) {
             refuse_shared_subjects(&feeds);
         }
+        self.watched = feeds
+            .iter()
+            .filter_map(|record| match record {
+                StaleRecord::Feed { id, .. } => Some(*id),
+                StaleRecord::Now(_) | StaleRecord::Unwatched(_) => None,
+            })
+            .collect();
         out.extend(feeds);
         // The time the worker was last told, or at the start of a run the time the state knows.
         out.push(StaleRecord::Now(if self.now == 0 {

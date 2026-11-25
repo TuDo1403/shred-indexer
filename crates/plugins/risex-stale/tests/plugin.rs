@@ -8,7 +8,7 @@ use alloy::{
 use rise_plugin::{At, Keys, Plugin, TxView};
 use rise_source::TxLogs;
 use risex_abi::{
-    RisexEvents::{SetMarketLock, SettleFundingRate},
+    RisexEvents::{PerpsFeedsConfigured, SetMarketLock, SettleFundingRate},
     ValueUpdate,
 };
 use risex_dapp::Risex;
@@ -424,5 +424,101 @@ fn a_feed_dropped_with_no_page_on_says_nothing_and_a_feed_another_live_market_na
             .iter()
             .all(|r| matches!(r, StaleRecord::Feed { id, .. } if *id == dead2)),
         "{records:?}"
+    );
+}
+
+/// A `PerpsFeedsConfigured` of the oracle, which binds a market to its feeds: only its first topic is looked at.
+fn configured(state: &State) -> Log {
+    Log {
+        address: state.contracts().oracle,
+        data: LogData::new_unchecked(vec![PerpsFeedsConfigured::SIGNATURE_HASH], Bytes::new()),
+    }
+}
+
+#[test]
+fn a_market_rebound_from_feed_a_to_feed_b_stops_watching_a_clears_its_page_and_watches_b() {
+    let (mut state, a, market) = with_dead_feed(false);
+    let b = B256::repeat_byte(0xbb);
+    let mut stale = Stale::from_options(None).unwrap();
+    let mut worker = risex_stale::StaleWorker::new(60);
+    let subject = |id: &B256| risex_stale::subject(id);
+    // A, which Stork stopped, is watched and paged.
+    let raised = told(&mut worker, full(&mut stale, &state), 86_400);
+    assert_eq!(
+        raised
+            .iter()
+            .filter(|x| x.active && x.subject == subject(&a))
+            .count(),
+        1
+    );
+
+    // The market is rebound to B, which is fresh at the time of the block.
+    state.oracle_mut().feed_mut(b).stork_timestamp_ns = 86_400 * 1_000_000_000;
+    let m = state.oracle_mut().market_mut(market);
+    (m.index_feed, m.mark_feed) = (Some(b), Some(b));
+    let records = extracted(&mut stale, &state, vec![configured(&state)]);
+    assert!(records.contains(&StaleRecord::Unwatched(a)), "{records:?}");
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(r, StaleRecord::Feed { id, .. } if *id == b))
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| matches!(r, StaleRecord::Feed { id, .. } if *id == a))
+    );
+    // At the block's time A's page is cleared, once, and B says nothing: it is fresh.
+    let alerts = told(&mut worker, records, 86_401);
+    assert_eq!(alerts.len(), 1);
+    assert!(!alerts[0].active && alerts[0].subject == subject(&a) && alerts[0].value == 86_400);
+    assert!(on_alerts(&worker).is_empty());
+    // A's silence goes on and says nothing; B, watched, pages once Stork stops it.
+    assert!(extracted(&mut stale, &state, vec![value_update(Address::ZERO, a)]).is_empty());
+    assert!(
+        told(&mut worker, vec![], 90_000)
+            .iter()
+            .all(|x| x.subject == subject(&b))
+    );
+    let b_alerts = on_alerts(&worker);
+    assert_eq!(b_alerts.len(), 1);
+    assert_eq!(b_alerts[0].subject, subject(&b));
+    // Other transactions' logs cost the plugin nothing: no rebinding, no re-deciding.
+    assert!(
+        extracted(
+            &mut stale,
+            &state,
+            vec![value_update(Address::ZERO, B256::repeat_byte(0x11))]
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_rebinding_keeps_a_feed_another_live_market_still_names() {
+    let (mut state, a, market) = with_dead_feed(false);
+    let other = state
+        .markets()
+        .map(|(m, _)| m)
+        .find(|&m| m != market && state.oracle().market(m).is_some_and(|o| !o.delisted))
+        .unwrap();
+    state.oracle_mut().market_mut(other).mark_feed = Some(a);
+    let mut stale = Stale::from_options(None).unwrap();
+    full(&mut stale, &state);
+    let b = B256::repeat_byte(0xbb);
+    state.oracle_mut().feed_mut(b).stork_timestamp_ns = 5;
+    let m = state.oracle_mut().market_mut(market);
+    (m.index_feed, m.mark_feed) = (Some(b), Some(b));
+    let records = extracted(&mut stale, &state, vec![configured(&state)]);
+    assert!(
+        !records
+            .iter()
+            .any(|r| matches!(r, StaleRecord::Unwatched(_))),
+        "{records:?}"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|r| matches!(r, StaleRecord::Feed { id, .. } if *id == a))
     );
 }

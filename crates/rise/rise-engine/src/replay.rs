@@ -9,8 +9,8 @@
 //! A replay only reads the log directory. Everything it writes is under `out`: the plugins' intents and alerts
 //! (`intents.jsonl`, `alerts.jsonl`) and what each worker writes when the range ends.
 //!
-//! A range is replayed only when the log wholly covers it: the state at its start is reachable and every block
-//! of it is in the log. Otherwise it is refused before any block runs, with the ranges that are covered.
+//! A range is replayed only when the log wholly covers it: the state at its start is reachable, every block of
+//! it is in the log and no stop is recorded in it. Otherwise it is refused before any block runs, with the ranges that are covered.
 
 use std::{path::Path, time::Instant};
 
@@ -110,8 +110,8 @@ pub fn run_range<D: Dapp>(
 }
 
 /// The state at the block before `from`, once the log and history cover `from..=to` wholly: the log holds
-/// every block of it and the state at its start is reachable. Otherwise the error names the ranges that are
-/// covered.
+/// every block of it, no stop is recorded in `from - 1..=to` and the state at its start is reachable. Otherwise
+/// the error names the ranges that are covered.
 fn covered<D: Dapp>(
     reader: &Reader,
     history: &History<D>,
@@ -138,6 +138,18 @@ fn covered<D: Dapp>(
     };
     if !held.iter().any(|&(a, b)| a <= from && to <= b) {
         return Err(refuse("the log lacks some of them".to_owned()));
+    }
+    // A stop is a block the state could not be carried through: nothing replays through it, and a replay that
+    // met one would answer, or fail, after blocks had run.
+    if let Some(stop) = history
+        .stops()
+        .iter()
+        .find(|stop| (before..=to).contains(&stop.block))
+    {
+        return Err(refuse(format!(
+            "a stop is recorded at block {}: {}",
+            stop.block, stop.cause
+        )));
     }
     history
         .state_at(before, None)

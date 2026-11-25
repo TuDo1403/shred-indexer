@@ -148,3 +148,59 @@ fn a_range_beyond_the_log_is_refused_whichever_end() {
         assert!(!out.exists(), "a refused range wrote under --out");
     }
 }
+
+/// A copy of the fixture's log directory, with `stops` as its `coverage.json`.
+fn log_with_stops(stops: &str) -> tempfile::TempDir {
+    let log = tempfile::tempdir().unwrap();
+    for sub in ["segments", "anchors"] {
+        std::fs::create_dir(log.path().join(sub)).unwrap();
+        for entry in std::fs::read_dir(fixture().join(sub)).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), log.path().join(sub).join(entry.file_name())).unwrap();
+        }
+    }
+    std::fs::write(log.path().join("coverage.json"), stops).unwrap();
+    log
+}
+
+/// A stop is a block the state could not be carried through: a range with one in `from - 1..=to` is refused,
+/// naming it, before any block runs; one that ends before it is replayed.
+#[test]
+fn a_range_across_a_recorded_stop_is_refused_and_one_before_it_is_not() {
+    let stop = FIRST + 50;
+    let log = log_with_stops(&format!(
+        r#"{{"stops":[{{"block":{stop},"cause":"a grid the book did not confirm"}}]}}"#
+    ));
+    // Across it, and ending on it, and starting right after it (the state before the range is the stop's).
+    for (from, to) in [
+        (FIRST + 10, FIRST + 60),
+        (FIRST + 10, stop),
+        (stop + 1, FIRST + 60),
+    ] {
+        let out = tempfile::tempdir().unwrap().path().join("out");
+        let plugins = monitor_options().plugins().unwrap();
+        let error = run_range::<Risex>(log.path(), LABELS, from, to, plugins, &out)
+            .err()
+            .expect("a range with a stop in it is refused")
+            .to_string();
+        assert!(error.contains("not wholly covered"), "{error}");
+        assert!(
+            error.contains(&format!(
+                "a stop is recorded at block {stop}: a grid the book did not confirm"
+            )),
+            "{error}"
+        );
+        assert!(!out.exists(), "a refused range wrote under --out");
+    }
+    let out = tempfile::tempdir().unwrap();
+    let plugins = monitor_options().plugins().unwrap();
+    let host = run_range::<Risex>(
+        log.path(),
+        LABELS,
+        FIRST + 10,
+        FIRST + 12,
+        plugins,
+        out.path(),
+    );
+    host.unwrap().finish_into(out.path()).unwrap();
+}

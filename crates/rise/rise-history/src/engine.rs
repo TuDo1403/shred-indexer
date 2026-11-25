@@ -88,6 +88,11 @@ impl<D: Dapp> History<D> {
         })
     }
 
+    /// The stops recorded for the log directory as it was opened, ascending by block.
+    pub fn stops(&self) -> &[Stop] {
+        self.coverage.stops()
+    }
+
     /// Hands the engine a state it did not derive: `state` as of the end of the block in `header`, such as the
     /// indexer's own snapshot. A later query inside a range whose point is after that block replays from
     /// it, which is shorter than from the anchor. The caller vouches that the state is the one the log gives;

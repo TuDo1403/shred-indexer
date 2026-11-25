@@ -36,8 +36,8 @@ pub fn interval_key(market: u16, interval_end: u64) -> B256 {
 struct Window {
     /// The end of the last settled interval, seconds: the current interval begins here.
     last: u32,
-    /// The intent for the interval that began at `last` was raised.
-    raised: bool,
+    /// The deadline block of the intent raised for the interval that `last` begins, if one was.
+    raised: Option<u64>,
 }
 
 /// The markets' intervals, and the intents raised for those that have passed.
@@ -84,24 +84,25 @@ impl Worker for FundingWorker {
                 self.to = record.funding;
                 let window = self.windows.entry(record.market).or_insert(Window {
                     last: record.last_updated_at,
-                    raised: false,
+                    raised: None,
                 });
                 // A settlement moves the cursor, and the next interval is a new one. The same cursor said again
                 // is not.
                 if window.last != record.last_updated_at {
                     *window = Window {
                         last: record.last_updated_at,
-                        raised: false,
+                        raised: None,
                     };
                 }
             }
             Frame::Time { block, ts } => {
                 self.now = (block, ts);
                 for (&market, window) in &mut self.windows {
-                    if !window.raised
+                    // Raised again once its deadline passed unsettled: that is when the executor sends a key again.
+                    if window.raised.is_none_or(|deadline| block > deadline)
                         && let Some(intent) = due(self.to, market, window.last, self.now)
                     {
-                        window.raised = true;
+                        window.raised = Some(intent.deadline_block);
                         fx.intents.push(intent);
                     }
                 }

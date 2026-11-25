@@ -168,3 +168,21 @@ fn a_record_that_says_nothing_is_due_drops_the_market_until_a_cursor_comes_back(
         [key(3, 10_800)]
     );
 }
+
+#[test]
+fn an_interval_unsettled_past_its_deadline_is_raised_again_and_a_settlement_ends_it() {
+    let mut worker = FundingWorker::default();
+    raised(&mut worker, [record(3, LAST)]);
+    let first = raised(&mut worker, [time(11, END - 1)]);
+    assert_eq!(first[0].deadline_block, 611);
+    // In flight until the deadline, which the executor does not send again before.
+    assert!(raised(&mut worker, [time(611, END + 600)]).is_empty());
+    let again = raised(&mut worker, [time(612, END + 601)]);
+    assert_eq!(again.len(), 1);
+    assert_eq!(
+        (again[0].key, again[0].deadline_block),
+        (key(3, END), 1_212)
+    );
+    // Settled: no more for that interval.
+    assert!(raised(&mut worker, [record(3, END as u32), time(1_213, END + 700)]).is_empty());
+}

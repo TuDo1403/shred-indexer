@@ -31,8 +31,8 @@ thread, a worker that holds what it can rebuild and raises effects.
   the live run (a second short of the end raises; two do not).
 - **Intent:** `to` is the funding contract, `data` is `settleFundingRate(uint16)` with the market, `deadline_block` is the
   block of that `Time` plus 600, `priority` 0.
-- **Key:** `keccak256(abi.encode(uint16 market, uint32 interval_end))`, 64 bytes, a word each. A settlement moves the
-  cursor, so the next intent has a new key; the executor drops a key already in flight until its deadline.
+- **Key:** `keccak256(abi.encode(uint16 market, uint32 interval_end))`, 64 bytes, a word each; a settlement gives the next
+  interval a new key. The executor drops a key in flight until its deadline; the worker raises it again after it, unsettled.
 
 ## Invariants
 
@@ -45,6 +45,8 @@ thread, a worker that holds what it can rebuild and raises effects.
 
 - A record whose `last_updated_at` is 0 says nothing is due: the market has no cursor, or it is locked (delisted), which
   the contract refuses (`ensureMarketUnlocked`, `FundingRateV2.sol:270`). The worker drops the market until a cursor returns.
+- A keeper late by two or more intervals settles up to two boundaries in one call (`LibFundingRateV2.sol:36,53`): the
+  second `SettleFundingRate` has no intent of its own, since the intent was raised for the first.
 - The contract's address rides in each record: the worker has no state to read it from, and a replay has no
   configuration. The plugin learns it from the state at the start's `full`, before any transaction.
 - A market is marked by every event that moves its `Funding::last_updated_at`, as the reducer moves it: the funding

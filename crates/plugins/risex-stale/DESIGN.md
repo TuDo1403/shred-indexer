@@ -47,3 +47,9 @@ transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
   id's leading hex digits (`printf '%x'` of the label gives them). Two ids sharing them would be one alert.
 - **`note`** takes every log whose first topic is `ValueUpdate`, whoever emitted it: `extract` reads the state, which
   took the event only from Stork, so a log from elsewhere says only what the state holds.
+- Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/stale_log.rs`, ignored, needs a
+  log) every line of `alerts.jsonl` equals what a pass that reads the state at each block derives, in three runs:
+  the default age raises nothing (a feed is never two seconds old at a block's end), an age of 1 s raises each of the
+  106 feeds once at the first block and clears none, and, with Stork's updates of four feeds held back for 30 to 140
+  blocks (the observation time stands still, the price does not move), the default raises the three that pass 60 s
+  and clears them when the updates resume.

@@ -31,13 +31,27 @@ const fn tx(logs: Vec<Log>) -> TxLogs {
     }
 }
 
-/// Notes one transaction's logs, then extracts.
+/// Notes one transaction's logs, which touched nothing, then extracts.
 fn extracted(funding: &mut Funding, state: &State, logs: Vec<Log>) -> Vec<FundingRecord> {
+    extracted_touching(funding, state, logs, &[])
+}
+
+/// The same, for a transaction that touched these markets.
+fn extracted_touching(
+    funding: &mut Funding,
+    state: &State,
+    logs: Vec<Log>,
+    markets: &[u16],
+) -> Vec<FundingRecord> {
     let logs = tx(logs);
+    let touched = Touched {
+        markets: markets.to_vec(),
+        ..Touched::default()
+    };
     let view = TxView::<Risex> {
         at: At::default(),
         logs: &logs,
-        touched: &Touched::default(),
+        touched: &touched,
         failed: false,
     };
     Plugin::<Risex>::note(funding, &view);
@@ -153,11 +167,9 @@ fn a_markets_first_premium_snapshot_mid_run_gets_its_intent_once_its_interval_pa
     // Its first snapshot sets the cursor, which only the snapshot says: the record comes with it.
     let first = 1_700_000_000;
     with_cursor(&mut state, market, first);
-    let got = extracted(
-        &mut funding,
-        &state,
-        vec![log(contract, SnapshotPremiumIndex::SIGNATURE_HASH, market)],
-    );
+    // The reducer touched the market, as it does at the first snapshot only.
+    let snapshot = || vec![log(contract, SnapshotPremiumIndex::SIGNATURE_HASH, market)];
+    let got = extracted_touching(&mut funding, &state, snapshot(), &[market]);
     assert_eq!(
         got,
         [FundingRecord {
@@ -263,4 +275,16 @@ fn a_full_set_takes_what_was_noted_before_it() {
     let mut out = Vec::new();
     Plugin::<Risex>::extract(&mut funding, &state, &mut out);
     assert!(out.is_empty());
+}
+
+#[test]
+fn a_snapshot_that_touched_no_market_moved_no_cursor_and_is_not_noted() {
+    let (mut funding, state, contract, [a, b]) = started();
+    let snapshot = |market| log(contract, SnapshotPremiumIndex::SIGNATURE_HASH, market);
+    // A snapshot of every few seconds: the market it names is touched only when the snapshot set the cursor.
+    assert!(extracted(&mut funding, &state, vec![snapshot(a), snapshot(b)]).is_empty());
+    // A transaction that touched another market does not make this one's snapshot a move.
+    assert!(extracted_touching(&mut funding, &state, vec![snapshot(a)], &[b]).is_empty());
+    let got = extracted_touching(&mut funding, &state, vec![snapshot(a), snapshot(b)], &[b]);
+    assert_eq!(got.iter().map(|r| r.market).collect::<Vec<_>>(), [b]);
 }

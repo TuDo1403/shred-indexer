@@ -6,7 +6,7 @@ use alloy::{
 };
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
 use risex_abi::RisexEvents::{SetMarketLock, SettleFundingRate, SnapshotPremiumIndex};
-use risex_state::state::State;
+use risex_state::{state::State, touched::Touched};
 
 use crate::consume::FundingWorker;
 
@@ -67,21 +67,25 @@ impl Funding {
     /// The market whose `Funding::last_updated_at` the log may have moved, as the reducer moves it: a settlement
     /// sets it to the interval's end, a market's first premium snapshot sets it from unset, and unlocking a market
     /// restarts it at the block's time. The market is the log's first indexed topic, a `uint16` in a word.
-    fn moved(&self, log: &Log) -> Option<u16> {
+    /// `touched` is what the transaction touched: a snapshot comes every few seconds for each market and moves the
+    /// cursor only the once, which is the only time the reducer touches the market on that path.
+    fn moved(&self, log: &Log, touched: &Touched) -> Option<u16> {
         let [signature, market] = log.topics() else {
             return None;
         };
+        let market = u16::from_be_bytes([market[30], market[31]]);
         let writes = if log.address == self.funding {
             *signature == SettleFundingRate::SIGNATURE_HASH
-                || *signature == SnapshotPremiumIndex::SIGNATURE_HASH
+                || (*signature == SnapshotPremiumIndex::SIGNATURE_HASH
+                    && touched.markets.contains(&market))
         } else {
             log.address == self.perps_manager && *signature == SetMarketLock::SIGNATURE_HASH
         };
-        writes.then(|| u16::from_be_bytes([market[30], market[31]]))
+        writes.then_some(market)
     }
 }
 
-impl<D: Dapp<State = State>> Plugin<D> for Funding {
+impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Funding {
     type Record = FundingRecord;
     type Worker = FundingWorker;
     const NAME: &'static str = "funding";
@@ -90,7 +94,7 @@ impl<D: Dapp<State = State>> Plugin<D> for Funding {
 
     fn note(&mut self, tx: &TxView<'_, D>) {
         for log in &tx.logs.logs {
-            if let Some(market) = self.moved(log) {
+            if let Some(market) = self.moved(log, tx.touched) {
                 self.noted.push(market);
             }
         }

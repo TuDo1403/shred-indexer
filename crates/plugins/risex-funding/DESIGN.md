@@ -51,8 +51,8 @@ thread, a worker that holds what it can rebuild and raises effects.
   configuration. The plugin learns it from the state at the start's `full`, before any transaction.
 - A market is marked by every event that moves its `Funding::last_updated_at`, as the reducer moves it: the funding
   contract's `SettleFundingRate`, its first `SnapshotPremiumIndex` (the cursor from unset), and the perps manager's
-  `SetMarketLock` (unlocking restarts it). A snapshot comes every five seconds for each market, so a record of each
-  market follows it; the worker ignores one that says the cursor it holds. A newly listed or relisted market
+  `SetMarketLock` (unlocking restarts it). A snapshot comes every five seconds for each market and marks it only when
+  the transaction touched the market, which the reducer does at the first one. A newly listed or relisted market
   reaches the worker without a settlement or a restart.
 - Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/funding_log.rs`, ignored, needs
   a log) all 162 settlements have an earlier intent (the least lead 1 block, the median 3), no intent names an

@@ -105,7 +105,6 @@ fn missing_lists_newest_first_and_splits() {
     );
 }
 
-/// Review focus 4.
 #[test]
 fn missing_splits_at_a_version_boundary() {
     let v = versions(TWO);
@@ -146,7 +145,6 @@ async fn a_pass_fills_every_gap() {
     }
 }
 
-/// Review focus 2.
 #[tokio::test(start_paused = true)]
 async fn a_failing_block_leaves_its_segment_unwritten_and_the_rest_filled() {
     let dir = tempfile::tempdir().unwrap();
@@ -200,7 +198,7 @@ async fn a_block_that_fails_twice_then_answers_is_stored() {
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 109)]);
 }
 
-/// Review focus 3, one level up: a block that answers for another number is refused.
+/// One level up: a block that answers for another number is refused.
 #[tokio::test(start_paused = true)]
 async fn a_block_of_another_number_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();

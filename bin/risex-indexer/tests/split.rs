@@ -103,7 +103,7 @@ async fn the_split_ends_where_the_follower_does() {
     assert_eq!(report.stats.completed_blocks, 1);
 }
 
-/// Review Focus 1: the sealed side is busy with block n (a new market whose grid check takes 3 s) while
+/// The sealed side is busy with block n (a new market whose grid check takes 3 s) while
 /// block n + 1 waits in the queue, when the shreds of block n + 2 disagree with its receipts. The copy
 /// pending is reset to is of the state after block n + 1: not before n, and not taken ahead of n + 1.
 #[tokio::test(start_paused = true)]
@@ -123,7 +123,7 @@ async fn a_rollback_waits_for_the_sealed_side() {
     assert_eq!(written(dir.path()), reference.sealed().state);
 }
 
-/// Review Focus 2: block n has a reducer error, found by the sealed side after its grid check of the block
+/// Block n has a reducer error, found by the sealed side after its grid check of the block
 /// before; blocks n + 1 (another error) and n + 2 are served at once, and sent to the sealed side while it
 /// checks the grid. Neither is applied nor logged.
 #[tokio::test(start_paused = true)]
@@ -150,7 +150,7 @@ async fn nothing_after_a_stop_cause_is_applied_or_logged() {
     assert_eq!(reader.coverage(), [(START, N)]);
 }
 
-/// Review Focus 5: a queue of one, a grid check of 3 s at the first block, 20 blocks. The pending side
+/// A queue of one, a grid check of 3 s at the first block, 20 blocks. The pending side
 /// waits for room, and no block is lost or reordered.
 #[tokio::test(start_paused = true)]
 async fn a_full_queue_makes_the_pending_side_wait() {
@@ -176,7 +176,7 @@ async fn a_full_queue_makes_the_pending_side_wait() {
     assert_eq!(written(dir.path()), reference.sealed().state);
 }
 
-/// Review Focus 3: the source panics at block n. The run's error is the pending side's, and the event log
+/// The source panics at block n. The run's error is the pending side's, and the event log
 /// writer was finished with every block before n.
 #[tokio::test(start_paused = true)]
 async fn a_failure_of_the_pending_side_is_the_run_s_error() {

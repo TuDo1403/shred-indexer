@@ -1,11 +1,11 @@
-//! A batch of notes that spans two blocks (the third `debug_assert` of `Publisher::note_tx`, register row 80).
+//! A batch of notes that spans two blocks (the third `debug_assert` of `Publisher::note_tx`).
 //!
 //! The monitor flushes at every change of block (`Monitor::before_tx`), so the publisher is never given such a
 //! batch; the assertion documents the caller's duty. A caller that broke it would meet this: in a debug build
 //! the assertion fires; in a release build the batch is published whole at the next flush, from the state as
 //! it is then, and every account it names is tagged with the later block, so it stays among what a rollback
 //! publishes again until that block seals. That is the safe side of the mistake (a republish that was not
-//! needed, never one that was missed), and it needs no error: the other two assertions of phase 1
+//! needed, never one that was missed), and it needs no error: the other two assertions
 //! (`monitor_batch.rs`) were cases where release published the wrong thing; here it does not.
 #![allow(clippy::unwrap_used, missing_docs)]
 

@@ -434,7 +434,7 @@ mod tests {
 
     use super::on_own_thread;
 
-    /// Review Focus 3: what the thread returns never comes when it panics; that is the error, not a hang.
+    /// What the thread returns never comes when it panics; that is the error, not a hang.
     #[test]
     fn a_panic_on_the_thread_is_an_error() {
         let ended = on_own_thread(|| -> eyre::Result<()> { panic!("the pending side broke") });

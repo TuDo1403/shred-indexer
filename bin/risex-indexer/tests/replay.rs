@@ -145,7 +145,6 @@ async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
     );
 }
 
-/// Review focus 5.
 #[tokio::test]
 async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     let dir = tempfile::tempdir().unwrap();

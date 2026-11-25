@@ -392,7 +392,7 @@ mod tests {
         }
     }
 
-    /// Review Focus 2: a reader that holds the lock for a second does not hold the pending thread's tick.
+    /// A reader that holds the lock for a second does not hold the pending thread's tick.
     #[test]
     fn a_tick_does_not_wait_for_a_reader() {
         let status = Arc::new(Status::new(Arc::default(), "test"));

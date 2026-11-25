@@ -156,7 +156,7 @@ async fn a_threaded_run_ends_where_a_joined_one_does() {
     assert!(threaded.states_equal);
 }
 
-/// Review Focus 4: `stop` resolves after 200 ms; `hurry` is a future dropped without resolving. Pending
+/// `stop` resolves after 200 ms; `hurry` is a future dropped without resolving. Pending
 /// holds four blocks at the stop and the source serves one every 100 ms, so the drain is still waiting for
 /// blocks when the stop comes: a hurry read from nothing would cut it short.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -184,7 +184,7 @@ async fn a_stop_reaches_the_pending_thread_and_a_dropped_hurry_does_not() {
     assert!(report.states_equal);
 }
 
-/// Review Focus 3: the source panics at block n. The panic is in the fetch task on the run's runtime, and
+/// The source panics at block n. The panic is in the fetch task on the run's runtime, and
 /// the error crosses back from the pending thread as the run's. The thread's own panic is covered by the
 /// unit test `a_panic_on_the_thread_is_an_error`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -206,7 +206,7 @@ async fn a_panic_in_the_sealed_source_ends_a_threaded_run() {
     assert!(error.contains("the sealed fetch task failed"), "{error}");
 }
 
-/// Review Focus 6: the source records `std::thread::current().name()` in every `block()` call.
+/// The source records `std::thread::current().name()` in every `block()` call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fetches_do_not_run_on_the_pending_thread() {
     let dir = tempfile::tempdir().unwrap();

@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(r.state.market(MARKET).unwrap().open_interest, 13);
     }
 
-    /// Review Focus 1: a flip whose position the shred does not list is a contradiction, not "unchanged".
+    /// A flip whose position the shred does not list is a contradiction, not "unchanged".
     #[test]
     fn a_taker_flip_without_a_position_word_stays_marked_and_changes_nothing() {
         let mut exact = exact();

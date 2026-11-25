@@ -70,7 +70,7 @@ fn why(snapshot: &Snapshot) -> Vec<&'static str> {
     }
 }
 
-/// Review Focus 3, state by state.
+/// State by state.
 #[test]
 fn a_run_that_follows_is_healthy() {
     assert_eq!(following(|_| {}).health(&Limits::default()), Health::Ok);
@@ -265,7 +265,7 @@ async fn an_unhealthy_run_answers_503_with_its_reasons() {
     assert!(health.ends_with("a monitor shard is dead\n"), "{health}");
 }
 
-/// Review Focus 1: a client that sends nothing, or a byte at a time, is closed when the time is up.
+/// A client that sends nothing, or a byte at a time, is closed when the time is up.
 #[tokio::test]
 async fn a_silent_client_and_a_slow_one_are_closed_at_the_read_timeout() {
     let (addr, _status, _task) = listening().await;

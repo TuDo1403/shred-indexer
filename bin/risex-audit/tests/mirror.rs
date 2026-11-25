@@ -243,7 +243,7 @@ fn the_command_fails_at_the_pin_when_the_lock_differs() {
     let (code, out) = mirror(contracts.path(), root.path(), &[]);
     assert_eq!(code, Some(0), "{out}");
 
-    // A citation whose line is not the start of the item (Review Focus 4).
+    // A citation whose line is not the start of the item.
     let file = root.path().join("crates/risex/risex-state/src/l.rs");
     fs::write(
         &file,

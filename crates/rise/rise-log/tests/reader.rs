@@ -42,7 +42,7 @@ fn blocks_span_segments_in_order() {
     assert_eq!(got, (5..=21).map(block).collect::<Vec<_>>());
 }
 
-/// Review focus 1: two segments that hold the same blocks (the live writer and the backfill met).
+/// Two segments that hold the same blocks (the live writer and the backfill met).
 #[test]
 fn overlapping_segments_give_each_block_once() {
     let dir = tempfile::tempdir().unwrap();

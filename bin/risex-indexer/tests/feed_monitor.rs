@@ -249,7 +249,7 @@ fn a_mirror_equals_the_full_pass_through_rollbacks() {
     }
 }
 
-/// Review Focus 5: a shard that fell behind is reset and rebuilt with its own `Reset` and `republish`; the ring
+/// A shard that fell behind is reset and rebuilt with its own `Reset` and `republish`; the ring
 /// is the publisher's emission stream and must not carry them (each broadcast would be seen once per shard, and
 /// the reset would wipe the mirror).
 #[test]

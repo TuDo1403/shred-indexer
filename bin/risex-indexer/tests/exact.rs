@@ -284,7 +284,7 @@ async fn the_sealed_state_is_settled_from_the_node_and_equals_the_pending_state(
     assert!(chain.reads.load(Ordering::Relaxed) >= 1);
 }
 
-/// Review Focus 4: a node that does not serve the block leaves the sealed mark, and does not stop the run.
+/// A node that does not serve the block leaves the sealed mark, and does not stop the run.
 #[tokio::test]
 async fn a_node_that_cannot_be_read_leaves_the_sealed_mark() {
     let dir = tempfile::tempdir().unwrap();

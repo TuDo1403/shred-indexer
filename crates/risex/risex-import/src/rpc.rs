@@ -25,7 +25,7 @@ use crate::{
 const BATCH: usize = 100;
 /// Batches in flight at once. A book is tens of thousands of slots, most of them user bitmaps. The archive
 /// node answers a batch in about two seconds whatever the load, so throughput is this over two per second
-/// (measured 2026-11-12 at 8, 32 and 64).
+/// (measured at 8, 32 and 64).
 const CONCURRENT_BATCHES: usize = 32;
 /// A batch the node has not answered in this long has failed, and is tried again. The HTTP client has no
 /// timeout of its own: a node that accepts the connection and never answers would otherwise hold the whole

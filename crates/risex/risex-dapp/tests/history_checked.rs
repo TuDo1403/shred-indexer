@@ -56,7 +56,6 @@ fn the_check_sees_every_replayed_block_in_order() {
     assert!(report.stops.is_empty());
 }
 
-/// Review focus 5.
 #[test]
 fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
     let dir = two_ranges();

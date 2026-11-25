@@ -488,7 +488,7 @@ fn oracle_import_reads_market_and_feeds() {
     assert_eq!(oracle.market(2).unwrap().index_feed, None);
     assert_eq!(oracle.prices(2, 1000), None);
 
-    // Without the fallback-only flag the mark is the median of the Task 1 case.
+    // Without the fallback-only flag the mark is the median of the fixture's prices.
     let oracle = import_oracle(&mut f.oracle(), &f.ctx(), ORACLE, STORK, 1).unwrap();
     let prices = oracle.prices(1, 1000).unwrap();
     assert_eq!(prices.mark, e18(1005) / U256::from(10));

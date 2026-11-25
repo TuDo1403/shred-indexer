@@ -53,7 +53,7 @@ fn a_shred_buffered_behind_an_earlier_block_carries_its_words_when_drained() {
     assert_eq!(storage(&out), [(10, 0, None), (11, 0, Some("eleven"))]);
 }
 
-/// Review Focus 3: pending is rolled back and a later block's shreds are applied again with their words.
+/// Pending is rolled back and a later block's shreds are applied again with their words.
 #[test]
 fn after_a_rollback_the_replayed_shreds_carry_their_words_again() {
     let mut o = Orderer::new(10);

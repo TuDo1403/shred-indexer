@@ -8,7 +8,7 @@
 //!
 //! Two things are looked for. A listed word that differs from the state is a `different` row. A field the
 //! reducer changed during the shred whose slot the shred does not list is an `unlisted` row: the premise of
-//! the exact-from-storage plan (a shred lists every slot of a tracked contract that it wrote) fails there.
+//! the exact settling from storage (a shred lists every slot of a tracked contract that it wrote) fails there.
 //! A row whose account carries an inexact mark is flagged `marked`: the reducer already says it is not exact.
 //!
 //! The fields compared are those the shred's events name (`Entities`, as `verify` seeds them); a listed slot

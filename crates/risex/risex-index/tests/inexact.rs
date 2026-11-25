@@ -495,7 +495,7 @@ fn a_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
     );
 }
 
-/// Review focus 1: a backfill writes an older gap's segment, so the new name is not the last of the list.
+/// A backfill writes an older gap's segment, so the new name is not the last of the list.
 #[test]
 fn an_older_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -514,7 +514,7 @@ fn an_older_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
     assert_eq!(seen, Some(vec![(101, 2710)]));
 }
 
-/// Review focus 2: the catch-up comes first, then the progress call, then the `stop` check.
+/// The catch-up comes first, then the progress call, then the `stop` check.
 #[test]
 fn a_stop_with_a_new_segment_waiting_ends_the_replay_at_its_batch() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -531,7 +531,7 @@ fn a_stop_with_a_new_segment_waiting_ends_the_replay_at_its_batch() {
     );
 }
 
-/// Review focus 4: a damaged segment found by the catch-up fails the build, as it fails the event pass at the
+/// A damaged segment found by the catch-up fails the build, as it fails the event pass at the
 /// top of a pass, so `serve` counts a failed pass. The `inex` batches already written stay.
 #[test]
 fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {

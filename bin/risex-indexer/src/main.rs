@@ -22,6 +22,7 @@ use rise_engine::{
     service::counted,
     status::{Limits, Status},
 };
+use rise_plugin::Partition;
 use rise_source::{
     BlockSource, RpcSource, SourceError,
     shred::{StateChanges, StreamConfig, StreamStats, run_stream_with_stats},
@@ -207,6 +208,10 @@ struct RunArgs {
     /// With `--monitor`, how many shards the accounts are split into.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     shards: u64,
+    /// `K/N`: follow only the route keys with `key % N == K` (an account's registry index, for risk); run one process for
+    /// each K to scale out. A market's values and what is for every worker are followed whole. `0/1` follows every key.
+    #[arg(long, default_value = "0/1")]
+    partition: Partition,
     /// With `--monitor`, check every holder of a market when its mark moves, not only the accounts the move can
     /// have changed. Slower, with the same units: for comparing.
     #[arg(long)]
@@ -519,6 +524,7 @@ async fn live_run(
         RisexGlue::new(ctx.books.clone(), ctx.emitters.clone(), versions)
             .with_monitor(monitor)
             .with_plugins(args.plugin.clone())
+            .with_partition(args.partition)
             .with_effects(Some(args.out.clone()))
             .with_exact(exact),
     );

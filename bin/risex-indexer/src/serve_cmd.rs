@@ -17,6 +17,7 @@ use rise_engine::{
     service::{DataDir, Engine, Service},
     status::{Limits, Status},
 };
+use rise_plugin::Partition;
 use rise_source::shred::StreamStats;
 use risex_dapp::{Risex, history::LABELS};
 use risex_index::INDEX_DIR;
@@ -109,6 +110,17 @@ pub(crate) struct ServeArgs {
     /// How many shards the monitor splits the accounts into.
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
+    /// The share of the route keys this process follows, `K/N`: the keys with `key % N == K` (an account's registry
+    /// index, for the monitor), `N` at least 1 and `K` below it (`run --partition`). Run one process for each `K` of
+    /// `N` to scale out; a change of `N` between restarts needs nothing else. A market's values and what is for every
+    /// worker are followed whole. `0/1`: every key.
+    #[arg(
+        long,
+        env = "PARTITION",
+        value_name = "PARTITION",
+        default_value = "0/1"
+    )]
+    pub(crate) partition: Partition,
     /// Plugins to run, by name, separated by commas; a plugin's options follow its name after a `:` and hold commas
     /// of their own (`drift:raise_bps=100,clear_bps=50,blocks=5,stale`) (`run --plugin`): `risk` is what
     /// `MONITOR__ENABLED` turns on, `funding` asks for each market's funding to be settled once its hour has passed
@@ -193,6 +205,7 @@ impl ServeArgs {
             monitor: self.monitor_enabled,
             plugin: plugins,
             shards: self.monitor_shards,
+            partition: self.partition,
             monitor_no_wake: false,
             monitor_queue: 1_024,
             monitor_out: risk.then(|| data.out().join("verdicts.jsonl")),
@@ -337,6 +350,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         listen = %args.listen_metrics,
         monitor = args.monitor_enabled,
         shards = args.monitor_shards,
+        partition = %args.partition,
         feed = ?args.feed_path,
         index = args.index_enabled,
         api = ?args.api_listen,
@@ -476,7 +490,7 @@ mod tests {
     fn every_setting_maps_onto_the_flag_run_would_get() {
         let serve_urls = &URLS[..2];
         let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 13] = [
+        let rows: [(&[&str], &[&str]); 14] = [
             // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
             // yet carry. A cause is then recorded and gone past, and the state is condemned.
             (
@@ -485,6 +499,7 @@ mod tests {
             ),
             (&[], &["--monitor"]),
             (&["--monitor-shards=4"], &["--monitor", "--shards=4"]),
+            (&["--partition=1/2"], &["--monitor", "--partition=1/2"]),
             // PLUGINS__ENABLED is `--plugin`, once for each name in the comma-separated list.
             (&["--plugins-enabled=risk"], &["--monitor", "--plugin=risk"]),
             (
@@ -624,6 +639,40 @@ mod tests {
         assert!(!run(&["--plugin=risk"]));
     }
 
+    /// `K/N` with N at least 1 and K below it: anything else is refused where the flag is read, naming the flag and
+    /// the value, for `run` and `serve` alike.
+    #[test]
+    fn a_partition_that_is_not_k_of_n_is_refused_naming_the_flag_and_the_value() {
+        let run = [
+            "x",
+            "run",
+            "--config=c",
+            "--ws=ws://n",
+            "--rpc=http://n",
+            "--snapshot=s",
+            "--out-snapshot=s",
+            "--out=o",
+        ];
+        let serve = [
+            "x",
+            "serve",
+            "--rpc-http-url=http://n",
+            "--rpc-ws-url=ws://n",
+        ];
+        for command in [&run[..], &serve[..]] {
+            for bad in ["2/2", "1/0", "-1/2", "1", "a/b", ""] {
+                let flag = format!("--partition={bad}");
+                let error = Cli::try_parse_from([command, &[flag.as_str()]].concat())
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("--partition") && error.contains(&format!("{bad:?}")),
+                    "{error}"
+                );
+            }
+        }
+    }
+
     /// A plugin the binary does not have, and options given to one that takes none, are refused where the flag
     /// is read, with what is known.
     #[test]
@@ -650,7 +699,7 @@ mod tests {
     /// The documented table: every variable, its flag and its default.
     #[test]
     fn every_variable_is_documented_with_its_default() {
-        let table: [(&str, Option<&str>); 14] = [
+        let table: [(&str, Option<&str>); 15] = [
             ("APP_ENV", Some("mainnet")),
             ("RPC__HTTP_URL", None),
             ("RPC__WS_URL", None),
@@ -658,6 +707,7 @@ mod tests {
             ("LISTEN__METRICS", Some("0.0.0.0:9090")),
             ("MONITOR__ENABLED", Some("true")),
             ("MONITOR__SHARDS", Some("1")),
+            ("PARTITION", Some("0/1")),
             ("PLUGINS__ENABLED", None),
             ("FEED__PATH", None),
             ("FEED__SIZE_MB", Some("64")),

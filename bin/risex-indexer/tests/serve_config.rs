@@ -43,6 +43,9 @@ fn an_invalid_value_is_named_and_never_replaced_by_a_default() {
     for (name, value) in [
         ("MONITOR__SHARDS", "0"),
         ("MONITOR__SHARDS", "257"),
+        ("PARTITION", "2/2"),
+        ("PARTITION", "1/0"),
+        ("PARTITION", "1"),
         ("FEED__SIZE_MB", "abc"),
         ("FEED__SIZE_MB", "0"),
         ("FEED__PATH", ""),

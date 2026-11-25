@@ -17,6 +17,7 @@ use rise_engine::{
     stopped::Stopped,
 };
 use rise_feed::full::{full_path, write_full};
+use rise_plugin::Partition;
 use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
@@ -165,6 +166,8 @@ pub struct RisexGlue<B> {
     monitor: Option<MonitorOptions>,
     /// The plugins named with `--plugin`, besides risk, which `monitor` turns on.
     plugins: Vec<String>,
+    /// The share of the route keys this process follows.
+    partition: Partition,
     /// Where the plugins' intents and alerts are written: `intents.jsonl` and `alerts.jsonl`, each when its
     /// first line is.
     effects: Option<PathBuf>,
@@ -183,6 +186,7 @@ impl<B> RisexGlue<B> {
             versions,
             monitor: None,
             plugins: Vec::new(),
+            partition: Partition::default(),
             effects: None,
             exact: None,
             sealed: Mutex::default(),
@@ -200,6 +204,13 @@ impl<B> RisexGlue<B> {
     #[must_use]
     pub fn with_plugins(mut self, names: Vec<String>) -> Self {
         self.plugins = names;
+        self
+    }
+
+    /// The same, following `partition` of the route keys.
+    #[must_use]
+    pub const fn with_partition(mut self, partition: Partition) -> Self {
+        self.partition = partition;
         self
     }
 
@@ -290,6 +301,7 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             return Ok(None);
         };
         plugins.options.effects.clone_from(&self.effects);
+        plugins.options.partition = self.partition;
         Ok(Some(plugins))
     }
 

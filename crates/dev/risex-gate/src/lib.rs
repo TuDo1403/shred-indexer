@@ -491,12 +491,15 @@ impl StaleExtract {
         Plugin::<Risex>::full(&mut stale, &state, &Keys::all(), &mut records);
         let logs = records
             .iter()
-            .map(|record| Log {
-                address: state.contracts().stork,
-                data: LogData::new_unchecked(
-                    vec![ValueUpdate::SIGNATURE_HASH, record.id],
-                    Bytes::new(),
-                ),
+            .filter_map(|record| match record {
+                StaleRecord::Feed { id, .. } => Some(Log {
+                    address: state.contracts().stork,
+                    data: LogData::new_unchecked(
+                        vec![ValueUpdate::SIGNATURE_HASH, *id],
+                        Bytes::new(),
+                    ),
+                }),
+                StaleRecord::Now(_) => None,
             })
             .collect();
         let mut case = Self {

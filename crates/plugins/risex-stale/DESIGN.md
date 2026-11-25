@@ -31,11 +31,12 @@ transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
 
 ## Invariants
 
-- The worker holds only what `full` and the frames rebuild: the feeds' observations. A reset worker is a fresh one
-  (no time either), so its `full_output` is empty and the sink clears what the worker held; the next `Time` raises
-  the stale feeds again. A reset is a queue overflow, so that is one clear and one raise in a line each, a block apart.
-- `full_output` is every feed that is stale at the last time, which is what a worker rebuilt from the same feeds and
-  time raises. After a restart (an empty sink) the first `Time` raises each stale feed once.
+- The worker holds only what `full` and the frames rebuild: the feeds' observations and the time. `full` ends with
+  `StaleRecord::Now`, the time the plugin was last told (before the first, the state's), and the worker evaluates
+  at it as at a `Time`. A reset worker is a fresh one, and the set that follows gives it the feeds and the time, so its
+  `full_output` (every feed stale at that time) is what it was: a rebuild writes no clear and no second raise.
+- After a restart (an empty sink) the start's `full_output` raises each stale feed once, as of the block before the
+  range or the run.
 - `extract` reads only `&State`, and allocates nothing in steady state (the gate's `stale_extract`).
 
 ## Decisions and limits

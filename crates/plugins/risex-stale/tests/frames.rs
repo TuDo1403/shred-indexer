@@ -1,6 +1,8 @@
 //! The worker over hand-built frames: when a feed is stale, and what the alert says.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+use std::collections::BTreeSet;
+
 use alloy::primitives::B256;
 use rise_plugin::{Alert, At, Effects, Frame, Severity, Worker};
 use risex_stale::{StaleRecord, StaleWorker, subject};
@@ -14,7 +16,7 @@ const fn id(byte: u8) -> B256 {
 }
 
 const fn record(byte: u8, timestamp_ns: u64) -> Frame<StaleRecord> {
-    Frame::Record(StaleRecord {
+    Frame::Record(StaleRecord::Feed {
         id: id(byte),
         timestamp_ns,
     })
@@ -166,4 +168,80 @@ fn a_full_output_raises_what_is_stale_at_the_last_time_and_a_reset_forgets_it() 
     let mut set = Effects::default();
     w.full_output(At::default(), &mut set);
     assert_eq!(set.alerts.len(), 1);
+}
+
+/// What the sink writes when a worker's alerts are `held` and it then says a full set: a raise for each alert of the
+/// set that was not held, a clear for each held one the set does not repeat (`rise-engine/src/host/alerts.rs`).
+fn sink_writes(held: &BTreeSet<u64>, full: &[Alert]) -> (Vec<u64>, Vec<u64>) {
+    let now: BTreeSet<u64> = full
+        .iter()
+        .filter(|a| a.active)
+        .map(|a| a.subject)
+        .collect();
+    (
+        now.difference(held).copied().collect(),
+        held.difference(&now).copied().collect(),
+    )
+}
+
+#[test]
+fn a_rebuild_while_feeds_are_stale_writes_no_clear_and_no_second_raise() {
+    let mut w = worker();
+    // Feed 1 is stale, feed 2 is not.
+    raised(
+        &mut w,
+        [record(1, 100 * NS), record(2, 190 * NS), time(200)],
+    );
+    let mut before = Effects::default();
+    w.full_output(At::default(), &mut before);
+    assert_eq!(before.alerts.len(), 1);
+    let held: BTreeSet<u64> = before.alerts.iter().map(|a| a.subject).collect();
+
+    // The host's rebuild: a reset, the full set (the feeds and then the time), a commit, and no `Time`.
+    raised(
+        &mut w,
+        [
+            Frame::Reset,
+            record(1, 100 * NS),
+            record(2, 190 * NS),
+            Frame::Record(StaleRecord::Now(200)),
+            Frame::Commit(At::default()),
+        ],
+    );
+    let mut after = Effects::default();
+    w.full_output(At::default(), &mut after);
+    assert_eq!(after.alerts, before.alerts);
+    assert_eq!(sink_writes(&held, &after.alerts), (vec![], vec![]));
+
+    // The next block says nothing: the feed is still stale and already raised. A refresh clears it once.
+    assert!(raised(&mut w, [time(201)]).is_empty());
+    assert!(raised(&mut w, [record(1, 201 * NS)]).is_empty());
+    let cleared = raised(&mut w, [time(202)]);
+    assert_eq!(cleared.len(), 1);
+    assert!(!cleared[0].active && cleared[0].subject == subject(&id(1)));
+}
+
+#[test]
+fn a_rebuild_clears_a_feed_that_was_refreshed_and_raises_one_that_went_stale() {
+    let mut w = worker();
+    raised(&mut w, [record(1, 100 * NS), time(200)]);
+    let mut before = Effects::default();
+    w.full_output(At::default(), &mut before);
+    let held: BTreeSet<u64> = before.alerts.iter().map(|a| a.subject).collect();
+    // The full set says feed 1 is fresh (a rollback) and feed 2 stale.
+    raised(
+        &mut w,
+        [
+            Frame::Reset,
+            record(1, 199 * NS),
+            record(2, 100 * NS),
+            Frame::Record(StaleRecord::Now(200)),
+        ],
+    );
+    let mut after = Effects::default();
+    w.full_output(At::default(), &mut after);
+    assert_eq!(
+        sink_writes(&held, &after.alerts),
+        (vec![subject(&id(2))], vec![subject(&id(1))])
+    );
 }

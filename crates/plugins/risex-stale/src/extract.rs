@@ -12,19 +12,27 @@ use crate::consume::StaleWorker;
 /// How old a feed may be before it is stale, when no option says: seconds.
 pub const DEFAULT_MAX_AGE_S: u64 = 60;
 
-/// What `extract` produces: a feed and the time Stork last observed it.
+/// What the plugin produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StaleRecord {
-    /// The feed's price id.
-    pub id: B256,
-    /// `Feed::stork_timestamp_ns`, Unix nanoseconds. 0 when no observation was ever seen.
-    pub timestamp_ns: u64,
+pub enum StaleRecord {
+    /// A feed and the time Stork last observed it: what `extract` produces.
+    Feed {
+        /// The feed's price id.
+        id: B256,
+        /// `Feed::stork_timestamp_ns`, Unix nanoseconds. 0 when no observation was ever seen.
+        timestamp_ns: u64,
+    },
+    /// The block time, seconds, that `full` ends with. A worker that was rebuilt has seen no `Time`, and without it
+    /// could not say which feeds are stale: it would clear the alerts it held, and raise them again a block later.
+    Now(u64),
 }
 
 /// The staleness alert's plugin. It keeps only the option and the feeds noted since the last extract.
 #[derive(Debug)]
 pub struct Stale {
     max_age_s: u64,
+    /// The time of the last block `time` was told of, seconds; 0 before the first.
+    now: u64,
     /// The feeds a `ValueUpdate` named since the last extract, repeats included.
     noted: Vec<B256>,
 }
@@ -35,6 +43,7 @@ impl Stale {
     pub fn from_options(options: Option<&str>) -> Result<Self, String> {
         Ok(Self {
             max_age_s: options.map_or(Ok(DEFAULT_MAX_AGE_S), max_age_s)?,
+            now: 0,
             noted: Vec::new(),
         })
     }
@@ -70,7 +79,7 @@ fn max_age_s(options: &str) -> Result<u64, String> {
 fn record(s: &State, id: B256) -> Option<StaleRecord> {
     let oracle = s.oracle();
     oracle.markets_of(&id).next()?;
-    Some(StaleRecord {
+    Some(StaleRecord::Feed {
         id,
         timestamp_ns: oracle.feed(&id)?.stork_timestamp_ns,
     })
@@ -82,6 +91,10 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
     const NAME: &'static str = "stale";
     // A feed goes stale as time passes, with no event: the worker is told the time of each block.
     const WANTS_TIME: bool = true;
+
+    fn time(&mut self, _block: u64, ts: u64) {
+        self.now = ts;
+    }
 
     // The emitter is not checked: `extract` reads the state, which took the event only from Stork, so a log from
     // anywhere else only makes a record that says what the state holds.
@@ -113,6 +126,12 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
             .flatten()
             .collect();
         out.extend(ids.into_iter().filter_map(|id| record(s, id)));
+        // The time the worker was last told, or at the start of a run the time the state knows.
+        out.push(StaleRecord::Now(if self.now == 0 {
+            s.now()
+        } else {
+            self.now
+        }));
     }
 
     // A single worker takes every record, so the host's routing has nothing to choose.

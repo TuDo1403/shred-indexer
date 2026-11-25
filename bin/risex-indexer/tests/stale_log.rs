@@ -22,11 +22,12 @@ use risex_state::state::State;
 const NS: i128 = 1_000_000_000;
 
 /// The transitions of `stork_stale` for a feed older than `max_age_s`, from the state at every block: each feed
-/// a market reads, its age in integers against the age, and what changed against the block before.
+/// a market reads, its age in integers against the age, and what changed against the block before. The start state
+/// is read first, at the block before the range and the time the state holds: a run starts by saying what is stale.
 fn derived(blocks: &[Block], max_age_s: u64, start: State) -> Vec<Change> {
     let mut on: BTreeMap<B256, bool> = BTreeMap::new();
     let mut changes = Vec::new();
-    walk(blocks, start, |block, state| {
+    let mut read = |number: u64, now: u64, state: &State| {
         let oracle = state.oracle();
         let mut feeds: BTreeMap<B256, u64> = BTreeMap::new();
         for (market, _) in state.markets() {
@@ -40,19 +41,17 @@ fn derived(blocks: &[Block], max_age_s: u64, start: State) -> Vec<Change> {
             }
         }
         for (id, timestamp_ns) in feeds {
-            let age = i128::from(block.timestamp) * NS - i128::from(timestamp_ns);
+            let age = i128::from(now) * NS - i128::from(timestamp_ns);
             // Never observed (0) is not stale; exactly the age is not.
             let stale = timestamp_ns != 0 && age > i128::from(max_age_s) * NS;
             if on.insert(id, stale).unwrap_or(false) != stale {
-                changes.push(Change::new(
-                    block.number,
-                    subject(&id),
-                    stale,
-                    "Page",
-                    age / NS,
-                ));
+                changes.push(Change::new(number, subject(&id), stale, "Page", age / NS));
             }
         }
+    };
+    read(blocks[0].number - 1, start.now(), &start);
+    walk(blocks, start, |block, state| {
+        read(block.number, block.timestamp, state);
     });
     changes
 }

@@ -82,7 +82,7 @@ fn a_value_update_is_extracted_with_the_states_timestamp_once_per_feed() {
             value_update(other, ids[1]),
         ],
     );
-    let want = |id: B256| StaleRecord {
+    let want = |id: B256| StaleRecord::Feed {
         id,
         timestamp_ns: state.oracle().feed(&id).unwrap().stork_timestamp_ns,
     };
@@ -119,13 +119,17 @@ fn the_full_set_is_every_feed_a_market_reads_once_and_takes_what_was_noted() {
     let (mut stale, state) = started();
     let ids = bound(&state);
     let all = full(&mut stale, &state);
-    assert_eq!(all.iter().map(|r| r.id).collect::<Vec<_>>(), ids);
-    for r in &all {
-        assert_eq!(
-            r.timestamp_ns,
-            state.oracle().feed(&r.id).unwrap().stork_timestamp_ns
-        );
-    }
+    // The feeds, then the time.
+    let (now, feeds) = all.split_last().unwrap();
+    assert_eq!(*now, StaleRecord::Now(state.now()));
+    let want: Vec<StaleRecord> = ids
+        .iter()
+        .map(|id| StaleRecord::Feed {
+            id: *id,
+            timestamp_ns: state.oracle().feed(id).unwrap().stork_timestamp_ns,
+        })
+        .collect();
+    assert_eq!(feeds, want);
     // What was noted before a full set is not said again after it.
     let logs = TxLogs {
         tx_index: 0,
@@ -179,4 +183,21 @@ fn options_are_checked_and_a_refusal_names_the_option() {
         let why = Stale::from_options(Some(bad)).unwrap_err();
         assert!(why.contains(names), "{bad:?}: {why}");
     }
+}
+
+#[test]
+fn the_full_set_ends_with_the_time_the_plugin_was_last_told_and_before_one_the_states() {
+    let mut state = risex_testkit::replay_state();
+    state.begin_block(1_700_000_000);
+    let mut stale = Stale::from_options(None).unwrap();
+    let last = |stale: &mut Stale, state: &State| *full(stale, state).last().unwrap();
+    // The start of a run: no time has been told, the state's is the one.
+    assert_eq!(last(&mut stale, &state), StaleRecord::Now(1_700_000_000));
+    // The pending state may be ahead of what the worker was told: the worker's time is the one it was told.
+    Plugin::<Risex>::time(&mut stale, 7, 1_700_000_005);
+    state.begin_block(1_700_000_009);
+    assert_eq!(last(&mut stale, &state), StaleRecord::Now(1_700_000_005));
+    // The steady-state extract says nothing of the time.
+    Plugin::<Risex>::time(&mut stale, 8, 1_700_000_006);
+    assert!(extracted(&mut stale, &state, vec![]).is_empty());
 }

@@ -64,6 +64,24 @@ impl StaleWorker {
     }
 }
 
+impl StaleWorker {
+    /// Takes `ts` as the time and says which feeds went stale and which are fresh again since the last evaluation.
+    fn evaluate(&mut self, ts: u64, fx: &mut Effects<()>) {
+        self.now = ts;
+        for (id, &timestamp_ns) in &self.feeds {
+            let stale = self.stale(timestamp_ns);
+            if stale != self.raised.contains(id) {
+                if stale {
+                    self.raised.insert(*id);
+                } else {
+                    self.raised.remove(id);
+                }
+                fx.alerts.push(self.alert(id, timestamp_ns, stale));
+            }
+        }
+    }
+}
+
 impl Worker for StaleWorker {
     type Record = StaleRecord;
     /// The worker writes no rows: only alerts.
@@ -71,26 +89,15 @@ impl Worker for StaleWorker {
 
     fn on(&mut self, frame: Frame<StaleRecord>, fx: &mut Effects<()>) {
         match frame {
-            Frame::Record(record) => {
-                self.feeds.insert(record.id, record.timestamp_ns);
+            Frame::Record(StaleRecord::Feed { id, timestamp_ns }) => {
+                self.feeds.insert(id, timestamp_ns);
             }
-            // Evaluated here and only here, so that a replay raises what the live run did. Only a change is said.
-            Frame::Time { ts, .. } => {
-                self.now = ts;
-                for (id, &timestamp_ns) in &self.feeds {
-                    let stale = self.stale(timestamp_ns);
-                    if stale != self.raised.contains(id) {
-                        if stale {
-                            self.raised.insert(*id);
-                        } else {
-                            self.raised.remove(id);
-                        }
-                        fx.alerts.push(self.alert(id, timestamp_ns, stale));
-                    }
-                }
-            }
-            // A rebuilt worker is a fresh one: it holds no feed and no time, so its full set is empty and the
-            // sink clears what it held. The next `Time` raises the stale feeds again.
+            // Evaluated here, at a block's time and at the time a full set ends with: so that a replay raises what
+            // the live run did, and a rebuilt worker holds the alerts it raises in `full_output`. Only a change is
+            // said.
+            Frame::Time { ts, .. } | Frame::Record(StaleRecord::Now(ts)) => self.evaluate(ts, fx),
+            // A rebuilt worker is a fresh one: it holds no feed and no time until the full set that follows gives
+            // them, and that set ends with the time, so its `full_output` is what it was.
             Frame::Reset => *self = Self::new(self.max_age_s),
             Frame::Suspect(_) | Frame::Settled | Frame::Commit(_) => {}
         }

@@ -11,3 +11,12 @@ workspace = true
 
 [dependencies]
 alloy = { workspace = true, features = ["std", "sol-types"] }
+rise-plugin.workspace = true
+risex-state.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rise-source.workspace = true
+risex-dapp.workspace = true
+risex-testkit.workspace = true
+tempfile.workspace = true

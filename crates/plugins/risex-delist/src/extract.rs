@@ -2,7 +2,7 @@
 
 use alloy::{primitives::Address, sol_types::SolEvent};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
-use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock};
+use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, Takeover};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::DelistWorker;
@@ -30,7 +30,7 @@ pub struct Delist {
     batch: usize,
     /// The perps manager, as the state named it at the first `full` of a run, before any transaction.
     perps_manager: Address,
-    /// The markets a lock or a settlement named since the last extract, repeats included.
+    /// The markets a lock, a settlement or a takeover named since the last extract, repeats included.
     noted: Vec<u16>,
 }
 
@@ -105,13 +105,24 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Delist {
 
     fn note(&mut self, tx: &TxView<'_, D>) {
         for log in &tx.logs.logs {
-            // The market is the first indexed topic, a `uint16` in a word; a lock has it alone, a settlement beside the
-            // user.
-            if log.address == self.perps_manager
-                && let [signature, market, ..] = log.topics()
+            if log.address != self.perps_manager {
+                continue;
+            }
+            let Some(signature) = log.topics().first() else {
+                continue;
+            };
+            if *signature == Takeover::SIGNATURE_HASH {
+                // The RLP took a deficit user's positions, which `settleDelisted` then closes in the RLP's name: a
+                // delisted market among them has other users now. The markets are in the data, not a topic.
+                if let Ok(takeover) = Takeover::decode_log_data(&log.data) {
+                    self.noted.extend(takeover.marketIds);
+                }
+            } else if let [_, market, ..] = log.topics()
                 && (*signature == SetMarketLock::SIGNATURE_HASH
                     || *signature == DelistedPositionSettled::SIGNATURE_HASH)
             {
+                // The market is the first indexed topic, a `uint16` in a word; a lock has it alone, a settlement
+                // beside the user.
                 self.noted
                     .push(u16::from_be_bytes([market[30], market[31]]));
             }

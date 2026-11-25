@@ -4,11 +4,11 @@
 
 use alloy::{
     primitives::{Address, B256, Bytes, Log, LogData},
-    sol_types::SolEvent,
+    sol_types::{SolEvent, SolValue},
 };
 use rise_plugin::{At, Effects, Frame, Keys, Plugin, TxView, Worker};
 use rise_source::TxLogs;
-use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, SettleFundingRate};
+use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, SettleFundingRate, Takeover};
 use risex_dapp::Risex;
 use risex_delist::{Delist, DelistRecord, DelistWorker};
 use risex_state::{position::Position, state::State, touched::Touched};
@@ -27,6 +27,19 @@ fn log(address: Address, topic0: B256, market: u16, topics: usize) -> Log {
 
 fn lock(perps: Address, market: u16) -> Log {
     log(perps, SetMarketLock::SIGNATURE_HASH, market, 2)
+}
+
+/// The perps manager's `Takeover` of `account` by `rlp`, naming these markets in its data.
+fn takeover(address: Address, markets: &[u16]) -> Log {
+    Log {
+        address,
+        data: Takeover {
+            account: Address::repeat_byte(0xd1),
+            rlp: Address::repeat_byte(0xe1),
+            marketIds: markets.to_vec(),
+        }
+        .encode_log_data(),
+    }
 }
 
 fn settled(perps: Address, market: u16) -> Log {
@@ -128,6 +141,44 @@ fn a_lock_or_a_settlement_of_the_perps_manager_extracts_the_users_with_a_positio
     assert!(extracted(&mut plugin, &state, vec![]).is_empty());
 }
 
+/// A deficit user's position goes to the RLP, in a market whose last lock and settlement logs are long past: only the
+/// takeover says the market's users changed, so it is noted, and the next record names the RLP and not the old user.
+#[test]
+fn a_takeover_notes_its_markets_and_the_next_batch_names_the_rlp_and_not_the_old_user() {
+    let (mut plugin, mut state, perps, market) = started();
+    delist(&mut state, market);
+    let (deficit, rlp, other) = (4, 9, 6);
+    hold(&mut state, market, &[deficit, other]);
+    let mut worker = DelistWorker::new(50);
+    let mut fx = Effects::default();
+    for record in extracted(&mut plugin, &state, vec![lock(perps, market)]) {
+        worker.on(Frame::Record(record), &mut fx);
+    }
+    worker.on(Frame::Time { block: 10, ts: 0 }, &mut fx);
+    assert_eq!(fx.intents.len(), 1);
+
+    // The takeover moves the deficit user's position to the RLP, which no lock or settlement log says.
+    state.set_position(market, deficit, Position::default());
+    hold(&mut state, market, &[rlp]);
+    assert!(extracted(&mut plugin, &state, vec![]).is_empty());
+    let got = extracted(&mut plugin, &state, vec![takeover(perps, &[market, 7_000])]);
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        (got[0].market, got[0].users.clone()),
+        (market, vec![other, rlp])
+    );
+    // A market the takeover names that is not delisted is said with no users, as a relisted one is.
+    assert_eq!((got[1].market, got[1].users.clone()), (7_000, vec![]));
+    fx.intents.clear();
+    for record in got {
+        worker.on(Frame::Record(record), &mut fx);
+    }
+    worker.on(Frame::Time { block: 11, ts: 0 }, &mut fx);
+    assert_eq!(fx.intents.len(), 1);
+    let (named, users) = <(u16, Vec<u32>)>::abi_decode_params(&fx.intents[0].data[4..]).unwrap();
+    assert_eq!((named, users), (market, vec![other, rlp]));
+}
+
 #[test]
 fn only_the_perps_managers_lock_and_settlement_are_noted() {
     let (mut plugin, mut state, perps, market) = started();
@@ -141,6 +192,7 @@ fn only_the_perps_managers_lock_and_settlement_are_noted() {
         vec![
             lock(other, market),
             settled(other, market),
+            takeover(other, &[market]),
             log(perps, SettleFundingRate::SIGNATURE_HASH, market, 2),
             Log {
                 address: perps,

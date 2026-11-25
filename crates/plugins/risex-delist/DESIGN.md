@@ -8,7 +8,7 @@ raises intents.
 ## Boundaries
 
 - **Depends on** `rise-plugin`, `risex-state` (`State::positions`, `MarketOracle::delisted`), `risex-abi` (the topics of
-  the two events) and `alloy`. Never on `rise-engine`; `scripts/check-layers.sh` enforces it.
+  the events) and `alloy`. Never on `rise-engine`; `scripts/check-layers.sh` enforces it.
 - **`Delist: Plugin<D>`** for any `D` whose state is the RISEx `State`; not `CRITICAL`, `WANTS_TIME`. No feed ring, so its
   record needs no `Codec`. `Delist::from_options` reads `batch=<n>` (default 50; 1 or more, else the message names it).
 - **`DelistWorker: Worker`** keeps each market's users and writes no rows (`Output = ()`): only intents.
@@ -23,7 +23,9 @@ raises intents.
 
 - **Who:** a delisted market is a locked one (`delisted`, which `SetMarketLock` sets with `unlocked = false` and clears
   with `true`, as the reducer does). Its users are those whose position there is not flat (`size != 0`): a settled
-  position stays in the state flat, and the contract does nothing for it (`PerpsRiskManagement.sol:137`).
+  position stays in the state flat, and the contract does nothing for it (`PerpsRiskManagement.sol:137`). A `Takeover`
+  of the manager notes the markets in its data too: afterwards the RLP holds a deficit user's position, which no lock or
+  settlement log says.
 - **Intent:** `to` is the perps manager (the extension runs under the manager, whose address emits `DelistedPositionSettled`, as the reducer reads it),
   `data` is `settleDelisted(uint16,uint32[])`, `deadline_block` is the block of the `Time` it is raised at plus 600.
   A batch holds at most `n` users, ascending (the contract refuses any other order, `UnsortedUserIds`).
@@ -35,8 +37,8 @@ raises intents.
 
 - The worker holds only what `full` and the frames rebuild: a reset worker is a fresh one, and `full_output` raises
   everything held at the last block, as the executor's dedup makes safe. Nothing is raised before the first `Time`.
-- `extract` reads only `&State`. It allocates only for a noted market, which a transaction with no lock and no
-  settlement of the perps manager never has (`delist_extract` of the gate: 0 allocations).
+- `extract` reads only `&State`. It allocates only for a noted market, which a transaction with no lock, settlement
+  or takeover of the perps manager never has (`delist_extract` of the gate: 0 allocations).
 - Intents come out in ascending market order, then ascending users.
 
 ## Decisions and limits

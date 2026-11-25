@@ -282,6 +282,8 @@ impl State {
                 feed.stork_timestamp_ns = e.timestampNs;
                 return Ok(Applied::Changed);
             }
+            // No balance here depends on a token's transfers yet.
+            Event::Transfer(_) => return Ok(Applied::Ignored),
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {

@@ -42,10 +42,15 @@ mod generated {
     alloy::sol! {
         #[derive(Debug, PartialEq, Eq)]
         event ValueUpdate(bytes32 indexed id, uint64 timestampNs, int192 quantizedValue);
+
+        // ERC-20's. A collateral token's balance of the collateral manager is what the limit keeper reads; no
+        // contract of the repository declares it, so it is not in the JSON.
+        #[derive(Debug, PartialEq, Eq)]
+        event Transfer(address indexed from, address indexed to, uint256 value);
     }
 }
 
-pub use generated::{RisexEvents, RisexEvents::RisexEventsEvents, ValueUpdate};
+pub use generated::{RisexEvents, RisexEvents::RisexEventsEvents, Transfer, ValueUpdate};
 
 const RISEX_EVENTS_JSON: &str = include_str!("../abi/risex_events.json");
 
@@ -60,6 +65,8 @@ pub enum Event {
     Risex(RisexEventsEvents),
     /// A Stork feed update.
     Stork(ValueUpdate),
+    /// An ERC-20 transfer. Whether the emitter is a token we follow is the caller's check, as for every event.
+    Transfer(Transfer),
 }
 
 /// Why a log did not decode.
@@ -81,7 +88,7 @@ pub enum DecodeError {
     },
 }
 
-/// Event name by topic0 for everything [`decode`] accepts.
+/// Event name by topic0 for everything [`decode`] accepts but a `Transfer`, which [`event_name`] adds.
 static NAMES: LazyLock<HashMap<B256, String, Seed>> = LazyLock::new(|| {
     // The file is embedded at compile time and the generated bindings above were built from the same bytes,
     // so a parse failure here is a build defect, not a runtime condition.
@@ -106,6 +113,10 @@ static DEFINITIONS: LazyLock<HashMap<B256, AbiEvent, Seed>> = LazyLock::new(|| {
     )
     .expect("the Stork event declaration parses");
     definitions.insert(ValueUpdate::SIGNATURE_HASH, stork);
+    let transfer =
+        AbiEvent::parse("event Transfer(address indexed from, address indexed to, uint256 value)")
+            .expect("the ERC-20 event declaration parses");
+    definitions.insert(Transfer::SIGNATURE_HASH, transfer);
     definitions
 });
 
@@ -118,7 +129,10 @@ pub fn abi_event(topic0: &B256) -> Option<&'static AbiEvent> {
 /// Name of the event with this topic0, for example `"PlaceOrder"`. `None` when [`decode`] would report
 /// [`DecodeError::UnknownTopic`].
 pub fn event_name(topic0: &B256) -> Option<&'static str> {
-    NAMES.get(topic0).map(String::as_str)
+    NAMES
+        .get(topic0)
+        .map(String::as_str)
+        .or_else(|| (*topic0 == Transfer::SIGNATURE_HASH).then_some("Transfer"))
 }
 
 /// Decodes one log into a typed event.
@@ -144,6 +158,13 @@ pub fn decode_raw(topics: &[B256], data: &[u8]) -> Result<Event, DecodeError> {
     // Checked before decoding so that "unknown event" and "known event, bad payload" stay distinct whatever
     // error the generated decoder returns for an unmatched selector.
     if !NAMES.contains_key(&topic0) {
+        // After the table, not before it: a transfer is a log of no event of ours, and an event of ours pays
+        // nothing for it.
+        if topic0 == Transfer::SIGNATURE_HASH {
+            return Transfer::decode_raw_log(topics, data)
+                .map(Event::Transfer)
+                .map_err(malformed);
+        }
         return Err(DecodeError::UnknownTopic(topic0));
     }
     RisexEventsEvents::decode_raw_log(topics, data)

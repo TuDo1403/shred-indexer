@@ -31,8 +31,8 @@ pub enum Named {
 pub fn named(event: &Event, out: &mut Vec<Named>) {
     let e = match event {
         Event::Risex(e) => e,
-        // A Stork feed update names a feed, not an account.
-        Event::Stork(_) => return,
+        // A Stork feed update names a feed, not an account, and a token transfer names no account of ours.
+        Event::Stork(_) | Event::Transfer(_) => return,
     };
     match e {
         R::ADL(e) => {

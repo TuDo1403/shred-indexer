@@ -23,7 +23,7 @@ interprets no event; what an event means is `risex-state`'s concern.
 
 | File | Responsibility |
 |---|---|
-| `src/lib.rs` | The generated bindings, the hand-written Stork event, `Event`, `DecodeError`, `decode`, `decode_raw`, `event_name`, `abi_event` |
+| `src/lib.rs` | The generated bindings, the hand-written Stork and ERC-20 `Transfer` events, `Event`, `DecodeError`, `decode`, `decode_raw`, `event_name`, `abi_event` |
 | `abi/risex_events.json` | The ABI the bindings are generated from: one entry per distinct event signature |
 | `abi/SOURCE` | The commit of the contracts repository the JSON was built from |
 | `tests/decode.rs` | Decoding against one recorded mainnet block, and the three error cases |
@@ -38,7 +38,10 @@ forge artifacts of the contracts repository and writes `abi/SOURCE`.
   over all of its events. Each event derives `Debug`, `Default`, `PartialEq`, `Eq`.
 - `ValueUpdate`: Stork's `ValueUpdate(bytes32 indexed id, uint64 timestampNs, int192 quantizedValue)`,
   declared by hand.
-- `Event`: `Risex(RisexEventsEvents)` or `Stork(ValueUpdate)`. A name the contracts overload (the perps and
+- `Transfer`: ERC-20's `Transfer(address indexed from, address indexed to, uint256 value)`, declared by hand: no
+  contract of the repository declares it, and a collateral token's transfers to and from the collateral manager
+  are the TVL the limit keeper reads. An ERC-721 transfer (a fourth topic) is `Malformed`.
+- `Event`: `Risex(RisexEventsEvents)`, `Stork(ValueUpdate)` or `Transfer(Transfer)`. A name the contracts overload (the perps and
   spot `OnTakeLevel`, for example) appears as numbered variants of the generated enum.
 - `decode(&Log) -> Result<Event, DecodeError>`: decodes an `alloy` log. It calls `decode_raw`.
 - `decode_raw(topics, data)`: the same for a caller that holds the log in another representation and would
@@ -56,7 +59,8 @@ forge artifacts of the contracts repository and writes `abi/SOURCE`.
 3. `decode_raw` takes `topics[0]`. No topic is `NoTopics`.
 4. If it is `ValueUpdate`'s signature hash, the Stork decoder runs and its result is `Event::Stork` or
    `Malformed`.
-5. Otherwise the topic is looked up in `NAMES`. A miss is `UnknownTopic`.
+5. Otherwise the topic is looked up in `NAMES`. A miss is `Transfer`'s signature hash, decoded as `Event::Transfer`
+   (after the table, so that an event of ours pays no compare for it), or `UnknownTopic`.
 6. Otherwise the generated decoder runs: `Event::Risex`, or `Malformed` carrying the decoder's message.
 
 ## Invariants

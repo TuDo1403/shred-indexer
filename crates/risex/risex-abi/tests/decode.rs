@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use alloy::primitives::{Address, B256, Bytes, I256, Log, b256};
+use alloy::primitives::{Address, B256, Bytes, I256, Log, U256, address, b256, bytes};
 use rise_source::{Block, parse_envelope};
-use risex_abi::{DecodeError, Event, RisexEventsEvents, decode, event_name};
+use risex_abi::{DecodeError, Event, RisexEventsEvents, Transfer, decode, event_name};
 
 fn fixture() -> Block {
     let path = concat!(
@@ -54,6 +54,42 @@ fn stork_value_update_is_its_own_variant() {
         .find(|l| l.topics()[0] == topic)
         .unwrap();
     assert!(matches!(decode(log), Ok(Event::Stork(_))));
+}
+
+/// A transfer of the bridged USDC into the collateral manager, mainnet block 27,979,047 (transaction
+/// `0x4f2ab7c89e7271d8cc43f318e849eaf3bbe5c8b0babe39c35162dc3b34bd189c`, log 241).
+fn transfer_log() -> Log {
+    Log::new_unchecked(
+        address!("e436820ba0c69702c1d3e601d421c0ef38262739"),
+        vec![
+            b256!("ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"),
+            b256!("000000000000000000000000228e195eb98faa456b17c2d285495a3bee22765e"),
+            b256!("0000000000000000000000002c03c7d7e2974c6599b6b108879109281ef3f818"),
+        ],
+        bytes!("00000000000000000000000000000000000000000000000000000000376eac80"),
+    )
+}
+
+#[test]
+fn an_erc20_transfer_is_its_own_variant_and_has_a_name() {
+    let log = transfer_log();
+    let Ok(Event::Transfer(Transfer { from, to, value })) = decode(&log) else {
+        panic!("{:?}", decode(&log));
+    };
+    assert_eq!(from, address!("228e195eb98faa456b17c2d285495a3bee22765e"));
+    assert_eq!(to, address!("2c03c7d7e2974c6599b6b108879109281ef3f818"));
+    assert_eq!(value, U256::from(930_000_000u64));
+    assert_eq!(event_name(&log.topics()[0]), Some("Transfer"));
+    assert!(risex_abi::abi_event(&log.topics()[0]).is_some());
+}
+
+/// An ERC-721 transfer has the same topic0 and a fourth topic: it is not an ERC-20 transfer, and is no panic.
+#[test]
+fn an_erc721_transfer_is_malformed() {
+    let mut topics = transfer_log().data.topics().to_vec();
+    topics.push(B256::repeat_byte(1));
+    let log = Log::new_unchecked(Address::ZERO, topics, Bytes::new());
+    assert!(matches!(decode(&log), Err(DecodeError::Malformed { .. })));
 }
 
 #[test]

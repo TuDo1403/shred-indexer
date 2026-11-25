@@ -3,7 +3,8 @@
 //! The pending thread applies each transaction and hands the host what it touched; the host notes it for every
 //! plugin and, at a flush, has each plugin extract records from the state and hands them, in order, to the
 //! plugin's workers as [`rise_plugin::Frame`]s. Every worker is a thread of its own behind a bounded queue
-//! the loop never waits on, so that none can stop the loop (see `runner`). What a worker raises goes to its
+//! the loop never waits on, so that none can stop the loop, except a critical plugin's only worker, which is a
+//! direct call on the loop's thread (see `runner`). What a worker raises goes to its
 //! plugin's consumer, which writes one JSON line per row.
 //!
 //! The host owns what no plugin may decide: the batch (a flush never spans two blocks, and comes before a
@@ -241,12 +242,13 @@ pub struct HostReport {
     /// From a transaction being noted to its flush: what a batch delays a verdict by.
     pub batch_delay: Summary,
     /// What one call of the loop into the host cost: noting a transaction, with the flush it caused when it
-    /// did, or a flush of its own.
+    /// did, or a flush of its own (a direct worker's check included).
     pub detect: Summary,
-    /// From the arrival of a shred to the end of detecting its transaction: it ends at the extract, when the
-    /// frames are queued and not yet checked.
+    /// From the arrival of a shred to the end of detecting its transaction: with workers on threads it ends at
+    /// the extract, when the frames are queued and not yet checked.
     pub shred_to_detected: Summary,
-    /// The loop's time in one flush of the extract with the hand-over to the workers.
+    /// The loop's time in one flush of the extract with the hand-over to the workers, a direct worker's check
+    /// not included.
     pub publish: Summary,
     /// One worker's time to commit and deliver, for each commit that had updates: a worker a flush gave nothing
     /// is not counted.

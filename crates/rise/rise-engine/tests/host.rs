@@ -553,19 +553,66 @@ fn a_one_worker_plugin_that_is_not_critical_dies_on_its_own_thread_and_the_run_g
     assert!(!report.sound());
 }
 
+/// Which thread a plugin's workers take their frames on: a critical plugin's only worker is called on the pending
+/// thread, every other worker has a thread of its own.
 #[test]
-fn a_one_worker_plugin_that_is_critical_ends_the_run_when_its_worker_dies() {
-    let (mut host, mut dapp, ..) = dying::<true>(1);
-    for index in 0..20 {
-        tx(&mut dapp, &mut host, 1, index);
-        if host.dead().is_some() {
-            break;
+fn only_a_critical_plugins_only_worker_runs_on_the_pending_thread() {
+    struct Where<const C: bool>(Arc<Mutex<Vec<std::thread::ThreadId>>>);
+    struct Here(Arc<Mutex<Vec<std::thread::ThreadId>>>);
+    impl Worker for Here {
+        type Record = u64;
+        type Output = ();
+        fn on(&mut self, _frame: Frame<u64>, _fx: &mut Effects<()>) {
+            self.0.lock().unwrap().push(std::thread::current().id());
         }
-        std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(host.dead(), Some(0));
-    let report = host.finish();
-    assert_eq!((report.shards_dead, report.panicked), (1, 1));
+    impl<const C: bool> Plugin<Counter> for Where<C> {
+        type Record = u64;
+        type Worker = Here;
+        const NAME: &'static str = "where";
+        const CRITICAL: bool = C;
+
+        fn note(&mut self, _tx: &TxView<'_, Counter>) {}
+        fn extract(&mut self, s: &u64, out: &mut Vec<u64>) {
+            out.push(*s);
+        }
+        fn full(&mut self, _s: &u64, _keys: &Keys, _out: &mut Vec<u64>) {}
+        fn route(r: &u64) -> Route {
+            Route::To(*r)
+        }
+        fn worker(&self) -> Here {
+            Here(Arc::clone(&self.0))
+        }
+    }
+    fn threads<const C: bool>(workers: usize) -> Vec<std::thread::ThreadId> {
+        let on = Arc::default();
+        let mut dapp = Counter::new(0);
+        let slot = Slot::<Counter, _>::new(Where::<C>(Arc::clone(&on)), options(workers));
+        let mut host = Host::start(
+            vec![Box::new(slot)],
+            &HostOptions {
+                batch: 1,
+                effects: None,
+                block: 0,
+                lossless: false,
+                partition: Partition::default(),
+            },
+            &mut dapp,
+        )
+        .unwrap();
+        for index in 0..4 {
+            tx(&mut dapp, &mut host, 1, index);
+        }
+        host.finish();
+        let on = on.lock().unwrap().clone();
+        assert!(!on.is_empty());
+        on
+    }
+    let pending = std::thread::current().id();
+    assert!(threads::<true>(1).iter().all(|on| *on == pending));
+    assert!(threads::<true>(2).iter().all(|on| *on != pending));
+    assert!(threads::<false>(1).iter().all(|on| *on != pending));
+    assert!(threads::<false>(2).iter().all(|on| *on != pending));
 }
 
 /// Raises, for the count it was last told: `odd` for the count when it is odd, `seen` once there is a count,

@@ -26,7 +26,7 @@ use std::{
     time::Instant,
 };
 
-use rise_plugin::{At, Dapp, Plugin, TxView};
+use rise_plugin::{At, Dapp, Partition, Plugin, TxView};
 use rise_source::TxLogs;
 use serde::Serialize;
 
@@ -60,6 +60,10 @@ pub struct HostOptions {
     /// the full set at the next. For a run with no deadline whose output must not depend on timing: a replay.
     /// Workers on threads still drop frames when their own queue is full, so it is meant for direct ones.
     pub lossless: bool,
+    /// The share of the route keys this process follows, told to every plugin before its first note. A record
+    /// whose key another partition owns reaches no worker; `Route::All` records reach every one. The whole
+    /// (`0/1`) is what a process on its own follows.
+    pub partition: Partition,
 }
 
 /// What a plugin's workers are told besides the records.
@@ -171,6 +175,7 @@ pub trait Hosted<D: Dapp>: Send + 'static {
         live: &Arc<Live>,
         effects: &Arc<Dispatch>,
         lossless: bool,
+        partition: Partition,
     ) -> eyre::Result<()>;
     /// A transaction was applied.
     fn note(&mut self, tx: &TxView<'_, D>);
@@ -325,7 +330,13 @@ impl<D: Dapp> Host<D> {
         ));
         d.report_touched(true);
         for plugin in &mut plugins {
-            plugin.start(d.state(), &live, &effects, options.lossless)?;
+            plugin.start(
+                d.state(),
+                &live,
+                &effects,
+                options.lossless,
+                options.partition,
+            )?;
             plugin.sync();
         }
         Ok(Self {

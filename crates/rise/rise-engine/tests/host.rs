@@ -16,7 +16,8 @@ use rise_engine::{
     host::{Host, HostOptions, Slot, SlotOptions, Tap, Written},
 };
 use rise_plugin::{
-    Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Plugin, Route, Severity, TxView, Worker,
+    Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Partition, Plugin, Route, Severity,
+    TxView, Worker,
 };
 use rise_source::TxLogs;
 
@@ -172,6 +173,7 @@ fn started_with<const C: bool, const R: bool>(batch: usize) -> (Host<Counter>, C
             effects: None,
             block: 0,
             lossless: false,
+            partition: Partition::default(),
         },
         &mut dapp,
     )
@@ -280,6 +282,7 @@ fn a_worker_thread_is_told_the_time_before_its_commit() {
             effects: None,
             block: 0,
             lossless: false,
+            partition: Partition::default(),
         },
         &mut dapp,
     )
@@ -362,6 +365,7 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
             effects: None,
             block: 0,
             lossless: false,
+            partition: Partition::default(),
         },
         &mut dapp,
     )
@@ -409,6 +413,7 @@ fn rolled_back<const RESETS: bool>(condemned: bool) -> (Vec<String>, Vec<String>
             effects: None,
             block: 0,
             lossless: false,
+            partition: Partition::default(),
         },
         &mut dapp,
     )
@@ -614,6 +619,7 @@ fn raising(dir: &std::path::Path, count: u64, block: u64) -> (Host<Counter>, Cou
         effects: Some(dir.to_path_buf()),
         block,
         lossless: false,
+        partition: Partition::default(),
     };
     let host = Host::start(vec![Box::new(slot)], &options, &mut dapp).unwrap();
     (host, dapp)
@@ -790,6 +796,7 @@ fn holding<const RESETS: bool>(
         effects: Some(dir.to_path_buf()),
         block: 0,
         lossless: false,
+        partition: Partition::default(),
     };
     (
         Host::start(vec![Box::new(slot)], &options, &mut dapp).unwrap(),
@@ -942,6 +949,7 @@ fn one_plugins_full_set_leaves_another_plugins_alerts_on() {
         effects: Some(dir.path().to_path_buf()),
         block: 0,
         lossless: false,
+        partition: Partition::default(),
     };
     let plugins: Vec<Box<dyn rise_engine::host::Hosted<Counter>>> = vec![
         Box::new(Slot::<Counter, _>::new(Raising, self::options(1))),
@@ -994,4 +1002,131 @@ fn a_worker_that_cannot_write_its_end_output_is_named_and_the_run_still_ends() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("toy worker 0"), "{error}");
+}
+
+/// A host over `Toy` (which does not override `Plugin::partition`) for partition `of`, with `workers` workers.
+fn started_in(partition: &str, workers: usize) -> (Host<Counter>, Counter, Seen) {
+    let seen = Seen::default();
+    let plugin = Toy::<true> {
+        touched: false,
+        seen: Arc::clone(&seen),
+    };
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(plugin, options(workers));
+    let host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: true,
+            partition: partition.parse().unwrap(),
+        },
+        &mut dapp,
+    )
+    .unwrap();
+    (host, dapp, seen)
+}
+
+/// A keyed plugin that never heard of partitions extracts a record for every key; the host hands a worker only
+/// the records of the keys its partition owns, whatever the plugin did. The host's own frames go to everyone.
+#[test]
+fn a_keyed_record_of_another_partition_reaches_no_worker_whatever_the_plugin_does() {
+    let (mut host, mut dapp, log) = started_in("1/2", 1);
+    for index in 0..4 {
+        tx(&mut dapp, &mut host, 1, index);
+    }
+    host.finish();
+    // The start's full set (key 0 is partition 0's), then records 1 and 3 of the four transactions; every
+    // commit comes, since a commit is for every worker.
+    assert_eq!(
+        seen(&log),
+        [
+            "reset",
+            "commit 0.0",
+            "record 1",
+            "commit 1.0",
+            "commit 1.1",
+            "record 3",
+            "commit 1.2",
+            "commit 1.3"
+        ]
+    );
+}
+
+/// With workers on threads the partition's keys are spread by `(key / N) % workers`, and the other
+/// partition's reach none of them.
+#[test]
+fn the_workers_of_a_partition_see_only_its_keys() {
+    let (mut host, mut dapp, log) = started_in("0/2", 2);
+    for index in 0..8 {
+        tx(&mut dapp, &mut host, 1, index);
+    }
+    host.finish();
+    let records: Vec<u64> = seen(&log)
+        .iter()
+        .filter_map(|line| line.strip_prefix("record ")?.parse().ok())
+        .collect();
+    // Counts 1..=8 are what the transactions leave; the even ones are partition 0's, and the start's key 0.
+    let mut sorted = records.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, [0, 2, 4, 6, 8], "{records:?}");
+}
+
+/// A plugin that wants to know its partition is told it once, before the start's full set and the first note.
+#[test]
+fn a_plugin_is_told_its_partition_before_its_first_note() {
+    struct Telling(Toy<true>, Seen);
+    impl Plugin<Counter> for Telling {
+        type Record = u64;
+        type Worker = Watcher;
+        const NAME: &'static str = "telling";
+        fn partition(&mut self, partition: Partition) {
+            self.1
+                .lock()
+                .unwrap()
+                .push(format!("partition {partition}"));
+        }
+        fn note(&mut self, tx: &TxView<'_, Counter>) {
+            self.1.lock().unwrap().push("note".into());
+            self.0.note(tx);
+        }
+        fn extract(&mut self, s: &u64, out: &mut Vec<u64>) {
+            self.0.extract(s, out);
+        }
+        fn full(&mut self, s: &u64, keys: &Keys, out: &mut Vec<u64>) {
+            self.1.lock().unwrap().push("full".into());
+            self.0.full(s, keys, out);
+        }
+        fn route(r: &u64) -> Route {
+            Route::To(*r)
+        }
+        fn worker(&self) -> Watcher {
+            self.0.worker()
+        }
+    }
+    let told = Seen::default();
+    let plugin = Telling(
+        Toy::<true> {
+            touched: false,
+            seen: Seen::default(),
+        },
+        Arc::clone(&told),
+    );
+    let mut dapp = Counter::new(0);
+    let mut host = Host::start(
+        vec![Box::new(Slot::<Counter, _>::new(plugin, options(1)))],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: false,
+            partition: "1/3".parse().unwrap(),
+        },
+        &mut dapp,
+    )
+    .unwrap();
+    tx(&mut dapp, &mut host, 1, 0);
+    host.finish();
+    assert_eq!(seen(&told), ["partition 1/3", "full", "note"]);
 }

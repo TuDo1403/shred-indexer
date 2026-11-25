@@ -10,6 +10,7 @@ use rise_engine::{
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
 use rise_feed::Writer;
+use rise_plugin::Partition;
 use risex_dapp::Risex;
 use risex_risk::{RING_ID, Risk};
 
@@ -52,6 +53,7 @@ impl MonitorOptions {
                 effects: None,
                 block: 0,
                 lossless: false,
+                partition: Partition::default(),
             },
         })
     }

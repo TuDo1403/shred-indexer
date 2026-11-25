@@ -11,6 +11,7 @@ use rise_engine::{
     glue::Plugins,
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
+use rise_plugin::Partition;
 use risex_dapp::Risex;
 use risex_delist::Delist;
 use risex_drift::Drift;
@@ -225,6 +226,7 @@ pub fn plugins(
             effects: None,
             block: 0,
             lossless: false,
+            partition: Partition::default(),
         },
     }))
 }

@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rise_plugin::{At, Dapp, Effects, Frame, Keys, Plugin, Route, TxView, Worker};
+use rise_plugin::{At, Dapp, Effects, Frame, Keys, Partition, Plugin, Route, TxView, Worker};
 
 use super::{
     Cx, Dispatch, Hosted, Step, Tap, Totals,
@@ -168,6 +168,8 @@ where
     tap: Option<Box<dyn Tap<P::Record>>>,
     figures: Option<FiguresOf<D, P>>,
     live: Arc<Live>,
+    /// The route keys this process follows: a record of another key goes to no worker.
+    partition: Partition,
     workers: Vec<Runner<P::Worker>>,
     queue: Option<SyncSender<Rows<Out<D, P>>>>,
     consumer: Option<JoinHandle<super::ConsumerReport>>,
@@ -191,6 +193,7 @@ where
             tap: None,
             figures: None,
             live: Arc::new(Live::default()),
+            partition: Partition::default(),
             workers: Vec::new(),
             queue: None,
             consumer: None,
@@ -245,15 +248,23 @@ where
         found
     }
 
-    /// One frame for every worker, or for the one that owns its key. The tap sees it once, before it is routed.
+    /// One frame for every worker, or for the one that owns its key; none when another partition owns the key,
+    /// which a plugin that ignores [`Plugin::partition`] still extracts. The tap sees it once, before it is
+    /// routed, and not at all when it is not this partition's.
     fn emit(&mut self, frame: Frame<P::Record>, cx: Cx, checked: &mut Duration) {
+        let route = route_of::<D, P>(&frame);
+        if let Route::To(key) = route
+            && !self.partition.owns(key)
+        {
+            return;
+        }
         if let Some(tap) = &mut self.tap {
             tap.frame(&frame);
         }
         let workers = self.workers.len();
-        match route_of::<D, P>(&frame) {
+        match route {
             Route::To(key) => {
-                let at = Keys::worker_of(key, workers as u64, 1) as usize;
+                let at = Keys::worker_of(key, workers as u64, self.partition.n()) as usize;
                 self.send_to(at, frame, cx, checked);
             }
             Route::All => {
@@ -326,12 +337,19 @@ where
         let workers = self.workers.len();
         let mut batches: Vec<Vec<Frame<P::Record>>> = (0..workers).map(|_| Vec::new()).collect();
         for frame in frames {
+            let route = route_of::<D, P>(&frame);
+            if let Route::To(key) = route
+                && !self.partition.owns(key)
+            {
+                continue;
+            }
             if let Some(tap) = &mut self.tap {
                 tap.frame(&frame);
             }
-            match route_of::<D, P>(&frame) {
+            match route {
                 Route::To(key) => {
-                    batches[Keys::worker_of(key, workers as u64, 1) as usize].push(frame);
+                    let at = Keys::worker_of(key, workers as u64, self.partition.n()) as usize;
+                    batches[at].push(frame);
                 }
                 Route::All => {
                     for batch in &mut batches[1..] {
@@ -402,6 +420,7 @@ where
         live: &Arc<Live>,
         effects: &Arc<Dispatch>,
         lossless: bool,
+        partition: Partition,
     ) -> eyre::Result<()> {
         let options = self.options.clone();
         eyre::ensure!(options.workers > 0, "{} needs at least one worker", P::NAME);
@@ -411,6 +430,9 @@ where
             "a worker's queue must hold a frame"
         );
         self.live = Arc::clone(live);
+        self.partition = partition;
+        // Before the first note and the first `full`, which both leave out what is not this partition's.
+        self.plugin.partition(partition);
         let (queue, taken) = sync_channel(options.queue);
         let out = options
             .out
@@ -460,7 +482,7 @@ where
         // The start is one batch per worker: what it finds is the state, not changes.
         let at = At { block: 0, tx: 0 };
         let mut records = Vec::new();
-        self.plugin.full(state, &Keys::all(), &mut records);
+        self.plugin.full(state, &partition.keys(0, 1), &mut records);
         let frames = std::iter::once(Frame::Reset)
             .chain(records.into_iter().map(Frame::Record))
             .chain(std::iter::once(Frame::Commit(at)));
@@ -564,7 +586,7 @@ where
             records.clear();
             self.plugin.full(
                 state,
-                &Keys::new(index as u64, workers as u64, 0, 1),
+                &self.partition.keys(index as u64, workers as u64),
                 &mut records,
             );
             let mut frames: Vec<_> = records.drain(..).map(Frame::Record).collect();

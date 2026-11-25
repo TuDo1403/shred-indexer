@@ -15,6 +15,8 @@ use common::{monitor_options, units};
 use rise_engine::replay::{run_from, run_range};
 use rise_plugin::Dapp;
 use risex_dapp::{Risex, history::LABELS};
+use risex_indexer::monitor::MonitorOptions;
+use risex_risk::{RiskReport, Unit};
 use risex_state::state::State;
 use risex_testkit::{FIRST, reference_units, replay_blocks, replay_state};
 
@@ -477,4 +479,50 @@ fn the_replay_command_runs_funding_beside_risk_and_writes_its_intent() {
     assert_eq!(ours.len(), 1, "{intents}");
     assert_eq!(ours[0]["to"], funding.to_string());
     assert_eq!(ours[0]["at"]["block"], FIRST);
+}
+
+/// What the replay of the fixture's blocks over `stripped_start` leaves in a process that follows `partition`,
+/// with `shards` workers: its unhealthy units and what risk counted.
+fn replayed_in(partition: &str, shards: usize) -> (Vec<Unit>, RiskReport) {
+    let out = tempfile::tempdir().unwrap();
+    let mut plugins = MonitorOptions {
+        shards,
+        ..monitor_options()
+    }
+    .plugins()
+    .unwrap();
+    plugins.options.partition = partition.parse().unwrap();
+    let blocks = replay_blocks(100).into_iter().map(Ok);
+    let mut host =
+        run_from::<Risex>(stripped_start(), FIRST - 1, blocks, plugins, out.path()).unwrap();
+    let held = units(&mut host);
+    let report = host.finish_into(out.path()).unwrap();
+    assert!(report.healthy());
+    (held, common::risk(&report))
+}
+
+/// Replicas whose count changed between restarts: the processes of `0/N` to `N-1/N` hold, together, the units
+/// that `0/1` holds, each account in exactly one of them. Over `stripped_start`, whose end has many units.
+#[test]
+fn two_partitions_together_equal_one() {
+    let (whole, _) = replayed_in("0/1", 1);
+    assert!(
+        whole.len() > 10,
+        "{} unhealthy units at the end",
+        whole.len()
+    );
+    for (n, shards) in [(2, 2), (3, 1)] {
+        let mut together = Vec::new();
+        for k in 0..n {
+            let (held, _) = replayed_in(&format!("{k}/{n}"), shards);
+            assert!(!held.is_empty(), "partition {k}/{n} holds no unit");
+            assert!(
+                held.iter().all(|&(user, ..)| u64::from(user) % n == k),
+                "partition {k}/{n} holds an account of another: {held:?}"
+            );
+            together.extend(held);
+        }
+        together.sort_unstable_by_key(|&(user, market, _)| (user, market));
+        assert_eq!(together, whole, "{n} partitions");
+    }
 }

@@ -9,10 +9,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -42,10 +39,12 @@ use tokio::sync::{mpsc, watch};
 use tracing::info;
 use url::Url;
 
+mod index_cmd;
 mod on_error;
 mod replay_cmd;
 mod serve_cmd;
 
+use index_cmd::{IndexArgs, index};
 use on_error::OnErrorArg;
 
 #[derive(Debug, Parser)]
@@ -93,23 +92,6 @@ enum Command {
     /// log's history, each block of the range through the plugins, their output under `--out`. Only reads
     /// the log directory. Prints a JSON report. Exits 1 if an output did not reach its consumer.
     Replay(replay_cmd::ReplayArgs),
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct IndexArgs {
-    /// The log directory.
-    #[arg(long)]
-    log: PathBuf,
-    /// One pass over what the index lacks, then exit. Otherwise the log is listed again `--idle` seconds
-    /// after a pass, until SIGTERM.
-    #[arg(long)]
-    once: bool,
-    /// Seconds a standing builder waits between passes.
-    #[arg(long, default_value_t = 60)]
-    idle: u64,
-    /// Also write the JSON report to this file.
-    #[arg(long)]
-    out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -722,23 +704,6 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
             ExitCode::FAILURE
         },
     )
-}
-
-pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
-    // The build is blocking work: it runs on its own thread and looks at this flag between segments.
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&stop);
-    let signals = signals(None)?;
-    tokio::spawn(async move {
-        counted(signals, 1).await;
-        flag.store(true, Ordering::Relaxed);
-    });
-    let (log, once, idle) = (args.log, args.once, Duration::from_secs(args.idle));
-    let report =
-        tokio::task::spawn_blocking(move || risex_index::build::build(&log, once, idle, &stop))
-            .await??;
-    emit_report(&report, args.out.as_deref())?;
-    Ok(ExitCode::SUCCESS)
 }
 
 #[tokio::main]

@@ -24,7 +24,7 @@ use crate::diff::{diff_books, diff_gaps, diff_oracle};
 /// One field on which two states disagree.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct StateDiff {
-    /// `registry`, `market`, `position`, `balance`, `fee`, `book`, `gaps` or `oracle`.
+    /// `registry`, `market`, `position`, `balance`, `limits`, `fee`, `book`, `gaps` or `oracle`.
     pub area: &'static str,
     /// Which instance: `market 2 user 9`.
     pub key: String,
@@ -255,6 +255,63 @@ pub fn diff_states(
             "balance",
             &left.balance(token, user),
             &right.balance(token, user),
+        );
+    }
+
+    // The manager's limits: the keeper's policy, the global bucket as configured, the balance of each token.
+    let (a, b) = (left.limit_policy(), right.limit_policy());
+    field(
+        "limits",
+        "policy",
+        "tokenCapBps",
+        &a.token_cap_bps,
+        &b.token_cap_bps,
+    );
+    field(
+        "limits",
+        "policy",
+        "globalCapBps",
+        &a.global_cap_bps,
+        &b.global_cap_bps,
+    );
+    field(
+        "limits",
+        "policy",
+        "tokenWindowBlocks",
+        &a.token_window_blocks,
+        &b.token_window_blocks,
+    );
+    field(
+        "limits",
+        "policy",
+        "globalWindowBlocks",
+        &a.global_window_blocks,
+        &b.global_window_blocks,
+    );
+    let bucket = |s: &State| {
+        s.global_bucket()
+            .map_or("unknown".to_owned(), |b| format!("{b:?}"))
+    };
+    field(
+        "limits",
+        "global bucket",
+        "config",
+        &bucket(left),
+        &bucket(right),
+    );
+    let tokens: BTreeSet<Address> = both.iter().flat_map(|s| s.manager_tokens()).collect();
+    compared("limits", tokens.len() + 2);
+    for token in tokens {
+        let held = |s: &State| {
+            s.manager_balance(&token)
+                .map_or("none".to_owned(), |b| b.to_string())
+        };
+        field(
+            "limits",
+            &format!("token {token}"),
+            "managerBalance",
+            &held(left),
+            &held(right),
         );
     }
 

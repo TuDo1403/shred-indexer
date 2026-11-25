@@ -90,6 +90,11 @@ impl State {
         self.tokens.get(token).map(|t| t.manager_balance)
     }
 
+    /// Every collateral token followed, in no particular order.
+    pub fn manager_tokens(&self) -> impl Iterator<Item = Address> + '_ {
+        self.tokens.keys().copied()
+    }
+
     /// Seeds the manager's balance of a collateral token. `false`, and nothing seeded, when the token's decimals
     /// were not: a balance is worth nothing without them.
     pub fn set_manager_balance(&mut self, token: Address, balance: U256) -> bool {

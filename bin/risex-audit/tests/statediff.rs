@@ -250,3 +250,46 @@ fn every_other_area_reports_its_difference() {
         ]
     );
 }
+
+#[test]
+fn a_difference_in_the_managers_limits_is_found_and_names_what_differs() {
+    use risex_state::limits::{Bucket, Policy};
+    let limits = |state: &mut State, balance: u64, capacity: u128| {
+        state.set_token_decimals(TOKEN, 6);
+        assert!(state.set_manager_balance(TOKEN, U256::from(balance)));
+        state.set_limit_policy(Policy {
+            token_cap_bps: 1_000,
+            global_cap_bps: 1_500,
+            token_window_blocks: 7_200,
+            global_window_blocks: 14_400,
+        });
+        state.set_global_bucket(Bucket {
+            enabled: true,
+            capacity,
+            refill_per_block: 3,
+        });
+    };
+    let (mut left, mut right) = (state(), state());
+    limits(&mut left, 5_000_000, 100);
+    limits(&mut right, 5_000_000, 100);
+    let (diffs, summary) = diff_states(&left, &right, &[]);
+    assert!(diffs.is_empty(), "{diffs:?}");
+    assert_eq!(summary.compared["limits"], 3);
+
+    limits(&mut right, 6_000_000, 101);
+    right.set_limit_policy(Policy::default());
+    let (diffs, summary) = diff_states(&left, &right, &[]);
+    let found: Vec<(&str, &str)> = diffs.iter().map(|d| (d.area, d.field.as_str())).collect();
+    assert_eq!(
+        found,
+        [
+            ("limits", "tokenCapBps"),
+            ("limits", "globalCapBps"),
+            ("limits", "tokenWindowBlocks"),
+            ("limits", "globalWindowBlocks"),
+            ("limits", "config"),
+            ("limits", "managerBalance"),
+        ]
+    );
+    assert_eq!(summary.different["limits"], 6);
+}

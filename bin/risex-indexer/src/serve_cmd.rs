@@ -115,7 +115,9 @@ pub(crate) struct ServeArgs {
     /// (dry-run: `intents.jsonl`), `stale` alerts (`alerts.jsonl`) while a Stork feed is older than
     /// `stale:max_age_s=N` seconds (60), and `drift` alerts while a market's impact mid keeps more than
     /// `drift:raise_bps=N` (100) basis points from its index; `delist` asks for the positions left in a delisted
-    /// market to be settled (dry-run: `intents.jsonl`), `delist:batch=N` users (50) at a time.
+    /// market to be settled (dry-run: `intents.jsonl`), `delist:batch=N` users (50) at a time; `limits` asks for the
+    /// collateral manager's withdrawal limits to be synced once its TVL has moved more than `limits:move_bps=N` (500)
+    /// basis points from the one they were derived from (dry-run: `intents.jsonl`).
     /// Unset: none beyond that.
     #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_parser = given)]
     pub(crate) plugins_enabled: Vec<Given>,

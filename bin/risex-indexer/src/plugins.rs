@@ -15,6 +15,7 @@ use risex_dapp::Risex;
 use risex_delist::Delist;
 use risex_drift::Drift;
 use risex_funding::Funding;
+use risex_limits::Limits;
 use risex_stale::Stale;
 
 use crate::monitor::MonitorOptions;
@@ -81,6 +82,17 @@ pub const FUNDING: Entry = Entry {
     },
 };
 
+/// The limit keeper: one worker, which raises an intent when the manager's TVL has moved past a set share and writes no
+/// rows.
+pub const LIMITS: Entry = Entry {
+    name: "limits",
+    options: |options| Limits::from_options(Some(options)).map(drop),
+    build: |options, _| {
+        let limits = Limits::from_options(options).map_err(|why| eyre::eyre!("limits: {why}"))?;
+        Ok(Box::new(Slot::<Risex, Limits>::new(limits, one_worker())))
+    },
+};
+
 /// The Stork staleness alert: one worker, which raises an alert per feed that has gone stale.
 pub const STALE: Entry = Entry {
     name: "stale",
@@ -112,7 +124,7 @@ pub const DELIST: Entry = Entry {
 };
 
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK, FUNDING, STALE, DRIFT, DELIST];
+pub const TABLE: &[Entry] = &[RISK, FUNDING, LIMITS, STALE, DRIFT, DELIST];
 
 /// A `--plugin` as typed, `name` or `name:options`, in its two parts.
 fn split(spec: &str) -> (&str, Option<&str>) {
@@ -279,7 +291,8 @@ mod tests {
                 && unknown.contains("funding")
                 && unknown.contains("stale")
                 && unknown.contains("drift")
-                && unknown.contains("delist"),
+                && unknown.contains("delist")
+                && unknown.contains("limits"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -378,6 +391,26 @@ mod tests {
         assert!(parse("delist:size=3").unwrap_err().contains("size"));
         let refused = plugins(&given("delist:batch=0"), None).err().unwrap();
         assert!(refused.to_string().contains("batch"), "{refused}");
+    }
+
+    #[test]
+    fn limits_takes_its_share_and_refuses_anything_else_naming_the_option() {
+        let given = |spec: &str| vec![spec.to_owned()];
+        for ok in ["limits", "limits:move_bps=1", "limits:move_bps=500"] {
+            assert_eq!(parse(ok), Ok(ok.to_owned()));
+            let built = plugins(&given(ok), None).unwrap().unwrap();
+            assert!(!built.hosted[0].critical());
+        }
+        assert!(parse("limits:move_bps=0").unwrap_err().contains("move_bps"));
+        assert!(parse("limits:move_bps=x").unwrap_err().contains("move_bps"));
+        assert!(parse("limits:speed=3").unwrap_err().contains("speed"));
+        let refused = plugins(&given("limits:move_bps=0"), None).err().unwrap();
+        assert!(refused.to_string().contains("move_bps"), "{refused}");
+        // After its option, in a list, a comma goes on with the option and then the next plugin starts.
+        assert_eq!(
+            super::parse_list("limits:move_bps=300,delist:batch=5,funding").unwrap(),
+            ["limits:move_bps=300", "delist:batch=5", "funding"]
+        );
     }
 
     #[test]

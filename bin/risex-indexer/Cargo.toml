@@ -38,6 +38,7 @@ rise-store.workspace = true
 risex-delist.workspace = true
 risex-drift.workspace = true
 risex-funding.workspace = true
+risex-limits.workspace = true
 risex-stale.workspace = true
 risex-risk.workspace = true
 risex-views.workspace = true

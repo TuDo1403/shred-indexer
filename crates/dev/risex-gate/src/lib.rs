@@ -30,7 +30,7 @@ use rise_source::{
         wire::{Frame, ShredNoState},
     },
 };
-use risex_abi::RisexEvents::SettleFundingRate;
+use risex_abi::RisexEvents::{SettleFundingRate, SnapshotPremiumIndex};
 use risex_dapp::Risex;
 use risex_funding::{Funding, FundingRecord};
 use risex_risk::{Publisher, Shard, Update, record};
@@ -376,14 +376,14 @@ fn flush_widest() -> Flush {
     Flush { state, shard, user }
 }
 
-/// Case 13: the funding plugin noting a settlement of every market and extracting them, again and again over one
+/// Case 13: the funding plugin noting a snapshot and a settlement of every market and extracting them, again and again over one
 /// state. `setup` runs one round, which grows the plugin's and the output's buffers: what the gate counts is a
 /// plugin in steady state, which allocates nothing.
 #[derive(Debug)]
 pub struct FundingExtract {
     state: State,
     funding: Funding,
-    /// One transaction that settled every market of the state.
+    /// One transaction that logged a snapshot and a settlement of every market of the state.
     tx: TxLogs,
     touched: Touched,
     records: Vec<FundingRecord>,
@@ -400,18 +400,23 @@ impl FundingExtract {
         let mut records = Vec::new();
         Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut records);
         let contract: Address = state.contracts().funding;
+        // A premium snapshot of each market, which touches nothing (the common case: one every few seconds for each),
+        // and a settlement, which is noted.
+        let log_of = |signature: B256, market: u16| {
+            let mut word = [0u8; 32];
+            word[30..].copy_from_slice(&market.to_be_bytes());
+            Log {
+                address: contract,
+                data: LogData::new_unchecked(vec![signature, B256::from(word)], Bytes::new()),
+            }
+        };
         let logs = state
             .markets()
-            .map(|(market, _)| {
-                let mut word = [0u8; 32];
-                word[30..].copy_from_slice(&market.to_be_bytes());
-                Log {
-                    address: contract,
-                    data: LogData::new_unchecked(
-                        vec![SettleFundingRate::SIGNATURE_HASH, B256::from(word)],
-                        Bytes::new(),
-                    ),
-                }
+            .flat_map(|(market, _)| {
+                [
+                    log_of(SnapshotPremiumIndex::SIGNATURE_HASH, market),
+                    log_of(SettleFundingRate::SIGNATURE_HASH, market),
+                ]
             })
             .collect();
         let mut case = Self {

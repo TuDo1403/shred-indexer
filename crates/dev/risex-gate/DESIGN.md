@@ -29,7 +29,7 @@ starts a thread could not be gated. `setup` builds the input and is not counted.
 | `state_clone` | `State::clone` | the fixture's start state |
 | `feed_write` | `monitor_replay`'s pass with every emission of the publisher also written to a ring (`rise_feed::Writer`, a file under the temporary directory named for the process and thread, removed when the case is dropped), a commit with one clock read as the monitor writes it | the fixture |
 | `feed_read` | a `Mirror` stepped from the first frame of a ring `setup` filled with that pass to the end: the reader's decode and the shard's apply | the same |
-| `funding_extract` | `risex-funding`'s `note` of a settlement of every market and its `extract`, a thousand rounds, after one round in `setup` that grows the buffers | the fixture's start state |
+| `funding_extract` | `risex-funding`'s `note` of a snapshot and a settlement of every market and its `extract`, a thousand rounds, after one round in `setup` that grows the buffers | the fixture's start state |
 
 Three are checked against an end state known from elsewhere (`tests/cases.rs`): `reduce_all` ends in
 `fixtures/replay/end.snap.zst`, and `monitor_replay`'s shard ends with the units of the full pass over its own

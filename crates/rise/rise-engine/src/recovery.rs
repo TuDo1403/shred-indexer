@@ -11,6 +11,11 @@
 //! | some | | none | [`Begin::Resume`] |
 //! | some | | some, re-import off or the budget spent | [`Begin::Park`] |
 //! | some | | some, re-import on and the budget has room | [`Begin::ReimportAfter`] |
+//! | none, refused: another reducer wrote it | anything in it | | [`Begin::Reimport`], whatever the policy |
+//!
+//! The last row is no table row of [`begin`]: `serve` makes it from what finding the state failed on (a state
+//! of another reducer's is not damage, and nothing about it needs a person), and it costs no budget and needs no policy, since an
+//! import of this build's reducer cannot meet it again.
 //!
 //! A damaged log is not a row: finding the state fails, and the failure is the start's.
 
@@ -44,6 +49,12 @@ pub enum Begin {
     ReimportAfter {
         /// The first recorded stop above the state.
         stop: Stop,
+    },
+    /// The state on disk was written by another reducer, and nothing else gives a state to start from: keep the
+    /// snapshot aside, import the chain's state, run from the import. `reducer` is the one that wrote it.
+    Reimport {
+        /// The reducer of the state refused.
+        reducer: String,
     },
     /// The directory holds something and no state to start from (a log without an anchor, say): importing
     /// would put a state beside a history it does not belong to. A person looks.

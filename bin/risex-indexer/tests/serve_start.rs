@@ -651,3 +651,77 @@ async fn a_signal_while_the_start_is_decided_ends_the_service() {
             .open(data.snapshot()),
     );
 }
+
+/// The revision the snapshots of the build before the manager's limits carry.
+const REVISION_5: &str = "0.1.0+contracts-v0.1.31+state-5";
+
+/// Every snapshot of the data directory (its own and the anchors of its log) as the build before this revision
+/// wrote them: only the reducer in the header differs.
+fn written_by_revision_5(data: &Path) {
+    let mut files = vec![DataDir(data.to_owned()).snapshot()];
+    let anchors = data.join("log").join("anchors");
+    files.extend(
+        std::fs::read_dir(&anchors)
+            .unwrap()
+            .map(|entry| entry.unwrap().path()),
+    );
+    for file in files {
+        let (header, state) =
+            rise_store::read::<risex_state::state::State>(&file, &risex_state::reducer_version())
+                .unwrap();
+        rise_store::write(
+            &file,
+            REVISION_5,
+            header.chain_id,
+            header.block,
+            header.block_hash,
+            header.timestamp,
+            &state,
+        )
+        .unwrap();
+    }
+}
+
+/// A state written before `STATE_REVISION` 6 means something else: `run` refuses it, naming both revisions, and
+/// `serve` keeps its snapshot aside and imports the chain's state again, whatever the setting of the re-import
+/// after a stop, where it would otherwise park on a directory it will not import over. Nothing else on disk is
+/// touched.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revision_5_snapshot_is_refused_and_serve_reimports() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, first) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(first.imports.lock().unwrap().len(), 1);
+    written_by_revision_5(dir.path());
+
+    // `run`: the snapshot and the log's anchor are refused, and the error says by whom they were written.
+    let data = DataDir(dir.path().to_owned());
+    let error = risex_indexer::start::choose_start(Some(&data.snapshot()), Some(&data.log()))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("state-5")
+            && error.contains(&format!("state-{}", risex_state::STATE_REVISION)),
+        "{error}"
+    );
+
+    // `serve`, with the re-import after a stop off as it is by default: the old snapshot is kept, the chain's
+    // state is imported and the run goes on from it.
+    // Past the log, which the first start ended at block 103: the import is the newest state there is.
+    let past = (START + 4, B256::repeat_byte(5));
+    let (code, second) = start_of(dir.path(), blocks(6), past, OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(*second.imports.lock().unwrap(), [START + 4]);
+    assert_eq!(*second.runs.lock().unwrap(), [START + 4]);
+    let kept = dir
+        .path()
+        .join(format!("state.snap.written-by-{REVISION_5}"));
+    assert!(kept.exists(), "the refused snapshot is kept aside");
+    // The budget of stops guards against a loop, and this cannot loop: it is not spent.
+    assert!(!dir.path().join("recovery.json").exists());
+
+    // The import wrote the state of this build: a restart resumes and imports nothing.
+    let (_, third) = start_of(dir.path(), blocks(6), past, OFF, |_| {}).await;
+    assert!(third.imports.lock().unwrap().is_empty());
+    assert_eq!(third.runs.lock().unwrap().len(), 1);
+}

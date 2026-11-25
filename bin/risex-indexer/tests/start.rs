@@ -15,7 +15,7 @@ use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
-use risex_indexer::start::{StartFrom, choose_start};
+use risex_indexer::start::{StartFrom, choose_start, find_start};
 use risex_state::state::State;
 
 /// Block `number`: one deposit of ALICE, of an amount that depends on the number.
@@ -213,6 +213,53 @@ fn nothing_to_start_from_says_to_import() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("risex-audit bootstrap"), "{error}");
+}
+
+/// A snapshot of another reducer is whole, and a build that means something else by a state cannot use it: the start
+/// fails naming both reducers, as an error `serve` tells from damage (`OtherReducer`) and imports again on. A
+/// snapshot that is only damaged is not that, and neither is an old one beside a log that cannot be read.
+#[test]
+fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
+    use rise_engine::start::OtherReducer;
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.snap");
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    let b = block(100);
+    rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
+    let error = choose_start(Some(&own), None).unwrap_err();
+    let named = error.downcast_ref::<OtherReducer>().unwrap();
+    assert_eq!(named.found, other);
+    let message = error.to_string();
+    assert!(
+        message.contains("state-5")
+            && message.contains(&format!("state-{}", risex_state::STATE_REVISION))
+            && message.contains("risex-audit bootstrap"),
+        "{message}"
+    );
+    // `find_start` still says there is none, so `run --import` imports over it as it did.
+    assert!(find_start(Some(&own), None).unwrap().is_none());
+    assert!(
+        find_start(Some(&dir.path().join("none.snap")), None)
+            .unwrap()
+            .is_none()
+    );
+
+    fs::write(&own, b"junk").unwrap();
+    let error = choose_start(Some(&own), None).unwrap_err();
+    assert!(error.downcast_ref::<OtherReducer>().is_none(), "{error}");
+
+    // Beside a log that is damaged the old snapshot is not what stops the start: the log is.
+    let log = history();
+    let segment = fs::read_dir(log.path().join("segments"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(segment, b"damaged").unwrap();
+    rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
+    let error = choose_start(Some(&own), Some(log.path())).unwrap_err();
+    assert!(error.downcast_ref::<OtherReducer>().is_none(), "{error}");
 }
 
 #[test]

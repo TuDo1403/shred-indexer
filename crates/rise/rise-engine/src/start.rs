@@ -5,7 +5,7 @@
 //! costs no replay. An own snapshot the log cannot reproduce (the log does not reach it, or has a gap
 //! before it) is registered as an anchor, so that history has a starting value there.
 
-use std::{path::Path, time::Instant};
+use std::{fmt, path::Path, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::bail;
@@ -39,6 +39,57 @@ pub struct Start<S> {
     pub replayed: u64,
 }
 
+/// A state that was refused because another reducer wrote it. It is not damage: the files are whole, and a build
+/// with another state's meaning cannot use them. A start that finds nothing else knows it ([`locate`]): `run`
+/// refuses naming both reducers ([`choose_start`], whose error holds it for `downcast_ref`), and `serve` imports
+/// again instead.
+#[derive(Debug)]
+pub struct OtherReducer {
+    /// The reducer that wrote the state.
+    pub found: String,
+    /// This build's.
+    pub expected: String,
+}
+
+impl fmt::Display for OtherReducer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "snapshot of reducer {}, this binary is {}",
+            self.found, self.expected
+        )
+    }
+}
+
+impl std::error::Error for OtherReducer {}
+
+impl OtherReducer {
+    /// What `error` says, when it is the refusal of another reducer's snapshot.
+    fn of(error: &StoreError) -> Option<Self> {
+        match error {
+            StoreError::Reducer { found, expected } => Some(Self {
+                found: found.clone(),
+                expected: expected.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a history that cannot give a state fails on an anchor of another reducer: the anchor is read again to
+/// tell, since the error carries only its text.
+fn other_reducer<D: Dapp>(error: &HistoryError) -> Option<OtherReducer> {
+    match error {
+        HistoryError::Store(error) => OtherReducer::of(error),
+        HistoryError::Anchor { path, .. } => {
+            rise_store::read_compatible::<D::State>(path, &D::reducer_version())
+                .err()
+                .and_then(|error| OtherReducer::of(&error))
+        }
+        _ => None,
+    }
+}
+
 /// Opens the history of the log directory `log`: `Ok(None)` for a directory with no segments yet, a new log
 /// and not a problem; `Err` with why when the log is there and cannot be read.
 fn open_history<D: Dapp>(log: &Path, labels: &[&str]) -> Result<Option<History<D>>, HistoryError> {
@@ -66,7 +117,19 @@ pub fn find_start<D: Dapp>(
     log: Option<&Path>,
     labels: &[&str],
 ) -> eyre::Result<Option<Start<D::State>>> {
+    locate::<D>(own, log, labels).map(|(start, _)| start)
+}
+
+/// [`find_start`], and when there is no state to start from, whether a state was refused only because another
+/// reducer wrote it: that is no damage, and a person has nothing to look at.
+pub fn locate<D: Dapp>(
+    own: Option<&Path>,
+    log: Option<&Path>,
+    labels: &[&str],
+) -> eyre::Result<(Option<Start<D::State>>, Option<OtherReducer>)> {
     let began = Instant::now();
+    // What refused a state because another reducer wrote it, apart from what is damaged.
+    let mut other = None;
     let held = own.and_then(|path| {
         match rise_store::read::<D::State>(path, &D::reducer_version()) {
             Ok(found) => Some(found),
@@ -74,6 +137,7 @@ pub fn find_start<D: Dapp>(
             Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
                 warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
+                other = OtherReducer::of(&error);
                 None
             }
         }
@@ -82,7 +146,10 @@ pub fn find_start<D: Dapp>(
     let history = log.and_then(|dir| {
         open_history::<D>(dir, labels).unwrap_or_else(|error| {
             warn!(dir = %dir.display(), %error, "the event log cannot be read for a start");
-            failed = Some(error.to_string());
+            match other_reducer::<D>(&error) {
+                Some(found) => other = other.take().or(Some(found)),
+                None => failed = Some(error.to_string()),
+            }
             None
         })
     });
@@ -101,7 +168,10 @@ pub fn find_start<D: Dapp>(
         Err(HistoryError::NoState { .. }) => None,
         Err(error) => {
             warn!(%error, "the event log cannot give a state to start from");
-            failed = Some(error.to_string());
+            match other_reducer::<D>(&error) {
+                Some(found) => other = other.take().or(Some(found)),
+                None => failed = Some(error.to_string()),
+            }
             None
         }
     });
@@ -145,7 +215,7 @@ pub fn find_start<D: Dapp>(
     } else if let Some(why) = failed {
         bail!(nothing_to_start_from(&format!(" (the log: {why})")))
     } else {
-        return Ok(None);
+        return Ok((None, other));
     };
     info!(
         from = ?start.from,
@@ -154,16 +224,24 @@ pub fn find_start<D: Dapp>(
         millis = began.elapsed().as_millis(),
         "starting state chosen"
     );
-    Ok(Some(start))
+    Ok((Some(start), None))
 }
 
-/// Chooses the starting state like [`find_start`], and fails when there is none.
+/// Chooses the starting state like [`find_start`], and fails when there is none. A state refused for another
+/// reducer's is named, and the error holds the [`OtherReducer`].
 pub fn choose_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &[&str],
 ) -> eyre::Result<Start<D::State>> {
-    find_start::<D>(own, log, labels)?.ok_or_else(|| eyre::eyre!(nothing_to_start_from("")))
+    match locate::<D>(own, log, labels)? {
+        (Some(start), _) => Ok(start),
+        (None, None) => Err(eyre::eyre!(nothing_to_start_from(""))),
+        (None, Some(other)) => {
+            let why = nothing_to_start_from(&format!(" ({other})"));
+            Err(eyre::Report::new(other).wrap_err(why))
+        }
+    }
 }
 
 /// Why a run cannot start: `why` is what the log said, when it said anything.

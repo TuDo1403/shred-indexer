@@ -149,6 +149,8 @@ be read (written by another build: `rise-store` reads only the reducer string it
 disk, so with `--import` and no readable log it is replaced by the import, after the usual `WARN` naming it.
 That is what makes a deployment self-starting across upgrades, and it costs a re-import per upgrade when
 `--log` is not given: keep `--log`, whose anchors any build of the same contracts tag and state revision reads.
+`run` without `--import` refuses such a snapshot naming both reducers; `serve` keeps it as `state.snap.written-by-<reducer>`
+and imports again, with no budget and whatever `RECOVERY__REIMPORT` says: a state of this build cannot meet the refusal.
 (3) Nothing is served during the import: `/healthz` and `/metrics` start with the run, so a liveness probe
 must allow the import (25 minutes is more than any measured) or use a separate startup probe. (4) A batch the
 node has not answered in 60 s is retried, so a node that accepts connections and answers none cannot hang the

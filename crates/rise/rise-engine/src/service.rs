@@ -19,7 +19,7 @@ use std::{
 
 use crate::{
     glue::Sound,
-    start::{Start, find_start},
+    start::{Start, locate},
     stopped::Stopped,
 };
 use eyre::WrapErr;
@@ -86,8 +86,13 @@ impl DataDir {
     /// Keeps the snapshot of a state that stopped as `state.snap.stopped-<block>`, as a link (a copy where a link
     /// cannot be made), before an import replaces it. One already kept for that stop stays.
     fn keep_aside(&self, stop: &Stop) -> std::io::Result<()> {
+        self.keep_aside_as(&format!("stopped-{}", stop.block))
+    }
+
+    /// Keeps the snapshot as `state.snap.<name>`, as [`Self::keep_aside`] does.
+    fn keep_aside_as(&self, name: &str) -> std::io::Result<()> {
         let (from, mut to) = (self.snapshot(), self.snapshot().into_os_string());
-        to.push(format!(".stopped-{}", stop.block));
+        to.push(format!(".{name}"));
         let to = PathBuf::from(to);
         if !from.exists() || to.exists() {
             return Ok(());
@@ -265,9 +270,9 @@ async fn decide<E: Engine>(
 ) -> eyre::Result<(Option<Start<<E::Dapp as Dapp>::State>>, Begin)> {
     let (own, log) = (data.snapshot(), data.log());
     let labels = engine.history_labels();
-    let found = {
+    let (found, other) = {
         let (own, log) = (own.clone(), log.clone());
-        tokio::task::spawn_blocking(move || find_start::<E::Dapp>(Some(&own), Some(&log), labels))
+        tokio::task::spawn_blocking(move || locate::<E::Dapp>(Some(&own), Some(&log), labels))
             .await
             .wrap_err("choosing the starting state")??
     };
@@ -284,6 +289,14 @@ async fn decide<E: Engine>(
         &budget,
         SystemTime::now(),
     );
+    // Whole files of another reducer: this build cannot read them, and nothing else is wrong, so what `begin`
+    // would refuse to import over is imported again.
+    let how = match (how, other) {
+        (Begin::Refuse, Some(other)) => Begin::Reimport {
+            reducer: other.found,
+        },
+        (how, _) => how,
+    };
     Ok((found, how))
 }
 
@@ -389,6 +402,19 @@ pub async fn serve<E: Engine>(
                     }
                 }
             }
+            (Begin::Reimport { reducer }, _) => {
+                match reimport_state_of(engine, data, service, &signals, &reducer).await {
+                    Ok(Imported::Start(start)) => *start,
+                    Ok(Imported::Signalled) => return Ok(0),
+                    Ok(Imported::Failed(why)) => return Ok(park(service, &signals, why).await),
+                    Err(error) => {
+                        let why = format!(
+                            "the state on disk was written by reducer {reducer}; the import could not begin: {error:#}"
+                        );
+                        return Ok(park(service, &signals, why).await);
+                    }
+                }
+            }
             (Begin::Park { stop }, _) => return Ok(park(service, &signals, describe(&stop)).await),
             (Begin::Refuse, _) | (Begin::Resume, None) => {
                 let why = "the data directory holds a log or other files and no state to start from; not importing over them".into();
@@ -417,6 +443,24 @@ pub async fn serve<E: Engine>(
         );
         return Ok(report.exit_code().max(1));
     }
+}
+
+/// The repair of a state another reducer wrote: keeps its snapshot aside, imports. Not counted in the budget: the
+/// import is of this build's state, which no later start refuses.
+async fn reimport_state_of<E: Engine>(
+    engine: &mut E,
+    data: &DataDir,
+    service: &Service,
+    signals: &watch::Receiver<u32>,
+    reducer: &str,
+) -> eyre::Result<Imported<<E::Dapp as Dapp>::State>> {
+    data.keep_aside_as(&format!("written-by-{reducer}"))
+        .wrap_err("keeping the refused state aside")?;
+    error!(
+        reducer,
+        "the state on disk was written by another reducer: importing the chain's state again"
+    );
+    Ok(import(engine, service, signals, true).await)
 }
 
 /// The repair of a stop: counts the import in the budget, keeps the stopped state aside, imports. The

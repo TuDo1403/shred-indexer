@@ -22,7 +22,7 @@ mod segment;
 mod writer;
 
 pub use open::{OpenSegment, write_segment};
-pub use reader::{Blocks, Reader};
+pub use reader::{Blocks, Reader, sealed_names};
 pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
 pub use segment::Meta;
 #[doc(hidden)]

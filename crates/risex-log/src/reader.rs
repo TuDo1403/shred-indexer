@@ -50,6 +50,26 @@ fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
     out
 }
 
+/// The inclusive `(first, last)` of every sealed segment of `dir`, ascending, as [`Reader::sealed`] lists them,
+/// from the file names alone: no file is opened, so it is cheap enough to call often, unlike [`Reader::open`],
+/// which reads every segment's head and the open file. A name that does not parse is not a sealed segment.
+/// A log without a `segments` directory has none.
+pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
+    let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        if let Some(named) = entry?.file_name().to_str().and_then(parse_sealed_name) {
+            names.push(named);
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
 impl Reader {
     /// Lists the segments of `dir`. A sealed segment whose head does not match its file name is damaged.
     pub fn open(dir: &Path) -> Result<Self, LogError> {

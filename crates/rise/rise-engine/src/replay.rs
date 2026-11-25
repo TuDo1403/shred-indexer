@@ -1,0 +1,157 @@
+//! Replay mode: the plugins over a past range of the recorded log, with no chain behind it.
+//!
+//! The state at the block before the range comes from history (`rise-history`), and each block of the range
+//! goes through the same host a live run has, in the order the live pending side drives it: the transactions
+//! one by one, a flush at the end of the block, then the block's time (from its timestamp, as a seal moves it
+//! live). What a replay has no use for is left out: no shreds, no rollback, no sealed side (so nothing is ever
+//! sealed or settled), no feed, no metrics.
+//!
+//! A replay only reads the log directory. Everything it writes is under `out`: the plugins' intents and alerts
+//! (`intents.jsonl`, `alerts.jsonl`) and what each worker writes when the range ends.
+//!
+//! A range is replayed only when the log wholly covers it: the state at its start is reachable and every block
+//! of it is in the log. Otherwise it is refused before any block runs, with the ranges that are covered.
+
+use std::{path::Path, time::Instant};
+
+use eyre::{WrapErr, bail};
+use rise_history::{History, apply_block_with};
+use rise_log::Reader;
+use rise_plugin::{At, Dapp};
+use tracing::info;
+
+use crate::{
+    glue::Plugins,
+    host::{Host, HostReport},
+};
+
+/// Replays blocks `from..=to` of the log `log` through `plugins`, and ends them with their output under `out`.
+/// `labels` are the contracts labels of the log's segments that carry state for `D` (see [`History::open`]).
+pub fn replay<D: Dapp>(
+    log: &Path,
+    labels: &[&str],
+    from: u64,
+    to: u64,
+    plugins: Plugins<D>,
+    out: &Path,
+) -> eyre::Result<HostReport> {
+    run_range(log, labels, from, to, plugins, out)?.finish_into(out)
+}
+
+/// [`replay`] up to its end: the host after block `to`, its workers not yet ended, so that what they hold at
+/// `to` can be read (`Host::probe`) before [`Host::finish_into`].
+pub fn run_range<D: Dapp>(
+    log: &Path,
+    labels: &[&str],
+    from: u64,
+    to: u64,
+    mut plugins: Plugins<D>,
+    out: &Path,
+) -> eyre::Result<Host<D>> {
+    let began = Instant::now();
+    let reader =
+        Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
+    let history = History::<D>::open(log, labels)?;
+    let start = covered(&reader, &history, labels, from, to)?;
+    let mut d = D::new(start.state);
+    // The intents the start's records raise are judged at the block the state is of.
+    plugins.options.effects = Some(out.to_path_buf());
+    plugins.options.block = start.block;
+    std::fs::create_dir_all(out).wrap_err_with(|| format!("creating {}", out.display()))?;
+    let mut host = Host::start(plugins.hosted, &plugins.options, &mut d)?;
+    info!(
+        from,
+        to,
+        state_from = start.from,
+        state_replayed = start.replayed,
+        millis = began.elapsed().as_millis(),
+        "replay starts"
+    );
+    for logged in reader.blocks(from, to) {
+        let block = logged?.to_block();
+        let mut failed = None;
+        apply_block_with(&mut d, &block, None, |d, tx| {
+            host.before_tx(d, block.number);
+            let errors = d.apply(block.number, block.timestamp, tx, None).errors;
+            if errors > 0 && failed.is_none() {
+                let text = d.first_error().unwrap_or("a reducer error");
+                failed = Some((tx.tx_index, text.to_owned()));
+            }
+            let at = At {
+                block: block.number,
+                tx: tx.tx_index,
+            };
+            host.note_tx(d, tx, errors > 0, at, None);
+        });
+        // A state the reducer failed on is not exact, and nothing seals or settles it here: history refuses
+        // such a block too.
+        if let Some((tx_index, error)) = failed {
+            bail!(
+                "the reducer failed at block {}, transaction {tx_index}: {error}",
+                block.number
+            );
+        }
+        host.flush(&d);
+        host.time_moved(
+            &d,
+            At {
+                block: block.number,
+                tx: 0,
+            },
+            block.timestamp,
+        );
+    }
+    info!(
+        blocks = to - from + 1,
+        millis = began.elapsed().as_millis(),
+        "replay reached the end of its range"
+    );
+    Ok(host)
+}
+
+/// The state at the block before `from`, once the log and history cover `from..=to` wholly: the log holds
+/// every block of it and the state at its start is reachable. Otherwise the error names the ranges that are
+/// covered.
+fn covered<D: Dapp>(
+    reader: &Reader,
+    history: &History<D>,
+    labels: &[&str],
+    from: u64,
+    to: u64,
+) -> eyre::Result<rise_history::StateAt<D::State>> {
+    let held = reader.coverage_of(labels);
+    let refuse = |why: String| {
+        let state: Vec<_> = history
+            .state_ranges()
+            .iter()
+            .map(|range| (range.anchor, range.last))
+            .collect();
+        eyre::eyre!(
+            "blocks {from}..={to} are not wholly covered: {why} (the log holds blocks {}; state is held for \
+             blocks {})",
+            ranges(&held),
+            ranges(&state)
+        )
+    };
+    let Some(before) = from.checked_sub(1).filter(|_| from <= to) else {
+        bail!("blocks {from}..={to} are not a range: from is at least 1 and at most to");
+    };
+    if !held.iter().any(|&(a, b)| a <= from && to <= b) {
+        return Err(refuse("the log lacks some of them".to_owned()));
+    }
+    history
+        .state_at(before, None)
+        .map_err(|error| refuse(error.to_string()))
+}
+
+/// Inclusive ranges as `first-last, first-last`; `none` for no range.
+fn ranges(ranges: &[(u64, u64)]) -> String {
+    if ranges.is_empty() {
+        return "none".to_owned();
+    }
+    let text: Vec<_> = ranges
+        .iter()
+        .map(|(first, last)| format!("{first}-{last}"))
+        .collect();
+    text.join(", ")
+}

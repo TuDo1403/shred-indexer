@@ -13,6 +13,7 @@ pub mod pending;
 pub mod phase;
 pub mod progress;
 pub mod recovery;
+pub mod replay;
 pub mod run;
 pub mod sealed;
 pub mod serve;

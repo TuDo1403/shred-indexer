@@ -3,6 +3,11 @@
 //! A name only says which plugin a run has. How a plugin is set up stays in its own flags (a plugin's options
 //! are not parsed here), and what builds it is `RisexGlue::begin`.
 
+use rise_engine::glue::Plugins;
+use risex_dapp::Risex;
+
+use crate::monitor::MonitorOptions;
+
 /// One plugin the binary can run.
 #[derive(Debug)]
 pub struct Entry {
@@ -47,6 +52,27 @@ pub fn enabled(given: &[String], name: &str) -> bool {
 /// Whether the risk plugin is on: `--monitor` (`monitor`), or the name among the `given` plugins.
 pub fn risk_on(monitor: bool, given: &[String]) -> bool {
     monitor || enabled(given, "risk")
+}
+
+/// The plugins of a replay, each as a run with no flags has it: risk is one worker, batches of 32 and the wake
+/// filter on, as `run`'s flags default, writing no changes file of its own and no feed.
+pub fn for_replay(given: &[String]) -> eyre::Result<Plugins<Risex>> {
+    eyre::ensure!(
+        enabled(given, "risk"),
+        "a replay needs a plugin: --plugin risk"
+    );
+    MonitorOptions {
+        shards: 1,
+        wake: true,
+        queue: 1_024,
+        shard_queue: 65_536,
+        batch: 32,
+        out: None,
+        hold: None,
+        shard_hold: None,
+        feed: None,
+    }
+    .plugins()
 }
 
 #[cfg(test)]

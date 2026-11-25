@@ -58,6 +58,7 @@ standard output.
 | `run` (flags below) | The service: catch up, follow shreds, check, log, snapshot. | JSON `RunReport`. 0 when `RunReport::ok`; 2 when the run ended itself on a cause and wrote no state; 3 when the drain ended with blocks unsealed; 1 otherwise (`rise-engine/src/run.rs::exit_code`). |
 | `backfill --config F --log D --rpc U [--versions F] [--floor N] [--ceiling N] [--concurrency 32] [--segment-blocks 1000] [--once] [--idle 60] [--out F]` | Fills the log from an archive node, newest gap first, as whole sealed segments. | JSON `BackfillReport`. 1 if a segment could not be fetched. |
 | `backfill --replay [--history-every 3600]` | Replays the log from its anchors, writes history snapshots, confirms each opened market's grid. | JSON `ReplayReport`. 1 if a range stopped. |
+| `replay --log D --from N --to N --plugin NAME --out D` | Runs plugins over a past range of the log, from the state history holds before `--from`, with no chain; writes only under `--out`. | JSON host report. 1 if an output did not reach its consumer; an error if the range is not wholly covered. |
 | `index --log D [--once] [--idle 60] [--out F]` | Keeps `<log>/index` up to date with the sealed segments. | JSON report. An error if the log cannot be read or the store written. |
 | `api --log D [--listen 127.0.0.1:8080] [--page-default 50] [--page-max 500] [--cold-segments 4] [--cache-mb 512] [--heavy N] [--timeout-secs 10] [--refresh-secs 2] [--max-connections 128]` | Serves the account history read-only over HTTP (`risex-api`): five `GET` routes and `/openapi.json`. | Says where it listens on stderr; 0 on SIGTERM or Ctrl-C. |
 
@@ -80,6 +81,7 @@ An error returned from `main` ends the process with exit code 1. Flags of `run` 
 |---|---|
 | `src/main.rs` | The clap surface, the binary's constants (`SEALED_QUEUE` 1,024, `SHARD_QUEUE` 65,536, `CATCH_UP_FETCHES` 16, `SEALED_POLL` 200 ms, `ARCHIVE_TIMEOUT` 60 s), the chain-id check, signals, the shred stream's start and close, exit codes. |
 | `src/lib.rs` | The module list. |
+| `src/replay_cmd.rs` | The `replay` command: its flags, and the call into `rise-engine/src/replay.rs` with the plugins of `plugins::for_replay`. |
 | `src/api.rs` | The `api` command: the routes, query parsing, the error bodies and statuses, the slow-request log, the refresh thread; `src/openapi.json` is the hand-written description it serves. |
 | `rise-engine/src/start.rs` | `find_start` and `choose_start`: the own snapshot or the newest state the event log reaches. |
 | `src/import.rs` | `run --import`: `start_or_import`, `import_at_tip`, `import_start`, `save_and_start`, `refuse_failed_books`. |

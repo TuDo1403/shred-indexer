@@ -43,6 +43,7 @@ use tracing::info;
 use url::Url;
 
 mod on_error;
+mod replay_cmd;
 mod serve_cmd;
 
 use on_error::OnErrorArg;
@@ -88,6 +89,10 @@ enum Command {
     /// directory, keeps the index and (when asked) the account history beside the run, and stays up, parked,
     /// after a stop on a cause. Configured from environment variables (`serve --help`).
     Serve(serve_cmd::ServeArgs),
+    /// Run plugins over a past range of the recorded log, with no chain: the state before `--from` from the
+    /// log's history, each block of the range through the plugins, their output under `--out`. Only reads
+    /// the log directory. Prints a JSON report. Exits 1 if an output did not reach its consumer.
+    Replay(replay_cmd::ReplayArgs),
 }
 
 #[derive(Debug, Args)]
@@ -765,6 +770,7 @@ async fn main() -> eyre::Result<ExitCode> {
         Command::Backfill(args) => backfill(args).await,
         Command::Index(args) => index(args).await,
         Command::Api(args) => risex_indexer::api::run(args).await,
+        Command::Replay(args) => replay_cmd::replay(&args),
     }
 }
 

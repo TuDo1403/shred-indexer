@@ -1,0 +1,150 @@
+//! Replay mode: plugins over a past range of the recorded log, from the state history holds at the block before
+//! it. The fixture's log is read in place, which is also the proof that a replay writes nothing into a log
+//! directory.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+use common::{monitor_options, units};
+use rise_engine::replay::run_range;
+use risex_dapp::{Risex, history::LABELS};
+use risex_testkit::{FIRST, reference_units};
+
+fn fixture() -> &'static Path {
+    Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/replay"
+    ))
+}
+
+/// Every file under `dir` with its size and modification time: what a write into it would change.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
+    let mut found = BTreeMap::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                open.push(entry.path());
+            } else {
+                found.insert(entry.path(), (meta.len(), meta.modified().unwrap()));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn replaying_risk_over_the_fixture_ends_with_the_full_pass_units() {
+    let before = tree(fixture());
+    let out = tempfile::tempdir().unwrap();
+    let last = FIRST + 99;
+    let plugins = monitor_options().plugins().unwrap();
+    let mut host = run_range::<Risex>(fixture(), LABELS, FIRST, last, plugins, out.path()).unwrap();
+    let got = units(&mut host);
+    let state = risex_dapp::history::open(fixture())
+        .unwrap()
+        .state_at(last, None)
+        .unwrap()
+        .state;
+    // The fixture has no unhealthy account at its end, so the units agree trivially: that the plugin was
+    // handed every block is what the report's counts show.
+    assert_eq!(got, reference_units(&state, true));
+    let report = host.finish_into(out.path()).unwrap();
+    assert!(report.healthy());
+    let risk = common::risk(&report);
+    assert!(risk.records > 0 && risk.rechecks > 0, "{risk:?}");
+    assert_eq!(
+        tree(fixture()),
+        before,
+        "a replay wrote into the log directory"
+    );
+}
+
+/// The command, as a process: the report on stdout, nothing written into the log directory.
+#[test]
+fn the_replay_command_runs_a_plugin_over_the_range_and_leaves_the_log_alone() {
+    let before = tree(fixture());
+    let out = tempfile::tempdir().unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+        .args(["replay", "--log"])
+        .arg(fixture())
+        .args([
+            "--from",
+            &FIRST.to_string(),
+            "--to",
+            &(FIRST + 99).to_string(),
+        ])
+        .args(["--plugin", "risk", "--out"])
+        .arg(out.path())
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+    assert!(report["records"].as_u64().unwrap() > 0, "{report}");
+    assert_eq!(
+        tree(fixture()),
+        before,
+        "a replay wrote into the log directory"
+    );
+}
+
+/// The log holds the blocks, but its first anchor is after them: no state to start from.
+#[test]
+fn a_range_before_the_first_anchor_is_refused() {
+    let log = tempfile::tempdir().unwrap();
+    let segments = log.path().join("segments");
+    std::fs::create_dir(&segments).unwrap();
+    for entry in std::fs::read_dir(fixture().join("segments")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), segments.join(entry.file_name())).unwrap();
+    }
+    // Only the name of an anchor says where it is: the refusal comes before any is read.
+    let anchors = log.path().join("anchors");
+    std::fs::create_dir(&anchors).unwrap();
+    std::fs::write(anchors.join(format!("{}.snap", FIRST + 40)), b"").unwrap();
+    let out = tempfile::tempdir().unwrap().path().join("out");
+    let plugins = monitor_options().plugins().unwrap();
+    let error = run_range::<Risex>(log.path(), LABELS, FIRST + 5, FIRST + 9, plugins, &out)
+        .err()
+        .expect("a range before the anchor is refused")
+        .to_string();
+    assert!(error.contains("not wholly covered"), "{error}");
+    // It names what is covered: the log's blocks, and where state begins.
+    assert!(
+        error.contains(&format!("{}-{}", FIRST, FIRST + 99)),
+        "{error}"
+    );
+    assert!(error.contains(&(FIRST + 40).to_string()), "{error}");
+    assert!(!out.exists(), "a refused range wrote under --out");
+}
+
+/// A `to` past the log's end is never answered short, and neither is a `from` before its start.
+#[test]
+fn a_range_beyond_the_log_is_refused_whichever_end() {
+    for (from, to) in [(FIRST + 90, FIRST + 100), (FIRST - 4, FIRST + 3)] {
+        let out = tempfile::tempdir().unwrap().path().join("out");
+        let plugins = monitor_options().plugins().unwrap();
+        let error = run_range::<Risex>(fixture(), LABELS, from, to, plugins, &out)
+            .err()
+            .expect("a range the log does not hold is refused")
+            .to_string();
+        assert!(error.contains("not wholly covered"), "{error}");
+        assert!(
+            error.contains(&format!("{}-{}", FIRST, FIRST + 99)),
+            "{error}"
+        );
+        assert!(!out.exists(), "a refused range wrote under --out");
+    }
+}

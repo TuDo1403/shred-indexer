@@ -4,14 +4,16 @@
 
 use std::collections::BTreeSet;
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
-use risex_layout::locate::token_balance_slot;
+use risex_layout::locate::{address_set_contains, token_balance_slot};
 use risex_state::state::{Contracts, State};
+
+use super::{Mismatch, PreState, PrestateDiff, word_after};
 
 use super::seed::{Check, Scope, Seeder};
 use crate::{
-    ctx::{GUARD, LIMIT_KEEPER},
+    ctx::{GUARD, LIMIT_KEEPER, TOKEN},
     locate::{Location, Step, extract},
 };
 
@@ -27,6 +29,8 @@ pub(crate) struct Limits {
     pub(crate) policy: bool,
     /// The keeper synced: the manager configured its buckets.
     pub(crate) sync: bool,
+    /// Tokens the manager listed or dropped as collateral.
+    pub(crate) listed: BTreeSet<Address>,
 }
 
 impl Limits {
@@ -45,6 +49,11 @@ impl Limits {
                 }
                 Event::Risex(Ev::LimitsSynced(_)) if *emitter == c.collateral_limit_keeper => {
                     limits.sync = true;
+                }
+                Event::Risex(Ev::SupportedCollateralToken(e))
+                    if *emitter == c.collateral_manager =>
+                {
+                    limits.listed.insert(e.token);
                 }
                 _ => {}
             }
@@ -171,10 +180,81 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
         let balance = seeder.manager_balance(token);
         state.set_manager_balance(token, balance);
     }
+    // The TVL a sync states is over the tokens the manager lists, and a listing event sets the flag: both start from
+    // what the pre-state's set says.
+    let flagged: Vec<Address> = if limits.sync {
+        seeder.ctx.tokens.keys().copied().collect()
+    } else {
+        limits
+            .listed
+            .iter()
+            .copied()
+            .filter(|t| seeder.ctx.tokens.contains_key(t))
+            .collect()
+    };
+    for token in flagged {
+        let listed = seeder.listed(token, |slot, seeder: &Seeder<'_>| {
+            seeder
+                .pre
+                .word(&seeder.ctx.contracts.collateral_manager, slot)
+        });
+        state.set_token_supported(token, listed);
+    }
     if limits.policy {
         seeder.policy();
     }
     if limits.sync {
         seeder.global_bucket();
     }
+}
+
+impl Seeder<'_> {
+    /// Whether the manager's set of supported tokens holds `token`, reading its words through `word`. A word it holds
+    /// no slot of is empty: the contract stops reading a set at its first empty slot, so the pre-state lacks the ones
+    /// past it.
+    fn listed(&self, token: Address, word: impl Fn(U256, &Self) -> Option<U256>) -> bool {
+        let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
+        let Some(set) = crate::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path) else {
+            return false;
+        };
+        address_set_contains(set.slot, token, |slot| {
+            Ok::<_, std::convert::Infallible>(word(slot, self).unwrap_or_default())
+        })
+        .unwrap_or_default()
+    }
+}
+
+/// After the transaction: each token the manager listed or dropped is in the state as the manager's set says in the
+/// storage the transaction left. How many were compared, and the differences.
+pub(super) fn check_listings(
+    seeder: &Seeder<'_>,
+    limits: &Limits,
+    post: &PrestateDiff,
+    state: &State,
+    tx: B256,
+) -> (u32, Vec<Mismatch>) {
+    let manager = seeder.ctx.contracts.collateral_manager;
+    let (mut compared, mut found) = (0, Vec::new());
+    for token in limits
+        .listed
+        .iter()
+        .filter(|t| seeder.ctx.tokens.contains_key(*t))
+    {
+        let stored = seeder.listed(*token, |slot, seeder: &Seeder<'_>| {
+            let before = seeder.pre.word(&manager, slot).unwrap_or_default();
+            Some(word_after(&manager, slot, before, post))
+        });
+        compared += 1;
+        let held = state.token_supported(token);
+        if held != Some(stored) {
+            found.push(Mismatch {
+                tx,
+                field: "token.supported".to_owned(),
+                key: format!("token {token}"),
+                expected: stored.to_string(),
+                got: format!("{held:?}"),
+            });
+        }
+    }
+    (compared, found)
 }

@@ -313,6 +313,14 @@ pub fn diff_states(
             &held(left),
             &held(right),
         );
+        let listed = |s: &State| format!("{:?}", s.token_supported(&token));
+        field(
+            "limits",
+            &format!("token {token}"),
+            "supported",
+            &listed(left),
+            &listed(right),
+        );
     }
 
     let (a, b) = (left.default_fees(), right.default_fees());

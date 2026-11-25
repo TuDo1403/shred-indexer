@@ -263,6 +263,7 @@ pub fn verify_tx(
         checks: Vec::new(),
         missing: Vec::new(),
     };
+    let listings = limits::Limits::collect(&ctx.contracts, &events);
     let (mut state, pre_gaps) = seed(&mut seeder, Entities::collect(&ctx.contracts, &events));
     // A transaction that is not applied in full leaves the books it has events for behind the chain: they
     // are dropped, so the caller sees a book failure instead of a mirror that silently skipped events.
@@ -424,6 +425,10 @@ pub fn verify_tx(
             });
         }
     }
+
+    let (compared, found) = limits::check_listings(&seeder, &listings, post, &state, tx);
+    verdict.compared += compared;
+    verdict.mismatches.extend(found);
 
     // The checks only look at what the events name. A write to the same kind of state for anyone else would
     // otherwise pass unseen, so every written in-scope slot must belong to a check.

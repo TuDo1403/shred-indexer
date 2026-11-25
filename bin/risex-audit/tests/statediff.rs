@@ -292,4 +292,8 @@ fn a_difference_in_the_managers_limits_is_found_and_names_what_differs() {
         ]
     );
     assert_eq!(summary.different["limits"], 6);
+    // A token one side lists and the other dropped is a difference.
+    assert!(right.set_token_supported(TOKEN, false));
+    let (diffs, _) = diff_states(&left, &right, &[]);
+    assert!(diffs.iter().any(|d| d.field == "supported"), "{diffs:?}");
 }

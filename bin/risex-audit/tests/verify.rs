@@ -810,3 +810,79 @@ fn a_syncs_in_scope_writes_are_all_covered() {
     assert!(v.error.is_none(), "{:?}", v.error);
     assert!(v.uncovered.is_empty(), "{:?}", v.uncovered);
 }
+
+/// The root slot of the manager's set of supported tokens.
+fn supported_set_root() -> U256 {
+    let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
+    let set = locate(
+        &roots(),
+        &layout(),
+        "risex.storage.shared.token.Token",
+        &path,
+    )
+    .unwrap()
+    .slot;
+    let root = alloy::primitives::keccak256(
+        [&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat(),
+    );
+    U256::from_be_bytes(root.0)
+}
+
+/// A sync states the TVL over the tokens the manager lists, and the pre-state's set says which: with the token out of
+/// it the mirror's TVL is nothing and the event's is not, which is the reducer's error.
+#[test]
+fn a_sync_is_seeded_with_the_tokens_the_pre_states_set_lists() {
+    let mut f = load("limits_sync");
+    let (storage, key) = pre_slot(&mut f.pre, COLLATERAL_MANAGER, supported_set_root());
+    // Listed, as mainnet's pre-state has it: the sync verifies (the test above); dropped, it cannot.
+    assert!(storage[&key].as_str().unwrap().contains("e436820b"));
+    storage.insert(key, Value::String(format!("{:#066x}", U256::ZERO)));
+    let error = verify(&f).error.unwrap();
+    assert!(error.contains("limits synced at TVL"), "{error}");
+}
+
+/// `setIsCollateralToken(token, false)`: the manager drops the token and emits it. The tokens set the transaction left in
+/// storage is the one the state holds afterwards; made up, as the policy's is.
+#[test]
+fn a_dropped_token_is_compared_with_the_managers_set_in_storage() {
+    use alloy::sol_types::SolEvent;
+    use risex_abi::RisexEvents::SupportedCollateralToken;
+    let token: Address = USDC.parse().unwrap();
+    let manager: Address = COLLATERAL_MANAGER.parse().unwrap();
+    let log = Log {
+        address: manager,
+        data: SupportedCollateralToken {
+            sender: Address::repeat_byte(1),
+            token,
+            isSupported: false,
+        }
+        .encode_log_data(),
+    };
+    let root = supported_set_root();
+    let listed = U256::from_be_slice(token.as_slice()) << 96;
+    let make = |after: U256| {
+        let mut diff = PrestateDiff::default();
+        diff.post
+            .entry(manager)
+            .or_default()
+            .storage
+            .insert(root, after);
+        Fixture {
+            tx: B256::repeat_byte(2),
+            logs: vec![log.clone()],
+            pre: serde_json::json!({ COLLATERAL_MANAGER: { "storage": { format!("{root:#066x}"): format!("{listed:#066x}") } } }),
+            diff,
+        }
+    };
+    // The set is empty afterwards, as the event says.
+    let v = verify(&make(U256::ZERO));
+    assert!(v.error.is_none(), "{:?}", v.error);
+    assert!(v.mismatches.is_empty(), "{:#?}", v.mismatches);
+    assert_eq!(v.compared, 1);
+    // The storage still lists it: the event and the storage disagree.
+    let v = verify(&make(listed));
+    let [m] = v.mismatches.as_slice() else {
+        panic!("{:#?}", v.mismatches)
+    };
+    assert_eq!(m.field, "token.supported");
+}

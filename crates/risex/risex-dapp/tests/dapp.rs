@@ -124,7 +124,7 @@ fn counts(risex: &Risex) -> Option<(u64, u64, u64)> {
 /// carry pending's `Exact` with what it counted: without it pending stops settling marks after the first
 /// rollback, silently, and the report loses its counts.
 #[test]
-fn a_rollback_keeps_pendings_exact() {
+fn a_rollback_keeps_the_pending_exact() {
     let state = replay_state();
     let mut old = Risex::new(state.clone()).with_exact(exact(state.contracts()));
     let held = old.exact.as_mut().unwrap();

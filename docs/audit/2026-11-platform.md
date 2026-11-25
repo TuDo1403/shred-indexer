@@ -1,6 +1,6 @@
 # Platform convergence, phase 1: the proofs
 
-Head `c922fed` (later commits are handoff docs), base `13ee848`. Apple M4, 10 cores, 32 GB, macOS; release builds; data under
+Head `c922fed` (later commits are handoff docs), base `13ee848`. Apple M4, 10 cores, 32 GB, macOS; release builds, except the nextest proofs, which ran in the test profile; data under
 `/Volumes/Cache/risex-proofdata`, built here from the archive RPC. The machine was shared: the one-minute load ran from 3 to 15 during the proofs.
 Reproduce: `docs/audit/2026-11-state-changes.md` section 7; `fixtures/replay/README.md`.
 

@@ -1,6 +1,10 @@
 //! The positions the reducer could not make exact, indexed from the replay of the log.
 
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use alloy::{
     primitives::{Address, B256, Log, U256, Uint, address},
@@ -10,9 +14,9 @@ use risex_abi::RisexEvents::PlaceOrder;
 use risex_history::{add_anchor, record_stop};
 use risex_index::{
     Index, IndexError, InexactMark, Pos, Table,
-    build::{BuildReport, build},
+    build::{BuildReport, build, build_index_with},
 };
-use risex_log::{LoggedBlock, Meta, OpenSegment};
+use risex_log::{LoggedBlock, Meta, OpenSegment, write_segment};
 use risex_source::{Block, TxLogs};
 use risex_state::{
     book::Book,
@@ -101,15 +105,16 @@ fn block(number: u64, owner: Option<u32>) -> Block {
     }
 }
 
-/// Seals blocks `first..=last` as one segment; the placements are those of `owners`.
+/// Seals blocks `first..=last` as one segment; the placements are those of `owners`. Written in one go: an
+/// open segment syncs at every block, which a test of thousands of blocks cannot wait for.
 fn segment(dir: &Path, first: u64, last: u64, owners: &[(u64, u32)]) {
-    let mut open = OpenSegment::open(dir, &meta()).expect("open segment");
-    for n in first..=last {
-        let owner = owners.iter().find(|o| o.0 == n).map(|o| o.1);
-        open.append(&LoggedBlock::from_block(&block(n, owner), &meta().tracked))
-            .expect("append");
-    }
-    open.seal(3).expect("seal");
+    let blocks: Vec<_> = (first..=last)
+        .map(|n| {
+            let owner = owners.iter().find(|o| o.0 == n).map(|o| o.1);
+            LoggedBlock::from_block(&block(n, owner), &meta().tracked)
+        })
+        .collect();
+    write_segment(dir, &meta(), &blocks, 3).expect("segment");
 }
 
 fn anchor(dir: &Path, at: u64) {
@@ -371,4 +376,190 @@ fn a_reducer_error_leaves_no_changes_past_coverage() {
     assert!(seen > 0);
     assert!(index.header(102).expect("header").is_some());
     assert!(index.header(103).expect("header").is_none());
+}
+
+/// One state range over one sealed segment of 2,500 blocks (two full `inex` batches and a part), with the
+/// placements `owners`. An owner places once: its order id is the same every time.
+fn long_log(dir: &Path, owners: &[(u64, u32)]) {
+    segment(dir, 101, 2600, owners);
+    anchor(dir, 100);
+}
+
+/// A once-through build of `dir` on the open store `index`, calling `progress` after each `inex` batch.
+fn run_with(
+    index: &Index,
+    dir: &Path,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(&Index),
+) -> BuildReport {
+    build_index_with(index, dir, true, Duration::ZERO, stop, progress).expect("build")
+}
+
+fn open_index(dir: &Path) -> Index {
+    Index::open(&dir.join("index")).expect("index")
+}
+
+/// The sums that must not depend on where a build was interrupted.
+const fn sums(r: &BuildReport) -> [u64; 4] {
+    [r.inexact_blocks, r.inexact, r.changes, r.change_bytes]
+}
+
+#[test]
+fn a_stop_after_a_batch_ends_the_replay_there_and_a_resume_stores_the_same() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    long_log(dir.path(), &[(103, 7), (2550, 9)]);
+    let index = open_index(dir.path());
+    let stop = AtomicBool::new(false);
+    let first = run_with(&index, dir.path(), &stop, &mut |_| {
+        stop.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 1100)]
+    );
+    assert_eq!(first.inexact_blocks, 1000);
+
+    let second = run_with(&index, dir.path(), &AtomicBool::new(false), &mut |_| {});
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 2600)]
+    );
+
+    let whole_dir = tempfile::tempdir().expect("tempdir");
+    long_log(whole_dir.path(), &[(103, 7), (2550, 9)]);
+    let whole_index = open_index(whole_dir.path());
+    let whole = run_with(
+        &whole_index,
+        whole_dir.path(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    let summed: Vec<u64> = sums(&first)
+        .iter()
+        .zip(sums(&second))
+        .map(|(a, b)| a + b)
+        .collect();
+    assert_eq!(summed, sums(&whole));
+    assert_eq!(
+        index.inexact(9, 101, 2600).expect("resumed"),
+        whole_index.inexact(9, 101, 2600).expect("whole")
+    );
+}
+
+#[test]
+fn a_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    long_log(dir.path(), &[(103, 7)]);
+    let index = open_index(dir.path());
+    let (mut calls, mut seen) = (0, None);
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |index| {
+        calls += 1;
+        match calls {
+            1 => segment(dir.path(), 2601, 2610, &[(2605, 9)]),
+            2 => {
+                seen = Some((
+                    index.coverage(Table::Acct).expect("acct"),
+                    index.coverage(Table::Inex).expect("inex"),
+                ));
+            }
+            _ => {}
+        }
+    });
+    // The second batch's catch-up ran before the second report: the new segment has its event index while
+    // the replay has not reached the end of its own range.
+    assert_eq!(seen, Some((vec![(101, 2610)], vec![(101, 2100)])));
+    // The replay's range is what was sealed when it began.
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 2600)]
+    );
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |_| {});
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 2610)]
+    );
+    assert_eq!(
+        index.inexact(9, 2601, 2610).expect("marks"),
+        vec![mark(9, 2605)]
+    );
+}
+
+/// Review focus 1: a backfill writes an older gap's segment, so the new name is not the last of the list.
+#[test]
+fn an_older_segment_sealed_mid_replay_is_indexed_before_the_replay_ends() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    long_log(dir.path(), &[(103, 7), (2550, 9)]);
+    segment(dir.path(), 2700, 2710, &[]);
+    let index = open_index(dir.path());
+    let (mut calls, mut seen) = (0, None);
+    run_with(&index, dir.path(), &AtomicBool::new(false), &mut |index| {
+        calls += 1;
+        match calls {
+            1 => segment(dir.path(), 2601, 2699, &[]),
+            2 => seen = Some(index.coverage(Table::Acct).expect("acct")),
+            _ => {}
+        }
+    });
+    assert_eq!(seen, Some(vec![(101, 2710)]));
+}
+
+/// Review focus 2: the catch-up comes first, then the progress call, then the `stop` check.
+#[test]
+fn a_stop_with_a_new_segment_waiting_ends_the_replay_at_its_batch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    long_log(dir.path(), &[(103, 7), (2550, 9)]);
+    let index = open_index(dir.path());
+    let stop = AtomicBool::new(false);
+    run_with(&index, dir.path(), &stop, &mut |_| {
+        segment(dir.path(), 2601, 2610, &[]);
+        stop.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 1100)]
+    );
+}
+
+/// Review focus 4: a damaged segment found by the catch-up fails the build, as it fails the event pass at the
+/// top of a pass, so `serve` counts a failed pass. The `inex` batches already written stay.
+#[test]
+fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    long_log(dir.path(), &[(103, 7)]);
+    let index = open_index(dir.path());
+    let mut calls = 0;
+    let mut progress = |_: &Index| {
+        calls += 1;
+        if calls == 1 {
+            segment(dir.path(), 2601, 2610, &[]);
+            // Its name no longer says what its head says.
+            let segments = dir.path().join("segments");
+            std::fs::rename(
+                segments.join("2601-2610.rxl"),
+                segments.join("2601-2620.rxl"),
+            )
+            .expect("rename");
+        }
+    };
+    let result = build_index_with(
+        &index,
+        dir.path(),
+        true,
+        Duration::ZERO,
+        &AtomicBool::new(false),
+        &mut progress,
+    );
+    assert!(
+        matches!(result, Err(IndexError::Log(_))),
+        "the damaged segment is the build's error: {result:?}"
+    );
+    // Batch 2 was written before its catch-up met the damaged name; no batch follows.
+    assert_eq!(
+        index.coverage(Table::Inex).expect("coverage"),
+        [(101, 2100)]
+    );
+    assert_eq!(
+        index.coverage(Table::Acct).expect("coverage"),
+        [(101, 2600)]
+    );
 }

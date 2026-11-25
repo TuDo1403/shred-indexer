@@ -201,3 +201,51 @@ fn the_full_set_ends_with_the_time_the_plugin_was_last_told_and_before_one_the_s
     Plugin::<Risex>::time(&mut stale, 8, 1_700_000_006);
     assert!(extracted(&mut stale, &state, vec![]).is_empty());
 }
+
+/// The state with a second feed, named by a market too, whose id shares the first six bytes of another watched feed.
+fn with_shared_subject() -> (State, u16) {
+    let mut state = risex_testkit::replay_state();
+    let market = state
+        .markets()
+        .map(|(market, _)| market)
+        .find(|&market| {
+            state
+                .oracle()
+                .market(market)
+                .is_some_and(|m| m.index_feed.is_some())
+        })
+        .unwrap();
+    let first = state.oracle().market(market).unwrap().index_feed.unwrap();
+    let mut twin = first;
+    twin.0[31] ^= 1;
+    state.oracle_mut().feed_mut(twin).stork_timestamp_ns = 7;
+    state.oracle_mut().market_mut(market).mark_feed = Some(twin);
+    (state, market)
+}
+
+#[test]
+#[should_panic(expected = "share the alert subject")]
+fn two_watched_feeds_with_one_subject_end_the_start() {
+    let mut stale = Stale::from_options(None).unwrap();
+    full(&mut stale, &with_shared_subject().0);
+}
+
+#[test]
+fn the_refusal_names_both_feeds_and_is_made_at_the_start_only() {
+    let (state, market) = with_shared_subject();
+    let caught = std::panic::catch_unwind(|| {
+        full(&mut Stale::from_options(None).unwrap(), &state);
+    })
+    .unwrap_err();
+    let text = caught.downcast_ref::<String>().unwrap();
+    let m = state.oracle().market(market).unwrap();
+    let (a, b) = (m.index_feed.unwrap(), m.mark_feed.unwrap());
+    assert!(
+        text.contains(&a.to_string()) && text.contains(&b.to_string()),
+        "{text}"
+    );
+    // A rebuild in mid-run is not worth ending the run for: only the first full set is checked.
+    let mut stale = Stale::from_options(None).unwrap();
+    full(&mut stale, &risex_testkit::replay_state());
+    assert!(!full(&mut stale, &state).is_empty());
+}

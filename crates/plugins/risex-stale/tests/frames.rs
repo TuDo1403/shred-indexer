@@ -80,11 +80,15 @@ fn the_alert_is_a_page_named_for_the_feed_with_its_age_in_whole_seconds() {
             value: 99,
         }]
     );
-    // The subject is the first eight bytes of the id, as a number.
+    // The subject is the first six bytes of the id, as a number: the id's twelve leading hex digits, and so exact in a
+    // double (below 2^48).
     let mut bytes = [0u8; 32];
-    bytes[..8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 1, 2]);
-    bytes[8..].fill(0xff);
+    bytes[..6].copy_from_slice(&[0, 0, 0, 0, 1, 2]);
+    bytes[6..].fill(0xff);
     assert_eq!(subject(&B256::from(bytes)), 258);
+    bytes[..6].fill(0xff);
+    assert_eq!(subject(&B256::from(bytes)), (1 << 48) - 1);
+    assert_eq!(format!("{:012x}", subject(&id(0xab))), "abababababab");
 }
 
 #[test]

@@ -16,10 +16,16 @@ use log_proof::{Change, alerts, before, blocks, env, range, walk};
 use rise_source::Block;
 use risex_abi::ValueUpdate;
 use risex_dapp::{Risex, history::LABELS};
-use risex_stale::subject;
 use risex_state::state::State;
 
 const NS: i128 = 1_000_000_000;
+
+/// A feed's subject, as the plugin documents it and the oracle derives it: the first six bytes of the id as a number.
+fn subject(id: &B256) -> u64 {
+    id.0[..6]
+        .iter()
+        .fold(0, |n, byte| n << 8 | u64::from(*byte))
+}
 
 /// The transitions of `stork_stale` for a feed older than `max_age_s`, from the state at every block: each feed
 /// a market reads, its age in integers against the age, and what changed against the block before. The start state

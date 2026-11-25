@@ -9,12 +9,13 @@ use crate::extract::StaleRecord;
 
 const NS_PER_S: i128 = 1_000_000_000;
 
-/// A feed's alert subject: the first eight bytes of its price id, big-endian. A feed has no number of its own, and
-/// the id is 32 bytes; this is the id's leading hex digits, which tells the feeds apart (two of a hundred ids
-/// share them with a probability near 2^-52).
+/// A feed's alert subject: the first six bytes of its price id, big-endian. A feed has no number of its own, and the
+/// id is 32 bytes; this is the id's twelve leading hex digits as a number. Six bytes, not eight: a number up to 2^48 is
+/// exact in a double, which the tools that read `alerts.jsonl` and the gauge's label parse it as (JavaScript, jq before
+/// 1.7). `Stale::full` refuses a start in which two watched feeds share it.
 pub fn subject(id: &B256) -> u64 {
     let mut head = [0u8; 8];
-    head.copy_from_slice(&id[..8]);
+    head[2..].copy_from_slice(&id[..6]);
     u64::from_be_bytes(head)
 }
 

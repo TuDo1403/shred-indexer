@@ -7,7 +7,7 @@ use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
 use risex_abi::ValueUpdate;
 use risex_state::{state::State, touched::Touched};
 
-use crate::consume::StaleWorker;
+use crate::consume::{StaleWorker, subject};
 
 /// How old a feed may be before it is stale, when no option says: seconds.
 pub const DEFAULT_MAX_AGE_S: u64 = 60;
@@ -35,6 +35,8 @@ pub struct Stale {
     now: u64,
     /// The feeds a `ValueUpdate` named since the last extract, repeats included.
     noted: Vec<B256>,
+    /// The first `full` of the run was made, and its feeds were found to have subjects of their own.
+    started: bool,
 }
 
 impl Stale {
@@ -45,6 +47,7 @@ impl Stale {
             max_age_s: options.map_or(Ok(DEFAULT_MAX_AGE_S), max_age_s)?,
             now: 0,
             noted: Vec::new(),
+            started: false,
         })
     }
 
@@ -83,6 +86,27 @@ fn record(s: &State, id: B256) -> Option<StaleRecord> {
         id,
         timestamp_ns: oracle.feed(&id)?.stork_timestamp_ns,
     })
+}
+
+/// Ends the run at its start when two watched feeds share a subject (see `subject`): they would be one alert. The plugin
+/// is built before the state is read and has no way to say no after it, so the refusal is a panic with both ids. Only
+/// the first full set of a run is checked: a feed that comes later is not worth ending a run for.
+///
+/// # Panics
+/// When two of the feeds, which are in ascending order of id, have the same subject.
+fn refuse_shared_subjects(feeds: &[StaleRecord]) {
+    let ids = feeds.iter().filter_map(|record| match record {
+        StaleRecord::Feed { id, .. } => Some(id),
+        StaleRecord::Now(_) => None,
+    });
+    // Ascending ids are ascending subjects, so a pair that shares one is adjacent.
+    for (a, b) in ids.clone().zip(ids.skip(1)) {
+        assert!(
+            subject(a) != subject(b),
+            "stale: the feeds {a} and {b} share the alert subject {}, the first six bytes of their ids: one alert would stand for both",
+            subject(a)
+        );
+    }
 }
 
 impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
@@ -125,7 +149,11 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
             .flat_map(|m| [m.index_feed, m.mark_feed])
             .flatten()
             .collect();
-        out.extend(ids.into_iter().filter_map(|id| record(s, id)));
+        let feeds: Vec<StaleRecord> = ids.into_iter().filter_map(|id| record(s, id)).collect();
+        if !std::mem::replace(&mut self.started, true) {
+            refuse_shared_subjects(&feeds);
+        }
+        out.extend(feeds);
         // The time the worker was last told, or at the start of a run the time the state knows.
         out.push(StaleRecord::Now(if self.now == 0 {
             s.now()

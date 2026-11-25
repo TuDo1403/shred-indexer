@@ -37,6 +37,10 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
     );
     let contracts = emitters.contracts().unwrap();
     let tokens: Vec<(Address, u8)> = load_tokens(CONFIG.as_ref()).unwrap().into_iter().collect();
+    let slots: Vec<(Address, u64)> = tokens
+        .iter()
+        .map(|(token, _)| (*token, emitters.token_balance_slot(token).unwrap()))
+        .collect();
     let ctx = BootstrapCtx {
         import: ImportCtx {
             roots: &roots,
@@ -47,6 +51,7 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
         },
         contracts,
         tokens: &tokens,
+        balance_slots: &slots,
         relayers: &[],
     };
     let at = ImportAt {

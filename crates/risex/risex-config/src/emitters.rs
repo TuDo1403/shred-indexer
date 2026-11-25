@@ -17,6 +17,8 @@ struct File {
     emitters: BTreeMap<String, Address>,
     #[serde(default)]
     tokens: HashMap<Address, u8>,
+    #[serde(default)]
+    token_balances: HashMap<Address, u64>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +61,8 @@ pub struct Emitters {
     names: HashMap<Address, String>,
     /// The `[tokens]` of the file: emitters that are not ours, tracked for the one event the reducer reads.
     tokens: HashSet<Address>,
+    /// The `[token_balances]` of the file: the slot of each token's mapping of balances.
+    balance_slots: HashMap<Address, u64>,
 }
 
 impl Emitters {
@@ -90,6 +94,7 @@ impl Emitters {
             chain_id: file.chain_id,
             names,
             tokens: file.tokens.into_keys().collect(),
+            balance_slots: file.token_balances,
         })
     }
 
@@ -136,6 +141,12 @@ impl Emitters {
     /// emits that does not decode is not a reason to stop, as it is for the contracts the reducer implements.
     pub fn is_token(&self, address: &Address) -> bool {
         self.tokens.contains(address)
+    }
+
+    /// The slot of the `address => uint256` mapping where `token` keeps its holders' balances: the token's layout is
+    /// not in the layout files, so it is configuration. `None` for a token the config gives none.
+    pub fn token_balance_slot(&self, token: &Address) -> Option<u64> {
+        self.balance_slots.get(token).copied()
     }
 
     /// The configured name of `address`, if it is one of ours.

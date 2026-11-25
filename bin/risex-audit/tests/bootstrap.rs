@@ -12,11 +12,12 @@ use risex_audit::{
     bootstrap::{BootstrapCtx, ImportReport, import_state},
     import::{ImportCtx, MapStorage, Storage},
     layout::Layout,
-    locate::{Step, locate},
+    locate::{Step, locate, token_balance_slot},
     resolve::Roots,
 };
 use risex_state::{
     gaps::Gaps,
+    limits::{Bucket, Policy},
     position::{MarginMode, Position},
     state::{Contracts, CustomFee, FeeTier, Funding, State},
 };
@@ -30,6 +31,10 @@ const REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
 const FEE: &str = "risex.storage.shared.fee.Fee";
 const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
 const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
+const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
+const GUARD: &str = "risex.storage.collateral.Guard";
+/// The slot of the token's balance mapping: Circle's USDC keeps it at 9.
+const BALANCES_AT: u64 = 9;
 
 const C: Contracts = Contracts {
     perps_manager: Address::repeat_byte(0xa1),
@@ -230,6 +235,7 @@ impl Fixture {
 
     fn import_from(&self, storage: &mut impl Storage) -> eyre::Result<(State, ImportReport)> {
         let tokens = [(TOKEN, 6)];
+        let balance_slots = [(TOKEN, BALANCES_AT)];
         let relayers = [RELAYER];
         import_state(
             storage,
@@ -243,6 +249,7 @@ impl Fixture {
                 },
                 contracts: C,
                 tokens: &tokens,
+                balance_slots: &balance_slots,
                 relayers: &relayers,
             },
         )
@@ -267,6 +274,86 @@ const fn tier(maker: i16, taker: i16) -> FeeTier {
             is_set: true,
         },
     }
+}
+
+/// The manager's balance of the token is the entry of the token's own mapping, with the holder's blacklist flag
+/// in the word's top bit; the policy is the keeper's, the global bucket the manager's.
+#[test]
+fn the_managers_balance_of_a_token_the_keepers_policy_and_the_global_bucket_are_imported() {
+    let mut f = Fixture::new();
+    f.map.0.insert(
+        (TOKEN, token_balance_slot(C.collateral_manager, BALANCES_AT)),
+        U256::from(5_000_000) | (U256::from(1) << 255),
+    );
+    for (name, value) in [
+        ("tokenCapBps", 1_000),
+        ("globalCapBps", 1_500),
+        ("tokenWindowBlocks", 7_200),
+        ("globalWindowBlocks", 14_400),
+    ] {
+        f.put(
+            C.collateral_limit_keeper,
+            LIMIT_KEEPER,
+            &[Step::Member("policy"), Step::Member(name)],
+            U256::from(value),
+        );
+    }
+    for (name, value) in [("capacity", 1_050), ("refillPerBlock", 7), ("enabled", 1)] {
+        f.put(
+            C.collateral_manager,
+            GUARD,
+            &[Step::Member("globalBucket"), Step::Member(name)],
+            U256::from(value),
+        );
+    }
+    let (state, report) = f.import();
+    assert_eq!(state.manager_balance(&TOKEN), Some(U256::from(5_000_000)));
+    // 5 tokens of 6 decimals, in WAD.
+    let tvl = U256::from(5_000_000_000_000_000_000_u64);
+    assert_eq!(state.manager_tvl(), Some(tvl));
+    assert_eq!(report.manager_tvl, tvl);
+    assert_eq!(
+        state.limit_policy(),
+        Policy {
+            token_cap_bps: 1_000,
+            global_cap_bps: 1_500,
+            token_window_blocks: 7_200,
+            global_window_blocks: 14_400,
+        }
+    );
+    assert_eq!(
+        state.global_bucket(),
+        Some(Bucket {
+            enabled: true,
+            capacity: 1_050,
+            refill_per_block: 7,
+        })
+    );
+}
+
+/// A balance the import cannot place is no balance of zero: a token the config gives no slot for is refused.
+#[test]
+fn a_token_with_no_balance_slot_is_refused_naming_it() {
+    let f = Fixture::new();
+    let mut map = MapStorage(f.map.0.clone());
+    let error = import_state(
+        &mut map,
+        &BootstrapCtx {
+            import: ImportCtx {
+                roots: &f.roots,
+                layout: &f.layout,
+                orders_manager: C.orders_manager,
+                perps_manager: C.perps_manager,
+                account_registry: C.account_registry,
+            },
+            contracts: C,
+            tokens: &[(TOKEN, 6)],
+            balance_slots: &[],
+            relayers: &[],
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains(&TOKEN.to_string()), "{error}");
 }
 
 #[test]

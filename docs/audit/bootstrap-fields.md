@@ -45,6 +45,9 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Resting gaps | `TA.tradingAccountByMarketId[market][user].restingGaps` (1 slot) | `getRestingGaps` |
 | Active markets | `Portfolio.portfolioByUserId[user].crossMarkets` / `.isolatedMarkets` | raw |
 | Collateral balance | `shared.token.Token.balance[token][user]` in the collateral manager | raw |
+| Collateral manager's balance of a token | the token's own `balanceAndBlacklistStates[manager]` (Circle's USDC: mapping at slot 9, config `[token_balances]`), top bit cleared | `balanceOf(manager)` |
+| Limit keeper's policy | `collateral.LimitKeeper.policy` in the keeper | `getPolicy()` |
+| Global withdrawal bucket | `collateral.Guard.globalBucket`: `capacity`, `refillPerBlock`, `enabled` in the collateral manager | `getGlobalRateLimitState()` (the bucket as it is now, not as configured) |
 | Market open interest | `PerpsMarket.marketById[market].openInterest` | raw |
 | Market config | `PerpsMarket.marketById[market]` | not sampled; see the audit's "not covered" |
 | Funding accumulator and rate | `CompactFundingRate.marketState[market]` | `getFundingPayments(uint16)` |

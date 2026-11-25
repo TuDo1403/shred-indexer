@@ -13,11 +13,12 @@ use eyre::{WrapErr, ensure, eyre};
 use risex_layout::{
     decode::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
-        decode_position,
+        decode_position, decode_token_balance,
     },
-    locate::{Step, locate},
+    locate::{Step, locate, token_balance_slot},
 };
 use risex_state::{
+    limits::{Bucket, Policy},
     position::Position,
     state::{Contracts, FeeTier, State},
 };
@@ -31,8 +32,8 @@ use crate::{
         oracle_market_count, user_count,
     },
     ns::{
-        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, MARKET_BOOK, PERPS_MARKET, PORTFOLIO, TOKEN,
-        TRADING_ACCOUNT, key, signed,
+        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, MARKET_BOOK, PERPS_MARKET,
+        PORTFOLIO, TOKEN, TRADING_ACCOUNT, key, signed,
     },
     reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT, is_untrusted},
 };
@@ -53,6 +54,9 @@ pub struct BootstrapCtx<'a> {
     pub contracts: Contracts,
     /// Collateral tokens with their ERC-20 decimals.
     pub tokens: &'a [(Address, u8)],
+    /// The slot of each token's mapping of balances, which no layout file holds. A token with none is refused:
+    /// the manager's balance of it is the TVL the keeper reads, and zero is not a guess to make.
+    pub balance_slots: &'a [(Address, u64)],
     /// Addresses that may hold a relayer fee tier. The tiers are keyed by address, so storage cannot list
     /// them: the set comes from event history, and a relayer missing from it has no tier in the state.
     pub relayers: &'a [Address],
@@ -83,6 +87,8 @@ pub struct ImportReport {
     pub nonzero_positions: u64,
     /// Non-zero collateral balances.
     pub balances: u64,
+    /// The collateral manager's balances of the tokens at par, WAD: the TVL the limit keeper derives its limits from.
+    pub manager_tvl: U256,
     /// Markets imported with their order book.
     pub books: u16,
     /// Markets imported without one, with why its import failed.
@@ -386,6 +392,51 @@ pub fn import_state(
             }
         }
     }
+
+    // 4b. The collateral manager's balance of each token, which is the TVL, and the limits derived from it: the
+    //     keeper's policy and the manager's global bucket (the per-token buckets are not held).
+    for (token, _) in ctx.tokens {
+        let (_, mapping) = ctx
+            .balance_slots
+            .iter()
+            .find(|(held, _)| held == token)
+            .ok_or_else(|| eyre!("the config gives no balance slot for token {token}"))?;
+        let at = token_balance_slot(c.collateral_manager, *mapping);
+        let word = words(storage, *token, &[at])?[0];
+        state.set_manager_balance(*token, decode_token_balance(word));
+    }
+    report.manager_tvl = state
+        .manager_tvl()
+        .ok_or_else(|| eyre!("the collateral manager's balances do not sum"))?;
+    let policy = [
+        "tokenCapBps",
+        "globalCapBps",
+        "tokenWindowBlocks",
+        "globalWindowBlocks",
+    ]
+    .map(|name| vec![Step::Member("policy"), Step::Member(name)]);
+    let policy = members(
+        storage,
+        import,
+        c.collateral_limit_keeper,
+        LIMIT_KEEPER,
+        &policy,
+    )?;
+    // `members` cut each one to its width: the casts keep what is there.
+    state.set_limit_policy(Policy {
+        token_cap_bps: policy[0].to(),
+        global_cap_bps: policy[1].to(),
+        token_window_blocks: policy[2].to(),
+        global_window_blocks: policy[3].to(),
+    });
+    let bucket = ["capacity", "refillPerBlock", "enabled"]
+        .map(|name| vec![Step::Member("globalBucket"), Step::Member(name)]);
+    let bucket = members(storage, import, c.collateral_manager, GUARD, &bucket)?;
+    state.set_global_bucket(Bucket {
+        capacity: bucket[0].to(),
+        refill_per_block: bucket[1].to(),
+        enabled: !bucket[2].is_zero(),
+    });
 
     // 5. Fee tiers of the perps protocol.
     let defaults = ["defaultMakerFeeBps", "defaultTakerFeeBps"]

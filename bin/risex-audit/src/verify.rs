@@ -755,6 +755,7 @@ mod tests {
                 },
                 contracts: c,
                 tokens: &[],
+                balance_slots: &[],
                 relayers: &[],
             },
         )

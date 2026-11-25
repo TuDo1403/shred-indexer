@@ -31,6 +31,7 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 - `Emitters`: the `chain_id` and the `[emitters]` table (`name = "0x…"`), held as `address -> name`.
   - `name(&Address) -> Option<&str>`: the per-log lookup; the map is keyed for it.
   - `address(name) -> Option<Address>`: a scan over the map.
+  - `token_balance_slot(&Address) -> Option<u64>`: the slot of a token's balance mapping, from `[token_balances]`.
   - `is_token(&Address) -> bool`: whether the address is in `[tokens]`: a collateral token is tracked for its
     transfers, and a log of it that does not decode is not a cause to stop.
   - `addresses() -> Vec<Address>`: every tracked address, ascending, so the list is the same on every start.
@@ -53,8 +54,8 @@ covers, and keeps nothing between calls: each loader returns a value or a `Confi
 
 ## How it works
 
-1. `Emitters::load` reads the file and calls `parse`. `parse` deserializes `chain_id`, `emitters` and the
-   addresses of `[tokens]`, then inserts each `(address, name)`; an address seen
+1. `Emitters::load` reads the file and calls `parse`. `parse` deserializes `chain_id`, `emitters`, the
+   addresses of `[tokens]` and `[token_balances]`, then inserts each `(address, name)`; an address seen
    twice is `DuplicateAddress`.
 2. `load_tokens` reads the same file again and deserializes only `[tokens]`.
 3. `Versions::load` reads the versions file and calls `parse` with the `Emitters`. Each `[[version]]`

@@ -28,12 +28,15 @@ there). The `bootstrap` command stays in `risex-audit` and is now a thin caller.
 | `src/rpc.rs` | `RpcStorage` and its `Route` (`Override`, or batches of 100, 32 in flight), the sizing and fallback rules, the words remembered for later calls to be checked against, and `retry`. |
 | `src/reader.rs` | The override route: `READER_CODE` (26 bytes, assembly in its doc), the calldata codec, and `read_words`: calls of 50,000 slots, 16 at a time, each retried, timed out and spot-checked. |
 | `src/state.rs` | `import_state`: every field of `State` at the storage's block; `ImportReport`; `Patient`, which retries a failed read for up to an hour. |
-| `src/ns.rs` | The ten storage namespace names, `key` and `signed`. |
+| `src/ns.rs` | The twelve storage namespace names, `key` and `signed`. |
 
 ## Limits
 
 - Relayer fee tiers are keyed by address and storage cannot list them: only the addresses given in
   `BootstrapCtx::relayers` are read.
+- A token's balance mapping is in no layout file: `BootstrapCtx::balance_slots` gives its slot (`config/mainnet.toml`
+  `[token_balances]`), and a token without one is refused. The manager's balance of it is the TVL the limit keeper
+  reads (`ImportReport::manager_tvl`); the per-token rate-limit buckets are not imported.
 - Positions are found by the second position word of every (market, user): 54 markets by about 25,000 users
   is about 1.35 million reads, and about 13,500 of the import's 30,400 requests (docs/audit/2026-11-bootstrap-shadow.md).
 - The batch route takes 115 to 1,308 s measured, set by how fast the archive node answers a batch, and is at

@@ -22,6 +22,10 @@ pub const PORTFOLIO: &str = "risex.storage.perps.portfolio.Portfolio";
 pub const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
 /// The perps oracle's market count and feed ids.
 pub const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
+/// The collateral manager's rate-limit buckets.
+pub const GUARD: &str = "risex.storage.collateral.Guard";
+/// The limit keeper's manager and policy.
+pub const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
 /// An oracle feed.
 pub const FEEDS: &str = "risex.storage.oracles.Feed";
 

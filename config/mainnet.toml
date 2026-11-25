@@ -29,3 +29,10 @@ usdc_e             = "0xe436820ba0c69702c1d3e601d421c0ef38262739"
 # deposit and withdrawal amounts are in the token's own units.
 [tokens]
 "0xe436820ba0c69702c1d3e601d421c0ef38262739" = 6  # USDC.e
+
+# Where each collateral token keeps its holders' balances: the slot of its `address => uint256` mapping. No layout
+# file holds a token's storage. Circle's USDC keeps a balance with the holder's blacklist flag in the word's top bit
+# (`balanceAndBlacklistStates`): the collateral manager's entry at block 27,983,993 is 21,515,633,895,932, which
+# `balanceOf` returns too. The manager's balance of each token is the TVL the limit keeper reads.
+[token_balances]
+"0xe436820ba0c69702c1d3e601d421c0ef38262739" = 9  # USDC.e

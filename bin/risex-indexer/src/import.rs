@@ -183,6 +183,10 @@ pub async fn import_at_tip(
     let (roots, layout) = (Roots::load(files.roots)?, Layout::load(files.layout)?);
     let contracts = emitters.contracts()?;
     let tokens: Vec<(Address, u8)> = load_tokens(config)?.into_iter().collect();
+    let balance_slots: Vec<(Address, u64)> = tokens
+        .iter()
+        .filter_map(|(token, _)| Some((*token, emitters.token_balance_slot(token)?)))
+        .collect();
     let relayers = match files.relayers {
         Some(path) => read_relayers(path)?,
         None => {
@@ -200,6 +204,7 @@ pub async fn import_at_tip(
         },
         contracts,
         tokens: &tokens,
+        balance_slots: &balance_slots,
         relayers: &relayers,
     };
     let started = Instant::now();

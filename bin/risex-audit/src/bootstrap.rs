@@ -43,6 +43,10 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     let token_decimals = load_tokens(&args.chain.config)?;
     let contracts = VerifyCtx::new(&roots, &layout, &emitters, &token_decimals)?.contracts;
     let tokens: Vec<(Address, u8)> = token_decimals.iter().map(|(t, d)| (*t, *d)).collect();
+    let balance_slots: Vec<(Address, u64)> = tokens
+        .iter()
+        .filter_map(|(token, _)| Some((*token, emitters.token_balance_slot(token)?)))
+        .collect();
     let relayers = match &args.relayers {
         Some(path) => read_relayers(path)?,
         None => Vec::new(),
@@ -69,6 +73,7 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
         },
         contracts,
         tokens: &tokens,
+        balance_slots: &balance_slots,
         relayers: &relayers,
     };
     let (state, mut report) = import_state(&mut storage, &ctx)?;

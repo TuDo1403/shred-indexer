@@ -1,0 +1,20 @@
+[package]
+name = "risex-drift"
+description = "The book-drift alert as a plugin: a warning while a market's impact mid has been far from its index price for a set number of blocks"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std"] }
+rise-plugin.workspace = true
+risex-state.workspace = true
+
+[dev-dependencies]
+rise-source.workspace = true
+risex-dapp.workspace = true
+risex-testkit.workspace = true

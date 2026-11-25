@@ -94,18 +94,18 @@ fn every_settlement_has_an_earlier_intent_and_no_intent_names_a_settled_interval
         previous = ts;
     }
 
-    // Each intent by its key, with the block it was raised at (the first, were a key ever raised twice).
+    // Every intent line with the block it was raised at, and each key with the first of them.
     let intents = std::fs::read_to_string(out.path().join("intents.jsonl")).unwrap_or_default();
     let mut raised: HashMap<B256, u64> = HashMap::new();
-    let mut count = 0;
+    let mut lines: Vec<(B256, u64)> = Vec::new();
     for line in intents.lines() {
         let line: serde_json::Value = serde_json::from_str(line).unwrap();
         let key: B256 = line["key"].as_str().unwrap().parse().unwrap();
-        raised
-            .entry(key)
-            .or_insert_with(|| line["at"]["block"].as_u64().unwrap());
-        count += 1;
+        let block = line["at"]["block"].as_u64().unwrap();
+        raised.entry(key).or_insert(block);
+        lines.push((key, block));
     }
+    let count = lines.len();
 
     // Every settlement has an intent for its market and interval, raised in an earlier block.
     let mut unannounced = Vec::new();
@@ -123,14 +123,15 @@ fn every_settlement_has_an_earlier_intent_and_no_intent_names_a_settled_interval
             )),
         }
     }
-    // No intent was raised for an interval a settlement had already closed at or before the intent's block.
+    // No intent line, a key raised again included, is for an interval a settlement had already closed at or
+    // before its block.
     let settled_at: HashMap<B256, u64> = settled
         .iter()
         .map(|s| (interval_key(s.market, s.end), s.block))
         .collect();
-    let stale: Vec<_> = raised
+    let stale: Vec<_> = lines
         .iter()
-        .filter(|(key, block)| settled_at.get(*key).is_some_and(|at| at <= block))
+        .filter(|(key, block)| settled_at.get(key).is_some_and(|at| at <= block))
         .collect();
 
     leads.sort_unstable();

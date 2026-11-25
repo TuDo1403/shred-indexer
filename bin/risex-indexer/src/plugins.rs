@@ -12,6 +12,7 @@ use rise_engine::{
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
 use risex_dapp::Risex;
+use risex_delist::Delist;
 use risex_drift::Drift;
 use risex_funding::Funding;
 use risex_stale::Stale;
@@ -100,8 +101,18 @@ pub const DRIFT: Entry = Entry {
     },
 };
 
+/// The delist keeper: one worker, which raises the intents to settle what is left in a delisted market, in batches.
+pub const DELIST: Entry = Entry {
+    name: "delist",
+    options: |options| Delist::from_options(Some(options)).map(drop),
+    build: |options, _| {
+        let delist = Delist::from_options(options).map_err(|why| eyre::eyre!("delist: {why}"))?;
+        Ok(Box::new(Slot::<Risex, Delist>::new(delist, one_worker())))
+    },
+};
+
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK, FUNDING, STALE, DRIFT];
+pub const TABLE: &[Entry] = &[RISK, FUNDING, STALE, DRIFT, DELIST];
 
 /// A `--plugin` as typed, `name` or `name:options`, in its two parts.
 fn split(spec: &str) -> (&str, Option<&str>) {
@@ -267,7 +278,8 @@ mod tests {
                 && unknown.contains("risk")
                 && unknown.contains("funding")
                 && unknown.contains("stale")
-                && unknown.contains("drift"),
+                && unknown.contains("drift")
+                && unknown.contains("delist"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -352,6 +364,20 @@ mod tests {
         assert!(parse("drift:speed=1").unwrap_err().contains("speed"));
         let refused = plugins(&given("drift:blocks=0"), None).err().unwrap();
         assert!(refused.to_string().contains("blocks"), "{refused}");
+    }
+
+    #[test]
+    fn delist_takes_its_batch_and_refuses_anything_else_naming_the_option() {
+        let given = |spec: &str| vec![spec.to_owned()];
+        for ok in ["delist", "delist:batch=1", "delist:batch=50"] {
+            assert_eq!(parse(ok), Ok(ok.to_owned()));
+            let built = plugins(&given(ok), None).unwrap().unwrap();
+            assert!(!built.hosted[0].critical());
+        }
+        assert!(parse("delist:batch=0").unwrap_err().contains("batch"));
+        assert!(parse("delist:size=3").unwrap_err().contains("size"));
+        let refused = plugins(&given("delist:batch=0"), None).err().unwrap();
+        assert!(refused.to_string().contains("batch"), "{refused}");
     }
 
     #[test]

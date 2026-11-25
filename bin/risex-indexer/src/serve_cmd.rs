@@ -114,7 +114,8 @@ pub(crate) struct ServeArgs {
     /// `MONITOR__ENABLED` turns on, `funding` asks for each market's funding to be settled once its hour has passed
     /// (dry-run: `intents.jsonl`), `stale` alerts (`alerts.jsonl`) while a Stork feed is older than
     /// `stale:max_age_s=N` seconds (60), and `drift` alerts while a market's impact mid keeps more than
-    /// `drift:raise_bps=N` (100) basis points from its index.
+    /// `drift:raise_bps=N` (100) basis points from its index; `delist` asks for the positions left in a delisted
+    /// market to be settled (dry-run: `intents.jsonl`), `delist:batch=N` users (50) at a time.
     /// Unset: none beyond that.
     #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_parser = given)]
     pub(crate) plugins_enabled: Vec<Given>,

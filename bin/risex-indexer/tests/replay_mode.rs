@@ -12,9 +12,11 @@ use std::{
 };
 
 use common::{monitor_options, units};
-use rise_engine::replay::run_range;
+use rise_engine::replay::{run_from, run_range};
+use rise_plugin::Dapp;
 use risex_dapp::{Risex, history::LABELS};
-use risex_testkit::{FIRST, reference_units};
+use risex_state::state::State;
+use risex_testkit::{FIRST, reference_units, replay_blocks, replay_state};
 
 fn fixture() -> &'static Path {
     Path::new(concat!(
@@ -235,4 +237,46 @@ fn a_replay_tells_the_host_each_block_is_sealed_so_a_rollback_at_its_end_publish
         "a rollback published {} records again",
         rolled_back - replayed
     );
+}
+
+/// The fixture's start state with every account that holds a position stripped of its collateral: after the
+/// fixture's blocks many of them are unhealthy, which the fixture as recorded never has.
+fn stripped_start() -> State {
+    let mut state = replay_state();
+    let holders: std::collections::BTreeSet<u32> =
+        state.positions().map(|((_, user), _)| user).collect();
+    let balances: Vec<_> = state
+        .balances()
+        .filter(|((_, user), _)| holders.contains(user))
+        .map(|((token, user), _)| (token, user))
+        .collect();
+    for (token, user) in balances {
+        state.set_balance(token, user, alloy::primitives::I256::ZERO);
+    }
+    state
+}
+
+/// The units of the replay's workers at `B` are the ones the full pass finds from the same start and blocks, and
+/// there are some: a replay that stopped early or skipped a block gives other units.
+#[test]
+fn replaying_a_start_with_unhealthy_accounts_ends_with_the_units_of_the_full_pass() {
+    let out = tempfile::tempdir().unwrap();
+    let blocks = replay_blocks(100);
+    let mut reference = Risex::new(stripped_start());
+    for block in &blocks {
+        rise_history::apply_block(&mut reference, block, None);
+    }
+    let want = reference_units(reference.state(), true);
+    assert!(want.len() > 10, "{} unhealthy units at the end", want.len());
+    let plugins = monitor_options().plugins().unwrap();
+    let mut host = run_from::<Risex>(
+        stripped_start(),
+        FIRST - 1,
+        blocks.into_iter().map(Ok),
+        plugins,
+        out.path(),
+    )
+    .unwrap();
+    assert_eq!(units(&mut host), want);
+    host.finish_into(out.path()).unwrap();
 }

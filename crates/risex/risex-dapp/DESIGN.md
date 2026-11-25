@@ -23,7 +23,7 @@ without linking the service (`cargo tree -p risex-audit -e normal` lists no `ris
 |---|---|
 | `src/risex.rs` | `Risex`: a `State` behind `rise_order::Apply` and `Dapp`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets. |
 | `src/exact.rs` | `Exact`: sets the marks `Risex` raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map. |
-| `src/history.rs` | The event-log history for RISEx: the `History` alias, `open` (pairs the reducer with `REDUCED_TAGS`), `apply_block_reporting` with `BlockReport`, `InexactAt`. The history tests are `tests/history_*.rs`. |
+| `src/history.rs` | The event-log history for RISEx: the `History` alias, `open` (pairs the reducer with `REDUCED_TAGS`), `apply_block_reporting` and `apply_block_observed` (a hook on the state between transactions) with `BlockReport`, `InexactAt`. The history tests are `tests/history_*.rs`. |
 | `src/jsonl.rs` | `write_jsonl`: rows to a JSON-lines file, replacing it. |
 
 ## Invariants (carried over from `bin/risex-indexer/DESIGN.md`)

@@ -12,8 +12,8 @@ query takes a range. The system around it is described in
 ## Boundaries
 
 - **Depends on** (`Cargo.toml`): `rocksdb`; `rise-log` (`Reader`); `risex-abi` (`decode_raw`, `Event`);
-  `rise-history` (`anchors_dir`, `Coverage`), `risex-dapp` (`history::History`, `apply_block_reporting`); `risex-state` (`Inexact`, order id
-  types); `rise-store` (`read_compatible`, for an anchor's registry); `alloy` primitives, `serde`, `thiserror`, `tracing`.
+  `rise-history` (`anchors_dir`, `Coverage`), `risex-dapp` (`history::History`, `apply_block_observed`); `risex-state` (`Inexact`, `Touched`, order id
+  types); `risex-views` (`account_record`, `market_row`); `rise-store` (`read_compatible`, for an anchor's registry); `alloy` primitives, `serde`, `thiserror`, `tracing`.
 - **Used by**: `bin/risex-indexer/src/main.rs` (the `index` subcommand runs `build::build` on a blocking
   task); `bin/risex-audit/src/index.rs` (`stat`, `account`, `tx`, `check`).
 - **I/O and threads**: the crate starts no thread. One process writes through `Index::open`; any number of
@@ -98,7 +98,8 @@ prefix extractor (4, 8, 4, 4 and 20 bytes) with a prefix bloom filter (`cf_optio
    that names one account twice counts once); for an address with no user id yet, a `pend` entry.
 6. `Index::write` adds the coverage of `acct`, `txh` and `kind` for the range to the same batch.
 7. `index_inexact` then replays, inside each state range and its sealed part, from
-   `History::state_at(from - 1)` with `apply_block_reporting`, writing `inex` marks and `inex` coverage in
+   `History::state_at(from - 1)` with `apply_block_observed`, writing `inex` marks, the stored changes of
+   `history.rs` (`Recorder`, from the state's touched lists) and `inex` coverage in
    batches of 1,000 blocks (`INEX_BATCH`). The anchor's own block is excluded.
 8. With `once`, or when `stop` is set, `finish` flushes the memtables and reports the blocks still
    uncovered. Otherwise the loop waits `idle` and lists again.

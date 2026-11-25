@@ -621,6 +621,15 @@ where
                 }
             }
         }
+        if let Some(out) = into.out.take() {
+            for (index, worker) in workers.iter_mut().enumerate() {
+                if let Err(error) = worker.finish(&out) {
+                    into.failed
+                        .push(format!("{} worker {index}: {error}", P::NAME));
+                }
+            }
+            into.out = Some(out);
+        }
         if let Some(figures) = self.figures {
             into.figures(figures(&self.plugin, &workers));
         }

@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::{
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -96,6 +97,15 @@ impl Worker for Watcher {
             Frame::Time { .. } => "time".into(),
         });
     }
+
+    /// What the worker saw, written where it is told to.
+    fn finish(&mut self, out: &Path) -> std::io::Result<()> {
+        std::fs::write(out.join("end"), seen_text(&self.seen))
+    }
+}
+
+fn seen_text(seen: &Seen) -> String {
+    seen.lock().unwrap().join("\n")
 }
 
 impl<const CRITICAL: bool> Plugin<Counter> for Toy<CRITICAL> {
@@ -748,4 +758,27 @@ fn a_start_judges_its_intents_at_the_block_it_starts_on() {
         alerts.iter().all(|line| line["at"]["block"] == 150),
         "{alerts:?}"
     );
+}
+
+#[test]
+fn finish_into_has_each_worker_write_what_it_holds_once_it_has_taken_everything() {
+    let (mut host, mut dapp, _) = started::<true>(1);
+    tx(&mut dapp, &mut host, 1, 0);
+    let out = tempfile::tempdir().unwrap();
+    host.finish_into(out.path()).unwrap();
+    let written = std::fs::read_to_string(out.path().join("end")).unwrap();
+    // The record and its commit were taken before the worker was told to finish.
+    assert!(written.ends_with("record 1\ncommit 1.0"), "{written}");
+}
+
+#[test]
+fn a_worker_that_cannot_write_its_end_output_is_named_and_the_run_still_ends() {
+    let (mut host, mut dapp, _) = started::<true>(1);
+    tx(&mut dapp, &mut host, 1, 0);
+    let out = tempfile::tempdir().unwrap();
+    let error = host
+        .finish_into(&out.path().join("missing"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("toy worker 0"), "{error}");
 }

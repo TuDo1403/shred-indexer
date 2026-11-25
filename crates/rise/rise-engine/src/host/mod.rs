@@ -18,7 +18,13 @@ mod health;
 mod outbox;
 mod runner;
 
-use std::{any::Any, collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 use rise_plugin::{At, Dapp, Plugin, TxView};
 use rise_source::TxLogs;
@@ -93,6 +99,10 @@ pub struct Totals {
     check: Histogram,
     publish: Histogram,
     stamps: Vec<Stamp>,
+    /// Where each worker writes its end output (`Worker::finish`); none: it writes none.
+    out: Option<PathBuf>,
+    /// The workers whose end output could not be written, as a line each.
+    failed: Vec<String>,
 }
 
 impl Totals {
@@ -568,8 +578,29 @@ impl<D: Dapp> Host<D> {
     }
 
     /// Ends the host: the workers and then the consumers take what is queued, and the counts are returned.
-    pub fn finish(mut self) -> HostReport {
-        let mut totals = Totals::default();
+    pub fn finish(self) -> HostReport {
+        self.finish_with(Totals::default()).0
+    }
+
+    /// [`Host::finish`], and each worker, once it has taken everything, writes its end output under `out`
+    /// (`Worker::finish`). The run is not over when one could not: every worker is still ended and the
+    /// consumers still take what is queued, and the error names each that failed. Only a replay ends this way:
+    /// a live run's workers write what they raise through the consumer, as they go.
+    pub fn finish_into(self, out: &Path) -> eyre::Result<HostReport> {
+        let (report, failed) = self.finish_with(Totals {
+            out: Some(out.to_path_buf()),
+            ..Totals::default()
+        });
+        eyre::ensure!(
+            failed.is_empty(),
+            "ending the workers under {}: {}",
+            out.display(),
+            failed.join("; ")
+        );
+        Ok(report)
+    }
+
+    fn finish_with(mut self, mut totals: Totals) -> (HostReport, Vec<String>) {
         for slot in std::mem::take(&mut self.slots) {
             slot.finish(&mut totals);
         }
@@ -578,6 +609,8 @@ impl<D: Dapp> Host<D> {
             check,
             publish,
             stamps,
+            out: _,
+            failed,
         } = totals;
         (
             report.flushes,
@@ -591,6 +624,6 @@ impl<D: Dapp> Host<D> {
         report.publish = publish.summary();
         report.check = check.summary();
         report.shred_to_verdict = verdicts(stamps).summary();
-        report
+        (report, failed)
     }
 }

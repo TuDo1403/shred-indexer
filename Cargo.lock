@@ -4027,6 +4027,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-airdrop"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+]
+
+[[package]]
 name = "risex-api"
 version = "0.1.0"
 dependencies = [

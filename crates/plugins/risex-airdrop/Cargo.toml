@@ -1,0 +1,13 @@
+[package]
+name = "risex-airdrop"
+description = "The airdrop as a replay-only plugin: each user's time-weighted balance of a token over a range, and the Merkle tree of the amounts"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "sol-types"] }

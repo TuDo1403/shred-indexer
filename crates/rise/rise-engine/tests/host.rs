@@ -164,6 +164,7 @@ fn started<const C: bool>(batch: usize) -> (Host<Counter>, Counter, Seen) {
             batch,
             effects: None,
             block: 0,
+            lossless: false,
         },
         &mut dapp,
     )
@@ -271,6 +272,7 @@ fn a_worker_thread_is_told_the_time_before_its_commit() {
             batch: 1,
             effects: None,
             block: 0,
+            lossless: false,
         },
         &mut dapp,
     )
@@ -352,6 +354,7 @@ fn dying<const C: bool>() -> (Host<Counter>, Counter, Seen) {
             batch: 1,
             effects: None,
             block: 0,
+            lossless: false,
         },
         &mut dapp,
     )
@@ -398,6 +401,7 @@ fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
             batch: 1,
             effects: None,
             block: 0,
+            lossless: false,
         },
         &mut dapp,
     )
@@ -565,6 +569,7 @@ fn raising(dir: &std::path::Path, count: u64, block: u64) -> (Host<Counter>, Cou
         batch: 1,
         effects: Some(dir.to_path_buf()),
         block,
+        lossless: false,
     };
     let host = Host::start(vec![Box::new(slot)], &options, &mut dapp).unwrap();
     (host, dapp)
@@ -729,6 +734,7 @@ fn one_plugins_full_set_leaves_another_plugins_alerts_on() {
         batch: 1,
         effects: Some(dir.path().to_path_buf()),
         block: 0,
+        lossless: false,
     };
     let plugins: Vec<Box<dyn rise_engine::host::Hosted<Counter>>> = vec![
         Box::new(Slot::<Counter, _>::new(Raising, self::options(1))),

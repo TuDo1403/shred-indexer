@@ -103,6 +103,8 @@ pub fn run_from<D: Dapp>(
     // The intents the start's records raise are judged at the block the state is of.
     plugins.options.effects = Some(out.to_path_buf());
     plugins.options.block = at;
+    // A replay has no deadline, and its rows feed what is proved from them: none may be dropped.
+    plugins.options.lossless = true;
     std::fs::create_dir_all(out).wrap_err_with(|| format!("creating {}", out.display()))?;
     let mut host = Host::start(plugins.hosted, &plugins.options, &mut d)?;
     let mut count = 0_u64;

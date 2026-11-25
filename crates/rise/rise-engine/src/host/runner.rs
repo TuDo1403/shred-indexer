@@ -346,6 +346,7 @@ where
         state: &D::State,
         live: &Arc<Live>,
         effects: &Arc<Dispatch>,
+        lossless: bool,
     ) -> eyre::Result<()> {
         let options = self.options.clone();
         eyre::ensure!(options.workers > 0, "{} needs at least one worker", P::NAME);
@@ -373,7 +374,8 @@ where
                 .spawn(move || consume(&taken, out, hold.as_deref(), &effects))?,
         );
         for index in 0..options.workers {
-            let outbox = Outbox::new(P::NAME, index, queue.clone(), Arc::clone(live));
+            let mut outbox = Outbox::new(P::NAME, index, queue.clone(), Arc::clone(live));
+            outbox.lossless = lossless;
             let worker = self.plugin.worker();
             self.workers.push(if options.workers == 1 {
                 Runner::Direct(Box::new(Direct {

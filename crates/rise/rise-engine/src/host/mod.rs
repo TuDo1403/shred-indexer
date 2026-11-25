@@ -56,6 +56,10 @@ pub struct HostOptions {
     /// The block of the state the host starts on: what the start's effects are judged and written at, since the
     /// start's own position says 0.
     pub block: u64,
+    /// A full queue of a consumer makes the worker wait for it, where it otherwise drops the message and sends
+    /// the full set at the next. For a run with no deadline whose output must not depend on timing: a replay.
+    /// Workers on threads still drop frames when their own queue is full, so it is meant for direct ones.
+    pub lossless: bool,
 }
 
 /// What a plugin's workers are told besides the records.
@@ -166,6 +170,7 @@ pub trait Hosted<D: Dapp>: Send + 'static {
         state: &D::State,
         live: &Arc<Live>,
         effects: &Arc<Dispatch>,
+        lossless: bool,
     ) -> eyre::Result<()>;
     /// A transaction was applied.
     fn note(&mut self, tx: &TxView<'_, D>);
@@ -320,7 +325,7 @@ impl<D: Dapp> Host<D> {
         ));
         d.report_touched(true);
         for plugin in &mut plugins {
-            plugin.start(d.state(), &live, &effects)?;
+            plugin.start(d.state(), &live, &effects, options.lossless)?;
             plugin.sync();
         }
         Ok(Self {

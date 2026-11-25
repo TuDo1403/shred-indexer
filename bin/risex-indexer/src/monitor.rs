@@ -68,6 +68,7 @@ impl MonitorOptions {
                 batch: self.batch,
                 effects: None,
                 block: 0,
+                lossless: false,
             },
         })
     }

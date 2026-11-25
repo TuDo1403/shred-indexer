@@ -306,3 +306,53 @@ fn an_out_inside_the_log_directory_is_refused() {
     let out = tempfile::tempdir().unwrap();
     run_range::<Risex>(log.path(), LABELS, FIRST, FIRST + 3, plugins, out.path()).unwrap();
 }
+
+/// A consumer that is slow does not make a replay drop rows: with a queue of one message and the consumer held,
+/// the replay stalls on it, and once it is let go every change the workers found is a row the consumer took.
+#[test]
+fn a_replay_with_a_full_consumer_queue_waits_and_loses_no_row() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    const BLOCKS: usize = 30;
+    let hold = Arc::new(Mutex::new(()));
+    let held = hold.lock().unwrap();
+    let options = risex_indexer::monitor::MonitorOptions {
+        queue: 1,
+        hold: Some(Arc::clone(&hold)),
+        ..monitor_options()
+    };
+    // How many blocks the replay has taken from its source.
+    let taken = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&taken);
+    let replay = std::thread::spawn(move || {
+        let out = tempfile::tempdir().unwrap();
+        let blocks = replay_blocks(BLOCKS).into_iter().map(move |block| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Ok(block)
+        });
+        let plugins = options.plugins().unwrap();
+        let host = run_from::<Risex>(stripped_start(), FIRST - 1, blocks, plugins, out.path());
+        host.unwrap().finish_into(out.path()).unwrap()
+    });
+    // Until it has stood still for half a second: blocked on the consumer, or past its last block.
+    let (mut last, mut still) = (usize::MAX, 0);
+    while still < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let now = taken.load(Ordering::Relaxed);
+        still = if now == last && now > 0 { still + 1 } else { 0 };
+        last = now;
+    }
+    assert!(
+        last < BLOCKS,
+        "the replay took all {last} blocks past a consumer that was held"
+    );
+    drop(held);
+    let report = replay.join().unwrap();
+    let changes = common::risk(&report).changes;
+    assert!(changes > 10, "{changes} changes");
+    assert_eq!(report.queue_overflows, 0);
+    assert_eq!(report.consumed.rows, changes);
+    assert!(report.healthy());
+}

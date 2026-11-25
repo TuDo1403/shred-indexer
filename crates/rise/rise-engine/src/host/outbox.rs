@@ -55,6 +55,8 @@ pub(super) struct Outbox<O> {
     pub(super) suspect_periods: u64,
     pub(super) messages: u64,
     pub(super) overflows: u64,
+    /// A full queue is waited for, not dropped into (see `HostOptions::lossless`).
+    pub(super) lossless: bool,
     /// The consumer's queue is closed: its thread ended.
     pub(super) consumer_gone: bool,
     /// The worker was sent a frame since its last commit: only such a commit is a check, and a verdict.
@@ -85,6 +87,7 @@ impl<O> Outbox<O> {
             suspect_periods: 0,
             messages: 0,
             overflows: 0,
+            lossless: false,
             consumer_gone: false,
             touched: false,
             check: Histogram::default(),
@@ -173,8 +176,16 @@ impl<O> Outbox<O> {
         });
     }
 
-    /// Never waits: a full queue drops the message and the next one is the full set.
+    /// Never waits: a full queue drops the message and the next one is the full set. A lossless outbox waits
+    /// for the consumer instead.
     fn push(&mut self, message: Rows<O>) {
+        if self.lossless {
+            match self.queue.send(message) {
+                Ok(()) => self.messages += 1,
+                Err(_) => self.consumer_gone = true,
+            }
+            return;
+        }
         match self.queue.try_send(message) {
             Ok(()) => self.messages += 1,
             Err(TrySendError::Full(_)) => {

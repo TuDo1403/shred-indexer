@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use crate::{MarketRow, Publisher, RiskRecord, Update};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
+use rise_plugin::{Dapp, Keys, Partition, Plugin, Route, TxView};
 use risex_state::{state::State, touched::Touched};
 use serde::{Deserialize, Serialize};
 
@@ -115,6 +115,10 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Risk {
     const WANTS_TIME: bool = true;
     // Its `rolled_back` republishes the differences from the restored state to the shards, which keep what they hold.
     const RESETS_ON_ROLLBACK: bool = false;
+
+    fn partition(&mut self, partition: Partition) {
+        self.publisher.follow(partition);
+    }
 
     fn note(&mut self, tx: &TxView<'_, D>) {
         // The host owns the doubt: a failed transaction is told to the workers as a frame, not as a record.

@@ -505,16 +505,21 @@ fn replayed_in(partition: &str, shards: usize) -> (Vec<Unit>, RiskReport) {
 /// that `0/1` holds, each account in exactly one of them. Over `stripped_start`, whose end has many units.
 #[test]
 fn two_partitions_together_equal_one() {
-    let (whole, _) = replayed_in("0/1", 1);
+    let (whole, whole_risk) = replayed_in("0/1", 1);
     assert!(
         whole.len() > 10,
         "{} unhealthy units at the end",
         whole.len()
     );
     for (n, shards) in [(2, 2), (3, 1)] {
-        let mut together = Vec::new();
+        let (mut together, mut records) = (Vec::new(), 0);
         for k in 0..n {
-            let (held, _) = replayed_in(&format!("{k}/{n}"), shards);
+            let (held, risk) = replayed_in(&format!("{k}/{n}"), shards);
+            // A market's row is for every partition, and an account's record for one: the plugin extracts
+            // only the accounts its partition owns.
+            assert_eq!(risk.market_rows, whole_risk.market_rows, "{k}/{n}");
+            assert!(risk.records < whole_risk.records, "{k}/{n}: {risk:?}");
+            records += risk.records;
             assert!(!held.is_empty(), "partition {k}/{n} holds no unit");
             assert!(
                 held.iter().all(|&(user, ..)| u64::from(user) % n == k),
@@ -524,5 +529,6 @@ fn two_partitions_together_equal_one() {
         }
         together.sort_unstable_by_key(|&(user, market, _)| (user, market));
         assert_eq!(together, whole, "{n} partitions");
+        assert_eq!(records, whole_risk.records, "{n} partitions");
     }
 }

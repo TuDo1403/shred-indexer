@@ -7,7 +7,7 @@ use crate::risk::{MarketTable, RiskRecord, record_with};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{MarketRow, market_row};
 
-use rise_plugin::{At, Keys};
+use rise_plugin::{At, Keys, Partition};
 
 /// What a shard is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +49,8 @@ fn shape_of(state: &State, market: u16) -> Option<Shape> {
 #[derive(Debug)]
 pub struct Publisher {
     shards: usize,
+    /// The share of the accounts this process follows: the others are never noted, folded or published.
+    partition: Partition,
     /// The rows last published.
     table: MarketTable,
     shapes: Vec<Option<Shape>>,
@@ -86,6 +88,7 @@ impl Publisher {
     pub fn new(shards: usize) -> Self {
         Self {
             shards,
+            partition: Partition::default(),
             table: MarketTable::new(),
             shapes: Vec::new(),
             users_since_seal: Vec::new(),
@@ -110,7 +113,12 @@ impl Publisher {
 
     /// The shard that owns `user`: the host's routing, `Keys::worker_of`.
     fn shard_of(&self, user: u32) -> usize {
-        Keys::worker_of(u64::from(user), self.shards as u64, 1) as usize
+        Keys::worker_of(u64::from(user), self.shards as u64, self.partition.n()) as usize
+    }
+
+    /// Follows the accounts of `partition` only, from now on: for a publisher that is yet to note anything.
+    pub const fn follow(&mut self, partition: Partition) {
+        self.partition = partition;
     }
 
     /// The row of `market` as last published.
@@ -120,7 +128,10 @@ impl Publisher {
 
     /// Everything: a reset, every market's row and the record of every account a full pass lists.
     pub fn start(&mut self, state: &State, emit: Emit<'_>) {
-        *self = Self::new(self.shards);
+        *self = Self {
+            partition: self.partition,
+            ..Self::new(self.shards)
+        };
         emit(None, Update::Reset);
         self.publish_markets(state, emit);
         let users = active_users(state);
@@ -208,7 +219,18 @@ impl Publisher {
         if errors {
             self.suspect.get_or_insert(at);
         }
-        self.noted.users.extend_from_slice(&touched.users);
+        // The whole is the common case and needs no test of a key.
+        if self.partition.n() == 1 {
+            self.noted.users.extend_from_slice(&touched.users);
+        } else {
+            let partition = self.partition;
+            let owned = touched
+                .users
+                .iter()
+                .copied()
+                .filter(|&user| partition.owns(u64::from(user)));
+            self.noted.users.extend(owned);
+        }
         self.noted.markets.extend_from_slice(&touched.markets);
         self.noted.oracle |= touched.oracle;
         self.any_noted = true;
@@ -379,6 +401,10 @@ impl Publisher {
     }
 
     fn publish_user(&mut self, state: &State, user: u32, emit: Emit<'_>) {
+        // The holders of a market whose shape changed are every account's, not only the noted ones.
+        if !self.partition.owns(u64::from(user)) {
+            return;
+        }
         if self.users_since_seal.last() != Some(&(self.block, user)) {
             self.users_since_seal.push((self.block, user));
         }

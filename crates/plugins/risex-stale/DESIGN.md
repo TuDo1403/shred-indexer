@@ -1,0 +1,49 @@
+# risex-stale: design
+
+The Stork staleness alert as a plugin: `stork_stale` is on for a price feed while its last observation is older than a
+set age. A stale feed stalls the marks of the markets that read it, and with them funding and liquidation, so the alert
+is a page. It is the first plugin that raises alerts and no intents; the host's sink writes `alerts.jsonl` on a
+transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
+
+## Boundaries
+
+- **Depends on** `rise-plugin`, `risex-state` (`Oracle::feed`, `Oracle::markets_of`, `Feed::stork_timestamp_ns`),
+  `risex-abi` (the `ValueUpdate` topic) and `alloy`. Never on `rise-engine`; `scripts/check-layers.sh` enforces it.
+- **`Stale: Plugin<D>`** for any `D` whose state is the RISEx `State`; not `CRITICAL` (a dead worker is reported and
+  the run goes on), `WANTS_TIME`. No feed ring, so its record needs no `Codec`.
+- **`StaleWorker: Worker`** keeps each feed's last observation and the time, and writes no rows (`Output = ()`).
+- **Does not open** a file, a thread, a socket or a clock.
+
+| File | Responsibility |
+|---|---|
+| `src/extract.rs` | `Stale`, `StaleRecord`, the option: the pending-thread half |
+| `src/consume.rs` | `StaleWorker`, `subject`: the off-thread half |
+
+## The rule
+
+- **Option:** `stale:max_age_s=<seconds>`, default 60. It is the only option; a refusal names the one it did not take.
+- **Stale:** `block_ts * 1e9 - stork_timestamp_ns > max_age_s * 1e9`, in integers, evaluated at each `Time` frame
+  after that block's records. Exactly the age is not stale, one nanosecond more is.
+- **Never updated:** a feed whose `stork_timestamp_ns` is 0 is not alerted: no `ValueUpdate` was seen for it, which is
+  a feed that was registered, not one that stopped. A timestamp after the block's is a negative age, not stale.
+- **Alert:** `stork_stale`, `Page`; the subject is the feed's number (below), the value its age in whole seconds. It
+  is raised at the first `Time` that finds the feed stale and cleared at the first that finds it fresh, each once.
+
+## Invariants
+
+- The worker holds only what `full` and the frames rebuild: the feeds' observations. A reset worker is a fresh one
+  (no time either), so its `full_output` is empty and the sink clears what the worker held; the next `Time` raises
+  the stale feeds again. A reset is a queue overflow, so that is one clear and one raise in a line each, a block apart.
+- `full_output` is every feed that is stale at the last time, which is what a worker rebuilt from the same feeds and
+  time raises. After a restart (an empty sink) the first `Time` raises each stale feed once.
+- `extract` reads only `&State`, and allocates nothing in steady state (the gate's `stale_extract`).
+
+## Decisions and limits
+
+- **Which feeds:** those a market reads (its index or mark feed). Stork serves feeds the markets do not use, and a
+  stall of those stalls nothing. The same test is made at `extract` and `full`. A feed that stops being read stays
+  held, and so alerted, until a reset; a delisted market's feeds are still read here, though the contract reads none.
+- **Subject:** a feed has no number, only a 32-byte price id. The subject is its first eight bytes, big-endian: the
+  id's leading hex digits (`printf '%x'` of the label gives them). Two ids sharing them would be one alert.
+- **`note`** takes every log whose first topic is `ValueUpdate`, whoever emitted it: `extract` reads the state, which
+  took the event only from Stork, so a log from elsewhere says only what the state holds.

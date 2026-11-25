@@ -4262,6 +4262,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-stale"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "rise-plugin",
+ "rise-source",
+ "risex-abi",
+ "risex-dapp",
+ "risex-state",
+ "risex-testkit",
+]
+
+[[package]]
 name = "risex-state"
 version = "0.1.0"
 dependencies = [

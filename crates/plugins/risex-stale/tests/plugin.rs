@@ -1,0 +1,182 @@
+//! The pending-thread half over the replay fixture's state: what a `ValueUpdate` notes and extracts, and the options.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+use alloy::{
+    primitives::{Address, B256, Bytes, Log, LogData},
+    sol_types::SolEvent,
+};
+use rise_plugin::{At, Keys, Plugin, TxView};
+use rise_source::TxLogs;
+use risex_abi::{RisexEvents::SettleFundingRate, ValueUpdate};
+use risex_dapp::Risex;
+use risex_stale::{DEFAULT_MAX_AGE_S, Stale, StaleRecord};
+use risex_state::{state::State, touched::Touched};
+
+fn value_update(emitter: Address, id: B256) -> Log {
+    Log {
+        address: emitter,
+        data: LogData::new_unchecked(vec![ValueUpdate::SIGNATURE_HASH, id], Bytes::new()),
+    }
+}
+
+/// Notes one transaction's logs, then extracts.
+fn extracted(stale: &mut Stale, state: &State, logs: Vec<Log>) -> Vec<StaleRecord> {
+    let logs = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::ZERO,
+        from: Address::ZERO,
+        first_log_index: 0,
+        logs,
+    };
+    let view = TxView::<Risex> {
+        at: At::default(),
+        logs: &logs,
+        touched: &Touched::default(),
+        failed: false,
+    };
+    Plugin::<Risex>::note(stale, &view);
+    let mut out = Vec::new();
+    Plugin::<Risex>::extract(stale, state, &mut out);
+    out
+}
+
+fn full(stale: &mut Stale, state: &State) -> Vec<StaleRecord> {
+    let mut out = Vec::new();
+    Plugin::<Risex>::full(stale, state, &Keys::all(), &mut out);
+    out
+}
+
+/// The feeds the state's markets read, once each, in id order.
+fn bound(state: &State) -> Vec<B256> {
+    let mut ids: Vec<B256> = state
+        .markets()
+        .filter_map(|(market, _)| state.oracle().market(market))
+        .flat_map(|m| [m.index_feed, m.mark_feed])
+        .flatten()
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn started() -> (Stale, State) {
+    let state = risex_testkit::replay_state();
+    let mut stale = Stale::from_options(None).unwrap();
+    full(&mut stale, &state);
+    (stale, state)
+}
+
+#[test]
+fn a_value_update_is_extracted_with_the_states_timestamp_once_per_feed() {
+    let (mut stale, state) = started();
+    let ids = bound(&state);
+    assert!(ids.len() > 2, "the fixture's markets read feeds");
+    let other = Address::repeat_byte(0x55);
+    // Any emitter: the state says what is true, and an event it did not take changes nothing in the record.
+    let got = extracted(
+        &mut stale,
+        &state,
+        vec![
+            value_update(other, ids[1]),
+            value_update(other, ids[0]),
+            value_update(other, ids[1]),
+        ],
+    );
+    let want = |id: B256| StaleRecord {
+        id,
+        timestamp_ns: state.oracle().feed(&id).unwrap().stork_timestamp_ns,
+    };
+    assert_eq!(got, [want(ids[0]), want(ids[1])]);
+    // Drained.
+    assert!(extracted(&mut stale, &state, vec![]).is_empty());
+}
+
+#[test]
+fn only_a_value_update_of_a_feed_a_market_reads_is_extracted() {
+    let (mut stale, mut state) = started();
+    let stray = B256::repeat_byte(0xee);
+    state.oracle_mut().feed_mut(stray).stork_timestamp_ns = 7;
+    let ids = bound(&state);
+    let settle = Log {
+        address: Address::ZERO,
+        data: LogData::new_unchecked(
+            vec![SettleFundingRate::SIGNATURE_HASH, ids[0]],
+            Bytes::new(),
+        ),
+    };
+    assert!(
+        extracted(
+            &mut stale,
+            &state,
+            vec![value_update(Address::ZERO, stray), settle]
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn the_full_set_is_every_feed_a_market_reads_once_and_takes_what_was_noted() {
+    let (mut stale, state) = started();
+    let ids = bound(&state);
+    let all = full(&mut stale, &state);
+    assert_eq!(all.iter().map(|r| r.id).collect::<Vec<_>>(), ids);
+    for r in &all {
+        assert_eq!(
+            r.timestamp_ns,
+            state.oracle().feed(&r.id).unwrap().stork_timestamp_ns
+        );
+    }
+    // What was noted before a full set is not said again after it.
+    let logs = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::ZERO,
+        from: Address::ZERO,
+        first_log_index: 0,
+        logs: vec![value_update(Address::ZERO, ids[0])],
+    };
+    let view = TxView::<Risex> {
+        at: At::default(),
+        logs: &logs,
+        touched: &Touched::default(),
+        failed: false,
+    };
+    Plugin::<Risex>::note(&mut stale, &view);
+    Plugin::<Risex>::rolled_back(&mut stale, &state, &mut Vec::new());
+    let mut out = Vec::new();
+    Plugin::<Risex>::extract(&mut stale, &state, &mut out);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn options_are_checked_and_a_refusal_names_the_option() {
+    assert_eq!(
+        Stale::from_options(None).unwrap().max_age_s(),
+        DEFAULT_MAX_AGE_S
+    );
+    assert_eq!(DEFAULT_MAX_AGE_S, 60);
+    assert_eq!(
+        Stale::from_options(Some("max_age_s=5"))
+            .unwrap()
+            .max_age_s(),
+        5
+    );
+    assert_eq!(
+        Stale::from_options(Some("max_age_s=0"))
+            .unwrap()
+            .max_age_s(),
+        0
+    );
+    for (bad, names) in [
+        ("max_age_s=abc", "max_age_s"),
+        ("max_age_s=-1", "max_age_s"),
+        ("max_age_s=", "max_age_s"),
+        ("age=5", "age"),
+        ("max_age_s=5,max_age_s=6", "max_age_s"),
+        ("max_age_s=5,x=1", "x"),
+        ("5", "5"),
+        ("", "max_age_s"),
+    ] {
+        let why = Stale::from_options(Some(bad)).unwrap_err();
+        assert!(why.contains(names), "{bad:?}: {why}");
+    }
+}

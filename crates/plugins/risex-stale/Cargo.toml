@@ -1,0 +1,21 @@
+[package]
+name = "risex-stale"
+description = "The Stork staleness alert as a plugin: a page while a price feed's last update is older than a set age"
+edition.workspace = true
+publish.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+alloy = { workspace = true, features = ["std", "sol-types"] }
+rise-plugin.workspace = true
+risex-abi.workspace = true
+risex-state.workspace = true
+
+[dev-dependencies]
+risex-dapp.workspace = true
+risex-testkit.workspace = true
+rise-source.workspace = true

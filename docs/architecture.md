@@ -85,7 +85,7 @@ A worker raises rows (risk: one JSON line per verdict change to `--monitor-out`)
 data, deadline_block, priority }` is a wish to send a transaction. One executor, shared by every plugin, dedups: a key in flight is
 dropped until its deadline passes (new, in flight, expired). It is dry-run: "sent" is a line in `intents.jsonl`; a signer, nonces and
 confirmation from receipts come with the first plugin that acts. An `Alert { name, subject, active, severity, value }` is a condition
-on or off; one sink writes a transition only to `alerts.jsonl` and keeps the gauge `shred_indexer_alert{name,subject}` the Prometheus
+on or off; one sink writes a transition only to `alerts.jsonl` and keeps the gauge `shred_indexer_alert{name,subject,severity}` the Prometheus
 rules page on. Alerts are judged at block time, so they replay.
 
 ## 6. The feed (`rise-feed`)

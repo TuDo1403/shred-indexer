@@ -259,16 +259,16 @@ pub fn render(snapshot: &Snapshot) -> String {
         snapshot.suspect_periods,
     );
     // An alert that clears is no series: a cleared one has nothing to say, and the rules that page on the
-    // gauge are `== 1` for the labels they name.
+    // gauge are `== 1` for the labels they name. `severity` is `Page` or `Warn`, as `alerts.jsonl` writes it.
     m.family(
         "shred_indexer_alert",
         "gauge",
-        "1 for each alert a plugin has on, by name and subject; the series is gone when the alert clears.",
+        "1 for each alert a plugin has on, by name, subject and severity; the series is gone when the alert clears.",
     );
-    for (name, subject) in &snapshot.alerts {
+    for (name, subject, severity) in &snapshot.alerts {
         let _ = writeln!(
             m.0,
-            "shred_indexer_alert{{name=\"{name}\",subject=\"{subject}\"}} 1"
+            "shred_indexer_alert{{name=\"{name}\",subject=\"{subject}\",severity=\"{severity:?}\"}} 1"
         );
     }
     m.counter(

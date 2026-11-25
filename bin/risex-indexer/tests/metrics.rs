@@ -243,12 +243,15 @@ fn the_histogram_is_cumulative_ends_at_its_count_and_has_a_sum() {
     assert_eq!(four_seconds.2, 7.0);
 }
 
-/// An alert is a series while it is on, labelled with what it is about; one that cleared is not rendered, and the
+/// An alert is a series while it is on, labelled with what it is about and how loud it is; one that cleared is not rendered, and the
 /// family is there all the same.
 #[test]
 fn an_alert_is_a_series_while_it_is_on_and_none_after() {
     let on = Snapshot {
-        alerts: vec![("stale", 7), ("drift", 0)],
+        alerts: vec![
+            ("stale", 7, rise_plugin::Severity::Page),
+            ("drift", 0, rise_plugin::Severity::Warn),
+        ],
         ..Snapshot::default()
     };
     let parsed = parse(&render(&on));
@@ -262,12 +265,12 @@ fn an_alert_is_a_series_while_it_is_on_and_none_after() {
         [
             &(
                 "shred_indexer_alert".into(),
-                r#"name="stale",subject="7""#.into(),
+                r#"name="stale",subject="7",severity="Page""#.into(),
                 1.0
             ),
             &(
                 "shred_indexer_alert".into(),
-                r#"name="drift",subject="0""#.into(),
+                r#"name="drift",subject="0",severity="Warn""#.into(),
                 1.0
             ),
         ]

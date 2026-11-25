@@ -1,12 +1,14 @@
 //! The counters of a pending-side observer that the status line reads while the run goes on.
 
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
+
+use rise_plugin::Severity;
 
 /// The monitor's counters that the status line reads while the run goes on: the shards and the consumer
 /// count into these as well as into their own reports.
@@ -28,8 +30,9 @@ pub struct Live {
     pub feed_words: AtomicU64,
     /// See [`Live::feed_frames`].
     pub feed_lost: AtomicU64,
-    /// The alerts that are on, by name and subject: what the alert gauge shows. Written when one changes.
-    pub alerts: Mutex<BTreeSet<(&'static str, u64)>>,
+    /// The alerts that are on, by name and subject, with how loud each is: what the alert gauge shows. Written
+    /// when one changes.
+    pub alerts: Mutex<BTreeMap<(&'static str, u64), Severity>>,
 }
 
 impl std::fmt::Display for Live {

@@ -13,6 +13,7 @@ use std::{
 };
 
 use rise_log::LogStats;
+use rise_plugin::Severity;
 use rise_source::shred::StreamStats;
 
 use crate::{glue::Audit, live::Live, phase::Phase, progress::Progress};
@@ -151,8 +152,8 @@ pub struct Snapshot {
     pub shard_resets: u64,
     /// Times the monitor state became suspect.
     pub suspect_periods: u64,
-    /// The alerts that are on, by name and subject.
-    pub alerts: Vec<(&'static str, u64)>,
+    /// The alerts that are on, by name and subject, with how loud each is.
+    pub alerts: Vec<(&'static str, u64, Severity)>,
     /// Frames and words written to the feed, and updates it could not carry; 0 without a feed.
     pub feed_frames: u64,
     /// See [`Snapshot::feed_frames`].
@@ -333,9 +334,14 @@ impl Status {
             shard_resets: load(live, |l| &l.shard_resets),
             suspect_periods: load(live, |l| &l.suspect_periods),
             alerts: live.map_or_else(Vec::new, |live| {
-                live.alerts
-                    .lock()
-                    .map_or_else(|_| Vec::new(), |set| set.iter().copied().collect())
+                live.alerts.lock().map_or_else(
+                    |_| Vec::new(),
+                    |set| {
+                        set.iter()
+                            .map(|(&(name, subject), &s)| (name, subject, s))
+                            .collect()
+                    },
+                )
             }),
             feed_frames: load(live, |l| &l.feed_frames),
             feed_words: load(live, |l| &l.feed_words),

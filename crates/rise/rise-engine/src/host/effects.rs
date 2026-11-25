@@ -157,7 +157,7 @@ impl Dispatch {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if *active {
-                set.insert((name, *subject));
+                set.insert((name, *subject), *severity);
             } else {
                 set.remove(&(name, *subject));
             }

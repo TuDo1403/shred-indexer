@@ -54,6 +54,9 @@ end state, and `feed_write`'s ring, read back by a mirror, gives that same shard
   state decoded from it inserts in that order into maps whose hashing the gate fixes. Importing the anchor again (state
   revision 6 did) lays the tables out otherwise with the same entries, so a case that only looks entries up
   (`funding_extract`: +2.29 %, its code unchanged) moves by a couple of percent.
+- `sweep` moves by +0.89 % instructions (no allocation) with main's restructure of a leg's fold in `risex-views`
+  (`account.rs`: `fill` builds the market's row and `finish_leg` joins it), which is main's code, merged unchanged. The
+  case runs the view over every account; the live loops reach it through `glue.rs` only off the shred path.
 - `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/rise-feed/src/map.rs`.)
 
 `funding_extract` is the bar a new plugin's extract meets: no allocation in steady state (`tests/cases.rs` asserts it is 0, for `stale_extract`, `drift_extract`, `delist_extract` and `limits_extract` too). All five are new cases: the gate reports them and passes them until a base has them.

@@ -41,9 +41,10 @@ transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
 
 ## Decisions and limits
 
-- **Which feeds:** those a market reads (its index or mark feed). Stork serves feeds the markets do not use, and a
-  stall of those stalls nothing. The same test is made at `extract` and `full`. A feed that stops being read stays
-  held, and so alerted, until a reset; a delisted market's feeds are still read here, though the contract reads none.
+- **Which feeds:** those a market that is not delisted reads (its index or mark feed). Stork serves feeds the markets
+  do not use, and a delisted market reads none, so a stall of those stalls nothing. The same test is made at `extract`
+  and `full`. A feed already held that loses its last live market (a delisting, a rebinding) stays held, and so
+  alerted, until a reset: no event of the plugin's names the change.
 - **Subject:** a feed has no number, only a 32-byte price id. The subject is its first six bytes, big-endian: the id's
   twelve leading hex digits as a number (`printf '%012x'` of the label gives them), below 2^48, so exact in a double
   (JavaScript, jq before 1.7). Two watched feeds with one subject would be one alert, so the first `full` of a run

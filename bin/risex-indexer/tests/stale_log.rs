@@ -37,7 +37,8 @@ fn derived(blocks: &[Block], max_age_s: u64, start: State) -> Vec<Change> {
         let oracle = state.oracle();
         let mut feeds: BTreeMap<B256, u64> = BTreeMap::new();
         for (market, _) in state.markets() {
-            let Some(m) = oracle.market(market) else {
+            // A delisted market reads no feed.
+            let Some(m) = oracle.market(market).filter(|m| !m.delisted) else {
                 continue;
             };
             for id in [m.index_feed, m.mark_feed].into_iter().flatten() {

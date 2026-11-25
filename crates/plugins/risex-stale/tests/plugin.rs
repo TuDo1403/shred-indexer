@@ -249,3 +249,62 @@ fn the_refusal_names_both_feeds_and_is_made_at_the_start_only() {
     full(&mut stale, &risex_testkit::replay_state());
     assert!(!full(&mut stale, &state).is_empty());
 }
+
+/// A state with a feed that Stork stopped long ago (observed at 1 s), named as both feeds of the market `bound`.
+fn with_dead_feed(delisted: bool) -> (State, B256) {
+    let mut state = risex_testkit::replay_state();
+    let dead = B256::repeat_byte(0xdd);
+    let market = state
+        .markets()
+        .map(|(market, _)| market)
+        .find(|&market| state.oracle().market(market).is_some())
+        .unwrap();
+    state.oracle_mut().feed_mut(dead).stork_timestamp_ns = 1_000_000_000;
+    let m = state.oracle_mut().market_mut(market);
+    (m.index_feed, m.mark_feed, m.delisted) = (Some(dead), Some(dead), delisted);
+    (state, dead)
+}
+
+#[test]
+fn a_dead_feed_that_only_a_delisted_market_names_is_not_watched_and_never_pages() {
+    use risex_stale::StaleWorker;
+    for (delisted, pages) in [(true, false), (false, true)] {
+        let (state, dead) = with_dead_feed(delisted);
+        let mut stale = Stale::from_options(None).unwrap();
+        // The start's full set, and a `ValueUpdate` of the feed that Stork still serves for it.
+        let mut records = full(&mut stale, &state);
+        records.extend(extracted(
+            &mut stale,
+            &state,
+            vec![value_update(Address::ZERO, dead)],
+        ));
+        assert_eq!(
+            records
+                .iter()
+                .any(|r| matches!(r, StaleRecord::Feed { id, .. } if *id == dead)),
+            pages,
+            "delisted {delisted}"
+        );
+        // A worker told of everything the plugin said, a day after the feed's last observation.
+        let mut worker = StaleWorker::new(60);
+        let mut fx = rise_plugin::Effects::default();
+        for record in records {
+            rise_plugin::Worker::on(&mut worker, rise_plugin::Frame::Record(record), &mut fx);
+        }
+        rise_plugin::Worker::on(
+            &mut worker,
+            rise_plugin::Frame::Time {
+                block: 1,
+                ts: 86_400,
+            },
+            &mut fx,
+        );
+        assert_eq!(
+            fx.alerts
+                .iter()
+                .any(|a| a.active && a.subject == risex_stale::subject(&dead)),
+            pages,
+            "delisted {delisted}"
+        );
+    }
+}

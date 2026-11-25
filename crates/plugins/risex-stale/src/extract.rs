@@ -77,11 +77,15 @@ fn max_age_s(options: &str) -> Result<u64, String> {
     found.ok_or_else(|| "max_age_s is not given".to_owned())
 }
 
-/// The record of a feed that a market reads; `None` for any other. A feed no market reads stalls nothing, and
-/// Stork may serve feeds the markets do not use.
+/// The record of a feed that a market reads; `None` for any other. A feed no market reads stalls nothing, and Stork
+/// may serve feeds the markets do not use. A delisted market reads no feed (its price is the settlement price), so
+/// a feed only delisted markets name is not read either: if Stork stopped it, nothing is stalled.
 fn record(s: &State, id: B256) -> Option<StaleRecord> {
     let oracle = s.oracle();
-    oracle.markets_of(&id).next()?;
+    oracle
+        .markets_of(&id)
+        .any(|market| oracle.market(market).is_some_and(|m| !m.delisted))
+        .then_some(())?;
     Some(StaleRecord::Feed {
         id,
         timestamp_ns: oracle.feed(&id)?.stork_timestamp_ns,

@@ -48,6 +48,8 @@ pub struct DriftWorker {
     blocks: u32,
     /// By market, so that alerts come out in one order whatever the order records came in.
     markets: BTreeMap<u16, Held>,
+    /// A reset was taken and the commit that ends the full set after it has not come.
+    rebuilding: bool,
 }
 
 impl DriftWorker {
@@ -59,7 +61,15 @@ impl DriftWorker {
             clear_bps,
             blocks,
             markets: BTreeMap::new(),
+            rebuilding: false,
         }
+    }
+
+    /// Whether the quote is under the clear bound: a market with no price is not.
+    fn below_clear(&self, quote: Option<Quote>) -> bool {
+        drift(quote).is_some_and(|(scaled, index)| {
+            scaled < U256::from(self.clear_bps).saturating_mul(index)
+        })
     }
 }
 
@@ -105,9 +115,30 @@ impl Worker for DriftWorker {
                     }
                 }
             }
-            // A rebuilt worker is a fresh one: which alerts were on and how long the drift lasted are history the
-            // records do not carry, so the sink clears what it held and the count starts again.
-            Frame::Reset => *self = Self::new(self.raise_bps, self.clear_bps, self.blocks),
+            // A reset forgets the inputs, not the alerts: the sink holds the same set the worker does, and a worker
+            // that forgot it would have the sink clear every market and raise the ones over the bound again after
+            // `blocks` blocks. The quotes and the runs are what the full set that follows gives again.
+            Frame::Reset => {
+                self.markets.retain(|_, held| held.on);
+                for held in self.markets.values_mut() {
+                    (held.quote, held.over) = (None, 0);
+                }
+                self.rebuilding = true;
+            }
+            // The end of the full set after a reset: the alerts that are on are those still at or above the clear
+            // bound. The rest are over, and `full_output`, which leaves them out, is how the sink clears them.
+            Frame::Commit(_) if self.rebuilding => {
+                self.rebuilding = false;
+                let clear: Vec<u16> = self
+                    .markets
+                    .iter()
+                    .filter(|(_, held)| held.on && self.below_clear(held.quote))
+                    .map(|(&market, _)| market)
+                    .collect();
+                for market in clear {
+                    self.markets.entry(market).or_default().on = false;
+                }
+            }
             Frame::Suspect(_) | Frame::Settled | Frame::Commit(_) => {}
         }
     }

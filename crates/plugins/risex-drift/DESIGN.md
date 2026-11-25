@@ -41,9 +41,12 @@ or an oracle is off; it is worth a look, not a page, so it is a warning. Alerts 
   away with no event, so a market not named by a transaction can change. A flush between times extracts nothing, so
   the worker sees each block once. `extract` reads only `&State` and allocates nothing in steady state (the gate's
   `drift_extract`).
-- The worker holds only what `full` and the frames rebuild, but the run and the alert are history: a reset or a
-  restart starts them afresh. The sink clears what the worker held, and a market over the bound is raised again
-  after `blocks` blocks. `full_output` is the alerts that are on.
+- A reset forgets the worker's inputs and keeps the alerts it has raised, since the sink holds the same set. The full
+  set that follows gives each market's quote again, and at its `Commit` an alert on a market under `clear_bps` is
+  over. `full_output` is the alerts still on: a market at or above `clear_bps`, or with no price, is said again and
+  the sink writes nothing; the others are left out, which is how the sink writes their clear. Runs of markets not on
+  start again from zero. A restart has an empty sink and an empty worker, so both are lost together: a market over the
+  bound is raised after `blocks` blocks.
 - It counts at the `Time` frame, after that block's records, so a replay raises what the live run did.
 - Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/drift_log.rs`, ignored, needs a
   log) every line of `alerts.jsonl` equals what a pass that reads the state at each block derives from scratch. The

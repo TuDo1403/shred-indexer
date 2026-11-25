@@ -1,6 +1,8 @@
 //! The worker over hand-built frames: when a market's drift raises the alert and when it clears, at the edges.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+use std::collections::BTreeSet;
+
 use alloy::primitives::U256;
 use rise_plugin::{Alert, At, Effects, Frame, Severity, Worker};
 use risex_drift::{DriftRecord, DriftWorker, Quote};
@@ -204,18 +206,120 @@ fn markets_are_judged_each_by_its_own_quote_in_ascending_order() {
 }
 
 #[test]
-fn a_full_output_raises_what_is_on_and_a_reset_forgets_it() {
+fn a_full_output_raises_what_is_on() {
     let mut w = worker();
     run(&mut w, &[AT_RAISE + 1; 3]);
     let mut fx = Effects::default();
     w.full_output(At::default(), &mut fx);
     assert_eq!(fx.alerts.len(), 1);
     assert!(fx.alerts[0].active && fx.alerts[0].subject == 7);
-    // A reset worker is a fresh one: nothing is on, the count is over, and its options stay.
+    // A market that is not on is not said.
+    let mut w = worker();
+    run(&mut w, &[AT_RAISE + 1; 2]);
+    let mut fx = Effects::default();
+    w.full_output(At::default(), &mut fx);
+    assert!(fx.alerts.is_empty());
+}
+
+/// What the sink writes when a worker's alerts are `held` and it then says a full set: a raise for each alert of the
+/// set that was not held, a clear for each held one the set does not repeat (`rise-engine/src/host/alerts.rs`).
+fn sink_writes(held: &BTreeSet<u64>, full: &[Alert]) -> (Vec<u64>, Vec<u64>) {
+    let now: BTreeSet<u64> = full
+        .iter()
+        .filter(|a| a.active)
+        .map(|a| a.subject)
+        .collect();
+    (
+        now.difference(held).copied().collect(),
+        held.difference(&now).copied().collect(),
+    )
+}
+
+/// The host's rebuild: a reset, the full set, a commit, and no `Time`. The alerts the worker says after it.
+fn rebuilt(w: &mut DriftWorker, full: impl IntoIterator<Item = Frame<DriftRecord>>) -> Vec<Alert> {
     let mut fx = Effects::default();
     w.on(Frame::Reset, &mut fx);
-    let mut fresh = Effects::default();
-    w.full_output(At::default(), &mut fresh);
-    assert!(fresh.alerts.is_empty());
-    assert_eq!(run(&mut w, &[AT_RAISE + 1; 3]), [None, None, Some(true)]);
+    for frame in full {
+        w.on(frame, &mut fx);
+    }
+    w.on(Frame::Commit(At::default()), &mut fx);
+    let mut out = Effects::default();
+    w.full_output(At::default(), &mut out);
+    out.alerts
+}
+
+fn held(w: &DriftWorker) -> BTreeSet<u64> {
+    let mut fx = Effects::default();
+    w.full_output(At::default(), &mut fx);
+    fx.alerts.iter().map(|a| a.subject).collect()
+}
+
+#[test]
+fn a_rebuild_while_a_market_is_on_between_the_bounds_writes_nothing() {
+    let mut w = worker();
+    run(&mut w, &[AT_RAISE + 1; 3]);
+    let before = held(&w);
+    assert_eq!(before, BTreeSet::from([7]));
+    // The market is now between 50 and 100 bps: still on.
+    let said = rebuilt(&mut w, [at(7, AT_CLEAR + 1)]);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].active && said[0].subject == 7);
+    assert_eq!(sink_writes(&before, &said), (vec![], vec![]));
+    // The next blocks say nothing while it stays so, and it clears once it is below the bound.
+    assert_eq!(run(&mut w, &[AT_CLEAR + 1, AT_RAISE]), [None, None]);
+    assert_eq!(run(&mut w, &[AT_CLEAR - 1, INDEX]), [Some(false), None]);
+}
+
+#[test]
+fn a_rebuild_while_a_market_is_on_at_the_clear_bound_or_with_no_price_keeps_it() {
+    for quote in [at(7, AT_CLEAR), none(7), quote_index_zero()] {
+        let mut w = worker();
+        run(&mut w, &[AT_RAISE + 1; 3]);
+        let before = held(&w);
+        let said = rebuilt(&mut w, [quote]);
+        assert_eq!(sink_writes(&before, &said), (vec![], vec![]));
+    }
+}
+
+fn quote_index_zero() -> Frame<DriftRecord> {
+    quote(7, 0, 5, 5)
+}
+
+#[test]
+fn a_rebuild_while_a_market_is_below_the_clear_bound_writes_its_clear() {
+    let mut w = worker();
+    run(&mut w, &[AT_RAISE + 1; 3]);
+    let before = held(&w);
+    let said = rebuilt(&mut w, [at(7, AT_CLEAR - 1)]);
+    assert!(said.is_empty());
+    assert_eq!(sink_writes(&before, &said), (vec![], vec![7]));
+    // It is off now: the next block says nothing, and a raise needs the whole count.
+    assert_eq!(run(&mut w, &[INDEX]), [None]);
+    assert_eq!(
+        run(&mut w, &[AT_RAISE + 1, AT_RAISE + 1, AT_RAISE + 1]),
+        [None, None, Some(true)]
+    );
+}
+
+#[test]
+fn a_rebuild_starts_the_run_of_a_market_that_is_not_on_from_zero_and_says_nothing_of_it() {
+    let mut w = worker();
+    run(&mut w, &[AT_RAISE + 1; 2]);
+    let said = rebuilt(&mut w, [at(7, AT_RAISE + 1)]);
+    assert!(said.is_empty());
+    // Two blocks over before the reset do not count: the third block after it is the first to be over.
+    assert_eq!(
+        run(&mut w, &[AT_RAISE + 1, AT_RAISE + 1, AT_RAISE + 1]),
+        [None, None, Some(true)]
+    );
+}
+
+#[test]
+fn a_reset_with_no_full_set_after_it_keeps_what_is_on_and_a_fresh_worker_has_nothing() {
+    let mut w = worker();
+    run(&mut w, &[AT_RAISE + 1; 3]);
+    let mut fx = Effects::default();
+    w.on(Frame::Reset, &mut fx);
+    assert_eq!(held(&w), BTreeSet::from([7]));
+    assert!(held(&worker()).is_empty());
 }

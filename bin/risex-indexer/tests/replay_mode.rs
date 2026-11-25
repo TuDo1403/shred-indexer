@@ -204,3 +204,35 @@ fn a_range_across_a_recorded_stop_is_refused_and_one_before_it_is_not() {
     );
     host.unwrap().finish_into(out.path()).unwrap();
 }
+
+/// The host is told each block is sealed, as the live loop does after its time move: so a plugin holds nothing
+/// for a rollback's republish at the end, and a rollback there publishes nothing again. Without the seals risk's
+/// publisher holds every user it published over the range and publishes them all again.
+#[test]
+fn a_replay_tells_the_host_each_block_is_sealed_so_a_rollback_at_its_end_publishes_nothing() {
+    let last = FIRST + 99;
+    let records = |roll_back: bool| {
+        let out = tempfile::tempdir().unwrap();
+        let plugins = monitor_options().plugins().unwrap();
+        let mut host =
+            run_range::<Risex>(fixture(), LABELS, FIRST, last, plugins, out.path()).unwrap();
+        if roll_back {
+            let state = risex_dapp::history::open(fixture())
+                .unwrap()
+                .state_at(last, None)
+                .unwrap()
+                .state;
+            let d = <Risex as rise_plugin::Dapp>::new(state);
+            host.rolled_back(&d, rise_plugin::At { block: last, tx: 0 });
+        }
+        common::risk(&host.finish_into(out.path()).unwrap()).records
+    };
+    let (replayed, rolled_back) = (records(false), records(true));
+    assert!(replayed > 0);
+    assert_eq!(
+        rolled_back,
+        replayed,
+        "a rollback published {} records again",
+        rolled_back - replayed
+    );
+}

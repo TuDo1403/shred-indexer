@@ -2,15 +2,17 @@
 //!
 //! The state at the block before the range comes from history (`rise-history`), and each block of the range
 //! goes through the same host a live run has, in the order the live pending side drives it: the transactions
-//! one by one, a flush at the end of the block, then the block's time (from its timestamp, as a seal moves it
-//! live). What a replay has no use for is left out: no shreds, no rollback, no sealed side (so nothing is ever
-//! sealed or settled), no feed, no metrics.
+//! one by one, a flush at the end of the block, the block's time (from its timestamp, as a seal moves it live)
+//! and the host told the block is sealed, as every block of the log is. What a replay has no use for is left out:
+//! no shreds, no rollback, no sealed side (a reducer error ends the replay, so nothing is ever in doubt to be
+//! settled), no feed, no metrics.
 //!
 //! A replay only reads the log directory. Everything it writes is under `out`: the plugins' intents and alerts
 //! (`intents.jsonl`, `alerts.jsonl`) and what each worker writes when the range ends.
 //!
 //! A range is replayed only when the log wholly covers it: the state at its start is reachable, every block of
-//! it is in the log and no stop is recorded in it. Otherwise it is refused before any block runs, with the ranges that are covered.
+//! it is in the log and no stop is recorded in it. Otherwise it is refused before any block runs, with the ranges
+//! that are covered.
 
 use std::{path::Path, time::Instant};
 
@@ -100,6 +102,9 @@ pub fn run_range<D: Dapp>(
             },
             block.timestamp,
         );
+        // Every block of the log is sealed. Without this a plugin keeps what it publishes for a rollback's
+        // republish, which never comes, for the whole range.
+        host.sealed(&d, block.number);
     }
     info!(
         blocks = to - from + 1,

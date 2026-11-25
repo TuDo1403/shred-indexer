@@ -41,6 +41,12 @@ fn hashed(key: B256, base: U256) -> U256 {
     U256::from_be_bytes(keccak256([key.0, base.to_be_bytes::<32>()].concat()).0)
 }
 
+/// The slot of `holder`'s entry in a token's `mapping(address => uint256)` of balances, kept at `mapping_slot`.
+/// A token is not one of the contracts: its layout is not in the files, so the mapping's slot is configuration.
+pub fn token_balance_slot(holder: Address, mapping_slot: u64) -> U256 {
+    hashed(holder.into_word(), U256::from(mapping_slot))
+}
+
 /// Forward walk of the layout: namespace root, then members, mapping keys and array elements, to one value
 /// member or an array's length. `None` when the namespace or a member is unknown, a step does not fit the
 /// type it is applied to, or the path ends on a struct, mapping or array instead of a value.

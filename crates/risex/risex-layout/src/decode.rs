@@ -87,3 +87,10 @@ pub fn decode_gaps(word: U256) -> Gaps {
         ask: bits(word, 16, 16).to(),
     }
 }
+
+/// A holder's balance of a collateral token, from the word of the token's balance mapping. Circle's USDC keeps the
+/// holder's blacklist flag in the top bit of the same word (`balanceAndBlacklistStates`) and no balance reaches
+/// it, so the bit is cleared for every token.
+pub fn decode_token_balance(word: U256) -> U256 {
+    word & (U256::MAX >> 1)
+}

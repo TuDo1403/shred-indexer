@@ -22,12 +22,14 @@ use rise_log::Reader;
 use risex_abi::decode_raw;
 use risex_dapp::{
     Risex,
-    history::{History, apply_block_reporting},
+    history::{History, apply_block_observed},
 };
 use risex_state::reduce::Inexact;
 use serde::Serialize;
 
-use crate::{Batch, Index, IndexError, InexactMark, Named, Pos, Table, named, registers};
+use crate::{
+    Batch, Index, IndexError, InexactMark, Named, Pos, Table, history::Recorder, named, registers,
+};
 
 /// What a build did.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -56,6 +58,10 @@ pub struct BuildReport {
     pub inexact_blocks: u64,
     /// Inexact positions written.
     pub inexact: u64,
+    /// Values written to the history tables (an account's head or leg, a market's row).
+    pub changes: u64,
+    /// The encoded bytes of those values.
+    pub change_bytes: u64,
     /// Seconds the build took.
     pub seconds: u64,
     /// Blocks of sealed segments that the index still lacks when the build returns.
@@ -82,6 +88,21 @@ pub fn build_index(
     idle: Duration,
     stop: &AtomicBool,
 ) -> Result<BuildReport, IndexError> {
+    build_index_with(index, log, once, idle, stop, &mut |_| {})
+}
+
+/// [`build_index`] that calls `progress` after each batch the replay pass writes, once the event pass has
+/// taken the segments sealed meanwhile and before `stop` is looked at. The replay pass of a long rebuild
+/// then shows how far the index has come (`progress` may read the store's coverage), and ends within a batch
+/// of a stop.
+pub fn build_index_with(
+    index: &Index,
+    log: &Path,
+    once: bool,
+    idle: Duration,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(&Index),
+) -> Result<BuildReport, IndexError> {
     let started = Instant::now();
     let mut report = BuildReport::default();
     if index.drop_stale()? {
@@ -92,24 +113,26 @@ pub fn build_index(
     let mut seeded = None;
     loop {
         seed_from_anchor(index, log, &mut seeded, &mut report)?;
-        let sealed = sealed_segments(log)?;
-        for &(first, last) in &sealed {
-            for (from, to) in uncovered((first, last), &index.coverage(Table::Acct)?) {
-                if stop.load(Ordering::Relaxed) {
-                    return Ok(finish(index, &sealed, report, started));
-                }
-                index_range(index, log, from, to, &mut report)?;
-            }
+        let sealed = index_sealed(index, log, stop, &mut report)?;
+        if stop.load(Ordering::Relaxed) {
+            return Ok(finish(index, &sealed, report, started));
         }
+        let mut pass = Pass {
+            stop,
+            seen: sealed,
+            progress: &mut *progress,
+        };
         // A failure here (an unreadable anchor, a reducer error on the way to a block) must not stop the other
         // tables from following the log: the pass is tried again at the next one.
-        match index_inexact(index, log, stop, &sealed, &mut report) {
-            Err(InexactError::Index(e @ IndexError::Engine(_))) => return Err(e),
+        match index_inexact(index, log, &mut pass, &mut report) {
+            Err(InexactError::Index(e @ IndexError::Engine(_)) | InexactError::EventPass(e)) => {
+                return Err(e);
+            }
             Err(e) => tracing::warn!(error = %e, "the inexact pass failed; the other tables go on"),
             Ok(()) => {}
         }
         if once || stop.load(Ordering::Relaxed) {
-            return Ok(finish(index, &sealed, report, started));
+            return Ok(finish(index, &pass.seen, report, started));
         }
         let mut waited = Duration::ZERO;
         while waited < idle && !stop.load(Ordering::Relaxed) {
@@ -118,6 +141,34 @@ pub fn build_index(
             waited += step;
         }
     }
+}
+
+/// What the inexact pass shares with the event pass it makes way for.
+struct Pass<'a> {
+    stop: &'a AtomicBool,
+    /// The sealed segments the event pass last listed.
+    seen: Vec<(u64, u64)>,
+    progress: &'a mut dyn FnMut(&Index),
+}
+
+/// The event pass: indexes every sealed range the store lacks, oldest first, looking at `stop` between ranges.
+/// Returns the sealed segments it listed.
+fn index_sealed(
+    index: &Index,
+    log: &Path,
+    stop: &AtomicBool,
+    report: &mut BuildReport,
+) -> Result<Vec<(u64, u64)>, IndexError> {
+    let sealed = sealed_segments(log)?;
+    for &(first, last) in &sealed {
+        for (from, to) in uncovered((first, last), &index.coverage(Table::Acct)?) {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(sealed);
+            }
+            index_range(index, log, from, to, report)?;
+        }
+    }
+    Ok(sealed)
 }
 
 fn finish(
@@ -148,6 +199,10 @@ fn finish(
 enum InexactError {
     #[error(transparent)]
     Index(#[from] IndexError),
+    /// The event pass a replay ran for segments sealed meanwhile failed: the build's error, as at the top of a
+    /// pass, not a failure of the inexact pass alone.
+    #[error(transparent)]
+    EventPass(IndexError),
     #[error("history: {0}")]
     History(#[from] rise_history::HistoryError),
 }
@@ -518,15 +573,16 @@ const fn reason_code(why: Inexact) -> u8 {
 fn index_inexact(
     index: &Index,
     log: &Path,
-    stop: &AtomicBool,
-    sealed: &[(u64, u64)],
+    pass: &mut Pass<'_>,
     report: &mut BuildReport,
 ) -> Result<(), InexactError> {
-    if sealed.is_empty() || !rise_history::anchors_dir(log).is_dir() {
+    if pass.seen.is_empty() || !rise_history::anchors_dir(log).is_dir() {
         return Ok(());
     }
     let history = risex_dapp::history::open(log)?;
-    let sealed = merge(sealed);
+    // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
+    let sealed = merge(&pass.seen);
+    let stop = pass.stop;
     // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (the live indexer
     // registers its own snapshot as one at every start) means the state engine now answers from an imported
     // state there, so the marks are replayed from the anchors that stand now.
@@ -552,7 +608,7 @@ fn index_inexact(
                 if stop.load(Ordering::Relaxed) {
                     return Ok(());
                 }
-                replay_inexact(index, log, &history, (from, to), report)?;
+                replay_inexact(index, log, &history, (from, to), pass, report)?;
             }
         }
     }
@@ -567,32 +623,76 @@ fn replay_inexact(
     log: &Path,
     history: &History,
     (from, to): (u64, u64),
+    pass: &mut Pass<'_>,
     report: &mut BuildReport,
 ) -> Result<(), InexactError> {
     let started = Instant::now();
     let mut risex = Risex::new(history.state_at(from - 1, None)?.state);
     let reader = Reader::open(log)?;
+    // The state at the block before `from` is in the history tables when `inex` covers that block; otherwise
+    // it starts a state range (an anchor), and its values are written first.
+    let held = index
+        .coverage(Table::Inex)?
+        .iter()
+        .any(|&(a, b)| a < from && from <= b + 1);
+    let before = u32::try_from(from - 1).map_err(|_| IndexError::Overflow("block numbers"))?;
+    let mut recorder = Recorder::start(
+        &mut risex.state,
+        Pos {
+            block: before,
+            tx: u16::MAX,
+        },
+        !held,
+    );
     let (mut batch, mut chunk_from, mut marks) = (index.batch(), from, 0u64);
+    recorder.commit(&mut batch)?;
     for logged in reader.blocks(from, to) {
         let logged = logged?;
         let block = logged.to_block();
-        let reported = apply_block_reporting(&mut risex, &block, None);
+        let number =
+            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        if block
+            .txs
+            .last()
+            .is_some_and(|tx| tx.tx_index > u32::from(u16::MAX))
+        {
+            return Err(IndexError::Overflow("transactions in a block").into());
+        }
+        let reported = apply_block_observed(&mut risex, &block, |state, tx| match tx {
+            None => recorder.time_moved(
+                state,
+                Pos {
+                    block: number,
+                    tx: 0,
+                },
+            ),
+            // The index fits: checked above.
+            Some(tx) => recorder.after_tx(
+                state,
+                Pos {
+                    block: number,
+                    tx: tx.tx_index as u16,
+                },
+            ),
+        });
         if let Some((tx_index, error)) = reported.errors.first() {
             // A checked run stops state at the first such error, so this is a log the state ranges and the
-            // replay disagree on: cover nothing past the last good block and say so.
+            // replay disagree on: cover nothing past the last good block and say so. What the recorder kept
+            // of this block is dropped with it.
             tracing::warn!(
                 block = block.number,
                 tx_index,
                 error,
                 "a reducer error ends the inexact index here"
             );
+            recorder.discard();
             if block.number > chunk_from {
                 index.write(batch, &[(Table::Inex, chunk_from, block.number - 1)])?;
             }
             return Ok(());
         }
-        let number =
-            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        recorder.commit(&mut batch)?;
+        batch.header(number, &block.hash, block.timestamp);
         for at in &reported.inexact {
             let tx = u16::try_from(at.tx_index)
                 .map_err(|_| IndexError::Overflow("transactions in a block"))?;
@@ -608,9 +708,45 @@ fn replay_inexact(
         if block.number + 1 - chunk_from >= INEX_BATCH && block.number < to {
             index.write(batch, &[(Table::Inex, chunk_from, block.number)])?;
             (batch, chunk_from) = (index.batch(), block.number + 1);
+            // The replay's state stays in memory, so the event index of segments sealed meanwhile does not
+            // wait for a rebuild that can take an hour. A segment sealed while this catch-up runs is caught
+            // at the next batch: `seen` is the list the catch-up itself read. The order is fixed, so that
+            // a stop is always followed by the return, never by another batch.
+            let names =
+                rise_log::sealed_names(log).map_err(|e| InexactError::EventPass(e.into()))?;
+            if names != pass.seen {
+                let before = report.blocks;
+                pass.seen =
+                    index_sealed(index, log, pass.stop, report).map_err(InexactError::EventPass)?;
+                tracing::info!(
+                    from,
+                    through = block.number,
+                    indexed = report.blocks - before,
+                    "the replay pass gave way to newly sealed segments"
+                );
+            }
+            (pass.progress)(index);
+            if pass.stop.load(Ordering::Relaxed) {
+                finish_replay(report, &recorder, marks, (from, block.number), started);
+                return Ok(());
+            }
         }
     }
     index.write(batch, &[(Table::Inex, chunk_from, to)])?;
+    finish_replay(report, &recorder, marks, (from, to), started);
+    Ok(())
+}
+
+/// Adds what a replay of `from..=to` wrote to the report, and logs it.
+fn finish_replay(
+    report: &mut BuildReport,
+    recorder: &Recorder,
+    marks: u64,
+    (from, to): (u64, u64),
+    started: Instant,
+) {
+    report.changes += recorder.changes;
+    report.change_bytes += recorder.bytes;
     report.inexact += marks;
     tracing::info!(
         from,
@@ -619,5 +755,4 @@ fn replay_inexact(
         millis = started.elapsed().as_millis() as u64,
         "indexed inexact positions"
     );
-    Ok(())
 }

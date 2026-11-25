@@ -15,7 +15,7 @@ use std::{
 
 use rise_log::SEGMENTS_DIR;
 use risex_api::{Limits, Source};
-use risex_index::{INDEX_DIR, Index, IndexError, Table, build::build_index};
+use risex_index::{INDEX_DIR, Index, IndexError, Table, build::build_index_with};
 use tokio::{net::TcpListener, sync::watch};
 use tracing::{error, info, warn};
 
@@ -73,7 +73,19 @@ fn pass(
             Some(index) => index,
             None => index.insert(Index::open(&log.join(INDEX_DIR))?),
         };
-        build_index(index, log, true, idle, stop)?;
+        // A rebuild's replay pass can take an hour: the gauge follows it batch by batch. A coverage error here
+        // is ignored, since the pass's own result reports failures.
+        let mut progress = |index: &Index| {
+            if let Some(&(_, last)) = index
+                .coverage(Table::Txh)
+                .ok()
+                .as_ref()
+                .and_then(|c| c.last())
+            {
+                service.index_progressed(last);
+            }
+        };
+        build_index_with(index, log, true, idle, stop, &mut progress)?;
         Ok(index
             .coverage(Table::Txh)?
             .last()

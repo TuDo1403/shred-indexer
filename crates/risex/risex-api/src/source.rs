@@ -22,6 +22,7 @@ use crate::{
     cache::{Blocks, Key, SegmentCache, size_of},
     json::{TxOut as Tx, account_view_json, address_text},
     ranges::{first_outside, intersect, merge, subtract},
+    stored,
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},
 };
@@ -656,6 +657,24 @@ impl View {
     /// `NotCovered` before an anchor, in a gap, at or after a stop or past the head; `NotFound` when the
     /// account is not registered at that point; `Busy` or `Internal`.
     pub fn account_state(&self, id: AccountId, at: Point) -> Result<AccountStateOut, ApiError> {
+        // A point the history tables cover is read: no replay, so no heavy permit.
+        // The lock is released before `inexact` takes it again.
+        let stored = stored::read(&*self.index()?, &self.set.state, id, at).map_err(index_error)?;
+        if let Some(stored) = stored {
+            return Ok(AccountStateOut {
+                as_of: at,
+                block_hash: format!("{:#x}", stored.hash),
+                timestamp: stored.timestamp,
+                user: stored.user,
+                address: address_text(&stored.address),
+                replay: Replay {
+                    from: at.block,
+                    blocks: 0,
+                },
+                view: account_view_json(&stored.view),
+                inexact: self.inexact(stored.user, at.block),
+            });
+        }
         let mut work = Work::new(&self.shared, usize::MAX);
         work.heavy()?;
         let covered = || {
@@ -708,11 +727,32 @@ impl View {
             ),
         };
         let view = risex_views::account_view(state, user);
-        let range = self.set.state.iter().rev().find(|r| r.anchor <= at.block);
-        let inexact = range.and_then(|r| {
+        Ok(AccountStateOut {
+            as_of: Point {
+                block: reached.block,
+                tx: reached.tx_index,
+            },
+            block_hash: format!("{:#x}", reached.hash),
+            timestamp: reached.timestamp,
+            user,
+            address: address_text(&address),
+            replay: Replay {
+                from: reached.from,
+                blocks: reached.replayed,
+            },
+            view: account_view_json(&view),
+            inexact: self.inexact(user, at.block),
+        })
+    }
+
+    /// The positions of `user` the reducer could not make exact since the anchor of the state range of
+    /// `block`; `None` when `inex` does not cover them.
+    fn inexact(&self, user: u32, block: u64) -> Option<Vec<InexactOut>> {
+        let range = self.set.state.iter().rev().find(|r| r.anchor <= block);
+        range.and_then(|r| {
             self.index()
                 .ok()?
-                .inexact(user, r.anchor + 1, at.block)
+                .inexact(user, r.anchor + 1, block)
                 .ok()
                 .map(|marks| {
                     marks
@@ -729,22 +769,6 @@ impl View {
                         })
                         .collect()
                 })
-        });
-        Ok(AccountStateOut {
-            as_of: Point {
-                block: reached.block,
-                tx: reached.tx_index,
-            },
-            block_hash: format!("{:#x}", reached.hash),
-            timestamp: reached.timestamp,
-            user,
-            address: address_text(&address),
-            replay: Replay {
-                from: reached.from,
-                blocks: reached.replayed,
-            },
-            view: account_view_json(&view),
-            inexact,
         })
     }
 }

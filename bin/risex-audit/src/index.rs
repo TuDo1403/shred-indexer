@@ -23,6 +23,9 @@ pub enum IndexCommand {
     /// Compares every table of the index with a scan of the log, and samples the queries; exits 1 on any
     /// difference.
     Check(CheckArgs),
+    /// Compares the stored account and market changes with the state engine's replay at sampled points; exits
+    /// 1 on any difference.
+    History(HistoryArgs),
 }
 
 /// Arguments of `index stat`.
@@ -84,16 +87,35 @@ pub struct CheckArgs {
     pub seed: u64,
 }
 
+/// Arguments of `index history`.
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    /// The log directory.
+    #[arg(long)]
+    pub log: PathBuf,
+    /// Account samples: a point and a user each.
+    #[arg(long, default_value_t = 2_000)]
+    pub samples: u64,
+    /// Users compared at one point, which costs one replay.
+    #[arg(long, default_value_t = 25)]
+    pub users_per_point: usize,
+    /// Seed of the draws.
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+}
+
 fn open(log: &Path) -> eyre::Result<Index> {
     Index::open_read_only(&log.join(risex_index::INDEX_DIR)).wrap_err("opening the index")
 }
 
 mod account;
 mod check;
+mod history;
 mod stat;
 mod tx;
 
 pub use account::{AccountReport, AccountTx, account};
 pub use check::{CheckReport, Totals, check};
+pub use history::{Difference, HistoryReport, history, print_history};
 pub use stat::{CoverageRow, StatReport, TableRow, stat};
 pub use tx::{TxFound, TxReport, tx};

@@ -4200,6 +4200,7 @@ name = "risex-index"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "bincode",
  "proptest",
  "rise-history",
  "rise-log",
@@ -4208,6 +4209,7 @@ dependencies = [
  "risex-abi",
  "risex-dapp",
  "risex-state",
+ "risex-views",
  "rocksdb",
  "serde",
  "tempfile",
@@ -4356,13 +4358,16 @@ name = "risex-views"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "bincode",
  "criterion",
  "foldhash",
  "rise-plugin",
+ "rise-source",
  "rise-store",
  "risex-abi",
  "risex-state",
  "risex-testkit",
+ "serde",
 ]
 
 [[package]]

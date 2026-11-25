@@ -15,6 +15,7 @@ use rocksdb::{
     Options, ReadOptions, SliceTransform, WriteBatch,
 };
 
+use crate::history::{HACC, HBLK, HLEG, HMKT};
 use crate::{BUILDER_VERSION, Pos, keys};
 
 /// A table that has a coverage: the block ranges it answers for.
@@ -26,7 +27,8 @@ pub enum Table {
     Txh,
     /// The blocks that hold an event kind.
     Kind,
-    /// The positions the reducer could not make exact.
+    /// The positions the reducer could not make exact. It is also the coverage of the history tables, which
+    /// the same replay pass writes: a block the pass covers has its values in all of them.
     Inex,
 }
 
@@ -108,9 +110,11 @@ pub struct Candidates {
     pub coverage: Vec<(u64, u64)>,
 }
 
-/// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `kind`, `inex`, `pend` and the
-/// coverage, `cov`.
-pub const TABLES: [&str; 7] = ["acct", "addr", "txh", "kind", "inex", "pend", "cov"];
+/// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `kind`, `inex`, `pend`, the history
+/// tables `hacc`, `hleg`, `hmkt` and `hblk`, and the coverage, `cov`.
+pub const TABLES: [&str; 11] = [
+    "acct", "addr", "txh", "kind", "inex", "pend", "hacc", "hleg", "hmkt", "hblk", "cov",
+];
 
 const ACCT: &str = "acct";
 const ADDR: &str = "addr";
@@ -119,11 +123,15 @@ const KIND: &str = "kind";
 const INEX: &str = "inex";
 const PEND: &str = "pend";
 const COV: &str = "cov";
+/// The tables of the build pass, written together. `inex` has its own pass and its own coverage.
+const PASS: [&str; 5] = [ACCT, ADDR, TXH, KIND, PEND];
+/// The tables of the replay pass: `inex` and the history tables, dropped and covered together.
+const REPLAY: [&str; 5] = [INEX, HACC, HLEG, HMKT, HBLK];
 
 /// The store. Reads and writes go through `&self`: `RocksDB` is thread safe.
 #[derive(Debug)]
 pub struct Index {
-    db: DB,
+    pub(crate) db: DB,
     /// The builder version this handle stamps on what it writes.
     version: u32,
     /// A reader's bookkeeping; `None` for the writer.
@@ -199,6 +207,10 @@ fn descriptors() -> Vec<ColumnFamilyDescriptor> {
         (KIND, Some(4)),
         (INEX, Some(4)),
         (PEND, Some(20)),
+        (HACC, Some(4)),
+        (HLEG, Some(6)),
+        (HMKT, Some(2)),
+        (HBLK, None),
         (COV, None),
     ]
     .into_iter()
@@ -208,7 +220,11 @@ fn descriptors() -> Vec<ColumnFamilyDescriptor> {
 
 /// A key of a table has the length its layout says (`keys.rs`): one that has not comes from another layout or
 /// from damage, and its position would be read out of the wrong bytes, or past its end.
-const fn whole<'a>(key: &'a [u8], len: usize, what: &'static str) -> Result<&'a [u8], IndexError> {
+pub(crate) const fn whole<'a>(
+    key: &'a [u8],
+    len: usize,
+    what: &'static str,
+) -> Result<&'a [u8], IndexError> {
     if key.len() == len {
         Ok(key)
     } else {
@@ -322,7 +338,7 @@ impl Index {
         Ok(())
     }
 
-    fn cf(&self, name: &str) -> &rocksdb::ColumnFamily {
+    pub(crate) fn cf(&self, name: &str) -> &rocksdb::ColumnFamily {
         // The families are created by `open`, and a secondary lists the same ones.
         self.db.cf_handle(name).expect("column family exists")
     }
@@ -377,18 +393,16 @@ impl Index {
         let stale = pass || inex;
         if stale {
             let mut wb = WriteBatch::default();
+            let (mut tables, mut covers) = (Vec::new(), Vec::new());
+            if pass {
+                tables.extend(PASS);
+                covers.extend([Table::Acct, Table::Txh, Table::Kind]);
+            }
+            if inex {
+                tables.extend(REPLAY);
+                covers.push(Table::Inex);
+            }
             // Every key is shorter than 32 bytes and starts with a number: this range holds them all.
-            let (tables, covers): (&[&str], &[Table]) = match (pass, inex) {
-                (true, true) => (
-                    &[ACCT, ADDR, TXH, KIND, PEND, INEX],
-                    &[Table::Acct, Table::Txh, Table::Kind, Table::Inex],
-                ),
-                (true, false) => (
-                    &[ACCT, ADDR, TXH, KIND, PEND],
-                    &[Table::Acct, Table::Txh, Table::Kind],
-                ),
-                _ => (&[INEX], &[Table::Inex]),
-            };
             for name in tables {
                 wb.delete_range_cf(self.cf(name), &[0u8][..], &[0xff; 32][..]);
             }
@@ -427,11 +441,13 @@ impl Index {
         Ok(())
     }
 
-    /// Drops `inex` and its coverage in one write; the builder does this when an anchor has made what it holds
-    /// stale, and builds it again.
+    /// Drops `inex`, the history tables and their coverage in one write; the builder does this when an anchor
+    /// has made what they hold stale, and builds them again.
     pub fn drop_inex(&self) -> Result<(), IndexError> {
         let mut wb = WriteBatch::default();
-        wb.delete_range_cf(self.cf(INEX), &[0u8][..], &[0xff; 32][..]);
+        for name in REPLAY {
+            wb.delete_range_cf(self.cf(name), &[0u8][..], &[0xff; 32][..]);
+        }
         wb.delete_cf(self.cf(COV), [Table::Inex.id()]);
         self.db.write(wb)?;
         Ok(())
@@ -719,8 +735,8 @@ fn insert_range(ranges: &mut Vec<(u64, u64)>, range: (u64, u64)) {
 
 /// Writes collected for one atomic [`Index::write`].
 pub struct Batch<'a> {
-    index: &'a Index,
-    wb: WriteBatch,
+    pub(crate) index: &'a Index,
+    pub(crate) wb: WriteBatch,
 }
 
 impl std::fmt::Debug for Batch<'_> {

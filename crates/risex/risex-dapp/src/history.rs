@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use rise_history::HistoryError;
-use rise_source::Block;
-use risex_state::{REDUCED_TAGS, reduce::Inexact};
+use rise_source::{Block, TxLogs};
+use risex_state::{REDUCED_TAGS, reduce::Inexact, state::State};
 
 use crate::Risex;
 
@@ -48,9 +48,36 @@ pub struct BlockReport {
 /// are part of the encoded state, so a state that kept them would differ from the one the live run wrote.
 /// It works on the state directly, not through `Dapp::apply`, whose rows are capped.
 pub fn apply_block_reporting(risex: &mut Risex, block: &Block, upto: Option<u32>) -> BlockReport {
+    apply_observed(risex, block, upto, |_, _| {})
+}
+
+/// [`apply_block_reporting`] over the whole block, with `observe` called on the state where it is read:
+/// once with `None` after the block's time is set and before its first transaction (after the time alone
+/// when the block has none), then with the transaction after each one is applied, its opened markets and
+/// inexact positions taken. A reader of the state between transactions, such as the one that stores each
+/// account's values, goes through this and not through a loop of its own, so the order cannot drift.
+pub fn apply_block_observed(
+    risex: &mut Risex,
+    block: &Block,
+    observe: impl FnMut(&mut State, Option<&TxLogs>),
+) -> BlockReport {
+    apply_observed(risex, block, None, observe)
+}
+
+fn apply_observed(
+    risex: &mut Risex,
+    block: &Block,
+    upto: Option<u32>,
+    mut observe: impl FnMut(&mut State, Option<&TxLogs>),
+) -> BlockReport {
     let mut report = BlockReport::default();
+    let mut timed = false;
     rise_history::apply_block_with(risex, block, upto, |risex, tx| {
         let state = &mut risex.state;
+        if !timed {
+            timed = true;
+            observe(state, None);
+        }
         report.errors.extend(
             state
                 .apply_tx(&tx.logs)
@@ -72,6 +99,10 @@ pub fn apply_block_reporting(risex: &mut Risex, block: &Block, upto: Option<u32>
                         why,
                     }),
             );
+        observe(state, Some(tx));
     });
+    if !timed {
+        observe(&mut risex.state, None);
+    }
     report
 }

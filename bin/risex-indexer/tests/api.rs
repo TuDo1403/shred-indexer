@@ -336,14 +336,16 @@ async fn every_error_code_has_its_status_and_body() {
     assert_eq!(nobody.code, 404);
     assert_eq!(nobody.json()["pending"], json!(0));
 
-    // Every permit out: busy, and told when to come back.
+    // Every permit out: a replay is busy, and told when to come back. Block 125 is in the open segment,
+    // which no index covers; block 110 is read from the index and needs no permit.
     let held = s.source.try_heavy().unwrap();
-    let busy = s.get("/v1/state/accounts/9?block=110").await;
+    let busy = s.get("/v1/state/accounts/9?block=125").await;
     assert_eq!(busy.code, 503);
     assert!(busy.head.contains("Retry-After: 1"), "{}", busy.head);
     assert_eq!(busy.json()["error"], json!("busy"));
-    drop(held);
     assert_eq!(s.get("/v1/state/accounts/9?block=110").await.code, 200);
+    drop(held);
+    assert_eq!(s.get("/v1/state/accounts/9?block=125").await.code, 200);
 }
 
 #[tokio::test]

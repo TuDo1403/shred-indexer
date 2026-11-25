@@ -1,8 +1,9 @@
 use alloy::primitives::U256;
 use risex_state::state::State;
+use serde::{Deserialize, Serialize};
 
 /// What one market contributes to every holder's fold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketRow {
     /// The market.
     pub market: u16,

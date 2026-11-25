@@ -11,12 +11,14 @@ workspace = true
 
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
+bincode.workspace = true
 risex-abi.workspace = true
 risex-dapp.workspace = true
 rise-history.workspace = true
 rise-log.workspace = true
 risex-state.workspace = true
 rise-store.workspace = true
+risex-views.workspace = true
 rocksdb.workspace = true
 serde.workspace = true
 thiserror.workspace = true

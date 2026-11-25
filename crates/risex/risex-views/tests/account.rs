@@ -10,7 +10,9 @@ use risex_state::{
     position::MarginMode,
     projection::project,
 };
-use risex_views::{Unknown, account_view};
+use risex_views::{
+    AccountRecord, LegRecord, Unknown, account_record, account_view, market_row, view_of,
+};
 
 #[test]
 fn cross_account_with_orders() {
@@ -311,4 +313,89 @@ fn isolated_balance_that_missed_a_credit_stays_unknown_without_resting_size() {
     let s = missed_credit(1000);
     assert_eq!(s.book(M).unwrap().resting_steps(USER, Side::Buy), 0);
     assert_credit_unknown(&s);
+}
+
+/// The replay fixture's state at its start and after its 100 blocks: every account in both.
+fn replayed_states() -> [risex_state::state::State; 2] {
+    let (start, blocks) = fixture();
+    let mut end = start.clone();
+    for block in &blocks {
+        apply_block(&mut end, block);
+    }
+    [start, end]
+}
+
+#[test]
+fn view_of_the_record_equals_the_view() {
+    let mut compared = 0;
+    for s in replayed_states() {
+        for (user, _) in s.accounts() {
+            let joined = view_of(&account_record(&s, user), |m| market_row(&s, m));
+            assert_eq!(joined, account_view(&s, user), "user {user}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "{compared} accounts");
+}
+
+#[test]
+fn a_record_survives_bincode() {
+    let config = bincode::config::standard();
+    for s in replayed_states() {
+        for (user, _) in s.accounts() {
+            let record = account_record(&s, user);
+            let bytes = bincode::serde::encode_to_vec(&record, config).unwrap();
+            let (back, read): (AccountRecord, usize) =
+                bincode::serde::decode_from_slice(&bytes, config).unwrap();
+            assert_eq!((back, read), (record, bytes.len()), "user {user}");
+        }
+    }
+}
+
+#[test]
+fn an_unknown_leg_keeps_its_gathered_position() {
+    let s = missed_credit(2000);
+    let record = account_record(&s, USER);
+    let LegRecord::Unknown {
+        position, buy, why, ..
+    } = &record.legs[0]
+    else {
+        panic!("{:?}", record.legs[0]);
+    };
+    assert_eq!(*why, Unknown::Credit);
+    assert_eq!(*position, account_view(&s, USER).markets[0].position);
+    // The size is the projected one, and it is there although the leg failed.
+    assert_ne!(position.size, 0);
+    assert_eq!(*buy, account_view(&s, USER).markets[0].buy);
+}
+
+#[test]
+fn a_known_leg_holds_no_second_copy_of_what_the_input_holds() {
+    let config = bincode::config::standard();
+    let (mut known, mut with_copy) = (0, 0);
+    for s in replayed_states() {
+        for (user, _) in s.accounts() {
+            for leg in account_record(&s, user).legs {
+                let LegRecord::Known { input, .. } = &leg else {
+                    continue;
+                };
+                // The shape this replaced stored the input and, beside it, the position and sizes it holds.
+                let old = (
+                    leg.market(),
+                    input.position,
+                    input.buy,
+                    input.sell,
+                    input.order_notional,
+                    input,
+                );
+                let size = |v: &[u8]| v.len();
+                known += size(&bincode::serde::encode_to_vec(&leg, config).unwrap());
+                with_copy += size(&bincode::serde::encode_to_vec(old, config).unwrap());
+            }
+        }
+    }
+    assert!(
+        known > 0 && known < with_copy,
+        "{known} bytes against {with_copy}"
+    );
 }

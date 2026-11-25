@@ -9,7 +9,8 @@ mod row;
 mod sweep;
 
 pub use account::{
-    AccountView, LegInput, MarketLeg, Unknown, account_view, fold_account, gather, stored,
+    AccountRecord, AccountView, LegInput, LegRecord, MarketLeg, Unknown, account_record,
+    account_view, fold_account, gather, stored, view_of,
 };
 pub use market::{MarketView, market_view, size_until_price};
 pub use rise_plugin::At;

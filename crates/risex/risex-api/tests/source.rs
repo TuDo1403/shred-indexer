@@ -10,7 +10,7 @@ use common::{
     ALICE, ALICE_ID, ANCHOR, BIG, BOB, BOB_ID, CAROL, Fixture, H1, H2, H3, OPEN, S1, S2, TOKEN,
     alice_all, amount, build_index, ids, seal_blocks, tx_hash,
 };
-use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
+use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Replay, Source, parse_cursor};
 use risex_index::Pos;
 
 const ALICE_USER: AccountId = AccountId::User(ALICE_ID);
@@ -292,9 +292,17 @@ fn account_state_is_the_reducers_state_at_the_point() {
     let source = f.source();
     let s = state_at(&source, 110, None).unwrap();
     assert_eq!(stored(&s), wad_after(110, None));
+    // Block 110 is indexed, so it is read and not replayed.
     assert_eq!(
-        (s.user, s.as_of.block, s.replay.from),
-        (ALICE_ID, 110, ANCHOR)
+        (s.user, s.as_of.block, s.replay),
+        (
+            ALICE_ID,
+            110,
+            Replay {
+                from: 110,
+                blocks: 0
+            }
+        )
     );
     assert_eq!(s.address, format!("{ALICE:#x}"));
     // Inside a block: after transaction 0 only, and by address.
@@ -309,11 +317,10 @@ fn account_state_is_the_reducers_state_at_the_point() {
         .unwrap();
     assert_eq!(stored(&mid), wad_after(109, Some((110, 0))));
     assert_eq!(mid.as_of.tx, Some(0));
-    // A block in the open segment is reachable too.
-    assert_eq!(
-        stored(&state_at(&source, 125, None).unwrap()),
-        wad_after(125, None)
-    );
+    // A block in the open segment is reachable too, by a replay from the anchor.
+    let open = state_at(&source, 125, None).unwrap();
+    assert_eq!(stored(&open), wad_after(125, None));
+    assert_eq!((open.replay.from, open.replay.blocks), (ANCHOR, 25));
 }
 
 #[test]
@@ -679,8 +686,10 @@ fn a_held_permit_makes_a_replay_busy_and_a_decompression_wait_until_the_request_
     });
     let held = source.try_heavy().unwrap();
     assert!(matches!(source.try_heavy(), Err(ApiError::Busy)));
-    // A state replay is refused at once.
-    assert_eq!(state_at(&source, 110, None).unwrap_err(), ApiError::Busy);
+    // A state replay is refused at once. Block 125 is in the open segment, which no index covers.
+    assert_eq!(state_at(&source, 125, None).unwrap_err(), ApiError::Busy);
+    // A point the index covers is read, and needs no permit.
+    assert!(state_at(&source, 110, None).is_ok());
     // Decompressing a segment (the cache is empty here) waits for a permit, and gives up with the request.
     let began = std::time::Instant::now();
     assert_eq!(
@@ -755,4 +764,183 @@ fn a_failure_that_is_the_logs_own_is_still_internal() {
 fn the_default_permits_do_not_scale_with_the_cores() {
     // Each permit holds about a gigabyte while it decompresses: the default is a constant, not half the cores.
     assert_eq!(Limits::default().heavy_concurrency, 4);
+}
+
+/// The answer without what only the way of getting it changes: how it was reached, and whether `inex` covers it.
+fn answer(state: &risex_api::AccountStateOut) -> serde_json::Value {
+    let mut json = serde_json::to_value(state).unwrap();
+    for key in ["replay", "inexact"] {
+        json.as_object_mut().unwrap().remove(key);
+    }
+    json
+}
+
+/// The same log without the history tables: every state is a replay.
+fn without_history(f: &Fixture) -> Source {
+    risex_index::Index::open(&f.path().join("index"))
+        .unwrap()
+        .drop_inex()
+        .unwrap();
+    f.source()
+}
+
+#[test]
+fn a_stored_answer_equals_the_replayed_answer() {
+    let f = Fixture::new(false);
+    let stored_source = f.source();
+    // Users 9 and 10 by id and by address, and the points of the sealed blocks, in and between transactions.
+    let ids = [
+        AccountId::User(ALICE_ID),
+        AccountId::Address(ALICE),
+        AccountId::User(BOB_ID),
+        AccountId::Address(BOB),
+    ];
+    let mut seed = 7u64;
+    let mut next = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % n
+    };
+    let points: Vec<(AccountId, Point)> = (0..100)
+        .map(|_| {
+            let tx = [None, Some(0), Some(1), Some(2), Some(5)][next(5) as usize];
+            let block = S1.0 + next(S2.1 - S1.0 + 1);
+            (ids[next(4) as usize], Point { block, tx })
+        })
+        .collect();
+    let answers: Vec<_> = points
+        .iter()
+        .map(|&(id, at)| stored_source.account_state(id, at))
+        .collect();
+    let replayed = without_history(&f);
+    let (mut read, mut replays) = (0, 0);
+    for ((id, at), got) in points.iter().zip(&answers) {
+        let want = replayed.account_state(*id, *at);
+        match (got, &want) {
+            (Ok(got), Ok(want)) => {
+                assert_eq!(answer(got), answer(want), "{id:?} at {at:?}");
+                if got.replay.blocks == 0 {
+                    read += 1;
+                } else {
+                    replays += 1;
+                }
+            }
+            (got, want) => assert_eq!(got, want, "{id:?} at {at:?}"),
+        }
+    }
+    // Most points are read; the ones before an account's first record are replayed, with the same answer.
+    assert!(read > replays, "{read} read, {replays} replayed");
+}
+
+#[test]
+fn a_stored_answer_takes_no_heavy_permit() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        heavy_concurrency: 1,
+        ..Limits::default()
+    });
+    let held = source.try_heavy().unwrap();
+    let read = state_at(&source, 110, None).unwrap();
+    assert_eq!(
+        (read.replay.blocks, stored(&read)),
+        (0, wad_after(110, None))
+    );
+    // The open segment is not indexed: its points replay, and are refused while the permit is out.
+    assert_eq!(state_at(&source, 125, None).unwrap_err(), ApiError::Busy);
+    drop(held);
+    assert!(state_at(&source, 125, None).unwrap().replay.blocks > 0);
+}
+
+#[test]
+fn a_bookless_market_falls_back_to_replay() {
+    // A market with no book is a leg of every account in a view, which a stored record does not follow.
+    let dir = tempfile::tempdir().unwrap();
+    seal_blocks(dir.path(), S1.0, S1.1, false);
+    let mut state = common::start();
+    state.set_market(
+        1,
+        risex_state::state::Market {
+            step_size: 1_000_000_000_000_000,
+            step_price: 100_000_000_000_000_000,
+            max_leverage: 20,
+            maintenance_margin_factor: alloy::primitives::U256::from(75u128 * 10u128.pow(18)),
+            quote_token: TOKEN,
+            open_interest: 0,
+            funding: risex_state::state::Funding::default(),
+        },
+    );
+    let path = dir.path().join("start.snap");
+    let b = common::block(ANCHOR, false);
+    rise_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        ANCHOR,
+        b.hash,
+        b.timestamp,
+        &state,
+    )
+    .unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &path).unwrap();
+    build_index(dir.path());
+    let source = Source::open(dir.path(), Limits::default()).unwrap();
+    let s = state_at(&source, 105, None).unwrap();
+    assert_eq!((s.replay.from, s.replay.blocks), (ANCHOR, 5));
+    // Alice has the market as a leg, without a book.
+    assert_eq!(s.view["markets"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn an_account_without_a_stored_record_falls_back_to_replay() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let at = |block| Point { block, tx: None };
+    // Bob holds nothing before block 105: no record, so the replay gives his empty view.
+    let early = source
+        .account_state(AccountId::User(BOB_ID), at(102))
+        .unwrap();
+    assert_eq!((early.replay.from, early.replay.blocks), (ANCHOR, 2));
+    assert_eq!(stored(&early), "0");
+    assert!(early.view["markets"].as_array().unwrap().is_empty());
+    // After his first deposit he has one.
+    let later = source
+        .account_state(AccountId::User(BOB_ID), at(105))
+        .unwrap();
+    assert_eq!(later.replay.blocks, 0);
+    // An address nobody registered is the replay's 404, with the replay's text.
+    let stored_err = source
+        .account_state(AccountId::Address(CAROL), at(110))
+        .unwrap_err();
+    let replayed_err = without_history(&f)
+        .account_state(AccountId::Address(CAROL), at(110))
+        .unwrap_err();
+    assert!(
+        matches!(stored_err, ApiError::NotFound { .. }),
+        "{stored_err:?}"
+    );
+    assert_eq!(stored_err, replayed_err);
+}
+
+#[test]
+fn a_new_anchor_inside_covered_blocks_is_replayed_until_the_index_is_built_again() {
+    let f = Fixture::new(false);
+    // An anchor at block 105, which the index (replayed from block 100) has not been rebuilt for.
+    let path = f.path().join("mid.snap");
+    let b = common::block(105, false);
+    rise_store::write(
+        &path,
+        &risex_state::reducer_version(),
+        4153,
+        105,
+        b.hash,
+        b.timestamp,
+        &common::start(),
+    )
+    .unwrap();
+    rise_history::add_anchor::<risex_dapp::Risex>(f.path(), &path).unwrap();
+    let source = f.source();
+    // The values stored for block 110 were made by the replay from block 100, not from this anchor.
+    assert!(state_at(&source, 110, None).unwrap().replay.blocks > 0);
+    build_index(f.path());
+    let source = f.source();
+    assert_eq!(state_at(&source, 110, None).unwrap().replay.blocks, 0);
 }

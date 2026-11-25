@@ -24,8 +24,10 @@ thread, a worker that holds what it can rebuild and raises effects.
 - **Interval:** 3,600 s, a constant of the contracts (`src/libraries/misc/LibConstant.sol:80`,
   `SETTLE_FUNDING_RATE_INTERVAL = 1 hours`), so it is one here too. The interval that began at `last_updated_at` ends at
   `interval_end = last_updated_at + 3600`.
-- **When:** at the first `Time` frame whose `ts >= interval_end`, once per interval. Block time is a block's
-  timestamp, so a replay raises the same intents as the live run (`ts == interval_end` raises; one second before does not).
+- **When:** at the first `Time` frame whose `ts + 1 >= interval_end`, once per interval: a transaction sent after that
+  block lands in a block stamped a second later at the soonest, so this is the last block the intent can be sent in
+  to land in the first one that can settle. Block time is a block's timestamp, so a replay raises the same intents as
+  the live run (3,599 s after the cursor raises; 3,598 does not).
 - **Intent:** `to` is the funding contract, `data` is `settleFundingRate(uint16)` with the market, `deadline_block` is the
   block of that `Time` plus 600, `priority` 0.
 - **Key:** `keccak256(abi.encode(uint16 market, uint32 interval_end))`, 64 bytes, a word each. A settlement moves the
@@ -47,8 +49,7 @@ thread, a worker that holds what it can rebuild and raises effects.
   otherwise mark every market constantly.
 - A cursor off the hourly grid (a market's first window) ends at the next multiple of 3,600 on the contract's side,
   earlier than `last_updated_at + 3600`: the intent for it comes late, never early.
-- A settlement in the block whose timestamp first reaches `interval_end` has no intent before it: the block's `Time`
-  comes after its transactions, so the intent for that interval is never raised once the settlement moved the cursor.
-  Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/funding_log.rs`, ignored, needs
-  a log) 139 of 162 settlements have an earlier intent (the earliest by one block), the other 23 are of this kind, and
-  no intent names an interval already settled.
+- Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/funding_log.rs`, ignored, needs
+  a log) all 162 settlements have an earlier intent (the least lead 1 block, the median 3), no intent names an
+  interval already settled, and block timestamps rise by exactly one second a block, which is what the second of
+  anticipation relies on.

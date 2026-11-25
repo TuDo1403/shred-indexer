@@ -52,10 +52,12 @@ pub struct FundingWorker {
 }
 
 /// The intent to settle `market` for the interval that began at `last`, to be sent no later than 600 blocks after
-/// `block`, if that interval has ended by `ts`.
+/// `block`, once the next block can settle it.
 fn due(to: Address, market: u16, last: u32, (block, ts): (u64, u64)) -> Option<Intent> {
     let interval_end = u64::from(last) + INTERVAL;
-    (ts >= interval_end).then(|| Intent {
+    // A transaction sent after this block lands in a block stamped at least a second later, so the intent is raised a
+    // second ahead: for the first block that can settle the interval, not after a keeper that waits for it.
+    (ts.saturating_add(1) >= interval_end).then(|| Intent {
         key: interval_key(market, interval_end),
         to,
         data: Bytes::from(settleFundingRateCall { marketId: market }.abi_encode()),

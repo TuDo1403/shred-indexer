@@ -41,7 +41,7 @@ const fn time(block: u64, ts: u64) -> Frame<FundingRecord> {
 }
 
 #[test]
-fn an_interval_is_raised_at_the_first_time_that_reaches_its_end_and_not_before() {
+fn an_interval_is_raised_at_the_first_time_a_second_short_of_its_end_and_not_before() {
     let mut worker = FundingWorker::default();
     assert!(
         raised(
@@ -50,9 +50,10 @@ fn an_interval_is_raised_at_the_first_time_that_reaches_its_end_and_not_before()
         )
         .is_empty()
     );
-    // One second before the end of the interval, which is 1,000 + 3,600.
-    assert!(raised(&mut worker, [time(10, 4_599)]).is_empty());
-    let at_the_end = raised(&mut worker, [time(11, 4_600)]);
+    // The interval ends at 1,000 + 3,600. The next block is stamped a second later at the soonest, so the intent is
+    // raised when `ts + 1` reaches the end: 3,599 after the cursor raises it and 3,598 does not.
+    assert!(raised(&mut worker, [time(10, 1_000 + 3_598)]).is_empty());
+    let at_the_end = raised(&mut worker, [time(11, 1_000 + 3_599)]);
     assert_eq!(at_the_end.len(), 1);
     let intent = &at_the_end[0];
     assert_eq!(intent.key, key(3, 4_600));
@@ -70,8 +71,8 @@ fn an_interval_is_raised_at_the_first_time_that_reaches_its_end_and_not_before()
 fn an_interval_is_raised_once_however_many_times_the_time_moves() {
     let mut worker = FundingWorker::default();
     raised(&mut worker, [record(3, 1_000)]);
-    assert_eq!(raised(&mut worker, [time(11, 4_600)]).len(), 1);
-    for (block, ts) in [(12, 4_601), (13, 9_000), (14, 99_999)] {
+    assert_eq!(raised(&mut worker, [time(11, 4_599)]).len(), 1);
+    for (block, ts) in [(12, 4_600), (13, 9_000), (14, 99_999)] {
         assert!(
             raised(&mut worker, [time(block, ts)]).is_empty(),
             "block {block}"
@@ -84,11 +85,11 @@ fn an_interval_is_raised_once_however_many_times_the_time_moves() {
 #[test]
 fn a_settlement_starts_the_next_interval_from_its_end() {
     let mut worker = FundingWorker::default();
-    raised(&mut worker, [record(3, 1_000), time(11, 4_600)]);
+    raised(&mut worker, [record(3, 1_000), time(11, 4_599)]);
     // Settled: the record carries the new end, and the next interval ends an hour after it.
     assert!(raised(&mut worker, [record(3, 4_600), time(12, 4_600)]).is_empty());
-    assert!(raised(&mut worker, [time(13, 4_600 + 3_599)]).is_empty());
-    let next = raised(&mut worker, [time(14, 4_600 + 3_600)]);
+    assert!(raised(&mut worker, [time(13, 4_600 + 3_598)]).is_empty());
+    let next = raised(&mut worker, [time(14, 4_600 + 3_599)]);
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].key, key(3, 8_200));
 }
@@ -100,7 +101,7 @@ fn markets_are_judged_each_by_its_own_cursor_in_ascending_order() {
         record(9, 100),
         record(2, 100),
         record(5, 4_000),
-        time(7, 3_700),
+        time(7, 3_699),
     ];
     let intents = raised(&mut worker, frames);
     let keys: Vec<_> = intents.iter().map(|intent| intent.key).collect();
@@ -112,11 +113,11 @@ fn a_full_output_raises_what_is_due_again_and_a_reset_forgets_it() {
     let mut worker = FundingWorker::default();
     raised(
         &mut worker,
-        [record(3, 1_000), record(4, 2_000), time(11, 4_600)],
+        [record(3, 1_000), record(4, 2_000), time(11, 4_599)],
     );
     let mut fx = Effects::default();
     worker.full_output(At { block: 11, tx: 0 }, &mut fx);
-    // Market 4 ends at 5,600: not due at 4,600. What went missing on the way is made up for the one that is.
+    // Market 4 ends at 5,600: not due at 4,599. What went missing on the way is made up for the one that is.
     assert_eq!(
         fx.intents.iter().map(|i| i.key).collect::<Vec<_>>(),
         [key(3, 4_600)]
@@ -128,7 +129,7 @@ fn a_full_output_raises_what_is_due_again_and_a_reset_forgets_it() {
     worker.on(Frame::Reset, &mut fresh);
     worker.full_output(At { block: 12, tx: 0 }, &mut fresh);
     assert!(fresh.intents.is_empty());
-    let again = raised(&mut worker, [record(3, 1_000), time(12, 4_601)]);
+    let again = raised(&mut worker, [record(3, 1_000), time(12, 4_600)]);
     assert_eq!(
         again.iter().map(|i| i.key).collect::<Vec<_>>(),
         [key(3, 4_600)]

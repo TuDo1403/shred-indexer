@@ -109,7 +109,8 @@ pub(crate) struct ServeArgs {
     /// How many shards the monitor splits the accounts into.
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
-    /// Plugins to run, by name, separated by commas (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on.
+    /// Plugins to run, by name, separated by commas (`run --plugin`): `risk` is what `MONITOR__ENABLED` turns on, and
+    /// `funding` asks for each market's funding to be settled once its hour has passed (dry-run: `intents.jsonl`).
     /// Unset: none beyond that.
     #[arg(long, env = "PLUGINS__ENABLED", value_name = "PLUGINS__ENABLED", value_delimiter = ',', value_parser = risex_indexer::plugins::parse)]
     pub(crate) plugins_enabled: Vec<String>,
@@ -454,7 +455,7 @@ mod tests {
     fn every_setting_maps_onto_the_flag_run_would_get() {
         let serve_urls = &URLS[..2];
         let run_urls = &URLS[2..];
-        let rows: [(&[&str], &[&str]); 9] = [
+        let rows: [(&[&str], &[&str]); 10] = [
             // Not a setting (no variable): `continue` is for verifying a build against a chain whose state it cannot
             // yet carry. A cause is then recorded and gone past, and the state is condemned.
             (
@@ -468,6 +469,10 @@ mod tests {
             (
                 &["--plugins-enabled=risk,risk"],
                 &["--monitor", "--plugin=risk", "--plugin=risk"],
+            ),
+            (
+                &["--plugins-enabled=risk,funding"],
+                &["--monitor", "--plugin=risk", "--plugin=funding"],
             ),
             (
                 &["--feed-path=/feed/updates.ring", "--feed-size-mb=128"],
@@ -595,7 +600,7 @@ mod tests {
             ];
             Cli::try_parse_from(args).unwrap_err().to_string()
         };
-        assert!(run("funding").contains("the plugins are risk"));
+        assert!(run("nothing").contains("the plugins are risk, funding"));
         assert!(run("risk:shards=2").contains("--shards"));
     }
 

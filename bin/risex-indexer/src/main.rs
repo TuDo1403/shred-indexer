@@ -198,8 +198,9 @@ struct RunArgs {
     /// what changes. The loop never waits for it.
     #[arg(long)]
     monitor: bool,
-    /// Run a plugin by name (repeatable). `risk` is what `--monitor` is, and its settings stay the flags it has;
-    /// naming it with `:key=value` says which they are. What a plugin asks to be sent and the alerts it raises are
+    /// Run a plugin by name (repeatable): `risk` is what `--monitor` is, and its settings stay the flags it has
+    /// (naming it with `:key=value` says which they are); `funding` asks for each market's funding to be settled
+    /// once its hour has passed. What a plugin asks to be sent and the alerts it raises are
     /// written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when its first line is.
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse)]
     plugin: Vec<String>,

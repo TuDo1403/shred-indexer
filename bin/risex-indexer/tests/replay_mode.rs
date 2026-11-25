@@ -408,3 +408,73 @@ fn the_replay_command_writes_risks_changes_to_verdicts_jsonl() {
         .count() as u64;
     assert_eq!(rows, changes);
 }
+
+/// `funding` is a plugin of the replay like risk: over a log whose anchor holds a market whose hourly interval
+/// ended just before it, the intent to settle that market is the one line of `intents.jsonl`, raised at the first
+/// block's time with the key of that market and interval, and the report names both plugins.
+#[test]
+fn the_replay_command_runs_funding_beside_risk_and_writes_its_intent() {
+    let log = log_with_stops(r#"{"stops":[]}"#);
+    let anchor = log
+        .path()
+        .join("anchors")
+        .join(format!("{}.snap", FIRST - 1));
+    let (header, mut state) =
+        rise_store::read::<State>(&anchor, &risex_state::reducer_version()).unwrap();
+    let market = state.markets().map(|(id, _)| id).min().unwrap();
+    // Every other market's interval is as the fixture has it: an hour away or already lapsed, and so is none of
+    // this test's.
+    let mut changed = state.market(market).unwrap().clone();
+    let ended = u32::try_from(header.timestamp).unwrap() - 5;
+    changed.funding.last_updated_at = ended - 3_600;
+    state.set_market(market, changed);
+    let funding = state.contracts().funding;
+    rise_store::write(
+        &anchor,
+        &header.reducer,
+        header.chain_id,
+        header.block,
+        header.block_hash,
+        header.timestamp,
+        &state,
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+        .args(["replay", "--log"])
+        .arg(log.path())
+        .args([
+            "--from",
+            &FIRST.to_string(),
+            "--to",
+            &(FIRST + 9).to_string(),
+        ])
+        .args(["--plugin", "risk", "--plugin", "funding", "--out"])
+        .arg(out.path())
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+    let names: Vec<_> = report["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|plugin| plugin["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["risk", "funding"]);
+    let intents = std::fs::read_to_string(out.path().join("intents.jsonl")).unwrap();
+    let ours: Vec<serde_json::Value> = intents
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|line| {
+            line["key"] == risex_funding::interval_key(market, u64::from(ended)).to_string()
+        })
+        .collect();
+    assert_eq!(ours.len(), 1, "{intents}");
+    assert_eq!(ours[0]["to"], funding.to_string());
+    assert_eq!(ours[0]["at"]["block"], FIRST);
+}

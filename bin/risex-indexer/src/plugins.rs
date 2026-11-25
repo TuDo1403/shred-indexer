@@ -9,9 +9,10 @@ use std::path::Path;
 
 use rise_engine::{
     glue::Plugins,
-    host::{HostOptions, Hosted},
+    host::{HostOptions, Hosted, Slot, SlotOptions},
 };
 use risex_dapp::Risex;
+use risex_funding::Funding;
 
 use crate::monitor::MonitorOptions;
 
@@ -49,8 +50,27 @@ pub const RISK: Entry = Entry {
     },
 };
 
+/// The funding keeper: one worker, which raises a few intents an hour and writes no rows.
+pub const FUNDING: Entry = Entry {
+    name: "funding",
+    options: |options| Err(format!("funding takes no options ({options:?})")),
+    build: |_| {
+        Ok(Box::new(Slot::<Risex, Funding>::new(
+            Funding::new(),
+            SlotOptions {
+                workers: 1,
+                queue: 1_024,
+                worker_queue: 1_024,
+                out: None,
+                hold: None,
+                worker_hold: None,
+            },
+        )))
+    },
+};
+
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK];
+pub const TABLE: &[Entry] = &[RISK, FUNDING];
 
 /// `--plugin`'s parser: a name in [`TABLE`], which is returned, with its options read. A message that says what
 /// is wrong otherwise.
@@ -126,14 +146,15 @@ pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> 
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{RISK, enabled, parse};
+    use super::{FUNDING, RISK, enabled, parse, plugins};
 
     #[test]
     fn a_name_in_the_table_is_taken_and_anything_else_says_what_is_known() {
         assert_eq!(parse("risk"), Ok("risk".to_owned()));
+        assert_eq!(parse("funding"), Ok("funding".to_owned()));
         let unknown = parse("nothing").unwrap_err();
         assert!(
-            unknown.contains("nothing") && unknown.contains("risk"),
+            unknown.contains("nothing") && unknown.contains("risk") && unknown.contains("funding"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -143,11 +164,26 @@ mod tests {
             "{options}"
         );
         assert!(parse("risk:").is_err());
+        assert!(parse("funding:every=1").unwrap_err().contains("funding"));
     }
 
     #[test]
     fn a_plugin_is_enabled_when_given() {
         assert!(enabled(&["risk".to_owned()], &RISK));
         assert!(!enabled(&[], &RISK));
+        assert!(enabled(&["funding".to_owned()], &FUNDING));
+    }
+
+    #[test]
+    fn the_plugins_given_are_built_in_the_tables_order_and_funding_needs_no_risk_settings() {
+        let funding = ["funding".to_owned()];
+        let alone = plugins(&funding, None).unwrap().unwrap();
+        assert_eq!(alone.hosted.len(), 1);
+        // Not critical: a dead funding worker is reported and the run goes on.
+        assert!(!alone.hosted[0].critical());
+        assert_eq!(alone.options.batch, 32);
+        assert!(plugins(&[], None).unwrap().is_none());
+        // Risk with no settings to build from is an error, not a silent omission.
+        assert!(plugins(&["risk".to_owned()], None).is_err());
     }
 }

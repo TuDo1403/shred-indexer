@@ -47,3 +47,8 @@ thread, a worker that holds what it can rebuild and raises effects.
   otherwise mark every market constantly.
 - A cursor off the hourly grid (a market's first window) ends at the next multiple of 3,600 on the contract's side,
   earlier than `last_updated_at + 3600`: the intent for it comes late, never early.
+- A settlement in the block whose timestamp first reaches `interval_end` has no intent before it: the block's `Time`
+  comes after its transactions, so the intent for that interval is never raised once the settlement moved the cursor.
+  Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/funding_log.rs`, ignored, needs
+  a log) 139 of 162 settlements have an earlier intent (the earliest by one block), the other 23 are of this kind, and
+  no intent names an interval already settled.

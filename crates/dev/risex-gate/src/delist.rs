@@ -16,7 +16,7 @@ use super::{FUNDING_ROUNDS, start_state};
 /// Case 16: the delist plugin noting a transaction with no delisting in it and extracting, again and again over one
 /// state. The transaction holds, for every market, the manager's logs of other events and a lock from another
 /// contract: what the plugin skips, which is nearly every log it is given. `setup` runs one round, as for
-/// [`FundingExtract`]; a transaction with no lock and no settlement of the manager allocates nothing.
+/// [`crate::FundingExtract`]; a transaction with no lock and no settlement of the manager allocates nothing.
 #[derive(Debug)]
 pub struct DelistExtract {
     state: State,

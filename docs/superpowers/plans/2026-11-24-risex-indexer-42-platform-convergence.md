@@ -529,10 +529,10 @@ a fix agent for fixes.
 | `c-storage` | `rise-log`, `rise-store`, `rise-history` |
 | `c-reducer` | `risex-state`, `risex-abi`, `risex-dapp` |
 | `c-risk` | `risex-views`, `risex-risk`, `rise-feed`, `bin/risex-watch` |
-| `c-engine` | `rise-engine`, `rise-plugin`, `bin/risex-indexer`, the four small plugins |
+| `c-engine` | `rise-engine`, `rise-plugin`, `bin/risex-indexer`, the six plugins (funding, limits, stale, drift, delist, airdrop); its first item is a gate case that drives the `Host`, since the shred path through the host is not measured today |
 | `c-bootstrap` | `risex-import`, `risex-layout`, `risex-config` |
 | `c-read` | `risex-index`, `risex-api` |
-| `c-verify` | `bin/risex-audit`, `risex-gate`, `risex-testkit` |
+| `c-verify` | `bin/risex-audit`, `risex-gate`, `risex-testkit`, `scripts/` |
 
 `c-reducer` also splits `risex-state` into shared parts (book, oracle, accounts, collateral) and a perps part,
 so that spot is one more part; a move first (`Move: yes`), then the seams, each with proofs 1a, 1b, 2, 3b.

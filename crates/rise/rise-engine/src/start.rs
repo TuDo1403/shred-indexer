@@ -120,13 +120,16 @@ pub fn find_start<D: Dapp>(
     locate::<D>(own, log, labels).map(|(start, _)| start)
 }
 
+/// What [`locate`] found: the state to start from, or why there is none beyond nothing being there.
+pub type Located<S> = (Option<Start<S>>, Option<OtherReducer>);
+
 /// [`find_start`], and when there is no state to start from, whether a state was refused only because another
 /// reducer wrote it: that is no damage, and a person has nothing to look at.
 pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &[&str],
-) -> eyre::Result<(Option<Start<D::State>>, Option<OtherReducer>)> {
+) -> eyre::Result<Located<D::State>> {
     let began = Instant::now();
     // What refused a state because another reducer wrote it, apart from what is damaged.
     let mut other = None;

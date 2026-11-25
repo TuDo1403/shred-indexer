@@ -22,9 +22,9 @@ pub fn derived_key(derived: U256) -> B256 {
     keccak256(derived.to_be_bytes::<32>())
 }
 
-/// Whether `tvl` differs from `derived` by more than `move_bps` basis points of `derived`: `|tvl - derived| * 10_000
-/// > move_bps * derived`, exactly, in integers. A move of exactly `move_bps` is not more. A derived TVL of zero is
-/// moved by any TVL above zero.
+/// Whether `tvl` differs from `derived` by more than `move_bps` basis points of `derived`: the difference times 10,000
+/// is more than `move_bps` times `derived`, exactly, in integers. A move of exactly `move_bps` is not more. A derived
+/// TVL of zero is moved by any TVL above zero.
 pub fn moved(tvl: U256, derived: U256, move_bps: u32) -> bool {
     let apart = U512::from(tvl.abs_diff(derived)) * U512::from(10_000_u32);
     apart > U512::from(derived) * U512::from(move_bps)

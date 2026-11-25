@@ -458,6 +458,7 @@ fn in_scope(row: &SlotRow) -> bool {
             "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].position"
             | "risex.storage.perps.market.TradingAccount.tradingAccountByMarketId[·][·].restingGaps"
             | "risex.storage.shared.token.Token.balance[·][·]"
+            | "risex.storage.collateral.LimitKeeper.policy"
             // The label does not carry the protocol: a tier of another protocol, which the reducer does
             // not hold, is reported uncovered too.
             | "risex.storage.shared.fee.Fee{·}.feeTiers[·].maker"
@@ -475,7 +476,6 @@ fn in_scope(row: &SlotRow) -> bool {
         Some("risex.storage.collateral.Guard.globalBucket") => {
             changed(&["capacity", "refillPerBlock", "enabled"])
         }
-        Some("risex.storage.collateral.LimitKeeper.policy") => true,
         Some("risex.storage.perps.market.PerpsMarket.marketById[·]") => changed(&["openInterest"]),
         Some("risex.storage.perps.market.PerpsMarket.marketById[·].config") => changed(&[
             "quote",

@@ -15,6 +15,9 @@ use crate::{
     locate::{Location, Step, extract},
 };
 
+/// A member compared: the name of its comparison, its name in storage, and how the reducer's state reads it back.
+type Member = (&'static str, &'static str, fn(&State) -> U256);
+
 /// What a transaction's events say of the manager's limits.
 #[derive(Default)]
 pub(crate) struct Limits {
@@ -87,7 +90,7 @@ impl Seeder<'_> {
     /// Registers the comparison of the keeper's stored policy with the reducer's.
     fn policy(&mut self) {
         let keeper = self.ctx.contracts.collateral_limit_keeper;
-        let members: [(&'static str, &'static str, fn(&State) -> U256); 4] = [
+        let members: [Member; 4] = [
             ("policy.tokenCapBps", "tokenCapBps", |s| {
                 U256::from(s.limit_policy().token_cap_bps)
             }),
@@ -120,7 +123,7 @@ impl Seeder<'_> {
     /// as the largest word, which no stored member is.
     fn global_bucket(&mut self) {
         let manager = self.ctx.contracts.collateral_manager;
-        let members: [(&'static str, &'static str, fn(&State) -> U256); 3] = [
+        let members: [Member; 3] = [
             ("globalBucket.capacity", "capacity", |s| {
                 s.global_bucket()
                     .map_or(U256::MAX, |b| U256::from(b.capacity))

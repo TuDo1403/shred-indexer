@@ -110,7 +110,7 @@ fn the_tvl_equals_every_syncs_and_the_intents_equal_a_pass_of_the_rule_over_ever
     let keeper = before.state.contracts().collateral_limit_keeper;
 
     // The state, one transaction at a time: after the one that holds a `LimitsSynced`, the mirror's TVL is the event's.
-    let mut risex = Risex::new(before.state.clone());
+    let mut risex = Risex::new(before.state);
     // The start state is judged at the first block's time, as a replay's host does: the series begins there.
     let mut series = Vec::new();
     let (mut syncs, mut transfers) = (Vec::new(), 0_u64);

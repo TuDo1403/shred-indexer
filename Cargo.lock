@@ -4377,6 +4377,7 @@ dependencies = [
  "alloy",
  "clap",
  "rise-feed",
+ "rise-plugin",
  "risex-dapp",
  "risex-risk",
  "risex-state",

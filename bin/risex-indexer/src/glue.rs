@@ -489,6 +489,9 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             block,
             &mut Risk::new(1, false),
             state,
+            // The ring carries this partition's accounts only: a reader that joins through the full set and
+            // follows the ring must not hold the others', frozen at this block.
+            &self.partition.keys(0, 1),
         )
         .map(|_| ())
     }

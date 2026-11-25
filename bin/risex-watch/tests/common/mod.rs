@@ -18,6 +18,7 @@ pub fn write_full(path: &Path, run: u64, block: u64, state: &State) -> io::Resul
         block,
         &mut Risk::new(1, false),
         state,
+        &rise_plugin::Keys::all(),
     )
 }
 

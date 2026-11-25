@@ -59,6 +59,7 @@ impl Rig {
             block,
             &mut Risk::new(1, false),
             &self.state,
+            &rise_plugin::Keys::all(),
         )
         .unwrap();
     }
@@ -145,6 +146,7 @@ fn a_full_set_of_another_run_is_refused() {
         10,
         &mut Risk::new(1, false),
         &rig.state,
+        &rise_plugin::Keys::all(),
     )
     .unwrap();
     rig.writer.block_starts(11, None);

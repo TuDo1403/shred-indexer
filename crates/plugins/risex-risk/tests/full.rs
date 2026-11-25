@@ -28,6 +28,7 @@ fn write_full(
         block,
         &mut Risk::new(1, false),
         state,
+        &rise_plugin::Keys::all(),
     )
 }
 

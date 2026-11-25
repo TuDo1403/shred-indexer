@@ -8,24 +8,26 @@
 
 mod common;
 
-use common::{start_monitor, write_full};
-use rise_engine::host::Host;
+use common::{SlowBook, glue, start_monitor, write_full};
+use rise_engine::{glue::Glue, host::Host};
 use rise_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
     full::{full_path, read_full},
 };
+use rise_plugin::Partition;
 use rise_source::Block;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_risk::RiskRecord;
-use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
+use risex_risk::{RING_ID, Risk, RiskItem, RiskWorker, mirror_worker};
 use risex_state::state::State;
 use risex_testkit::replay_fixture;
 use risex_views::At;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -477,4 +479,93 @@ fn a_join_after_a_condemning_cause_starts_suspect_from_the_doubt_of_the_entry_al
     );
     assert!(outcome.suspect_joins >= 5, "{outcome:?}");
     assert!(outcome.differing.is_empty(), "{outcome:?}");
+}
+
+/// The accounts a reader holds that are active: the full set carries no other, so an inactive record the monitor
+/// kept is the same as none.
+fn active(record: Option<&RiskRecord>) -> Option<RiskRecord> {
+    record.filter(|record| record.active).cloned()
+}
+
+/// At N = 2 with a feed, the full set partition K writes holds exactly K's accounts, and a reader that joins
+/// through it and follows the ring to the end holds what that partition's monitor holds: the same accounts with
+/// the same records, and none of the other partition's, which the ring does not carry either.
+#[test]
+fn a_reader_joined_through_a_partitions_full_set_ends_with_that_partitions_accounts() {
+    let (start, blocks) = fixture();
+    for k in 0..2 {
+        let partition: Partition = format!("{k}/2").parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let ring = dir.path().join("updates.ring");
+        let mut state = Risex::new(start.clone());
+        let mut plugins = options(&ring).plugins().unwrap();
+        plugins.options.partition = partition;
+        let mut monitor = Host::start(plugins.hosted, &plugins.options, &mut state).unwrap();
+        let run_id = Reader::open(&ring, RING_ID).unwrap().run_id();
+        let glue = glue(SlowBook(Duration::ZERO)).with_partition(partition);
+        let (mut joined, mut scratch) = (None, HashMap::new());
+        let mut sealed = None;
+        for (i, block) in blocks.iter().enumerate() {
+            apply_pending(&mut monitor, &mut state, block, false);
+            // A join needs the ring to hold the start of the block after the one sealed, as it does live: the
+            // sealed state is the one before it, and this block's accounts are followed from the ring.
+            if let Some((at, state_at)) = sealed.take_if(|_| i == 11) {
+                glue.write_full(&ring, run_id, at, &state_at).unwrap();
+                let held: BTreeSet<u32> = read_full::<RiskItem>(&full_path(&ring), RING_ID)
+                    .unwrap()
+                    .frames
+                    .into_iter()
+                    .filter_map(|frame| match frame {
+                        Frame::Record(RiskItem::Record(record)) => Some(record.user),
+                        _ => None,
+                    })
+                    .collect();
+                let mut whole = Vec::new();
+                rise_plugin::Plugin::<Risex>::full(
+                    &mut Risk::new(1, false),
+                    &state_at,
+                    &rise_plugin::Keys::all(),
+                    &mut whole,
+                );
+                let want: BTreeSet<u32> = whole
+                    .iter()
+                    .filter_map(RiskItem::user)
+                    .filter(|&user| partition.owns(u64::from(user)))
+                    .collect();
+                assert!(
+                    !want.is_empty() && want.len() < whole.len(),
+                    "partition {k}/2"
+                );
+                assert_eq!(held, want, "the full set of partition {k}/2");
+                joined = Some(
+                    Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(true)).unwrap(),
+                );
+            }
+            seal(&mut monitor, &state, block);
+            if i == 10 {
+                sealed = Some((block.number, state.state.clone()));
+            }
+            if let Some(mirror) = &mut joined {
+                drain(mirror, &mut scratch);
+            }
+        }
+        let joined = joined.unwrap();
+        let users: Arc<Vec<u32>> = Arc::new(state.state.accounts().map(|(user, _)| user).collect());
+        let wanted = Arc::clone(&users);
+        let monitors = monitor.probe::<Risk, _>(move |worker: &RiskWorker| {
+            wanted
+                .iter()
+                .map(|&user| (user, active(worker.shard().record(user))))
+                .collect::<Vec<_>>()
+        });
+        let monitors: HashMap<u32, Option<RiskRecord>> = monitors.into_iter().flatten().collect();
+        let mut held = 0;
+        for &user in users.iter() {
+            let got = active(joined.worker().shard().record(user));
+            assert_eq!(got, monitors[&user], "account {user} of partition {k}/2");
+            held += usize::from(got.is_some());
+        }
+        assert!(held > 0, "partition {k}/2 holds no account");
+        monitor.finish();
+    }
 }

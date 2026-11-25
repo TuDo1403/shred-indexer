@@ -46,6 +46,7 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 | Active markets | `Portfolio.portfolioByUserId[user].crossMarkets` / `.isolatedMarkets` | raw |
 | Collateral balance | `shared.token.Token.balance[token][user]` in the collateral manager | raw |
 | Collateral manager's balance of a token | the token's own `balanceAndBlacklistStates[manager]` (Circle's USDC: mapping at slot 9, config `[token_balances]`), top bit cleared | `balanceOf(manager)` |
+| Whether the manager lists a token as collateral | `shared.token.Token.supportedTokens` in the collateral manager: a Solady address set (root `keccak256(slot ‖ 0x978aab92)`) | `isCollateralToken(token)` |
 | Limit keeper's policy | `collateral.LimitKeeper.policy` in the keeper | `getPolicy()` |
 | Global withdrawal bucket | `collateral.Guard.globalBucket`: `capacity`, `refillPerBlock`, `enabled` in the collateral manager | `getGlobalRateLimitState()` (the bucket as it is now, not as configured) |
 | Market open interest | `PerpsMarket.marketById[market].openInterest` | raw |

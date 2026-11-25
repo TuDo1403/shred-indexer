@@ -15,7 +15,7 @@ use risex_layout::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
         decode_position, decode_token_balance,
     },
-    locate::{Step, locate, token_balance_slot},
+    locate::{Step, address_set_contains, locate, token_balance_slot},
 };
 use risex_state::{
     limits::{Bucket, Policy},
@@ -404,6 +404,16 @@ pub fn import_state(
         let at = token_balance_slot(c.collateral_manager, *mapping);
         let word = words(storage, *token, &[at])?[0];
         state.set_manager_balance(*token, decode_token_balance(word));
+        // The keeper sums the tokens the manager lists, not every one the config follows.
+        let set = slot(
+            import,
+            TOKEN,
+            &[Step::Member("supportedTokens"), Step::Member("_spacer")],
+        )?;
+        let listed = address_set_contains(set, *token, |at| {
+            words(storage, c.collateral_manager, &[at]).map(|read| read[0])
+        })?;
+        state.set_token_supported(*token, listed);
     }
     report.manager_tvl = state
         .manager_tvl()

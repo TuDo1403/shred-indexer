@@ -276,11 +276,28 @@ const fn tier(maker: i16, taker: i16) -> FeeTier {
     }
 }
 
+/// Lists `token` as the one value of the manager's supported-token set, as the contract's library stores a set of one: in the
+/// packed word of the root slot, which is the hash of the set's slot and the library's seed.
+fn list_token(f: &mut Fixture, token: Address) {
+    let set = f.slot(
+        TOKEN_NS,
+        &[Step::Member("supportedTokens"), Step::Member("_spacer")],
+    );
+    let root = alloy::primitives::keccak256(
+        [&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat(),
+    );
+    f.map.0.insert(
+        (C.collateral_manager, U256::from_be_bytes(root.0)),
+        U256::from_be_slice(token.as_slice()) << 96,
+    );
+}
+
 /// The manager's balance of the token is the entry of the token's own mapping, with the holder's blacklist flag
 /// in the word's top bit; the policy is the keeper's, the global bucket the manager's.
 #[test]
 fn the_managers_balance_of_a_token_the_keepers_policy_and_the_global_bucket_are_imported() {
     let mut f = Fixture::new();
+    list_token(&mut f, TOKEN);
     f.map.0.insert(
         (TOKEN, token_balance_slot(C.collateral_manager, BALANCES_AT)),
         U256::from(5_000_000) | (U256::from(1) << 255),
@@ -312,6 +329,7 @@ fn the_managers_balance_of_a_token_the_keepers_policy_and_the_global_bucket_are_
     let tvl = U256::from(5_000_000_000_000_000_000_u64);
     assert_eq!(state.manager_tvl(), Some(tvl));
     assert_eq!(report.manager_tvl, tvl);
+    assert_eq!(state.token_supported(&TOKEN), Some(true));
     assert_eq!(
         state.limit_policy(),
         Policy {
@@ -329,6 +347,22 @@ fn the_managers_balance_of_a_token_the_keepers_policy_and_the_global_bucket_are_
             refill_per_block: 7,
         })
     );
+}
+
+/// The keeper sums the tokens the manager lists, and a token it dropped can still be withdrawn: the state follows it (its
+/// decimals, its balance) and does not sum it.
+#[test]
+fn a_token_the_manager_does_not_list_is_followed_and_not_in_the_tvl() {
+    let mut f = Fixture::new();
+    f.map.0.insert(
+        (TOKEN, token_balance_slot(C.collateral_manager, BALANCES_AT)),
+        U256::from(5_000_000),
+    );
+    let (state, report) = f.import();
+    assert_eq!(state.token_supported(&TOKEN), Some(false));
+    assert_eq!(state.manager_balance(&TOKEN), Some(U256::from(5_000_000)));
+    assert_eq!(state.manager_tvl(), Some(U256::ZERO));
+    assert_eq!(report.manager_tvl, U256::ZERO);
 }
 
 /// A balance the import cannot place is no balance of zero: a token the config gives no slot for is refused.

@@ -20,6 +20,7 @@ use eyre::{WrapErr, bail};
 use rise_history::{History, apply_block_with};
 use rise_log::Reader;
 use rise_plugin::{At, Dapp};
+use rise_source::Block;
 use tracing::info;
 
 use crate::{
@@ -47,30 +48,45 @@ pub fn run_range<D: Dapp>(
     labels: &[&str],
     from: u64,
     to: u64,
-    mut plugins: Plugins<D>,
+    plugins: Plugins<D>,
     out: &Path,
 ) -> eyre::Result<Host<D>> {
-    let began = Instant::now();
     let reader =
         Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
     let history = History::<D>::open(log, labels)?;
     let start = covered(&reader, &history, labels, from, to)?;
-    let mut d = D::new(start.state);
-    // The intents the start's records raise are judged at the block the state is of.
-    plugins.options.effects = Some(out.to_path_buf());
-    plugins.options.block = start.block;
-    std::fs::create_dir_all(out).wrap_err_with(|| format!("creating {}", out.display()))?;
-    let mut host = Host::start(plugins.hosted, &plugins.options, &mut d)?;
     info!(
         from,
         to,
         state_from = start.from,
         state_replayed = start.replayed,
-        millis = began.elapsed().as_millis(),
-        "replay starts"
+        "replay covered"
     );
-    for logged in reader.blocks(from, to) {
-        let block = logged?.to_block();
+    let blocks = reader.blocks(from, to).map(|logged| Ok(logged?.to_block()));
+    run_from(start.state, start.block, blocks, plugins, out)
+}
+
+/// The loop of a replay over `blocks`, which must follow the block `at` that `state` is as of, in order and
+/// without a gap: [`run_range`] after it has found them in the log. Separate so that a state that was changed on
+/// purpose can be replayed, and compared with what the same blocks give without the host.
+pub fn run_from<D: Dapp>(
+    state: D::State,
+    at: u64,
+    blocks: impl IntoIterator<Item = eyre::Result<Block>>,
+    mut plugins: Plugins<D>,
+    out: &Path,
+) -> eyre::Result<Host<D>> {
+    let began = Instant::now();
+    let mut d = D::new(state);
+    // The intents the start's records raise are judged at the block the state is of.
+    plugins.options.effects = Some(out.to_path_buf());
+    plugins.options.block = at;
+    std::fs::create_dir_all(out).wrap_err_with(|| format!("creating {}", out.display()))?;
+    let mut host = Host::start(plugins.hosted, &plugins.options, &mut d)?;
+    let mut count = 0_u64;
+    for block in blocks {
+        let block = block?;
+        count += 1;
         let mut failed = None;
         apply_block_with(&mut d, &block, None, |d, tx| {
             host.before_tx(d, block.number);
@@ -107,7 +123,7 @@ pub fn run_range<D: Dapp>(
         host.sealed(&d, block.number);
     }
     info!(
-        blocks = to - from + 1,
+        blocks = count,
         millis = began.elapsed().as_millis(),
         "replay reached the end of its range"
     );

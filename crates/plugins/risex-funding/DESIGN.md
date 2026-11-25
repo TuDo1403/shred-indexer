@@ -1,0 +1,49 @@
+# risex-funding: design
+
+The funding keeper as a plugin: it wants `settleFundingRate(market)` sent once a market's hourly funding interval
+has passed unsettled. Dry-run: the host's executor writes the wish to `intents.jsonl`; nothing is signed or sent. It
+is the first plugin that raises intents, and the shape the next ones follow: `note` and `extract` on the pending
+thread, a worker that holds what it can rebuild and raises effects.
+
+## Boundaries
+
+- **Depends on** `rise-plugin`, `risex-state` (`State::market`, `Funding::last_updated_at`), `risex-abi` (the topic of
+  `SettleFundingRate`) and `alloy`. Never on `rise-engine`; `scripts/check-layers.sh` enforces it.
+- **`Funding: Plugin<D>`** for any `D` whose state is the RISEx `State`; not `CRITICAL` (a dead worker is reported and the
+  run goes on), `WANTS_TIME`. It has no feed ring, so its record needs no `Codec`.
+- **`FundingWorker: Worker`** keeps each market's cursor, and writes no rows (`Output = ()`): only intents.
+- **Does not open** a file, a thread, a socket or a clock.
+
+| File | Responsibility |
+|---|---|
+| `src/extract.rs` | `Funding`, `FundingRecord`: the pending-thread half |
+| `src/consume.rs` | `FundingWorker`, `interval_key`, the two constants: the off-thread half |
+
+## The rule
+
+- **Interval:** 3,600 s, a constant of the contracts (`src/libraries/misc/LibConstant.sol:80`,
+  `SETTLE_FUNDING_RATE_INTERVAL = 1 hours`), so it is one here too. The interval that began at `last_updated_at` ends at
+  `interval_end = last_updated_at + 3600`.
+- **When:** at the first `Time` frame whose `ts >= interval_end`, once per interval. Block time is a block's
+  timestamp, so a replay raises the same intents as the live run (`ts == interval_end` raises; one second before does not).
+- **Intent:** `to` is the funding contract, `data` is `settleFundingRate(uint16)` with the market, `deadline_block` is the
+  block of that `Time` plus 600, `priority` 0.
+- **Key:** `keccak256(abi.encode(uint16 market, uint32 interval_end))`, 64 bytes, a word each. A settlement moves the
+  cursor, so the next intent has a new key; the executor drops a key already in flight until its deadline.
+
+## Invariants
+
+- The worker holds only what `full` and the frames rebuild: a reset worker is a fresh one, and an intent that was dropped
+  on the way is raised again by `full_output` (everything due at the last time), as the executor's dedup makes safe.
+- `extract` reads only `&State`.
+- Intents come out in ascending market order whatever order the records came in.
+
+## Decisions and limits
+
+- The contract's address rides in each record: the worker has no state to read it from, and a replay has no
+  configuration. The plugin learns it from the state at the start's `full`, before any transaction.
+- Only `SettleFundingRate` marks a market. The other writers of the cursor (a market's first premium snapshot, a
+  relist) reach the worker with the next settlement or the next start, as a snapshot every five seconds would
+  otherwise mark every market constantly.
+- A cursor off the hourly grid (a market's first window) ends at the next multiple of 3,600 on the contract's side,
+  earlier than `last_updated_at + 3600`: the intent for it comes late, never early.

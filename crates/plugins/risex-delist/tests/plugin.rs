@@ -11,7 +11,11 @@ use rise_source::TxLogs;
 use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, SettleFundingRate, Takeover};
 use risex_dapp::Risex;
 use risex_delist::{Delist, DelistRecord, DelistWorker};
-use risex_state::{position::Position, state::State, touched::Touched};
+use risex_state::{
+    position::{MarginMode, Position},
+    state::State,
+    touched::Touched,
+};
 
 /// A log of two indexed topics (`SetMarketLock`) or three (`DelistedPositionSettled`): the market is the first.
 fn log(address: Address, topic0: B256, market: u16, topics: usize) -> Log {
@@ -123,6 +127,7 @@ fn a_lock_or_a_settlement_of_the_perps_manager_extracts_the_users_with_a_positio
         perps_manager: perps,
         market,
         users: vec![3, 7, 9],
+        isolated: vec![],
     };
     let by_lock = extracted(&mut plugin, &state, vec![lock(perps, market)]);
     assert_eq!(by_lock, std::slice::from_ref(&want));
@@ -179,6 +184,33 @@ fn a_takeover_notes_its_markets_and_the_next_batch_names_the_rlp_and_not_the_old
     assert_eq!((named, users), (market, vec![other, rlp]));
 }
 
+/// The record splits the market's users by margin mode, each list ascending: the worker batches them differently.
+#[test]
+fn a_market_with_cross_and_isolated_users_is_extracted_as_two_lists() {
+    let (mut plugin, mut state, perps, market) = started();
+    delist(&mut state, market);
+    hold(&mut state, market, &[9, 3, 7, 5]);
+    for user in [9, 5] {
+        let mut position = state.position(market, user);
+        position.margin_mode = MarginMode::Isolated;
+        state.set_position(market, user, position);
+    }
+    let got = extracted(&mut plugin, &state, vec![lock(perps, market)]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        (got[0].users.clone(), got[0].isolated.clone()),
+        (vec![3, 7], vec![5, 9])
+    );
+    // The full set says the same.
+    let mut all = Vec::new();
+    Plugin::<Risex>::full(&mut plugin, &state, &Keys::all(), &mut all);
+    let ours = all.iter().find(|r| r.market == market).unwrap();
+    assert_eq!(
+        (ours.users.clone(), ours.isolated.clone()),
+        (vec![3, 7], vec![5, 9])
+    );
+}
+
 #[test]
 fn only_the_perps_managers_lock_and_settlement_are_noted() {
     let (mut plugin, mut state, perps, market) = started();
@@ -220,7 +252,8 @@ fn a_relisted_market_is_extracted_with_no_users_and_the_worker_drops_it() {
         [DelistRecord {
             perps_manager: perps,
             market,
-            users: vec![]
+            users: vec![],
+            isolated: vec![]
         }]
     );
     // A worker that held the delisted market raises nothing once it hears this, however late the time is.
@@ -282,6 +315,7 @@ fn the_full_set_is_each_delisted_market_with_a_position_and_takes_what_was_noted
         perps_manager: perps,
         market,
         users: vec![1, 2],
+        isolated: vec![],
     };
     assert!(all.contains(&want), "{all:?}");
     assert!(
@@ -329,6 +363,7 @@ fn the_plugin_wants_the_time_and_is_not_critical() {
             perps_manager: Address::ZERO,
             market: 1,
             users: vec![1, 2],
+            isolated: vec![],
         }),
         &mut fx,
     );

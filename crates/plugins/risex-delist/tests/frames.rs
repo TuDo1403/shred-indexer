@@ -11,10 +11,16 @@ use risex_delist::{DelistRecord, DelistWorker};
 const PERPS: Address = Address::repeat_byte(0xa1);
 
 fn record(market: u16, users: &[u32]) -> Frame<DelistRecord> {
+    record_split(market, users, &[])
+}
+
+/// A record of cross-margin users and isolated-margin ones.
+fn record_split(market: u16, users: &[u32], isolated: &[u32]) -> Frame<DelistRecord> {
     Frame::Record(DelistRecord {
         perps_manager: PERPS,
         market,
         users: users.to_vec(),
+        isolated: isolated.to_vec(),
     })
 }
 
@@ -173,4 +179,40 @@ fn the_full_output_raises_everything_held_at_the_last_time() {
     let keys: Vec<_> = fx.intents.iter().map(|intent| intent.key).collect();
     assert_eq!(keys, [key(21, &[1, 2]), key(21, &[3])]);
     assert!(fx.intents.iter().all(|intent| intent.deadline_block == 610));
+}
+
+/// `settleDelisted` reverts a whole batch that holds an isolated user in deficit, and checks nothing of a cross-margin
+/// one: the cross users share batches of at most n, and each isolated user is a batch of his own, so that a revert
+/// costs only the user who needs a takeover.
+#[test]
+fn each_isolated_user_is_a_batch_of_his_own_and_the_cross_users_are_cut_by_n() {
+    let mut worker = DelistWorker::new(3);
+    let got = raised(
+        &mut worker,
+        [record_split(21, &[1, 2, 3, 4], &[5, 6]), time(10)],
+    );
+    assert_eq!(
+        batches(&got, 21),
+        [vec![1, 2, 3], vec![4], vec![5], vec![6]]
+    );
+    assert_eq!(got[2].key, key(21, &[5]));
+    assert_eq!(got[3].data.to_vec(), calldata(21, &[6]));
+    // Only isolated users: a batch each, whatever n is. Only cross users: as before.
+    let mut worker = DelistWorker::new(50);
+    let got = raised(&mut worker, [record_split(21, &[], &[8, 9]), time(10)]);
+    assert_eq!(batches(&got, 21), [vec![8], vec![9]]);
+}
+
+/// A user who moves between the lists (a position changed margin mode) is a new wish, as any other change of the set.
+#[test]
+fn a_change_in_who_is_isolated_is_a_new_wish_and_isolated_users_alone_keep_the_market() {
+    let mut worker = DelistWorker::new(50);
+    raised(&mut worker, [record_split(21, &[4, 5], &[]), time(10)]);
+    let again = raised(&mut worker, [record_split(21, &[4], &[5]), time(11)]);
+    assert_eq!(batches(&again, 21), [vec![4], vec![5]]);
+    // Settled but for an isolated user: the market is still held, with his batch.
+    let last = raised(&mut worker, [record_split(21, &[], &[5]), time(12)]);
+    assert_eq!(batches(&last, 21), [vec![5]]);
+    // None left of either kind: forgotten.
+    assert!(raised(&mut worker, [record_split(21, &[], &[]), time(13)]).is_empty());
 }

@@ -37,8 +37,10 @@ pub fn batch_key(market: u16, users: &[u32]) -> B256 {
 /// What a worker knows of one market.
 #[derive(Debug)]
 struct Window {
-    /// The users left to settle, ascending.
+    /// The cross-margin users left to settle, ascending.
     users: Vec<u32>,
+    /// The isolated-margin ones, ascending.
+    isolated: Vec<u32>,
     /// The deadline block of the intents raised for these users, if they were.
     raised: Option<u64>,
 }
@@ -68,9 +70,19 @@ impl DelistWorker {
     }
 }
 
-/// The intents to settle `users` of `market`, a batch each, to be sent no later than 600 blocks after `block`.
-fn raise(to: Address, batch: usize, market: u16, users: &[u32], block: u64, out: &mut Vec<Intent>) {
-    out.extend(users.chunks(batch).map(|users| {
+/// The intents to settle what `window` holds of `market`, to be sent no later than 600 blocks after `block`: the
+/// cross-margin users in batches of at most `batch`, then each isolated user alone, because the contract reverts a whole
+/// call that holds an isolated user in deficit (`PositionMustBeTakenOverByRLP`) and checks no cross-margin one.
+fn raise(
+    to: Address,
+    batch: usize,
+    market: u16,
+    window: &Window,
+    block: u64,
+    out: &mut Vec<Intent>,
+) {
+    let batches = window.users.chunks(batch).chain(window.isolated.chunks(1));
+    out.extend(batches.map(|users| {
         Intent {
             key: batch_key(market, users),
             to,
@@ -95,7 +107,7 @@ impl Worker for DelistWorker {
     fn on(&mut self, frame: Frame<DelistRecord>, fx: &mut Effects<()>) {
         match frame {
             // Nothing to settle (or the market was relisted): it is forgotten until a record gives it users.
-            Frame::Record(record) if record.users.is_empty() => {
+            Frame::Record(record) if record.users.is_empty() && record.isolated.is_empty() => {
                 self.windows.remove(&record.market);
             }
             Frame::Record(record) => {
@@ -105,12 +117,13 @@ impl Worker for DelistWorker {
                 if self
                     .windows
                     .get(&record.market)
-                    .is_none_or(|window| window.users != record.users)
+                    .is_none_or(|w| (&w.users, &w.isolated) != (&record.users, &record.isolated))
                 {
                     self.windows.insert(
                         record.market,
                         Window {
                             users: record.users,
+                            isolated: record.isolated,
                             raised: None,
                         },
                     );
@@ -122,14 +135,7 @@ impl Worker for DelistWorker {
                     // Raised again once its deadline passed unsettled: that is when the executor sends a key again.
                     if window.raised.is_none_or(|deadline| block > deadline) {
                         window.raised = Some(block.saturating_add(DEADLINE_BLOCKS));
-                        raise(
-                            self.to,
-                            self.batch,
-                            market,
-                            &window.users,
-                            block,
-                            &mut fx.intents,
-                        );
+                        raise(self.to, self.batch, market, window, block, &mut fx.intents);
                     }
                 }
             }
@@ -151,7 +157,7 @@ impl Worker for DelistWorker {
                 self.to,
                 self.batch,
                 market,
-                &window.users,
+                window,
                 self.block,
                 &mut fx.intents,
             );

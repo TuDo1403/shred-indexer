@@ -28,7 +28,7 @@ raises intents.
   settlement log says.
 - **Intent:** `to` is the perps manager (the extension runs under the manager, whose address emits `DelistedPositionSettled`, as the reducer reads it),
   `data` is `settleDelisted(uint16,uint32[])`, `deadline_block` is the block of the `Time` it is raised at plus 600.
-  A batch holds at most `n` users, ascending (the contract refuses any other order, `UnsortedUserIds`).
+  A batch is ascending (the contract refuses any other order, `UnsortedUserIds`), at most `n` cross users.
 - **Key:** `keccak256(abi.encode(uint16 market, uint32[] users))`. It names the users, so a batch that someone else
   settled in part is a new key and goes out at once. The executor drops a key in flight until its deadline; the worker
   raises it again after it, unsettled.
@@ -49,12 +49,12 @@ raises intents.
 - **No index from a market to its users:** the state holds positions by `(market, user)`, so `extract` reads every
   position, once for each noted market per flush. That is the rare case (a lock, then a settlement transaction), and a
   position index would be a new thing for the reducer to keep exact on every fill.
-- **One call can fail whole:** `settleDelisted` checks an isolated position for a deficit before closing it
-  (`_requireNoIsolatedDeficit`, `PerpsRiskManagement.sol:249`), and the call is one transaction, so a batch holding such
-  a user can revert for all of them. The plugin does not model it: the batch is raised again each deadline until that
-  user is settled another way, and `batch=1` isolates the user.
+- **An isolated user goes alone:** `settleDelisted` reverts the whole call for an isolated position in deficit
+  (`_requireNoIsolatedDeficit`, `PerpsRiskManagement.sol:249`) and checks no cross-margin one. So the record has the two
+  lists, cross users go in batches of at most `n` and each isolated user in a batch of his own: a revert costs only him,
+  until the RLP takes him over. The deficit is not predicted: that would have to equal the contract's snapshot to the wei.
 - The contract's address rides in each record, as funding's does: the plugin learns it from the state at the start's `full`.
 - Over market 21's delisting in the recorded log (`bin/risex-indexer/tests/delist_log.rs`, ignored, needs a log), blocks
-  27,529,171 to 27,529,360: the lock is in block 27,529,181, and the plugin raises its one intent in that block (35
-  users; four batches of 10, 10, 10 and 5 with `batch=10`), the users equal the 35 of the `DelistedPositionSettled` logs of
-  block 27,529,353, and from that block it raises none.
+  27,529,171 to 27,529,360: the lock is in block 27,529,181 and the plugin raises its intents in that block (32 cross
+  users in one batch and 3 isolated users alone; with `batch=10`: 10, 10, 10, 2 and the 3), the users equal the 35 of the
+  `DelistedPositionSettled` logs of block 27,529,353, and from that block it raises none.

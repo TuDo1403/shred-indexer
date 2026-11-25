@@ -3,7 +3,7 @@
 use alloy::{primitives::Address, sol_types::SolEvent};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
 use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, Takeover};
-use risex_state::{state::State, touched::Touched};
+use risex_state::{position::MarginMode, state::State, touched::Touched};
 
 use crate::consume::DelistWorker;
 
@@ -18,9 +18,12 @@ pub struct DelistRecord {
     pub perps_manager: Address,
     /// The market.
     pub market: u16,
-    /// The users with a position in it, ascending (the contract refuses any other order). Empty when there is nothing
-    /// to settle: the market is not delisted (a relisting), or no one holds a position in it any longer.
+    /// The users with a cross-margin position in it, ascending (the contract refuses any other order).
     pub users: Vec<u32>,
+    /// The users with an isolated-margin position in it, ascending. The contract refuses a whole call that holds one
+    /// in deficit, so each is settled alone. Both lists are empty when there is nothing to settle: the market is not
+    /// delisted (a relisting), or no one holds a position in it any longer.
+    pub isolated: Vec<u32>,
 }
 
 /// The delist keeper's plugin. It reads the state only at `extract` and `full`.
@@ -73,26 +76,31 @@ fn batch(options: &str) -> Result<usize, String> {
 }
 
 /// A market's record. The users are those of a delisted market with a position that is not flat: a settled user's
-/// position stays in the state, flat, and `settleDelisted` does nothing for it. The scan reads every position, which
-/// is why only a market a lock or a settlement named is looked at.
+/// position stays in the state flat, and `settleDelisted` does nothing for it. The scan reads every position, which
+/// is why only a market a lock, a settlement or a takeover named is looked at.
 fn record(s: &State, perps_manager: Address, market: u16) -> DelistRecord {
     let delisted = s
         .oracle()
         .market(market)
         .is_some_and(|oracle| oracle.delisted);
-    let mut users = Vec::new();
+    let (mut users, mut isolated) = (Vec::new(), Vec::new());
     if delisted {
-        users.extend(
-            s.positions()
-                .filter(|&((m, _), position)| m == market && position.size != 0)
-                .map(|((_, user), _)| user),
-        );
+        for ((m, user), position) in s.positions() {
+            if m == market && position.size != 0 {
+                match position.margin_mode {
+                    MarginMode::Cross => users.push(user),
+                    MarginMode::Isolated => isolated.push(user),
+                }
+            }
+        }
         users.sort_unstable();
+        isolated.sort_unstable();
     }
     DelistRecord {
         perps_manager,
         market,
         users,
+        isolated,
     }
 }
 
@@ -147,7 +155,7 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Delist {
         out.extend(
             s.markets()
                 .map(|(market, _)| record(s, self.perps_manager, market))
-                .filter(|record| !record.users.is_empty()),
+                .filter(|record| !record.users.is_empty() || !record.isolated.is_empty()),
         );
     }
 

@@ -9,7 +9,7 @@ use risex_abi::{Event, RisexEventsEvents as Ev};
 use risex_layout::locate::{address_set_contains, token_balance_slot};
 use risex_state::state::{Contracts, State};
 
-use super::{Mismatch, PreState, PrestateDiff, word_after};
+use super::{Mismatch, PrestateDiff, word_after};
 
 use super::seed::{Check, Scope, Seeder};
 use crate::{

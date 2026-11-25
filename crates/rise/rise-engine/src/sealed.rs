@@ -182,9 +182,9 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
                     }
                 }
                 ToSealed::Copy { old, answer } => {
-                    // The copy never reports, and pending keeps its own reporting setting. It is sent before
-                    // the old state is freed, which is what the pending side waits behind. An answer nobody
-                    // waits for any more is dropped.
+                    // The copy takes the reporting switches of the state it replaces (`copy_for`), as it becomes
+                    // pending's. It is sent before the old state is freed, which is what the pending side waits
+                    // behind. An answer nobody waits for any more is dropped.
                     let copy = self.reducer.copy_for(&old);
                     let _ = answer.send(copy);
                     drop(old);

@@ -1,4 +1,4 @@
-//! The pending-thread half: the publisher of `risex-views` behind the plugin contract.
+//! The pending-thread half: the publisher (`plugin.rs`) behind the plugin contract.
 
 use std::cell::Cell;
 

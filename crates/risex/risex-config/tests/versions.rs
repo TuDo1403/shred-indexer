@@ -118,7 +118,7 @@ fn implementations_are_parsed() {
 }
 
 /// Blocks spanning a boundary land in two parts, each with its own label: the backfill writes one segment
-/// per part. (The live writer labels with the newest entry; see the plan 39 ledger.)
+/// per part. (The live writer labels with the newest entry.)
 #[test]
 fn segment_is_cut_at_a_version_boundary() {
     let v = mainnet();
@@ -155,7 +155,7 @@ fn newest_is_the_last_entry() {
 }
 
 #[test]
-fn the_mainnet_config_names_all_eight_contracts() {
+fn the_mainnet_config_names_all_nine_contracts() {
     let contracts = emitters().contracts().unwrap();
     assert_eq!(
         Some(contracts.perps_manager),

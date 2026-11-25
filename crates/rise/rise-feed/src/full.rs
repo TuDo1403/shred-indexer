@@ -55,8 +55,9 @@ fn checksum(bytes: &[u8]) -> u64 {
 
 /// Writes the records of `plugin` for the part of `state` that `keys` owns, as of `block`, for the ring `run` of
 /// `id`, to `path`: whole or not at all. A process that follows one partition of the keys writes its own, the
-/// accounts its ring carries; a reader that joined through any more would hold the others frozen at this block. Returns the file's size in bytes. `plugin` is a fresh one, since a full set is what a
-/// reader that joins starts from. A record the codec refuses is an error, since a reader that went on without it
+/// accounts its ring carries; a reader that joined through any more would hold the others frozen at this block.
+/// Returns the file's size in bytes. `plugin` is a fresh one, since a full set is what a reader that joins starts
+/// from. A record the codec refuses is an error, since a reader that went on without it
 /// would miss it.
 pub fn write_full<D: Dapp, P: Plugin<D>>(
     path: &Path,

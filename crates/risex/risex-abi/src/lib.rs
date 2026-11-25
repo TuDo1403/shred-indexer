@@ -10,6 +10,12 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
+use alloy::{
+    json_abi::Event as AbiEvent,
+    primitives::{B256, Log},
+    sol_types::{SolEvent, SolEventInterface},
+};
+
 /// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users
 /// choose; the gate counts instructions and needs the same hashing on every run (`--cfg gate_fixed_hash`, set
 /// only by `scripts/gate-run.sh`).
@@ -17,12 +23,6 @@ use std::{collections::HashMap, sync::LazyLock};
 type Seed = foldhash::fast::RandomState;
 #[cfg(gate_fixed_hash)]
 type Seed = foldhash::fast::FixedState;
-
-use alloy::{
-    json_abi::Event as AbiEvent,
-    primitives::{B256, Log},
-    sol_types::{SolEvent, SolEventInterface},
-};
 
 #[allow(
     missing_docs,
@@ -126,8 +126,9 @@ pub fn abi_event(topic0: &B256) -> Option<&'static AbiEvent> {
     DEFINITIONS.get(topic0)
 }
 
-/// Name of the event with this topic0, for example `"PlaceOrder"`. `None` when [`decode`] would report
-/// [`DecodeError::UnknownTopic`].
+/// Name of the event with this topic0, for example `"PlaceOrder"`. `None` for a topic0 that no event of the
+/// contracts, of Stork or of ERC-20 `Transfer` has. A `Transfer` of another shape than an ERC-20's has its
+/// name here and is still [`DecodeError::UnknownTopic`] to [`decode`].
 pub fn event_name(topic0: &B256) -> Option<&'static str> {
     NAMES
         .get(topic0)

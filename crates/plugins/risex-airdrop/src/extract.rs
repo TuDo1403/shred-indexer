@@ -108,7 +108,9 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Airdrop {
         );
     }
 
-    // One worker holds every user: the tree is built once over all of them, at the end.
+    // `Route::All` is for every worker, so the amounts are right only while one worker runs the plugin (its row in
+    // `plugins.rs` gives it one): the tree is built once over all users, at the end. Several would each hold every
+    // user and write the same two files.
     fn route(_: &AirdropRecord) -> Route {
         Route::All
     }

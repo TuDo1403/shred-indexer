@@ -27,7 +27,8 @@ struct Held {
 }
 
 /// Every user's balances, block by block. A user's balance is added in when it changes (the blocks it held the one
-/// before), not in every block, so a block costs what changed in it.
+/// before), not in every block, so a block costs what changed in it. It holds every user, since `Route::All` sends it
+/// every record: it relies on being the plugin's only worker.
 #[derive(Debug, Default)]
 pub struct AirdropWorker {
     /// The block of the first `Time`: the range begins there.

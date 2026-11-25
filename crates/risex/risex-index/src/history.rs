@@ -266,7 +266,7 @@ fn active_users(state: &State) -> Vec<u32> {
 ///
 /// It reads the state's own lists, not the liquidatable monitor's publisher: the index is part of every
 /// deployment and the monitor is a plugin. What the publisher adds to the lists is done here too: every
-/// market's row when the time moves, and the accounts that hold a leg in a market whose shape changed.
+/// market's row when the time moves, and every account it holds a head for when any market changes shape.
 ///
 /// Nothing here runs on the live path: the builder replays the log on its own thread.
 pub(crate) struct Recorder {

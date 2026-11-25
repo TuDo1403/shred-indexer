@@ -59,8 +59,35 @@ pub fn apply_block(state: &mut State, block: &Block, upto: Option<u32>) -> Vec<(
 /// [`apply_block`], and the positions the reducer could not make exact, each with its transaction, instead
 /// of dropping them. The state it leaves is the one [`apply_block`] leaves.
 pub fn apply_block_reporting(state: &mut State, block: &Block, upto: Option<u32>) -> BlockReport {
+    apply_observed(state, block, upto, |_, _| {})
+}
+
+/// [`apply_block_reporting`] over the whole block, with `observe` called on the state where it is read:
+/// once with `None` after the block's time is set and before its first transaction (after the time alone
+/// when the block has none), then with the transaction after each one is applied, its opened markets and
+/// inexact positions taken. A reader of the state between transactions, such as the one that stores each
+/// account's values, goes through this and not through a loop of its own, so the order cannot drift.
+pub fn apply_block_observed(
+    state: &mut State,
+    block: &Block,
+    observe: impl FnMut(&mut State, Option<&TxLogs>),
+) -> BlockReport {
+    apply_observed(state, block, None, observe)
+}
+
+fn apply_observed(
+    state: &mut State,
+    block: &Block,
+    upto: Option<u32>,
+    mut observe: impl FnMut(&mut State, Option<&TxLogs>),
+) -> BlockReport {
     let mut report = BlockReport::default();
+    let mut timed = false;
     apply_block_with(state, block, upto, |state, tx| {
+        if !timed {
+            timed = true;
+            observe(state, None);
+        }
         report.errors.extend(
             state
                 .apply_tx(&tx.logs)
@@ -82,6 +109,10 @@ pub fn apply_block_reporting(state: &mut State, block: &Block, upto: Option<u32>
                         why,
                     }),
             );
+        observe(state, Some(tx));
     });
+    if !timed {
+        observe(state, None);
+    }
     report
 }

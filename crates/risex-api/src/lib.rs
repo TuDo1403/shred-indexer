@@ -32,6 +32,7 @@ pub mod cache;
 mod json;
 mod ranges;
 mod source;
+mod stored;
 mod tail;
 mod work;
 

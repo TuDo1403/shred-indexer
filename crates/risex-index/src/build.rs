@@ -19,12 +19,14 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use risex_abi::decode_raw;
-use risex_history::{History, apply_block_reporting};
+use risex_history::{History, apply_block_observed};
 use risex_log::Reader;
 use risex_state::reduce::Inexact;
 use serde::Serialize;
 
-use crate::{Batch, Index, IndexError, InexactMark, Named, Pos, Table, named, registers};
+use crate::{
+    Batch, Index, IndexError, InexactMark, Named, Pos, Table, history::Recorder, named, registers,
+};
 
 /// What a build did.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -53,6 +55,10 @@ pub struct BuildReport {
     pub inexact_blocks: u64,
     /// Inexact positions written.
     pub inexact: u64,
+    /// Values written to the history tables (an account's head or leg, a market's row).
+    pub changes: u64,
+    /// The encoded bytes of those values.
+    pub change_bytes: u64,
     /// Seconds the build took.
     pub seconds: u64,
     /// Blocks of sealed segments that the index still lacks when the build returns.
@@ -566,27 +572,70 @@ fn replay_inexact(
     let started = Instant::now();
     let mut state = history.state_at(from - 1, None)?.state;
     let reader = Reader::open(log)?;
+    // The state at the block before `from` is in the history tables when `inex` covers that block; otherwise
+    // it starts a state range (an anchor), and its values are written first.
+    let held = index
+        .coverage(Table::Inex)?
+        .iter()
+        .any(|&(a, b)| a < from && from <= b + 1);
+    let before = u32::try_from(from - 1).map_err(|_| IndexError::Overflow("block numbers"))?;
+    let mut recorder = Recorder::start(
+        &mut state,
+        Pos {
+            block: before,
+            tx: u16::MAX,
+        },
+        !held,
+    );
     let (mut batch, mut chunk_from, mut marks) = (index.batch(), from, 0u64);
+    recorder.commit(&mut batch, from - 1)?;
     for logged in reader.blocks(from, to) {
         let logged = logged?;
         let block = logged.to_block();
-        let reported = apply_block_reporting(&mut state, &block, None);
+        let number =
+            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        if block
+            .txs
+            .last()
+            .is_some_and(|tx| tx.tx_index > u32::from(u16::MAX))
+        {
+            return Err(IndexError::Overflow("transactions in a block").into());
+        }
+        let reported = apply_block_observed(&mut state, &block, |state, tx| match tx {
+            None => recorder.time_moved(
+                state,
+                Pos {
+                    block: number,
+                    tx: 0,
+                },
+            ),
+            // The index fits: checked above.
+            Some(tx) => recorder.after_tx(
+                state,
+                Pos {
+                    block: number,
+                    tx: tx.tx_index as u16,
+                },
+            ),
+        });
         if let Some((tx_index, error)) = reported.errors.first() {
             // A checked run stops state at the first such error, so this is a log the state ranges and the
-            // replay disagree on: cover nothing past the last good block and say so.
+            // replay disagree on: cover nothing past the last good block and say so. What the recorder kept
+            // of this block is dropped with it.
             tracing::warn!(
                 block = block.number,
                 tx_index,
                 error,
                 "a reducer error ends the inexact index here"
             );
+            recorder.discard();
             if block.number > chunk_from {
                 index.write(batch, &[(Table::Inex, chunk_from, block.number - 1)])?;
             }
             return Ok(());
         }
-        let number =
-            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        recorder.commit(&mut batch, block.number)?;
+        batch.header(number, &block.hash, block.timestamp);
         for at in &reported.inexact {
             let tx = u16::try_from(at.tx_index)
                 .map_err(|_| IndexError::Overflow("transactions in a block"))?;
@@ -605,6 +654,8 @@ fn replay_inexact(
         }
     }
     index.write(batch, &[(Table::Inex, chunk_from, to)])?;
+    report.changes += recorder.changes;
+    report.change_bytes += recorder.bytes;
     report.inexact += marks;
     tracing::info!(
         from,

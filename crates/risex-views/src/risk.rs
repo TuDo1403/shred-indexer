@@ -17,9 +17,10 @@ use risex_state::{
     sol::LibMarginTotals,
     state::State,
 };
+use serde::{Deserialize, Serialize};
 
 /// `risex_state::margin::MarketInput` without the three market-wide fields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegInput {
     /// The projected position, leverage already the effective one.
     pub position: Position,
@@ -66,7 +67,7 @@ pub struct RiskRecord {
 }
 
 /// What one market contributes to every holder's fold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketRow {
     /// The market.
     pub market: u16,

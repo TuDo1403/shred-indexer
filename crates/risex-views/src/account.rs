@@ -2,8 +2,8 @@
 //! mirrored positions, pending chunks, orders, gaps, marks and funding. The arithmetic is
 //! `risex_state::margin`'s; this module only gathers its inputs.
 
-use crate::risk::LegInput;
-use alloy::primitives::{I256, U256};
+use crate::risk::{LegInput, MarketRow, market_row};
+use alloy::primitives::{Address, I256, U256};
 use risex_state::{
     book::{Book, ProjectedChunk},
     gaps::Gaps,
@@ -16,9 +16,10 @@ use risex_state::{
     sol::LibMarginTotals,
     state::State,
 };
+use serde::{Deserialize, Serialize};
 
 /// Why a number of a view is `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Unknown {
     /// The market has no mark at the state's block time: the contract's views revert there.
     NoMark,
@@ -82,6 +83,67 @@ pub struct AccountView {
 /// Probes up to 256 order slots in every market and projects a copy of each active market's book; for
 /// many accounts use [`crate::sweep`].
 pub fn account_view(state: &State, user: u32) -> AccountView {
+    view_of(&account_record(state, user), |market| {
+        market_row(state, market)
+    })
+}
+
+/// What an account's view needs from the state, apart from the markets' prices: the same legs `account_view`
+/// lists, with what `gather` left in each. It is the part of a view that a stored history can keep per
+/// account, and [`view_of`] joins it with the market rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRecord {
+    /// The account's user id.
+    pub user: u32,
+    /// Its address, if the state knows it.
+    pub address: Option<Address>,
+    /// Stored collateral, WAD. `None` when the sum overflows.
+    pub stored: Option<I256>,
+    /// Its active markets and every market without a book, ascending id.
+    pub legs: Vec<LegRecord>,
+}
+
+/// One leg of an [`AccountRecord`]. A known leg holds only its [`LegInput`]: `gather` returns the same position,
+/// buy, sell and order notional that it leaves in the [`MarketLeg`], so a second copy would only be bytes. A leg
+/// with an unknown input holds what `gather` left in the leg before it failed, which the view still shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LegRecord {
+    /// Every input is known.
+    Known {
+        /// The market.
+        market: u16,
+        /// The leg's inputs.
+        input: LegInput,
+    },
+    /// The first input the state does not know is `why`.
+    Unknown {
+        /// The market.
+        market: u16,
+        /// The projected position, or the stored one when the projection is unknown.
+        position: Position,
+        /// Effective resting buy size, WAD.
+        buy: U256,
+        /// Effective resting sell size, WAD.
+        sell: U256,
+        /// Sum over the ordinary open orders of `floor(open size * price / 1e18)`.
+        order_notional: U256,
+        /// The unknown input.
+        why: Unknown,
+    },
+}
+
+impl LegRecord {
+    /// The market.
+    pub const fn market(&self) -> u16 {
+        match self {
+            Self::Known { market, .. } | Self::Unknown { market, .. } => *market,
+        }
+    }
+}
+
+/// The record of `user`: its markets chosen as [`account_view`] documents, gathered without the book's
+/// running totals (the reference loop, as the view does).
+pub fn account_record(state: &State, user: u32) -> AccountRecord {
     let mut markets: Vec<u16> = state
         .markets()
         .map(|(id, _)| id)
@@ -93,7 +155,69 @@ pub fn account_view(state: &State, user: u32) -> AccountView {
         })
         .collect();
     markets.sort_unstable();
-    fold_account(state, user, &markets)
+    let legs = markets
+        .into_iter()
+        .map(|market| {
+            let mut leg = new_leg(state, user, market);
+            let input = gather(
+                &mut leg,
+                state,
+                user,
+                &|_, book| book.projected_chunks_in(user).ok(),
+                false,
+            );
+            match input {
+                Ok(input) => LegRecord::Known { market, input },
+                Err(why) => LegRecord::Unknown {
+                    market,
+                    position: leg.position,
+                    buy: leg.buy,
+                    sell: leg.sell,
+                    order_notional: leg.order_notional,
+                    why,
+                },
+            }
+        })
+        .collect();
+    AccountRecord {
+        user,
+        address: state.account(user),
+        stored: stored(state, user),
+        legs,
+    }
+}
+
+/// The view of a record against the market rows of its point in time: `row` gives a market's row, `None`
+/// for a market the state does not have. The same arithmetic as [`account_view`] over the state.
+pub fn view_of(record: &AccountRecord, row: impl Fn(u16) -> Option<MarketRow>) -> AccountView {
+    let legs = record
+        .legs
+        .iter()
+        .map(|leg| {
+            let mut out = new_leg_of(leg.market());
+            match leg {
+                LegRecord::Known { input, .. } => {
+                    (out.position, out.buy, out.sell, out.order_notional) =
+                        (input.position, input.buy, input.sell, input.order_notional);
+                    out.unknown = finish_leg(&mut out, input, row(leg.market()).as_ref()).err();
+                }
+                LegRecord::Unknown {
+                    position,
+                    buy,
+                    sell,
+                    order_notional,
+                    why,
+                    ..
+                } => {
+                    (out.position, out.buy, out.sell, out.order_notional) =
+                        (*position, *buy, *sell, *order_notional);
+                    out.unknown = Some(*why);
+                }
+            }
+            out
+        })
+        .collect();
+    assemble(record.user, legs, record.stored)
 }
 
 /// The view of `user` over `markets`: its active markets and every market without a book, in ascending
@@ -120,26 +244,43 @@ pub(crate) fn fold_with<'s>(
     let legs: Vec<MarketLeg> = markets
         .iter()
         .map(|&market| {
-            let mut leg = MarketLeg {
-                market,
-                position: state.position(market, user),
-                buy: U256::ZERO,
-                sell: U256::ZERO,
-                order_notional: U256::ZERO,
-                facts: None,
-                isolated: None,
-                isolated_health: None,
-                unknown: None,
-            };
+            let mut leg = new_leg(state, user, market);
             leg.unknown = fill(&mut leg, state, user, &chunks, running_totals).err();
             leg
         })
         .collect();
+    assemble(user, legs, stored(state, user))
+}
+
+/// A leg with the stored position and nothing gathered yet.
+fn new_leg(state: &State, user: u32, market: u16) -> MarketLeg {
+    MarketLeg {
+        position: state.position(market, user),
+        ..new_leg_of(market)
+    }
+}
+
+/// A leg of `market` with nothing in it.
+fn new_leg_of(market: u16) -> MarketLeg {
+    MarketLeg {
+        market,
+        position: Position::default(),
+        buy: U256::ZERO,
+        sell: U256::ZERO,
+        order_notional: U256::ZERO,
+        facts: None,
+        isolated: None,
+        isolated_health: None,
+        unknown: None,
+    }
+}
+
+/// The fold's sums over the legs, and the balances and health they give with `stored`.
+fn assemble(user: u32, legs: Vec<MarketLeg>, stored: Option<I256>) -> AccountView {
     let total = legs.iter().try_fold(Facts::default(), |mut total, leg| {
         LibMarginTotals::add(&mut total, &leg.facts?).ok()?;
         Some(total)
     });
-    let stored = stored(state, user);
     let balances = stored
         .zip(total.as_ref())
         .and_then(|(stored, total)| balances(stored, total).ok());
@@ -243,20 +384,39 @@ fn fill<'s>(
     chunks: &impl Fn(u16, &'s Book) -> Option<&'s [ProjectedChunk]>,
     running_totals: bool,
 ) -> Result<(), Unknown> {
-    let math = |_: MathError| Unknown::Projection;
-    let gathered = gather(leg, state, user, chunks, running_totals)?;
+    let input = gather(leg, state, user, chunks, running_totals)?;
     let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
-    let prices = state.prices(leg.market).ok_or(Unknown::NoMark)?;
-    let input = MarketInput {
-        position: gathered.position,
-        pnl: gathered.pnl,
-        buy: gathered.buy,
-        sell: gathered.sell,
-        order_notional: gathered.order_notional,
-        gaps: gathered.gaps,
-        mark: prices.mark,
+    // `gather` found the book, so the row has one.
+    let row = MarketRow {
+        market: leg.market,
+        mark: state.prices(leg.market).map(|prices| prices.mark),
         accumulated_funding: market.funding.accumulated,
         maintenance_margin_factor: market.maintenance_margin_factor,
+        has_book: true,
+    };
+    finish_leg(leg, &input, Some(&row))
+}
+
+/// The rest of a leg once its inputs are gathered: the market's row joined with them, in the order the
+/// contract's views would fail. No row, or a row without a book, is `NoBook`; no mark is `NoMark`. The view
+/// over the state and the view over a record both end here, so the leg's arithmetic exists once.
+fn finish_leg(
+    leg: &mut MarketLeg,
+    input: &LegInput,
+    row: Option<&MarketRow>,
+) -> Result<(), Unknown> {
+    let math = |_: MathError| Unknown::Projection;
+    let row = row.filter(|row| row.has_book).ok_or(Unknown::NoBook)?;
+    let input = MarketInput {
+        position: input.position,
+        pnl: input.pnl,
+        buy: input.buy,
+        sell: input.sell,
+        order_notional: input.order_notional,
+        gaps: input.gaps,
+        mark: row.mark.ok_or(Unknown::NoMark)?,
+        accumulated_funding: row.accumulated_funding,
+        maintenance_margin_factor: row.maintenance_margin_factor,
     };
     leg.facts = Some(market_facts(&input).map_err(math)?);
     if leg.position.margin_mode == MarginMode::Isolated && leg.position.size != 0 {

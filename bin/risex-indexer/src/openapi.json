@@ -66,7 +66,7 @@
           { "name": "tx", "in": "query", "description": "the state after this transaction of the block; past the block's last stored transaction it is the whole block", "schema": { "type": "integer" } }
         ],
         "responses": {
-          "200": { "description": "the state" },
+          "200": { "description": "the state; replay.blocks is 0 when it was read from the index's stored changes and not replayed" },
           "400": { "description": "bad_request" },
           "404": { "description": "not_covered (no state at that block: before an anchor, in a gap, at or after a stop, past the head) or not_found (not registered at that point)" },
           "503": { "description": "busy, with Retry-After" },

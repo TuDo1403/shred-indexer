@@ -95,6 +95,8 @@ fn the_replay_command_runs_a_plugin_over_the_range_and_leaves_the_log_alone() {
     );
     let report: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
     assert!(report["records"].as_u64().unwrap() > 0, "{report}");
+    // Risk's file is made at the start, whether or not a change comes.
+    assert!(out.path().join("verdicts.jsonl").exists());
     assert_eq!(
         tree(fixture()),
         before,
@@ -355,4 +357,54 @@ fn a_replay_with_a_full_consumer_queue_waits_and_loses_no_row() {
     assert_eq!(report.queue_overflows, 0);
     assert_eq!(report.consumed.rows, changes);
     assert!(report.healthy());
+}
+
+/// What a plugin writes in its live run it writes in a replay, under `--out`: risk's changes are the lines of
+/// `verdicts.jsonl`, one for each change the workers found, over a log whose anchor holds accounts that go bad.
+#[test]
+fn the_replay_command_writes_risks_changes_to_verdicts_jsonl() {
+    let log = log_with_stops(r#"{"stops":[]}"#);
+    let anchor = log
+        .path()
+        .join("anchors")
+        .join(format!("{}.snap", FIRST - 1));
+    let (header, _) = rise_store::read::<State>(&anchor, &risex_state::reducer_version()).unwrap();
+    rise_store::write(
+        &anchor,
+        &header.reducer,
+        header.chain_id,
+        header.block,
+        header.block_hash,
+        header.timestamp,
+        &stripped_start(),
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+        .args(["replay", "--log"])
+        .arg(log.path())
+        .args([
+            "--from",
+            &FIRST.to_string(),
+            "--to",
+            &(FIRST + 29).to_string(),
+        ])
+        .args(["--plugin", "risk", "--out"])
+        .arg(out.path())
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+    let changes = report["changes"].as_u64().unwrap();
+    assert!(changes > 10, "{report}");
+    let lines = std::fs::read_to_string(out.path().join("verdicts.jsonl")).unwrap();
+    let rows = lines
+        .lines()
+        .filter(|line| line.contains("\"verdict\"") && !line.contains("\"full\":true"))
+        .count() as u64;
+    assert_eq!(rows, changes);
 }

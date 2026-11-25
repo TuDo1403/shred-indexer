@@ -3,6 +3,8 @@
 //! A name only says which plugin a run has. How a plugin is set up stays in its own flags (a plugin's options
 //! are not parsed here), and what builds it is `RisexGlue::begin`.
 
+use std::path::Path;
+
 use rise_engine::glue::Plugins;
 use risex_dapp::Risex;
 
@@ -55,8 +57,9 @@ pub fn risk_on(monitor: bool, given: &[String]) -> bool {
 }
 
 /// The plugins of a replay, each as a run with no flags has it: risk is one worker, batches of 32 and the wake
-/// filter on, as `run`'s flags default, writing no changes file of its own and no feed.
-pub fn for_replay(given: &[String]) -> eyre::Result<Plugins<Risex>> {
+/// filter on, as `run`'s flags default, and no feed. What a plugin writes it writes under `out`, as its live run
+/// writes it: risk's changes are the lines of `out/verdicts.jsonl`.
+pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> {
     eyre::ensure!(
         enabled(given, "risk"),
         "a replay needs a plugin: --plugin risk"
@@ -67,7 +70,7 @@ pub fn for_replay(given: &[String]) -> eyre::Result<Plugins<Risex>> {
         queue: 1_024,
         shard_queue: 65_536,
         batch: 32,
-        out: None,
+        out: Some(out.join("verdicts.jsonl")),
         hold: None,
         shard_hold: None,
         feed: None,

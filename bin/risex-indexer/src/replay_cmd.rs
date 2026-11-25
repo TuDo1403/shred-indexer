@@ -23,14 +23,15 @@ pub(crate) struct ReplayArgs {
     #[arg(long = "plugin", value_name = "NAME", required = true, value_parser = risex_indexer::plugins::parse)]
     plugin: Vec<String>,
     /// Where everything is written, created if missing: `intents.jsonl` and `alerts.jsonl`, each when its first
-    /// line is, and what each worker writes at the end.
+    /// line is, what each plugin writes as its live run does (risk: `verdicts.jsonl`) and what each worker writes
+    /// at the end.
     #[arg(long)]
     out: PathBuf,
 }
 
 /// Replays, prints the host's report as JSON, and exits 1 when an output did not reach its consumer.
 pub(crate) fn replay(args: &ReplayArgs) -> eyre::Result<ExitCode> {
-    let plugins = risex_indexer::plugins::for_replay(&args.plugin)?;
+    let plugins = risex_indexer::plugins::for_replay(&args.plugin, &args.out)?;
     let report = rise_engine::replay::replay::<Risex>(
         &args.log, LABELS, args.from, args.to, plugins, &args.out,
     )

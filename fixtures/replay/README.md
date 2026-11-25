@@ -51,11 +51,23 @@ zstd -19 end.snap -o fixtures/replay/end.snap.zst
 Checks: the shadow replay has 0 errors; `end.snap` against a fresh import at block 26,946,952
 (`risex-audit diff-snapshots`): 0 different; `history state-at` at 26,946,952 against `end.snap`: 0 different.
 
-The anchor and the end state were made again at state revision 6 (the manager's limits and token balances), by
-the same commands with the binaries of that commit and the end state from the segment (`--log fixtures/replay`
-over a copy of it holding the new anchor). The segment is unchanged. The import of that commit does not read the
-limits yet, so the manager's balance of the collateral token is zero in the anchor and in the end state; the
-segment holds no log of the token, which would then move it below zero.
+The fixture was made again at state revision 6 (the manager's limits and token balances), which refuses the
+revision-5 anchor and changes the tracked contracts: the keeper and the collateral token. The segment is packed
+again from the recordings with the new config (62,154 logs, 8 more: the token's transfers), the anchor is
+imported again at block 26,946,852 with the manager's balance, the keeper's policy and the global bucket, and the
+end state is its shadow replay (0 errors):
+
+```bash
+risex-audit log pack --config config/mainnet.toml --dir recordings/replay-26946853/blocks \
+  --from 26946853 --to 26946952 --log new --segment-blocks 100    # then new/segments/* replaces the segment
+risex-audit bootstrap --config config/mainnet.toml --roots audit/roots.toml --layout audit/layout/layout.json \
+  --rpc https://archive.rpc.risechain.com --block 26946852 --out start.snap
+risex-audit shadow --snapshot start.snap --log new --from 26946853 --to 26946952 --out-snapshot end.snap --out shadow-out
+```
+
+Checks: `end.snap` against a fresh import at block 26,946,952 (`risex-audit diff-snapshots`): 0 different in
+every area, the limits included (the manager's balance moved by the 300 USDC withdrawal of block 26,946,876);
+`history state-at` at 26,946,952 against `end.snap`: 0 different.
 
 ## When it must be made again
 

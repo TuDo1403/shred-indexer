@@ -103,6 +103,8 @@ impl<D: Dapp<State = State>> Plugin<D> for Funding {
     }
 
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<FundingRecord>) {
+        // The full set says everything: what was noted before it is not said again.
+        self.noted.clear();
         let contracts = s.contracts();
         (self.funding, self.perps_manager) = (contracts.funding, contracts.perps_manager);
         out.extend(s.markets().filter_map(|(market, _)| record(s, market)));

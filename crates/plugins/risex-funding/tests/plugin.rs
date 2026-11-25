@@ -242,3 +242,25 @@ fn a_locked_market_is_extracted_and_started_with_nothing_due() {
     worker.full_output(At::default(), &mut fx);
     assert!(fx.intents.is_empty());
 }
+
+#[test]
+fn a_full_set_takes_what_was_noted_before_it() {
+    let (mut funding, state, contract, [market, _]) = started();
+    let logs = tx(vec![log(
+        contract,
+        SettleFundingRate::SIGNATURE_HASH,
+        market,
+    )]);
+    let view = TxView::<Risex> {
+        at: At::default(),
+        logs: &logs,
+        touched: &Touched::default(),
+        failed: false,
+    };
+    Plugin::<Risex>::note(&mut funding, &view);
+    // A rollback's full set follows the note; the next extract has nothing of it left to say.
+    Plugin::<Risex>::rolled_back(&mut funding, &state, &mut Vec::new());
+    let mut out = Vec::new();
+    Plugin::<Risex>::extract(&mut funding, &state, &mut out);
+    assert!(out.is_empty());
+}

@@ -41,9 +41,9 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
   or per transaction touches it (`src/phase.rs` tests: every transition as a literal row, the cell against the
   fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
 - The host extracts once per batch, never across a block, and before a seal, a rollback's republish and a time move;
-  `Health::on` rebuilds a worker that fell behind; a condemned run's doubt lasts through rollbacks, for every reader;
-  only a critical plugin's dead worker ends the run; an intent in flight is not sent before its deadline; an alert is a
-  line on a transition only (`tests/host.rs`, `bin/risex-indexer/tests/monitor_*.rs`).
+  `Health::on` rebuilds a worker that fell behind, a rollback those of a plugin with the default `rolled_back`
+  (`RESETS_ON_ROLLBACK`); a condemned run's doubt lasts through rollbacks; only a critical plugin's dead worker ends the
+  run; an in-flight intent waits for its deadline; an alert is a line on a transition only (`tests/host.rs`, `monitor_*.rs`).
 - The exit code is `Exit::code` of how the run ended, 0, 1, 2 or 3 (`phase.rs`, `bin/risex-indexer/tests/run.rs`).
 - `Trust` is one pure value (`tests/trust.rs`, `bin/risex-indexer/tests/trust_model.rs`).
 - The shred path calls `Glue::figures` at its status tick only; every other `Glue` call is on the sealed side or at

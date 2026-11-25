@@ -113,6 +113,8 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Risk {
     // Without its workers a run publishes no verdicts.
     const CRITICAL: bool = true;
     const WANTS_TIME: bool = true;
+    // Its `rolled_back` republishes the differences from the restored state to the shards, which keep what they hold.
+    const RESETS_ON_ROLLBACK: bool = false;
 
     fn note(&mut self, tx: &TxView<'_, D>) {
         // The host owns the doubt: a failed transaction is told to the workers as a frame, not as a record.

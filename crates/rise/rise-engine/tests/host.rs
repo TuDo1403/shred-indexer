@@ -67,7 +67,9 @@ impl Dapp for Counter {
 /// What a worker saw, as text, shared with the test.
 type Seen = Arc<Mutex<Vec<String>>>;
 
-struct Toy<const CRITICAL: bool> {
+/// `RESETS` is the plugin's `RESETS_ON_ROLLBACK`: the toy says only what differs, as risk does, unless a test asks
+/// for the default.
+struct Toy<const CRITICAL: bool, const RESETS: bool = false> {
     touched: bool,
     seen: Seen,
 }
@@ -108,12 +110,13 @@ fn seen_text(seen: &Seen) -> String {
     seen.lock().unwrap().join("\n")
 }
 
-impl<const CRITICAL: bool> Plugin<Counter> for Toy<CRITICAL> {
+impl<const CRITICAL: bool, const RESETS: bool> Plugin<Counter> for Toy<CRITICAL, RESETS> {
     type Record = u64;
     type Worker = Watcher;
     const NAME: &'static str = "toy";
     const CRITICAL: bool = CRITICAL;
     const WANTS_TIME: bool = true;
+    const RESETS_ON_ROLLBACK: bool = RESETS;
 
     fn note(&mut self, tx: &TxView<'_, Counter>) {
         self.touched |= *tx.touched;
@@ -151,8 +154,12 @@ const fn options(workers: usize) -> SlotOptions {
 }
 
 fn started<const C: bool>(batch: usize) -> (Host<Counter>, Counter, Seen) {
+    started_with::<C, false>(batch)
+}
+
+fn started_with<const C: bool, const R: bool>(batch: usize) -> (Host<Counter>, Counter, Seen) {
     let seen = Seen::default();
-    let plugin = Toy::<C> {
+    let plugin = Toy::<C, R> {
         touched: false,
         seen: Arc::clone(&seen),
     };
@@ -386,9 +393,9 @@ impl Tap<u64> for Log {
 }
 
 /// What a worker and a tap see of a rollback, with and without a cause the run went on past.
-fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
+fn rolled_back<const RESETS: bool>(condemned: bool) -> (Vec<String>, Vec<String>) {
     let (workers, tap) = (Seen::default(), Seen::default());
-    let plugin = Toy::<true> {
+    let plugin = Toy::<true, RESETS> {
         touched: false,
         seen: Arc::clone(&workers),
     };
@@ -417,7 +424,7 @@ fn rolled_back(condemned: bool) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_rollback_settles_the_doubt_and_a_condemned_run_begins_it_again_at_its_cause_for_every_reader()
 {
-    let (workers, tap) = rolled_back(false);
+    let (workers, tap) = rolled_back::<false>(false);
     assert_eq!(
         workers,
         [
@@ -432,7 +439,7 @@ fn a_rollback_settles_the_doubt_and_a_condemned_run_begins_it_again_at_its_cause
     assert_eq!(tap, workers);
     // The cause is still in force after the rollback: the doubt is settled and begins again at the cause, so that a
     // reader that held another doubt holds this one.
-    let (workers, tap) = rolled_back(true);
+    let (workers, tap) = rolled_back::<false>(true);
     assert_eq!(
         workers,
         [
@@ -441,6 +448,43 @@ fn a_rollback_settles_the_doubt_and_a_condemned_run_begins_it_again_at_its_cause
             "commit 0.0",
             "suspect 5.0",
             "commit 5.0",
+            "record 0",
+            "settled",
+            "suspect 5.0",
+            "commit 6.0"
+        ]
+    );
+    assert_eq!(tap, workers);
+}
+
+/// The same for a plugin that keeps the default `rolled_back`: the rebuild's frames carry the settling and the doubt in
+/// the same places, with the reset first.
+#[test]
+fn a_rollback_that_resets_settles_the_doubt_and_begins_it_again_at_the_cause_in_the_same_places() {
+    let (workers, tap) = rolled_back::<true>(false);
+    assert_eq!(
+        workers,
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "reset",
+            "record 0",
+            "settled",
+            "commit 6.0"
+        ]
+    );
+    assert_eq!(tap, workers);
+    let (workers, tap) = rolled_back::<true>(true);
+    assert_eq!(
+        workers,
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "suspect 5.0",
+            "commit 5.0",
+            "reset",
             "record 0",
             "settled",
             "suspect 5.0",
@@ -659,6 +703,169 @@ fn a_rollback_leaves_every_plugin_as_a_fresh_start() {
             .collect();
         assert_eq!(keys(&fresh_intents), wanted);
     }
+}
+
+/// A worker that holds every count it was told and alerts on each, as a keeper holds what it wants done. It writes
+/// what it holds at each commit to `seen`.
+struct Holder {
+    held: std::collections::BTreeSet<u64>,
+    seen: Seen,
+}
+
+impl Worker for Holder {
+    type Record = u64;
+    type Output = ();
+
+    fn on(&mut self, frame: Frame<u64>, fx: &mut Effects<()>) {
+        match frame {
+            Frame::Record(count) => {
+                self.held.insert(count);
+                self.alert(count, fx);
+            }
+            Frame::Reset => self.held.clear(),
+            Frame::Commit(_) => self.seen.lock().unwrap().push(format!("{:?}", self.held)),
+            _ => {}
+        }
+    }
+
+    fn full_output(&self, _at: At, fx: &mut Effects<()>) {
+        for &count in &self.held {
+            self.alert(count, fx);
+        }
+    }
+}
+
+impl Holder {
+    fn alert(&self, count: u64, fx: &mut Effects<()>) {
+        fx.alerts.push(Alert {
+            name: "held",
+            subject: count,
+            active: true,
+            severity: Severity::Warn,
+            value: 0,
+        });
+    }
+}
+
+/// A plugin that keeps the default `rolled_back`, which is `full`: the restored state's records and nothing of the
+/// rolled-back blocks'.
+struct Holding<const RESETS: bool>(Seen);
+
+impl<const RESETS: bool> Plugin<Counter> for Holding<RESETS> {
+    type Record = u64;
+    type Worker = Holder;
+    const NAME: &'static str = "holding";
+    const RESETS_ON_ROLLBACK: bool = RESETS;
+
+    fn note(&mut self, _tx: &TxView<'_, Counter>) {}
+    fn extract(&mut self, s: &u64, out: &mut Vec<u64>) {
+        out.push(*s);
+    }
+    fn full(&mut self, s: &u64, keys: &Keys, out: &mut Vec<u64>) {
+        if keys.owns(*s) {
+            out.push(*s);
+        }
+    }
+    fn route(r: &u64) -> Route {
+        Route::To(*r)
+    }
+    fn worker(&self) -> Holder {
+        Holder {
+            held: Default::default(),
+            seen: Arc::clone(&self.0),
+        }
+    }
+}
+
+/// A host over `Holding`, started on the state `count`, that writes its alerts under `dir`.
+fn holding<const RESETS: bool>(
+    dir: &std::path::Path,
+    count: u64,
+) -> (Host<Counter>, Counter, Seen) {
+    let seen = Seen::default();
+    let mut dapp = Counter::new(count);
+    let slot = Slot::<Counter, _>::new(Holding::<RESETS>(Arc::clone(&seen)), options(1));
+    let options = HostOptions {
+        batch: 1,
+        effects: Some(dir.to_path_buf()),
+        block: 0,
+        lossless: false,
+    };
+    (
+        Host::start(vec![Box::new(slot)], &options, &mut dapp).unwrap(),
+        dapp,
+        seen,
+    )
+}
+
+/// A worker that holds a key which only the rolled-back blocks knew forgets it at the rollback, and what it then
+/// raises is what a fresh start from the restored state raises: the host sends it a reset, the restored state's
+/// records and its full set, since the records alone cannot name what to drop.
+#[test]
+fn a_rollback_makes_a_worker_forget_the_keys_only_the_rolled_back_blocks_knew() {
+    for restored in [2, 1] {
+        let (rolled, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut host, mut dapp, held) = holding::<true>(rolled.path(), 0);
+        for index in 0..3 {
+            tx(&mut dapp, &mut host, 1, index);
+        }
+        let before = seen(&held);
+        assert!(
+            before.iter().any(|held| held == "{0, 1, 2, 3}"),
+            "the worker held the rolled-back counts: {before:?}"
+        );
+        host.rolled_back(&Counter::new(restored), At { block: 2, tx: 0 });
+        host.finish();
+        let after = seen(&held);
+        assert_eq!(
+            after.last().unwrap(),
+            &format!("{{{restored}}}"),
+            "restored to {restored}: {after:?}"
+        );
+
+        let (host, _, _) = holding::<true>(fresh.path(), restored);
+        host.finish();
+        assert_eq!(
+            on(&written(rolled.path(), "alerts.jsonl")),
+            on(&written(fresh.path(), "alerts.jsonl")),
+            "restored to {restored}"
+        );
+    }
+}
+
+/// A plugin that sets `RESETS_ON_ROLLBACK` to false, as one that overrides `rolled_back` does (risk), is sent the
+/// records of its `rolled_back` and no reset: the frames it had before the reset existed.
+#[test]
+fn a_plugin_that_does_not_reset_on_a_rollback_keeps_what_it_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, mut dapp, held) = holding::<false>(dir.path(), 0);
+    for index in 0..3 {
+        tx(&mut dapp, &mut host, 1, index);
+    }
+    host.rolled_back(&Counter::new(2), At { block: 2, tx: 0 });
+    host.finish();
+    let after = seen(&held);
+    assert!(
+        after.last().unwrap().contains('3'),
+        "without a reset the worker keeps what it held: {after:?}"
+    );
+}
+
+/// The frames the default plugin's worker sees at a rollback, in order: a reset, the restored state's record, the
+/// settling and a commit; the frames of a plugin that does not reset are the record, the settling and the commit.
+#[test]
+fn a_rollback_is_a_reset_the_records_the_settling_and_a_commit() {
+    let (mut host, mut dapp, log) = started_with::<false, true>(1);
+    for index in 0..2 {
+        tx(&mut dapp, &mut host, 1, index);
+    }
+    let before = seen(&log).len();
+    host.rolled_back(&Counter::new(1), At { block: 2, tx: 0 });
+    host.finish();
+    assert_eq!(
+        seen(&log)[before..],
+        ["reset", "record 1", "settled", "commit 2.0"]
+    );
 }
 
 /// A restart has no sink and no in-flight table: every alert the state has on is written once, none is cleared

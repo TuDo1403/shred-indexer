@@ -315,6 +315,61 @@ where
         }
     }
 
+    /// Frames that make a worker what a fresh one is, one batch for each: each frame once into the tap, before it is
+    /// routed, then applied in order, after which the worker tells the consumer what it holds as a full set.
+    fn deliver(
+        &mut self,
+        frames: impl Iterator<Item = Frame<P::Record>>,
+        at: At,
+        suspect: Option<At>,
+    ) {
+        let workers = self.workers.len();
+        let mut batches: Vec<Vec<Frame<P::Record>>> = (0..workers).map(|_| Vec::new()).collect();
+        for frame in frames {
+            if let Some(tap) = &mut self.tap {
+                tap.frame(&frame);
+            }
+            match route_of::<D, P>(&frame) {
+                Route::To(key) => {
+                    batches[Keys::worker_of(key, workers as u64, 1) as usize].push(frame);
+                }
+                Route::All => {
+                    for batch in &mut batches[1..] {
+                        batch.push(frame.clone());
+                    }
+                    batches[0].push(frame);
+                }
+            }
+        }
+        for (runner, frames) in self.workers.iter_mut().zip(batches) {
+            match runner {
+                Runner::Direct(direct) => {
+                    let Direct { worker, fx, outbox } = &mut **direct;
+                    for frame in frames {
+                        worker.on(frame, fx);
+                    }
+                    outbox.touched = false;
+                    outbox.full(worker, fx, at, suspect);
+                }
+                Runner::Thread(remote) => {
+                    // A worker that is behind or gone is rebuilt from the state by `recover`.
+                    if remote.health != Health::Live {
+                        continue;
+                    }
+                    remote.time = None;
+                    let batch = ToWorker::Batch {
+                        at,
+                        suspect,
+                        frames,
+                    };
+                    if remote.to.try_send(batch).is_err() {
+                        remote.health = remote.health.on(Event::Dropped(Instant::now()));
+                    }
+                }
+            }
+        }
+    }
+
     fn drop_one(&mut self) {
         self.counts.shard_overflows += 1;
         self.live.shard_overflows.fetch_add(1, Ordering::Relaxed);
@@ -402,53 +457,14 @@ where
             });
         }
         self.queue = Some(queue);
-        // The start is one batch per worker: what it finds is the state, not changes. Each frame once into the
-        // tap, before it is routed.
+        // The start is one batch per worker: what it finds is the state, not changes.
         let at = At { block: 0, tx: 0 };
-        let workers = self.workers.len();
-        let mut batches: Vec<Vec<Frame<P::Record>>> = (0..workers).map(|_| Vec::new()).collect();
         let mut records = Vec::new();
         self.plugin.full(state, &Keys::all(), &mut records);
         let frames = std::iter::once(Frame::Reset)
             .chain(records.into_iter().map(Frame::Record))
             .chain(std::iter::once(Frame::Commit(at)));
-        for frame in frames {
-            if let Some(tap) = &mut self.tap {
-                tap.frame(&frame);
-            }
-            match route_of::<D, P>(&frame) {
-                Route::To(key) => {
-                    batches[Keys::worker_of(key, workers as u64, 1) as usize].push(frame);
-                }
-                Route::All => {
-                    for batch in &mut batches[1..] {
-                        batch.push(frame.clone());
-                    }
-                    batches[0].push(frame);
-                }
-            }
-        }
-        for (runner, frames) in self.workers.iter_mut().zip(batches) {
-            match runner {
-                Runner::Direct(direct) => {
-                    let Direct { worker, fx, outbox } = &mut **direct;
-                    for frame in frames {
-                        worker.on(frame, fx);
-                    }
-                    outbox.full(worker, fx, at, None);
-                }
-                Runner::Thread(remote) => {
-                    let batch = ToWorker::Batch {
-                        at,
-                        suspect: None,
-                        frames,
-                    };
-                    if remote.to.try_send(batch).is_err() {
-                        remote.health = remote.health.on(Event::Dropped(Instant::now()));
-                    }
-                }
-            }
-        }
+        self.deliver(frames, at, None);
         Ok(())
     }
 
@@ -478,6 +494,18 @@ where
             Step::Flush { .. } | Step::Time { .. } | Step::RolledBack
         ) {
             self.extract.record(began.elapsed());
+        }
+        if matches!(step, Step::RolledBack) && P::RESETS_ON_ROLLBACK {
+            // The records are the restored state's; what the workers held from the rolled-back blocks is not in them,
+            // so each is told to forget it first, and ends as a fresh start from the restored state would.
+            let frames = std::iter::once(Frame::Reset)
+                .chain(records.drain(..).map(Frame::Record))
+                .chain(std::iter::once(Frame::Settled))
+                .chain(cx.suspect.map(Frame::Suspect))
+                .chain(std::iter::once(Frame::Commit(cx.at)));
+            self.deliver(frames, cx.at, cx.suspect);
+            self.out = records;
+            return;
         }
         match step {
             Step::Flush { failed: Some(at) } => self.emit(Frame::Suspect(at), cx, &mut checked),

@@ -2,7 +2,7 @@
 
 How to run, watch, restart and upgrade `shred-indexer serve` (and, by hand, `run`). Written from the code
 (`bin/risex-indexer/src`) and from running the image against mainnet (`docs/audit/2026-11-operations.md`,
-`docs/audit/2026-11-one-command-service.md`). The design notes in `bin/risex-indexer/DESIGN.md` are the longer story.
+`docs/audit/2026-11-one-command-service.md`). `docs/architecture.md` and the crates' `DESIGN.md` files are the longer story.
 
 ## 1. What it is, in operating terms
 
@@ -42,8 +42,8 @@ Nothing has to be in the volume. An empty `/data` imports the chain's state at i
 | `DATA__DIR` | `/data` | everything it writes: `log/`, `state.snap`, `out/`, `recovery.json` |
 | `LISTEN__METRICS` | `0.0.0.0:9090` | `/livez`, `/healthz`, `/metrics`: no authentication, do not publish |
 | `MONITOR__ENABLED`, `MONITOR__SHARDS` | `true`, `1` | the liquidatable-account monitor (1 to 256 shards) |
-| `PARTITION` | `0/1` | `K/N`: this process follows the route keys with `key % N == K` (an account's registry index, for the monitor), `N` at least 1 and `K` below it; anything else is an error at start. Run one process for each `K` of `N` to scale out; a replica count that changed between restarts needs nothing else, since each process starts from the state and follows its own share. A market's values and what is for every worker (the other plugins) are followed whole by every partition, so `funding`, `limits` and the alerts run in each |
-| `PLUGINS__ENABLED` | unset | plugins to run by name, comma-separated (`run --plugin`); a plugin's options follow its name after a `:` and keep their own commas (`drift:raise_bps=100,clear_bps=50,blocks=5,stale` is two plugins). The plugins are `risk`, which is what `MONITOR__ENABLED` turns on, `funding` (dry-run intents to settle a market's funding), `stale` (an alert `stork_stale`, a page, while a Stork feed is older than `max_age_s` seconds, default 60) and `drift` (an alert `book_drift`, a warning, while a market's impact mid has been more than `raise_bps` (100) basis points from its index for `blocks` (5) blocks, until it is under `clear_bps` (50)) and `delist` (dry-run intents to settle the positions left in a delisted market, `batch` (50) users in each); a name that is not known is an error at start. A plugin's intents and alerts go to `out/intents.jsonl` and `out/alerts.jsonl`, each made at its first line, and `shred_indexer_alert{name,subject}` is 1 while an alert is on. `book_drift`'s subject is the market id; `stork_stale`'s is the first six bytes of the Stork price id read as a number, so `printf '%012x' <subject>` gives the id's first twelve hex digits (the feed ids are the `indexPriceId` and `markPriceId` of the oracle's `PerpsFeedsConfigured` events, one per market). Two watched feeds that share those six bytes end the start with an error naming both. `risk` and `funding` raise no alerts |
+| `PARTITION` | `0/1` | `K/N`: this process follows the route keys with `key % N == K` (an account's registry index, for the monitor), `N` at least 1 and `K` below it; anything else is an error at start, and so is a misspelt name that starts with `PARTITION`. Run one process for each `K` of `N` to scale out (section 17) |
+| `PLUGINS__ENABLED` | unset | plugins to run by name, comma-separated (`run --plugin`); a plugin's options follow its name after a `:` and keep their own commas (`drift:raise_bps=100,clear_bps=50,blocks=5,stale` is two plugins); a name that is not known is an error at start. `risk` is what `MONITOR__ENABLED` turns on. `funding`, `limits` and `delist` are keepers, dry-run: they write intents to `out/intents.jsonl` (`funding`: settle a market's funding once its hour has passed; `limits:move_bps=500`: sync the collateral manager's withdrawal limits once its TVL has moved that many basis points from the one they were derived from; `delist:batch=50`: settle the positions left in a delisted market, that many users at a time). `stale` (an alert `stork_stale`, a page, while a Stork feed is older than `max_age_s` seconds, default 60) and `drift` (an alert `book_drift`, a warning, while a market's impact mid has been more than `raise_bps` (100) basis points from its index for `blocks` (5) blocks, until it is under `clear_bps` (50)) write `out/alerts.jsonl`, and `shred_indexer_alert{name,subject}` is 1 while an alert is on. `book_drift`'s subject is the market id; `stork_stale`'s is the first six bytes of the Stork price id read as a number, so `printf '%012x' <subject>` gives the id's first twelve hex digits (the feed ids are the `indexPriceId` and `markPriceId` of the oracle's `PerpsFeedsConfigured` events). Two watched feeds that share those six bytes end the start with an error naming both. `airdrop` is for `replay` only: `run` and `serve` refuse it by name. Each file is made at its first line |
 | `FEED__PATH`, `FEED__SIZE_MB` | unset (no feed), `64` | the monitor's feed ring (section 15); put it on a memory volume |
 | `INDEX__ENABLED` | `false` | the account index builder on a thread of this process, one pass a minute. **Off**: it was not shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so `shred-indexer index --log /data/log` runs as a second container instead. Never both: one writer of the store. Its metrics (`index_*`) are 0 while it is off |
 | `API__LISTEN` | unset (no service) | the account history service (section 16), for example `0.0.0.0:8080`; its port answers `503 starting` until the index exists |
@@ -70,6 +70,10 @@ verifying a build against a chain whose state it cannot yet carry (section 6); n
 | a state | | one or more, `RECOVERY__REIMPORT=false` | **parked** on the first of them |
 | a state | | one or more, `RECOVERY__REIMPORT=true`, fewer than `RECOVERY__REIMPORTS_PER_DAY` in the last 24 h | **re-import**, then run |
 | a state | | one or more, `RECOVERY__REIMPORT=true`, budget spent | **parked** |
+
+A state written by another reducer (another state revision) is not damage: `serve` keeps it as
+`state.snap.written-by-<reducer>` and imports again, outside the re-import budget; `run` without `--import` refuses it, naming both
+reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a tracked
 contract, a market grid the order book does not store); it is recorded in `log/coverage.json` and a replay would
@@ -100,7 +104,7 @@ service. The next start resumes.
 
 ### By hand: `run`
 
-`run` stays as it was (sections 5 to 7). It needs a state to start from: `--snapshot`, the event log's own history,
+`run` (sections 5 to 7) needs a state to start from: `--snapshot`, the event log's own history,
 or `--import`, which does what `serve` does on an empty volume. A snapshot can also be made with `risex-audit
 bootstrap` (15 to 25 minutes):
 
@@ -149,6 +153,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved): for verification only |
 | `--log`, `--history-every` | none, 3,600 | the event log; history snapshots |
 | `--monitor`, `--shards`, `--monitor-out` | off, 1 | the liquidatable-account monitor |
+| `--plugin`, `--partition` | none, `0/1` | the plugins (`risk`, `funding`, `limits`, `stale`, `drift`, `delist`; `airdrop` only for `replay`), as `PLUGINS__ENABLED`; the share of the route keys this process follows (section 17) |
 | `--feed`, `--feed-size` | off, 64 MiB | with `--monitor`: every update the monitor publishes is also written once into a ring in this file, for readers in other processes (section 15) |
 | `--layout`, `--roots` | none | together: marks set from storage |
 | `--metrics <addr>` | off | the endpoint of `run` (`serve` always has one, on `LISTEN__METRICS`); compose publishes it on localhost only |
@@ -175,8 +180,7 @@ ends the wait (exit 3). Compose waits 90 s.
 | **Condemned** (`--on-error continue` went on past a cause) | whatever the end gives | no snapshot is written from the first cause on (`cleared` stands still) | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
 
 Compose sets `restart: unless-stopped` for `serve`, which is safe because a stop on a cause parks (section 2) and
-does not exit. For `run` by hand a supervisor must not restart on exit 2: the compose file used to say `restart: "no"`
-for it, and a restart loop would hide the cause.
+does not exit. For `run` by hand a supervisor must not restart on exit 2: a restart loop would hide the cause.
 
 A restart from a snapshot of an old block is not a fault: `/healthz` says `starting` until the first block seals
 from shreds.
@@ -259,7 +263,7 @@ snapshot, and `/healthz` says `starting`.
 
 ## 11. Log lines to search for
 
-`RUST_LOG=info` by default. Since phase 4 the reducer and the monitor have targets of their own:
+`RUST_LOG=info` by default. The reducer and the monitor have targets of their own:
 `RUST_LOG=info,risex_dapp=debug` shows every reducer error of the pending state (the first of each block is
 at `warn`), `rise_engine=debug` the monitor's host.
 
@@ -377,7 +381,7 @@ transaction it took part in, what a transaction did, and what the account's stat
 transaction. It reads the log directory (segments, `index/`, anchors, snapshots) and nothing else: no chain call,
 no file of the log or the index is written, and it works with the indexer and the index builder (`shred-indexer
 index`) running, stopped or killed. (RocksDB keeps the index reader's own bookkeeping in a `secondary-*` directory
-inside `index/`, which the service removes when it stops.) Design: `crates/risex/risex-api/DESIGN.md`, plan 37.
+inside `index/`, which the service removes when it stops.) Design: `crates/risex/risex-api/DESIGN.md`.
 
 ```
 shred-indexer api --log /data --listen 127.0.0.1:8080
@@ -437,3 +441,28 @@ version, the pending address entries, the cache, the segments decompressed so fa
 `errors.<code>` counts. A request slower than a second is logged at `warn` (`slow request`) with its path, the
 segments opened and, for a state, the blocks replayed. When the indexer and the builder have stopped, `head` stops
 moving and the service goes on answering from what is on disk.
+
+## 17. Moving to a release that tracks more contracts, and scaling out
+
+**The tracked list grew by two**: the collateral limit keeper (`collateral_limit_keeper`) and the collateral token USDC.e (`usdc_e`,
+tracked for its `Transfer` logs, which are the manager's TVL). The reducer now holds the manager's balance of each token and the keeper's
+policy, so the state revision changed: a snapshot of the old release is kept aside and the chain's state imported again (section 2).
+
+- **Seal or remove the live log's open segment before the first start.** `log/open.rxl` was written for the old tracked list, and the
+  writer refuses it (`LogError::Meta`). Either stop the old release right after it sealed a segment (every 1,000 blocks), or stop it and
+  remove `log/open.rxl`: its blocks, at most 1,000, become a gap that `shred-indexer backfill` fills with the new list.
+- **Logs recorded before this release hold no keeper or token logs.** A backfill that writes the new list behind an anchor imported
+  before it (mixed lists) leaves the manager's balance stale, and a history replay across that boundary fails with
+  `ManagerBalanceBelowTransfer` or `LimitsTvl`. Keep a replay range on one side of the boundary: start it at an anchor imported at or
+  after the first block of the new list.
+- **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
+  are configuration, and a deposit in a token with no decimals stops the run with `UnknownTokenDecimals`.
+
+**`--partition K/N` (`PARTITION`)** makes a process own the route keys with `key % N == K` (an account's registry index, a market id),
+so more processes share the work that grows with accounts; every process still follows the whole stream. Run one process for each `K`:
+
+- **Each replica needs its own data directory** (its own `state.snap`, `log/` and lock): two processes on one `/data` are refused.
+- **Each replica's feed carries only its partition**: a `feed-watch` on one ring sees the accounts of that partition.
+- **A plugin with only `Route::All` records runs in full on every replica**: `funding`, `limits`, `delist`, `stale` and `drift` raise
+  the same intents and alerts in each, so a real executor must deduplicate them across replicas; the monitor's records are the ones
+  that are shared out. A change of `N` between restarts needs nothing else: each process starts from the state and follows its share.

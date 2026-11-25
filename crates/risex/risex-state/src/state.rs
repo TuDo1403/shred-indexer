@@ -508,7 +508,15 @@ impl State {
     /// Seeds a token's ERC-20 decimals, needed to scale deposit and withdrawal amounts.
     /// The token is followed from here, and the manager's balance of it is zero until seeded.
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {
-        self.tokens.entry(token).or_default().decimals = decimals;
+        // Supported until the manager says otherwise: the config lists the tokens it lists.
+        self.tokens
+            .entry(token)
+            .and_modify(|t| t.decimals = decimals)
+            .or_insert(Token {
+                decimals,
+                manager_balance: U256::ZERO,
+                supported: true,
+            });
     }
 
     /// Positions the reducer could not compute exactly, with why. Cleared by [`State::set_position`].

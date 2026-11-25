@@ -466,6 +466,9 @@ impl State {
                     refill_per_block: e.config.refillPerBlock,
                 }))
             }
+            Ev::SupportedCollateralToken(e) if *emitter == c.collateral_manager => {
+                self.collateral_token_listed(e.token, e.isSupported)
+            }
             Ev::PolicyUpdated(e) if *emitter == c.collateral_limit_keeper => {
                 self.limits.policy = Policy {
                     token_cap_bps: e.policy.tokenCapBps,

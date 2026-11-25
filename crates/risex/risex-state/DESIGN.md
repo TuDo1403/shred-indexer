@@ -238,7 +238,9 @@ oracle flag when the time moves. Off, it costs a branch per write (`report_touch
 - **The manager's limits are held for the keeper plugin** (`src/limits.rs`). `ConfigUpdated` does not name its bucket:
   the first of a transaction is the global one, `LimitsSynced` says so, and a transaction without one leaves the
   global bucket unknown (`None`). The per-token buckets are not held: their event names no token and nothing reads them.
-  A token's `Transfer` to or from the manager moves its balance, and `LimitsSynced` is checked against their sum.
+  A token's `Transfer` to or from the manager moves its balance, and `LimitsSynced` is checked against the sum over the
+  tokens the manager still lists (`SupportedCollateralToken`; the keeper sums `getSupportedCollateralTokens()`): a token it
+  drops keeps its decimals and its transfers, and leaves the sum.
 - **`STATE_REVISION` is bumped by hand**, because `VERSION` alone would not change between two commits
   (`src/lib.rs`).
 - **`State::apply` is one long match**, longer than the lint's limit; four large arms became methods and

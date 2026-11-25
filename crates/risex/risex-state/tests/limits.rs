@@ -229,3 +229,69 @@ fn the_policy_is_the_keepers_and_only_the_keepers() {
     assert_eq!(s.apply(&STRANGER, &config(1, 1)), Ok(Applied::Ignored));
     assert_eq!(s.end_tx(), Ok(()));
 }
+
+fn listed(token: Address, supported: bool) -> Event {
+    Event::Risex(Ev::SupportedCollateralToken(E::SupportedCollateralToken {
+        sender: STRANGER,
+        token,
+        isSupported: supported,
+    }))
+}
+
+/// The keeper sums the manager's supported tokens: one the manager drops leaves the TVL and keeps its decimals, its
+/// balance and its transfers (it can still be withdrawn), and a sync then states the TVL without it.
+#[test]
+fn a_token_the_manager_drops_leaves_the_tvl_and_a_sync_without_it_is_the_one_the_mirror_holds() {
+    let mut s = held();
+    assert_eq!(s.apply(&CM, &listed(DAI, false)), Ok(Applied::Changed));
+    assert_eq!(s.token_supported(&DAI), Some(false));
+    // 5 of the bridged USDC; the 2 DAI are not summed.
+    assert_eq!(
+        s.manager_tvl(),
+        Some(U256::from(5_000_000_000_000_000_000_u64))
+    );
+    // A withdrawal of the dropped token still works and still moves its balance.
+    assert_eq!(
+        s.apply(&DAI, &transfer(CM, BOB, 1_000_000_000_000_000_000)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(
+        s.manager_balance(&DAI),
+        Some(U256::from(1_000_000_000_000_000_000_u64))
+    );
+    s.apply(&CM, &config(1, 1)).unwrap();
+    let error = s
+        .apply(&KEEPER, &synced(7_000_000_000_000_000_000))
+        .unwrap_err();
+    assert!(matches!(error, ReduceError::LimitsTvl { .. }), "{error}");
+    s.apply(&CM, &config(1, 1)).unwrap();
+    assert_eq!(
+        s.apply(&KEEPER, &synced(5_000_000_000_000_000_000)),
+        Ok(Applied::Changed)
+    );
+    s.end_tx().unwrap();
+    // Listed again: it is summed again, at what it holds now.
+    assert_eq!(s.apply(&CM, &listed(DAI, true)), Ok(Applied::Changed));
+    assert_eq!(
+        s.manager_tvl(),
+        Some(U256::from(6_000_000_000_000_000_000_u64))
+    );
+}
+
+#[test]
+fn listing_a_token_the_state_does_not_follow_is_an_error_and_dropping_one_is_not() {
+    let mut s = state();
+    let stranger = address_of(0xee);
+    assert_eq!(
+        s.apply(&CM, &listed(stranger, true)),
+        Err(ReduceError::UnknownTokenDecimals(stranger))
+    );
+    assert_eq!(s.apply(&CM, &listed(stranger, false)), Ok(Applied::Ignored));
+    // Only the manager lists collateral.
+    assert_eq!(
+        s.apply(&STRANGER, &listed(USDC, false)),
+        Ok(Applied::Ignored)
+    );
+    assert_eq!(s.token_supported(&USDC), Some(true));
+    assert!(!s.set_token_supported(stranger, true));
+}

@@ -155,6 +155,7 @@ pub fn sample() -> State {
             Token {
                 decimals: 6,
                 manager_balance: U256::from(55),
+                supported: true,
             },
         )]),
         limits: Limits {

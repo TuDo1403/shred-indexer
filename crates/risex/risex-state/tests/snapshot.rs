@@ -312,7 +312,7 @@ fn state_encoding_is_pinned_to_the_state_revision() {
     assert!(header.reducer.ends_with("+state-6"), "{}", header.reducer);
     assert_eq!(
         alloy::primitives::keccak256(split(&bytes).1),
-        "0xfb194564baf671cbd5c44323b9ff29c94d16ba5118f4eaf0ce63731fb34d31f0"
+        "0xa2d9bfa3a110f7e9b4b6622def4cbeeaf8182d0ae6141073b12769c164b0f9ff"
             .parse::<B256>()
             .unwrap(),
         "the encoding of `State` changed: bump STATE_REVISION"

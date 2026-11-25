@@ -49,6 +49,9 @@ pub struct Token {
     pub decimals: u8,
     /// The manager's balance, in the token's own units.
     pub manager_balance: U256,
+    /// Whether the manager still lists the token as collateral (`getSupportedCollateralTokens`). A token it dropped
+    /// keeps its decimals, since it can still be withdrawn, and leaves the keeper's TVL.
+    pub supported: bool,
 }
 
 /// What the state holds of the manager's limits.
@@ -95,6 +98,38 @@ impl State {
         self.tokens.keys().copied()
     }
 
+    /// Whether the manager lists the token as collateral. `None` when the token is not followed.
+    pub fn token_supported(&self, token: &Address) -> Option<bool> {
+        self.tokens.get(token).map(|t| t.supported)
+    }
+
+    /// Seeds whether the manager lists a followed token as collateral. `false`, and nothing seeded, when the token's
+    /// decimals were not.
+    pub fn set_token_supported(&mut self, token: Address, supported: bool) -> bool {
+        self.tokens
+            .get_mut(&token)
+            .map(|t| t.supported = supported)
+            .is_some()
+    }
+
+    /// `SupportedCollateralToken`: the manager lists a token or drops it. A token the state does not follow cannot be
+    /// valued, so listing one is an error (the keeper's TVL would include what the mirror cannot sum); dropping one
+    /// changes nothing here.
+    pub(crate) fn collateral_token_listed(
+        &mut self,
+        token: Address,
+        supported: bool,
+    ) -> Result<Applied, ReduceError> {
+        match self.tokens.get_mut(&token) {
+            Some(t) => {
+                t.supported = supported;
+                Ok(Applied::Changed)
+            }
+            None if supported => Err(ReduceError::UnknownTokenDecimals(token)),
+            None => Ok(Applied::Ignored),
+        }
+    }
+
     /// Seeds the manager's balance of a collateral token. `false`, and nothing seeded, when the token's decimals
     /// were not: a balance is worth nothing without them.
     pub fn set_manager_balance(&mut self, token: Address, balance: U256) -> bool {
@@ -110,7 +145,7 @@ impl State {
     /// Contracts v0.1.31 `CollateralLimitKeeper._computeTvlInUsdc`.
     pub fn manager_tvl(&self) -> Option<U256> {
         let mut tvl = U256::ZERO;
-        for t in self.tokens.values() {
+        for t in self.tokens.values().filter(|t| t.supported) {
             tvl = tvl.checked_add(toWad(t.manager_balance, t.decimals).ok()?)?;
         }
         Some(tvl)

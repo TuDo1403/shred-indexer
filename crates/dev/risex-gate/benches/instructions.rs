@@ -37,6 +37,7 @@ fn setup(case: usize) -> (usize, Box<dyn Any>) {
 #[bench::stale_extract(args = (13), setup = setup)]
 #[bench::drift_extract(args = (14), setup = setup)]
 #[bench::delist_extract(args = (15), setup = setup)]
+#[bench::limits_extract(args = (16), setup = setup)]
 fn case((index, mut data): (usize, Box<dyn Any>)) -> Box<dyn Any> {
     (CASES[index].run)(&mut *data);
     data

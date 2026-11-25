@@ -1,6 +1,6 @@
 # risex-gate
 
-The sixteen cases the speed gate counts (`docs/superpowers/specs/2026-11-17-convergence-design.md` section 6,
+The seventeen cases the speed gate counts (`docs/superpowers/specs/2026-11-17-convergence-design.md` section 6,
 `docs/benchmarking.md`). Wall-clock time cannot be gated on a shared runner, so each case is counted twice:
 
 - **Instructions**, by Valgrind through `gungraun` (`benches/instructions.rs`). Linux only; on other systems the
@@ -33,6 +33,7 @@ starts a thread could not be gated. `setup` builds the input and is not counted.
 | `stale_extract` | `risex-stale`'s `note` of a `ValueUpdate` of every feed a market reads and its `extract`, a thousand rounds, after one round in `setup` | the fixture's start state |
 | `drift_extract` | `risex-drift`'s `time` and `extract`, a thousand rounds, after one round in `setup`: a record of `State::prices` for every market | the fixture's start state |
 | `delist_extract` | `risex-delist`'s `note` of a transaction with no delisting in it (per market, a log of the manager that is not a lock or a settlement and a lock of another contract) and its `extract`, a thousand rounds, after one round in `setup`: no record | the fixture's start state |
+| `limits_extract` | `risex-limits`'s `extract`, a thousand rounds, after one round in `setup`: the manager's TVL summed and the derived one computed each round, no record | the fixture's start state |
 
 Three are checked against an end state known from elsewhere (`tests/cases.rs`): `reduce_all` ends in
 `fixtures/replay/end.snap.zst`, and `monitor_replay`'s shard ends with the units of the full pass over its own
@@ -51,4 +52,4 @@ end state, and `feed_write`'s ring, read back by a mirror, gives that same shard
   (`docs/audit/2026-11-gates.md`). The other six are exact over twenty runs.
 - `unsafe`: `src/count.rs` is the one `unsafe impl` in this crate, forwarding to the system allocator. (The one `unsafe` block of the repository's source that is not a forwarding allocator is `crates/rise/rise-feed/src/map.rs`.)
 
-`funding_extract` is the bar a new plugin's extract meets: no allocation in steady state (`tests/cases.rs` asserts it is 0, for `stale_extract`, `drift_extract` and `delist_extract` too). All four are new cases: the gate reports them and passes them until a base has them.
+`funding_extract` is the bar a new plugin's extract meets: no allocation in steady state (`tests/cases.rs` asserts it is 0, for `stale_extract`, `drift_extract`, `delist_extract` and `limits_extract` too). All five are new cases: the gate reports them and passes them until a base has them.

@@ -6,8 +6,8 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 
 use rise_feed::Step;
 use risex_gate::{
-    CASES, DelistExtract, DriftExtract, FeedReplay, FundingExtract, MonitorReplay, Reduce,
-    StaleExtract,
+    CASES, DelistExtract, DriftExtract, FeedReplay, FundingExtract, LimitsExtract, MonitorReplay,
+    Reduce, StaleExtract,
 };
 use risex_risk::Verdict;
 use risex_state::margin::Health;
@@ -15,7 +15,7 @@ use risex_views::{sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {
-    assert_eq!(CASES.len(), 16);
+    assert_eq!(CASES.len(), 17);
     for case in CASES {
         let mut data = (case.setup)();
         (case.run)(&mut *data);
@@ -147,6 +147,16 @@ fn the_delist_case_notes_every_log_and_extracts_nothing() {
     assert_eq!(case.round(), 0);
 }
 
+/// The limits case sums the manager's balances and derives the TVL of the global bucket every round, and the fixture's
+/// start state holds both and has not moved: it says nothing, which is the case it is counted for.
+#[test]
+fn the_limits_case_sums_a_tvl_and_extracts_nothing() {
+    let mut case = LimitsExtract::new();
+    assert!(case.tvl().is_some_and(|tvl| !tvl.is_zero()));
+    assert_eq!(case.round(), 0);
+    assert_eq!(case.round(), 0);
+}
+
 /// One line per case from one run of the counting binary: `(allocs, bytes)` by name.
 fn count() -> BTreeMap<String, (u64, u64)> {
     let out = Command::new(env!("CARGO_BIN_EXE_alloc-count"))
@@ -176,7 +186,7 @@ fn count() -> BTreeMap<String, (u64, u64)> {
 /// The cases whose counts are those of the code alone. The others run code that iterates a hash map seeded
 /// at random (the state's `foldhash::fast::RandomState`), so their counts move by a few allocations between
 /// two runs of one binary; `DESIGN.md` has the measured spread.
-const STABLE: [&str; 10] = [
+const STABLE: [&str; 11] = [
     "reduce_oracle",
     "parse_frames",
     "orderer",
@@ -187,6 +197,7 @@ const STABLE: [&str; 10] = [
     "stale_extract",
     "drift_extract",
     "delist_extract",
+    "limits_extract",
 ];
 
 #[test]
@@ -201,6 +212,7 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     assert_eq!(first["stale_extract"].0, 0);
     assert_eq!(first["drift_extract"].0, 0);
     assert_eq!(first["delist_extract"].0, 0);
+    assert_eq!(first["limits_extract"].0, 0);
     for (name, counts) in &first {
         let other = second[name];
         if STABLE.contains(&name.as_str()) {

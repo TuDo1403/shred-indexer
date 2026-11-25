@@ -4167,6 +4167,7 @@ dependencies = [
  "risex-delist",
  "risex-drift",
  "risex-funding",
+ "risex-limits",
  "risex-risk",
  "risex-stale",
  "risex-state",

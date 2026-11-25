@@ -502,16 +502,19 @@ dropped before `extract`; `Route::All` records go to every worker. Within a part
 | 1b | `cargo nextest run -p risex-gate --test cases` | committed |
 | 2 | release `risex-audit shadow --log fixtures/replay --snapshot fixtures/replay/anchors/26946852.snap --from 26946853 --to 26946952 --out-snapshot X.snap --out out/` on base and head, then `risex-audit diff-snapshots base.snap head.snap` → 0; also `--dir recordings/replay-26946853/blocks --snapshot fixtures/replay/anchors/26946852.snap --from 26946853 --to 26947852` (the recording's `start.snap` is the older reducer's) | committed; `recordings/` |
 | 3a | `cargo nextest run -p risex-indexer --test monitor --test monitor_shards --test monitor_batch --test monitor_split` | none |
-| 3b | `RISEX_MONITOR_LOG=<copy of data/mainnet> RISEX_MONITOR_FROM=27052810 RISEX_MONITOR_TO=27065178 RISEX_MONITOR_SHARDS=1\|2\|4 RISEX_MONITOR_ROLLBACKS=50 [RISEX_MONITOR_WAKE] cargo test --release -p risex-indexer --test monitor_log -- --ignored --nocapture the_monitor_equals_the_full_pass_over_the_log` | `data/mainnet` copy (`cp -c`) |
+| 3b | `RISEX_MONITOR_LOG=<copy of scratchpad/mainnet-copy-r6> RISEX_MONITOR_FROM=27052810 RISEX_MONITOR_TO=27065178 RISEX_MONITOR_SHARDS=1\|2\|4 RISEX_MONITOR_ROLLBACKS=50 [RISEX_MONITOR_WAKE] cargo test --release -p risex-indexer --test monitor_log -- --ignored --nocapture the_monitor_equals_the_full_pass_over_the_log` | `scratchpad/mainnet-copy-r6` copy (`cp -c`) |
 | 3c | `cargo test --release -p risex-risk --test monitor_replay --test monitor_batch --test monitor_property --test wake -- --ignored` | committed |
 | 4a | `cargo nextest run -p rise-feed -p risex-risk -p risex-watch` and `-p risex-indexer --test feed --test feed_full` | committed |
-| 4b | as 3b with `--test feed_log`, `--test feed_join_log`, and `--test feed_two_process` (`FEED_WATCH=target/release/feed-watch`) | `data/mainnet` copy, ~25 GB free disk |
-| 5 | `RISEX_LOG_DIR=<copy> RISEX_BLOCKS=12368 RISEX_OUT=ref.snap` the base's `seal_cost` test binary, then the head's with `RISEX_EXPECT=ref.snap`, plain, `RISEX_PENDING_THREAD=1`, `RISEX_ALTER_EVERY=50` | `data/mainnet` copy |
+| 4b | as 3b with `--test feed_log`, `--test feed_join_log`, and `--test feed_two_process` (`RISEX_MONITOR_BLOCKS=<how many>` in place of `_TO`, and `FEED_WATCH=$PWD/target/release/feed-watch`, absolute: the test runs from another directory) | `scratchpad/mainnet-copy-r6` copy, ~25 GB free disk |
+| 5 | `RISEX_LOG_DIR=<copy> RISEX_BLOCKS=12368 RISEX_OUT=ref.snap` the base's `seal_cost` test binary, then the head's with `RISEX_EXPECT=ref.snap`, plain, `RISEX_PENDING_THREAD=1`, `RISEX_ALTER_EVERY=50` | `scratchpad/mainnet-copy-r6` copy |
 | 6a | `RISEX_HISTORY_DIR=$PWD/fixtures/replay RISEX_HISTORY_BLOCKS=26946901,26946951 cargo test --release -p risex-dapp --test history_mainnet_log -- --ignored` | committed |
 | 6b | `risex-audit history state-at --log fixtures/replay --block 26946952 --out-snapshot at.snap`, `shadow` as 2, `diff-snapshots` → 0 | committed |
 | 6e | `cargo nextest run -p rise-history -p risex-index -p risex-api` and `-p risex-audit --test history --test log --test index` | none |
 
 `seal_cost` passes vacuously without `RISEX_LOG_DIR`: proof 5 counts only when it prints a block count.
+
+The data for 3b, 4b and 5 is a copy of the revision-6 copy (`scratchpad/mainnet-copy-r6`), not of `data/mainnet`: its anchors are
+revision 5, which the current reducer refuses.
 
 ---
 

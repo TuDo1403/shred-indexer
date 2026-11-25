@@ -188,8 +188,8 @@ from block timestamps, and `finish` on every worker at `b`. Intents and alerts g
 ### Scaling
 
 - Cores: workers per plugin.
-- Replicas: `--partition K/N` makes a process own keys with `hash(key) % N == K`; `note` drops keys it does not
-  own, so `extract` pays only for owned keys. `Route::All` records go to every worker.
+- Replicas: `--partition K/N` makes a process own keys with `key % N == K` (keys are dense ids, so no hash); `note`
+  drops keys it does not own, so `extract` pays only for owned keys. `Route::All` records go to every worker.
 - Lanes (designed, not built): a second pending side on its own core with its own state and plugin set, fed the
   orderer's items. Built when a plugin's extract p99 exceeds its budget on lane 0.
 - The serial floor stays orderer + reducer + `note`.

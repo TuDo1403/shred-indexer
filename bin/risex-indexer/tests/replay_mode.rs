@@ -410,8 +410,8 @@ fn the_replay_command_writes_risks_changes_to_verdicts_jsonl() {
 }
 
 /// `funding` is a plugin of the replay like risk: over a log whose anchor holds a market whose hourly interval
-/// ended just before it, the intent to settle that market is the one line of `intents.jsonl`, raised at the first
-/// block's time with the key of that market and interval, and the report names both plugins.
+/// ended at the hour before its time, the intent to settle that market is the one line of `intents.jsonl` with its
+/// key, raised at the first block's time, and the report names both plugins.
 #[test]
 fn the_replay_command_runs_funding_beside_risk_and_writes_its_intent() {
     let log = log_with_stops(r#"{"stops":[]}"#);
@@ -422,11 +422,11 @@ fn the_replay_command_runs_funding_beside_risk_and_writes_its_intent() {
     let (header, mut state) =
         rise_store::read::<State>(&anchor, &risex_state::reducer_version()).unwrap();
     let market = state.markets().map(|(id, _)| id).min().unwrap();
-    // Every other market's interval is as the fixture has it: an hour away or already lapsed, and so is none of
-    // this test's.
+    // The interval ends at the contract's hourly boundary at or before the anchor's time, so it is due at the first
+    // block's time; the cursor is half an hour short of it, off the grid as a relisted market's is.
     let mut changed = state.market(market).unwrap().clone();
-    let ended = u32::try_from(header.timestamp).unwrap() - 5;
-    changed.funding.last_updated_at = ended - 3_600;
+    let ended = u32::try_from(header.timestamp).unwrap() / 3_600 * 3_600;
+    changed.funding.last_updated_at = ended - 1_800;
     state.set_market(market, changed);
     let funding = state.contracts().funding;
     rise_store::write(

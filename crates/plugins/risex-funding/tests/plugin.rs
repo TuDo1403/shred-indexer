@@ -165,17 +165,19 @@ fn a_markets_first_premium_snapshot_mid_run_gets_its_intent_once_its_interval_pa
     for record in got {
         worker.on(Frame::Record(record), &mut fx);
     }
-    // The interval ends at `first + 3600`: not yet at a block that cannot be followed by one that settles it, and the
-    // intent once it can. No other market is the one asked about.
+    // The cursor is off the grid, 800 s after an hour (1,700,000,000 = 472,222 h + 800 s), so the interval ends at
+    // the next hour of the grid, 1,700,002,800, as the contract's: not an hour after the cursor. The intent comes a
+    // second short of it, and not two.
+    let end = 1_700_002_800;
     let raised = |worker: &mut FundingWorker, ts: u64| {
         let mut fx = Effects::default();
         worker.on(Frame::Time { block: 1, ts }, &mut fx);
         fx.intents
             .iter()
-            .any(|intent| intent.key == interval_key(market, u64::from(first) + 3_600))
+            .any(|intent| intent.key == interval_key(market, end))
     };
-    assert!(!raised(&mut worker, u64::from(first) + 3_598));
-    assert!(raised(&mut worker, u64::from(first) + 3_599));
+    assert!(!raised(&mut worker, end - 2));
+    assert!(raised(&mut worker, end - 1));
 }
 
 #[test]

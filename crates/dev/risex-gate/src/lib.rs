@@ -1,4 +1,4 @@
-//! The fourteen cases of the speed gate (`DESIGN.md`).
+//! The fifteen cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on one thread. `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
@@ -35,6 +35,7 @@ use risex_abi::{
     ValueUpdate,
 };
 use risex_dapp::Risex;
+use risex_drift::{Drift, DriftRecord};
 use risex_funding::{Funding, FundingRecord};
 use risex_risk::{Publisher, Shard, Update, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
@@ -544,11 +545,55 @@ impl Default for StaleExtract {
     }
 }
 
+/// Case 15: the drift plugin at a block's time, extracting every market's prices, again and again over one state.
+/// `setup` runs one round, as for [`FundingExtract`].
+#[derive(Debug)]
+pub struct DriftExtract {
+    state: State,
+    drift: Drift,
+    records: Vec<DriftRecord>,
+}
+
+impl DriftExtract {
+    /// The start state's plugin, with the buffers grown by one round.
+    pub fn new() -> Self {
+        let mut case = Self {
+            state: start_state(),
+            drift: Drift::from_options(None).expect("the default options are valid"),
+            records: Vec::new(),
+        };
+        case.round();
+        case
+    }
+
+    /// One block's time and extract: how many records came out.
+    pub fn round(&mut self) -> usize {
+        Plugin::<Risex>::time(&mut self.drift, 1, self.state.now());
+        self.records.clear();
+        Plugin::<Risex>::extract(&mut self.drift, &self.state, &mut self.records);
+        black_box(&self.records);
+        self.records.len()
+    }
+
+    /// One pass.
+    pub fn run(&mut self) {
+        for _ in 0..FUNDING_ROUNDS {
+            self.round();
+        }
+    }
+}
+
+impl Default for DriftExtract {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's fourteen cases, in the order of the gate's tables.
+/// The gate's fifteen cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -673,5 +718,10 @@ pub const CASES: &[Case] = &[
         name: "stale_extract",
         setup: || Box::new(StaleExtract::new()),
         run: |data| downcast::<StaleExtract>(data).run(),
+    },
+    Case {
+        name: "drift_extract",
+        setup: || Box::new(DriftExtract::new()),
+        run: |data| downcast::<DriftExtract>(data).run(),
     },
 ];

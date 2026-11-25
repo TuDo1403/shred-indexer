@@ -4151,6 +4151,7 @@ dependencies = [
  "rise-store",
  "risex-abi",
  "risex-dapp",
+ "risex-drift",
  "risex-funding",
  "risex-risk",
  "risex-stale",

@@ -52,3 +52,7 @@ raises intents.
   a user can revert for all of them. The plugin does not model it: the batch is raised again each deadline until that
   user is settled another way, and `batch=1` isolates the user.
 - The contract's address rides in each record, as funding's does: the plugin learns it from the state at the start's `full`.
+- Over market 21's delisting in the recorded log (`bin/risex-indexer/tests/delist_log.rs`, ignored, needs a log), blocks
+  27,529,171 to 27,529,360: the lock is in block 27,529,181, and the plugin raises its one intent in that block (35
+  users; four batches of 10, 10, 10 and 5 with `batch=10`), the users equal the 35 of the `DelistedPositionSettled` logs of
+  block 27,529,353, and from that block it raises none.

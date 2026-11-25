@@ -22,10 +22,10 @@ raises intents.
 ## The rule
 
 - **Who:** a delisted market is a locked one (`delisted`, which `SetMarketLock` sets with `unlocked = false` and clears
-  with `true`, as the reducer does). Its users are those whose position there is not flat (`size != 0`): a settled
-  position stays in the state flat, and the contract does nothing for it (`PerpsRiskManagement.sol:137`). A `Takeover`
-  of the manager notes the markets in its data too: afterwards the RLP holds a deficit user's position, which no lock or
-  settlement log says.
+  with `true`, as the reducer does). Its users are those whose position there is not flat after the maker fills pending
+  for them (`risex_state::projection::project`): the contract drains those first (`PerpsRiskManagement.sol:134`) and does
+  nothing for a flat one (:137), and a settled position stays in the state flat. A `Takeover` of the manager notes the
+  markets in its data too: afterwards the RLP holds a deficit user's position, which no lock or settlement log says.
 - **Intent:** `to` is the perps manager (the extension runs under the manager, whose address emits `DelistedPositionSettled`, as the reducer reads it),
   `data` is `settleDelisted(uint16,uint32[])`, `deadline_block` is the block of the `Time` it is raised at plus 600.
   A batch is ascending (the contract refuses any other order, `UnsortedUserIds`), at most `n` cross users.
@@ -47,7 +47,7 @@ raises intents.
   said with no users, and the worker forgets it. Without it a relisted market would keep raising calls the contract
   reverts (`UnsupportedMarket`).
 - **No index from a market to its users:** the state holds positions by `(market, user)`, so `extract` reads every
-  position, once for each noted market per flush. That is the rare case (a lock, then a settlement transaction), and a
+  position and the book's orders, once for each noted market per flush. That is the rare case (a lock, then a settlement transaction), and a
   position index would be a new thing for the reducer to keep exact on every fill.
 - **An isolated user goes alone:** `settleDelisted` reverts the whole call for an isolated position in deficit
   (`_requireNoIsolatedDeficit`, `PerpsRiskManagement.sol:249`) and checks no cross-margin one. So the record has the two

@@ -3,7 +3,12 @@
 use alloy::{primitives::Address, sol_types::SolEvent};
 use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
 use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, Takeover};
-use risex_state::{position::MarginMode, state::State, touched::Touched};
+use risex_state::{
+    position::{MarginMode, Position},
+    projection::project,
+    state::State,
+    touched::Touched,
+};
 
 use crate::consume::DelistWorker;
 
@@ -75,9 +80,33 @@ fn batch(options: &str) -> Result<usize, String> {
     found.ok_or_else(|| "batch is not given".to_owned())
 }
 
-/// A market's record. The users are those of a delisted market with a position that is not flat: a settled user's
-/// position stays in the state flat, and `settleDelisted` does nothing for it. The scan reads every position, which
-/// is why only a market a lock, a settlement or a takeover named is looked at.
+/// The position `settleDelisted` would close for `user`: the stored one after the maker chunks still pending for him,
+/// which the contract drains first (`PerpsRiskManagement.sol:134`). A maker's fill moves his position with no event
+/// that names him, so the stored position alone can say flat for one who holds, or hold for one the fill closes.
+/// What cannot be projected is taken as stored.
+fn closing(s: &State, market: u16, user: u32) -> Position {
+    let stored = s.position(market, user);
+    let (Some(book), Some(held)) = (s.book(market), s.market(market)) else {
+        return stored;
+    };
+    let Ok(chunks) = book.projected_chunks_in(user) else {
+        return stored;
+    };
+    project(
+        stored,
+        chunks,
+        book.step_size(),
+        book.step_price(),
+        held.max_leverage,
+        None,
+    )
+    .map_or(stored, |projected| projected.position)
+}
+
+/// A market's record. The users are those of a delisted market whose position, after the fills pending for them, is not
+/// flat: a settled user's position stays in the state flat, and `settleDelisted` does nothing for it. The scan reads
+/// every position and every order of the market's book, which is why only a market a lock, a settlement or a takeover
+/// named is looked at.
 fn record(s: &State, perps_manager: Address, market: u16) -> DelistRecord {
     let delisted = s
         .oracle()
@@ -85,16 +114,30 @@ fn record(s: &State, perps_manager: Address, market: u16) -> DelistRecord {
         .is_some_and(|oracle| oracle.delisted);
     let (mut users, mut isolated) = (Vec::new(), Vec::new());
     if delisted {
-        for ((m, user), position) in s.positions() {
-            if m == market && position.size != 0 {
+        // Who may hold something: the stored positions, and the makers with matched steps not yet dispatched.
+        let mut held: Vec<u32> = s
+            .positions()
+            .filter(|&((m, _), position)| m == market && position.size != 0)
+            .map(|((_, user), _)| user)
+            .collect();
+        if let Some(book) = s.book(market) {
+            held.extend(
+                book.orders()
+                    .filter(|(id, _)| book.pending_steps(*id).is_some_and(|steps| steps > 0))
+                    .map(|(id, _)| id.owner()),
+            );
+        }
+        held.sort_unstable();
+        held.dedup();
+        for user in held {
+            let position = closing(s, market, user);
+            if position.size != 0 {
                 match position.margin_mode {
                     MarginMode::Cross => users.push(user),
                     MarginMode::Isolated => isolated.push(user),
                 }
             }
         }
-        users.sort_unstable();
-        isolated.sort_unstable();
     }
     DelistRecord {
         perps_manager,

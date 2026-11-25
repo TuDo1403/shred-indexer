@@ -12,6 +12,8 @@ use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, SettleFundi
 use risex_dapp::Risex;
 use risex_delist::{Delist, DelistRecord, DelistWorker};
 use risex_state::{
+    book::Book,
+    ids::{RestingOrderId, Side},
     position::{MarginMode, Position},
     state::State,
     touched::Touched,
@@ -208,6 +210,65 @@ fn a_market_with_cross_and_isolated_users_is_extracted_as_two_lists() {
     assert_eq!(
         (ours.users.clone(), ours.isolated.clone()),
         (vec![3, 7], vec![5, 9])
+    );
+}
+
+/// A maker whose order was matched before the lock has a fill pending, which the contract drains before it closes his
+/// position: he is named though his stored position is flat, and a maker whose pending fill closes his stored position
+/// is not, because the call would do nothing for him and no event would ever clear him.
+#[test]
+fn a_maker_whose_fill_was_pending_at_the_lock_is_named_and_one_it_closes_is_not() {
+    let (mut plugin, mut state, perps, market) = started();
+    delist(&mut state, market);
+    let held = state.market(market).unwrap().clone();
+    let steps = |n: u64| i128::from(n as u32) * i128::from(held.step_size);
+    // 14 holds a long that nothing is pending for; 13 holds a long of two steps that his resting sell closes.
+    for (user, size) in [(14, steps(3)), (13, steps(2))] {
+        state.set_position(
+            market,
+            user,
+            Position {
+                size,
+                ..Position::default()
+            },
+        );
+    }
+    let mut book = Book::new(held.step_size, held.step_price, 0);
+    // 12 rests a buy of four steps and has no position; 13 rests a sell of two. Takers then take both levels.
+    book.rest(
+        RestingOrderId::new(Side::Buy, 12, 0),
+        4,
+        0,
+        1_000,
+        25,
+        false,
+    )
+    .unwrap();
+    book.rest(
+        RestingOrderId::new(Side::Sell, 13, 0),
+        2,
+        0,
+        1_001,
+        25,
+        false,
+    )
+    .unwrap();
+    book.take(1_000, 4, 0).unwrap();
+    book.take(1_001, 2, 0).unwrap();
+    state.set_book(market, book);
+    assert_eq!(state.position(market, 12).size, 0);
+    let got = extracted(&mut plugin, &state, vec![lock(perps, market)]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        (got[0].users.clone(), got[0].isolated.clone()),
+        (vec![12, 14], vec![])
+    );
+    // The full set says the same.
+    let mut all = Vec::new();
+    Plugin::<Risex>::full(&mut plugin, &state, &Keys::all(), &mut all);
+    assert_eq!(
+        all.iter().find(|r| r.market == market).unwrap().users,
+        [12, 14]
     );
 }
 

@@ -1,4 +1,4 @@
-# Platform and convergence (plan 40)
+# Platform and convergence (plan 42)
 
 Base: `origin/main` at `566adc6`, then `bef13da` merged (plan 38's service, plan 39's contracts v0.1.31 with
 delist). Integration branch: `tudo/converge-39`.

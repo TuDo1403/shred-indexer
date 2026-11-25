@@ -4272,6 +4272,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "risex-limits"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "rise-plugin",
+ "rise-source",
+ "risex-dapp",
+ "risex-state",
+ "risex-testkit",
+]
+
+[[package]]
 name = "risex-risk"
 version = "0.1.0"
 dependencies = [

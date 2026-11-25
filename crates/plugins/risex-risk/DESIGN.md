@@ -28,7 +28,7 @@ describe the files below by their old names.
 | `src/consume.rs` | `RiskWorker`, `RiskOut`: the off-thread half |
 | `src/plugin.rs` | `Publisher`, `Update`: what the reducer touched, as the updates a shard applies |
 | `src/worker.rs` | `Shard`, `Change`: the records, the table, the unhealthy units |
-| `src/wake.rs` | The wake filter; `src/risk.rs`: `RiskRecord`, `MarketRow`, `verdicts`; `src/codec.rs`: the ring's bytes |
+| `src/wake.rs` | The wake filter; `src/risk.rs`: `RiskRecord`, `MarketTable`, `verdicts`; `src/codec.rs`: the ring's bytes |
 
 ## Invariants
 

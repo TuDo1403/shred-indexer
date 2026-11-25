@@ -18,9 +18,10 @@ pub use codec::MAX_LEGS;
 pub use consume::{RiskOut, RiskWorker, Unit};
 pub use extract::{Risk, RiskItem, RiskReport, figures};
 pub use plugin::{Publisher, Update};
+pub use risex_views::{MarketRow, market_row};
 pub use risk::{
-    Leg, LegUnit, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, market_row,
-    record, verdicts, verdicts_from,
+    Leg, LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, record, verdicts,
+    verdicts_from,
 };
 pub use worker::{Change, Shard};
 

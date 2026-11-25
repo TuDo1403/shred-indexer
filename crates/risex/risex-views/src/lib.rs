@@ -5,6 +5,7 @@
 
 mod account;
 mod market;
+mod row;
 mod sweep;
 
 pub use account::{
@@ -12,6 +13,7 @@ pub use account::{
 };
 pub use market::{MarketView, market_view, size_until_price};
 pub use rise_plugin::At;
+pub use row::{MarketRow, market_row};
 pub use sweep::{sweep, unhealthy};
 
 /// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users

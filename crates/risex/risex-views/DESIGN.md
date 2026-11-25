@@ -35,8 +35,9 @@ benches); the sections below that describe them stay here until the docs are cut
 | `src/account.rs` | `AccountView`, `MarketLeg`, `Unknown`; `gather`, the one place a leg's inputs are read from the state |
 | `src/market.rs` | `MarketView`, best prices, `size_until_price` |
 | `src/sweep.rs` | Every account's view in one pass; `unhealthy` |
+| `src/row.rs` | `MarketRow` and `market_row`: what one market contributes to every holder's fold |
 | `src/lib.rs` also | `LegInput` (a leg's inputs to the fold), `gather` and `stored` (public, for `risex-risk`), `HashMap` and `HashSet` |
-| in `risex-risk` | `risk.rs`: `RiskRecord`, `Leg`, `MarketRow`, `MarketTable`, `record`, `market_row`, `verdicts`; `plugin.rs`: `Publisher`, `Update`; `worker.rs`: `Shard`, `Change`; `wake.rs`: the wake filter |
+| in `risex-risk` | `risk.rs`: `RiskRecord`, `Leg`, `MarketTable`, `record`, `verdicts`; `plugin.rs`: `Publisher`, `Update`; `worker.rs`: `Shard`, `Change`; `wake.rs`: the wake filter |
 
 ## Key types and functions
 

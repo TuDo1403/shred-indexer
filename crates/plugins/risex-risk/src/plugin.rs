@@ -3,8 +3,9 @@
 //! transaction touched: nothing here grows with the number of accounts, except the rare event that has to
 //! (a book appearing, a market's grid or maximum leverage changing).
 
-use crate::risk::{MarketRow, MarketTable, RiskRecord, market_row, record_with};
+use crate::risk::{MarketTable, RiskRecord, record_with};
 use risex_state::{state::State, touched::Touched};
+use risex_views::{MarketRow, market_row};
 
 use rise_plugin::{At, Keys};
 

@@ -12,7 +12,7 @@ use risex_state::{
     sol::LibMarginTotals,
     state::State,
 };
-use risex_views::{LegInput, MarketLeg, Unknown, gather, stored};
+use risex_views::{LegInput, MarketLeg, MarketRow, Unknown, gather, stored};
 
 /// One active market of an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,22 +42,6 @@ pub struct RiskRecord {
     /// markets without a book where it has a position. A market without a book is a leg of every account, but
     /// is not listed here: the table says which markets have none.
     pub legs: Vec<Leg>,
-}
-
-/// What one market contributes to every holder's fold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MarketRow {
-    /// The market.
-    pub market: u16,
-    /// Its mark at the state's block time; `None` where the contract's views revert.
-    pub mark: Option<U256>,
-    /// Accumulated funding.
-    pub accumulated_funding: i128,
-    /// The maintenance-margin divisor, WAD.
-    pub maintenance_margin_factor: U256,
-    /// Whether the state mirrors the market's book. Without it the order sizes and pending fills of every
-    /// account in the market are unknown.
-    pub has_book: bool,
 }
 
 /// The market rows by market id.
@@ -344,17 +328,5 @@ fn joined(leg: &Leg, table: &MarketTable) -> Result<MarketInput, Unknown> {
         mark: row.mark.ok_or(Unknown::NoMark)?,
         accumulated_funding: row.accumulated_funding,
         maintenance_margin_factor: row.maintenance_margin_factor,
-    })
-}
-
-/// The row of `market`; `None` when the state has no such market.
-pub fn market_row(state: &State, market: u16) -> Option<MarketRow> {
-    let config = state.market(market)?;
-    Some(MarketRow {
-        market,
-        mark: state.prices(market).map(|prices| prices.mark),
-        accumulated_funding: config.funding.accumulated,
-        maintenance_margin_factor: config.maintenance_margin_factor,
-        has_book: state.book(market).is_some(),
     })
 }

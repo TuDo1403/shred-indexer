@@ -7,14 +7,12 @@
 
 use crate::{
     plugin::Update,
-    risk::{
-        LegUnit, MarketRow, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from,
-    },
+    risk::{LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from},
     wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
 use rise_plugin::At;
-use risex_views::{HashMap, HashSet};
+use risex_views::{HashMap, HashSet, MarketRow};
 
 /// A unit whose verdict changed. A unit that stops being unhealthy, or stops existing, changes to
 /// [`Verdict::Healthy`].

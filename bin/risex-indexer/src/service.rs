@@ -157,6 +157,12 @@ impl Service {
         self.index_covered.store(covered, Ordering::Relaxed);
     }
 
+    /// The index builder is part-way through a pass (a long replay): the index covers up to `covered`. Counts no
+    /// pass, and never lowers the figure, which the pass's end sets.
+    pub fn index_progressed(&self, covered: u64) {
+        self.index_covered.fetch_max(covered, Ordering::Relaxed);
+    }
+
     /// The index builder could not finish a pass.
     pub fn index_failed(&self) {
         self.index_failures.fetch_add(1, Ordering::Relaxed);
@@ -376,4 +382,18 @@ async fn reimport<E: Engine>(
         "importing the chain's state again after a stop on a cause"
     );
     Ok(import(engine, service, signals, true).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_progress_moves_the_covered_block_and_counts_no_pass() {
+        let service = Service::default();
+        service.index_progressed(42);
+        service.index_progressed(41);
+        let f = service.figures();
+        assert_eq!((f.index_covered_block, f.index_passes), (42, 0));
+    }
 }

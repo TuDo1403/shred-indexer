@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     dapp::{At, Dapp},
     effects::Effects,
-    keys::Keys,
+    keys::{Keys, Partition},
 };
 
 /// Which workers a record is for.
@@ -75,6 +75,11 @@ pub trait Plugin<D: Dapp>: Send + 'static {
     /// hold (risk) sets this to false and is sent the records alone.
     const RESETS_ON_ROLLBACK: bool = true;
 
+    /// The share of the route keys this process follows, told once before the first `note` and the first `full`.
+    /// A plugin whose records are keyed leaves the keys of other partitions out of what it notes, so that `extract`
+    /// pays for its own only; it need not: the host hands a worker no record of a key it does not own. Records for
+    /// every worker are the same in every partition.
+    fn partition(&mut self, _partition: Partition) {}
     /// A transaction has been applied: remember what it touched, for the next `extract`.
     fn note(&mut self, tx: &TxView<'_, D>);
     /// A block's timestamp; called only when `WANTS_TIME`.

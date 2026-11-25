@@ -12,6 +12,7 @@ use rise_engine::{
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
 use rise_plugin::Partition;
+use risex_airdrop::Airdrop;
 use risex_dapp::Risex;
 use risex_delist::Delist;
 use risex_drift::Drift;
@@ -41,6 +42,8 @@ pub struct Entry {
     pub options: fn(&str) -> Result<(), String>,
     /// Makes the plugin's slot for a run.
     pub build: Build,
+    /// Whether the plugin runs in a replay only: `run` and `serve` refuse it, naming it.
+    pub replay_only: bool,
 }
 
 /// The liquidatable monitor.
@@ -56,6 +59,7 @@ pub const RISK: Entry = Entry {
         risk.ok_or_else(|| eyre::eyre!("risk is on and has no settings"))?
             .slot()
     },
+    replay_only: false,
 };
 
 /// One worker, a thousand messages of room: what a plugin that raises a few effects an hour, or one an alert a
@@ -81,6 +85,7 @@ pub const FUNDING: Entry = Entry {
             one_worker(),
         )))
     },
+    replay_only: false,
 };
 
 /// The limit keeper: one worker, which raises an intent when the manager's TVL has moved past a set share and writes no
@@ -92,6 +97,7 @@ pub const LIMITS: Entry = Entry {
         let limits = Limits::from_options(options).map_err(|why| eyre::eyre!("limits: {why}"))?;
         Ok(Box::new(Slot::<Risex, Limits>::new(limits, one_worker())))
     },
+    replay_only: false,
 };
 
 /// The Stork staleness alert: one worker, which raises an alert per feed that has gone stale.
@@ -102,6 +108,7 @@ pub const STALE: Entry = Entry {
         let stale = Stale::from_options(options).map_err(|why| eyre::eyre!("stale: {why}"))?;
         Ok(Box::new(Slot::<Risex, Stale>::new(stale, one_worker())))
     },
+    replay_only: false,
 };
 
 /// The book-drift alert: one worker, which raises an alert per market whose impact mid keeps away from its index.
@@ -112,6 +119,7 @@ pub const DRIFT: Entry = Entry {
         let drift = Drift::from_options(options).map_err(|why| eyre::eyre!("drift: {why}"))?;
         Ok(Box::new(Slot::<Risex, Drift>::new(drift, one_worker())))
     },
+    replay_only: false,
 };
 
 /// The delist keeper: one worker, which raises the intents to settle what is left in a delisted market, in batches.
@@ -122,10 +130,24 @@ pub const DELIST: Entry = Entry {
         let delist = Delist::from_options(options).map_err(|why| eyre::eyre!("delist: {why}"))?;
         Ok(Box::new(Slot::<Risex, Delist>::new(delist, one_worker())))
     },
+    replay_only: false,
+};
+
+/// The airdrop: one worker, which averages each user's balance of a token over the replay's range and writes the Merkle tree
+/// of the amounts when it ends. A live run has no end to average to, so only a replay takes it.
+pub const AIRDROP: Entry = Entry {
+    name: "airdrop",
+    options: |options| Airdrop::from_options(Some(options)).map(drop),
+    build: |options, _| {
+        let airdrop =
+            Airdrop::from_options(options).map_err(|why| eyre::eyre!("airdrop: {why}"))?;
+        Ok(Box::new(Slot::<Risex, Airdrop>::new(airdrop, one_worker())))
+    },
+    replay_only: true,
 };
 
 /// The plugins, one line each, in the order the host runs them.
-pub const TABLE: &[Entry] = &[RISK, FUNDING, LIMITS, STALE, DRIFT, DELIST];
+pub const TABLE: &[Entry] = &[RISK, FUNDING, LIMITS, STALE, DRIFT, DELIST, AIRDROP];
 
 /// A `--plugin` as typed, `name` or `name:options`, in its two parts.
 fn split(spec: &str) -> (&str, Option<&str>) {
@@ -148,6 +170,21 @@ pub fn parse(spec: &str) -> Result<String, String> {
         (entry.options)(options)?;
     }
     Ok(spec.to_owned())
+}
+
+/// [`parse`] for a live run (`run`, `serve`): a plugin that runs in a replay only is refused, naming it, before its
+/// options are read.
+pub fn parse_live(spec: &str) -> Result<String, String> {
+    let (name, _) = split(spec);
+    if TABLE
+        .iter()
+        .any(|entry| entry.name == name && entry.replay_only)
+    {
+        return Err(format!(
+            "{name} is replay-only: run it with `shred-indexer replay --plugin {name}:...`, not live"
+        ));
+    }
+    parse(spec)
 }
 
 /// `PLUGINS__ENABLED`'s text split into `--plugin` specs. Options hold commas (`drift:raise_bps=100,clear_bps=50`), so
@@ -176,10 +213,12 @@ fn split_list(list: &str) -> Result<Vec<String>, String> {
     Ok(specs)
 }
 
-/// `PLUGINS__ENABLED`'s parser: the plugins of a comma-separated list (`split_list`), each as [`parse`] takes it.
+/// `PLUGINS__ENABLED`'s parser: the plugins of a comma-separated list (`split_list`), each as [`parse_live`] takes it.
 pub fn parse_list(list: &str) -> Result<Vec<String>, String> {
     let specs = split_list(list)?;
-    specs.iter().try_for_each(|spec| parse(spec).map(drop))?;
+    specs
+        .iter()
+        .try_for_each(|spec| parse_live(spec).map(drop))?;
     Ok(specs)
 }
 
@@ -294,7 +333,8 @@ mod tests {
                 && unknown.contains("stale")
                 && unknown.contains("drift")
                 && unknown.contains("delist")
-                && unknown.contains("limits"),
+                && unknown.contains("limits")
+                && unknown.contains("airdrop"),
             "{unknown}"
         );
         // Risk's options are its flags: the message names them.
@@ -314,6 +354,7 @@ mod tests {
             name: "sets",
             options: |_| Ok(()),
             build: |options, _| Err(eyre::eyre!("built with {options:?}")),
+            replay_only: false,
         };
         let built = |given: &[&str]| {
             let given: Vec<String> = given.iter().map(|spec| (*spec).to_owned()).collect();
@@ -413,6 +454,41 @@ mod tests {
             super::parse_list("limits:move_bps=300,delist:batch=5,funding").unwrap(),
             ["limits:move_bps=300", "delist:batch=5", "funding"]
         );
+    }
+
+    #[test]
+    fn airdrop_takes_a_token_and_refuses_anything_else_naming_the_option() {
+        let given = |spec: &str| vec![spec.to_owned()];
+        let ok = "airdrop:token=0xe436820ba0c69702c1d3e601d421c0ef38262739";
+        assert_eq!(parse(ok), Ok(ok.to_owned()));
+        let built = plugins(&given(ok), None).unwrap().unwrap();
+        assert!(!built.hosted[0].critical());
+        assert!(
+            parse("airdrop:token=nothing")
+                .unwrap_err()
+                .contains("token")
+        );
+        assert!(parse("airdrop:speed=3").unwrap_err().contains("speed"));
+        // Without its token it parses, and the build refuses it, naming the option.
+        let refused = plugins(&given("airdrop"), None).err().unwrap();
+        assert!(refused.to_string().contains("token"), "{refused}");
+    }
+
+    /// A live run refuses a replay-only plugin by name, however it is given; a replay takes it.
+    #[test]
+    fn a_live_run_refuses_a_replay_only_plugin_naming_it() {
+        let spec = "airdrop:token=0xe436820ba0c69702c1d3e601d421c0ef38262739";
+        for given in [spec, "airdrop", "airdrop:speed=3"] {
+            let refused = super::parse_live(given).unwrap_err();
+            assert!(
+                refused.contains("airdrop") && refused.contains("replay-only"),
+                "{refused}"
+            );
+        }
+        let refused = parse_list(&format!("risk,{spec}")).unwrap_err();
+        assert!(refused.contains("replay-only"), "{refused}");
+        assert_eq!(super::parse_live("funding"), Ok("funding".to_owned()));
+        assert_eq!(parse(spec), Ok(spec.to_owned()));
     }
 
     #[test]

@@ -4250,6 +4250,7 @@ dependencies = [
  "rise-source",
  "rise-store",
  "risex-abi",
+ "risex-airdrop",
  "risex-api",
  "risex-config",
  "risex-dapp",

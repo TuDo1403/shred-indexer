@@ -19,12 +19,13 @@ pub(crate) struct ReplayArgs {
     /// The last block replayed: the plugins end here.
     #[arg(long)]
     to: u64,
-    /// A plugin to run, by name (repeatable): the same names as `run --plugin`.
+    /// A plugin to run, by name (repeatable): the same names as `run --plugin`, and `airdrop:token=ADDRESS`, which only a
+    /// replay takes: each user's average balance of the token over the range, as a Merkle tree.
     #[arg(long = "plugin", value_name = "NAME", required = true, value_parser = risex_indexer::plugins::parse)]
     plugin: Vec<String>,
     /// Where everything is written, created if missing: `intents.jsonl` and `alerts.jsonl`, each when its first
     /// line is, what each plugin writes as its live run does (risk: `verdicts.jsonl`) and what each worker writes
-    /// at the end.
+    /// at the end (airdrop: `root.json` and `proofs.jsonl`).
     #[arg(long)]
     out: PathBuf,
 }

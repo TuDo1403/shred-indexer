@@ -35,6 +35,7 @@ rise-plugin.workspace = true
 rise-source = { workspace = true, features = ["rpc", "shred"] }
 risex-state.workspace = true
 rise-store.workspace = true
+risex-airdrop.workspace = true
 risex-delist.workspace = true
 risex-drift.workspace = true
 risex-funding.workspace = true

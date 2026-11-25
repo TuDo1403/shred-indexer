@@ -57,6 +57,7 @@ rise-log = { path = "crates/rise/rise-log" }
 rise-order = { path = "crates/rise/rise-order" }
 rise-plugin = { path = "crates/rise/rise-plugin" }
 rise-source = { path = "crates/rise/rise-source", default-features = false }
+risex-airdrop = { path = "crates/plugins/risex-airdrop" }
 risex-delist = { path = "crates/plugins/risex-delist" }
 risex-drift = { path = "crates/plugins/risex-drift" }
 risex-funding = { path = "crates/plugins/risex-funding" }

@@ -28,8 +28,16 @@ pub(crate) struct Map {
 
 impl Map {
     /// Maps the whole of `file` for reading and writing. The file's length must be a multiple of 8 and not 0.
+    ///
+    /// On Linux the pages are made writable now (`MADV_POPULATE_WRITE`, kernel 5.14 and later): else the writer's
+    /// first store to each page, on the pending thread, is a page fault, over the whole first lap of the ring and
+    /// again in a ring that was reused. `MAP_POPULATE` does not do it: it maps a shared file's pages read-only, and
+    /// each first store still faults. An older kernel refuses the advice, and the faults stay; nothing else changes.
     pub(crate) fn read_write(file: &File) -> io::Result<Self> {
-        Self::checked(MmapOptions::new().map_raw(file)?)
+        let raw = MmapOptions::new().map_raw(file)?;
+        #[cfg(target_os = "linux")]
+        let _ = raw.advise(memmap2::Advice::PopulateWrite);
+        Self::checked(raw)
     }
 
     #[allow(clippy::len_zero)] // `MmapRaw` has a `len` and no `is_empty`

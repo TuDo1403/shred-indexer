@@ -543,3 +543,28 @@ fn a_paced_writer_and_a_spinning_reader_lose_nothing() {
     );
     assert_eq!(count, n);
 }
+
+/// Minor page faults the calling thread has taken, from `/proc`: the counter after the second `)` of the
+/// `stat` line, which is the tenth field (the first two are the pid and the name).
+#[cfg(target_os = "linux")]
+fn minor_faults() -> u64 {
+    let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+    let after_name = stat.rsplit_once(')').unwrap().1;
+    after_name.split_whitespace().nth(7).unwrap().parse().unwrap()
+}
+
+// The pending thread must not take a page fault on the first lap of a new ring: the mapping is filled when it
+// is made. A 4 MiB ring is a thousand pages; a lazily mapped one faults on each of them at its first store.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_first_lap_of_a_new_ring_takes_no_page_fault() {
+    let (_dir, path) = dir();
+    let mut writer = Writer::create(&path, 4 << 20, PLUGIN).unwrap();
+    let frame = record(1_000, 1);
+    let before = minor_faults();
+    while writer.written_words() < (4 << 20) / 8 {
+        push(&mut writer, &frame);
+    }
+    let faults = minor_faults() - before;
+    assert!(faults < 16, "{faults} page faults over a lap of 1,024 pages");
+}

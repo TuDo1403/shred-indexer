@@ -27,7 +27,8 @@ pub struct LimitsRecord {
 }
 
 /// The limit keeper's plugin. It reads the state only at `extract` and `full`, and remembers the last record it said, so
-/// that a repeat is not said again: the TVL moves with every deposit and withdrawal, and the derived TVL only at a sync.
+/// that a repeat is not said again: the TVL moves with every deposit and withdrawal, and the derived TVL only at a
+/// sync or a change of the global cap.
 #[derive(Debug)]
 pub struct Limits {
     move_bps: u32,
@@ -88,7 +89,8 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Limits {
     // The worker is told the time of each block, which is when its intent is judged and dated.
     const WANTS_TIME: bool = true;
 
-    // Nothing is noted: what moves the TVL is a transfer of a token and what moves the derived TVL is a sync, and
+    // Nothing is noted: what moves the TVL is a transfer of a token and what moves the derived TVL is a sync or a
+    // change of the global cap, and
     // reading both from the state at each flush finds them whichever log said so, a transfer no event of the
     // manager's accompanies included.
     fn note(&mut self, _: &TxView<'_, D>) {}

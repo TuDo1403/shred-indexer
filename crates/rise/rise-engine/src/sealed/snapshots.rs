@@ -38,6 +38,8 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
     /// write before is still running (counted; the next block tries again).
     pub(super) async fn feed_full(&mut self, block: &Block) {
         let every = self.options.feed_full_every;
+        // One copy of the sealed state for every ring written at this block, made when the first is due.
+        let mut copy: Option<Arc<D::State>> = None;
         for full in &mut self.feed_full {
             full.since += 1;
             if full.since < every || self.condemned {
@@ -63,7 +65,8 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             let number = block.number;
             let (path, run) = (full.feed.path.clone(), full.feed.run);
             let (partition, set) = (full.feed.partition, Arc::clone(&full.feed.full));
-            let state = self.reducer.state().clone();
+            let state =
+                Arc::clone(copy.get_or_insert_with(|| Arc::new(self.reducer.state().clone())));
             let status = self.status.clone();
             full.writing = Some(spawn_write("feed full set", number, move || {
                 let written = set.write(&path, run, number, &state, partition);

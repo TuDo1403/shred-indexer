@@ -89,6 +89,8 @@ pub struct SealedCounters {
     pub checked_block: AtomicU64,
     /// Full sets written beside the feed's ring, writes skipped because the one before still ran, writes that
     /// failed, and the block of the last one written (0 before the first).
+    // shortcut: one set of counters for every ring, and the block is the last ring to finish's; no plugin but risk
+    // has a ring. Label them by plugin when a second one gets one.
     pub feed_full_written: AtomicU64,
     /// See [`SealedCounters::feed_full_written`].
     pub feed_full_skipped: AtomicU64,

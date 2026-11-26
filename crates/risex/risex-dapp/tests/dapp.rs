@@ -48,7 +48,8 @@ fn text(wanted: &[(Address, U256)]) -> String {
 }
 
 /// Over the replay fixture's 100 blocks, the reducer's apply followed by `Exact::patch` of the words the
-/// shred listed, and `Dapp::apply` given those words, end in the same state, rows and counters.
+/// shred listed, and `Dapp::apply` given those words, end in the same state, rows and counters. Some calls are
+/// given no words, with marks open, so the marks carried to a later call are compared too.
 #[test]
 fn the_dapp_apply_equals_the_reducer_then_exact() {
     let (mut state, blocks) = replay_fixture(100);
@@ -63,15 +64,21 @@ fn the_dapp_apply_equals_the_reducer_then_exact() {
     let mut old_exact = exact(contracts);
     let mut new = Risex::new(state).with_exact(exact(contracts));
     new.state.report_forgotten(true);
-    let mut marks = 0;
+    let (mut marks, mut calls, mut left_open) = (0, 0, 0);
     for block in &blocks {
         Apply::begin_block(&mut old, block.number, block.timestamp);
         Dapp::begin_block(&mut new, block.number, block.timestamp);
         for tx in &block.txs {
             let (errors, undecodable) = (old.errors, old.undecodable);
             Apply::apply(&mut old, block.number, block.timestamp, tx);
-            let words =
-                (!old.open.is_empty()).then(|| text(&old_exact.wanted(&old.state, &old.open)));
+            // Every third call with a mark open is given no words: the mark stays open past the call, and the
+            // next call that has words settles it with what that one raised.
+            let give = !old.open.is_empty() && {
+                calls += 1;
+                calls % 3 != 1
+            };
+            left_open += usize::from(!old.open.is_empty() && !give);
+            let words = give.then(|| text(&old_exact.wanted(&old.state, &old.open)));
             marks += old.open.len();
             if let Some(words) = &words {
                 let words = shred_words(&RawStorage::new(words), &contracts).unwrap();
@@ -94,6 +101,10 @@ fn the_dapp_apply_equals_the_reducer_then_exact() {
         }
     }
     assert!(marks > 0, "no mark was raised: the test proves nothing");
+    assert!(
+        left_open > 0,
+        "no mark was left open across a call without words"
+    );
     // Marks settled from a word, from what the state held, and left marked: all three are compared.
     assert!(old_exact.patched > 0 && old_exact.unpatched > 0 && old_exact.from_prior > 0);
     assert!(new.state == old.state);

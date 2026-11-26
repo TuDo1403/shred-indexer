@@ -77,6 +77,8 @@ pub struct ReplayTotals {
     pub oracle_diffs: u64,
     /// Markets whose end-of-window prices differ from `getPerpsPrices`.
     pub mark_differing: u64,
+    /// Sampled accounts whose margin numbers were compared: a run that compared none checked no margin.
+    pub margin_compared: u64,
     /// Margin numbers that differ from the views.
     pub margin_differing: u64,
     /// Projections whose chunk list or position differs from the views.
@@ -98,6 +100,7 @@ impl ReplayTotals {
             || self.gap_diffs != 0
             || self.oracle_diffs != 0
             || self.mark_differing != 0
+            || self.margin_compared == 0
             || self.margin_differing != 0
             || self.projection_differing != 0
             || self.books_held < self.markets

@@ -223,7 +223,17 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         engine: &engine,
         report: HistoryReport::default(),
     };
+    // A draw that lands in no state range takes no sample: bound them, or a log whose covered blocks
+    // all lie outside the ranges would never end.
+    let mut draws = 0u64;
     while run.report.samples < args.samples {
+        draws += 1;
+        eyre::ensure!(
+            draws <= args.samples.saturating_mul(1_000).saturating_add(1_000),
+            "no sampled block lies in a state range: {} of {} samples taken",
+            run.report.samples,
+            args.samples
+        );
         let mut offset = draw.below(total);
         let block = covered
             .iter()
@@ -252,7 +262,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     Ok(run.report)
 }
 
-/// Prints one JSON line per difference listed and then the summary; whether there was none.
+/// Prints one JSON line per difference listed and then the summary; whether there was none and something was compared.
 pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
     for difference in &report.differences {
         println!("{}", serde_json::to_string(difference)?);
@@ -267,7 +277,8 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
             "different": report.different,
         })
     );
-    Ok(report.different == 0)
+    // A run that compared nothing (every sample fell back) proved nothing.
+    Ok(report.different == 0 && report.compared > 0)
 }
 
 #[cfg(test)]

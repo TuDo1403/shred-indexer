@@ -359,6 +359,7 @@ fn clean_totals() -> ReplayTotals {
     ReplayTotals {
         markets: 2,
         books_held: 2,
+        margin_compared: 1,
         ..ReplayTotals::default()
     }
 }
@@ -385,6 +386,15 @@ fn replay_fails_on_each_kind_of_finding() {
     assert!(one(|t| t.mark_differing = 1), "end-of-window mark");
     assert!(one(|t| t.margin_differing = 1), "margin");
     assert!(one(|t| t.projection_differing = 1), "projection");
+}
+
+#[test]
+fn replay_fails_when_no_account_was_compared() {
+    let totals = ReplayTotals {
+        margin_compared: 0,
+        ..clean_totals()
+    };
+    assert!(totals.failed());
 }
 
 #[test]

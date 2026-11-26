@@ -152,6 +152,14 @@ fn split(spec: &str) -> (&str, Option<&str>) {
 pub fn parse(spec: &str) -> Result<String, String> {
     let (name, options) = split(spec);
     let Some(entry) = TABLE.iter().find(|entry| entry.name == name) else {
+        // `stale,max_age_s=5`: the options of a plugin follow its name after a `:`, and a comma ends the spec.
+        if let Some((head, _)) = name.split_once(',')
+            && TABLE.iter().any(|entry| entry.name == head)
+        {
+            return Err(format!(
+                "{name:?} is not a plugin: the options of {head} follow its name after a ':', as {head}:key=value"
+            ));
+        }
         let names: Vec<_> = TABLE.iter().map(|entry| entry.name).collect();
         return Err(format!(
             "unknown plugin {name:?}: the plugins are {}",
@@ -224,13 +232,20 @@ pub fn risk_on(monitor: bool, given: &[String]) -> bool {
     monitor || enabled(given, &RISK)
 }
 
-/// The slots of the rows of `table` that `given` names, in the table's order, each once (its first mention gives
-/// its options).
+/// The slots of the rows of `table` that `given` names, in the table's order. A plugin named twice is refused: which
+/// of the two option strings the run would use is not a thing to leave to the order of the flags.
 fn build_from(
     table: &[Entry],
     given: &[String],
     risk: Option<&MonitorOptions>,
 ) -> eyre::Result<Vec<Box<dyn Hosted<Risex>>>> {
+    for (at, spec) in given.iter().enumerate() {
+        let name = split(spec).0;
+        eyre::ensure!(
+            given[..at].iter().all(|before| split(before).0 != name),
+            "{name} is given twice: one --plugin {name} carries all its options"
+        );
+    }
     table
         .iter()
         .filter_map(|entry| {
@@ -243,7 +258,7 @@ fn build_from(
         .collect()
 }
 
-/// The plugins `given` names, built in the table's order, each once, with the host's options; `None` when it
+/// The plugins `given` names, built in the table's order with the host's options; `None` when it
 /// names none. `risk` is the run's flags that are risk's.
 pub fn plugins(
     given: &[String],
@@ -336,6 +351,11 @@ mod tests {
             "{options}"
         );
         assert!(parse("risk:").is_err());
+        let comma = parse("stale,max_age_s=5").unwrap_err();
+        assert!(
+            comma.contains("after a ':'") && comma.contains("stale:key=value"),
+            "{comma}"
+        );
         assert!(parse("funding:every=1").unwrap_err().contains("funding"));
     }
 
@@ -359,10 +379,10 @@ mod tests {
             Some("built with Some(\"a=1,b=2\")")
         );
         assert_eq!(built(&["sets"]).as_deref(), Some("built with None"));
-        // The first mention gives the options; a plugin that is not given is not built.
+        // A plugin named twice is refused; one that is not given is not built.
         assert_eq!(
             built(&["sets:x=1", "sets:y=2"]).as_deref(),
-            Some("built with Some(\"x=1\")")
+            Some("sets is given twice: one --plugin sets carries all its options")
         );
         assert_eq!(built(&["risk"]), None);
         // A spec is returned as typed, so that the row finds its options at build time.

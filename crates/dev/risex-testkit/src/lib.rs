@@ -104,7 +104,7 @@ pub fn scale_mark(state: &mut State, market: u16, num: u64, den: u64) {
 
 /// `block` with its transactions renumbered from 0 (the log keeps only the transactions with a tracked log,
 /// and the orderer wants every index of a block).
-pub fn renumbered(mut block: Block) -> Block {
+fn renumbered(mut block: Block) -> Block {
     for (tx, index) in block.txs.iter_mut().zip(0..) {
         tx.tx_index = index;
     }

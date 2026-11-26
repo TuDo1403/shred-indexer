@@ -1,7 +1,7 @@
 //! A global allocator that counts, for `alloc-count`.
 //!
-//! The counts are per process, so a case that starts a thread cannot be gated by them: every case runs on
-//! the calling thread. A call of `alloc`, `alloc_zeroed` or `realloc` is one allocation, and its `bytes` are
+//! The counts are per process, so a case that starts threads (`host_shred`: six workers) has the threads' allocations
+//! in them, and those are not exact. A call of `alloc`, `alloc_zeroed` or `realloc` is one allocation, and its `bytes` are
 //! the size asked for (for `realloc`, the new size). Frees are not counted: the gate asks what a pass
 //! allocates, not what it keeps.
 

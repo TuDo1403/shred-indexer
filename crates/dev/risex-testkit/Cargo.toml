@@ -9,7 +9,8 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-# Used from `tests/` and `benches/` only, never from a crate's `src`: the crates below it reach it through a
+# Used from `tests/` and `benches/` only, never from the `src` of a crate it is below (`risex-gate`, which no crate
+# depends on, is the one exception): the crates below it reach it through a
 # dev-dependency cycle, which cargo allows for those targets and which would make two copies of a crate's
 # types in a unit test (`#[cfg(test)]` in `src`).
 [dependencies]

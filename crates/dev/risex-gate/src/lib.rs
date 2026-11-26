@@ -1,7 +1,7 @@
 //! The eighteen cases of the speed gate (`DESIGN.md`).
 //!
-//! Each case is a whole pass over a committed input, on one thread (case 18's keepers run threads of their own,
-//! which the instruction count leaves out). `setup` builds everything the pass
+//! Each case is a whole pass over a committed input, on the calling thread but case 18's, which starts six workers
+//! (the instruction count leaves their threads out; the allocation count has them). `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
 //! counts, by instructions (`benches/instructions.rs`, Valgrind, Linux) and by allocations
 //! (`src/bin/alloc-count.rs`, any system). The inputs are `fixtures/replay` and the frames of

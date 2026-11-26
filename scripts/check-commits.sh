@@ -15,16 +15,18 @@ readonly NAME='[a-z][a-z0-9-]*'
 readonly HEADER="^(${TYPES})(\\(${NAME}(,${NAME})*\\))?!?: .*[^.]\$"
 readonly MAX=100
 
-# Prints the reason and returns 1 when the message on stdin is not acceptable.
+# Prints the reason and returns 1 when the message on stdin is not acceptable. `$1` is `no` for a commit known to
+# have one parent (range mode, which asks git): its first line may not pass as a merge's. Otherwise (the hook, which
+# cannot know) a first line starting `Merge ` is taken for a merge's.
 check() {
-    local message first
+    local message first merge=${1:-maybe}
     message=$(cat)
     first=${message%%$'\n'*}
     if grep -qiE '^(co-authored-by:|generated with)' <<<"$message"; then
         echo "names a co-author or a generator"
         return 1
     fi
-    if [[ $first == "Merge "* ]]; then
+    if [[ $merge != no && $first == "Merge "* ]]; then
         return 0
     fi
     if ((${#first} > MAX)); then
@@ -66,6 +68,11 @@ bad|feat: 0123456789012345678901234567890123456789012345678901234567890123456789
 bad|feat: a subject\n\nCo-Authored-By: Someone <someone@example.com>
 bad|feat: a subject\n\nGenerated with a tool
 CASES
+    # A commit with one parent that merely says `Merge ` has no exemption.
+    if check no <<<"Merge the fixes" >/dev/null; then
+        echo "self-test: a one-parent commit passed as a merge" >&2
+        failed=1
+    fi
     if ((failed)); then exit 1; fi
     echo "self-test: ok"
 }
@@ -91,7 +98,10 @@ case ${1:-} in
     # A range git cannot resolve (a `before` commit that was not fetched) is an error, not an empty range.
     commits=$(git rev-list "$1") || exit 2
     for commit in $commits; do
-        if ! reason=$(git log -1 --format=%B "$commit" | check); then
+        # A merge has more than one parent: the commit hash and each parent are the words of this line.
+        merge=no
+        (($(git rev-list --parents -n 1 "$commit" | wc -w) > 2)) && merge=yes
+        if ! reason=$(git log -1 --format=%B "$commit" | check "$merge"); then
             echo "${commit:0:7} $(git log -1 --format=%s "$commit"): ${reason}"
             failed=1
         fi

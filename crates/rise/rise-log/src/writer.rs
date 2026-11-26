@@ -22,7 +22,7 @@ use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use tracing::{error, info, warn};
 
-use crate::{LogError, LoggedBlock, Meta, OpenSegment, segment::parse_sealed_name};
+use crate::{LogError, LoggedBlock, Meta, OpenSegment, sealed_names};
 
 /// The zstd level of sealed segments unless told otherwise: the highest that seals 1,000 blocks in under two
 /// seconds on one core (`docs/audit/2026-11-event-log.md`, section 1).
@@ -216,9 +216,7 @@ impl Appender {
         let open = OpenSegment::open(&config.dir, &config.meta)?;
         // From the names, not the contents: one rotted old segment must not stop the indexer from starting,
         // and the start-up does not grow with the number of segments.
-        let sealed = std::fs::read_dir(config.dir.join(crate::SEGMENTS_DIR))?
-            .filter_map(|e| parse_sealed_name(e.ok()?.file_name().to_str()?))
-            .map(|(_, last)| last);
+        let sealed = sealed_names(&config.dir)?.into_iter().map(|(_, last)| last);
         let end = sealed.chain(open.range().map(|(_, last)| last)).max();
         Ok(Self {
             config: config.clone(),

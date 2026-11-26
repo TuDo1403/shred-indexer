@@ -12,7 +12,7 @@ use crate::{
     LogError, damaged,
     open::{FRAME, Scan, scan},
     record::{LoggedBlock, Src, decode_one},
-    segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed},
+    segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed, sealed_name},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,15 +135,10 @@ impl Reader {
     /// Lists the segments of `dir`. A sealed segment whose head does not match its file name is damaged.
     pub fn open(dir: &Path) -> Result<Self, LogError> {
         let mut segs = Vec::new();
-        for entry in fs::read_dir(dir.join(crate::SEGMENTS_DIR))? {
-            let path = entry?.path();
-            let Some(named) = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(parse_sealed_name)
-            else {
-                continue;
-            };
+        for named in sealed_names(dir)? {
+            let path = dir
+                .join(crate::SEGMENTS_DIR)
+                .join(sealed_name(named.0, named.1));
             let head = read_head(&path)?;
             if (head.first, head.last) != named {
                 return Err(LogError::Damaged {

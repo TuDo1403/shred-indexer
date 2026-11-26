@@ -10,7 +10,7 @@
 //! written by one reducer is not read as another's.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::Path,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -98,7 +98,7 @@ fn checksum(header: &Header, body: &[u8]) -> Result<B256, bincode::error::Encode
 }
 
 /// Writes `state`, which `reducer` produced, as the snapshot of `block`. The file appears at `path` whole or
-/// not at all: it is written to `path` + `.tmp` and renamed.
+/// not at all, and durably: see [`write_atomic`].
 pub fn write<S: Serialize>(
     path: &Path,
     reducer: &str,
@@ -117,8 +117,10 @@ pub fn write<S: Serialize>(
 /// and the directory synced, since a rename is not on disk until its directory is. A directory that does
 /// not exist is made first, durably (see [`create_dir_all`]).
 ///
-/// The temporary name is the writer's own (process and a count), so two writers of one path each rename
-/// a whole file: the later rename wins, and neither writes into the other's bytes.
+/// The temporary name is the writer's own: process and a count, created new and retried with the next count if
+/// it exists. Two containers of one volume can both be process 1 with the same count, so the name alone is not
+/// enough. Two writers of one path each rename a whole file: the later rename wins, and neither writes into
+/// the other's bytes.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_steps(path, bytes, &mut |_| {})
 }
@@ -130,13 +132,19 @@ static TMP_COUNT: AtomicU64 = AtomicU64::new(0);
 fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) -> io::Result<()> {
     let dir = parent_of(path);
     create_dir_all(dir)?;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        TMP_COUNT.fetch_add(1, Relaxed)
-    ));
-    let mut file = File::create(&tmp)?;
+    let (mut file, tmp) = loop {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(
+            ".{}-{}.tmp",
+            std::process::id(),
+            TMP_COUNT.fetch_add(1, Relaxed)
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => break (file, tmp),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    };
     step("create");
     file.write_all(bytes)?;
     step("write");
@@ -368,5 +376,27 @@ mod tests {
             ["create", "write", "sync_file", "rename", "sync_dir"]
         );
         assert_eq!(std::fs::read(dir.path().join("a.snap")).unwrap(), b"bytes");
+    }
+
+    /// Another container's process 1 left, or is writing, a temporary file of the name this one would take:
+    /// the write takes the next name and leaves that file as it is.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_write_does_not_use_a_temporary_file_that_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.snap");
+        let from = super::TMP_COUNT.load(super::Relaxed);
+        let taken: Vec<_> = (from..from + 50)
+            .map(|n| {
+                dir.path()
+                    .join(format!("a.snap.{}-{n}.tmp", std::process::id()))
+            })
+            .collect();
+        for t in &taken {
+            std::fs::write(t, b"theirs").unwrap();
+        }
+        crate::write_atomic(&path, b"mine").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+        assert!(taken.iter().all(|t| std::fs::read(t).unwrap() == b"theirs"));
     }
 }

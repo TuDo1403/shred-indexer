@@ -33,8 +33,8 @@ is the keccak of the header encoded with a zero checksum followed by the body, s
 - **Nothing of the file is trusted before the checksum**, and the body is not decoded before schema, reducer and
   checksum pass, so a corrupt length is an error and never an allocation.
 - **`encode` is byte for byte the file `write` makes.** A flipped byte in the header or the body fails the checksum.
-- **A write is whole, durable or absent**: a temporary file of the writer's own name (process and count, so two
-  writers of one path never share one) is written and synced, renamed, and the directory synced; a directory the
+- **A write is whole, durable or absent**: a temporary file of the writer's own name (process and count, created new and retried on a clash, since two
+  containers can both be process 1) is written and synced, renamed, and the directory synced; a directory the
   write makes is synced in its parent. A death leaves the old file; a `.tmp` may remain, and nothing removes it.
 - **One writer per data directory**: `FileLock::acquire` never waits and is `Held` while another process has it;
   `wait` is for a lock held around one short rewrite.

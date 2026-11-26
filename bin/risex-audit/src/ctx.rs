@@ -42,6 +42,27 @@ impl<'a> VerifyCtx<'a> {
     }
 }
 
+/// The nine contracts the reducer acts on.
+pub(crate) fn listened(c: &Contracts) -> [Address; 9] {
+    [
+        c.perps_manager,
+        c.orders_manager,
+        c.collateral_manager,
+        c.collateral_limit_keeper,
+        c.fee_manager,
+        c.funding,
+        c.account_registry,
+        c.oracle,
+        c.stork,
+    ]
+}
+
+/// Whether a log of `address` that does not decode is a finding: the live run's rule. Any decode error of a
+/// named emitter is, except a token's, which emits events the reducer has no use for (a mint, a burn).
+pub(crate) fn is_finding(emitters: &Emitters, address: &Address) -> bool {
+    emitters.name(address).is_some() && !emitters.is_token(address)
+}
+
 /// The arguments the commands that read the contracts' storage share: what is tracked, where its fields
 /// live, and the node to read them from.
 #[derive(Debug, clap::Args)]

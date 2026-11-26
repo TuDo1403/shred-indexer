@@ -18,7 +18,7 @@ use risex_state::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ctx::{TRADING_ACCOUNT, key},
+    ctx::{TRADING_ACCOUNT, is_finding, key},
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
@@ -155,7 +155,7 @@ pub struct CheckReport {
     pub fields_unlocated: u64,
     /// Lines of the recording that are not JSON, a cut-short last line excepted: frames that were not checked.
     pub unparsed: u64,
-    /// Logs of a contract the reducer acts on that did not decode.
+    /// Logs of a tracked contract that did not decode.
     pub undecodable: u64,
     /// Slots listed by the shreds, by contract.
     pub slots_listed: BTreeMap<String, u64>,
@@ -381,11 +381,17 @@ impl<'a> Checker<'a> {
             txs.push(tx_logs(tx, self.tx_index));
             self.tx_index += 1;
         }
-        let events: Vec<(Address, Event)> = txs
-            .iter()
-            .flat_map(|tx| &tx.logs)
-            .filter_map(|log| Some((log.address, decode(log).ok()?)))
-            .collect();
+        // The logs are counted here, not from the reducer's rows: it keeps only the last `ROWS_KEPT` of every
+        // emitter's, and the other contracts' events on chain push a finding of ours out of them.
+        let mut events: Vec<(Address, Event)> = Vec::new();
+        for log in txs.iter().flat_map(|tx| &tx.logs) {
+            match decode(log) {
+                Ok(event) => events.push((log.address, event)),
+                Err(_) => {
+                    self.report.undecodable += u64::from(is_finding(self.emitters, &log.address))
+                }
+            }
+        }
         let entities = Entities::collect(&self.contracts, &events);
         let tokens: BTreeSet<Address> = self.reducer.state.balance_tokens().collect();
 
@@ -429,17 +435,7 @@ impl<'a> Checker<'a> {
         let Some(storage) = storage else {
             return Ok(listed);
         };
-        for contract in [
-            c.perps_manager,
-            c.orders_manager,
-            c.collateral_manager,
-            c.collateral_limit_keeper,
-            c.fee_manager,
-            c.funding,
-            c.account_registry,
-            c.oracle,
-            c.stork,
-        ] {
+        for contract in crate::ctx::listened(c) {
             listed.insert(contract, storage.words(contract)?);
         }
         Ok(listed)
@@ -532,11 +528,6 @@ impl<'a> Checker<'a> {
     /// The report and the rows so far.
     pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>, State) {
         self.report.marks = self.reducer.inexact_counts.clone();
-        // Only the contracts the reducer acts on: a token emits events it has no use for.
-        let contracts = self.reducer.state.contracts();
-        self.report.undecodable = (self.reducer.undecodable_rows.iter())
-            .filter(|row| crate::shadow::is_tracked(&contracts, &row.address))
-            .count() as u64;
         if let Some(exact) = &self.exact {
             self.report.exact_patched = exact.patched;
             self.report.exact_unpatched = exact.unpatched;

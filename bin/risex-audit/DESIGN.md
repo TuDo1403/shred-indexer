@@ -15,10 +15,10 @@ The chain commands share `--config --roots --layout --rpc` (one endpoint for his
 | Command | What it does | Exits 1 when |
 |---|---|---|
 | `collect` | One row per storage slot a sampled transaction wrote (the evidence behind `verify --from-rows`) | never |
-| `verify` | The reducer over single transactions, each from its own pre-state, against the storage it wrote | a mismatch, an error (a malformed known event too), an uncovered write (an unattributed changed slot too), or nothing compared |
+| `verify` | The reducer over single transactions, each from its own pre-state, against the storage it wrote | a mismatch, an error (an undecodable log too), an uncovered write (an unattributed changed slot too), or nothing compared |
 | `bootstrap` | Imports the whole state from storage at one block and writes a snapshot | a book failed to import |
 | `shreds record`, `shreds check` | Records the shred stream; applies it to a snapshot (`--patch`: with the indexer's settling) against the words each shred lists | a word differs, a changed field is not listed, a line of the recording is not JSON, the run stopped early, a log does not decode, or nothing was compared |
-| `shadow`, `diff-snapshots` | Recorded blocks or a log applied to a snapshot, no network; two snapshots of one block compared by area | a reducer error or an undecodable log; anything differs |
+| `shadow`, `diff-snapshots` | Recorded blocks or a log applied to a snapshot, no network; two snapshots of one block compared by area | a reducer error or an undecodable log (`shreds check` too; of a named emitter but a token, as in the live run); anything differs |
 | `replay` | Carries books, oracle and gaps over a window; events against the mirror, projection, marks and margin against the views | anything differs, a listed book was not held to the end, or no account's margin was compared |
 | `views` | The views computed from a snapshot against the contract's, six per account and seven per market | a number differs or was skipped as unknown, or nothing was compared |
 | `mirror` | Every `@sol` citation of `risex-state` and `risex-views` against a contracts checkout and `audit/mirror.lock` | at the pin, a citation does not hold; elsewhere, an item changed or is gone |

@@ -129,6 +129,36 @@ async fn shadow_ignores_the_unknown_events_of_a_contract_it_does_not_track() {
     assert_eq!(report.undecodable, 0);
 }
 
+/// The live run's rule: a log of any named emitter that does not decode is a finding, a router's included, and
+/// a token's is not.
+#[tokio::test]
+async fn shadow_counts_the_logs_of_every_named_emitter_but_a_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let router = Address::repeat_byte(0xcc);
+    std::fs::write(
+        &args.config,
+        format!(
+            "chain_id = 4153\n[emitters]\nrouter = \"{router}\"\ntoken = \"{TOKEN}\"\n[tokens]\n\"{TOKEN}\" = 6\n"
+        ),
+    )
+    .unwrap();
+    let log = |index: u8, address: Address| json!({ "logIndex": format!("{index:#x}"), "address": address, "topics": [B256::repeat_byte(9)], "data": "0x" });
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [log(0, TOKEN), log(1, router)],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 1);
+}
+
 #[tokio::test]
 async fn shadow_fails_on_a_block_that_was_not_recorded() {
     let dir = tempfile::tempdir().unwrap();

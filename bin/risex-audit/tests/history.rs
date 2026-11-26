@@ -121,6 +121,7 @@ async fn the_state_at_the_last_block_equals_a_shadow_replay_of_the_same_log() {
         snapshot: fixture.snapshot.clone(),
         dir: None,
         log: Some(log),
+        config: fixture.config.clone(),
         from: 101,
         to: 102,
         out_snapshot: dir.path().join("shadow.snap"),

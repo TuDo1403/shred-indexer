@@ -16,9 +16,11 @@ use rise_history::apply_block_with;
 use rise_log::Reader;
 use rise_order::Apply;
 use rise_source::{Block, BlockSource, FileSource};
+use risex_config::Emitters;
 use risex_dapp::{Risex, write_jsonl};
-use risex_state::state::Contracts;
 use serde::Serialize;
+
+use crate::ctx::is_finding;
 
 /// What a shadow run applied.
 #[derive(Debug, Default, Serialize)]
@@ -29,7 +31,7 @@ pub struct ShadowReport {
     pub txs: u64,
     /// Reducer errors.
     pub errors: u64,
-    /// Logs of a contract the reducer acts on that did not decode.
+    /// Logs of a tracked contract that did not decode.
     pub undecodable: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
@@ -77,6 +79,9 @@ pub struct ShadowArgs {
     /// the transactions that have a log of a tracked contract, so `txs` in the report counts those.
     #[arg(long)]
     pub log: Option<PathBuf>,
+    /// Config file naming the tracked contracts: a log of one of them that does not decode is a finding.
+    #[arg(long)]
+    pub config: PathBuf,
     /// First block applied.
     #[arg(long)]
     pub from: u64,
@@ -110,22 +115,6 @@ impl Blocks<'_> {
     }
 }
 
-/// Whether `address` is one of the contracts whose events the reducer acts on.
-pub(crate) fn is_tracked(c: &Contracts, address: &Address) -> bool {
-    [
-        c.perps_manager,
-        c.orders_manager,
-        c.collateral_manager,
-        c.collateral_limit_keeper,
-        c.fee_manager,
-        c.funding,
-        c.account_registry,
-        c.oracle,
-        c.stork,
-    ]
-    .contains(address)
-}
-
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (header, state) = rise_store::read::<risex_state::state::State>(
@@ -134,6 +123,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     )
     .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
     let mut risex = Risex::new(state);
+    let emitters = Emitters::load(&args.config)?;
     ensure!(
         header.block + 1 == args.from && args.from <= args.to,
         "the snapshot is as of block {}: the first block to apply is {}, not {}",
@@ -195,9 +185,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         end = (block.hash, block.timestamp);
     }
     report.errors = risex.errors;
-    // Only the contracts the reducer acts on: a token or a router emits events it has no use for.
-    let contracts = risex.state.contracts();
-    undecodable.retain(|row| is_tracked(&contracts, &row.address));
+    undecodable.retain(|row| is_finding(&emitters, &row.address));
     report.undecodable = undecodable.len() as u64;
     report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);

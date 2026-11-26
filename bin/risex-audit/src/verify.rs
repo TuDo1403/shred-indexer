@@ -22,7 +22,7 @@ use alloy::{
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, stream};
 use rise_source::TxLogs;
-use risex_abi::{DecodeError, Event, RisexEventsEvents as Ev, decode};
+use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_config::load_tokens;
 use risex_state::{
     book::Book,
@@ -38,7 +38,7 @@ use serde_json::json;
 
 use crate::{
     collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
-    ctx::{ChainArgs, VerifyCtx},
+    ctx::{ChainArgs, VerifyCtx, is_finding},
     locate::extract,
 };
 
@@ -319,11 +319,8 @@ pub fn verify_tx(
     // A tracked contract's known event that does not decode is not applied: the transaction is not checked.
     let malformed: Vec<String> = logs
         .iter()
-        .filter(|log| {
-            ctx.emitters.name(&log.address).is_some() && !ctx.emitters.is_token(&log.address)
-        })
+        .filter(|log| is_finding(ctx.emitters, &log.address))
         .filter_map(|log| decode(log).err())
-        .filter(|e| matches!(e, DecodeError::Malformed { .. }))
         .map(|e| e.to_string())
         .collect();
     if !malformed.is_empty() {

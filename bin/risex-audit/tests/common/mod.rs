@@ -120,10 +120,17 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
         )
         .unwrap();
     }
+    let config = dir.join("shadow-config.toml");
+    std::fs::write(
+        &config,
+        format!("chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\n"),
+    )
+    .unwrap();
     ShadowArgs {
         snapshot,
         dir: Some(recordings),
         log: None,
+        config,
         from: 101,
         to: 102,
         out_snapshot: dir.join("out.snap"),

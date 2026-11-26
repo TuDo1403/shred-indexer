@@ -49,7 +49,11 @@ fn inputs() -> (Roots, Layout, Emitters) {
     (
         Roots::load(Path::new(&format!("{dir}/roots.toml"))).unwrap(),
         Layout::load(Path::new(&format!("{dir}/layout/layout.json"))).unwrap(),
-        Emitters::empty(),
+        Emitters::parse(&format!(
+            "chain_id = 1\n[emitters]\ncollateral_manager = \"{:#x}\"\n",
+            contracts().collateral_manager
+        ))
+        .unwrap(),
     )
 }
 
@@ -129,6 +133,37 @@ fn a_broken_recording_fails() {
     // A gap in the shred indexes ends the run.
     let report = run(&format!("{good}\n{}\n", frame(&[], 101, 5)));
     assert!(report.stopped.is_some() && report.failed());
+}
+
+/// A malformed event of a tracked contract is a finding however many other contracts' logs that do not decode
+/// follow it: the reducer's rows of them hold only the last thousand, and a mainnet block has more.
+#[test]
+fn a_malformed_event_is_found_among_many_unknown_logs() {
+    let i = inputs();
+    let log = |address: Address, topic: u8, data: &str| json!({"address": address, "topics": [format!("0x{}", format!("{topic:02x}").repeat(32))], "data": data});
+    let deposit_topic = DepositedCollateral::SIGNATURE_HASH;
+    let malformed = json!({
+        "address": contracts().collateral_manager, "topics": [deposit_topic], "data": "0x01",
+    });
+    let tx = |logs: Vec<serde_json::Value>| {
+        json!({
+            "transaction": {"hash": format!("0x{}", "11".repeat(32)), "input": "0x"},
+            "receipt": {"status": "0x1", "logs": logs},
+        })
+    };
+    let others = (0..1_001)
+        .map(|_| log(Address::repeat_byte(0x99), 9, "0x"))
+        .collect();
+    let text = json!({
+        "blockNumber": 101, "blockTimestamp": 1_000, "shredIdx": 0,
+        "transactions": [tx(vec![malformed]), tx(others)],
+    })
+    .to_string();
+    let mut c = checker(&i);
+    c.shred(&serde_json::from_str(&text).unwrap()).unwrap();
+    let report = c.finish().0;
+    assert_eq!(report.undecodable, 1);
+    assert!(report.failed());
 }
 
 /// The slot of Alice's balance and the word the reducer holds after the deposit.

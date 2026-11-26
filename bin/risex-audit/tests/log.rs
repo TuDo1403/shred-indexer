@@ -42,6 +42,7 @@ async fn a_replay_from_a_packed_log_ends_in_the_state_of_a_replay_from_the_recor
     assert_eq!((report.blocks, report.txs, report.logs), (2, 2, 2));
 
     let snapshot = from_files.snapshot.clone();
+    let config = from_files.config.clone();
     let files = run(ShadowArgs {
         out_snapshot: dir.path().join("files.snap"),
         out: dir.path().join("files"),
@@ -53,6 +54,7 @@ async fn a_replay_from_a_packed_log_ends_in_the_state_of_a_replay_from_the_recor
         snapshot,
         dir: None,
         log: Some(log),
+        config,
         from: 101,
         to: 102,
         out_snapshot: dir.path().join("log.snap"),

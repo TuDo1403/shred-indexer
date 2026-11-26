@@ -21,7 +21,7 @@ use crate::{
     Status, TableStatus, TxOut,
     cache::{Blocks, Key, SegmentCache, size_of},
     json::{TxOut as Tx, account_view_json, address_text},
-    ranges::{first_outside, intersect, merge, subtract},
+    ranges::{first_outside, intersect, merge, segment_of, subtract},
     stored::{self, tx_of},
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},
@@ -73,8 +73,10 @@ struct Set {
     history: History,
     stops: Vec<(u64, String)>,
     log: Vec<(u64, u64)>,
-    /// The sealed segments as listed: may overlap.
+    /// The sealed segments as listed, ascending by first block: may overlap.
     sealed: Vec<(u64, u64)>,
+    /// `sealed` with the ranges that touch merged, which a request plans with.
+    sealed_ranges: Vec<(u64, u64)>,
     open: Option<(u64, u64)>,
     state: Vec<StateRange>,
     /// When the set was opened.
@@ -126,6 +128,7 @@ impl Set {
             history,
             stops,
             log,
+            sealed_ranges: merge(sealed.clone()),
             sealed,
             open,
             opened: std::time::Instant::now(),
@@ -337,7 +340,7 @@ impl View {
 
     fn plan(&self, table: Table) -> Result<Plan, ApiError> {
         let coverage = self.index()?.coverage(table).map_err(index_error)?;
-        let indexed = intersect(&coverage, &merge(self.set.sealed.clone()));
+        let indexed = intersect(&coverage, &self.set.sealed_ranges);
         let tail = self.set.open;
         let covered = merge(indexed.iter().copied().chain(tail).collect());
         let gaps = subtract(&self.set.log, &covered);
@@ -443,12 +446,7 @@ impl View {
         let (blocks, first) = match (tail, self.set.open) {
             (Some(t), Some((a, b))) if a <= block && block <= b => (Arc::clone(&t.blocks), t.first),
             _ => {
-                let Some(&key) = self
-                    .set
-                    .sealed
-                    .iter()
-                    .find(|r| r.0 <= block && block <= r.1)
-                else {
+                let Some(key) = segment_of(&self.set.sealed, block) else {
                     return Err(internal(format!("block {block} is in no sealed segment")));
                 };
                 let Some(blocks) = self.segment(work, key)? else {

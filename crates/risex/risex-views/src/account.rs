@@ -294,7 +294,7 @@ fn new_leg_of(market: u16) -> MarketLeg {
 
 /// A leg of `market` holding `position`, with nothing else in it.
 #[inline]
-fn leg_with(market: u16, position: Position) -> MarketLeg {
+const fn leg_with(market: u16, position: Position) -> MarketLeg {
     MarketLeg {
         market,
         position,

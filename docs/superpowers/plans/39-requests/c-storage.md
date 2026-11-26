@@ -73,3 +73,12 @@
    `fill`): both take `LOG/LOCK` and are refused with a message while it is held (0201144). Test: `history_writers_are_refused_while_the_live_run_holds_the_directory`.
 - **Reproducible samples (from c-storage's review 2): done** (b0c45d8): `users()` sorts `all`
   as it sorts `held`, so `--seed` gives the same samples.
+
+# c-reducer round 1: what was done with the entries addressed to `risex-dapp` and `risex-state`
+
+2. **Done in `risex-dapp`**: `history::open_with(dir, reader)` builds the `History` from a `Reader` already listed. **Not done** in
+   `risex-api` (`source.rs:89-90`): filed as request 3 of `c-reducer.md`.
+4. **Not done**: the labels stay `&[&str]` while `rise_history::History::with_reader` copies them into `Vec<String>`; the change of that
+   signature is `rise-history`'s.
+6. **Done** (`risex-state/DESIGN.md`): the keccak of `fixture::sample()`'s bytes is pinned to `STATE_REVISION`, and bincode is not
+   self-describing.

@@ -45,3 +45,8 @@ No entry is addressed to `bin/risex-indexer`, `rise-engine`, `rise-plugin` or th
    figures.
 
 Round 2 of `c-verify`: requests 1 (the deletions) and 3 (`parse_frames`) are done, in 30a0ae0; the bench is three ways now.
+
+# c-reducer round 1: what was done with the entry addressed to `risex-dapp`
+
+2. **Not done**: `rise-source` has no single-scan function yet (`RawStorage::words` is still one scan per contract, and `shred_words` calls it
+   for two contracts); `risex-dapp` takes it when c-ingest adds it. `RawStorage::new` is still the copy of the text.

@@ -77,3 +77,16 @@ A. **Done** (e12a70f): a full set with no row is the line `{"block","full":true,
 3. **Done for `crates/dev/risex-gate`** (e1fb640): `lib.rs` and `extract.rs` take `At` from `rise-plugin`. The indexer's tests
    and benches are c-engine's (done); `benches/state-update` is outside the workspace (not done).
 5. **Nothing to do in the group**: no copy of `Shape`, `shape_of` or `active_users` is left in `risex-testkit` or `risex-gate` (searched).
+
+# c-reducer round 1: what was done with the entries addressed to `risex-state` and `risex-abi`
+
+1. **Done** (`State::user_markets`): each user's candidate markets, ascending, built on the first question and kept by the writes of a
+   position (`write_position`, `position_mut`), by a resting order (`PlaceOrder`) and by `set_book`; derived, so not in the encoding and a
+   clone starts without it. It is a superset: a market is not removed when the position closes, the order is gone or the book is dropped,
+   so `record_with` keeps its own check over the few markets the list names (filed as request 1 of `c-reducer.md`). Measured with the gate
+   (a throwaway commit in which `record_with` walks the list): `monitor_replay` 1,512,285,722 to 1,490,243,510 instructions (-1.46 %),
+   `host_shred` 422,329,881 to 417,258,948 (-1.20 %); on the state alone (the list unbuilt) `reduce_all` does not rise (-0.84 % with the
+   round's other changes). The plugin's side is the group's.
+2. **Done**: `risex_abi::{HashMap, HashSet}` own the hasher and the `gate_fixed_hash` switch; `risex_state::{HashMap, HashSet}` re-export
+   them (`risex-state` drops its `foldhash` dependency). The views' copy and `foldhash` dependency, and `risex-risk`'s use, are the group's
+   (request 2 of `c-reducer.md`).

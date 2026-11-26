@@ -20,3 +20,9 @@
 
 3. **Not done**: `one_worker()` and `BATCH = 32` are the binary's and the gate's own; the gate cannot depend on the binary, so they are named once in `rise_engine::host`
    (request 2 of `c-verify.md`).
+
+# c-reducer round 1: what was done with the entry addressed to `risex-state`
+
+4. **Not done**: the gate's `limits_extract` is 851,068 instructions a run and 0 allocations (`c-verify-r2.json`), under a case that costs
+   15 to 179 million; it does not show up against case 18, which is the entry's own condition, and a `Touched` flag with no reader in
+   `risex-limits` would be dead. Revisit if the case grows.

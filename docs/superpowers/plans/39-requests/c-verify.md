@@ -35,3 +35,9 @@
 8. **`host_shred`'s thresholds (`gate-thresholds.json`) need one `gate-calibrate` run on the CI runner.** The local gate runs
    arm64 under Valgrind 3.24 and its counts are not comparable with CI's x86_64 (`gate-local.sh`), so the provisional entries
    (`feed_write`, `feed_read`, `host_shred`, the five extract cases) stay as they are. Findings M1 and the ledger's carried item.
+
+# c-reducer round 1: what was done with the entry addressed to `risex-state`
+
+4. **Done**: `State::isolated_unknowns()` lists the set (ascending) and `Oracle::market_ids()` lists the oracle's markets (any order).
+   `statediff.rs` uses them: request 4 of `c-reducer.md`.
+5. **Not done**: `reduce.rs` is 1,391 lines; the split is a later round.

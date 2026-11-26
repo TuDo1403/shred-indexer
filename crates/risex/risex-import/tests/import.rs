@@ -830,3 +830,10 @@ fn a_market_listed_twice_is_read_twice() {
         assert_eq!((market, imported.unwrap()), (M, book.clone()));
     }
 }
+
+/// A registry that has assigned no id is an import of empty books, and reads no bitmap.
+#[test]
+fn a_registry_with_no_user_imports_empty_books() {
+    let (f, empty) = (Fixture::new(), Book::new(5, 7, 42));
+    assert_eq!(f.import(&mut f.write(&empty, 0)).unwrap(), empty);
+}

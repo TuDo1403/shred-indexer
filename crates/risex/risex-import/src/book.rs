@@ -496,7 +496,7 @@ pub fn import_books(
     // 1. Every slot a user holds on either side, and the dirty heaps' ticks: the round with the most slots, read for
     // as many markets at a time as hold about one `CHUNK` of them. A user's two bitmaps are the halves of one word,
     // so a market's are `users` slots (read once each), not twice that.
-    let per_read = (CHUNK / users as usize).max(1);
+    let per_read = (CHUNK / (users as usize).max(1)).max(1);
     round(
         storage,
         ctx,

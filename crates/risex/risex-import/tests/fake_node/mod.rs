@@ -9,7 +9,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -42,6 +42,8 @@ pub enum CallMode {
     /// A proxy in front: an `eth_call` whose HTTP body is longer than this many bytes is refused with
     /// `413 Request Entity Too Large` and an HTML page; everything else is honored.
     BodyLimit(usize),
+    /// Answers a JSON-RPC error to the first call only, then honors: a rate limit or a busy moment, not a limit.
+    RejectFirst,
     /// Runs the reader, but over empty storage: a node that takes a code override for a new account.
     EmptyStorage,
 }
@@ -66,6 +68,7 @@ struct Shared {
     open_calls: AtomicUsize,
     max_open_calls: AtomicUsize,
     refused: AtomicUsize,
+    refused_first: AtomicBool,
 }
 
 pub struct FakeNode {
@@ -104,6 +107,7 @@ impl FakeNode {
             open_calls: AtomicUsize::new(0),
             max_open_calls: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
+            refused_first: AtomicBool::new(false),
         });
         let served = Arc::clone(&shared);
         thread::spawn(move || {
@@ -262,6 +266,9 @@ fn run_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
     let first_is_zero = calldata.iter().take(32).all(|b| *b == 0);
     match shared.mode {
         CallMode::Reject => return Err((-32602, "state overrides are not supported".into())),
+        CallMode::RejectFirst if !shared.refused_first.swap(true, Ordering::SeqCst) => {
+            return Err((-32005, "rate limited".into()));
+        }
         CallMode::GasCap(cap) if slots > cap => return Err((-32000, "out of gas".into())),
         CallMode::Hang => loop {
             thread::sleep(Duration::from_secs(1));

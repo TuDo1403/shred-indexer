@@ -15,7 +15,7 @@ use alloy::primitives::{Address, B256, U256};
 use fake_node::{CallMode, FakeNode};
 use risex_import::{
     import::{Route, RpcStorage, Storage},
-    reader::is_untrusted,
+    reader::{OVERRIDE_CHUNK, is_untrusted},
     state::Patient,
 };
 
@@ -80,6 +80,28 @@ async fn a_gas_cap_shrinks_the_chunk_and_the_words_are_complete() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_error_answer_does_not_shrink_the_calls() {
+    let (map, asked) = (storage(), slots(60_000));
+    // The first call is refused once, as a rate limit would: it is asked again and read, and the size stays.
+    let node = FakeNode::start(map.clone(), CallMode::RejectFirst);
+    let mut rpc = RpcStorage::new(node.url, BlockId::number(7));
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(rpc.chunk(), OVERRIDE_CHUNK);
+    assert_eq!(rpc.route(), Route::Override);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_pass_stops_at_its_first_refusal() {
+    let (map, asked) = (storage(), slots(130_000));
+    let node = FakeNode::start(map.clone(), CallMode::Reject);
+    let mut rpc = RpcStorage::new(node.url.clone(), BlockId::number(7));
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+    assert_eq!(rpc.route(), Route::Batches);
+    // Passes of 8,125, 4,062, 2,031, 1,015 and 1,000 slots a call would send 370 calls if each ran to its end.
+    assert!(node.calls() < 200, "{} calls", node.calls());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_rejects_the_override_falls_back_to_batches() {
     let (map, asked) = (storage(), slots(5_000));
     let node = FakeNode::start(map.clone(), CallMode::Reject);
@@ -115,7 +137,7 @@ async fn a_node_that_ignores_the_override_fails_the_spot_check() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reply_of_the_wrong_length_is_an_error() {
     let node = FakeNode::start(storage(), CallMode::ShortReply);
-    let mut rpc = RpcStorage::new(node.url, BlockId::number(7));
+    let mut rpc = RpcStorage::new(node.url.clone(), BlockId::number(7));
     let error = format!("{:#}", rpc.words(CONTRACT, &slots(4_000)).unwrap_err());
     assert!(
         error.contains("expected 102400 bytes (3200 words), got 102368"),
@@ -125,6 +147,11 @@ async fn a_reply_of_the_wrong_length_is_an_error() {
         rpc.route(),
         Route::Override,
         "a wrong answer is not a rejection"
+    );
+    assert_eq!(
+        node.calls(),
+        2,
+        "the node would answer the same again: no retry"
     );
 }
 

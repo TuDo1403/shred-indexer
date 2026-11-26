@@ -23,8 +23,9 @@ use serde_json::json;
 
 use crate::rpc::{retry, storage_batch};
 
-/// Slots in one call. A cold `SLOAD` costs 2,100 gas, so a call of this size costs about 105 million: a node
-/// that caps gas below that rejects the call, and the route asks for smaller ones.
+/// Slots in one call. A cold `SLOAD` costs 2,100 gas (105 million), the calldata 16 gas a byte at most (25.6 million)
+/// and the memory the reply grows to about 5 million more: about 136 million in all. A node that caps `eth_call` gas
+/// below that, the common 50 million among them, rejects the call, and the route asks for smaller ones.
 pub const OVERRIDE_CHUNK: usize = 50_000;
 /// The least slots a call carries before the route gives up on overrides and reads by batches.
 pub const OVERRIDE_FLOOR: usize = 1_000;
@@ -123,12 +124,28 @@ pub(crate) enum Outcome {
 
 /// What one call came to.
 enum Answer {
-    Words(Vec<U256>),
+    Reply(Bytes),
     Rejected(String),
 }
 
+/// A call the node refused, as the error that stops a pass.
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// How long a refused call waits before it is asked once more. A rate limit or a busy node answers with a
+/// JSON-RPC error too, and must not read as a limit of the call's size.
+const REFUSED_PAUSE: Duration = Duration::from_millis(500);
+
 /// One `eth_call` of the reader on `slots` of `contract` at `block`. A JSON-RPC error answer is
-/// [`Answer::Rejected`]; a lost connection or a reply that is not 32 bytes a slot is an error.
+/// [`Answer::Rejected`]; a lost connection is an error.
 async fn read_chunk(
     provider: &RootProvider,
     (contract, block): (Address, BlockId),
@@ -141,7 +158,7 @@ async fn read_chunk(
         .request::<_, Bytes>("eth_call", (call, block, overrides))
         .await;
     match reply {
-        Ok(bytes) => Ok(Answer::Words(decode_words(&bytes, slots.len())?)),
+        Ok(bytes) => Ok(Answer::Reply(bytes)),
         Err(error @ RpcError::ErrorResp(_)) => match rpc_error(error, block) {
             gone if is_untrusted(&gone) => Err(gone),
             other => Ok(Answer::Rejected(format!("{other:#}"))),
@@ -226,7 +243,7 @@ pub(crate) async fn read_words(
     ((chunk, limit), known): ((usize, Duration), &[(U256, U256)]),
     requests: &AtomicU32,
 ) -> eyre::Result<Outcome> {
-    let answers = stream::iter(slots.chunks(chunk))
+    let parts = stream::iter(slots.chunks(chunk))
         .map(|part| async move {
             // The slots of words known from before ride at the end of every call, and must come back as they were.
             let asked: Vec<U256> = part
@@ -234,31 +251,40 @@ pub(crate) async fn read_words(
                 .copied()
                 .chain(known.iter().map(|(slot, _)| *slot))
                 .collect();
-            let answer = retry(|| async {
-                requests.fetch_add(1, Ordering::Relaxed);
-                tokio::time::timeout(limit, read_chunk(provider, at, &asked))
-                    .await
-                    .wrap_err_with(|| format!("no answer within {limit:?}"))?
-            })
-            .await?;
-            let Answer::Words(mut words) = answer else {
-                return Ok(answer);
+            let call = || {
+                retry(|| async {
+                    requests.fetch_add(1, Ordering::Relaxed);
+                    tokio::time::timeout(limit, read_chunk(provider, at, &asked))
+                        .await
+                        .wrap_err_with(|| format!("no answer within {limit:?}"))?
+                })
             };
+            let mut answer = call().await?;
+            if matches!(answer, Answer::Rejected(_)) {
+                tokio::time::sleep(REFUSED_PAUSE).await;
+                answer = call().await?;
+            }
+            let bytes = match answer {
+                Answer::Reply(bytes) => bytes,
+                Answer::Rejected(message) => return Err(Refused(message).into()),
+            };
+            // Decoded here and not inside the retried call: a reply of the wrong length would come again.
+            let mut words = decode_words(&bytes, asked.len())?;
             check_known(at, (&words, part.len()), known)?;
             words.truncate(part.len());
             spot_check(provider, at, (part, &words), (limit, requests)).await?;
-            eyre::Ok(Answer::Words(words))
+            eyre::Ok(words)
         })
         // `buffered` keeps the calls, and so the words, in slot order.
         .buffered(OVERRIDE_CONCURRENT)
         .try_collect::<Vec<_>>()
-        .await?;
-    let mut words = Vec::with_capacity(slots.len());
-    for answer in answers {
-        match answer {
-            Answer::Words(part) => words.extend(part),
-            Answer::Rejected(message) => return Ok(Outcome::Rejected(message)),
-        }
+        .await;
+    // The first refused call ends the pass: the rest would be refused too, and are not worth their requests.
+    match parts {
+        Ok(parts) => Ok(Outcome::Read(parts.into_iter().flatten().collect())),
+        Err(error) => match error.downcast::<Refused>() {
+            Ok(Refused(message)) => Ok(Outcome::Rejected(message)),
+            Err(error) => Err(error),
+        },
     }
-    Ok(Outcome::Read(words))
 }

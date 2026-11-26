@@ -49,3 +49,32 @@ These are call-site changes that the new signatures need; the owners should read
   names `risex_layout` or `risex_import` (c-verify request 6).
 - **`load_tokens` is gone** (`Emitters::token_decimals()`, `Emitters::token_balance_slots()`): its callers in
   `bin/risex-audit/src/{replay,verify}.rs` and the tests of both binaries.
+
+## Round 2
+
+From the second review of the group (R2-M5, concerns 3 and 4, the gaps of request 7).
+
+R1. **`bin/risex-indexer/tests/import.rs:170-220`: delete
+    `an_import_refuses_an_implementation_the_versions_file_does_not_list`, `at_v0_1_31` and `IMPLEMENTATION_SLOT`.**
+    `risex-import/tests/guard.rs` (`a_proxy_that_runs_an_unlisted_implementation_is_refused`) tests the same with the
+    same fixture. Then `risex_import::guard::check_implementations` can be `pub(crate)`: that test is its only outside
+    user, and `check_import_block` runs it. Finding R2-M5.
+R2. **`bin/risex-audit/src/bootstrap.rs:31-34` and `bin/risex-indexer/src/import.rs:128-129`: make
+    `--versions` required like `--config`, or default it beside `--config`** (`config.with_file_name("versions.toml")`).
+    It defaults to a path relative to the working directory while every other file argument is required, and
+    `scripts/live-compare.sh:270,276` passes the others and relies on the directory. Say in the argument's doc, and in
+    `ImportFiles.versions`, that the import is refused unless the block's entry names the layout. Concern 3 of the review.
+R3. **`crates/risex/risex-dapp/src/exact.rs:86-97` and the run that loads it (the dapp's owner): tie the exact settling's
+    layout to the block's version.** The live run places slots by the same layout files, and nothing compares that layout
+    with the block's version. After a release that moves storage the import refuses (the guard) while the run sets fields
+    from the wrong words. Compare `layout.source()` with `versions.at(block).layout` where the run starts and where it
+    crosses a version boundary, and refuse exact settling (or stop) when they differ. Concern 4 of the review.
+R4. **`docs/audit/bootstrap-fields.md:30,33` (docs): market ids are `PerpsMarket.marketCount`, and the levels with pending
+    segments come from `dirtyHeadHeap.keys`.** The file says the ids are counted from events or probed, and that a level
+    with pending segments and no order is only checked by count; `risex-import/src/state.rs:1` points readers at it, and
+    the import now reads the count and the heap's keys (rounds 1 and 2 of the books). Finding R2-M6 (c).
+
+**Addition to request 7** (`docs/operations.md`): after a layout regeneration every `[[version]]` entry whose `layout` still
+names the old tag refuses imports at its blocks (the stored proofs at 26,946,952 and 27,065,178 included) until someone
+confirms that the new layout reads that range and re-labels the entry, as was done for v0.1.30. Say so, with the check to
+make (a fresh import at a block of the range against the stored one: `different {}`). Concern 4 of the review.

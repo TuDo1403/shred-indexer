@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
 use rise_history::apply_block_with;
 use rise_log::Reader;

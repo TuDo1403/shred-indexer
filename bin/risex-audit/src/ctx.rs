@@ -43,7 +43,7 @@ impl<'a> VerifyCtx<'a> {
 }
 
 /// The nine contracts the reducer acts on.
-pub(crate) fn listened(c: &Contracts) -> [Address; 9] {
+pub(crate) const fn listened(c: &Contracts) -> [Address; 9] {
     [
         c.perps_manager,
         c.orders_manager,

@@ -11,9 +11,8 @@ use std::{
 };
 
 use alloy::primitives::B256;
-use rise_history::{Coverage, HistoryError, StateRange};
-use rise_log::{LogError, LoggedBlock, Reader};
-use risex_dapp::history::History;
+use rise_history::HistoryError;
+use rise_log::{LogError, LoggedBlock};
 use risex_index::{
     INDEX_DIR, Index, IndexError, Pos, Table,
     ranges::{first_outside, intersect, merge, subtract},
@@ -25,6 +24,7 @@ use crate::{
     cache::{Blocks, Key, SegmentCache, size_of},
     json::{TxOut as Tx, account_view_json, address_text},
     ranges::segment_of,
+    set::Set,
     stored::{self, tx_of},
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},
@@ -68,78 +68,6 @@ pub(crate) struct Shared {
 /// What a tail was built from: the open segment's blocks, and the sealed ranges the index covered then (the
 /// addresses it resolves change when the builder runs).
 type TailKey = ((u64, u64), Vec<(u64, u64)>);
-
-/// What one refresh opened.
-#[derive(Debug)]
-struct Set {
-    reader: Reader,
-    history: History,
-    stops: Vec<(u64, String)>,
-    log: Vec<(u64, u64)>,
-    /// The sealed segments as listed, ascending by first block: may overlap.
-    sealed: Vec<(u64, u64)>,
-    /// `sealed` with the ranges that touch merged, which a request plans with.
-    sealed_ranges: Vec<(u64, u64)>,
-    open: Option<(u64, u64)>,
-    state: Vec<StateRange>,
-    /// When the set was opened.
-    opened: std::time::Instant,
-    /// The `acct` coverage `pending_entries` was counted under.
-    pending_under: Vec<(u64, u64)>,
-    pending_entries: u64,
-}
-
-impl Set {
-    fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {
-        // A listing again opens no sealed file the previous one opened; the history takes a listing of its own.
-        let reader = match previous {
-            Some(p) => p.reader.refresh(),
-            None => Reader::open(&shared.dir),
-        }
-        .map_err(internal)?;
-        let own = reader.refresh().map_err(internal)?;
-        let history = risex_dapp::history::open_with(&shared.dir, own).map_err(internal)?;
-        let stops = Coverage::load(&shared.dir)
-            .map_err(internal)?
-            .stops()
-            .iter()
-            .map(|s| (s.block, s.cause.clone()))
-            .collect();
-        let (log, sealed) = (reader.coverage(), reader.sealed());
-        let open = log.last().and_then(|&(first, end)| {
-            let from = sealed
-                .iter()
-                .map(|s| s.1 + 1)
-                .max()
-                .map_or(first, |s| s.max(first));
-            (from <= end).then_some((from, end))
-        });
-        let index = shared.index.read().map_err(internal)?;
-        let under = index.coverage(Table::Acct).map_err(index_error)?;
-        // Counting the pending entries walks a table: once per change of what the index covers.
-        let pending_entries = match previous {
-            Some(p) if p.pending_under == under => p.pending_entries,
-            _ => {
-                let mut n = 0;
-                index.visit("pend", |_, _| n += 1).map_err(index_error)?;
-                n
-            }
-        };
-        Ok(Self {
-            state: history.state_ranges(),
-            reader,
-            history,
-            stops,
-            log,
-            sealed_ranges: merge(sealed.clone()),
-            sealed,
-            open,
-            opened: std::time::Instant::now(),
-            pending_under: under,
-            pending_entries,
-        })
-    }
-}
 
 /// What a request may answer for: the indexed ranges, the open segment, and what the log holds that neither
 /// covers.

@@ -31,6 +31,7 @@ use serde::Serialize;
 pub mod cache;
 mod json;
 mod ranges;
+mod set;
 mod source;
 mod stored;
 mod tail;

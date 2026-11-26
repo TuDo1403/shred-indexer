@@ -294,6 +294,18 @@ impl View {
         })
     }
 
+    /// Fails when a drop took coverage that `plan` counted on after the plan was made. The plan's coverage is read
+    /// before the lookups, so that a build landing between them only adds entries; read again after them, it
+    /// keeps an absence from being proven by ranges that are gone.
+    fn still_covered(&self, table: Table, plan: &Plan) -> Result<(), ApiError> {
+        let now = self.index()?.coverage(table).map_err(index_error)?;
+        if subtract(&plan.indexed, &now).is_empty() {
+            Ok(())
+        } else {
+            Err(internal("the index lost ranges while the request ran"))
+        }
+    }
+
     fn tail(&self, plan: &Plan, work: &mut Work<'_>) -> Result<Option<Arc<Tail>>, ApiError> {
         let Some(range) = plan.tail else {
             return Ok(None);
@@ -327,12 +339,7 @@ impl View {
         // The addresses were resolved against the index as it is now. A drop that took coverage this request
         // counted on while the segment was read leaves them unresolved: the request fails (it is asked again
         // on a new set) and the tail is not kept under the old coverage.
-        let now = self.index()?.coverage(Table::Acct).map_err(index_error)?;
-        if !subtract(&plan.indexed, &now).is_empty() {
-            return Err(internal(
-                "the index lost ranges while the open segment was read",
-            ));
-        }
+        self.still_covered(Table::Acct, plan)?;
         *self.shared.tail.lock().map_err(internal)? = Some((key, Arc::clone(&tail)));
         Ok(Some(tail))
     }
@@ -542,6 +549,7 @@ impl View {
         if let Some(user) = tail.and_then(|t| t.registered.get(&address)) {
             return Ok(*user);
         }
+        self.still_covered(Table::Acct, plan)?;
         let waiting = self.index()?.pending(address).map_err(index_error)?.len() as u64
             + tail
                 .and_then(|t| t.pending.get(&address))
@@ -621,6 +629,7 @@ impl View {
         {
             return Ok(tx);
         }
+        self.still_covered(Table::Txh, &plan)?;
         Err(ApiError::NotFound {
             what: format!("transaction {hash:#x}"),
             covered: plan.covered,

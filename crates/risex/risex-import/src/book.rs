@@ -39,11 +39,11 @@ const MAX_DIRTY_TICKS: u64 = u16::MAX as u64;
 #[derive(Debug, Clone, Copy)]
 pub struct BookHeader {
     /// The market.
-    pub market: u16,
+    pub(crate) market: u16,
     /// The book's step size.
-    pub step_size: U256,
+    pub(crate) step_size: U256,
     /// The book's step price.
-    pub step_price: U256,
+    pub(crate) step_price: U256,
     next_match_seq: U256,
     dirty: U256,
     heap: U256,

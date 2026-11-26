@@ -26,7 +26,7 @@ const STORK_VALUES_SLOT: u8 = 3;
 /// The most users an import accepts. The registry's counter is a `uint32` the layout may read from the wrong slot,
 /// and a counter that large would make the import ask for billions of slots. There are tens of thousands of users
 /// today; a counter above this is a layout that does not match the deployment, not a registry to read.
-pub const MAX_USERS: u32 = 1 << 22;
+pub(crate) const MAX_USERS: u32 = 1 << 22;
 
 /// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
 /// costs. It is a whole wave of the override route's calls (50,000 slots, 16 in flight), because the calls

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, B256, U256, uint};
 use fake_node::{CallMode, FakeNode};
 use risex_import::{
     import::{Route, RpcStorage, Storage},
@@ -108,7 +108,11 @@ async fn a_node_that_rejects_the_override_falls_back_to_batches() {
     let mut rpc = RpcStorage::new(node.url.clone(), BlockId::number(7));
     assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
     assert_eq!(rpc.route(), Route::Batches);
-    assert_eq!(node.batches(), 50, "5,000 slots in batches of 100");
+    assert_eq!(
+        node.batches(),
+        51,
+        "5,000 slots in batches of 100, and the implementation slot read before the first override call"
+    );
     // The next read goes straight to batches.
     let calls = node.calls();
     rpc.words(CONTRACT, &asked).unwrap();
@@ -325,5 +329,37 @@ async fn a_reorg_during_a_read_fails_it_and_is_not_retried() {
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
         started.elapsed()
+    );
+}
+
+/// The EIP-1967 slot: the word a first override read of a contract is checked against.
+const IMPLEMENTATION: U256 =
+    uint!(0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc_U256);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_override_read_of_a_contract_is_checked_against_its_implementation_slot() {
+    // A node that reads empty storage answers zeros for slots that are zero in the real storage too, and nothing has
+    // been read of the contract before: only the proxy's implementation slot, set in the real storage, can tell.
+    let mut map = storage();
+    map.insert(IMPLEMENTATION, U256::from(0xabcd));
+    let node = FakeNode::start(map.clone(), CallMode::EmptyStorage);
+    let mut rpc = RpcStorage::new(node.url, BlockId::number(7));
+    let error = rpc.words(CONTRACT, &zero_slots()).unwrap_err();
+    assert!(format!("{error:#}").contains("disagrees"), "{error:#}");
+    assert!(is_untrusted(&error));
+    // An honest node answers, and the slot is read once per contract.
+    let node = FakeNode::start(map, CallMode::Honor);
+    let mut rpc = RpcStorage::new(node.url.clone(), BlockId::number(7));
+    let zeros = zero_slots();
+    assert_eq!(
+        rpc.words(CONTRACT, &zeros).unwrap(),
+        vec![U256::ZERO; zeros.len()]
+    );
+    let batches = node.batches();
+    rpc.words(CONTRACT, &zeros).unwrap();
+    assert_eq!(
+        node.batches() - batches,
+        2,
+        "only the spot checks of two calls"
     );
 }

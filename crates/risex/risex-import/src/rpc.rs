@@ -22,6 +22,7 @@ use tracing::{info, warn};
 use url::Url;
 
 use crate::{
+    guard::IMPLEMENTATION_SLOT,
     import::Storage,
     reader::{self, OVERRIDE_CHUNK, OVERRIDE_CONCURRENT, OVERRIDE_FLOOR, Outcome},
 };
@@ -168,7 +169,16 @@ impl RpcStorage {
 
 impl Storage for RpcStorage {
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
-        while self.route == Route::Override && slots.len() >= OVERRIDE_MIN {
+        let by_override =
+            |this: &Self| this.route == Route::Override && slots.len() >= OVERRIDE_MIN;
+        // A node that runs the reader over empty storage answers zeros, which only a word known to be set can tell
+        // from a chunk that is truly zero. Every contract read is a proxy, and its implementation slot is set: it is
+        // the known word when no earlier read has found one.
+        if by_override(self) && self.known.get(&contract).is_none_or(Vec::is_empty) {
+            let word = self.words_by_batches(contract, &[IMPLEMENTATION_SLOT])?;
+            self.remember(contract, &[IMPLEMENTATION_SLOT], &word);
+        }
+        while by_override(self) {
             if !self.announced {
                 self.announced = true;
                 info!(

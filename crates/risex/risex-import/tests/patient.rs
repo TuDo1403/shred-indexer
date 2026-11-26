@@ -46,5 +46,9 @@ async fn patient_by_default_uses_the_override() {
     assert_eq!(words.len(), 4_000);
     assert_eq!(words[2], U256::from(2));
     assert_eq!(node.calls(), 2, "calls of 3,200 and 800 slots");
-    assert_eq!(node.batches(), 2, "a spot check each");
+    assert_eq!(
+        node.batches(),
+        3,
+        "the implementation slot, which is the word known to be set, and a spot check each"
+    );
 }

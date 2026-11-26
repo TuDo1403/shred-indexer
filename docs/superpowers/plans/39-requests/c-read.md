@@ -1,0 +1,30 @@
+# Requests from c-read (`risex-index`, `risex-api`), round 1
+
+1. **`bin/risex-audit/src/index/history.rs:124-133,145,182,190` (c-verify), with `risex-index` (c-read): one place for the
+   stored read's point and join.** `risex-api/src/stored.rs` and `index history` each map a point to `(pos, since)` with the
+   same `u16::MAX` rules (a whole block is `tx = u16::MAX`; `since` is the range's anchor with `tx = u16::MAX`) and each join
+   `Index::record_at` with `Index::rows_at` through `risex_views::view_of`; a change of the sentinel or of `since` must land
+   in both, and the audit exists to catch a drift between the stored read and the replay, not to repeat the stored read's
+   own code. Not done in this round: the audit reads `rows_at` once per point and `record_at` once per sampled account (10,000
+   samples over 400 points), so a joined `Index::view_at(user, block, tx, anchor)` would read the rows again for every
+   sample. Proposed, in one round with the audit's call: `risex-index` offers the keys of a point (`point_keys(block, tx,
+   anchor) -> Option<(Pos, Pos)>`) and `Index::view_at` for the single-account read; the API calls `view_at`, the audit
+   calls `point_keys` and keeps its once-per-point rows. Finding I12.
+2. **`bin/risex-indexer/src/api.rs:279-293` (c-engine): count a timed-out request once.** `read` counts `errors.timeout` when the
+   caller's `tokio::time::timeout` fires, and the blocking read, which goes on, counts it again through `Source::counted` when
+   it ends in `Timeout` itself. Count where the answer is made, or have `read` count only when the read was abandoned.
+   Review note of c-read round 1.
+3. **`bin/risex-indexer/src/openapi.json:35` (c-engine): say that an absent `from_block` means the log's first block** and an
+   absent `to_block` its head (`from_block` with `to_block` is "answered whole or refused"). A request with only `to_block` was
+   always `NotCovered` at block 0 before `ec5458c`. Finding I6.
+4. **`crates/rise/rise-log/src/reader.rs`, `Blocks::step` (c-storage): do not decode the records before the first block asked
+   for.** `Reader::blocks(from, to)` decodes (`decode_one`) every record from the start of the segment up to `from` and
+   drops it. For an open segment the records' spans are known after `scan`, so the iterator could start at the first record
+   numbered `from`; for a sealed one the record lengths would have to be skipped without decoding. Measured on mainnet-r6
+   (release, 1,000 blocks): `blocks(last - 1, last)` takes 75 ms and 133 ms, `blocks(first, last)` 83 ms and 135 ms; one block
+   costs the segment. It is why `risex-api` does not extend the open segment's tail by the blocks written since the last
+   refresh (its build is 168 and 266 ms of which decoding the blocks is half): with a cheap start, an extension would cost
+   the new blocks only, and finding I2 of c-read's review would be closed. Not done: the change is in `rise-log`.
+5. **`bin/risex-audit/src/index/{check,stat}.rs` (c-verify): done in this round (`c16af7e`)**, with the kind table's deletion
+   (finding I9): the `kind` comparison and the row are gone. Listed so that the audit's owner finds the change in the
+   round's diff.

@@ -44,7 +44,10 @@
 9. **`bin/risex-indexer/src/backfill.rs:188`** (`Reader::open(&config.log)?.coverage()`): call
    `Reader::open_lenient(&config.log)?` instead, take the listing's `coverage()` as now, and `warn!` each returned path
    (a sealed segment with a damaged head or the wrong name). The listing leaves that segment out, so the backfill sees
-   its range as a gap and writes it again over the damaged file. Why: one rotted old head stops every backfill with
+   its range as a gap. It overwrites the damaged file only when the gap matches the file's range exactly; if another
+   segment overlaps part of it, or a version boundary splits it, the backfill writes other names and the damaged file
+   stays, so every strict reader still fails. The `warn!` therefore says: if a pass leaves this file listed, remove
+   it by hand and run the backfill again. Why: one rotted old head stops every backfill with
    an error today (`Reader::open` is strict), and the gap is exactly what the backfill is for. Every other reader keeps
    `open`, an error naming the file. Finding M4 (ruling).
 10. **`crates/risex/risex-api/src/source.rs:72,89`** (the refresh, on top of request 2): keep the `Reader` the

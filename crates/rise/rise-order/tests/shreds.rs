@@ -131,3 +131,26 @@ fn shred_transactions_get_the_chains_first_log_index() {
     // A transaction without logs has none, as in a receipt.
     assert_eq!(firsts, [5, 0, 6]);
 }
+
+#[test]
+fn a_transaction_starts_after_the_logs_of_the_ones_before_it_in_its_shred() {
+    let with_logs = |n: usize| {
+        let mut tx = shred_tx(1);
+        let log = tx.receipt.logs[0].clone();
+        tx.receipt.logs = vec![log; n];
+        tx
+    };
+    let (_, out) = run(&[starting(
+        shred_of(10, 0, vec![with_logs(1), with_logs(2), with_logs(1)]),
+        0,
+        Some(5),
+    )]);
+    let firsts: Vec<u32> = out
+        .iter()
+        .map(|o| match o {
+            Ordered::Tx { tx, .. } => tx.first_log_index,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(firsts, [5, 6, 8]);
+}

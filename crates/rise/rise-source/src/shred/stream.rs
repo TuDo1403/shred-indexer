@@ -315,7 +315,7 @@ impl<'a> Feed<'a> {
     fn ended_by(&self, deadline: tokio::time::Instant) -> String {
         self.ended.clone().unwrap_or_else(|| {
             if tokio::time::Instant::now() >= deadline {
-                format!("no frame within {} s", HEARTBEAT_TIMEOUT.as_secs())
+                format!("no text frame within {} s", HEARTBEAT_TIMEOUT.as_secs())
             } else {
                 "the connection closed".into()
             }

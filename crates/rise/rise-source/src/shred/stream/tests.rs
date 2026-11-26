@@ -430,5 +430,5 @@ async fn pings_do_not_keep_a_silent_subscription_alive() {
     }
     stop.send(true).unwrap();
     task.await.unwrap();
-    assert!(reason.unwrap().starts_with("no frame within"));
+    assert!(reason.unwrap().starts_with("no text frame within"));
 }

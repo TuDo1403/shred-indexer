@@ -133,6 +133,20 @@ fn a_broken_recording_fails() {
     assert!(report.stopped.is_some() && report.failed());
 }
 
+/// The recorder writes a newline after every complete frame, so a last line that has one was recorded whole: when it
+/// is not JSON, it is a frame that was not checked.
+#[test]
+fn a_complete_last_frame_that_is_not_json_fails() {
+    let i = inputs();
+    let (slot, word) = alice_balance(&i.0, &i.1);
+    let mut c = checker(&i);
+    let text = format!("{}\nnot json\n", frame(&[(slot, word)], 101, 0));
+    assert!(apply_frames(&mut c, &text, (101, 0)).unwrap());
+    let report = c.finish().0;
+    assert_eq!(report.unparsed, 1);
+    assert!(report.failed());
+}
+
 /// A malformed event of a tracked contract is a finding however many other contracts' logs that do not decode
 /// follow it: the reducer's rows of them hold only the last thousand, and a mainnet block has more.
 #[test]

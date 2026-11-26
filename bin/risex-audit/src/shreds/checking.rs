@@ -542,10 +542,11 @@ impl<'a> Checker<'a> {
 }
 
 /// Applies the recorded frames of `text` from the shred `first` on. `Ok(false)` when there is no such shred.
-/// A line that is not JSON is counted, unless it is the last: a recorder stopped mid-write cuts it short. A
-/// shred that does not follow the last ends the run, which is recorded in the report.
+/// A line that is not JSON is counted, unless it is the last and has no newline: a recorder stopped mid-write cuts
+/// it short. A shred that does not follow the last ends the run, which is recorded in the report.
 fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyre::Result<bool> {
-    let last_line = text.lines().count().saturating_sub(1);
+    // The recorder ends every complete frame with a newline: only a last line without one was cut short.
+    let cut_line = (!text.ends_with('\n')).then(|| text.lines().count().saturating_sub(1));
     let mut started = false;
     for (n, line) in text.lines().enumerate() {
         // The frame as the live stream reads it, so the shred and its words are read by the same decoder.
@@ -554,7 +555,7 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
             Ok(_) => continue,
             Err(error) => match serde_json::from_str::<serde_json::Value>(line) {
                 Err(_) => {
-                    checker.report.unparsed += u64::from(n != last_line);
+                    checker.report.unparsed += u64::from(Some(n) != cut_line);
                     continue;
                 }
                 // The subscription's answer and the like: JSON, and no shred.

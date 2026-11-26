@@ -14,9 +14,9 @@ pub use risex_testkit::one_market::*;
 
 // Reference and record sides of the monitor's equality, shared by the record and monitor tests.
 
-use risex_risk::{MarketTable, UnitVerdict, Verdict, market_row, record, verdicts};
+use risex_risk::{MarketTable, UnitVerdict, Verdict, record, verdicts};
 use risex_state::margin::Health;
-use risex_views::sweep;
+use risex_views::{market_row, sweep};
 use std::collections::BTreeMap;
 
 pub type Units = BTreeMap<(u32, Option<u16>), UnitVerdict>;

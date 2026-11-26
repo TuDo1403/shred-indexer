@@ -22,7 +22,6 @@ criterion = "0.7"
 proptest = "1"
 rise-feed.workspace = true
 rise-source.workspace = true
-risex-abi.workspace = true
 risex-dapp.workspace = true
 risex-testkit.workspace = true
 rise-store.workspace = true

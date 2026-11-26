@@ -92,7 +92,7 @@ impl RiskWorker {
     }
 
     /// Verdict changes found.
-    pub const fn changes(&self) -> u64 {
+    pub(crate) const fn changes(&self) -> u64 {
         self.found
     }
 

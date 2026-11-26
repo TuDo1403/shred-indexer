@@ -1,6 +1,6 @@
 //! The monitor against the full pass over random populations and random histories: mark moves, collateral
 //! and position changes, flushes, seals, rollbacks, resets of one shard with and without a doubt held, and
-//! reads of a stale feed (register rows 77, 79; `DESIGN.md`, "Suspect and settled" and "Rollback republish").
+//! reads of a stale feed.
 //!
 //! After every flush the units the shards hold equal the full pass over the same state. After every rollback
 //! they equal a fresh start from the restored state, and no shard holds a doubt. A shard that was reset is
@@ -18,11 +18,11 @@ use common::{
     state, sweep_unhealthy,
 };
 use proptest::{prelude::*, test_runner::TestRunner};
+use rise_plugin::At;
 use risex_state::{
     position::{MarginMode, Position},
     state::State,
 };
-use risex_views::At;
 
 #[derive(Debug, Clone)]
 struct Setup {

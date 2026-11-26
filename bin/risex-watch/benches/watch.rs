@@ -10,12 +10,12 @@ use std::{
 use alloy::primitives::{Address, I256, U256};
 use criterion::{Criterion, criterion_group, criterion_main};
 use rise_plugin::{At, Frame};
-use risex_risk::{Leg, MarketRow, RiskItem, RiskRecord, Shard};
+use risex_risk::{Leg, RiskItem, RiskRecord, Shard};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
-use risex_views::LegInput;
+use risex_views::{LegInput, MarketRow};
 use risex_watch::watch::Watcher;
 
 fn wad(n: i128) -> U256 {

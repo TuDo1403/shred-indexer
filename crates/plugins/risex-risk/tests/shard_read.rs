@@ -3,7 +3,8 @@
 
 use alloy::primitives::{Address, U256};
 use rise_plugin::{At, Frame};
-use risex_risk::{MarketRow, RiskItem, RiskRecord, Shard};
+use risex_risk::{RiskItem, RiskRecord, Shard};
+use risex_views::MarketRow;
 
 const fn record(user: u32) -> RiskRecord {
     RiskRecord {

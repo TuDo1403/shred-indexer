@@ -126,8 +126,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// Creates the ring of `plugin` at `path`, or begins a new run in the file that is there when it is a ring of the right size
-    /// (readers attached to the old run then find another run id and stop). A ring of another size is retired
+    /// Creates the ring of `plugin` at `path`, or begins a new run in the file that is there when it is a ring of
+    /// the right size (readers attached to the old run then find another run id and stop). A ring of another size is retired
     /// (its run id is changed in the old file, so that readers attached to it stop with an error instead of waiting
     /// for frames that never come), removed and made again, because a file that shrinks under a mapping faults
     /// its readers. A file that is not a ring is never touched: the error says so. The capacity is `capacity_bytes`

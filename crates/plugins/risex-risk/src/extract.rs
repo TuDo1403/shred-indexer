@@ -2,9 +2,10 @@
 
 use std::cell::Cell;
 
-use crate::{MarketRow, Publisher, RiskRecord};
+use crate::{Publisher, RiskRecord};
 use rise_plugin::{Dapp, Keys, Partition, Plugin, Route, TxView};
 use risex_state::{state::State, touched::Touched};
+use risex_views::MarketRow;
 use serde::{Deserialize, Serialize};
 
 use crate::consume::RiskWorker;

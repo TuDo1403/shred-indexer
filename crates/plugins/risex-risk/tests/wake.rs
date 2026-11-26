@@ -5,14 +5,13 @@
 use alloy::primitives::{Address, I256, U256};
 use rise_plugin::{At, Frame};
 use risex_risk::{
-    Leg, MarketRow, MarketTable, RiskItem, RiskRecord, Shard, Verdict, leg_unit, verdicts,
-    verdicts_from,
+    Leg, MarketTable, RiskItem, RiskRecord, Shard, Verdict, leg_unit, verdicts, verdicts_from,
 };
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
-use risex_views::LegInput;
+use risex_views::{LegInput, MarketRow};
 
 const W: i128 = 1_000_000_000_000_000_000;
 /// Where a commit is: the shard does not read it.

@@ -113,7 +113,7 @@ pub fn encode<R: Codec>(
 }
 
 /// [`encode`] of `Frame::Record(record.clone())`, without the clone.
-pub fn encode_record<R: Codec>(
+pub(crate) fn encode_record<R: Codec>(
     record: &R,
     plugin: u8,
     out: &mut [u8; MAX_FRAME],
@@ -138,7 +138,7 @@ pub fn encode_record<R: Codec>(
 }
 
 /// [`encode`] of a [`Frame::Commit`].
-pub fn encode_commit(at: At, wall_ns: u64, plugin: u8, out: &mut [u8; MAX_FRAME]) -> usize {
+pub(crate) fn encode_commit(at: At, wall_ns: u64, plugin: u8, out: &mut [u8; MAX_FRAME]) -> usize {
     let mut payload = [0; 20];
     payload[..12].copy_from_slice(&at_bytes(at));
     payload[12..].copy_from_slice(&wall_ns.to_le_bytes());
@@ -146,7 +146,7 @@ pub fn encode_commit(at: At, wall_ns: u64, plugin: u8, out: &mut [u8; MAX_FRAME]
 }
 
 /// [`encode`] of a [`Frame::Lost`].
-pub fn encode_lost(plugin: u8, out: &mut [u8; MAX_FRAME]) -> usize {
+pub(crate) fn encode_lost(plugin: u8, out: &mut [u8; MAX_FRAME]) -> usize {
     control(LOST, plugin, &[], out)
 }
 

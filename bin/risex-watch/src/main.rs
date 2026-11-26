@@ -9,16 +9,16 @@
 //!
 //! Exit codes: 0 when `--until-idle-ms` ended the run (the ring was idle that long after at least one frame);
 //! 1 when the ring says the reader cannot go on (lapped with `--no-rejoin`, nothing to join from, another run's, a
-//! lost frame, malformed, not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end is not visible in
-//! the ring in this slice: a service runs until it is stopped, and a signal ends it as it would any process
+//! lost frame, malformed, not a ring, unreadable), with the reason on stderr; 2 for a usage error. The writer's end
+//! is not visible in the ring: a service runs until it is stopped, and a signal ends it as it would any process
 //! (every line is flushed as its commit is written). At the clean end one JSON line on stderr summarises the lag
 //! of every commit read: how many, and the median, 99th and 99.9th percentile and maximum, in microseconds.
 
 use clap::Parser;
 use rise_feed::{Mirror, Opened, ReadError, Step};
+use rise_plugin::At;
 use risex_risk::Change;
 use risex_risk::{RING_ID, RiskOut, mirror_worker};
-use risex_views::At;
 use risex_watch::watch::{Lag, Watcher};
 use std::{
     fs::File,

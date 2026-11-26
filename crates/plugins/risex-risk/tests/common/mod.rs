@@ -285,7 +285,7 @@ pub fn assert_rows(monitor: &Monitor, state: &State, at: &str) {
     for (market, _) in state.markets() {
         assert_eq!(
             monitor.risk.row(market),
-            risex_risk::market_row(state, market).as_ref(),
+            risex_views::market_row(state, market).as_ref(),
             "market {market} {at}"
         );
     }

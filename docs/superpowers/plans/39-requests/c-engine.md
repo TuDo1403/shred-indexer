@@ -1,0 +1,17 @@
+# Requests from c-engine (`rise-engine`, `rise-plugin`, `bin/risex-indexer`, the six plugins), round 1, first half
+
+1. **`crates/plugins/risex-risk/src/worker.rs`, `Shard::rechecked` (doc)** (c-risk): say that the accounts it lists are
+   those of the last commit that followed a frame. The host no longer sends a worker thread a commit that follows no
+   frame, no time and no change of doubt (c-engine I1), and a bare `Shard::commit` only clears this list and raises
+   nothing, which I checked in the code; nothing reads `rechecked` of a host-run worker (`risex-watch` reads its own
+   shard), but the doc says "the last commit". Finding I1 (its request to the risk group: the answer is that a bare
+   commit raises nothing, so the skip applies to risk's shards too).
+2. **`bin/risex-watch/src/watch.rs:285-337` (`Lag`)** (c-risk, or whoever owns `risex-watch`): it is
+   `rise_engine::latency::Histogram` again, with the same buckets, nearest rank and cap at the maximum. Reuse it, or
+   move `Histogram` to a crate both can depend on. From the c-engine review's requests.
+3. **`crates/dev/risex-gate/src/host.rs:17-30` and `src/lib.rs`** (c-verify): `one_worker()` and `BATCH = 32` repeat the
+   binary's `plugins.rs`; keep them in step or name the shared values once. From the c-engine review's requests.
+4. **`risex-limits` / `risex-state`, hypothesis** (the reducer group): the limits keeper sums the manager's TVL at every
+   flush because no `Touched` bit says a manager balance moved (`crates/plugins/risex-limits/src/extract.rs`,
+   `record`). If the gate's `limits_extract` shows up against case 18 in a later round, a `Touched` flag for
+   collateral-manager balance writes would let it skip. From the c-engine review's requests.

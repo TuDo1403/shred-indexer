@@ -20,6 +20,7 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 | `Worker` | Takes `Frame`s in order off the hot path; raises `Effects`; `full_output(at)` for all it holds; `finish` at shutdown |
 | `Codec` | A record that goes to the feed: `kind`, `encode` into a bounded buffer, `decode` |
 | `Tap<R>` | A sink the host calls on the pending thread with every frame once, before routing: the feed's ring |
+| `FullSet<D>` | What a plugin with a ring writes beside it for late readers; the sealed side calls it. `options` parses `key=value` options |
 | `Frame<R>` | `Record`, `Suspect`, `Settled`, `Reset`, `Commit`, `Time` |
 | `Route` | `To(key)` for the worker that owns the key, `All` |
 | `Keys` | The keys one worker owns: `owns(key)`; `worker_of` is the host's routing; `Plugin::full` builds only these |

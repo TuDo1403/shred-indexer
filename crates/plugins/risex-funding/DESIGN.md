@@ -37,8 +37,7 @@ thread, a worker that holds what it can rebuild and raises effects.
 ## Invariants
 
 - The worker holds only what `full` and the frames rebuild: a reset worker is a fresh one, and an intent that was dropped
-  on the way is raised again by `full_output` (everything due at the last time, which the host ends a rebuild with), as
-  the executor's dedup makes safe.
+  on the way is raised again by `full_output` (all due at the last time, which a rebuild ends with), as the dedup makes safe.
 - `extract` reads only `&State`.
 - Intents come out in ascending market order whatever order the records came in.
 

@@ -21,7 +21,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 | `src/pending.rs` | `PendingSide`: applies shreds to the pending state, the rollback's `restore`, the thread, signal forwarding. |
 | `src/sealed.rs`, `sealed/snapshots.rs` | `SealedSide`: applies sealed blocks, logs them, finds causes, records the stop; the snapshot writers. |
 | `src/phase.rs` | `Phase` and `Event` (one transition function), `PhaseCell` (the shared value), `Exit` (the 0/1/2/3 table). |
-| `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R, M>`: the dapp's report `R` is flattened and read through `Deref`. |
+| `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R>`: the dapp's report `R` is flattened and read through `Deref`. |
 | `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the host's counters; `Trust`; `Histogram`. |
 | `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers; `effects.rs`, `executor.rs`, `alerts.rs`: the dry-run executor and the alert sink the consumers share. |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
@@ -40,8 +40,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
   side ends it on a cause, the run finishes it. The loop's drain and the health verdict read it; nothing per shred
   or per transaction touches it (`src/phase.rs` tests: every transition as a literal row, the cell against the
   fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
-- The host extracts once per batch, never across a block, and before a seal and a time move; a rollback drops what was
-  noted and republishes from the restored state;
+- The host extracts once per batch, never across a block, and before a seal and a time move; a rollback drops its notes;
   `Health::on` rebuilds a worker that fell behind, a rollback those of a plugin with the default `rolled_back`
   (`RESETS_ON_ROLLBACK`); a condemned run's doubt lasts through rollbacks; only a critical plugin's dead worker ends the
   run; an in-flight intent waits for its deadline; an alert is a line on a transition only (`tests/host.rs`, `monitor_*.rs`).
@@ -54,7 +53,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 
 - `Glue` is a trait with a RISEx implementation in the binary, not a toy dapp here: the engine's
   tests are the binary's, over RISEx, so no test stands in for the real reducer.
-- `RunReport<R, M>` keeps the report's JSON as it was: the dapp's fields sit beside the engine's. A caller reads
+- `RunReport<R>` keeps the report's JSON as it was: the dapp's fields sit beside the engine's. A caller reads
   `report.exact_patched` as before, through `Deref`.
 - A reducer error on the pending side is logged from `Dapp::first_error`: the first error of a failing
   transaction, at `warn` for the first of a block and `debug` after.

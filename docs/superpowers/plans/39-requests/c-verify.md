@@ -41,3 +41,12 @@
 4. **Done**: `State::isolated_unknowns()` lists the set (ascending) and `Oracle::market_ids()` lists the oracle's markets (any order).
    `statediff.rs` uses them: request 4 of `c-reducer.md`.
 5. **Not done**: `reduce.rs` is 1,391 lines; the split is a later round.
+
+# c-bootstrap round 1: what was done with the entry addressed to `risex-import` and `risex-layout`
+
+6. **Done** (ab27b06, e68f229): `import.rs` and `bootstrap.rs` (1,419 lines) moved to `risex-import/tests` and `locate.rs` (nine
+   tests) to `risex-layout/tests`, each as a `Move: yes` commit that `scripts/check-move.sh` passes; the two tests of `locate.rs`
+   that resolve a slot from a trace stay in `bin/risex-audit/tests/locate_resolve.rs`. The namespace constants are one set,
+   `risex_layout::ns` (826d3ee). The audit's re-exports are gone (d43f1b6). **Not done**: `tests/layout.rs` stays with the audit:
+   its toy tests are of `name`, the backward naming that request 3 of `c-bootstrap.md` moves to the audit. `verify/seed.rs` still
+   builds its own paths: request 2 of `c-bootstrap.md`.

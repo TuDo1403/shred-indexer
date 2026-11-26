@@ -18,12 +18,13 @@ mod executor;
 mod health;
 mod outbox;
 mod runner;
+mod verdict;
 
 use std::{
     any::Any,
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Instant,
 };
 
@@ -40,9 +41,10 @@ use crate::{
 use batch::Batch;
 pub use effects::Dispatch;
 pub use outbox::ConsumerReport;
-use outbox::{Outbox, Stamp, verdicts};
+use outbox::Outbox;
 pub use rise_plugin::{Tap, Written};
 pub use runner::{FiguresOf, Slot, SlotOptions};
+pub use verdict::Verdicts;
 
 /// How the host runs.
 #[derive(Debug, Clone)]
@@ -95,8 +97,8 @@ pub enum Step {
 pub struct Cx {
     /// The commit's position.
     pub at: At,
-    /// When the shred that carried the transactions arrived, if it came by a shred.
-    pub received: Option<Instant>,
+    /// The number the flush was given for its end to end verdict, if its transactions came by a shred.
+    pub flush: Option<u64>,
     /// Since when the state is suspect, if it is: what each consumer is told with the commit.
     pub suspect: Option<At>,
 }
@@ -107,7 +109,6 @@ pub struct Totals {
     report: HostReport,
     check: Histogram,
     publish: Histogram,
-    stamps: Vec<Stamp>,
     /// Where each worker writes its end output (`Worker::finish`); none: it writes none.
     out: Option<PathBuf>,
     /// The workers whose end output could not be written, as a line each.
@@ -141,15 +142,10 @@ impl Totals {
     }
 
     fn add_outbox<O>(&mut self, outbox: Outbox<O>) {
-        // One worker's count is the report's, the same for all of them.
-        if outbox.index == 0 {
-            self.report.suspect_periods += outbox.suspect_periods;
-        }
         self.check.merge(&outbox.check);
         self.report.messages += outbox.messages;
         self.report.queue_overflows += outbox.overflows;
         self.report.consumer_gone |= outbox.consumer_gone;
-        self.stamps.extend(outbox.stamps);
     }
 }
 
@@ -310,7 +306,12 @@ pub struct Host<D: Dapp> {
     /// What the last transaction touched, drained from the dapp once for every plugin.
     touched: D::Touched,
     detect: Histogram,
+    /// The end to end verdicts taken from `live.verdicts`, and how many flushes were numbered for it.
+    verdict: Histogram,
+    flushes: u64,
     rollbacks: u64,
+    /// Times the state became suspect: one count for the run, not one for each plugin's workers.
+    suspect_periods: u64,
 }
 
 impl<D: Dapp> Host<D> {
@@ -347,7 +348,10 @@ impl<D: Dapp> Host<D> {
             live,
             touched: D::Touched::default(),
             detect: Histogram::default(),
+            verdict: Histogram::default(),
+            flushes: 0,
             rollbacks: 0,
+            suspect_periods: 0,
         })
     }
 
@@ -376,7 +380,8 @@ impl<D: Dapp> Host<D> {
     ) {
         let began = Instant::now();
         if failed {
-            self.trust.failed(at);
+            let told = self.trust.failed(at);
+            self.count_period(told);
         }
         d.take_touched_into(&mut self.touched);
         let view = TxView {
@@ -412,9 +417,16 @@ impl<D: Dapp> Host<D> {
 
     fn publish_noted(&mut self, state: &D::State) {
         let (at, received, failed) = self.batch.begin_flush();
+        let flush = received.map(|received| {
+            self.flushes += 1;
+            self.live
+                .verdicts
+                .begin(self.flushes, received, &mut self.verdict);
+            self.flushes
+        });
         let cx = Cx {
             at,
-            received,
+            flush,
             suspect: self.trust.suspect(),
         };
         for slot in &mut self.slots {
@@ -488,11 +500,20 @@ impl<D: Dapp> Host<D> {
         self.trust.may_publish()
     }
 
+    /// Counts a doubt that began (a rollback that begins it again in a condemned run is the same period).
+    fn count_period(&mut self, told: Told) {
+        if matches!(told, Told::Suspect(_)) {
+            self.suspect_periods += 1;
+            self.live.suspect_periods.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Tells the workers of a doubt that began.
     fn tell(&mut self, d: &D, told: Told) {
         let Told::Suspect(at) = told else {
             return;
         };
+        self.count_period(told);
         let cx = self.cx(at);
         for slot in &mut self.slots {
             slot.publish(d.state(), Step::Doubt, cx);
@@ -520,7 +541,7 @@ impl<D: Dapp> Host<D> {
     const fn cx(&self, at: At) -> Cx {
         Cx {
             at,
-            received: None,
+            flush: None,
             suspect: self.trust.suspect(),
         }
     }
@@ -625,7 +646,6 @@ impl<D: Dapp> Host<D> {
             mut report,
             check,
             publish,
-            stamps,
             out: _,
             failed,
         } = totals;
@@ -637,10 +657,12 @@ impl<D: Dapp> Host<D> {
         ) = self.batch.figures();
         report.batch = self.batch.size() as u64;
         report.rollbacks_republished = self.rollbacks;
+        report.suspect_periods = self.suspect_periods;
         report.detect = self.detect.summary();
         report.publish = publish.summary();
         report.check = check.summary();
-        report.shred_to_verdict = verdicts(stamps).summary();
+        self.live.verdicts.drain(&mut self.verdict);
+        report.shred_to_verdict = self.verdict.summary();
         (report, failed)
     }
 }

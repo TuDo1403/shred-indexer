@@ -265,6 +265,50 @@ fn a_time_move_extracts_and_a_doubt_is_told_before_the_records() {
     );
 }
 
+/// A doubt is one period of the run, however many plugins and workers are told of it.
+#[test]
+fn a_doubt_is_one_period_for_any_number_of_plugins() {
+    let mut dapp = Counter::new(0);
+    let slots = (0..2)
+        .map(|_| {
+            let plugin = Toy::<false> {
+                touched: false,
+                seen: Seen::default(),
+            };
+            Box::new(Slot::<Counter, _>::new(plugin, options(2)))
+                as Box<dyn rise_engine::host::Hosted<Counter>>
+        })
+        .collect();
+    let mut host = Host::start(
+        slots,
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: true,
+            partition: Partition::default(),
+        },
+        &mut dapp,
+    )
+    .unwrap();
+    let live = host.live();
+    let logs = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::ZERO,
+        from: Default::default(),
+        first_log_index: 0,
+        logs: Vec::new(),
+    };
+    dapp.apply(1, 0, &logs, None);
+    host.note_tx(&mut dapp, &logs, true, At { block: 1, tx: 0 }, None);
+    assert_eq!(
+        live.suspect_periods
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    assert_eq!(host.finish().suspect_periods, 1);
+}
+
 /// The threads of a plugin that wants the time are told it too, in the commit's message: one message per worker
 /// for a time move, as before.
 #[test]

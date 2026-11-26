@@ -32,11 +32,11 @@ use crate::{latency::Histogram, live::Live};
 /// What a worker thread is told.
 enum ToWorker<W: Worker> {
     Frame(Frame<W::Record>),
-    /// The end of one flush's frames, with when the shred it carries arrived. A time move's commit carries the
-    /// block's time too, so that telling a thread the time costs no message of its own.
+    /// The end of one flush's frames, with the number the flush has if it carries a shred. A time move's commit
+    /// carries the block's time too, so that telling a thread the time costs no message of its own.
     Commit {
         at: At,
-        received: Option<Instant>,
+        flush: Option<u64>,
         suspect: Option<At>,
         time: Option<(u64, u64)>,
     },
@@ -98,14 +98,14 @@ fn work<W: Worker>(
             }
             ToWorker::Commit {
                 at,
-                received,
+                flush,
                 suspect,
                 time,
             } => {
                 if let Some((block, ts)) = time {
                     worker.on(Frame::Time { block, ts }, &mut fx);
                 }
-                outbox.commit(&mut worker, &mut fx, at, received, suspect);
+                outbox.commit(&mut worker, &mut fx, at, flush, suspect);
             }
             ToWorker::Batch {
                 at,
@@ -287,7 +287,7 @@ where
             Runner::Direct(direct) => {
                 let Direct { worker, fx, outbox } = &mut **direct;
                 if let Frame::Commit(call) = frame {
-                    *checked += outbox.commit(worker, fx, call, cx.received, cx.suspect);
+                    *checked += outbox.commit(worker, fx, call, cx.flush, cx.suspect);
                 } else {
                     // The time is not a change of what the worker holds: a commit after it alone is no check.
                     outbox.touched |= !matches!(frame, Frame::Time { .. });
@@ -313,7 +313,7 @@ where
         let message = match frame {
             Frame::Commit(at) => ToWorker::Commit {
                 at,
-                received: cx.received,
+                flush: cx.flush,
                 suspect: cx.suspect,
                 time: remote.time.take(),
             },

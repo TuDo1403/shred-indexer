@@ -35,10 +35,6 @@ pub(super) struct Rows<O> {
     pub(super) alerts: Vec<Alert>,
 }
 
-/// For each commit that had updates and came by a shred: the shred's arrival, the flush it ended at, and when
-/// the delivery ended.
-pub(super) type Stamp = (Instant, At, Instant);
-
 /// What a worker hands to the consumer: its queue, and whether it has dropped a message.
 #[derive(Debug)]
 pub(super) struct Outbox<O> {
@@ -52,7 +48,6 @@ pub(super) struct Outbox<O> {
     behind: bool,
     /// The doubt the consumer was last told by this worker.
     suspect: Option<At>,
-    pub(super) suspect_periods: u64,
     pub(super) messages: u64,
     pub(super) overflows: u64,
     /// A full queue is waited for, not dropped into (see `HostOptions::lossless`).
@@ -63,11 +58,8 @@ pub(super) struct Outbox<O> {
     pub(super) touched: bool,
     /// One commit of the worker with its delivery, for a commit that had updates.
     pub(super) check: Histogram,
-    /// A flush's verdict is the latest end over the workers, which [`verdicts`] takes at the end of the run so
-    /// that the loop and the workers pay for one push each.
-    // shortcut: 48 bytes per flush with updates kept for the whole run, reduced at the end; a run of days wants a
-    // per-flush slot the workers finish into instead.
-    pub(super) stamps: Vec<Stamp>,
+    /// Where the worker last committed or sent a full set: what the full set owed at the end is dated.
+    last: At,
 }
 
 impl<O> Outbox<O> {
@@ -84,14 +76,13 @@ impl<O> Outbox<O> {
             live,
             behind: false,
             suspect: None,
-            suspect_periods: 0,
             messages: 0,
             overflows: 0,
             lossless: false,
             consumer_gone: false,
             touched: false,
             check: Histogram::default(),
-            stamps: Vec::new(),
+            last: At { block: 0, tx: 0 },
         }
     }
 
@@ -103,16 +94,17 @@ impl<O> Outbox<O> {
         worker: &mut W,
         fx: &mut Effects<O>,
         at: At,
-        received: Option<Instant>,
+        flush: Option<u64>,
         suspect: Option<At>,
     ) -> Duration {
         let began = Instant::now();
+        self.last = at;
         worker.on(Frame::Commit(at), fx);
         let quiet = fx.out.is_empty()
             && fx.intents.is_empty()
             && fx.alerts.is_empty()
             && suspect == self.suspect;
-        self.adopt(suspect);
+        self.suspect = suspect;
         if self.behind {
             self.full(worker, fx, at, suspect);
         } else if !quiet {
@@ -129,23 +121,11 @@ impl<O> Outbox<O> {
         let done = Instant::now();
         if std::mem::take(&mut self.touched) {
             self.check.record(done - began);
-            if let Some(received) = received {
-                self.stamps.push((received, at, done));
+            if let Some(flush) = flush {
+                self.live.verdicts.end(flush, done);
             }
         }
         done - began
-    }
-
-    /// Takes the doubt as the one the consumer is told, counting a period that begins.
-    fn adopt(&mut self, suspect: Option<At>) {
-        if suspect.is_some() && self.suspect.is_none() {
-            self.suspect_periods += 1;
-            // One worker's count is the report's, the same for all of them.
-            if self.index == 0 {
-                self.live.suspect_periods.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        self.suspect = suspect;
     }
 
     /// Sends everything the worker holds as of `at`: what a start or a rebuild finds is a state, not changes,
@@ -158,7 +138,8 @@ impl<O> Outbox<O> {
         suspect: Option<At>,
     ) {
         // A rebuilt worker's doubt is what its batch just gave it, which the outbox has not seen.
-        self.adopt(suspect);
+        self.suspect = suspect;
+        self.last = at;
         self.behind = false;
         // What the worker raised on the way is made up by what it raises for everything it holds.
         fx.out.clear();
@@ -204,10 +185,7 @@ impl<O> Outbox<O> {
         if !self.behind {
             return;
         }
-        let at = At {
-            block: u64::MAX,
-            tx: 0,
-        };
+        let at = self.last;
         fx.out.clear();
         fx.intents.clear();
         fx.alerts.clear();
@@ -233,21 +211,6 @@ impl<O> Outbox<O> {
             }
         }
     }
-}
-
-/// The verdict of each flush that carried a shred, from the stamps of every worker: the shred's arrival to the
-/// latest end of a delivery of the flush. A worker the flush gave nothing has no stamp, so it neither adds a
-/// sample nor delays one.
-pub(super) fn verdicts(mut stamps: Vec<Stamp>) -> Histogram {
-    stamps.sort_unstable_by_key(|&(received, at, _)| (received, at.block, at.tx));
-    let mut verdict = Histogram::default();
-    for flush in stamps.chunk_by(|a, b| (a.0, a.1.block, a.1.tx) == (b.0, b.1.block, b.1.tx)) {
-        let latest = flush.iter().map(|stamp| stamp.2).max();
-        if let Some(latest) = latest {
-            verdict.record(latest - flush[0].0);
-        }
-    }
-    verdict
 }
 
 /// What the consumer counted.
@@ -383,7 +346,6 @@ mod tests {
         let at = At { block: 7, tx: 1 };
         outbox.full(&Empty, &mut fx, At { block: 8, tx: 0 }, Some(at));
         assert_eq!(taken.recv().unwrap().suspect, Some(at));
-        assert_eq!(outbox.suspect_periods, 1);
         // And a doubt that ended while the worker was behind is not repeated.
         outbox.full(&Empty, &mut fx, At { block: 9, tx: 0 }, None);
         assert_eq!(taken.recv().unwrap().suspect, None);

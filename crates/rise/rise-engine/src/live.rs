@@ -10,6 +10,8 @@ use std::{
 
 use rise_plugin::Severity;
 
+use crate::host::Verdicts;
+
 /// The monitor's counters that the status line reads while the run goes on: the shards and the consumer
 /// count into these as well as into their own reports.
 #[derive(Debug, Default)]
@@ -37,6 +39,8 @@ pub struct Live {
     /// death is an increase and not a counter that first appears at 1. A critical worker's death ends the run and
     /// is the monitor's `dead`.
     pub dead: Mutex<BTreeMap<&'static str, u64>>,
+    /// Where the workers file when each flush's delivery ended, for the end to end verdict.
+    pub verdicts: Verdicts,
 }
 
 impl std::fmt::Display for Live {

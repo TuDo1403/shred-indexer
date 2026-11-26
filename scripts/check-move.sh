@@ -50,15 +50,21 @@ check() {
 # Every commit of <base>..<head> that declares itself a move (`Move: yes`) is checked on its own, against its
 # first parent: a pull request that holds a move among other commits is not, as a whole, a move.
 declared() {
-    local base=$1 head=${2:-HEAD} commit failed=0
+    local base=$1 head=${2:-HEAD} commit commits failed=0
+    # Resolved before the loop: an unreadable range (a base that is not there) is an error, not "no commits".
+    commits=$(git rev-list --reverse "${base}..${head}") || {
+        echo "check-move: cannot list ${base}..${head}" >&2
+        return 2
+    }
     while read -r commit; do
+        [[ -n $commit ]] || continue # an empty range reads as one empty line
         if git log -1 --format=%B "$commit" | grep -qiE '^Move: yes$'; then
             if ! check "${commit}^" "$commit"; then
                 echo "the declared move ${commit} ($(git log -1 --format=%s "$commit")) is not only a move" >&2
                 failed=1
             fi
         fi
-    done < <(git rev-list --reverse "${base}..${head}")
+    done <<<"$commits"
     return "$failed"
 }
 
@@ -145,6 +151,10 @@ RS
     other
     declared "$origin" >"$dir/out.txt" 2>&1 && got=ok || got=bad
     [[ $got == ok ]] || { echo "self-test: no declared move: wanted ok, got bad" >&2; failed=1; }
+
+    # A range that cannot be resolved is an error, not "nothing declared".
+    declared "no-such-ref" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == bad ]] || { echo "self-test: an unresolvable base: wanted bad, got ok" >&2; failed=1; }
 
     if ((failed)); then exit 1; fi
     echo "self-test: ok"

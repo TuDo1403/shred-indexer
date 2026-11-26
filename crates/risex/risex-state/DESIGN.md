@@ -17,13 +17,12 @@ carries is the block timestamp, passed with `State::begin_block`. It does not re
 | `src/projection.rs`, `gaps.rs`, `oracle.rs`, `margin.rs`, `limits.rs` | Pending chunks onto a position; resting gaps; the mark; `Facts`, `balances`, `health`; the limit keeper's inputs |
 | `src/sol/*.rs`, `fixture.rs` | A module per Solidity library, a function per Solidity function, each with an `@sol` line; a pinned state |
 
-`lib.rs`: `STATE_REVISION` (6, bumped by hand: `VERSION` alone does not change between two commits), `CONTRACTS_TAG`,
-`REDUCED_TAGS`, `reducer_version()` (the string a snapshot records).
+`lib.rs`: `STATE_REVISION` (bumped by hand), `CONTRACTS_TAG`, `REDUCED_TAGS`, `reducer_version()` (what a snapshot records).
 
 ## How it works
 
 The module headers hold the mechanisms: the taker placement, the lazy book and its settlement walk, the derived values
-and the limits. Across them, **derived values are not state** (not encoded, compared or cloned; each has a from-scratch
+and the limits. Across them, **derived values are not state** (not encoded, compared or cloned, `State::user_markets` among them; each has a from-scratch
 reference the tests hold it to after every transaction of the replay fixture), and **the touched report** pushes, while on,
 the user or market of every setter of a field the margin fold reads: it may over-report, never under-report.
 
@@ -33,7 +32,8 @@ the user or market of every setter of a field the margin fold reads: it may over
 - **Every maker chunk event is the chunk the walk predicts, at the order's fee rate** (`tests/book_*.rs`; 243 checkpoints,
   0 differing: `docs/audit/2026-11-queue-verification.md`); the lazy book equals an eager queue (`tests/book_reference.rs`).
 - **Every write of a field the margin fold reads is reported** (`tests/touched.rs`); the encoding changes only with
-  `STATE_REVISION` (`tests/snapshot.rs`); every `@sol` citation names an item unchanged at the pin (`risex-audit mirror`).
+  `STATE_REVISION`: the keccak of `fixture::sample()`'s bytes is pinned to it (`tests/snapshot.rs`), and bincode is not
+  self-describing, so a reordered field would still decode. Every `@sol` citation holds at the pin (`risex-audit mirror`).
 
 ## Errors
 

@@ -22,7 +22,7 @@ use crate::{
     cache::{Blocks, Key, SegmentCache, size_of},
     json::{TxOut as Tx, account_view_json, address_text},
     ranges::{first_outside, intersect, merge, subtract},
-    stored,
+    stored::{self, tx_of},
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},
 };
@@ -672,7 +672,7 @@ impl View {
                     blocks: 0,
                 },
                 view: account_view_json(&stored.view),
-                inexact: self.inexact(stored.user, at.block),
+                inexact: self.inexact(stored.user, at)?,
             });
         }
         let mut work = Work::new(&self.shared, usize::MAX);
@@ -741,34 +741,41 @@ impl View {
                 blocks: reached.replayed,
             },
             view: account_view_json(&view),
-            inexact: self.inexact(user, at.block),
+            inexact: self.inexact(user, at)?,
         })
     }
 
-    /// The positions of `user` the reducer could not make exact since the anchor of the state range of
-    /// `block`; `None` when `inex` does not cover them.
-    fn inexact(&self, user: u32, block: u64) -> Option<Vec<InexactOut>> {
-        let range = self.set.state.iter().rev().find(|r| r.anchor <= block);
-        range.and_then(|r| {
-            self.index()
-                .ok()?
-                .inexact(user, r.anchor + 1, block)
-                .ok()
-                .map(|marks| {
-                    marks
-                        .iter()
-                        .map(|m| InexactOut {
-                            block: m.pos.block,
-                            tx: m.pos.tx,
-                            market: m.market,
-                            reason: match m.reason {
-                                1 => "taker_flip",
-                                2 => "isolated_maker_credit",
-                                _ => "resting_gap",
-                            },
-                        })
-                        .collect()
+    /// The positions of `user` the reducer could not make exact from the anchor of the state range of `at` up
+    /// to `at` itself (a mark made later in the same block is not a reason this state is inexact); `None`
+    /// when `inex` does not cover them.
+    fn inexact(&self, user: u32, at: Point) -> Result<Option<Vec<InexactOut>>, ApiError> {
+        let Some(range) = self.set.state.iter().rev().find(|r| r.anchor <= at.block) else {
+            return Ok(None);
+        };
+        let end = Pos {
+            block: u32::try_from(at.block).unwrap_or(u32::MAX),
+            tx: tx_of(at),
+        };
+        let marks = match self.index()?.inexact(user, range.anchor + 1, at.block) {
+            Ok(marks) => marks,
+            Err(IndexError::NotCovered { .. }) => return Ok(None),
+            Err(e) => return Err(index_error(e)),
+        };
+        Ok(Some(
+            marks
+                .iter()
+                .filter(|m| m.pos <= end)
+                .map(|m| InexactOut {
+                    block: m.pos.block,
+                    tx: m.pos.tx,
+                    market: m.market,
+                    reason: match m.reason {
+                        1 => "taker_flip",
+                        2 => "isolated_maker_credit",
+                        _ => "resting_gap",
+                    },
                 })
-        })
+                .collect(),
+        ))
     }
 }

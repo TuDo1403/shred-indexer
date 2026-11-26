@@ -18,6 +18,12 @@ pub(crate) struct Stored {
     pub(crate) view: AccountView,
 }
 
+/// The transaction index a point names: one past the last is the whole block, as it is for the replay.
+pub(crate) fn tx_of(at: Point) -> u16 {
+    at.tx
+        .map_or(u16::MAX, |tx| u16::try_from(tx).unwrap_or(u16::MAX))
+}
+
 /// The account's state at `at`, or `None` where the tables are not enough and the replay must answer:
 ///
 /// - the point is not inside a state range, or is the range's anchor block (an import, not a replayed block),
@@ -56,12 +62,9 @@ pub(crate) fn read(
     let (true, Some(user)) = (covered, user) else {
         return Ok(None);
     };
-    // A transaction index past the last is the whole block, as it is for the replay.
     let pos = Pos {
         block,
-        tx: at
-            .tx
-            .map_or(u16::MAX, |tx| u16::try_from(tx).unwrap_or(u16::MAX)),
+        tx: tx_of(at),
     };
     // Values older than the anchor were made by the state range before it.
     let since = Pos {

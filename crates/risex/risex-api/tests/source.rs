@@ -789,6 +789,41 @@ fn a_failure_that_is_the_logs_own_is_still_internal() {
     ));
 }
 
+/// The marks listed with a state are those up to the point asked for: a mark made later in the same block
+/// is not a reason that this state is inexact.
+#[test]
+fn the_inexact_list_stops_at_the_point() {
+    let f = Fixture::new(false);
+    {
+        let writer = risex_index::Index::open(&f.path().join("index")).unwrap();
+        let mut batch = writer.batch();
+        batch.inex(risex_index::InexactMark {
+            user: ALICE_ID,
+            pos: Pos { block: 105, tx: 2 },
+            market: 1,
+            reason: 1,
+        });
+        writer.write(batch, &[]).unwrap();
+    }
+    let source = f.source();
+    let marks = |tx: Option<u32>| {
+        source
+            .account_state(ALICE_USER, Point { block: 105, tx })
+            .unwrap()
+            .inexact
+            .unwrap()
+            .iter()
+            .map(|m| (m.block, m.tx))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        marks(Some(0)).is_empty(),
+        "the mark is made by a later transaction"
+    );
+    assert_eq!(marks(Some(2)), vec![(105, 2)]);
+    assert_eq!(marks(None), vec![(105, 2)]);
+}
+
 #[test]
 fn the_default_permits_do_not_scale_with_the_cores() {
     // Each permit holds about a gigabyte while it decompresses: the default is a constant, not half the cores.

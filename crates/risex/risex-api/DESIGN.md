@@ -49,7 +49,7 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
   queues instead of bouncing; a state replay takes a permit or is `Busy` at once.
 - **State**: `stored::read` answers from the history tables (a few lookups) where it can, else `History::state_at`
   replays under a permit; the answer is `risex_views::account_view` of the state with the account's `inex`
-  marks from the anchor on when that table covers the range, else `inexact: null`. The tables cannot say at an
+  marks from the anchor up to the point when that table covers the range, else `inexact: null`. The tables cannot say at an
   anchor block, in the open segment, where a market has no book (a view lists every such market as a leg) or
   where the account has no record (only a replay tells an empty account from an unknown one). A block with no
   state is `NotCovered` listing the ranges that have state.

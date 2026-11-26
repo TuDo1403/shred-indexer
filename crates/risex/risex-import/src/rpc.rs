@@ -3,7 +3,12 @@
 //!
 //! It was in `import.rs`, which re-exports it under its old paths.
 
-use std::{collections::HashMap, future::Future, time::Duration};
+use std::{
+    collections::HashMap,
+    future::Future,
+    sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
+};
 
 use alloy::{
     eips::BlockNumberOrTag,
@@ -38,7 +43,8 @@ const OVERRIDE_MIN: usize = BATCH * CONCURRENT_BATCHES;
 const KNOWN_WORDS: usize = 2;
 
 /// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
-/// requests and the archive node resets a connection now and then.
+/// requests and the archive node resets a connection now and then. An [`reader::Untrusted`] answer is returned at
+/// once, as the node would give the same again. Each error that is retried is logged with its attempt.
 pub async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
 where
     F: FnMut() -> Fut,
@@ -48,13 +54,40 @@ where
     loop {
         match call().await {
             Ok(value) => return Ok(value),
-            Err(e) if failures == 3 => return Err(e),
-            Err(_) => {
+            Err(e) if failures == 3 || reader::is_untrusted(&e) => return Err(e),
+            Err(e) => {
                 failures += 1;
+                warn!(attempt = failures, error = %format!("{e:#}"), "storage request failed, trying again");
                 tokio::time::sleep(Duration::from_millis(500 * failures)).await;
             }
         }
     }
+}
+
+/// One JSON-RPC batch of `eth_getStorageAt` for `slots` of `contract` at `block`, cut off after `limit` and tried
+/// again on a failure. Each attempt is one HTTP request, counted in `requests`.
+pub(crate) async fn storage_batch(
+    provider: &RootProvider,
+    (contract, block): (Address, BlockNumberOrTag),
+    slots: &[U256],
+    (limit, requests): (Duration, &AtomicU32),
+) -> eyre::Result<Vec<U256>> {
+    retry(|| async {
+        requests.fetch_add(1, Ordering::Relaxed);
+        let read = async {
+            let mut batch = BatchRequest::new(provider.client());
+            let calls = slots
+                .iter()
+                .map(|slot| batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slot, block)))
+                .collect::<Result<Vec<_>, _>>()?;
+            batch.send().await?;
+            eyre::Ok(try_join_all(calls).await?)
+        };
+        tokio::time::timeout(limit, read)
+            .await
+            .wrap_err_with(|| format!("no answer within {limit:?}"))?
+    })
+    .await
 }
 
 /// `eth_getStorageAt` at one block number, in JSON-RPC batches of 100.
@@ -65,7 +98,7 @@ where
 pub struct RpcStorage {
     provider: RootProvider,
     block: u64,
-    requests: u32,
+    requests: AtomicU32,
     batch_timeout: Duration,
     route: Route,
     chunk: usize,
@@ -89,7 +122,7 @@ impl RpcStorage {
         Self {
             provider: RootProvider::<alloy::network::Ethereum>::new_http(rpc),
             block,
-            requests: 0,
+            requests: AtomicU32::new(0),
             batch_timeout: BATCH_TIMEOUT,
             route: Route::Override,
             chunk: OVERRIDE_CHUNK,
@@ -122,9 +155,9 @@ impl RpcStorage {
         self
     }
 
-    /// HTTP requests sent so far.
-    pub const fn requests(&self) -> u32 {
-        self.requests
+    /// HTTP requests sent so far, retries included.
+    pub fn requests(&self) -> u32 {
+        self.requests.load(Ordering::Relaxed)
     }
 }
 
@@ -147,15 +180,18 @@ impl Storage for RpcStorage {
             let known = self.known.get(&contract).map_or(&[][..], Vec::as_slice);
             let read = tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(reader::read_words(
-                    provider, contract, block, slots, sizing, known,
+                    provider,
+                    (contract, BlockNumberOrTag::Number(block)),
+                    slots,
+                    (sizing, known),
+                    &self.requests,
                 ))
             })
             .wrap_err_with(|| format!("storage of {contract} at block {block}"))?;
             match read {
-                Outcome::Read(read) => {
-                    self.requests += read.requests;
-                    self.remember(contract, slots, &read.words);
-                    return Ok(read.words);
+                Outcome::Read(words) => {
+                    self.remember(contract, slots, &words);
+                    return Ok(words);
                 }
                 Outcome::Rejected(message) if wave > OVERRIDE_FLOOR => {
                     self.chunk = (wave / 2).max(OVERRIDE_FLOOR);
@@ -189,38 +225,17 @@ impl RpcStorage {
     }
 
     /// The words by `eth_getStorageAt` in batches of [`BATCH`], [`CONCURRENT_BATCHES`] at a time.
-    fn words_by_batches(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
+    fn words_by_batches(&self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
         let block = BlockNumberOrTag::Number(self.block);
-        let (provider, limit) = (&self.provider, self.batch_timeout);
+        let (provider, limit, requests) = (&self.provider, self.batch_timeout, &self.requests);
         // `buffered` keeps the batches, and so the words, in slot order.
         let batches = stream::iter(slots.chunks(BATCH))
-            .map(|chunk| {
-                retry(move || async move {
-                    let read = async {
-                        let mut batch = BatchRequest::new(provider.client());
-                        let calls = chunk
-                            .iter()
-                            .map(|slot| {
-                                batch.add_call::<_, U256>(
-                                    "eth_getStorageAt",
-                                    &(contract, slot, block),
-                                )
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        batch.send().await?;
-                        eyre::Ok(try_join_all(calls).await?)
-                    };
-                    tokio::time::timeout(limit, read)
-                        .await
-                        .wrap_err_with(|| format!("no answer within {limit:?}"))?
-                })
-            })
+            .map(|chunk| storage_batch(provider, (contract, block), chunk, (limit, requests)))
             .buffered(CONCURRENT_BATCHES)
             .try_collect::<Vec<_>>();
         let fetched =
             tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(batches))
                 .wrap_err_with(|| format!("storage of {contract} at block {}", self.block))?;
-        self.requests += fetched.len() as u32;
         Ok(fetched.into_iter().flatten().collect())
     }
 }

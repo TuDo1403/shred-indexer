@@ -542,7 +542,7 @@ impl Patient {
     }
 
     /// HTTP requests sent so far.
-    pub const fn requests(&self) -> u32 {
+    pub fn requests(&self) -> u32 {
         self.inner.requests()
     }
 }

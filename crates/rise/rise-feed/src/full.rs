@@ -4,10 +4,10 @@
 //!
 //! The file is little-endian words: the magic `RISEFULL`, the version (1), the run id of the ring it belongs
 //! to, the block, the number of frames, the frames (each as the ring carries it, a whole number of words with
-//! its own length), and a checksum of every byte before it. It is written under a temporary name, synced,
-//! renamed over the old file, and the directory is synced, so a reader sees the file before or the file after,
-//! never half of one; and it reads the file only if the magic, the version and the checksum are right, so that
-//! a damaged file is an error and no frame of it is applied.
+//! its own length), and a checksum of every byte before it. It is written by `rise_store::write_atomic` (a
+//! temporary name of its own, synced, renamed over the old file, the directory synced), so a reader sees the
+//! file before or the file after, never half of one; and it reads the file only if the magic, the version and
+//! the checksum are right, so that a damaged file is an error and no frame of it is applied.
 
 use crate::{
     frame::{self, Frame, MAX_FRAME, decode},
@@ -15,9 +15,7 @@ use crate::{
 };
 use rise_plugin::{At, Codec, Dapp, Keys, Plugin};
 use std::{
-    ffi::OsString,
-    fs::{self, File},
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -98,19 +96,7 @@ where
     let sum = checksum(&bytes);
     bytes.extend_from_slice(&sum.to_le_bytes());
 
-    let mut temporary: OsString = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    let mut file = File::create(&temporary)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)?;
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    File::open(parent)?.sync_all()?;
+    rise_store::write_atomic(path, &bytes)?;
     Ok(bytes.len() as u64)
 }
 

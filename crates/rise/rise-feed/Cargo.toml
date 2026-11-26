@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 memmap2.workspace = true
 rise-plugin.workspace = true
+rise-store.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

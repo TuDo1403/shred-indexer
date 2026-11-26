@@ -13,12 +13,13 @@ use std::{
 };
 
 use alloy::primitives::keccak256;
+use rise_store::{create_dir_all, sync_dir};
 use tracing::warn;
 
 use crate::{
     LogError, damaged,
     record::{LoggedBlock, Src, encode},
-    segment::{Meta, OPEN_MAGIC, sealed_name, sync_dir, write_sealed},
+    segment::{Meta, OPEN_MAGIC, sealed_name, write_sealed},
 };
 
 /// A record's length and check.
@@ -125,7 +126,7 @@ impl OpenSegment {
             path: dir.to_path_buf(),
             why,
         })?;
-        fs::create_dir_all(dir.join(crate::SEGMENTS_DIR))?;
+        create_dir_all(&dir.join(crate::SEGMENTS_DIR))?;
         let path = dir.join(crate::OPEN_FILE);
         let header = meta.header(OPEN_MAGIC);
         let mut file = OpenOptions::new()
@@ -301,7 +302,6 @@ pub fn write_segment(
         .collect::<Result<Vec<_>, _>>()?;
     let raw_len: usize = records.iter().map(Vec::len).sum();
     let body = compress(records.iter().map(Vec::as_slice), raw_len, level)?;
-    fs::create_dir_all(dir.join(crate::SEGMENTS_DIR))?;
     write_sealed(
         dir,
         meta,

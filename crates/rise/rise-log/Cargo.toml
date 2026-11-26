@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 alloy = { workspace = true, features = ["std"] }
 rise-source.workspace = true
+rise-store.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing = "0.1"

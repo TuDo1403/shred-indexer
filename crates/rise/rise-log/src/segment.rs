@@ -8,7 +8,7 @@
 
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -109,12 +109,6 @@ pub(crate) fn parse_sealed_name(name: &str) -> Option<(u64, u64)> {
     Some((first.parse().ok()?, last.parse().ok()?))
 }
 
-/// Makes the creation or removal of an entry in `dir` durable.
-pub(crate) fn sync_dir(dir: &Path) -> Result<(), LogError> {
-    File::open(dir)?.sync_all()?;
-    Ok(())
-}
-
 /// A sealed segment's head: what is known without reading its body.
 pub(crate) struct Head {
     pub(crate) meta: Meta,
@@ -137,8 +131,7 @@ pub(crate) fn read_head(path: &Path) -> Result<Head, LogError> {
     parse().map_err(|e| e.at(path))
 }
 
-/// Writes `<dir>/segments/<first>-<last>.rxl`: a temporary file, synced, renamed into place, and the
-/// rename made durable.
+/// Writes `<dir>/segments/<first>-<last>.rxl` with [`rise_store::write_atomic`].
 pub(crate) fn write_sealed(
     dir: &Path,
     meta: &Meta,
@@ -154,14 +147,8 @@ pub(crate) fn write_sealed(
     let check = keccak256(&bytes);
     bytes.extend_from_slice(check.as_slice());
 
-    let segments = dir.join(crate::SEGMENTS_DIR);
-    let path = segments.join(sealed_name(first, last));
-    let tmp = path.with_extension("rxl.tmp");
-    let mut file = File::create(&tmp)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, &path)?;
-    sync_dir(&segments)?;
+    let path = dir.join(crate::SEGMENTS_DIR).join(sealed_name(first, last));
+    rise_store::write_atomic(&path, &bytes)?;
     Ok(path)
 }
 

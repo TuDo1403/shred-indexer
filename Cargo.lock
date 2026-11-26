@@ -3956,6 +3956,7 @@ dependencies = [
  "criterion",
  "proptest",
  "rise-source",
+ "rise-store",
  "serde",
  "tempfile",
  "thiserror",

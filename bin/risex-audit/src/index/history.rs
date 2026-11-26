@@ -233,7 +233,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         draws += 1;
         eyre::ensure!(
             draws <= args.samples.saturating_mul(1_000).saturating_add(1_000),
-            "no sampled block lies in a state range: {} of {} samples taken",
+            "too few covered blocks lie in a state range: {} of {} samples taken in {draws} draws",
             run.report.samples,
             args.samples
         );
@@ -322,6 +322,30 @@ mod tests {
         assert_eq!(report.different, 0, "{:?}", report.differences);
         assert_eq!(report.samples, 250);
         assert!(report.compared * 2 > report.samples, "{report:?}");
+    }
+
+    #[test]
+    fn a_run_that_compared_nothing_does_not_pass() {
+        let report = |compared, different| HistoryReport {
+            compared,
+            different,
+            ..HistoryReport::default()
+        };
+        assert!(print_history(&report(1, 0)).unwrap());
+        assert!(
+            !print_history(&report(0, 0)).unwrap(),
+            "every sample fell back"
+        );
+        assert!(!print_history(&report(5, 1)).unwrap());
+    }
+
+    #[test]
+    fn a_log_whose_covered_blocks_lie_in_no_state_range_ends_with_an_error() {
+        let dir = copy_of_the_fixture();
+        // Without its anchor the log has no state range, and every draw misses.
+        std::fs::remove_file(dir.path().join("anchors/26946852.snap")).unwrap();
+        let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
+        assert!(error.contains("in a state range"), "{error}");
     }
 
     #[test]

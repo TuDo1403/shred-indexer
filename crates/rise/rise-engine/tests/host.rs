@@ -120,6 +120,13 @@ impl<const CRITICAL: bool, const RESETS: bool> Plugin<Counter> for Toy<CRITICAL,
     const WANTS_TIME: bool = true;
     const RESETS_ON_ROLLBACK: bool = RESETS;
 
+    /// Refuses a state when the test put a line "refuse" in the log it shares with the worker.
+    fn accept(&mut self, _s: &u64) -> Result<(), String> {
+        if seen(&self.seen).iter().any(|line| line == "refuse") {
+            return Err("refused".into());
+        }
+        Ok(())
+    }
     fn note(&mut self, tx: &TxView<'_, Counter>) {
         self.touched |= *tx.touched;
     }
@@ -263,6 +270,32 @@ fn a_time_move_extracts_and_a_doubt_is_told_before_the_records() {
             "commit 6.0"
         ]
     );
+}
+
+/// A plugin that refuses the state it starts on ends the start with an error that names it, before it runs a thread.
+#[test]
+fn a_plugin_that_refuses_the_state_ends_the_start() {
+    let log = Seen::default();
+    log.lock().unwrap().push("refuse".into());
+    let plugin = Toy::<false> {
+        touched: false,
+        seen: Arc::clone(&log),
+    };
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(plugin, options(1));
+    let started = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: false,
+            partition: Partition::default(),
+        },
+        &mut dapp,
+    );
+    assert_eq!(started.err().unwrap().to_string(), "toy: refused");
+    assert_eq!(seen(&log), ["refuse"], "no worker was told anything");
 }
 
 /// A thread worker is woken only for a flush that gives it something: a commit after no frame is not sent to it.

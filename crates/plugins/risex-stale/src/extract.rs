@@ -51,8 +51,6 @@ pub struct Stale {
     /// leaves the old feed named by no market, and the state does not list its feeds, so this is how it is found.
     /// Rebuilt by `full`, so a restart loses nothing.
     watched: BTreeSet<B256>,
-    /// The first `full` of the run was made, and its feeds were found to have subjects of their own.
-    started: bool,
 }
 
 impl Stale {
@@ -66,7 +64,6 @@ impl Stale {
             locked: Vec::new(),
             rebound: false,
             watched: BTreeSet::new(),
-            started: false,
         })
     }
 
@@ -115,25 +112,36 @@ fn record(s: &State, id: B256) -> Option<StaleRecord> {
     })
 }
 
-/// Ends the run at its start when two watched feeds share a subject (see `subject`): they would be one alert. The plugin
-/// is built before the state is read and has no way to say no after it, so the refusal is a panic with both ids. Only
-/// the first full set of a run is checked: a feed that comes later is not worth ending a run for.
-///
-/// # Panics
-/// When two of the feeds, which are in ascending order of id, have the same subject.
-fn refuse_shared_subjects(feeds: &[StaleRecord]) {
+/// The record of every feed a market that is not delisted reads, in ascending order of id, each once (the order does not
+/// depend on the state's hash seed).
+fn feeds(s: &State) -> Vec<StaleRecord> {
+    let oracle = s.oracle();
+    let ids: BTreeSet<B256> = s
+        .markets()
+        .filter_map(|(market, _)| oracle.market(market))
+        .flat_map(|m| [m.index_feed, m.mark_feed])
+        .flatten()
+        .collect();
+    ids.into_iter().filter_map(|id| record(s, id)).collect()
+}
+
+/// The message that ends a run at its start when two watched feeds share a subject (see `subject`): they would be one
+/// alert, and both ids are named. Only the start is checked: a feed that comes later is not worth ending a run for.
+fn shared_subjects(feeds: &[StaleRecord]) -> Result<(), String> {
     let ids = feeds.iter().filter_map(|record| match record {
         StaleRecord::Feed { id, .. } => Some(id),
         StaleRecord::Now(_) | StaleRecord::Unwatched(_) => None,
     });
     // Ascending ids are ascending subjects, so a pair that shares one is adjacent.
     for (a, b) in ids.clone().zip(ids.skip(1)) {
-        assert!(
-            subject(a) != subject(b),
-            "stale: the feeds {a} and {b} share the alert subject {}, the first six bytes of their ids: one alert would stand for both",
-            subject(a)
-        );
+        if subject(a) == subject(b) {
+            return Err(format!(
+                "the feeds {a} and {b} share the alert subject {}, the first six bytes of their ids: one alert would stand for both",
+                subject(a)
+            ));
+        }
     }
+    Ok(())
 }
 
 impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
@@ -209,23 +217,16 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
         self.noted = noted;
     }
 
+    fn accept(&mut self, s: &State) -> Result<(), String> {
+        shared_subjects(&feeds(s))
+    }
+
     fn full(&mut self, s: &State, _keys: &Keys, out: &mut Vec<StaleRecord>) {
         // The full set says everything: what was noted before it is not said again.
         self.noted.clear();
         self.locked.clear();
         self.rebound = false;
-        let oracle = s.oracle();
-        // Ascending by id, each once: the order does not depend on the state's hash seed.
-        let ids: BTreeSet<B256> = s
-            .markets()
-            .filter_map(|(market, _)| oracle.market(market))
-            .flat_map(|m| [m.index_feed, m.mark_feed])
-            .flatten()
-            .collect();
-        let feeds: Vec<StaleRecord> = ids.into_iter().filter_map(|id| record(s, id)).collect();
-        if !std::mem::replace(&mut self.started, true) {
-            refuse_shared_subjects(&feeds);
-        }
+        let feeds = feeds(s);
         self.watched = feeds
             .iter()
             .filter_map(|record| match record {

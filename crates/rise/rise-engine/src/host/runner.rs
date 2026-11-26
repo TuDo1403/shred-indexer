@@ -529,6 +529,9 @@ where
         self.lossless = lossless;
         // Before the first note and the first `full`, which both leave out what is not this partition's.
         self.plugin.partition(partition);
+        self.plugin
+            .accept(state)
+            .map_err(|why| eyre::eyre!("{}: {why}", P::NAME))?;
         let (queue, taken) = sync_channel(options.queue);
         let out = options
             .out

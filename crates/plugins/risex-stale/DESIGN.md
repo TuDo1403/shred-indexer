@@ -48,8 +48,8 @@ transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
   unwatched feed at the next `Time` and clears its alert there, with the age then; a `Feed` for it first keeps it.
 - **Subject:** a feed has no number, only a 32-byte price id. The subject is its first six bytes, big-endian: the id's
   twelve leading hex digits as a number (`printf '%012x'` of the label gives them), below 2^48, so exact in a double
-  (JavaScript, jq before 1.7). Two watched feeds with one subject would be one alert, so the first `full` of a run
-  panics, naming both ids: the plugin is built before the state is read and cannot refuse after it. A feed that
+  (JavaScript, jq before 1.7). Two watched feeds with one subject would be one alert, so `Plugin::accept`, which the
+  host asks once at the start, refuses it, naming both ids, and the start ends with that error. A feed that
   comes later with a shared subject is not checked.
 - **`note`** takes a log by its first topic (`ValueUpdate`, `SetMarketLock`, `PerpsFeedsConfigured`), whoever emitted it:
   `extract` reads the state, which took the event only from its own contract, so a log from elsewhere only says what it holds.

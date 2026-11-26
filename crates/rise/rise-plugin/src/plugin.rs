@@ -83,6 +83,11 @@ pub trait Plugin<D: Dapp>: Send + 'static {
     /// pays for its own only; it need not: the host hands a worker no record of a key it does not own. Records for
     /// every worker are the same in every partition.
     fn partition(&mut self, _partition: Partition) {}
+    /// Whether the plugin can run on `s`, asked once at the start, before the first `full`: the message that refuses
+    /// it ends the start with an error. The default accepts.
+    fn accept(&mut self, _s: &D::State) -> Result<(), String> {
+        Ok(())
+    }
     /// A transaction has been applied: remember what it touched, for the next `extract`.
     fn note(&mut self, tx: &TxView<'_, D>);
     /// A block's timestamp; called only when `WANTS_TIME`.

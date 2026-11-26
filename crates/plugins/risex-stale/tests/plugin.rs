@@ -231,30 +231,19 @@ fn with_shared_subject() -> (State, u16) {
 }
 
 #[test]
-#[should_panic(expected = "share the alert subject")]
-fn two_watched_feeds_with_one_subject_end_the_start() {
-    let mut stale = Stale::from_options(None).unwrap();
-    full(&mut stale, &with_shared_subject().0);
-}
-
-#[test]
-fn the_refusal_names_both_feeds_and_is_made_at_the_start_only() {
+fn two_watched_feeds_with_one_subject_refuse_the_start_naming_both() {
     let (state, market) = with_shared_subject();
-    let caught = std::panic::catch_unwind(|| {
-        full(&mut Stale::from_options(None).unwrap(), &state);
-    })
-    .unwrap_err();
-    let text = caught.downcast_ref::<String>().unwrap();
+    let mut stale = Stale::from_options(None).unwrap();
+    let why = Plugin::<Risex>::accept(&mut stale, &state).unwrap_err();
     let m = state.oracle().market(market).unwrap();
     let (a, b) = (m.index_feed.unwrap(), m.mark_feed.unwrap());
     assert!(
-        text.contains(&a.to_string()) && text.contains(&b.to_string()),
-        "{text}"
+        why.contains(&a.to_string()) && why.contains(&b.to_string()),
+        "{why}"
     );
-    // A rebuild in mid-run is not worth ending the run for: only the first full set is checked.
-    let mut stale = Stale::from_options(None).unwrap();
-    full(&mut stale, &risex_testkit::replay_state());
+    // The start is the only place it is asked: a rebuild in mid-run is not worth ending the run for.
     assert!(!full(&mut stale, &state).is_empty());
+    assert!(Plugin::<Risex>::accept(&mut stale, &risex_testkit::replay_state()).is_ok());
 }
 
 /// A state with a feed that Stork stopped long ago (observed at 1 s), named as both feeds of the market `bound`.

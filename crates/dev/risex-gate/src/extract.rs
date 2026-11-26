@@ -25,47 +25,46 @@ use super::start_state;
 /// Rounds in one pass of an extract case.
 const ROUNDS: usize = 1_000;
 
-/// A plugin in steady state over the start state. A round tells it one transaction (`tx`, when the case has one)
-/// and the block's time (`timed`), then extracts, which is what a flush does. `setup` runs one round, which grows
+/// A plugin in steady state over the start state. A round tells it one transaction (`tx`, when `NOTE`) and the
+/// block's time (when `TIME`), then extracts, which is what a flush does. `setup` runs one round, which grows
 /// the plugin's and the output's buffers: what the gate counts is steady state, where a flush that has nothing
-/// to say allocates nothing.
+/// to say allocates nothing. The two switches are constants so that a case compiles to the calls it makes and
+/// no others (a branch on a field would change what the compiler inlines, and so the counts).
 #[derive(Debug)]
-pub struct Extract<P: Plugin<Risex>> {
+pub struct Extract<P: Plugin<Risex>, const NOTE: bool, const TIME: bool> {
     state: State,
     plugin: P,
-    /// The one transaction noted each round, with the touched set it comes with.
-    tx: Option<(TxLogs, Touched)>,
-    /// Whether each round moves the plugin's clock to the state's.
-    timed: bool,
+    /// The one transaction noted each round, with the touched set it comes with; empty when not `NOTE`.
+    tx: (TxLogs, Touched),
     records: Vec<P::Record>,
 }
 
 /// Case 13: the funding plugin noting a snapshot and a settlement of every market.
-pub type FundingExtract = Extract<Funding>;
+pub type FundingExtract = Extract<Funding, true, false>;
 /// Case 14: the staleness plugin noting a `ValueUpdate` of every feed a market reads.
-pub type StaleExtract = Extract<Stale>;
+pub type StaleExtract = Extract<Stale, true, false>;
 /// Case 15: the drift plugin at a block's time, extracting every market's prices.
-pub type DriftExtract = Extract<Drift>;
+pub type DriftExtract = Extract<Drift, false, true>;
 /// Case 16: the delist plugin noting a transaction with no delisting in it: the manager's logs of other events and
 /// a lock from another contract, which is nearly every log it is given and which it skips.
-pub type DelistExtract = Extract<Delist>;
+pub type DelistExtract = Extract<Delist, true, false>;
 /// Case 17: the limits plugin summing the manager's token balances at par, deriving the TVL the global bucket
 /// stands on and comparing both with what it last said; nothing moved, so it says nothing.
-pub type LimitsExtract = Extract<Limits>;
+pub type LimitsExtract = Extract<Limits, false, false>;
 
-impl<P: Plugin<Risex>> Extract<P> {
+impl<P: Plugin<Risex>, const NOTE: bool, const TIME: bool> Extract<P, NOTE, TIME> {
     /// One round: how many records came out.
     pub fn round(&mut self) -> usize {
-        if let Some((tx, touched)) = &self.tx {
+        if NOTE {
             let view = TxView::<Risex> {
                 at: At::default(),
-                logs: tx,
-                touched,
+                logs: &self.tx.0,
+                touched: &self.tx.1,
                 failed: false,
             };
             self.plugin.note(&view);
         }
-        if self.timed {
+        if TIME {
             self.plugin.time(1, self.state.now());
         }
         self.records.clear();
@@ -83,7 +82,7 @@ impl<P: Plugin<Risex>> Extract<P> {
 
     /// How many logs the transaction holds.
     pub fn logs(&self) -> usize {
-        self.tx.as_ref().map_or(0, |(tx, _)| tx.logs.len())
+        self.tx.0.logs.len()
     }
 
     /// The case after its first round.
@@ -94,7 +93,7 @@ impl<P: Plugin<Risex>> Extract<P> {
 }
 
 /// A transaction of `logs`, told to the plugin each round.
-fn transaction(logs: Vec<Log>) -> Option<(TxLogs, Touched)> {
+fn transaction(logs: Vec<Log>) -> (TxLogs, Touched) {
     let tx = TxLogs {
         tx_index: 0,
         tx_hash: B256::ZERO,
@@ -102,7 +101,7 @@ fn transaction(logs: Vec<Log>) -> Option<(TxLogs, Touched)> {
         first_log_index: 0,
         logs,
     };
-    Some((tx, Touched::default()))
+    (tx, Touched::default())
 }
 
 /// A log of `signature` at `address` whose one topic after it is the market id.
@@ -138,7 +137,6 @@ impl FundingExtract {
             state,
             plugin: funding,
             tx: transaction(logs),
-            timed: false,
             records,
         }
         .warmed()
@@ -169,7 +167,6 @@ impl StaleExtract {
             state,
             plugin: stale,
             tx: transaction(logs),
-            timed: false,
             records,
         }
         .warmed()
@@ -182,8 +179,7 @@ impl DriftExtract {
         Self {
             state: start_state(),
             plugin: Drift::from_options(None).expect("the default options are valid"),
-            tx: None,
-            timed: true,
+            tx: transaction(Vec::new()),
             records: Vec::new(),
         }
         .warmed()
@@ -215,7 +211,6 @@ impl DelistExtract {
             state,
             plugin: delist,
             tx: transaction(logs),
-            timed: false,
             records,
         }
         .warmed()
@@ -232,8 +227,7 @@ impl LimitsExtract {
         Self {
             state,
             plugin: limits,
-            tx: None,
-            timed: false,
+            tx: transaction(Vec::new()),
             records,
         }
         .warmed()

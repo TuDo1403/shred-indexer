@@ -337,3 +337,20 @@ fn a_seeding_that_fails_is_tried_again_by_the_next_build_on_the_handle() {
         assert!(matches!(again(), Err(IndexError::RegistryConflict { .. })));
     }
 }
+
+/// An anchor that cannot be read now is not given up for the life of the handle: a service that keeps one open
+/// reads it again at its next pass, when the failure was a moment's.
+#[test]
+fn an_unreadable_anchor_is_read_again_by_the_next_build_on_the_handle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seal(dir.path(), &unregistered());
+    anchor(dir.path(), 19, &[(addr(5), 5)]);
+    let path = rise_history::anchors_dir(dir.path()).join("19.snap");
+    std::fs::write(&path, b"not a snapshot").expect("damage");
+    let index = Index::open(&dir.path().join("index")).expect("open");
+    let stop = AtomicBool::new(false);
+    let again = || build_index(&index, dir.path(), true, Duration::ZERO, &stop).expect("build");
+    assert_eq!(again().seeded, 0, "events only while the anchor is damaged");
+    snapshot(&path, 19, &[(addr(5), 5)]);
+    assert_eq!(again().seeded, 1, "the anchor is read again once it can be");
+}

@@ -110,8 +110,10 @@ pub fn build_index_with(
             "dropped the tables of another builder version; they are rebuilt from the log"
         );
     }
+    // The newest anchor that could not be read: said once by this call, tried again by the next.
+    let mut unreadable = None;
     loop {
-        seed_from_anchor(index, log, &mut report)?;
+        seed_from_anchor(index, log, &mut report, &mut unreadable)?;
         let sealed = index_sealed(index, log, stop, &mut report)?;
         if stop.load(Ordering::Relaxed) {
             return Ok(finish(index, &sealed, report, started));
@@ -382,9 +384,14 @@ pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, In
 /// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after
 /// the registrations, which events alone then never show. One batch writes the addresses and moves the entries
 /// that were pending under them. An anchor that cannot be read costs the timelines those addresses and
-/// nothing else: it is said, and not tried again until another anchor appears. The handle remembers the
-/// anchor, so the passes of a service that keeps it do not read the snapshot again.
-fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Result<(), IndexError> {
+/// nothing else: a call says so once (`unreadable`) and the next call tries again. The handle remembers the
+/// anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
+fn seed_from_anchor(
+    index: &Index,
+    log: &Path,
+    report: &mut BuildReport,
+    unreadable: &mut Option<u64>,
+) -> Result<(), IndexError> {
     let newest = match newest_anchor(log) {
         Ok(Some(block)) => block,
         Ok(None) => return Ok(()),
@@ -393,16 +400,16 @@ fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Resu
             return Ok(());
         }
     };
-    if index.seeded() == Some(newest) {
+    if index.seeded() == Some(newest) || *unreadable == Some(newest) {
         return Ok(());
     }
     let registry = match anchor_registry(log, newest) {
         Ok(registry) => registry,
         Err(e) => {
             tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
-            // Said once, not at every pass. A conflict or a failed write below is not remembered: the next
-            // build on this handle refuses the anchor again.
-            index.set_seeded(newest);
+            // Said once by this call, and not remembered by the handle: a failure of the moment is tried again
+            // at the next pass of a service. A conflict or a failed write below is not remembered either.
+            *unreadable = Some(newest);
             return Ok(());
         }
     };

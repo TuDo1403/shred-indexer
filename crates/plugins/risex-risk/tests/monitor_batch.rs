@@ -253,3 +253,12 @@ fn market_rows_are_published_in_ascending_market_order() {
     assert_eq!(rows.len(), 9, "every mark moved");
     assert!(rows.is_sorted(), "{rows:?}");
 }
+
+#[test]
+fn a_second_flush_publishes_nothing() {
+    let (mut s, mut publisher) = published();
+    s.set_balance(USDC, USER, i(-47 * W));
+    note(&mut publisher, &mut s, 1);
+    assert_eq!(record_users(&items(|out| publisher.flush(&s, out))), [USER]);
+    assert!(items(|out| publisher.flush(&s, out)).is_empty());
+}

@@ -5,12 +5,11 @@
 
 mod common;
 
-use common::{after_tx, push_frame, start, write_full};
+use common::{after_tx, push_frame, start, wait_until_open, write_full};
 use rise_feed::{Mirror, ReadError, Reader, Writer, frame::Frame, full::full_path};
-use rise_plugin::Frame as Plugged;
+use rise_plugin::{At, Frame as Plugged};
 use risex_risk::Shard;
 use risex_risk::{RING_ID, RiskItem, mirror_worker};
-use risex_views::At;
 use risex_watch::watch::{Line, Watcher};
 use std::{
     cell::Cell,
@@ -232,6 +231,7 @@ fn a_watcher_slowed_until_lapped_rejoins_says_so_and_goes_on() {
     let out = dir.path().join("lines.jsonl");
     let mut writer = opening_set_only(&ring);
     let child = slow(&ring, &out, &[]);
+    wait_until_open(&out);
     thread::sleep(Duration::from_millis(500));
     lap_it(&mut writer, &ring);
     let ran = child.wait_with_output().unwrap();
@@ -263,6 +263,7 @@ fn with_no_rejoin_a_lapped_watcher_exits_1_as_before() {
     let out = dir.path().join("lines.jsonl");
     let mut writer = opening_set_only(&ring);
     let child = slow(&ring, &out, &["--no-rejoin"]);
+    wait_until_open(&out);
     thread::sleep(Duration::from_millis(500));
     lap_it(&mut writer, &ring);
     let ran = child.wait_with_output().unwrap();

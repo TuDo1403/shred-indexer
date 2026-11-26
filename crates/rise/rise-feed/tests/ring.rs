@@ -513,7 +513,9 @@ fn a_writer_at_full_speed_and_readers_of_several_speeds() {
 #[test]
 fn a_paced_writer_and_a_spinning_reader_lose_nothing() {
     let (_dir, path) = dir();
-    let mut writer = Writer::create(&path, SMALL, PLUGIN).unwrap();
+    // The ring as the monitor runs it, 64 MiB: a reader that a loaded machine does not run for some tens of
+    // milliseconds is not lapped, as it was in a ring of a quarter of a megabyte.
+    let mut writer = Writer::create(&path, 64 << 20, PLUGIN).unwrap();
     let source = Arc::new(Source::new());
     let stop = Arc::new(AtomicBool::new(false));
     let reader = Reader::open(&path, PLUGIN).unwrap();

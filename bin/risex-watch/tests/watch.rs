@@ -5,13 +5,13 @@
 mod common;
 
 use alloy::primitives::{Address, I256, U256};
-use rise_plugin::Frame;
-use risex_risk::{Change, Leg, MarketRow, RiskItem, RiskRecord, Shard, Verdict};
+use rise_plugin::{At, Frame};
+use risex_risk::{Change, Leg, RiskItem, RiskRecord, Shard, Verdict};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
-use risex_views::{At, LegInput};
+use risex_views::{LegInput, MarketRow};
 use risex_watch::watch::{Kind, Line, Watcher};
 
 fn wad(n: i128) -> U256 {
@@ -388,7 +388,7 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
             let lines = watcher.commit(shard, &changes, at);
             // What the commits left in the set is what a recount of the whole shard gives: reading only the
             // accounts the shard rechecked misses nothing. A recount reads every account, so it is every 20th.
-            if commits.len() % 20 == 0 {
+            if commits.len().is_multiple_of(20) {
                 assert!(
                     watcher.reseed(shard, at).is_empty(),
                     "the set drifted at {at:?}"
@@ -558,6 +558,7 @@ fn a_reader_that_is_lapped_while_it_sleeps_exits_1() {
     let ring = dir.path().join("updates.ring");
     let mut writer = Writer::create(&ring, 1 << 10, RING_ID).unwrap();
     // The reader attaches to an empty ring and sleeps two seconds between polls.
+    let out = dir.path().join("lines.jsonl");
     let child = Command::new(env!("CARGO_BIN_EXE_feed-watch"))
         .args([
             "--feed",
@@ -565,10 +566,13 @@ fn a_reader_that_is_lapped_while_it_sleeps_exits_1() {
             "--poll-us",
             "2000000",
             "--no-rejoin",
+            "--out",
+            out.to_str().unwrap(),
         ])
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    common::wait_until_open(&out);
     std::thread::sleep(Duration::from_millis(700));
     // The smallest ring is a quarter of a megabyte of words: write several times that.
     for n in 0..400_000u64 {

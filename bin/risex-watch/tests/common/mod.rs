@@ -22,6 +22,19 @@ pub fn write_full(path: &Path, run: u64, block: u64, state: &State) -> io::Resul
     )
 }
 
+/// Waits until the program has opened the ring, which is when it makes its output file: a sleep after the spawn
+/// alone is a race against the program's start, which under load takes longer than the sleep.
+pub fn wait_until_open(out: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !out.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the program never opened the ring"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// A publisher that has published `state` whole, and the frames of that start as the host sends them: a reset,
 /// every row and record, a commit at block 0.
 pub fn start(state: &State) -> (Publisher, Vec<Plugged<RiskItem>>) {

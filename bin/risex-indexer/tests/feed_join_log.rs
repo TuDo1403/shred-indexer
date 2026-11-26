@@ -8,7 +8,8 @@
 //! `feed_join.rs`, streaming the blocks.
 //!
 //! `RISEX_MONITOR_LOG=<copy of data/mainnet> RISEX_MONITOR_FROM=<anchor block> RISEX_MONITOR_TO=<last block>
-//! [RISEX_JOIN_LAG=3] [RISEX_JOIN_EVERY=250] [RISEX_JOIN_FOLLOW=60] [RISEX_MONITOR_ROLLBACKS=<every n blocks>]
+//! [RISEX_MONITOR_SHARDS=1] [RISEX_MONITOR_WAKE=1] [RISEX_JOIN_LAG=3] [RISEX_JOIN_EVERY=250] [RISEX_JOIN_FOLLOW=60]
+//! [RISEX_MONITOR_ROLLBACKS=<every n blocks>]
 //! cargo test --release -p risex-indexer --test feed_join_log -- --ignored --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -139,6 +140,8 @@ fn joined_readers_equal_the_follower_over_the_log() {
         from.parse::<u64>().unwrap(),
         to.parse::<u64>().unwrap(),
     );
+    let shards = env("RISEX_MONITOR_SHARDS").map_or(1, |n| n.parse().unwrap());
+    let wake = env("RISEX_MONITOR_WAKE").is_none_or(|v| v == "1");
     let lag = env("RISEX_JOIN_LAG").map_or(3, |n| n.parse::<usize>().unwrap());
     let every = env("RISEX_JOIN_EVERY").map_or(250, |n| n.parse::<u64>().unwrap());
     let follow = env("RISEX_JOIN_FOLLOW").map_or(60, |n| n.parse::<u64>().unwrap());
@@ -152,6 +155,8 @@ fn joined_readers_equal_the_follower_over_the_log() {
     let markets: Vec<u16> = state.state.markets().map(|(id, _)| id).collect();
     let mut monitor = start_monitor(
         &MonitorOptions {
+            shards,
+            wake,
             batch: 1,
             feed: Some((ring.clone(), 1 << 30)),
             ..monitor_options()
@@ -159,7 +164,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
         &mut state,
     )
     .unwrap();
-    let mut follower = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
+    let mut follower = Mirror::open(&ring, RING_ID, mirror_worker(wake)).unwrap();
     let (mut last, mut scratch) = (HashMap::new(), HashMap::new());
     drain(&mut follower, &mut last);
     let mut window: VecDeque<Block> = VecDeque::new();
@@ -274,7 +279,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
             .unwrap();
             let wrote = began_write.elapsed();
             let began_join = Instant::now();
-            let mirror = Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(true)).unwrap();
+            let mirror = Mirror::join(&ring, RING_ID, Duration::ZERO, mirror_worker(wake)).unwrap();
             let joined = began_join.elapsed();
             let Opened::Joined { block, .. } = *mirror.opened() else {
                 panic!("a join is a join");

@@ -77,7 +77,11 @@ impl Publisher {
     }
 
     /// Follows the accounts of `partition` only, from now on: for a publisher that is yet to note anything.
-    pub const fn follow(&mut self, partition: Partition) {
+    pub fn follow(&mut self, partition: Partition) {
+        debug_assert!(
+            !self.any_noted && self.table.rows().next().is_none(),
+            "the partition is set before anything is noted or published"
+        );
         self.partition = partition;
     }
 

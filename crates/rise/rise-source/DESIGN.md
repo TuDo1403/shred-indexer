@@ -27,7 +27,7 @@ receipts of a block without logs carry neither hash nor timestamp. `block_from_r
 the header's transaction count; `txs_from_receipts` checks log indexes inside a receipt are consecutive and the
 transaction indexes run from 0 without a hole. `FileSource` goes through the same `txs_from_receipts`.
 
-**Shreds.** One task owns the connection: connect within 5 s, subscribe, deadline moved 5 s on at each frame;
+**Shreds.** One task owns the connection: connect within 5 s, subscribe, deadline moved 5 s on at each text frame (a ping is not life);
 close, error or 5 s of silence goes to backoff (250 ms doubling to 10 s, reset after a connection that delivered a
 shred). A frame is parsed in one pass straight to a `Shred`; one that is not a shred is parsed again only to
 classify it (`malformed`, `rpc_errors`, or nothing), and a shred it finds is delivered without its state text. A shred with the key delivered last is dropped; otherwise

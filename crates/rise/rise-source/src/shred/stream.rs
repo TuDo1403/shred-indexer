@@ -339,15 +339,16 @@ impl<'a> Feed<'a> {
         let mut hb_deadline = tokio::time::Instant::now() + HEARTBEAT_TIMEOUT;
         loop {
             match timeout_at(hb_deadline, ws.next()).await {
-                Ok(Some(Ok(msg))) => {
-                    let recv = Instant::now();
-                    hb_deadline = tokio::time::Instant::now() + HEARTBEAT_TIMEOUT;
-                    match msg {
-                        Message::Text(text) => self.on_text(&text, recv, stats).await?,
-                        Message::Close(_) => break,
-                        _ => {}
+                Ok(Some(Ok(msg))) => match msg {
+                    // Only a text frame is life: a peer whose subscription died can still answer pings.
+                    Message::Text(text) => {
+                        let recv = Instant::now();
+                        hb_deadline = tokio::time::Instant::now() + HEARTBEAT_TIMEOUT;
+                        self.on_text(&text, recv, stats).await?;
                     }
-                }
+                    Message::Close(_) => break,
+                    _ => {}
+                },
                 Ok(Some(Err(error))) => {
                     self.ended = Some(self.hide_secrets(&format!("reading: {error}")));
                     break;
@@ -844,5 +845,44 @@ mod tests {
                 reason: GapReason::Reconnect
             }
         ));
+    }
+
+    /// A peer whose subscription died but that still answers pings is silent: it is dropped and reopened.
+    #[tokio::test]
+    async fn pings_do_not_keep_a_silent_subscription_alive() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            ws.next().await.unwrap().unwrap();
+            loop {
+                if ws.send(Message::Ping(Default::default())).await.is_err() {
+                    return;
+                }
+                sleep(Duration::from_millis(500)).await;
+            }
+        });
+        let (tx, mut rx) = mpsc::channel(16);
+        let (stop, stopped) = watch::channel(false);
+        let task = tokio::spawn(run_stream_with_stats(
+            StreamConfig::new(url),
+            tx,
+            stopped,
+            Arc::new(StreamStats::default()),
+        ));
+        let mut reason = None;
+        while reason.is_none() {
+            let item = timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let StreamItem::Disconnected { reason: why, .. } = item {
+                reason = Some(why);
+            }
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap();
+        assert!(reason.unwrap().starts_with("no frame within"));
     }
 }

@@ -15,14 +15,14 @@ The chain commands share `--config --roots --layout --rpc` (one endpoint for his
 | Command | What it does | Exits 1 when |
 |---|---|---|
 | `collect` | One row per storage slot a sampled transaction wrote (the evidence behind `verify --from-rows`) | never |
-| `verify` | The reducer over single transactions, each from its own pre-state, against the storage it wrote | a mismatch, an error or an uncovered write |
+| `verify` | The reducer over single transactions, each from its own pre-state, against the storage it wrote | a mismatch, an error (a malformed known event too), an uncovered write (an unattributed changed slot too), or nothing compared |
 | `bootstrap` | Imports the whole state from storage at one block and writes a snapshot | a book failed to import |
-| `shreds record`, `shreds check` | Records the shred stream; applies it to a snapshot (`--patch`: with the indexer's settling) against the words each shred lists | a word differs, or a changed field is not listed |
-| `shadow`, `diff-snapshots` | Recorded blocks or a log applied to a snapshot, no network; two snapshots of one block compared by area | a reducer error; anything differs |
-| `replay` | Carries books, oracle and gaps over a window; events against the mirror, projection, marks and margin against the views | anything differs, or a listed book was not held to the end |
+| `shreds record`, `shreds check` | Records the shred stream; applies it to a snapshot (`--patch`: with the indexer's settling) against the words each shred lists | a word differs, a changed field is not listed, a line of the recording is not JSON, the run stopped early, a log does not decode, or nothing was compared |
+| `shadow`, `diff-snapshots` | Recorded blocks or a log applied to a snapshot, no network; two snapshots of one block compared by area | a reducer error or an undecodable log; anything differs |
+| `replay` | Carries books, oracle and gaps over a window; events against the mirror, projection, marks and margin against the views | anything differs, a listed book was not held to the end, or no account's margin was compared |
 | `views` | The views computed from a snapshot against the contract's, six per account and seven per market | a number differs or was skipped as unknown, or nothing was compared |
 | `mirror` | Every `@sol` citation of `risex-state` and `risex-views` against a contracts checkout and `audit/mirror.lock` | at the pin, a citation does not hold; elsewhere, an item changed or is gone |
-| `log`, `history`, `index`, `drop-books`, `whois` | Packs and reads a log; keeps anchors and snapshots; reads the index store; edits and reads snapshots | `index check`: any difference; `index history`: a view the tables give differs from the engine's |
+| `log`, `history`, `index`, `drop-books`, `whois` | Packs and reads a log; keeps anchors and snapshots; reads the index store; edits and reads snapshots | `index check`: any difference (it reads names and registers with the builder's own code, so a bug there is not seen); `index history`: a view differs from the engine's, or nothing was compared |
 
 ## Files
 
@@ -40,7 +40,7 @@ The chain commands share `--config --roots --layout --rpc` (one endpoint for his
 
 - **Two walks over one layout.** Backward (`collect`): hash preimages are rebuilt from `MSTORE` steps (each checked against its
   hash) and a written slot is unwound to a namespace root. Forward (`verify`, `bootstrap`, `replay`): `locate` turns a path
-  into a slot and `decode` words into reducer types, one decoder for the verifier and the import.
+  into a slot and `decode` words into reducer types, one decoder for the verifier, the import and `replay`.
 - **`verify`**: `Entities` lists what a transaction's events name, `Seeder` builds a state with exactly those from its
   pre-state, the events are applied, and every seeded field is compared with `word_after`. A slot the reducer needs that the
   pre-state lacks is an error, not a zero; a written in-scope slot no check covers is *uncovered*.

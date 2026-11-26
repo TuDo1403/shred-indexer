@@ -1,6 +1,6 @@
 [package]
 name = "risex-audit"
-description = "Event-completeness audit tooling: attributes written storage slots to named fields"
+description = "Audit tooling: checks the indexer against the chain (import, trace, replay, views, history, index)"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true

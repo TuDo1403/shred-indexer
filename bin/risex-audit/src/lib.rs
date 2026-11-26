@@ -1,4 +1,4 @@
-//! Event-completeness audit tooling.
+//! Audit tooling: checks the indexer against the chain.
 //!
 //! Verification tooling only: it calls the node's trace API and must never be linked into the indexer.
 

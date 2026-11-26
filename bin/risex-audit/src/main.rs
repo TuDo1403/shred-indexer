@@ -1,4 +1,4 @@
-//! Event-completeness audit tooling.
+//! Audit tooling: checks the indexer against the chain.
 
 /// Parsing blocks and frames allocates heavily; mimalloc is faster at it than the system allocator and
 /// uses less memory (`docs/audit/2026-11-build-and-profile.md`). Set here and not in a library crate, so

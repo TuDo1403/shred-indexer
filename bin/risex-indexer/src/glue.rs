@@ -309,7 +309,8 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         pending.exact = self.load_exact(&pending.state)?;
         self.sealed().exact = self.load_exact(&sealed.state)?;
         let mut given = self.plugins.clone();
-        if self.monitor.is_some() {
+        // `--plugin risk` turns the monitor on too: it is named once.
+        if self.monitor.is_some() && !plugins::enabled(&given, &plugins::RISK) {
             given.push(plugins::RISK.name.to_owned());
         }
         let Some(mut plugins) = plugins::plugins(&given, self.monitor.as_ref())? else {

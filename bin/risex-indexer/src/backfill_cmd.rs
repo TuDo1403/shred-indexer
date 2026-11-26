@@ -1,0 +1,124 @@
+//! `shred-indexer backfill`: fills the gaps of the event log from an archive node, or replays the log for its
+//! history files.
+
+use std::{path::PathBuf, process::ExitCode, time::Duration};
+
+use clap::Args;
+use rise_engine::service::counted;
+use rise_source::{BlockSource, RpcSource, SourceError};
+use risex_config::Versions;
+use risex_indexer::books::OrderBook;
+use url::Url;
+
+use crate::{emit_report, provider_of, signals};
+
+/// How long the backfill waits for one block from the archive node before it counts as a failed try.
+const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Args)]
+pub(crate) struct BackfillArgs {
+    /// Config file naming the chain and the tracked contracts.
+    #[arg(long)]
+    config: PathBuf,
+    /// The contract versions file: from which block which tracked list applies. A block it does not cover
+    /// is not fetched.
+    #[arg(long, default_value = "config/versions.toml")]
+    versions: PathBuf,
+    /// The log directory, created if missing.
+    #[arg(long)]
+    log: PathBuf,
+    /// The archive node's JSON-RPC endpoint.
+    #[arg(long)]
+    rpc: Url,
+    /// The lowest block fetched. Default: the first entry of the versions file.
+    #[arg(long)]
+    floor: Option<u64>,
+    /// The highest block fetched. Default: the last block the log holds; an empty log needs it.
+    #[arg(long)]
+    ceiling: Option<u64>,
+    /// Blocks fetched at once within a segment.
+    #[arg(long, default_value_t = 32)]
+    concurrency: usize,
+    /// The most blocks in a segment.
+    #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
+    segment_blocks: u64,
+    /// One pass over what is missing, then exit. Otherwise the log is listed again `--idle` seconds after a
+    /// pass that wrote nothing, until SIGTERM.
+    #[arg(long)]
+    once: bool,
+    /// Seconds a standing backfill waits after a pass that wrote nothing.
+    #[arg(long, default_value_t = 60)]
+    idle: u64,
+    /// Also write the JSON report to this file.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Instead of fetching, replay the log from its anchors, write a history snapshot every
+    /// `--history-every` blocks and confirm the grid of every market a block opens against the node at that
+    /// block. Exits 1 if a range stopped.
+    #[arg(long)]
+    replay: bool,
+    /// Blocks between the history snapshots of `--replay`.
+    #[arg(long, default_value_t = 3_600)]
+    history_every: u64,
+}
+
+pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
+    // One backfill at a time per log directory; the live writer's own lock is another file, so a backfill runs
+    // beside it as before.
+    let _lock = rise_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
+    // Checks that the endpoint serves the chain the config is for, once.
+    let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
+    if args.replay {
+        let contracts = emitters.contracts()?;
+        let perps_manager = contracts.perps_manager;
+        let books = OrderBook {
+            provider,
+            orders_manager: contracts.orders_manager,
+            perps_manager,
+        };
+        let report =
+            risex_indexer::backfill::replay(&args.log, args.history_every, perps_manager, books)
+                .await?;
+        emit_report(&report, args.out.as_deref())?;
+        return Ok(if report.stops.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let config = risex_indexer::backfill::BackfillConfig {
+        log: args.log,
+        chain_id: emitters.chain_id(),
+        versions: Versions::load(&args.versions, &emitters)?,
+        floor: args.floor,
+        ceiling: args.ceiling,
+        concurrency: args.concurrency,
+        segment_blocks: args.segment_blocks,
+        level: rise_log::DEFAULT_LEVEL,
+        once: args.once,
+        idle: Duration::from_secs(args.idle),
+        attempts: 5,
+    };
+    let source = RpcSource::new(args.rpc);
+    let fetch = move |number| {
+        let mut source = source.clone();
+        // A request the node accepts and never answers would hold its segment for ever. The limit is
+        // longer than the live loop's: a loaded archive node took up to 15 s for a page of logs.
+        async move {
+            tokio::time::timeout(ARCHIVE_TIMEOUT, source.block(number))
+                .await
+                .unwrap_or(Err(SourceError::Timeout {
+                    block: number,
+                    seconds: ARCHIVE_TIMEOUT.as_secs(),
+                }))
+        }
+    };
+    let stop = counted(signals(None)?, 1);
+    let report = risex_indexer::backfill::run(&config, fetch, stop).await?;
+    emit_report(&report, args.out.as_deref())?;
+    Ok(if report.failed_segments == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}

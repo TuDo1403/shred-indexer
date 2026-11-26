@@ -214,6 +214,9 @@ async fn open_when_ready(
     slot: &Arc<OnceLock<Arc<Source>>>,
     mut stopped: watch::Receiver<bool>,
 ) -> Option<(Arc<AtomicBool>, JoinHandle<()>)> {
+    // Failed attempts so far: one is said at once and then one a minute (the wait below is half a second), since a log
+    // that is not ready can stay that way for as long as an import takes.
+    let mut failures = 0u32;
     loop {
         // The index directory can exist long before the log does (the `index` container makes it at once, an import
         // takes minutes): opening a log with no segment fails, so wait for the first as the builder does.
@@ -223,12 +226,23 @@ async fn open_when_ready(
                 Ok(Ok(source)) => {
                     let source = Arc::new(source);
                     let done = Arc::new(AtomicBool::new(false));
-                    let thread = refresher(Arc::clone(&source), refresh, Arc::clone(&done)).ok()?;
+                    let thread = match refresher(Arc::clone(&source), refresh, Arc::clone(&done)) {
+                        Ok(thread) => thread,
+                        Err(error) => {
+                            error!(%error, "the history service's refresher thread did not start: it stays down");
+                            return None;
+                        }
+                    };
                     let _ = slot.set(source);
                     info!(log = %log.display(), "the account history service is serving");
                     return Some((done, thread));
                 }
-                Ok(Err(error)) => warn!(%error, "the history service cannot open the log yet"),
+                Ok(Err(error)) => {
+                    if failures.is_multiple_of(120) {
+                        warn!(%error, failures, "the history service cannot open the log yet");
+                    }
+                    failures += 1;
+                }
                 Err(error) => warn!(%error, "opening the history service failed"),
             }
         }

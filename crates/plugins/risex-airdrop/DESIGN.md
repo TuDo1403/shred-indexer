@@ -12,8 +12,8 @@ a contract can check with `MerkleProof.verify`. It writes `root.json` and `proof
   its record needs no `Codec`. `Airdrop::from_options` reads `token=<address>`, which is required: a missing or bad one is
   refused naming `token`.
 - **`AirdropWorker: Worker`** keeps every user's balances and writes no rows (`Output = ()`): `finish` writes the files.
-- **Replay only.** `bin/risex-indexer/src/plugins.rs` marks the row, and `run` and `serve` refuse it by name. A live run
-  has no end to average to, and an airdrop is worked out once, from history.
+- **Replay only.** `bin/risex-indexer/src/plugins.rs` marks the row, and `run` and `serve` refuse it by name: a live run has
+  no end to average to. A replay never rebuilds a worker: the `Time` that ends a rebuild would count as a block here.
 - **Does not open** a file, a thread, a socket or a clock, except in the worker's `finish`.
 
 | File | Responsibility |

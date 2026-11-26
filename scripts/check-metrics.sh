@@ -17,6 +17,8 @@ check() {
     known=$(tr -d ' \n' <"$root/bin/risex-indexer/tests/metrics.rs" | grep -oE '\("shred_indexer_[a-z_]+","(counter|gauge|histogram)",?\)' | sed -E 's/^\(//; s/,?\)$//' | sort -u) || true
     [[ -n $known ]] || { echo "check-metrics: no metric names found in the test table" >&2; return 1; }
 
+    # Both inputs: grep still prints the names of the one it can read when the other is gone.
+    [[ -f $root/deploy/prometheus/alerts.yml && -d $root/deploy/grafana/dashboards ]] || { echo "check-metrics: deploy/prometheus/alerts.yml or deploy/grafana/dashboards is missing" >&2; return 1; }
     used=$(grep -rhoE 'shred_indexer_[a-z_]+' "$root/deploy/prometheus/alerts.yml" "$root/deploy/grafana/dashboards" | sort -u) || true
     [[ -n $used ]] || { echo "check-metrics: deploy/ names no shred_indexer_ metric: the alert rules or the dashboards moved" >&2; return 1; }
 
@@ -51,6 +53,11 @@ self_test() {
     expect bad "a name the service does not expose"
     echo 'expr: up' >"$dir/deploy/prometheus/alerts.yml"
     expect bad "no shred_indexer_ name at all"
+    echo 'expr: shred_indexer_a' >"$dir/deploy/prometheus/alerts.yml"
+    expect ok "restored"
+    mv "$dir/deploy/prometheus/alerts.yml" "$dir/alerts.bak"
+    echo '{"expr": "shred_indexer_a"}' >"$dir/deploy/grafana/dashboards/d.json"
+    expect bad "the alert rules gone, the dashboards present"
     if ((failed)); then exit 1; fi
     echo "self-test: ok"
 }

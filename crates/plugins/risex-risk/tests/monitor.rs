@@ -141,10 +141,10 @@ fn a_stale_feed_at_a_seal_without_logs_makes_units_unknown_and_back() {
     assert!(monitor.units().is_empty());
 }
 
-#[test]
-fn a_maximum_leverage_change_refolds_the_markets_holders() {
-    // An Isolated position with resting orders and no leverage of its own: its orders' margin is the
-    // notional over the market's maximum leverage, and that is earmarked from the Cross balance.
+/// A state with user 9 on the line at a maximum leverage of 20 and over it at 10 (an Isolated position with
+/// resting orders and no leverage of its own: its orders' margin is the notional over the market's maximum
+/// leverage, and that is earmarked from the Cross balance), and the market's config at a maximum leverage of 10.
+fn on_the_line_at_leverage_20() -> (State, risex_state::state::Market) {
     let mut s = state();
     s.set_position(
         M,
@@ -173,11 +173,34 @@ fn a_maximum_leverage_change_refolds_the_markets_holders() {
     assert!(low < high, "the scenario needs the leverage to matter");
     // Collateral that puts the account on the line at a maximum leverage of 20.
     s.set_balance(USDC, 9, I256::try_from(mm).unwrap() - high);
+    (s, config)
+}
+
+#[test]
+fn a_maximum_leverage_change_refolds_the_markets_holders() {
+    let (mut s, config) = on_the_line_at_leverage_20();
     let mut monitor = Monitor::start(&mut s, 1);
     assert!(monitor.units().is_empty());
     s.set_market(M, config);
     let changes = monitor.after_tx(&mut s, false);
     assert_eq!(unhealthy(&changes), [(9, None)], "{changes:?}");
+    assert_equals_sweep(&monitor, &s);
+}
+
+#[test]
+fn a_maximum_leverage_change_that_recurs_after_a_rollback_refolds_the_holders_again() {
+    let (sealed, config) = on_the_line_at_leverage_20();
+    let mut s = sealed.clone();
+    let mut monitor = Monitor::start(&mut s, 1);
+    s.set_market(M, config.clone());
+    assert_eq!(unhealthy(&monitor.after_tx(&mut s, false)), [(9, None)]);
+    // The block is abandoned: the account is as it was, and the change comes again in the block that replaces it.
+    s.restore_from(&sealed);
+    monitor.rolled_back(&s);
+    assert!(monitor.units().is_empty());
+    s.set_market(M, config);
+    let again = monitor.after_tx(&mut s, false);
+    assert_eq!(unhealthy(&again), [(9, None)], "{again:?}");
     assert_equals_sweep(&monitor, &s);
 }
 

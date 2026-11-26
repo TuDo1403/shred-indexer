@@ -252,6 +252,13 @@ impl Publisher {
         // The restored state is another time and oracle than the one last compared, and may hold fewer markets.
         self.compared_at = None;
         self.ids.clear();
+        // The shapes follow the restored state too. A shape change the abandoned state held leaves its row equal, so
+        // the market is not republished above, and a cache that still held the change would hide it when it comes
+        // again: the holders' records, put back above, are then never folded with it.
+        self.shapes.clear();
+        for (market, _) in state.markets() {
+            self.take_shape(state, market);
+        }
         // Ascending and once each, as the sets this was before.
         markets.sort_unstable();
         markets.dedup();
@@ -292,10 +299,8 @@ impl Publisher {
         self.shapes.get(usize::from(market)).copied().flatten()
     }
 
-    /// Takes `market`'s row and shape from the state; the row when it differs from the last published, which is
-    /// then the one published.
-    fn sync_market(&mut self, state: &State, market: u16) -> Option<MarketRow> {
-        let row = market_row(state, market)?;
+    /// Takes `market`'s shape from the state.
+    fn take_shape(&mut self, state: &State, market: u16) {
         if let Some(shape) = market_shape(state, market)
             && self.shape(market) != Some(shape)
         {
@@ -305,6 +310,13 @@ impl Publisher {
             }
             self.shapes[at] = Some(shape);
         }
+    }
+
+    /// Takes `market`'s row and shape from the state; the row when it differs from the last published, which is
+    /// then the one published.
+    fn sync_market(&mut self, state: &State, market: u16) -> Option<MarketRow> {
+        let row = market_row(state, market)?;
+        self.take_shape(state, market);
         if self.table.get(market) == Some(&row) {
             return None;
         }

@@ -1,12 +1,16 @@
 //! The `history` commands: keep an anchor, write the history snapshots a log directory lacks, ask for the
 //! state at a block or after a transaction, and report what the directory covers.
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
 use rise_history::{Coverage, Stop, snapshots_dir};
 use rise_log::Reader;
+use rise_store::FileLock;
 use risex_dapp::Risex;
 use serde::Serialize;
 
@@ -42,8 +46,16 @@ pub struct AnchorReport {
     pub block: u64,
 }
 
+/// The live run's lock on the log directory. `anchor` and `snapshots` write the history files the live run
+/// writes too, so they are refused while it is held rather than being a second writer of one directory.
+fn live_lock(log: &Path) -> eyre::Result<FileLock> {
+    FileLock::acquire(&log.join("LOCK"))
+        .wrap_err("another process holds the log directory: stop it, or wait for it, before writing history files")
+}
+
 /// Runs `history anchor`.
 pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
+    let _live = live_lock(&args.log)?;
     Ok(AnchorReport {
         block: rise_history::add_anchor::<Risex>(&args.log, &args.snapshot)?,
     })
@@ -71,6 +83,7 @@ pub struct SnapshotsReport {
 
 /// Runs `history snapshots`.
 pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
+    let _live = live_lock(&args.log)?;
     let began = Instant::now();
     let written = risex_dapp::history::open(&args.log)?.fill_snapshots(args.every)?;
     Ok(SnapshotsReport {

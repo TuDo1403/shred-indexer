@@ -229,3 +229,22 @@ async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
     assert_eq!((report.stops[0].block, report.snapshots), (103, 2));
     assert!(report.snapshot_bytes > 0);
 }
+
+/// `anchor` and `snapshots` write files the live run writes: with its lock held they are refused, and write nothing.
+#[test]
+fn history_writers_are_refused_while_the_live_run_holds_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let _live = rise_store::FileLock::acquire(&dir.path().join("LOCK")).unwrap();
+    let error = snapshots(&SnapshotsArgs {
+        log: dir.path().to_path_buf(),
+        every: 10,
+    })
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("LOCK"), "{error:#}");
+    let error = anchor(&AnchorArgs {
+        log: dir.path().to_path_buf(),
+        snapshot: dir.path().join("none.snap"),
+    })
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("LOCK"), "{error:#}");
+}

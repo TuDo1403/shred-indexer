@@ -235,12 +235,13 @@ fn encoding(reducer: &str) -> Option<&str> {
     reducer.split_once('+').map(|(_, rest)| rest)
 }
 
-fn decode_checked<S: DeserializeOwned>(
-    bytes: &[u8],
-    reducer: &str,
-    compatible: bool,
-) -> Result<(Header, S), StoreError> {
-    let config = bincode::config::standard();
+/// How many bytes from the start of a snapshot hold its header: what [`peek_header`] needs.
+pub const HEADER_PREFIX: usize = 4 + MAX_HEADER_LEN;
+
+/// The header at the front of `bytes`, which may be only a prefix of the file (at least the header's bytes,
+/// at most [`HEADER_PREFIX`] of them are read), and the bytes after it. Nothing is checked but that the
+/// header decodes and has this schema.
+fn split(bytes: &[u8]) -> Result<(Header, &[u8]), StoreError> {
     let cut = || StoreError::Decode("file is cut short".to_owned());
     let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(cut)?;
     let len = u32::from_le_bytes(*len) as usize;
@@ -250,13 +251,32 @@ fn decode_checked<S: DeserializeOwned>(
         )));
     }
     let (encoded, body) = rest.split_at_checked(len).ok_or_else(cut)?;
-    let (mut header, _): (Header, usize) =
-        bincode::serde::decode_from_slice(encoded, config.with_limit::<MAX_HEADER_LEN>())?;
+    let (header, _): (Header, usize) = bincode::serde::decode_from_slice(
+        encoded,
+        bincode::config::standard().with_limit::<MAX_HEADER_LEN>(),
+    )?;
     if header.schema != SCHEMA_VERSION {
         return Err(StoreError::Schema {
             found: header.schema,
         });
     }
+    Ok((header, body))
+}
+
+/// The header of a snapshot from the first [`HEADER_PREFIX`] bytes of its file (or fewer, if the file is
+/// shorter), with the schema checked and nothing else: not the checksum, which covers the body. For a caller
+/// that wants to know whose snapshot it is before it reads the rest, or whether it exists at all.
+pub fn peek_header(prefix: &[u8]) -> Result<Header, StoreError> {
+    Ok(split(prefix)?.0)
+}
+
+fn decode_checked<S: DeserializeOwned>(
+    bytes: &[u8],
+    reducer: &str,
+    compatible: bool,
+) -> Result<(Header, S), StoreError> {
+    let config = bincode::config::standard();
+    let (mut header, body) = split(bytes)?;
     let same = if compatible {
         encoding(&header.reducer).is_some() && encoding(&header.reducer) == encoding(reducer)
     } else {
@@ -282,7 +302,9 @@ fn decode_checked<S: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
-    use super::{StoreError, read, read_compatible, write, write_steps};
+    use super::{
+        HEADER_PREFIX, StoreError, peek_header, read, read_compatible, write, write_steps,
+    };
 
     /// A reducer string with no `+` has no crate-version part to ignore: `read_compatible` does not read
     /// such a file under any other string, whether that has a `+` or not.
@@ -300,6 +322,34 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    /// The header is read from the front of the bytes alone: a file cut after it, or the first
+    /// `HEADER_PREFIX` bytes of a longer one, names its writer without its body.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn the_header_is_read_from_a_prefix_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.snap");
+        let header = write(
+            &path,
+            "r+x",
+            1,
+            2,
+            Default::default(),
+            3,
+            &vec![7u8; 10_000],
+        )
+        .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            peek_header(&bytes[..bytes.len().min(HEADER_PREFIX)]).unwrap(),
+            header
+        );
+        assert!(matches!(
+            peek_header(&bytes[..10]),
+            Err(StoreError::Decode(_))
+        ));
     }
 
     /// A rename is not durable until its directory is synced: the file is made whole and synced first, the

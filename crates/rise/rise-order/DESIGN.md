@@ -44,7 +44,7 @@ Two cursors move over the chain: `next_sealed`, the first block whose receipts h
 
 ## Decisions and limits
 
-- **Only log-bearing transactions are compared**: the others change no state and shreds need not carry them. The hash
+- **Only log-bearing transactions are compared**: the others change no state, and shreds carry them (`2026-11-live-ordering.md`, section 2), so the comparison ignores them. The hash
   a shred gives the system deposit transaction usually differs from the sealed one (547 of 597 blocks,
   `docs/audit/2026-11-live-ordering.md`, section 2): counted in `logless_differences`, never keyed on.
 - **An incomplete block is completed, not rolled back, and receipts are never held back**: 42 `Incomplete` rollbacks

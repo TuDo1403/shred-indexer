@@ -124,7 +124,7 @@ struct Buf {
 }
 
 /// The transactions that emitted logs, as the seal check compares them. Transactions without logs change no
-/// reducer state, and shreds are not required to carry them.
+/// reducer state, so the comparison ignores them (shreds do carry them).
 fn log_bearing<'a>(
     txs: impl IntoIterator<Item = &'a TxLogs>,
 ) -> impl Iterator<Item = (B256, &'a [Log])> {
@@ -166,7 +166,8 @@ pub struct Orderer {
     stats: Stats,
 }
 
-/// The transaction of a shred as a source transaction; a failed transaction has no logs.
+/// The transaction of a shred as a source transaction; a failed transaction has no logs. Its
+/// `first_log_index` is 0: the frame's own log count is only known to [`Orderer::on_shred`], which sets it.
 pub fn tx_logs(tx: &ShredTx, tx_index: u32) -> TxLogs {
     owned_tx_logs(tx.clone(), tx_index, 0)
 }

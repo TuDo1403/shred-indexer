@@ -10,13 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::B256;
+use alloy::primitives::{Address, B256};
 use eyre::{WrapErr, bail, ensure};
 use rise_history::apply_block_with;
 use rise_log::Reader;
 use rise_order::Apply;
 use rise_source::{Block, BlockSource, FileSource};
 use risex_dapp::{Risex, write_jsonl};
+use risex_state::state::Contracts;
 use serde::Serialize;
 
 /// What a shadow run applied.
@@ -28,7 +29,7 @@ pub struct ShadowReport {
     pub txs: u64,
     /// Reducer errors.
     pub errors: u64,
-    /// Logs of a tracked contract that did not decode.
+    /// Logs of a contract the reducer acts on that did not decode.
     pub undecodable: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
@@ -109,6 +110,22 @@ impl Blocks<'_> {
     }
 }
 
+/// Whether `address` is one of the contracts whose events the reducer acts on.
+pub(crate) fn is_tracked(c: &Contracts, address: &Address) -> bool {
+    [
+        c.perps_manager,
+        c.orders_manager,
+        c.collateral_manager,
+        c.collateral_limit_keeper,
+        c.fee_manager,
+        c.funding,
+        c.account_registry,
+        c.oracle,
+        c.stork,
+    ]
+    .contains(address)
+}
+
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (header, state) = rise_store::read::<risex_state::state::State>(
@@ -178,7 +195,10 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         end = (block.hash, block.timestamp);
     }
     report.errors = risex.errors;
-    report.undecodable = risex.undecodable;
+    // Only the contracts the reducer acts on: a token or a router emits events it has no use for.
+    let contracts = risex.state.contracts();
+    undecodable.retain(|row| is_tracked(&contracts, &row.address));
+    report.undecodable = undecodable.len() as u64;
     report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 

@@ -109,6 +109,26 @@ async fn shadow_fails_on_a_log_that_does_not_decode() {
     assert_eq!(rows.lines().count(), 1, "{rows}");
 }
 
+/// A token or a router emits events the reducer has no use for: they do not decode, and are not a finding.
+#[tokio::test]
+async fn shadow_ignores_the_unknown_events_of_a_contract_it_does_not_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [{ "logIndex": "0x0", "address": TOKEN, "topics": [B256::repeat_byte(9)], "data": "0x" }],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 0);
+}
+
 #[tokio::test]
 async fn shadow_fails_on_a_block_that_was_not_recorded() {
     let dir = tempfile::tempdir().unwrap();

@@ -155,7 +155,7 @@ pub struct CheckReport {
     pub fields_unlocated: u64,
     /// Lines of the recording that are not JSON, a cut-short last line excepted: frames that were not checked.
     pub unparsed: u64,
-    /// Logs of a tracked contract that did not decode, whoever emitted them.
+    /// Logs of a contract the reducer acts on that did not decode.
     pub undecodable: u64,
     /// Slots listed by the shreds, by contract.
     pub slots_listed: BTreeMap<String, u64>,
@@ -532,7 +532,11 @@ impl<'a> Checker<'a> {
     /// The report and the rows so far.
     pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>, State) {
         self.report.marks = self.reducer.inexact_counts.clone();
-        self.report.undecodable = self.reducer.undecodable;
+        // Only the contracts the reducer acts on: a token emits events it has no use for.
+        let contracts = self.reducer.state.contracts();
+        self.report.undecodable = (self.reducer.undecodable_rows.iter())
+            .filter(|row| crate::shadow::is_tracked(&contracts, &row.address))
+            .count() as u64;
         if let Some(exact) = &self.exact {
             self.report.exact_patched = exact.patched;
             self.report.exact_unpatched = exact.unpatched;

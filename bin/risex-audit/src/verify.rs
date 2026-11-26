@@ -319,7 +319,9 @@ pub fn verify_tx(
     // A tracked contract's known event that does not decode is not applied: the transaction is not checked.
     let malformed: Vec<String> = logs
         .iter()
-        .filter(|log| ctx.emitters.name(&log.address).is_some())
+        .filter(|log| {
+            ctx.emitters.name(&log.address).is_some() && !ctx.emitters.is_token(&log.address)
+        })
         .filter_map(|log| decode(log).err())
         .filter(|e| matches!(e, DecodeError::Malformed { .. }))
         .map(|e| e.to_string())

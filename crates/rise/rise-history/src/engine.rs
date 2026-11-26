@@ -1,6 +1,12 @@
 //! `state_at`: load the newest state that is certain, replay the log to the point asked for.
 
-use std::{collections::VecDeque, fs, io::Read, path::PathBuf, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    fs,
+    io::Read,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use alloy::primitives::B256;
 use rise_log::{LogError, Reader};
@@ -74,7 +80,8 @@ pub struct History<D: Dapp> {
     reader: Reader,
     coverage: Coverage,
     /// The most recent end-of-block states the engine replayed to, oldest first.
-    cache: Mutex<VecDeque<End<D::State>>>,
+    /// Shared, so a query takes one under the lock and copies the state after it.
+    cache: Mutex<VecDeque<Arc<End<D::State>>>>,
 }
 
 impl<D: Dapp> History<D> {
@@ -101,19 +108,16 @@ impl<D: Dapp> History<D> {
     /// it, which is shorter than from the anchor. The caller vouches that the state is the one the log gives;
     /// a state outside every range is never used, so there is nothing to check here.
     pub fn offer(&self, header: &rise_store::Header, state: &D::State) {
-        let Ok(mut cache) = self.cache.lock() else {
-            return;
-        };
-        if cache.len() == CACHE {
-            cache.pop_front();
-        }
-        cache.push_back(End {
+        let end = End {
             chain_id: header.chain_id,
             block: header.block,
             hash: header.block_hash,
             timestamp: header.timestamp,
             state: state.clone(),
-        });
+        };
+        if self.keep(end).is_err() {
+            warn!("history cache lock is poisoned: the offered state was not kept");
+        }
     }
 
     /// The ranges that have state, given what the log holds.
@@ -278,14 +282,16 @@ impl<D: Dapp> History<D> {
     /// The newest state at or before the end of `target` that is certain, inside `range`: a cached state, a
     /// history snapshot this build reads, or the anchor.
     fn start_for(&self, range: StateRange, target: u64) -> Result<End<D::State>, HistoryError> {
-        let cached = self
+        let found = self
             .cache
             .lock()
             .map_err(|_| std::io::Error::other("the cache lock is poisoned"))?
             .iter()
             .rev()
             .find(|e| range.anchor <= e.block && e.block <= target)
-            .cloned();
+            .map(Arc::clone);
+        // The state is copied here, with the lock let go.
+        let cached = found.map(Arc::unwrap_or_clone);
         let floor = cached.as_ref().map_or(range.anchor, |e| e.block);
         let snapshots = self.snapshot_blocks();
         let mut stale = 0;
@@ -398,6 +404,7 @@ impl<D: Dapp> History<D> {
 
     /// Puts `end` in the cache for the next query, dropping the oldest.
     fn keep(&self, end: End<D::State>) -> Result<(), HistoryError> {
+        let end = Arc::new(end);
         let mut cache = self
             .cache
             .lock()

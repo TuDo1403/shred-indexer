@@ -67,3 +67,14 @@ fn a_query_after_a_release_replays_from_the_anchor() {
     let at = history(dir.path()).state_at(240, None).unwrap();
     assert_eq!((at.state, at.from), (140, 100));
 }
+
+/// A query with a transaction keeps the state before its block, so the next one in the block replays one block.
+#[test]
+fn a_transaction_query_keeps_the_state_before_its_block() {
+    let dir = log_dir(100, 250);
+    let history = history(dir.path());
+    let first = history.state_at(240, Some(0)).unwrap();
+    assert_eq!((first.state, first.from, first.replayed), (140, 100, 140));
+    let second = history.state_at(240, Some(0)).unwrap();
+    assert_eq!((second.state, second.from, second.replayed), (140, 239, 1));
+}

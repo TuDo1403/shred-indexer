@@ -431,11 +431,13 @@ fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Resu
     if index.seeded() == Some(newest) {
         return Ok(());
     }
-    index.set_seeded(newest);
     let registry = match anchor_registry(log, newest) {
         Ok(registry) => registry,
         Err(e) => {
             tracing::warn!(error = %e, "the newest anchor cannot be read; addresses come from events only");
+            // Said once, not at every pass. A conflict or a failed write below is not remembered: the next
+            // build on this handle refuses the anchor again.
+            index.set_seeded(newest);
             return Ok(());
         }
     };
@@ -463,6 +465,7 @@ fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Resu
     if learned > 0 {
         index.write(batch, &[])?;
     }
+    index.set_seeded(newest);
     report.seeded += learned;
     tracing::info!(
         anchor = newest,

@@ -396,3 +396,20 @@ fn a_handle_that_builds_again_does_not_read_the_same_anchor_again() {
         Err(IndexError::RegistryConflict { .. })
     ));
 }
+
+/// A seeding that fails has not seeded: the next build on the same handle refuses the anchor again, and does not
+/// report a success for addresses that were never learned.
+#[test]
+fn a_seeding_that_fails_is_tried_again_by_the_next_build_on_the_handle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seal(dir.path(), &older());
+    let index = Index::open(&dir.path().join("index")).expect("open");
+    let stop = AtomicBool::new(false);
+    let again = || build_index(&index, dir.path(), true, Duration::ZERO, &stop);
+    again().expect("the events register addr(5) as user 5");
+    // An anchor that arrives later and disagrees with the stored registration.
+    anchor(dir.path(), 11, &[(addr(5), 6)]);
+    for _ in 0..2 {
+        assert!(matches!(again(), Err(IndexError::RegistryConflict { .. })));
+    }
+}

@@ -157,13 +157,21 @@ fn index_sealed(
     stop: &AtomicBool,
     report: &mut BuildReport,
 ) -> Result<Vec<(u64, u64)>, IndexError> {
-    let sealed = sealed_segments(log)?;
+    let sealed = rise_log::sealed_names(log)?;
+    // The listing that opens every segment's head is made once for the pass, and only when there is work: an
+    // idle pass reads the directory's names and nothing else.
+    let mut reader = None;
     for &(first, last) in &sealed {
         for (from, to) in uncovered((first, last), &index.coverage(Table::Acct)?) {
             if stop.load(Ordering::Relaxed) {
                 return Ok(sealed);
             }
-            index_range(index, log, from, to, report)?;
+            if reader.is_none() {
+                reader = Some(Reader::open(log)?);
+            }
+            if let Some(reader) = &reader {
+                index_range(index, reader, from, to, report)?;
+            }
         }
     }
     Ok(sealed)
@@ -223,14 +231,6 @@ fn merge(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
     merged
 }
 
-fn sealed_segments(log: &Path) -> Result<Vec<(u64, u64)>, IndexError> {
-    // A log whose first segment is not sealed yet has no `segments` directory.
-    if !log.join(rise_log::SEGMENTS_DIR).is_dir() {
-        return Ok(Vec::new());
-    }
-    Ok(Reader::open(log)?.sealed())
-}
-
 /// The parts of `range` that `covered` (ascending, disjoint) lacks.
 fn uncovered(range: (u64, u64), covered: &[(u64, u64)]) -> Vec<(u64, u64)> {
     let (mut next, last) = range;
@@ -269,14 +269,13 @@ struct TxNames {
 )]
 fn index_range(
     index: &Index,
-    log: &Path,
+    reader: &Reader,
     from: u64,
     to: u64,
     report: &mut BuildReport,
 ) -> Result<(), IndexError> {
     let started = Instant::now();
     let (txs_before, unattributed_before) = (report.txs, report.unattributed);
-    let reader = Reader::open(log)?;
     let mut txs: Vec<TxNames> = Vec::new();
     let mut registrations: Vec<(Address, u32)> = Vec::new();
     let mut blocks = 0;

@@ -194,8 +194,8 @@ impl Source {
         }
     }
 
-    /// Takes one of the permits for heavy work and holds it until the guard is dropped, so that a drain or a
-    /// test can leave the others none.
+    /// Takes one of the permits for heavy work and holds it until the guard is dropped, so that a test can leave
+    /// the others none.
     ///
     /// # Errors
     /// [`ApiError::Busy`] when every permit is out.

@@ -73,6 +73,8 @@ impl TxOut {
 }
 
 fn log_out(log: &LoggedLog) -> LogOut {
+    // A log is named only if the typed decoder, the one the index names accounts with, takes it too: the name and
+    // the accounts listed under it then come from one reading of the log.
     let decoded = decode_raw(&log.topics, &log.data).ok().and_then(|_| {
         let event = abi_event(log.topics.first()?)?;
         Some((event.name.as_str(), fields(event, &log.topics, &log.data)?))

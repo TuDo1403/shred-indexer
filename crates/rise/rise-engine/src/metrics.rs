@@ -239,23 +239,23 @@ pub fn render(snapshot: &Snapshot) -> String {
         u64::from(log.failed),
     );
     m.counter(
-        "shred_indexer_monitor_queue_overflows_total",
-        "Monitor messages dropped because the consumer's queue was full.",
+        "shred_indexer_host_queue_overflows_total",
+        "Messages dropped because a plugin's consumer queue was full, of every plugin.",
         snapshot.queue_overflows,
     );
     m.counter(
-        "shred_indexer_monitor_shard_overflows_total",
-        "Monitor updates dropped because a shard's queue was full.",
+        "shred_indexer_host_worker_overflows_total",
+        "Frames dropped because a plugin worker's queue was full, of every plugin.",
         snapshot.shard_overflows,
     );
     m.counter(
-        "shred_indexer_monitor_shard_resets_total",
-        "Times a shard that had fallen behind was rebuilt.",
+        "shred_indexer_host_worker_resets_total",
+        "Times a plugin worker that had fallen behind was rebuilt, of every plugin.",
         snapshot.shard_resets,
     );
     m.counter(
-        "shred_indexer_monitor_suspect_periods_total",
-        "Times the monitor's state became suspect.",
+        "shred_indexer_host_suspect_periods_total",
+        "Times the state became suspect.",
         snapshot.suspect_periods,
     );
     // An alert that clears is no series: a cleared one has nothing to say, and the rules that page on the

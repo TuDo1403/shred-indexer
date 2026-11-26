@@ -820,7 +820,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "increase(shred_indexer_monitor_queue_overflows_total[10m])",
+     "expr": "increase(shred_indexer_host_queue_overflows_total[10m])",
      "legendFormat": "queue",
      "datasource": {
       "type": "prometheus",
@@ -829,7 +829,7 @@
     },
     {
      "refId": "B",
-     "expr": "increase(shred_indexer_monitor_shard_overflows_total[10m])",
+     "expr": "increase(shred_indexer_host_worker_overflows_total[10m])",
      "legendFormat": "shard",
      "datasource": {
       "type": "prometheus",
@@ -838,7 +838,7 @@
     },
     {
      "refId": "C",
-     "expr": "increase(shred_indexer_monitor_shard_resets_total[10m])",
+     "expr": "increase(shred_indexer_host_worker_resets_total[10m])",
      "legendFormat": "resets",
      "datasource": {
       "type": "prometheus",
@@ -871,7 +871,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "increase(shred_indexer_monitor_suspect_periods_total[1h])",
+     "expr": "increase(shred_indexer_host_suspect_periods_total[1h])",
      "legendFormat": "suspect",
      "datasource": {
       "type": "prometheus",

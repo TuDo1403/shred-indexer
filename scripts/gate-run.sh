@@ -47,6 +47,12 @@ JSON
         echo "self-test: without instructions got ${got}" >&2
         exit 1
     fi
+    # The guard of a Linux run: a case without an instruction count is an error, and all counted is not.
+    if all_counted <(echo '{"one":{"instructions":1,"allocs":3,"bytes":30},"two":{"instructions":null,"allocs":4,"bytes":40}}') 2>/dev/null; then
+        echo "self-test: a case with no instruction count passed the guard" >&2
+        exit 1
+    fi
+    all_counted <(echo '{"one":{"instructions":1,"allocs":3,"bytes":30}}') || { echo "self-test: a counted case failed the guard" >&2; exit 1; }
     echo "self-test: ok"
 }
 
@@ -64,9 +70,13 @@ run() {
     fi
     cargo run --locked -q --release -p risex-gate --bin alloc-count >"$dir/a.jsonl"
     merge "$dir/g.jsonl" "$dir/a.jsonl" >"$out"
-    # On Linux every case has an instruction count; a null one means the output was not read, and the
-    # gate would go green on allocations alone.
-    if [[ $(uname) == Linux ]] && ! jq -e 'all(.[]; .instructions != null)' "$out" >/dev/null; then
+    [[ $(uname) != Linux ]] || all_counted "$out"
+}
+
+# On Linux every case has an instruction count; a null one means the output was not read, and the gate would go
+# green on allocations alone.
+all_counted() {
+    if ! jq -e 'all(.[]; .instructions != null)' "$1" >/dev/null; then
         echo "gate-run: a case has no instruction count: the gungraun output was not read (see its JSON)" >&2
         return 1
     fi

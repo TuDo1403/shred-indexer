@@ -108,7 +108,8 @@ JSON
     git commit -q --allow-empty -m $'chore: slower on purpose\n\nPerf-Accepted: c a deliberate cost'
     expect ok "+3 % on c with its trailer" '{"a":{"instructions":1000,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1030,"allocs":10,"bytes":1000}}'
     grep -q '| c | 3 % | 0 % | 0 % | accepted |' out.txt || { echo "self-test: c is not marked accepted" >&2; failed=1; }
-    expect bad "the trailer for c does not lift a" '{"a":{"instructions":1050,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
+    git commit -q --allow-empty -m $'chore: no reason given\n\nPerf-Accepted: a'
+    expect bad "the trailer for c does not lift a, and one without a reason lifts nothing" '{"a":{"instructions":1050,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
     # One more allocation in a stable case fails; in a case with slack it does not.
     expect bad "one more allocation in a" '{"a":{"instructions":1000,"allocs":11,"bytes":1000},"b":{"instructions":1000,"allocs":1000,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'
     expect ok "four more allocations in b, inside its slack" '{"a":{"instructions":1000,"allocs":10,"bytes":1000},"b":{"instructions":1000,"allocs":1004,"bytes":1000},"c":{"instructions":1000,"allocs":10,"bytes":1000}}'

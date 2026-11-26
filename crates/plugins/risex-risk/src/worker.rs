@@ -166,6 +166,11 @@ impl Shard {
         units
     }
 
+    /// Whether a market has no book as of the last commit.
+    pub(crate) const fn has_bookless(&self) -> bool {
+        self.bookless
+    }
+
     /// The markets without a book, ascending. While there are any, every Cross unit is unknown.
     pub fn bookless(&self) -> Vec<u16> {
         self.table.bookless().collect()

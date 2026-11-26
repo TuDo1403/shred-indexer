@@ -31,9 +31,9 @@ depends on `rise-plugin`, `risex-views` and `risex-state`, never on `rise-engine
   in front of the exact check (the argument is in `wake.rs`). `rechecked`, kept only by a mirror's shard, lists the
   accounts the last commit checked with a unit not healthy now or before; `feed-watch` reads it, and folds nothing.
 - **Unknown** (`NoMark`, `NoBook`, `NoGaps`, `Projection`, `Credit`) is `Verdict::Unknown` with no balance, tracked like
-  an unhealthy unit. When a market loses its book, each Cross unit already reported becomes one `Unknown` change and
-  stays tracked as unknown; no other account gets a Cross unit, and `units()` lists none, so a full set taken then
-  starts with `Bookless`, the markets without a book. When the book returns every account is rechecked.
+  an unhealthy unit. When a market loses its book, each Cross unit already reported becomes one `Unknown` change; no
+  other account gets one, and `units()` lists none, so a full set taken then starts with `Bookless`. A non-full
+  `Bookless` row names the set at the drop and is empty at the return, when every account is rechecked.
 - **Doubt** is the host's: a shard keeps the first `Suspect` it is sent until `Settled`.
 
 ## Invariants

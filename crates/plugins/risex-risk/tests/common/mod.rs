@@ -24,6 +24,8 @@ pub struct Monitor {
     failed: Option<At>,
     /// How many records [`Monitor::flush`] published.
     pub folds: usize,
+    /// The `Bookless` rows the workers raised since the last [`Monitor::take_bookless`].
+    bookless: Vec<RiskOut>,
 }
 
 fn route(frame: &Frame<RiskItem>) -> Route {
@@ -59,6 +61,7 @@ impl Monitor {
             noted: 0,
             failed: None,
             folds: 0,
+            bookless: Vec::new(),
         };
         monitor.send(Frame::Reset);
         for record in records {
@@ -87,14 +90,20 @@ impl Monitor {
 
     /// The changes the workers raised since the last call.
     fn changes(&mut self) -> Vec<Change> {
-        self.fx
-            .out
-            .drain(..)
-            .filter_map(|row| match row {
-                RiskOut::Change { change, .. } => Some(change),
-                RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
-            })
-            .collect()
+        let mut changes = Vec::new();
+        for row in self.fx.out.drain(..) {
+            match row {
+                RiskOut::Change { change, .. } => changes.push(change),
+                RiskOut::Bookless { .. } => self.bookless.push(row),
+                RiskOut::Unit { .. } => {}
+            }
+        }
+        changes
+    }
+
+    /// The `Bookless` rows raised since the last call.
+    pub fn take_bookless(&mut self) -> Vec<RiskOut> {
+        std::mem::take(&mut self.bookless)
     }
 
     /// Publishes what the transaction just applied to `state` touched; the changes that came of it.

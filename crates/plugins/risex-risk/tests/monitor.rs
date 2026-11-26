@@ -269,6 +269,42 @@ fn a_full_set_taken_while_a_book_is_away_names_the_markets_without_one() {
 }
 
 #[test]
+fn the_change_stream_says_when_a_book_drops_and_when_it_returns_after_a_full_set() {
+    let mut s = two_markets();
+    let mut monitor = Monitor::start(&mut s, 2);
+    // `(shard, markets, full)` of each row.
+    let rows = |monitor: &mut Monitor| {
+        monitor
+            .take_bookless()
+            .into_iter()
+            .map(|row| match row {
+                RiskOut::Bookless {
+                    shard,
+                    markets,
+                    full,
+                    ..
+                } => (shard, markets, full),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    s.take_book(2);
+    monitor.after_tx(&mut s, false);
+    assert_eq!(
+        rows(&mut monitor),
+        [(0, vec![2], false), (1, vec![2], false)]
+    );
+    // A full set taken in the window says it too, and is not a transition.
+    monitor.full_set();
+    assert!(monitor.after_tx(&mut s, false).is_empty());
+    assert!(rows(&mut monitor).is_empty());
+    // The book returns: without this row nothing in the stream would say so, every account being healthy.
+    s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    monitor.after_tx(&mut s, false);
+    assert_eq!(rows(&mut monitor), [(0, vec![], false), (1, vec![], false)]);
+}
+
+#[test]
 fn a_rollback_inside_the_window_of_a_dropped_book_says_each_transition_once() {
     let mut sealed = two_markets();
     sealed.set_balance(USDC, 7, i(-48 * W));

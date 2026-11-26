@@ -30,8 +30,11 @@ pub enum RiskOut {
         /// The unit.
         unit: Unit,
     },
-    /// The first row of a full set taken while a market has no book. Every Cross unit is unknown then and none is
-    /// listed, so a reader that applies full sets must not take a Cross unit it finds absent for a healthy one.
+    /// The markets without a book, as of this transaction. In a full set it is the first row, written only while a
+    /// market has no book: every Cross unit is unknown then and none is listed, so a reader that applies full sets
+    /// must not take a Cross unit it finds absent for a healthy one. Outside a full set it is a change of that
+    /// set, written when the worker's set of markets without a book goes from empty to not empty or back (empty
+    /// at the return, which ends the note a full set left).
     Bookless {
         /// The worker.
         shard: usize,
@@ -39,6 +42,8 @@ pub enum RiskOut {
         at: At,
         /// The markets without a book, ascending.
         markets: Vec<u16>,
+        /// Whether the row is the head of a full set.
+        full: bool,
     },
 }
 
@@ -62,9 +67,20 @@ impl Serialize for RiskOut {
                 "full": true, "shard": shard, "block": at.block, "tx": at.tx, "user": user,
                 "market": market, "verdict": format!("{verdict:?}"),
             }),
-            Self::Bookless { shard, at, markets } => serde_json::json!({
-                "full": true, "shard": shard, "block": at.block, "tx": at.tx, "bookless": markets,
-            }),
+            Self::Bookless {
+                shard,
+                at,
+                markets,
+                full,
+            } => {
+                let mut line = serde_json::json!({
+                    "shard": shard, "block": at.block, "tx": at.tx, "bookless": markets,
+                });
+                if *full {
+                    line["full"] = true.into();
+                }
+                line
+            }
         };
         line.serialize(serializer)
     }
@@ -84,6 +100,8 @@ pub struct RiskWorker {
     /// A reset came and no commit has: what the next one finds is the state, not changes, and the host sends
     /// the state as a full set.
     rebuilding: bool,
+    /// Whether a market had no book at the last commit, as the output last said it.
+    bookless: bool,
 }
 
 impl RiskWorker {
@@ -96,12 +114,13 @@ impl RiskWorker {
             found: 0,
             rechecks: 0,
             rebuilding: false,
+            bookless: false,
         }
     }
 
     /// The worker's shard keeps what each commit rechecked ([`Shard::keep_rechecked`]).
     #[must_use]
-    pub fn keep_rechecked(mut self) -> Self {
+    pub(crate) fn keep_rechecked(mut self) -> Self {
         self.shard = self.shard.keep_rechecked();
         self
     }
@@ -123,12 +142,23 @@ impl RiskWorker {
 
     fn commit(&mut self, at: At, fx: &mut Effects<RiskOut>) {
         self.shard.apply(Frame::Commit(at), &mut self.changes);
+        let bookless = self.shard.has_bookless();
+        let moved = std::mem::replace(&mut self.bookless, bookless) != bookless;
         if std::mem::take(&mut self.rebuilding) {
             self.changes.clear();
             return;
         }
         self.found += self.changes.len() as u64;
         let shard = self.index;
+        if moved {
+            let markets = self.shard.bookless();
+            fx.out.push(RiskOut::Bookless {
+                shard,
+                at,
+                markets,
+                full: false,
+            });
+        }
         fx.out.extend(
             self.changes
                 .drain(..)
@@ -158,7 +188,12 @@ impl Worker for RiskWorker {
         let shard = self.index;
         let markets = self.shard.bookless();
         if !markets.is_empty() {
-            fx.out.push(RiskOut::Bookless { shard, at, markets });
+            fx.out.push(RiskOut::Bookless {
+                shard,
+                at,
+                markets,
+                full: true,
+            });
         }
         fx.out.extend(
             self.shard
@@ -208,6 +243,20 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&unit).unwrap(),
             r#"{"block":7,"full":true,"market":3,"shard":0,"tx":2,"user":9,"verdict":"Closeout"}"#
+        );
+        let bookless = |full| RiskOut::Bookless {
+            shard: 0,
+            at,
+            markets: vec![2],
+            full,
+        };
+        assert_eq!(
+            serde_json::to_string(&bookless(true)).unwrap(),
+            r#"{"block":7,"bookless":[2],"full":true,"shard":0,"tx":2}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&bookless(false)).unwrap(),
+            r#"{"block":7,"bookless":[2],"shard":0,"tx":2}"#
         );
     }
 }

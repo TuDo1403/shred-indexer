@@ -13,6 +13,7 @@ use crate::{
 use alloy::primitives::{Address, I256, U256};
 use rise_plugin::{At, Frame};
 use risex_views::{HashMap, HashSet, MarketRow};
+use std::collections::hash_map::Entry;
 
 /// A unit whose verdict changed. A unit that stops being unhealthy, or stops existing, changes to
 /// [`Verdict::Healthy`].
@@ -209,14 +210,17 @@ impl Shard {
 
     fn set_record(&mut self, record: RiskRecord) {
         let user = record.user;
-        let old = self.records.insert(user, record);
-        let new = &self.records[&user];
+        let (old, new) = match self.records.entry(user) {
+            Entry::Occupied(mut held) => (Some(held.insert(record)), held.into_mut()),
+            Entry::Vacant(slot) => (None, slot.insert(record)),
+        };
         // What a leg contributed is kept where the new record has the very same leg. Legs are by ascending
         // market in both. The list is built in `self.kept` and swapped with the account's, so that neither
         // is allocated again.
         self.kept.clear();
         self.kept.resize(new.legs.len(), None);
-        if let (Some(old), Some(held)) = (old.as_ref(), self.units.get(&user)) {
+        let held = self.units.entry(user).or_default();
+        if let Some(old) = old.as_ref() {
             let mut at = 0;
             for (slot, leg) in self.kept.iter_mut().zip(&new.legs) {
                 while at < old.legs.len() && old.legs[at].market < leg.market {
@@ -227,12 +231,7 @@ impl Shard {
                 }
             }
         }
-        match self.units.get_mut(&user) {
-            Some(held) => std::mem::swap(held, &mut self.kept),
-            None => {
-                self.units.insert(user, std::mem::take(&mut self.kept));
-            }
-        }
+        std::mem::swap(held, &mut self.kept);
         for leg in old.iter().flat_map(|old| &old.legs) {
             if !new.legs.iter().any(|kept| kept.market == leg.market)
                 && let Some(set) = self.holders.get_mut(&leg.market)

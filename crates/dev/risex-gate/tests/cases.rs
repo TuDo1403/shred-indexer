@@ -10,8 +10,6 @@ use risex_gate::{
     MonitorReplay, Reduce, StaleExtract,
 };
 use risex_risk::Verdict;
-use risex_state::margin::Health;
-use risex_views::{sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {
@@ -54,20 +52,36 @@ fn the_oracle_case_has_oracle_transactions_and_fewer_than_all() {
 fn monitor_replay_ends_with_the_units_of_the_full_pass() {
     let mut replay = MonitorReplay::new();
     replay.run();
-    let mut got: Vec<(u32, Option<u16>, Health)> = replay
+    let mut got: Vec<_> = replay
         .shard
         .units()
         .into_iter()
-        .filter_map(|(user, market, verdict)| match verdict {
-            Verdict::Liquidatable => Some((user, market, Health::Liquidatable)),
-            Verdict::Closeout => Some((user, market, Health::Closeout)),
-            Verdict::Healthy | Verdict::Unknown => None,
-        })
+        .filter(|(_, _, verdict)| matches!(verdict, Verdict::Liquidatable | Verdict::Closeout))
         .collect();
-    let mut want = unhealthy(&sweep(&replay.state));
     got.sort_unstable_by_key(|unit| (unit.0, unit.1));
-    want.sort_unstable_by_key(|unit| (unit.0, unit.1));
-    assert_eq!(got, want);
+    assert_eq!(got, risex_testkit::reference_units(&replay.state, false));
+}
+
+/// `decode_block` is counted for decoding the logs of the fixture's largest block: they are mostly the contracts'
+/// own events, which decode, and the case's `run` would not notice one that stopped (it drops the result).
+#[test]
+fn decode_block_decodes_the_logs_it_is_counted_for() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "decode_block")
+        .unwrap();
+    let logs = (case.setup)()
+        .downcast::<Vec<alloy::primitives::Log>>()
+        .unwrap();
+    let decoded = logs
+        .iter()
+        .filter(|log| risex_abi::decode(log).is_ok())
+        .count();
+    assert!(
+        !logs.is_empty() && decoded * 2 > logs.len(),
+        "{decoded} of {} logs decode",
+        logs.len()
+    );
 }
 
 /// The feed's two cases: what the writer's pass leaves in the ring is, read back by a mirror, the units the
@@ -270,7 +284,10 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     assert!(first["state_clone"].0 > 0);
     // The ring's writer allocates nothing: its pass allocates what `monitor_replay`'s does, bar the hash-seed noise.
     let (written, replayed) = (first["feed_write"].0, first["monitor_replay"].0);
-    assert!(written.abs_diff(replayed) * 1000 <= replayed, "{written} against {replayed}");
+    assert!(
+        written.abs_diff(replayed) * 1000 <= replayed,
+        "{written} against {replayed}"
+    );
     // A plugin's extract does not allocate in steady state, and a pass is a thousand of them.
     assert_eq!(first["funding_extract"].0, 0);
     assert_eq!(first["stale_extract"].0, 0);

@@ -175,6 +175,8 @@ pub struct MonitorReplay {
     pub shard: Shard,
     publisher: Publisher,
     touched: Touched,
+    /// What one flush publishes, kept and given room in `setup`: the pass allocates nothing for it.
+    sent: Vec<RiskItem>,
     blocks: Vec<Block>,
 }
 
@@ -209,6 +211,7 @@ impl MonitorReplay {
             shard,
             publisher,
             touched: Touched::default(),
+            sent: Vec::with_capacity(1 << 10),
             blocks: blocks(),
         }
     }
@@ -216,7 +219,6 @@ impl MonitorReplay {
     /// One pass.
     pub fn run(&mut self) {
         let mut changes = Vec::new();
-        let mut sent = Vec::new();
         for block in &self.blocks {
             self.state.begin_block(block.timestamp);
             for (index, tx) in block.txs.iter().enumerate() {
@@ -230,8 +232,8 @@ impl MonitorReplay {
                 if !clean {
                     self.shard.apply(Plugged::Suspect(at), &mut changes);
                 }
-                self.publisher.flush(&self.state, &mut sent);
-                for item in sent.drain(..) {
+                self.publisher.flush(&self.state, &mut self.sent);
+                for item in self.sent.drain(..) {
                     self.shard.apply(Plugged::Record(item), &mut changes);
                 }
                 self.shard.apply(Plugged::Commit(at), &mut changes);
@@ -258,6 +260,7 @@ pub struct FeedReplay {
     pub shard: Shard,
     publisher: Publisher,
     touched: Touched,
+    sent: Vec<RiskItem>,
     blocks: Vec<Block>,
     writer: Writer,
     path: PathBuf,
@@ -329,6 +332,7 @@ impl FeedReplay {
             shard,
             publisher,
             touched: Touched::default(),
+            sent: Vec::with_capacity(1 << 10),
             blocks: blocks(),
             writer,
             path,
@@ -338,7 +342,6 @@ impl FeedReplay {
     /// One pass: [`MonitorReplay::run`], each emission written to the ring before the shard gets it.
     pub fn run(&mut self) {
         let mut changes = Vec::new();
-        let mut sent = Vec::new();
         for block in &self.blocks {
             self.state.begin_block(block.timestamp);
             for (index, tx) in block.txs.iter().enumerate() {
@@ -355,8 +358,8 @@ impl FeedReplay {
                 if !clean {
                     feed(writer, shard, Plugged::Suspect(at), &mut changes);
                 }
-                self.publisher.flush(&self.state, &mut sent);
-                for item in sent.drain(..) {
+                self.publisher.flush(&self.state, &mut self.sent);
+                for item in self.sent.drain(..) {
                     feed(writer, shard, Plugged::Record(item), &mut changes);
                 }
                 feed(writer, shard, Plugged::Commit(at), &mut changes);

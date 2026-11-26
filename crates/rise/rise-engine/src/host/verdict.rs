@@ -7,11 +7,15 @@
 //! at the end of the run.
 //!
 //! The ring is as deep as the deepest worker queue (two more): a worker's queue holds that many commits, so a
-//! worker that has not dropped a message (and been rebuilt) ends a flush before the loop numbers one that reuses
-//! its cell. Were the ring shallower, the slowest worker's end would find its cell refiled and the flush would be
-//! measured at the end of a fast worker instead: the verdict would read low exactly when a worker is slow. An end
-//! that does find its cell refiled is counted ([`Verdicts::late`]): a worker rebuilt after it fell behind still
-//! has old commits queued, and the count says how many verdicts may have been left out.
+//! worker that is not more than that many numbered flushes behind ends a flush before the loop numbers one that
+//! reuses its cell. Were the ring shallower, the slowest worker's end would find its cell refiled and the flush
+//! would be measured at the end of a fast worker instead: the verdict would read low exactly when a worker is
+//! slow. A worker falls that far behind by drops (and is rebuilt, with old commits still queued) or by one long
+//! delivery while flushes that send it nothing pass; its end then finds the cell refiled and is counted
+//! ([`Verdicts::late`]). The count is not complete: an end that loads the cell's flush just before the loop refiles
+//! the cell writes into the new flush's cell unseen, and no check after the write can tell it from an end that
+//! came first, short of a lock on the loop's path. The new flush's verdict may then read high, by a slow worker's
+//! end.
 
 use std::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -38,7 +42,7 @@ pub struct Verdicts {
     late: AtomicU64,
 }
 
-/// One cell: what a `Live` has until the host sizes the ring.
+/// The smallest ring (three cells): what a `Live` has until the host sizes the ring.
 impl Default for Verdicts {
     fn default() -> Self {
         Self::new(1)

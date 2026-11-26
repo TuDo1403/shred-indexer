@@ -12,10 +12,10 @@ carries is the block timestamp, passed with `State::begin_block`. It does not re
 | File | Responsibility |
 |---|---|
 | `src/state.rs`, `touched.rs` | `State`, its getters, seeding setters and the reporting setters every write goes through; `Touched` |
-| `src/reduce.rs`, `taker.rs`, `position.rs` | `State::apply`, `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; a taker placement; `Position::apply_fill` |
+| `src/reduce.rs`, `accounts.rs`, `collateral.rs`, `shared.rs`, `limits.rs` | `State::apply` (the event table: each arm names its emitter and calls the method that holds the rule), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the handlers of the registry, balances, the oracle events and the limit keeper's inputs |
+| `src/perps/` | `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs`, which keep their paths at the crate root |
 | `src/book.rs`, `book/*` | `Book`, `Level`, `Segment`: rest, take, cancel, finalize; the walk, queries, totals, derived values |
-| `src/projection.rs`, `gaps.rs`, `oracle.rs`, `margin.rs`, `limits.rs` | Pending chunks onto a position; resting gaps; the mark; `Facts`, `balances`, `health`; the limit keeper's inputs |
-| `src/sol/*.rs`, `fixture.rs` | A module per Solidity library, a function per Solidity function, each with an `@sol` line; a pinned state |
+| `src/oracle.rs`, `sol/*.rs`, `fixture.rs` | The mark; a module per Solidity library, a function per Solidity function, each with an `@sol` line; a pinned state |
 
 `lib.rs`: `STATE_REVISION` (bumped by hand), `CONTRACTS_TAG`, `REDUCED_TAGS`, `reducer_version()` (what a snapshot records).
 

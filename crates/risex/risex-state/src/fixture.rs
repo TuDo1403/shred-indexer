@@ -19,8 +19,9 @@ use crate::{
     ids::{RestingOrderId, Side},
     limits::{Bucket, Limits, Policy, Token},
     oracle::Oracle,
+    perps::TakerFill,
     position::{MarginMode, Position},
-    reduce::{Inexact, TakerFill},
+    reduce::Inexact,
     state::{Contracts, CustomFee, FeeTier, Funding, Market, State},
     taker::TakenLevel,
 };

@@ -6,8 +6,9 @@ use crate::{
     ids::Side,
     limits::{Limits, Token},
     oracle::{Feed, MarketOracle, Oracle, Prices},
+    perps::TakerFill,
     position::Position,
-    reduce::{Inexact, TakerFill},
+    reduce::Inexact,
     touched::{Report, Touched},
 };
 use alloy::primitives::{Address, B256, I256, U256};

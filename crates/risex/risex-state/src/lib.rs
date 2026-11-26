@@ -3,23 +3,23 @@
 //! Pure: no I/O, no clocks, no floats. Every formula follows
 //! `docs/research/2026-11-settled-state-transitions.md` (cited as R§x in the modules).
 
+mod accounts;
 pub mod book;
+mod collateral;
 #[cfg(feature = "fixture")]
 pub mod fixture;
-pub mod gaps;
 pub mod ids;
 pub mod limits;
-pub mod margin;
 pub mod math;
 pub mod oracle;
-pub mod position;
-pub mod projection;
+mod perps;
 pub mod reduce;
+mod shared;
 pub mod sol;
 pub mod state;
-pub mod taker;
 pub mod touched;
 
+pub use perps::{gaps, margin, position, projection, taker};
 pub use risex_abi::{HashMap, HashSet};
 
 /// This crate's version. A snapshot records it: a state written by one reducer is not read by another.

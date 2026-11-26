@@ -4,6 +4,7 @@
 mod fake_node;
 mod mini_evm;
 
+use alloy::eips::BlockId;
 use std::collections::BTreeMap;
 
 use alloy::primitives::{Address, U256};
@@ -28,7 +29,7 @@ fn slots(n: u64) -> Vec<U256> {
 #[tokio::test(flavor = "multi_thread")]
 async fn patient_with_the_batch_route_never_sends_an_eth_call() {
     let node = FakeNode::start(storage(), CallMode::Honor);
-    let mut patient = Patient::new(node.url.clone(), 1).with_route(Route::Batches);
+    let mut patient = Patient::new(node.url.clone(), BlockId::number(1)).with_route(Route::Batches);
     let words = patient.words(CONTRACT, &slots(250)).unwrap();
     assert_eq!(words[2], U256::from(2));
     assert_eq!(words.len(), 250);
@@ -39,7 +40,7 @@ async fn patient_with_the_batch_route_never_sends_an_eth_call() {
 #[tokio::test(flavor = "multi_thread")]
 async fn patient_by_default_uses_the_override() {
     let node = FakeNode::start(storage(), CallMode::Honor);
-    let mut patient = Patient::new(node.url.clone(), 1);
+    let mut patient = Patient::new(node.url.clone(), BlockId::number(1));
     // Past one wave of batches (3,200 slots): a smaller read goes by batches whatever the route.
     let words = patient.words(CONTRACT, &slots(4_000)).unwrap();
     assert_eq!(words.len(), 4_000);

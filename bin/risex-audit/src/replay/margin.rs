@@ -1,3 +1,4 @@
+use alloy::eips::BlockId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::{
@@ -303,7 +304,7 @@ pub(super) async fn compare_margin(
         .filter(|(_, _, markets)| markets.iter().all(|m| carried.books.contains_key(m)))
         .take(MARGIN_SAMPLE);
 
-    let mut storage = RpcStorage::new(rpc.clone(), block);
+    let mut storage = RpcStorage::new(rpc.clone(), BlockId::number(block));
     let mut config = BTreeMap::new();
     for &market in carried.books.keys() {
         let accumulated = [

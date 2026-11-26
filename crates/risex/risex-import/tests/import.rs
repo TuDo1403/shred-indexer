@@ -3,6 +3,7 @@
 
 mod common;
 
+use alloy::eips::BlockId;
 use std::{collections::BTreeMap, path::Path as FsPath};
 
 use alloy::primitives::{Address, B256, U256, address};
@@ -372,7 +373,7 @@ fn users_beyond_the_registry_count_are_not_scanned() {
 #[ignore = "calls the archive RPC"]
 async fn rpc_storage_batches_in_hundreds() {
     let url = "https://archive.rpc.risechain.com".parse().unwrap();
-    let mut storage = RpcStorage::new(url, 26_708_333);
+    let mut storage = RpcStorage::new(url, BlockId::number(26_708_333));
     let slots: Vec<U256> = (0..250).map(U256::from).collect();
     let words = storage.words(OM, &slots).unwrap();
     assert_eq!(words.len(), 250);
@@ -653,7 +654,7 @@ async fn mainnet_oracle_and_gaps_import_agree_with_the_views() {
         .unwrap();
     let view = getPerpsPricesCall::abi_decode_returns(&data).unwrap();
 
-    let mut storage = RpcStorage::new(url, BLOCK);
+    let mut storage = RpcStorage::new(url, BlockId::number(BLOCK));
     let imported = import_oracle(&mut storage, &ctx, oracle, stork, M).unwrap();
     let prices = imported.prices(M, block.header.timestamp).unwrap();
     assert_eq!(

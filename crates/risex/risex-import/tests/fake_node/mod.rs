@@ -8,7 +8,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
@@ -46,8 +46,20 @@ pub enum CallMode {
     EmptyStorage,
 }
 
+/// A reorg: after this many reads the block that was canonical is replaced, and a read by number sees
+/// `replacement` from then on, while a read of the old block's hash is answered that it is not canonical.
+struct Reorg {
+    after: usize,
+    replacement: BTreeMap<U256, U256>,
+}
+
 struct Shared {
     storage: BTreeMap<U256, U256>,
+    reorg: Option<Reorg>,
+    /// Reads of storage so far, by `eth_getStorageAt` or `eth_call`.
+    reads: AtomicUsize,
+    /// The block of each read, as the request gave it.
+    blocks: Mutex<Vec<Value>>,
     mode: CallMode,
     calls: AtomicUsize,
     batches: AtomicUsize,
@@ -63,12 +75,29 @@ pub struct FakeNode {
 
 impl FakeNode {
     pub fn start(storage: BTreeMap<U256, U256>, mode: CallMode) -> Self {
+        Self::start_with(storage, None, mode)
+    }
+
+    /// A node whose canonical block is replaced after `after` reads: see [`Reorg`].
+    pub fn start_reorging(
+        storage: BTreeMap<U256, U256>,
+        replacement: BTreeMap<U256, U256>,
+        after: usize,
+    ) -> Self {
+        let reorg = Reorg { after, replacement };
+        Self::start_with(storage, Some(reorg), CallMode::Honor)
+    }
+
+    fn start_with(storage: BTreeMap<U256, U256>, reorg: Option<Reorg>, mode: CallMode) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap())
             .parse()
             .unwrap();
         let shared = Arc::new(Shared {
             storage,
+            reorg,
+            reads: AtomicUsize::new(0),
+            blocks: Mutex::new(Vec::new()),
             mode,
             calls: AtomicUsize::new(0),
             batches: AtomicUsize::new(0),
@@ -94,6 +123,11 @@ impl FakeNode {
     /// HTTP requests that carried `eth_getStorageAt`, alone or in a JSON-RPC batch.
     pub fn batches(&self) -> usize {
         self.shared.batches.load(Ordering::SeqCst)
+    }
+
+    /// The block of every read, as the request gave it.
+    pub fn blocks(&self) -> Vec<Value> {
+        self.shared.blocks.lock().unwrap().clone()
     }
 
     /// Requests refused with a 413 by [`CallMode::BodyLimit`].
@@ -176,15 +210,15 @@ fn respond(shared: &Shared, request: &Value) -> Value {
     let id = request["id"].clone();
     let params = &request["params"];
     let result = match request["method"].as_str().unwrap() {
-        "eth_getStorageAt" => {
+        "eth_getStorageAt" => state_at(shared, &params[2]).map(|storage| {
             let slot =
                 U256::from_str_radix(params[1].as_str().unwrap().trim_start_matches("0x"), 16)
                     .unwrap();
-            Ok(json!(format!(
+            json!(format!(
                 "0x{:064x}",
-                shared.storage.get(&slot).copied().unwrap_or_default()
-            )))
-        }
+                storage.get(&slot).copied().unwrap_or_default()
+            ))
+        }),
         "eth_call" => eth_call(shared, params),
         other => Err((-32601, format!("method {other} not found"))),
     };
@@ -193,6 +227,22 @@ fn respond(shared: &Shared, request: &Value) -> Value {
         Err((code, message)) => {
             json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
         }
+    }
+}
+
+/// The storage a read of `block` sees. A block given by hash is the one canonical when the node started and
+/// is gone after a reorg; a number is whatever is canonical now.
+fn state_at<'a>(
+    shared: &'a Shared,
+    block: &Value,
+) -> Result<&'a BTreeMap<U256, U256>, (i64, String)> {
+    let read = shared.reads.fetch_add(1, Ordering::SeqCst);
+    shared.blocks.lock().unwrap().push(block.clone());
+    let reorged = shared.reorg.as_ref().filter(|reorg| read >= reorg.after);
+    match (block.is_object(), reorged) {
+        (true, Some(_)) => Err((-32000, "hash is not currently canonical".into())),
+        (false, Some(reorg)) => Ok(&reorg.replacement),
+        _ => Ok(&shared.storage),
     }
 }
 
@@ -206,6 +256,7 @@ fn eth_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
 }
 
 fn run_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
+    let state = state_at(shared, &params[1])?;
     let calldata = hex::decode(params[0]["data"].as_str().unwrap()).unwrap();
     let slots = calldata.len() / 32;
     let first_is_zero = calldata.iter().take(32).all(|b| *b == 0);
@@ -237,7 +288,7 @@ fn run_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
     let storage = if matches!(shared.mode, CallMode::EmptyStorage) {
         &empty
     } else {
-        &shared.storage
+        state
     };
     let mut reply = mini_evm::run(&READER_CODE, &calldata, storage);
     if matches!(shared.mode, CallMode::ShortReply) {

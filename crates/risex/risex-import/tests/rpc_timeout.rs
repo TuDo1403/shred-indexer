@@ -1,6 +1,7 @@
 //! A node that accepts the connection and never answers must fail a read, not hang the import.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+use alloy::eips::BlockId;
 use std::{
     net::TcpListener,
     time::{Duration, Instant},
@@ -20,7 +21,8 @@ async fn a_node_that_never_answers_fails_the_read_instead_of_hanging_it() {
         let held: Vec<_> = listener.incoming().collect();
         drop(held);
     });
-    let mut storage = RpcStorage::new(url, 1).with_batch_timeout(Duration::from_millis(200));
+    let mut storage =
+        RpcStorage::new(url, BlockId::number(1)).with_batch_timeout(Duration::from_millis(200));
     let started = Instant::now();
     let error = storage.words(Address::ZERO, &[U256::ZERO]).unwrap_err();
     // The first try and the three retries, each cut off at 200 ms, with the retries' pauses (3 s).
@@ -31,5 +33,5 @@ async fn a_node_that_never_answers_fails_the_read_instead_of_hanging_it() {
     );
     let error = format!("{error:#}");
     assert!(error.contains("no answer within"), "{error}");
-    assert!(error.contains("block 1"), "{error}");
+    assert!(error.contains("block 0x1"), "{error}");
 }

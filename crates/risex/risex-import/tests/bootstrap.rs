@@ -4,6 +4,7 @@
 
 mod common;
 
+use alloy::eips::BlockId;
 use std::{collections::BTreeMap, path::Path as FsPath};
 
 use alloy::primitives::{Address, B256, I256, U256};
@@ -680,7 +681,7 @@ async fn mainnet_every_zero_second_slot_has_no_position_and_no_gap() {
     let address = |name| emitters.address(name).unwrap();
     let pm = address("perps_manager");
     let f = Fixture::new();
-    let mut storage = RpcStorage::new(url.parse().unwrap(), BLOCK);
+    let mut storage = RpcStorage::new(url.parse().unwrap(), BlockId::number(BLOCK));
     let mut count = |contract, namespace, member| -> u32 {
         let slot = f.slot(namespace, &[Step::Member(member)]);
         (storage.words(contract, &[slot]).unwrap()[0] & U256::from(u32::MAX)).to()

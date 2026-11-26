@@ -11,7 +11,7 @@ use std::{
 };
 
 use alloy::{
-    eips::BlockNumberOrTag,
+    eips::BlockId,
     primitives::{Address, U256},
     providers::{Provider, RootProvider},
     rpc::client::BatchRequest,
@@ -68,7 +68,7 @@ where
 /// again on a failure. Each attempt is one HTTP request, counted in `requests`.
 pub(crate) async fn storage_batch(
     provider: &RootProvider,
-    (contract, block): (Address, BlockNumberOrTag),
+    (contract, block): (Address, BlockId),
     slots: &[U256],
     (limit, requests): (Duration, &AtomicU32),
 ) -> eyre::Result<Vec<U256>> {
@@ -81,7 +81,9 @@ pub(crate) async fn storage_batch(
                 .map(|slot| batch.add_call::<_, U256>("eth_getStorageAt", &(contract, slot, block)))
                 .collect::<Result<Vec<_>, _>>()?;
             batch.send().await?;
-            eyre::Ok(try_join_all(calls).await?)
+            try_join_all(calls)
+                .await
+                .map_err(|e| reader::rpc_error(e, block))
         };
         tokio::time::timeout(limit, read)
             .await
@@ -90,14 +92,15 @@ pub(crate) async fn storage_batch(
     .await
 }
 
-/// `eth_getStorageAt` at one block number, in JSON-RPC batches of 100.
+/// `eth_getStorageAt` at one block, in JSON-RPC batches of 100. A block given by hash is read as EIP-1898 asks
+/// (`requireCanonical`), so a block that a reorg replaces fails the import instead of mixing two states.
 ///
 /// The trait is synchronous, so each batch blocks the calling thread: use it from a multi-threaded tokio
 /// runtime only.
 #[derive(Debug)]
 pub struct RpcStorage {
     provider: RootProvider,
-    block: u64,
+    block: BlockId,
     requests: AtomicU32,
     batch_timeout: Duration,
     route: Route,
@@ -117,8 +120,10 @@ pub enum Route {
 }
 
 impl RpcStorage {
-    /// Storage of the chain behind `rpc` as of the end of `block`, read through [`Route::Override`].
-    pub fn new(rpc: Url, block: u64) -> Self {
+    /// Storage of the chain behind `rpc` as of the end of `block`, read through [`Route::Override`]. Give a block
+    /// by hash with [`BlockId::hash_canonical`] when a reorg must fail the read; a number is read as the node
+    /// sees it at each request.
+    pub fn new(rpc: Url, block: BlockId) -> Self {
         Self {
             provider: RootProvider::<alloy::network::Ethereum>::new_http(rpc),
             block,
@@ -181,7 +186,7 @@ impl Storage for RpcStorage {
             let read = tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(reader::read_words(
                     provider,
-                    (contract, BlockNumberOrTag::Number(block)),
+                    (contract, block),
                     slots,
                     (sizing, known),
                     &self.requests,
@@ -226,7 +231,7 @@ impl RpcStorage {
 
     /// The words by `eth_getStorageAt` in batches of [`BATCH`], [`CONCURRENT_BATCHES`] at a time.
     fn words_by_batches(&self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
-        let block = BlockNumberOrTag::Number(self.block);
+        let block = self.block;
         let (provider, limit, requests) = (&self.provider, self.batch_timeout, &self.requests);
         // `buffered` keeps the batches, and so the words, in slot order.
         let batches = stream::iter(slots.chunks(BATCH))

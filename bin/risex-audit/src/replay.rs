@@ -8,6 +8,7 @@
 //! oracle are compared with a second import, and the projection, the marks and a sample of accounts'
 //! margin numbers with the contract's own views.
 
+use alloy::eips::BlockId;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -142,7 +143,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let import = |block: u64| {
-        let mut storage = RpcStorage::new(args.chain.rpc.clone(), block);
+        let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(block));
         args.markets
             .iter()
             .map(|market| Ok((*market, import_book(&mut storage, &import_ctx, *market)?)))
@@ -157,7 +158,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
 
     // The start state: books and gaps of the listed markets, the oracle of every market.
     let start = args.from - 1;
-    let mut storage = RpcStorage::new(args.chain.rpc.clone(), start);
+    let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(start));
     let oracle_markets = oracle_market_count(&mut storage, &import_ctx, c.oracle)?;
     let mut carried = Carried {
         books: import(start)?,
@@ -350,7 +351,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     write_jsonl(&args.out.join("projection.jsonl"), &projections)?;
 
     // The end state of the gaps and the oracle, against a second import.
-    let mut storage = RpcStorage::new(args.chain.rpc.clone(), args.to);
+    let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(args.to));
     let stored_gaps = import_gaps_of(&mut storage)?;
     let gap_diffs: Vec<GapDiff> = stored_gaps
         .iter()

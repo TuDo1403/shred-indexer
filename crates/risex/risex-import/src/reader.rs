@@ -12,7 +12,7 @@ use std::{
 };
 
 use alloy::{
-    eips::BlockNumberOrTag,
+    eips::BlockId,
     primitives::{Address, Bytes, U256},
     providers::{Provider, RootProvider},
     transports::{RpcError, TransportErrorKind},
@@ -80,6 +80,22 @@ pub fn is_untrusted(error: &eyre::Report) -> bool {
     error.downcast_ref::<Untrusted>().is_some()
 }
 
+/// `error` as the importer's error: [`Untrusted`] when it is the node saying that `block`, given by hash, is no
+/// longer on the canonical chain (a reorg replaced it; asking again cannot help), the error itself otherwise.
+pub(crate) fn rpc_error(error: RpcError<TransportErrorKind>, block: BlockId) -> eyre::Report {
+    match &error {
+        RpcError::ErrorResp(payload)
+            if payload.message.to_ascii_lowercase().contains("canonical") =>
+        {
+            Untrusted(format!(
+                "block {block} is no longer on the canonical chain: {payload}"
+            ))
+            .into()
+        }
+        _ => error.into(),
+    }
+}
+
 /// The `expected` words of a reply. Fails ([`Untrusted`]) unless the reply is exactly 32 bytes a word: a
 /// short or long reply is not an answer, whatever it starts with.
 pub fn decode_words(bytes: &[u8], expected: usize) -> eyre::Result<Vec<U256>> {
@@ -115,7 +131,7 @@ enum Answer {
 /// [`Answer::Rejected`]; a lost connection or a reply that is not 32 bytes a slot is an error.
 async fn read_chunk(
     provider: &RootProvider,
-    (contract, block): (Address, BlockNumberOrTag),
+    (contract, block): (Address, BlockId),
     slots: &[U256],
 ) -> eyre::Result<Answer> {
     let call = json!({"to": contract, "data": Bytes::from(encode_slots(slots))});
@@ -126,7 +142,10 @@ async fn read_chunk(
         .await;
     match reply {
         Ok(bytes) => Ok(Answer::Words(decode_words(&bytes, slots.len())?)),
-        Err(RpcError::ErrorResp(payload)) => Ok(Answer::Rejected(payload.to_string())),
+        Err(error @ RpcError::ErrorResp(_)) => match rpc_error(error, block) {
+            gone if is_untrusted(&gone) => Err(gone),
+            other => Ok(Answer::Rejected(format!("{other:#}"))),
+        },
         // A proxy in front of the node saying no to this call: a body that is too large (413), a method or
         // a field it does not pass. Smaller calls, or none, may get past it; trying again as it is will not.
         Err(RpcError::Transport(TransportErrorKind::HttpError(http))) if refused(http.status) => {
@@ -147,7 +166,7 @@ const fn refused(status: u16) -> bool {
 /// contract's own code on the slots as calldata, and what it answers must not be taken for words.
 async fn spot_check(
     provider: &RootProvider,
-    at: (Address, BlockNumberOrTag),
+    at: (Address, BlockId),
     (slots, words): (&[U256], &[U256]),
     (limit, requests): (Duration, &AtomicU32),
 ) -> eyre::Result<()> {
@@ -181,7 +200,7 @@ async fn spot_check(
 /// are the words known from earlier reads. A node that runs the reader over empty storage answers zeros
 /// that the spot check cannot tell from a chunk that is truly zero; a word known to be set can.
 fn check_known(
-    (contract, block): (Address, BlockNumberOrTag),
+    (contract, block): (Address, BlockId),
     (words, asked): (&[U256], usize),
     known: &[(U256, U256)],
 ) -> eyre::Result<()> {
@@ -202,7 +221,7 @@ fn check_known(
 /// by [`spot_check`]; `requests` counts the HTTP requests sent. `Outcome::Rejected` when the node refused a call.
 pub(crate) async fn read_words(
     provider: &RootProvider,
-    at: (Address, BlockNumberOrTag),
+    at: (Address, BlockId),
     slots: &[U256],
     ((chunk, limit), known): ((usize, Duration), &[(U256, U256)]),
     requests: &AtomicU32,

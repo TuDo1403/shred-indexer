@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::{
+    eips::BlockId,
+    primitives::{Address, B256, U256},
+};
 use eyre::{WrapErr, ensure, eyre};
 use risex_layout::{
     decode::{
@@ -525,8 +528,8 @@ pub struct Patient {
 }
 
 impl Patient {
-    /// Storage of the chain behind `rpc` as of the end of `block`.
-    pub fn new(rpc: Url, block: u64) -> Self {
+    /// Storage of the chain behind `rpc` as of the end of `block`: see [`RpcStorage::new`].
+    pub fn new(rpc: Url, block: BlockId) -> Self {
         Self {
             inner: RpcStorage::new(rpc, block),
             words: 0,

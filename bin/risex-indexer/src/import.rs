@@ -7,6 +7,7 @@
 use std::{path::Path, time::Instant};
 
 use alloy::{
+    eips::BlockId,
     primitives::{Address, B256, U256, uint},
     providers::{Provider, RootProvider},
 };
@@ -204,7 +205,7 @@ pub async fn import_at_tip(
         relayers: &relayers,
     };
     let started = Instant::now();
-    let mut storage = Patient::new(rpc.clone(), block);
+    let mut storage = Patient::new(rpc.clone(), BlockId::hash_canonical(header.hash));
     check_implementations(
         &mut storage,
         emitters,

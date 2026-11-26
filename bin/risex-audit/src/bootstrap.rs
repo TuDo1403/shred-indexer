@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use alloy::primitives::Address;
+use alloy::{eips::BlockId, primitives::Address};
 use eyre::WrapErr;
 use rise_source::{BlockSource, RpcSource};
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
@@ -58,7 +58,8 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     } else {
         Route::Override
     };
-    let mut storage = Patient::new(args.chain.rpc, args.block).with_route(route);
+    let mut storage =
+        Patient::new(args.chain.rpc, BlockId::hash_canonical(header.hash)).with_route(route);
     let ctx = BootstrapCtx {
         import: ImportCtx {
             roots: &roots,

@@ -1,3 +1,4 @@
+use alloy::eips::BlockId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::{
@@ -138,7 +139,7 @@ pub(super) async fn compare_projection(
         .try_collect()
         .await?;
 
-    let mut storage = RpcStorage::new(rpc.clone(), block);
+    let mut storage = RpcStorage::new(rpc.clone(), BlockId::number(block));
     let mut rows = Vec::with_capacity(users.len());
     for (user, viewed) in users.into_iter().zip(views) {
         let chunks = projected.remove(&user).unwrap_or_default();

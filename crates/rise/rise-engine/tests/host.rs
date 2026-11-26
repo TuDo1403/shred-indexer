@@ -344,8 +344,9 @@ fn a_commit_after_no_frame_is_not_sent_to_a_thread() {
 }
 
 /// The commit that follows no frame is still sent once the plugin's consumer overflowed: the worker is behind, and the
-/// commit is what sends its full set. The consumer is held with room for one message, which the start's full set takes;
-/// a failed transaction's doubt is the next message and overflows; the flush after it carries nothing for the worker.
+/// commit is what sends its full set. The consumer is held with room for one message, so that at most two messages are
+/// ever taken, one by the consumer and one that waits; doubts (a failed transaction, its settling) go on until one
+/// finds the queue full, and the flush after it carries nothing for the worker.
 #[test]
 fn a_commit_after_no_frame_is_sent_once_the_consumer_overflowed() {
     let hold = Arc::new(Mutex::new(()));
@@ -383,20 +384,36 @@ fn a_commit_after_no_frame_is_sent_once_the_consumer_overflowed() {
         first_log_index: 0,
         logs: Vec::new(),
     };
-    dapp.apply(1, 0, &logs, None);
-    host.note_tx(&mut dapp, &logs, true, At { block: 1, tx: 0 }, None);
-    // The worker took the doubt's commit, whose message found the queue full.
-    host.probe::<Toy<false>, _>(|_| ());
-    assert_eq!(
-        host.live().to_string().split(' ').next(),
-        Some("queue_overflows=1")
-    );
-    // Nothing touched and the same doubt: only the overflow says the worker is owed a commit.
-    host.note_tx(&mut dapp, &logs, false, At { block: 1, tx: 1 }, None);
+    // Each step is waited for, so that the worker has told its consumer when the next begins.
+    let overflows = |host: &Host<Counter>| -> u64 {
+        let drops = host.live().drops.lock().unwrap().clone();
+        drops
+            .values()
+            .map(|d| d.queue_overflows.load(Ordering::Relaxed))
+            .sum()
+    };
+    let mut block = 0;
+    loop {
+        block += 1;
+        let before = overflows(&host);
+        dapp.apply(block, 0, &logs, None);
+        host.note_tx(&mut dapp, &logs, true, At { block, tx: 0 }, None);
+        host.probe::<Toy<false>, _>(|_| ());
+        if overflows(&host) > before {
+            break;
+        }
+        host.sealed_through(&dapp, block, block);
+        host.probe::<Toy<false>, _>(|_| ());
+        if overflows(&host) > before {
+            break;
+        }
+    }
+    // Nothing touched: only the overflow says the worker is owed a commit.
+    host.note_tx(&mut dapp, &logs, false, At { block, tx: 1 }, None);
     drop(held);
     host.finish();
     assert!(
-        seen(&seen_by_worker).contains(&"commit 1.1".to_string()),
+        seen(&seen_by_worker).contains(&format!("commit {block}.1")),
         "{:?}",
         seen(&seen_by_worker)
     );

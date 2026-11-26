@@ -9,8 +9,11 @@
 //! [`named`] is one exhaustive `match` with no wildcard arm: an event added to the ABI does not compile here
 //! until someone decides what it names.
 
+use std::collections::HashMap;
+
 use alloy::primitives::Address;
-use risex_abi::{Event, RisexEventsEvents as R};
+use rise_log::LoggedLog;
+use risex_abi::{Event, RisexEventsEvents as R, decode_raw};
 use risex_state::ids::{RestingOrderId, WideOrderId};
 
 /// An account as an event names it.
@@ -290,4 +293,59 @@ pub const fn registers(event: &Event) -> Option<(Address, u32)> {
         Event::Risex(R::AccountRegistered(e)) => Some((e.account, e.userId)),
         _ => None,
     }
+}
+
+/// An address and the user id its registration gives it.
+type Registration = (Address, u32);
+
+/// The accounts a log names and the registration it carries; `None` when the log does not decode.
+pub fn decode_log(log: &LoggedLog) -> Option<(Vec<Named>, Option<Registration>)> {
+    let event = decode_raw(&log.topics, &log.data).ok()?;
+    let mut names = Vec::new();
+    named(&event, &mut names);
+    Some((names, registers(&event)))
+}
+
+/// What the logs of one transaction name once the addresses are resolved.
+#[derive(Debug, Default)]
+pub struct TxAccounts {
+    /// For each user, how many of the logs name it, at most 255 (what `acct` stores).
+    pub counts: HashMap<u32, u8>,
+    /// For each log that names an address nobody has resolved: the users the log names, and those addresses,
+    /// each list ascending and without repeats.
+    pub unresolved: Vec<(Vec<u32>, Vec<Address>)>,
+}
+
+/// The naming rule of a transaction, for the builder and for the open segment alike: `logs` holds what each log
+/// names ([`named`]) and `resolve` says which user an address is, if it is known. A log that names one account
+/// twice, by address and inside an order id, counts once.
+pub fn tx_accounts<E>(
+    logs: &[Vec<Named>],
+    mut resolve: impl FnMut(Address) -> Result<Option<u32>, E>,
+) -> Result<TxAccounts, E> {
+    let mut out = TxAccounts::default();
+    for names in logs {
+        let (mut users, mut addresses) = (Vec::new(), Vec::new());
+        for name in names {
+            match *name {
+                Named::User(user) => users.push(user),
+                Named::Address(a) => match resolve(a)? {
+                    Some(user) => users.push(user),
+                    None => addresses.push(a),
+                },
+            }
+        }
+        users.sort_unstable();
+        users.dedup();
+        addresses.sort_unstable();
+        addresses.dedup();
+        for &user in &users {
+            let count = out.counts.entry(user).or_default();
+            *count = count.saturating_add(1);
+        }
+        if !addresses.is_empty() {
+            out.unresolved.push((users, addresses));
+        }
+    }
+    Ok(out)
 }

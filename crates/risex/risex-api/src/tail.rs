@@ -7,8 +7,7 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use rise_log::{LogError, LoggedBlock, Reader};
-use risex_abi::decode_raw;
-use risex_index::{Index, Named, Pos, named, registers};
+use risex_index::{Index, Pos, decode_log, tx_accounts};
 
 use crate::{
     ApiError, PageQuery,
@@ -38,16 +37,25 @@ impl Tail {
             .blocks(first, last)
             .collect::<Result<Vec<LoggedBlock>, LogError>>()
             .map_err(internal)?;
-        // Registrations first, as the builder applies them: a log earlier in the segment may name an address
-        // that a later one registers.
-        let mut registered = HashMap::new();
-        for log in blocks.iter().flat_map(|b| &b.txs).flat_map(|t| &t.logs) {
-            if let Some((address, user)) = decode_raw(&log.topics, &log.data)
-                .ok()
-                .as_ref()
-                .and_then(registers)
-            {
-                registered.entry(address).or_insert(user);
+        // Each log is decoded once. Registrations are applied first, as the builder applies them: a log earlier
+        // in the segment may name an address that a later one registers.
+        let (mut registered, mut txs) = (HashMap::new(), Vec::new());
+        for block in &blocks {
+            let number = u32::try_from(block.number).map_err(|_| internal("block number"))?;
+            for tx in &block.txs {
+                let pos = Pos {
+                    block: number,
+                    tx: u16::try_from(tx.tx_index).map_err(|_| internal("transaction index"))?,
+                };
+                let mut logs = Vec::with_capacity(tx.logs.len());
+                for log in &tx.logs {
+                    let (names, registration) = decode_log(log).unwrap_or_default();
+                    if let Some((address, user)) = registration {
+                        registered.entry(address).or_insert(user);
+                    }
+                    logs.push(names);
+                }
+                txs.push((pos, tx.tx_hash, logs));
             }
         }
         let mut known: HashMap<Address, Option<u32>> = HashMap::new();
@@ -65,49 +73,20 @@ impl Tail {
         let mut by_user: HashMap<u32, Vec<(Pos, u8)>> = HashMap::new();
         let mut by_hash = HashMap::new();
         let mut pending: HashMap<Address, u64> = HashMap::new();
-        for block in &blocks {
-            let number = u32::try_from(block.number).map_err(|_| internal("block number"))?;
-            for tx in &block.txs {
-                let pos = Pos {
-                    block: number,
-                    tx: u16::try_from(tx.tx_index).map_err(|_| internal("transaction index"))?,
-                };
-                by_hash.insert(tx.tx_hash, pos);
-                let (mut counts, mut waiting): (HashMap<u32, u16>, HashSet<Address>) =
-                    (HashMap::new(), HashSet::new());
-                for log in &tx.logs {
-                    let mut names = Vec::new();
-                    if let Ok(event) = decode_raw(&log.topics, &log.data) {
-                        named(&event, &mut names);
-                    }
-                    let mut users = Vec::new();
-                    for name in names {
-                        match name {
-                            Named::User(user) => users.push(user),
-                            Named::Address(a) => match resolve(a)? {
-                                Some(user) => users.push(user),
-                                None => {
-                                    waiting.insert(a);
-                                }
-                            },
-                        }
-                    }
-                    // A log that names one account twice counts once.
-                    users.sort_unstable();
-                    users.dedup();
-                    for user in users {
-                        *counts.entry(user).or_default() += 1;
-                    }
-                }
-                for (user, count) in counts {
-                    by_user
-                        .entry(user)
-                        .or_default()
-                        .push((pos, u8::try_from(count).unwrap_or(u8::MAX)));
-                }
-                for a in waiting {
-                    *pending.entry(a).or_default() += 1;
-                }
+        for (pos, hash, logs) in &txs {
+            by_hash.insert(*hash, *pos);
+            let accounts = tx_accounts(logs, &mut resolve)?;
+            for (user, count) in accounts.counts {
+                by_user.entry(user).or_default().push((*pos, count));
+            }
+            // A transaction counts once for an address, however many of its logs name it.
+            let waiting: HashSet<Address> = accounts
+                .unresolved
+                .into_iter()
+                .flat_map(|(_, addresses)| addresses)
+                .collect();
+            for a in waiting {
+                *pending.entry(a).or_default() += 1;
             }
         }
         for list in by_user.values_mut() {

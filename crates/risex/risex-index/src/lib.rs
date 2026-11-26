@@ -16,7 +16,7 @@ mod names;
 mod store;
 
 pub use history::AccountHead;
-pub use names::{Named, named, registers};
+pub use names::{Named, TxAccounts, decode_log, named, registers, tx_accounts};
 pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
 
 /// The version of the code that fills the tables. A table written by another version is dropped and rebuilt.

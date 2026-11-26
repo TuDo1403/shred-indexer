@@ -19,7 +19,6 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use rise_log::Reader;
-use risex_abi::decode_raw;
 use risex_dapp::{
     Risex,
     history::{History, apply_block_observed},
@@ -28,7 +27,8 @@ use risex_state::reduce::Inexact;
 use serde::Serialize;
 
 use crate::{
-    Batch, Index, IndexError, InexactMark, Named, Pos, Table, history::Recorder, named, registers,
+    Batch, Index, IndexError, InexactMark, Named, Pos, Table, decode_log, history::Recorder,
+    tx_accounts,
 };
 
 /// What a build did.
@@ -256,16 +256,12 @@ fn uncovered(range: (u64, u64), covered: &[(u64, u64)]) -> Vec<(u64, u64)> {
 }
 
 /// What one transaction names, log by log, before any address is resolved.
-struct TxNames {
+struct TxLogs {
     pos: Pos,
     hash: B256,
     logs: Vec<Vec<Named>>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
-)]
 fn index_range(
     index: &Index,
     reader: &Reader,
@@ -275,7 +271,7 @@ fn index_range(
 ) -> Result<(), IndexError> {
     let started = Instant::now();
     let (txs_before, unattributed_before) = (report.txs, report.unattributed);
-    let mut txs: Vec<TxNames> = Vec::new();
+    let mut txs: Vec<TxLogs> = Vec::new();
     let mut registrations: Vec<(Address, u32)> = Vec::new();
     let mut blocks = 0;
     for block in reader.blocks(from, to) {
@@ -291,18 +287,16 @@ fn index_range(
             };
             let mut logs = Vec::with_capacity(tx.logs.len());
             for l in &tx.logs {
-                let mut names = Vec::new();
-                match decode_raw(&l.topics, &l.data) {
-                    Ok(event) => {
-                        named(&event, &mut names);
-                        registrations.extend(registers(&event));
-                    }
-                    Err(_) => report.undecodable += 1,
-                }
+                let Some((names, registration)) = decode_log(l) else {
+                    report.undecodable += 1;
+                    logs.push(Vec::new());
+                    continue;
+                };
+                registrations.extend(registration);
                 logs.push(names);
             }
             report.logs += tx.logs.len() as u64;
-            txs.push(TxNames {
+            txs.push(TxLogs {
                 pos,
                 hash: tx.tx_hash,
                 logs,
@@ -337,40 +331,19 @@ fn index_range(
     for tx in &txs {
         batch.txh(&tx.hash, tx.pos);
         report.txh += 1;
-        let mut counts: HashMap<u32, u8> = HashMap::new();
+        let accounts = tx_accounts(&tx.logs, |a| resolve(index, &mut known, a))?;
         let mut pending: HashMap<Address, Vec<u8>> = HashMap::new();
-        for names in &tx.logs {
-            let (mut users, mut addresses) = (Vec::new(), Vec::new());
-            for name in names {
-                match *name {
-                    Named::User(user) => users.push(user),
-                    Named::Address(a) => match resolve(index, &mut known, a)? {
-                        Some(user) => users.push(user),
-                        None => addresses.push(a),
-                    },
-                }
-            }
-            // A log that names one account twice, by address and inside an order id, counts once.
-            users.sort_unstable();
-            users.dedup();
-            addresses.sort_unstable();
-            addresses.dedup();
-            for &user in &users {
-                let count = counts.entry(user).or_default();
-                *count = count.saturating_add(1);
-            }
-            if !addresses.is_empty() {
-                report.unattributed += 1;
-                let n = u32::try_from(users.len())
-                    .map_err(|_| IndexError::Overflow("accounts in one log"))?;
-                for a in addresses {
-                    let v = pending.entry(a).or_default();
-                    v.extend(n.to_be_bytes());
-                    v.extend(users.iter().flat_map(|u| u.to_be_bytes()));
-                }
+        for (users, addresses) in accounts.unresolved {
+            report.unattributed += 1;
+            let n = u32::try_from(users.len())
+                .map_err(|_| IndexError::Overflow("accounts in one log"))?;
+            for a in addresses {
+                let v = pending.entry(a).or_default();
+                v.extend(n.to_be_bytes());
+                v.extend(users.iter().flat_map(|u| u.to_be_bytes()));
             }
         }
-        for (user, count) in counts {
+        for (user, count) in accounts.counts {
             batch.acct(user, tx.pos, count);
             report.acct += 1;
         }

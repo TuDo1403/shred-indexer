@@ -1,7 +1,7 @@
 //! The pending-thread half: the manager's TVL, and the TVL its global bucket was derived from.
 
 use alloy::primitives::{Address, U256};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, option};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::LimitsWorker;
@@ -53,9 +53,7 @@ impl Limits {
 
 /// `move_bps=<n>`: the value of the option, and the message that refuses anything else.
 fn move_bps(text: &str) -> Result<u32, String> {
-    let value = options(text, "limits", &["move_bps"])?
-        .first()
-        .map_or("", |pair| pair.1);
+    let value = option(text, "limits", "move_bps")?;
     value
         .parse::<u32>()
         .ok()

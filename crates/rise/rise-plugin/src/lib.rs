@@ -16,6 +16,6 @@ mod tap;
 pub use dapp::{Applied, At, Dapp};
 pub use effects::{Alert, Effects, Intent, Severity};
 pub use keys::{Keys, Partition};
-pub use options::options;
+pub use options::{option, options};
 pub use plugin::{Codec, Frame, Malformed, Plugin, Route, TooLarge, TxView, Worker};
 pub use tap::{FullSet, Tap, Written};

@@ -597,7 +597,7 @@ impl<D: Dapp> Host<D> {
     }
 
     /// The feeds that have a full set, one for each plugin that has one.
-    pub fn full_feeds(&self) -> Vec<FullFeed<D>> {
+    pub(crate) fn full_feeds(&self) -> Vec<FullFeed<D>> {
         self.slots
             .iter()
             .filter_map(|slot| slot.full_feed())

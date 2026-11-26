@@ -1,7 +1,7 @@
 //! The pending-thread half: the balance of one token of each user a transaction touched.
 
 use alloy::primitives::{Address, U256};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, option};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::AirdropWorker;
@@ -45,9 +45,7 @@ impl Airdrop {
 
 /// `token=<address>`: the value of the option, and the message that refuses anything else.
 fn token(text: &str) -> Result<Address, String> {
-    let value = options(text, "airdrop", &["token"])?
-        .first()
-        .map_or("", |pair| pair.1);
+    let value = option(text, "airdrop", "token")?;
     value
         .parse::<Address>()
         .map_err(|_| format!("token={value:?} is not an address"))

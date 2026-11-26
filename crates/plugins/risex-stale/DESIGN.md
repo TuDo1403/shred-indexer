@@ -31,7 +31,7 @@ transition only and keeps the gauge `shred_indexer_alert{name,subject}`.
 
 ## Invariants
 
-- The worker holds only what `full` and the frames rebuild: the feeds' observations and the time. a rebuild ends with the last
+- The worker holds only what `full` and the frames rebuild: the feeds' observations and the time. A rebuild ends with the last
   `Time` the host sent (before the first, `full` ends with `StaleRecord::Now`, the state's time), and the worker
   evaluates at it as at a `Time`. A reset worker is a fresh one, and the set that follows gives it the feeds and the time, so its
   `full_output` (every feed stale at that time) is what it was: a rebuild writes no clear and no second raise.

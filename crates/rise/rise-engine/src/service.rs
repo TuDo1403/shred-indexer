@@ -331,8 +331,8 @@ enum Imported<S> {
 }
 
 /// Imports through `engine`, ending early if the process is told to stop. A failed import is returned, not
-/// retried: it is the most expensive thing the service does, and may fail for a cause (a market whose book
-/// cannot be read) that a retry meets again.
+/// retried: it is the most expensive thing the service does, and may fail for a cause (a node that cannot
+/// answer) that a retry meets again.
 async fn import<E: Engine>(
     engine: &mut E,
     service: &Service,

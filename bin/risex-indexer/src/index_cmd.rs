@@ -1,3 +1,5 @@
+//! `shred-indexer index`: the account history index builder, its flags and its loop.
+
 use std::{
     path::PathBuf,
     process::ExitCode,

@@ -1,7 +1,7 @@
 //! The pending-thread half: which markets a lock or a settlement named, and who still holds a position in them.
 
 use alloy::{primitives::Address, sol_types::SolEvent};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, option};
 use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, Takeover};
 use risex_state::{
     position::{MarginMode, Position},
@@ -60,9 +60,7 @@ impl Delist {
 
 /// `batch=<n>`: the value of the option, and the message that refuses anything else.
 fn batch(text: &str) -> Result<usize, String> {
-    let value = options(text, "delist", &["batch"])?
-        .first()
-        .map_or("", |pair| pair.1);
+    let value = option(text, "delist", "batch")?;
     value
         .parse::<usize>()
         .ok()

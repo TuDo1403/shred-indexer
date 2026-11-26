@@ -75,7 +75,7 @@ pub trait Plugin<D: Dapp>: Send + 'static {
     /// worker then holds as a full set, as at a start. The default `rolled_back` is `full`, which can name only the
     /// keys the restored state has, so a worker that kept a key only the rolled-back blocks knew would keep it for
     /// good; the reset is what makes it forget. A plugin whose `rolled_back` says what differs from what its workers
-    /// hold (risk) sets this to false and is sent the records alone.
+    /// hold sets this to false and is sent the records alone.
     const RESETS_ON_ROLLBACK: bool = true;
 
     /// The share of the route keys this process follows, told once before the first `note` and the first `full`.

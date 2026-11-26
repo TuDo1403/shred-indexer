@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use alloy::{primitives::B256, sol_types::SolEvent};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, option};
 use risex_abi::{
     RisexEvents::{PerpsFeedsConfigured, SetMarketLock},
     ValueUpdate,
@@ -89,9 +89,7 @@ impl Stale {
 
 /// `max_age_s=<seconds>`, the only option.
 fn max_age_s(text: &str) -> Result<u64, String> {
-    let value = options(text, "stale", &["max_age_s"])?
-        .first()
-        .map_or("", |pair| pair.1);
+    let value = option(text, "stale", "max_age_s")?;
     value
         .parse()
         .map_err(|_| format!("max_age_s={value:?} is not a whole number of seconds"))

@@ -43,3 +43,5 @@ No entry is addressed to `bin/risex-indexer`, `rise-engine`, `rise-plugin` or th
    counts move with it (the stream's Skip path then reads `ShredRaw`).
 4. **Done** (ab99bb5): `shred_parse` is four ways, the `orderer` bench row is gone, `rise-source envelope` is in the table with its
    figures.
+
+Round 2 of `c-verify`: requests 1 (the deletions) and 3 (`parse_frames`) are done, in 30a0ae0; the bench is three ways now.

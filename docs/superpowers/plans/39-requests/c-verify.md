@@ -10,6 +10,7 @@
    `parse_frames`' counts: `crates/dev/risex-gate/src/lib.rs` (`Frame<ShredNoState>`, one line) follows in the same
    change, and the gate's table shows the move. Not done here: it changes the live stream's parse and the equivalence
    tests of the group that owns them. Finding I4 of c-verify, c-ingest's request 1.
+   **Done in round 2** (30a0ae0), by ruling; `parse_frames` reads `Frame<ShredRaw>`.
 2. **`crates/rise/rise-engine` (c-engine): name `BATCH = 32` and `one_worker()` once.** `bin/risex-indexer/src/plugins.rs:27,67` and
    `crates/dev/risex-gate/src/host.rs:17-30` each have them; the gate cannot depend on the binary. Put them in
    `rise_engine::host` (the default batch and the one-worker `SlotOptions`) and both use them. From c-engine's request 3.

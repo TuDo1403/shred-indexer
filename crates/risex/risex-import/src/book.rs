@@ -523,7 +523,9 @@ pub fn import_books(
         |run, values| {
             let orders = decode_orders(run.market, &run.ids, values)?;
             run.orders = run.ids.iter().copied().zip(orders).collect();
-            if let Some((id, _)) = run.orders.iter().find(|(_, order)| order.size_steps == 0) {
+            // The lowest id, so the same storage names the same order.
+            let bare = run.orders.iter().filter(|(_, order)| order.size_steps == 0);
+            if let Some(id) = bare.map(|(id, _)| id).min() {
                 bail!(
                     "market {}: order {id:#x} has a slot bit and no metadata",
                     run.market

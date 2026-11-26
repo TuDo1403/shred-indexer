@@ -16,6 +16,10 @@ use risex_import::{
 use risex_layout::{
     layout::Layout,
     locate::{Step, locate, token_balance_slot},
+    ns::{
+        ACCOUNT_REGISTRY as REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, MARKET_BOOK,
+        PERPS_MARKET, PERPS_ORACLE, PORTFOLIO, TOKEN as TOKEN_NS, TRADING_ACCOUNT,
+    },
     roots::Roots,
 };
 use risex_state::{
@@ -25,17 +29,6 @@ use risex_state::{
     state::{Contracts, CustomFee, FeeTier, Funding, State},
 };
 
-const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
-const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
-const FUNDING_RATE: &str = "risex.storage.perps.market.CompactFundingRate";
-const PORTFOLIO: &str = "risex.storage.perps.portfolio.Portfolio";
-const TOKEN_NS: &str = "risex.storage.shared.token.Token";
-const REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
-const FEE: &str = "risex.storage.shared.fee.Fee";
-const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
-const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
-const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
-const GUARD: &str = "risex.storage.collateral.Guard";
 /// The slot of the token's balance mapping: Circle's USDC keeps it at 9.
 const BALANCES_AT: u64 = 9;
 
@@ -867,4 +860,38 @@ fn the_books_of_all_markets_are_read_in_the_same_rounds() {
             .count()
     };
     assert_eq!(rounds(1), rounds(2));
+}
+
+/// A storage that fails once the books are being read.
+struct FailsOnBooks {
+    inner: MapStorage,
+    orders_manager: Address,
+    reads: usize,
+}
+
+impl Storage for FailsOnBooks {
+    fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
+        if contract == self.orders_manager {
+            self.reads += 1;
+            // The first read of the orders manager is the books' headers; the next is their bitmaps.
+            if self.reads == 2 {
+                eyre::bail!("the node did not answer");
+            }
+        }
+        self.inner.words(contract, slots)
+    }
+}
+
+/// A book that cannot be read because the node failed is not a book the mirror cannot hold: the whole import fails,
+/// where a book that fails on what it holds is reported and left out.
+#[test]
+fn a_storage_error_inside_the_books_fails_the_whole_import() {
+    let f = Fixture::new();
+    let mut storage = FailsOnBooks {
+        inner: MapStorage(f.map.0.clone()),
+        orders_manager: C.orders_manager,
+        reads: 0,
+    };
+    let error = f.import_from(&mut storage).unwrap_err();
+    assert!(format!("{error:#}").contains("did not answer"), "{error:#}");
 }

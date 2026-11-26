@@ -16,6 +16,7 @@ use risex_layout::{
     fields::Slots,
     layout::Layout,
     locate::{Step, locate},
+    ns::{ACCOUNT_REGISTRY as REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT},
     roots::Roots,
 };
 use risex_state::{
@@ -23,8 +24,6 @@ use risex_state::{
     ids::{RestingOrderId, Side},
 };
 
-const MARKET_BOOK: &str = "risex.storage.orderbook.MarketBook";
-const REGISTRY: &str = "risex.storage.shared.account.AccountRegistry";
 const PM: Address = address!("53f10facfc8965750494e6965f5d6da39b41d852");
 const OM: Address = address!("e03c1d5081eb2d0e6bfd62a949c5b12efa44f2cd");
 const AR: Address = address!("00000000000000000000000000000000000000a6");
@@ -457,9 +456,6 @@ async fn rpc_storage_batches_in_hundreds() {
 
 const ORACLE: Address = address!("00000000000000000000000000000000000000a7");
 const STORK: Address = address!("00000000000000000000000000000000000000a8");
-const PERPS_ORACLE: &str = "risex.storage.oracles.Perps";
-const FEEDS: &str = "risex.storage.oracles.Feed";
-const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
 const INDEX_ID: B256 = B256::repeat_byte(1);
 const MARK_ID: B256 = B256::repeat_byte(2);
 const NS: u64 = 1_000_000_000;
@@ -770,4 +766,18 @@ fn a_level_longer_than_the_contract_allows_fails_its_book_naming_the_layout() {
         error.contains("market 1 tick 100") && error.contains("disagree"),
         "{error}"
     );
+}
+
+/// The same storage names the same order when several have no metadata: the lowest id.
+#[test]
+fn several_orders_without_metadata_name_the_lowest_id() {
+    let (f, book) = (Fixture::new(), small_book());
+    let mut map = f.write(&book, 3);
+    f.put(&mut map, &metadata(A2, "sizeSteps"), 0);
+    f.put(&mut map, &metadata(D, "sizeSteps"), 0);
+    let lowest = format!("{:#x}", A2.0.min(D.0));
+    for _ in 0..5 {
+        let error = f.import(&mut map).unwrap_err().to_string();
+        assert!(error.contains(&lowest), "{error}");
+    }
 }

@@ -354,3 +354,48 @@ fn an_unreadable_anchor_is_read_again_by_the_next_build_on_the_handle() {
     snapshot(&path, 19, &[(addr(5), 5)]);
     assert_eq!(again().seeded, 1, "the anchor is read again once it can be");
 }
+
+/// The `index` process makes one build call for its life: an anchor that cannot be read at its first pass is
+/// read again at a later pass of the same call, when the failure was a moment's.
+#[test]
+fn a_running_builder_reads_an_anchor_again_that_it_could_not_read_at_an_earlier_pass() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seal(dir.path(), &unregistered());
+    anchor(dir.path(), 19, &[(addr(5), 5)]);
+    let path = rise_history::anchors_dir(dir.path()).join("19.snap");
+    std::fs::write(&path, b"not a snapshot").expect("damage");
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let builder = scope.spawn(|| build(dir.path(), false, Duration::from_millis(20), &stop));
+        let _guard = StopOnDrop(&stop);
+        // Wait for the first pass: the segment is indexed, the anchor was refused, and the address is pending.
+        let started = Instant::now();
+        loop {
+            let ready = Index::open_read_only(&dir.path().join("index"))
+                .ok()
+                .is_some_and(|i| !i.pending(addr(5)).unwrap_or_default().is_empty());
+            if ready {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "first pass");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        snapshot(&path, 19, &[(addr(5), 5)]);
+        let started = Instant::now();
+        loop {
+            let done = Index::open_read_only(&dir.path().join("index"))
+                .ok()
+                .is_some_and(|i| i.user_of(addr(5)).ok().flatten() == Some(5));
+            if done {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "anchor read again"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(_guard);
+        builder.join().expect("join").expect("build");
+    });
+}

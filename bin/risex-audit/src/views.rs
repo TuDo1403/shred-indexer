@@ -122,6 +122,8 @@ pub struct ViewsReport {
     pub markets_without_mark: u16,
     /// Markets with no order-book mirror.
     pub markets_without_book: u16,
+    /// Books whose pending fills could not be projected, so their chunks are not counted.
+    pub books_unprojectable: u16,
     /// Calls that failed inside a batch and were asked again alone.
     pub calls_asked_alone: u64,
     /// Wall time of `sweep` alone on the loaded state, milliseconds.
@@ -139,6 +141,7 @@ impl ViewsReport {
             || self.market_numbers_different != 0
             || !self.accounts_unknown.is_empty()
             || self.markets_without_book != 0
+            || self.books_unprojectable != 0
             || self.accounts_without_address != 0
             || self.numbers_compared + self.market_numbers_compared == 0
     }
@@ -455,7 +458,12 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     report.unhealthy_isolated_local = unhealthy.len() as u64 - report.unhealthy_local;
     let mut makers = BTreeSet::new();
     for (_, book) in state.books() {
-        for (maker, _) in book.projected_fills().unwrap_or_default() {
+        // A book whose projection fails has an unknown number of pending chunks: counted, and a failure.
+        let Ok(fills) = book.projected_fills() else {
+            report.books_unprojectable += 1;
+            continue;
+        };
+        for (maker, _) in fills {
             report.pending_chunks += 1;
             makers.insert(maker.owner());
         }
@@ -490,5 +498,9 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let text = serde_json::to_string_pretty(&report)?;
     std::fs::write(args.out.join("report.json"), &text)?;
     println!("{text}");
+    // The control passes when the numbers differ: views of another block must not equal the snapshot's.
+    if args.block.is_some() {
+        return Ok(report.numbers_different + report.market_numbers_different != 0);
+    }
     Ok(!report.failed())
 }

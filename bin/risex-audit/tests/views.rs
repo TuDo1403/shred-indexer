@@ -363,6 +363,15 @@ fn views_fails_on_market_numbers_skipped_for_want_of_a_book() {
 }
 
 #[test]
+fn views_fails_on_a_book_whose_pending_fills_could_not_be_projected() {
+    let report = ViewsReport {
+        books_unprojectable: 1,
+        ..clean_report()
+    };
+    assert!(report.failed());
+}
+
+#[test]
 fn views_fails_on_an_account_without_an_address() {
     let report = ViewsReport {
         accounts_without_address: 1,

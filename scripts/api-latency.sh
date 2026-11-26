@@ -13,7 +13,9 @@ PORT=18090 ADDR=127.0.0.1:18090
 start() {
     $BIN api --log "$LOG" --listen "$ADDR" "$@" >"$OUT/server-latency.log" 2>&1 &
     SERVER=$!
-    until curl -fs "http://$ADDR/healthz" >/dev/null 2>&1; do sleep 0.2; done
+    # At most two minutes: a server that died at start would otherwise be waited for forever.
+    for _ in $(seq 600); do curl -fs "http://$ADDR/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
+    curl -fs "http://$ADDR/healthz" >/dev/null 2>&1 || { echo "api-latency: the server did not answer /healthz in 120 s" >&2; exit 1; }
 }
 stop() { kill "$SERVER" 2>/dev/null && wait "$SERVER" 2>/dev/null || true; }
 

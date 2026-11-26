@@ -105,15 +105,8 @@ pub fn users_of(state: &State) -> Vec<u32> {
 
 pub use risex_testkit::scale_mark;
 
-/// A publisher that has published `state`: its market rows and the record of every active account, as a full set
-/// holds them, and what it sent.
-pub fn started(state: &State) -> (risex_risk::Publisher, Vec<risex_risk::RiskItem>) {
-    let mut publisher = risex_risk::Publisher::new();
-    publisher.prime(state);
-    let mut sent = Vec::new();
-    publisher.republish(state, |_| true, &mut sent);
-    (publisher, sent)
-}
+#[allow(unused_imports)] // each test file uses some of what `common` offers
+pub use risex_testkit::publish::started;
 
 /// What `state` touched since it was last asked, noted by `publisher` as a transaction of `block`.
 pub fn note(publisher: &mut risex_risk::Publisher, state: &mut State, block: u64) {

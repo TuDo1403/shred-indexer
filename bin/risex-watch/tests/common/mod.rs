@@ -35,37 +35,11 @@ pub fn wait_until_open(out: &Path) {
     }
 }
 
-/// A publisher that has published `state` whole, and the frames of that start as the host sends them: a reset,
-/// every row and record, a commit at block 0.
-pub fn start(state: &State) -> (Publisher, Vec<Plugged<RiskItem>>) {
-    let mut publisher = Publisher::new();
-    publisher.prime(state);
-    let mut items = Vec::new();
-    publisher.republish(state, |_| true, &mut items);
-    let frames = std::iter::once(Plugged::Reset)
-        .chain(items.into_iter().map(Plugged::Record))
-        .chain([Plugged::Commit(At { block: 0, tx: 0 })])
-        .collect();
-    (publisher, frames)
-}
+pub use risex_testkit::publish::after_tx;
 
-/// The frames of one transaction just applied to `state`, as the host sends them: the doubt if it had a reducer
-/// error, what the publisher publishes, a commit at `at`.
-pub fn after_tx(
-    publisher: &mut Publisher,
-    state: &mut State,
-    errors: bool,
-    at: At,
-) -> Vec<Plugged<RiskItem>> {
-    publisher.note_touched(&state.take_touched(), at.block);
-    let mut items = Vec::new();
-    publisher.flush(state, &mut items);
-    errors
-        .then_some(Plugged::Suspect(at))
-        .into_iter()
-        .chain(items.into_iter().map(Plugged::Record))
-        .chain([Plugged::Commit(at)])
-        .collect()
+/// [`risex_testkit::publish::opening`] at block 0.
+pub fn start(state: &State) -> (Publisher, Vec<Plugged<RiskItem>>) {
+    risex_testkit::publish::opening(state, At { block: 0, tx: 0 })
 }
 
 /// `frame` as the ring carries it: not a commit, whose clock is the caller's.

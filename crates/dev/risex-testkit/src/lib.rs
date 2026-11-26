@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 pub mod one_market;
+pub mod publish;
 
 use std::path::Path;
 

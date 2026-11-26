@@ -9,7 +9,7 @@ use rise_feed::{
 };
 use rise_plugin::{At, Frame as Plugged};
 use risex_dapp::Risex;
-use risex_risk::{Publisher, RING_ID, Risk, RiskItem, Shard};
+use risex_risk::{RING_ID, Risk, RiskItem, Shard};
 use risex_testkit::{reference_units, replay_state};
 use std::path::{Path, PathBuf};
 
@@ -39,10 +39,7 @@ fn dir() -> (tempfile::TempDir, PathBuf) {
 
 /// What a start of the publisher is for the state, as the frames of a full set of `block`.
 fn expected(state: &risex_state::state::State, block: u64) -> Vec<Frame<RiskItem>> {
-    let mut publisher = Publisher::new();
-    publisher.prime(state);
-    let mut items = Vec::new();
-    publisher.republish(state, |_| true, &mut items);
+    let (_, items) = risex_testkit::publish::started(state);
     let commit = Frame::Commit {
         at: At { block, tx: 0 },
         wall_ns: 0,

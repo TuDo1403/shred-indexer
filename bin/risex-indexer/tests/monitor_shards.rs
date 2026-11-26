@@ -15,8 +15,8 @@ use rise_engine::host::{Host, HostReport};
 use rise_plugin::{Keys, Plugin, Route};
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_risk::Risk;
 use risex_risk::Unit;
-use risex_risk::{Publisher, Risk};
 use risex_state::state::State;
 use risex_testkit::{reference_units, scale_mark};
 use risex_views::At;
@@ -249,7 +249,7 @@ fn note(state: &mut Risex, monitor: &mut Monitor, block: &rise_source::Block, tx
 fn shards_with_updates(state: &State, block: &rise_source::Block) -> Vec<[bool; 2]> {
     let mut twin = state.clone();
     twin.report_touched(true);
-    let (mut publisher, _) = started(&twin);
+    let (mut publisher, _) = risex_testkit::publish::started(&twin);
     twin.begin_block(block.timestamp);
     let mut sent_items = Vec::new();
     block
@@ -272,15 +272,6 @@ fn shards_with_updates(state: &State, block: &rise_source::Block) -> Vec<[bool; 
             sent
         })
         .collect()
-}
-
-/// A publisher that has published `state` whole, and what it sent.
-fn started(state: &State) -> (Publisher, Vec<risex_risk::RiskItem>) {
-    let mut publisher = Publisher::new();
-    publisher.prime(state);
-    let mut sent = Vec::new();
-    publisher.republish(state, |_| true, &mut sent);
-    (publisher, sent)
 }
 
 /// Two shard threads, one of them held for `hold` while one transaction is flushed: the report of the run, and

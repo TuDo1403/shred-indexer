@@ -22,7 +22,7 @@ use rise_source::Block;
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
-use risex_risk::{Publisher, RING_ID, RiskItem};
+use risex_risk::{RING_ID, RiskItem};
 use risex_views::At;
 
 struct NoGrids;
@@ -99,10 +99,7 @@ async fn the_full_set_is_of_the_last_multiple_and_holds_the_sealed_records_of_th
         &risex_state::reducer_version(),
     )
     .unwrap();
-    let mut publisher = Publisher::new();
-    publisher.prime(&ended);
-    let mut items = Vec::new();
-    publisher.republish(&ended, |_| true, &mut items);
+    let (_, items) = risex_testkit::publish::started(&ended);
     let commit = Frame::Commit {
         at: At {
             block: START + 6,

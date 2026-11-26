@@ -4363,6 +4363,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "rise-log",
+ "rise-plugin",
  "rise-source",
  "rise-store",
  "risex-risk",

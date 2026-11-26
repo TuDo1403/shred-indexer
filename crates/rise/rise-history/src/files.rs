@@ -25,7 +25,15 @@ pub fn snapshots_dir(dir: &Path) -> PathBuf {
     dir.join("snapshots")
 }
 
-/// Writes `bytes` to `path` whole or not at all, durably (see [`rise_store::write_atomic`]).
+/// The lock around a load and a rewrite of `coverage.json` or `checked.json`: the live run, a replay and an
+/// audit fill may each write them, and a rewrite from a stale load would drop the other's stop or marker.
+/// Held for the rewrite only, so a writer waits for milliseconds.
+fn lock(dir: &Path) -> Result<rise_store::FileLock, HistoryError> {
+    rise_store::FileLock::wait(&dir.join("history.lock"))
+        .map_err(|e| HistoryError::Io(std::io::Error::other(e)))
+}
+
+/// Writes `bytes` to `path` whole or not at all, durably (see [`rise_store::write_atomic`], which also makes the directory).
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
     Ok(rise_store::write_atomic(path, bytes)?)
 }
@@ -56,7 +64,6 @@ pub fn add_anchor<D: Dapp>(dir: &Path, snapshot: &Path) -> Result<u64, HistoryEr
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    fs::create_dir_all(anchors_dir(dir))?;
     write_whole(&kept, &bytes)?;
     Ok(header.block)
 }
@@ -75,7 +82,6 @@ pub fn write_snapshot<S: Serialize>(
     state: &S,
 ) -> Result<PathBuf, HistoryError> {
     let snapshots = snapshots_dir(dir);
-    fs::create_dir_all(&snapshots)?;
     let (_, bytes) = rise_store::encode(reducer, chain_id, block, hash, timestamp, state)?;
     let path = snapshots.join(format!("{block}.snap.zst"));
     write_whole(&path, &zstd::encode_all(&bytes[..], SNAPSHOT_LEVEL)?)?;
@@ -86,6 +92,7 @@ pub fn write_snapshot<S: Serialize>(
 /// recorded for a block stays. `coverage.json` is replaced whole; one that does not parse is an error and
 /// is left as it is.
 pub fn record_stop(dir: &Path, block: u64, cause: &str) -> Result<(), HistoryError> {
+    let _held = lock(dir)?;
     let coverage = Coverage::load(dir)?;
     if coverage.has_stop(block) {
         return Ok(());
@@ -111,12 +118,12 @@ pub(crate) fn read_checked(dir: &Path) -> BTreeMap<u64, u64> {
 
 /// Sets the marker of `anchor` to `block`, keeping the others.
 pub(crate) fn write_checked(dir: &Path, anchor: u64, block: u64) -> Result<(), HistoryError> {
+    let _held = lock(dir)?;
     let mut marks = read_checked(dir);
     marks.insert(anchor, block);
     let bytes = serde_json::to_vec_pretty(&marks).map_err(|error| HistoryError::Coverage {
         path: snapshots_dir(dir).join("checked.json"),
         why: error.to_string(),
     })?;
-    fs::create_dir_all(snapshots_dir(dir))?;
     write_whole(&snapshots_dir(dir).join("checked.json"), &bytes)
 }

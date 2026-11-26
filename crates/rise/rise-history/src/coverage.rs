@@ -54,7 +54,6 @@ pub(crate) fn coverage_path(dir: &Path) -> PathBuf {
 
 /// Writes the stops where `coverage.json` is read from, whole or not at all.
 pub(crate) fn write_stops(dir: &Path, stops: &[Stop]) -> Result<(), HistoryError> {
-    fs::create_dir_all(dir)?;
     let text = serde_json::to_vec_pretty(&File {
         stops: stops.to_vec(),
     })

@@ -150,3 +150,23 @@ fn two_stops_for_one_block_are_an_error() {
     with_stops(dir.path(), &[(150, "one"), (150, "two")]);
     assert!(Coverage::load(dir.path()).is_err());
 }
+
+/// Writers that load, add a stop and rewrite at once lose none of them, and leave a file that parses.
+#[test]
+fn concurrent_stops_are_all_kept() {
+    let dir = dir_with_anchors(&[100]);
+    let writers: Vec<_> = (0..4u64)
+        .map(|w| {
+            let path = dir.path().to_path_buf();
+            std::thread::spawn(move || {
+                for i in 0..25 {
+                    record_stop(&path, 200 + w * 25 + i, "x").unwrap();
+                }
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    assert_eq!(Coverage::load(dir.path()).unwrap().stops().len(), 100);
+}

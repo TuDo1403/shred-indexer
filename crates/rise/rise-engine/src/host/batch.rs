@@ -81,12 +81,13 @@ impl Batch {
         (self.last, received, self.failed.take())
     }
 
-    /// The flush is done: what each transaction waited for it.
-    pub(super) fn end_flush(&mut self) {
+    /// The flush is done at `now`: what each transaction waited for it.
+    pub(super) fn end_flush(&mut self, now: Instant) {
         for (noted, received) in self.noted.drain(..) {
-            self.delay.record(noted.elapsed());
+            self.delay.record(now.saturating_duration_since(noted));
             if let Some(received) = received {
-                self.detected.record(received.elapsed());
+                self.detected
+                    .record(now.saturating_duration_since(received));
             }
         }
     }
@@ -129,7 +130,7 @@ mod tests {
         assert!(batch.note(now, None, at(2), true));
         let (last, received, failed) = batch.begin_flush();
         assert_eq!((last, received, failed), (at(2), Some(now), Some(at(1))));
-        batch.end_flush();
+        batch.end_flush(Instant::now());
         assert!(batch.is_empty());
         assert_eq!(batch.begin_flush().2, None);
         assert_eq!(batch.figures().0, 2);

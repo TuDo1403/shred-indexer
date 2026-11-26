@@ -613,7 +613,9 @@ where
             let Runner::Thread(remote) = &mut self.workers[index] else {
                 continue;
             };
-            if !remote.health.due(Instant::now()) {
+            // The clock is read only for a worker that is behind.
+            if !matches!(remote.health, Health::Behind { .. }) || !remote.health.due(Instant::now())
+            {
                 continue;
             }
             match remote.to.try_send(ToWorker::Frame(Frame::Reset)) {

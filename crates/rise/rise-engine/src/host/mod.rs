@@ -432,7 +432,7 @@ impl<D: Dapp> Host<D> {
         for slot in &mut self.slots {
             slot.publish(state, Step::Flush { failed }, cx);
         }
-        self.batch.end_flush();
+        self.batch.end_flush(Instant::now());
         self.recover(state, at, self.trust.suspect());
     }
 

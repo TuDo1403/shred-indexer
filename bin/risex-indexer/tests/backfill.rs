@@ -350,3 +350,25 @@ async fn a_standing_run_fills_a_new_gap_before_the_old_ones() {
     assert!(first_new < first_old, "{order:?}");
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 189)]);
 }
+
+/// One sealed segment with a ruined head stopped every backfill with an error naming it, though the gap it leaves is
+/// what a backfill is for: the listing leaves it out, and the pass writes the range again, under the same name.
+#[tokio::test(start_paused = true)]
+async fn a_segment_with_a_ruined_head_is_a_gap_and_is_filled_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = config(dir.path(), versions(ONE), 100, 129);
+    run(&c, |n| async move { Ok(fake(n)) }, never())
+        .await
+        .unwrap();
+    let ruined = dir.path().join("segments/110-119.rxl");
+    std::fs::write(&ruined, b"ruined").unwrap();
+    assert!(Reader::open(dir.path()).is_err());
+    let report = run(&c, |n| async move { Ok(fake(n)) }, never())
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.segments, report.blocks, report.failed_segments),
+        (1, 10, 0)
+    );
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 129)]);
+}

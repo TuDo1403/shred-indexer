@@ -185,7 +185,16 @@ where
 
 /// The blocks the log lacks in the configured span, as listed now.
 fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
-    let coverage = Reader::open(&config.log)?.coverage();
+    // A sealed segment with a damaged head or the wrong name is left out of the listing, and its range is a gap here,
+    // which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
+    let (reader, damaged) = Reader::open_lenient(&config.log)?;
+    for path in &damaged {
+        warn!(
+            path = %path.display(),
+            "a sealed segment has a damaged head or the wrong name and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
+        );
+    }
+    let coverage = reader.coverage();
     let ceiling = match (config.ceiling, coverage.last()) {
         (Some(ceiling), _) => ceiling,
         (None, Some(&(_, last))) => last,

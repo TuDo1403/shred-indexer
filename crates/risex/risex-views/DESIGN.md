@@ -32,8 +32,8 @@ to `rise_plugin::At`), `alloy` and `serde`; `risex-risk` (the monitor), `risex-i
 - **Which markets are legs** is found three ways. `account_view` asks every market for a position or an order and
   counts a market without a book as a leg of every account; `sweep` makes one pass over balances, positions and each
   book's orders, projects each book's pending fills once, and adds the bookless markets to every account; the monitor's
-  record asks every market for a position and the book's owner index, a bookless market being a leg only with a
-  position, since its table says which have no book.
+  record asks the markets `State::user_markets` names for a position and the book's orders, a bookless market being a
+  leg only with a position, since its table says which have no book.
 - **`Unknown`** is `NoMark`, `NoBook`, `NoGaps`, `Projection` or `Credit`: in a view the leg's `facts` and the account's
   `total`, `balances` and `cross_health` are `None`.
 

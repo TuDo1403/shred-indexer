@@ -14,14 +14,14 @@ pass, on the machine at hand, for looking at a change while working, not for dec
 | `risex-risk` `monitor` | the publisher and a shard for mark moves, one tick, one account, a start and the full pass, at 1, 4 and 16 times the accounts | the replay's start state |
 | `risex-risk` `risk`; `risex-views` `views` | one account's record and verdicts; the account and market views | the replay's start state |
 | `risex-indexer` `width` | the monitor on 1, 2, 4 and 8 shards over 16 times the accounts | the replay's start state |
-| `rise-source` `shred_parse` | one frame into a `Shred`, three ways | `benches/frames/frames.jsonl` (200 frames) |
-| `rise-order` `orderer` | shreds then seals through the orderer, per transaction | `fixtures/replay` |
+| `rise-source` `shred_parse` | one frame into a `Shred`, four ways | `benches/frames/frames.jsonl` (200 frames) |
+| `rise-source` `envelope` | `parse_envelope` of one recorded block (651 allocations and 124 us, from 8,331 and 337 us) | `fixtures/26708390.json` |
 | `risex-abi` `decode` | decode per log | `fixtures/26708390.json` |
 | `rise-log` `codec` | the log's record codec | generated |
 
 ## 2. The gate (CI, every pull request)
 
-`crates/dev/risex-gate` holds eighteen cases (`crates/dev/risex-gate/DESIGN.md`), each a whole pass over a committed input on one thread (`host_shred` on several: its allocations are not exact). Two
+`crates/dev/risex-gate` holds eighteen cases (`crates/dev/risex-gate/DESIGN.md`), each a whole pass over a committed input, on the calling thread but `host_shred`, which starts six workers (its allocations are not exact). Two
 counters, run on the merge base and on the head in one job, with the state's hash seeds fixed (`--cfg gate_fixed_hash`):
 
 - **Instructions** (`gungraun`, Valgrind, Linux only): immune to the load of the runner.
@@ -40,8 +40,8 @@ time: `scripts/check-loc.sh` (source lines may not rise without `Lines-Added: <n
 commit that says `Move: yes`, against its parent (a move is only a move). Run the gate by hand with `scripts/gate-run.sh out.json` (instructions on Linux
 only) and `scripts/check-gate.sh base.json head.json <base>..HEAD`.
 
-What it does not gate: live latency (section 3), anything with a second thread (the allocation counts are per process, so every case
-runs on the calling thread), and, on macOS, the Valgrind half.
+What it does not gate: live latency (section 3), anything with a second thread (the allocation counts are per process, so only `host_shred` runs
+more than one, and its allocations are not gated as exact), and, on macOS, the Valgrind half.
 
 ## 3. The live protocol (a quiet machine, by hand)
 
@@ -67,8 +67,9 @@ why each is there:
 5. **1,200 s per round, three rounds, the launch order rotated.** One window is one sample of the hour; three show whether the effect
    stays the same way round. The verdict per metric and percentile is a difference only when every valid round shows it in the same
    direction; otherwise "no difference shown".
-6. **A quiet machine and link.** The script refuses to start above a one-minute load of 3 or when one `eth_blockNumber` takes more than
-   0.3 s (`--force` overrides both and records that it did). Check that no other benchmark is running (`pgrep -fl "shred-indexer|risex-audit"`)
+6. **A quiet machine and link.** The first round refuses to start above a one-minute load of 3 or when one `eth_blockNumber` takes more than
+   0.3 s; each later round waits for up to 30 minutes for both to fall (the four processes of the round before leave the load up), and
+   refuses then (`--force` overrides both and records that it did, with the last figures). Check that no other benchmark is running (`pgrep -fl "shred-indexer|risex-audit"`)
    and say the load in the audit document.
 7. **A claimed gain that does not show is reverted**, and the audit document keeps the numbers.
 

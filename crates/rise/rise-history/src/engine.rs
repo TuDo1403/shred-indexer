@@ -3,7 +3,7 @@
 use std::{
     collections::VecDeque,
     fs,
-    io::Read,
+    io::{self, Read},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -209,7 +209,7 @@ impl<D: Dapp> History<D> {
         let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
         let mut prefix = Vec::new();
         let read = fs::File::open(&path)
-            .and_then(zstd::Decoder::new)
+            .and_then(|file| zstd::Decoder::with_buffer(io::BufReader::with_capacity(8192, file)))
             .and_then(|decoder| {
                 decoder
                     .take(rise_store::HEADER_PREFIX as u64)

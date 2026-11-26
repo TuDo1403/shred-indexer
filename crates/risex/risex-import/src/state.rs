@@ -18,10 +18,11 @@ use risex_layout::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
         decode_position, decode_token_balance, signed,
     },
-    locate::{Step, address_set_contains, locate, token_balance_slot},
+    fields::Slots,
+    locate::{Step, address_set_values, locate, token_balance_slot},
     ns::{
-        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, MARKET_BOOK, PERPS_MARKET,
-        PORTFOLIO, TOKEN, TRADING_ACCOUNT, key,
+        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, PERPS_MARKET, PORTFOLIO, TOKEN,
+        key,
     },
 };
 use risex_state::{
@@ -34,19 +35,13 @@ use tracing::{info, warn};
 use url::Url;
 
 use crate::{
+    book::{BookHeader, book_headers, import_books},
     import::{
-        ImportCtx, Route, RpcStorage, Storage, import_book, import_oracle, members,
-        oracle_market_count, user_count,
+        ImportCtx, Route, RpcStorage, Storage, import_oracle, members, narrow, oracle_market_count,
+        user_count, words,
     },
-    reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT, is_untrusted},
+    reader::is_untrusted,
 };
-
-/// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
-/// costs. It is a whole wave of the override route's calls (50,000 slots, 16 in flight), because the calls
-/// of this helper run one after another: asking for fewer leaves calls in flight idle. A failure then costs
-/// about ten seconds of reads on the override route; on the batch route it redoes up to 8,000 batches, which
-/// is minutes, and is rare, since each batch is already tried four times before the call fails.
-pub const CHUNK: usize = OVERRIDE_CHUNK * OVERRIDE_CONCURRENT;
 
 /// Where the state lives and what cannot be enumerated from storage.
 #[derive(Debug, Clone, Copy)]
@@ -115,42 +110,11 @@ impl ImportReport {
     }
 }
 
-/// Fails on a storage error and remembers that it did: a book whose import failed because the node did
-/// not answer is not a book the mirror cannot hold.
-struct Tracked<'a, S> {
-    inner: &'a mut S,
-    failed: bool,
-}
-
-impl<S: Storage> Storage for Tracked<'_, S> {
-    fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
-        let words = self.inner.words(contract, slots);
-        self.failed |= words.is_err();
-        words
-    }
-}
-
 /// The slot holding the member at `path`.
 fn slot(ctx: &ImportCtx<'_>, namespace: &str, path: &[Step<'_>]) -> eyre::Result<U256> {
     locate(ctx.roots, ctx.layout, namespace, path)
         .map(|at| at.slot)
         .ok_or_else(|| eyre!("the layout has no {namespace} member at {path:?}"))
-}
-
-/// The words at `slots`, in order.
-fn words(storage: &mut impl Storage, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
-    let mut words = Vec::with_capacity(slots.len());
-    for chunk in slots.chunks(CHUNK) {
-        let read = storage.words(contract, chunk)?;
-        ensure!(
-            read.len() == chunk.len(),
-            "asked for {} storage words, got {}",
-            chunk.len(),
-            read.len()
-        );
-        words.extend(read);
-    }
-    Ok(words)
 }
 
 /// The two words of each fee tier of the perps protocol in `map`, decoded.
@@ -181,341 +145,413 @@ fn fee_tiers(
         .collect())
 }
 
+/// The state being read, and what each phase of the import needs of the ones before it.
+struct Import<'a, S> {
+    storage: &'a mut S,
+    ctx: &'a BootstrapCtx<'a>,
+    slots: Slots<'a>,
+    /// The registry's counter: user ids run from 1 to this.
+    users: u32,
+    /// The headers of the books of the markets, each of which has a market in `state`.
+    books: Vec<BookHeader>,
+    state: State,
+    report: ImportReport,
+}
+
 /// Reads every field of [`State`] at the storage's block.
 ///
 /// Positions are found by the second position word of every (market, user): leverage and margin mode
 /// outlive a flat position, and both live there. A position whose second word is zero (opened before the
 /// market's first funding settlement, with no leverage set) is found through the account's active-market
 /// bitmaps instead. The first word and the gaps are read only for the accounts found either way.
-#[expect(
-    clippy::too_many_lines,
-    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
-)]
+///
+/// Fails when what storage holds is not what the layout says (a market with no quote token, a token the manager
+/// lists and the config does not, a count no deployment has), naming what disagrees.
 pub fn import_state(
     storage: &mut impl Storage,
     ctx: &BootstrapCtx<'_>,
 ) -> eyre::Result<(State, ImportReport)> {
-    let (import, c) = (&ctx.import, &ctx.contracts);
-    let pm = import.perps_manager;
-    let mut state = State::new(*c);
-    let mut report = ImportReport::default();
-    let key32 = |n: u32| B256::from(U256::from(n));
-
-    // 1. The registry: ids run from 1 to the counter; the addresses are packed end to end, 20 bytes each,
-    //    big-endian across consecutive words (`LibPackedAddressVector`).
-    let users = user_count(storage, import)?;
-    report.users = users;
-    let packed = (0..(users as usize * 20).div_ceil(32))
-        .map(|index| {
-            let path = [Step::Member("s_packedAddresses"), key(index as u64)];
-            slot(import, ACCOUNT_REGISTRY, &path)
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
-    let stream: Vec<u8> = words(storage, import.account_registry, &packed)?
-        .iter()
-        .flat_map(|word| word.to_be_bytes::<32>())
-        .collect();
-    for (user, account) in (1..=users).zip(stream.chunks_exact(20)) {
-        let account = Address::from_slice(account);
-        ensure!(
-            !account.is_zero(),
-            "user id {user} has no address in the registry"
-        );
-        state.register(account, user);
-    }
-
-    // 2. Markets: config and open interest, funding, and the book's grid.
-    let count = oracle_market_count(storage, import, c.oracle)?;
-    // One word of an active-market bitmap covers ids 0 to 255.
-    ensure!(count < 256, "{count} markets: more than one bitmap word");
-    let market_slots = (1..=count)
-        .flat_map(|market| {
-            let base = [Step::Member("marketById"), key(market.into())];
-            let config = |name| [&base[..], &[Step::Member("config"), Step::Member(name)]].concat();
-            [
-                config("quote"),
-                config("stepSize"),
-                [&base[..], &[Step::Member("openInterest")]].concat(),
-            ]
-            .map(|path| slot(import, PERPS_MARKET, &path))
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
-    let market_words = words(storage, pm, &market_slots)?;
-    let funding_slots = (1..=count)
-        .map(|market| {
-            let path = [
-                Step::Member("marketState"),
-                key(market.into()),
-                Step::Member("accumulated"),
-            ];
-            slot(import, FUNDING_RATE, &path)
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
-    let funding_words = words(storage, c.funding, &funding_slots)?;
-    let grid_paths: Vec<Vec<Step<'_>>> = (1..=count)
-        .flat_map(|market| {
-            ["stepSize", "stepPrice"].map(|name| {
-                vec![
-                    Step::Scope(pm),
-                    Step::Member("bookByMarketId"),
-                    key(market.into()),
-                    Step::Member("queue"),
-                    Step::Member("config"),
-                    Step::Member(name),
-                ]
-            })
-        })
-        .collect();
-    let grids = members(
-        storage,
-        import,
-        import.orders_manager,
-        MARKET_BOOK,
-        &grid_paths,
-    )?;
-    let mut markets = Vec::new();
-    for (((market, config), funding), grid) in (1..=count)
-        .zip(market_words.chunks_exact(3))
-        .zip(&funding_words)
-        .zip(grids.chunks_exact(2))
-    {
-        let mut imported = decode_market(config[0], config[1], config[2]);
-        // An id the perps manager never opened has no quote token.
-        if imported.quote_token.is_zero() {
-            continue;
-        }
-        // The matching engine works on the book's grid and the fill formulas on the market's. A book on
-        // another grid cannot be mirrored beside this market: it is not imported, and the market is
-        // reduced from the fill events alone.
-        if grid[0] != U256::from(imported.step_size) {
-            let why = format!(
-                "the book's step size {} is not the market config's {}",
-                grid[0], imported.step_size
-            );
-            report.books_failed.push((market, why));
-        } else if grid[1] != U256::from(imported.step_price) {
-            let why = format!(
-                "the book's step price {} is not the market config's {}",
-                grid[1], imported.step_price
-            );
-            report.books_failed.push((market, why));
-        }
-        imported.funding = decode_funding(*funding);
-        state.set_market(market, imported);
-        markets.push(market);
-    }
-    report.markets = markets.len() as u16;
-
-    // 3. Positions and gaps.
-    let account_slot = |market: u16, user: u32, part: &'static str, member: &'static str| {
-        let path = [
-            Step::Member("tradingAccountByMarketId"),
-            key(market.into()),
-            key(user.into()),
-            Step::Member(part),
-            Step::Member(member),
-        ];
-        slot(import, TRADING_ACCOUNT, &path)
+    let slots = Slots {
+        roots: ctx.import.roots,
+        layout: ctx.import.layout,
+        perps_manager: ctx.import.perps_manager,
+        collateral_manager: ctx.contracts.collateral_manager,
     };
-    let pairs: Vec<(u16, u32)> = markets
-        .iter()
-        .flat_map(|market| (1..=users).map(|user| (*market, user)))
-        .collect();
-    let second = pairs
-        .iter()
-        .map(|(market, user)| account_slot(*market, *user, "position", "lastFundingPayment"))
-        .collect::<eyre::Result<Vec<_>>>()?;
-    let second = words(storage, pm, &second)?;
-    let bitmap_slots = (1..=users)
-        .flat_map(|user| {
-            ["crossMarkets", "isolatedMarkets"].map(|mode| {
-                let path = [
-                    Step::Member("portfolioByUserId"),
-                    key(user.into()),
-                    Step::Member(mode),
-                    Step::Member("map"),
-                    key(0),
-                ];
-                slot(import, PORTFOLIO, &path)
-            })
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
-    let active: Vec<U256> = words(storage, pm, &bitmap_slots)?
-        .chunks_exact(2)
-        .map(|modes| modes[0] | modes[1])
-        .collect();
-    let held: Vec<(u16, u32, U256)> = pairs
-        .into_iter()
-        .zip(second)
-        .filter(|((market, user), second)| {
-            !second.is_zero() || active[*user as usize - 1].bit(usize::from(*market))
-        })
-        .map(|((market, user), second)| (market, user, second))
-        .collect();
-    let rest = held
-        .iter()
-        .flat_map(|(market, user, _)| {
-            [
-                account_slot(*market, *user, "position", "size"),
-                account_slot(*market, *user, "restingGaps", "bid"),
-            ]
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
-    let rest = words(storage, pm, &rest)?;
-    for ((market, user, second), rest) in held.into_iter().zip(rest.chunks_exact(2)) {
-        let position = decode_position(rest[0], second);
-        if position != Position::default() {
-            report.positions += 1;
-            report.nonzero_positions += u64::from(position.size != 0);
-            state.set_position(market, user, position);
-        }
-        if !rest[1].is_zero() {
-            report.gaps += 1;
-            state.seed_gaps(market, user, decode_gaps(rest[1]));
-        }
-    }
+    let mut import = Import {
+        storage,
+        ctx,
+        slots,
+        users: 0,
+        books: Vec::new(),
+        state: State::new(ctx.contracts),
+        report: ImportReport::default(),
+    };
+    import.registry()?;
+    import.markets()?;
+    import.positions()?;
+    import.collateral()?;
+    import.fees()?;
+    import.oracle_and_books()?;
+    Ok((import.state, import.report))
+}
 
-    // 4. Collateral balances.
-    for (token, decimals) in ctx.tokens {
-        state.set_token_decimals(*token, *decimals);
-        let slots = (1..=users)
-            .map(|user| {
-                let path = [
-                    Step::Member("balance"),
-                    Step::Key(token.into_word()),
-                    key(user.into()),
-                ];
-                slot(import, TOKEN, &path)
+impl<S: Storage> Import<'_, S> {
+    /// The registry: ids run from 1 to the counter; the addresses are packed end to end, 20 bytes each,
+    /// big-endian across consecutive words (`LibPackedAddressVector`).
+    fn registry(&mut self) -> eyre::Result<()> {
+        let import = &self.ctx.import;
+        self.users = user_count(self.storage, import)?;
+        self.report.users = self.users;
+        let packed = (0..(self.users as usize * 20).div_ceil(32))
+            .map(|index| {
+                let path = [Step::Member("s_packedAddresses"), key(index as u64)];
+                slot(import, ACCOUNT_REGISTRY, &path)
             })
             .collect::<eyre::Result<Vec<_>>>()?;
-        for (user, word) in (1..=users).zip(words(storage, c.collateral_manager, &slots)?) {
-            if !word.is_zero() {
-                report.balances += 1;
-                state.set_balance(*token, user, decode_balance(word));
-            }
+        let stream: Vec<u8> = words(self.storage, import.account_registry, &packed)?
+            .iter()
+            .flat_map(|word| word.to_be_bytes::<32>())
+            .collect();
+        for (user, account) in (1..=self.users).zip(stream.chunks_exact(20)) {
+            let account = Address::from_slice(account);
+            ensure!(
+                !account.is_zero(),
+                "user id {user} has no address in the registry"
+            );
+            self.state.register(account, user);
         }
+        Ok(())
     }
 
-    // 4b. The collateral manager's balance of each token, which is the TVL, and the limits derived from it: the
-    //     keeper's policy and the manager's global bucket (the per-token buckets are not held).
-    for (token, _) in ctx.tokens {
-        let (_, mapping) = ctx
-            .balance_slots
+    /// Markets `1..=marketCount` of the perps manager: config and open interest, funding, and the book's grid. Every
+    /// one has a quote token, so one that reads none is storage the layout does not describe.
+    fn markets(&mut self) -> eyre::Result<()> {
+        let (ctx, pm) = (self.ctx, self.ctx.import.perps_manager);
+        let (import, c) = (&ctx.import, &ctx.contracts);
+        let count = members(
+            self.storage,
+            import,
+            pm,
+            PERPS_MARKET,
+            [[Step::Member("marketCount")]],
+        )?[0];
+        let count: u16 = narrow(count, "the perps manager's marketCount")?;
+        // One word of an active-market bitmap covers ids 0 to 255.
+        ensure!(count < 256, "{count} markets: more than one bitmap word");
+        let ids: Vec<u16> = (1..=count).collect();
+        let market_slots = ids
             .iter()
-            .find(|(held, _)| held == token)
-            .ok_or_else(|| eyre!("the config gives no balance slot for token {token}"))?;
-        let at = token_balance_slot(c.collateral_manager, *mapping);
-        let word = words(storage, *token, &[at])?[0];
-        state.set_manager_balance(*token, decode_token_balance(word));
-        // The keeper sums the tokens the manager lists, not every one the config follows.
+            .map(|market| {
+                self.slots
+                    .market(*market)
+                    .ok_or_else(|| eyre!("the layout has no market config for market {market}"))
+            })
+            .collect::<eyre::Result<Vec<_>>>()?
+            .concat();
+        let market_words = words(self.storage, pm, &market_slots)?;
+        let funding_slots = ids
+            .iter()
+            .map(|market| {
+                let path = [
+                    Step::Member("marketState"),
+                    key((*market).into()),
+                    Step::Member("accumulated"),
+                ];
+                slot(import, FUNDING_RATE, &path)
+            })
+            .collect::<eyre::Result<Vec<_>>>()?;
+        let funding_words = words(self.storage, c.funding, &funding_slots)?;
+        let headers = book_headers(self.storage, import, &ids)?;
+        for (((market, config), funding), header) in ids
+            .iter()
+            .zip(market_words.chunks_exact(3))
+            .zip(&funding_words)
+            .zip(headers)
+        {
+            let mut imported = decode_market(config[0], config[1], config[2]);
+            ensure!(
+                !imported.quote_token.is_zero(),
+                "market {market} of the {count} the perps manager counts has no quote token: the layout and the deployment disagree"
+            );
+            // The matching engine works on the book's grid and the fill formulas on the market's. A book on
+            // another grid cannot be mirrored beside this market: it is not imported, and the market is
+            // reduced from the fill events alone.
+            let (step_size, step_price) = (imported.step_size, imported.step_price);
+            if header.step_size != U256::from(step_size) {
+                let why = format!(
+                    "the book's step size {} is not the market config's {step_size}",
+                    header.step_size
+                );
+                self.report.books_failed.push((*market, why));
+            } else if header.step_price != U256::from(step_price) {
+                let why = format!(
+                    "the book's step price {} is not the market config's {step_price}",
+                    header.step_price
+                );
+                self.report.books_failed.push((*market, why));
+            } else {
+                self.books.push(header);
+            }
+            imported.funding = decode_funding(*funding);
+            self.state.set_market(*market, imported);
+        }
+        self.report.markets = count;
+        Ok(())
+    }
+
+    /// The market ids of the state.
+    fn market_ids(&self) -> Vec<u16> {
+        (1..=self.report.markets).collect()
+    }
+
+    /// Positions and gaps.
+    fn positions(&mut self) -> eyre::Result<()> {
+        let (ctx, users, pm) = (self.ctx, self.users, self.ctx.import.perps_manager);
+        let missing = |what: &str, market: u16, user: u32| {
+            eyre!("the layout has no {what} for market {market}, user {user}")
+        };
+        let pairs: Vec<(u16, u32)> = self
+            .market_ids()
+            .into_iter()
+            .flat_map(|market| (1..=users).map(move |user| (market, user)))
+            .collect();
+        let second = pairs
+            .iter()
+            .map(|(market, user)| {
+                self.slots
+                    .position_funding(*market, *user)
+                    .ok_or_else(|| missing("position", *market, *user))
+            })
+            .collect::<eyre::Result<Vec<_>>>()?;
+        let second = words(self.storage, pm, &second)?;
+        let bitmap_slots = (1..=users)
+            .flat_map(|user| {
+                ["crossMarkets", "isolatedMarkets"].map(|mode| {
+                    let path = [
+                        Step::Member("portfolioByUserId"),
+                        key(user.into()),
+                        Step::Member(mode),
+                        Step::Member("map"),
+                        key(0),
+                    ];
+                    slot(&ctx.import, PORTFOLIO, &path)
+                })
+            })
+            .collect::<eyre::Result<Vec<_>>>()?;
+        let active: Vec<U256> = words(self.storage, pm, &bitmap_slots)?
+            .chunks_exact(2)
+            .map(|modes| modes[0] | modes[1])
+            .collect();
+        let held: Vec<(u16, u32, U256)> = pairs
+            .into_iter()
+            .zip(second)
+            .filter(|((market, user), second)| {
+                !second.is_zero() || active[*user as usize - 1].bit(usize::from(*market))
+            })
+            .map(|((market, user), second)| (market, user, second))
+            .collect();
+        let rest = held
+            .iter()
+            .map(|(market, user, _)| {
+                let size = self.slots.position(*market, *user).map(|slots| slots[0]);
+                let gaps = self.slots.gaps(*market, *user);
+                Ok([
+                    size.ok_or_else(|| missing("position", *market, *user))?,
+                    gaps.ok_or_else(|| missing("resting gaps", *market, *user))?,
+                ])
+            })
+            .collect::<eyre::Result<Vec<_>>>()?
+            .concat();
+        let rest = words(self.storage, pm, &rest)?;
+        for ((market, user, second), rest) in held.into_iter().zip(rest.chunks_exact(2)) {
+            let position = decode_position(rest[0], second);
+            if position != Position::default() {
+                self.report.positions += 1;
+                self.report.nonzero_positions += u64::from(position.size != 0);
+                self.state.set_position(market, user, position);
+            }
+            if !rest[1].is_zero() {
+                self.report.gaps += 1;
+                self.state.seed_gaps(market, user, decode_gaps(rest[1]));
+            }
+        }
+        Ok(())
+    }
+
+    /// Collateral balances; then the collateral manager's balance of each token, which is the TVL, and the limits
+    /// derived from it: the keeper's policy and the manager's global bucket (the per-token buckets are not held).
+    ///
+    /// The keeper sums the tokens the manager lists, so the list is read whole: a listed token the config lacks
+    /// has balances this import would miss and a balance the TVL would, and is refused.
+    fn collateral(&mut self) -> eyre::Result<()> {
+        let (ctx, users) = (self.ctx, self.users);
+        let (import, c) = (&ctx.import, &ctx.contracts);
         let set = slot(
             import,
             TOKEN,
             &[Step::Member("supportedTokens"), Step::Member("_spacer")],
         )?;
-        let listed = address_set_contains(set, *token, |at| {
-            words(storage, c.collateral_manager, &[at]).map(|read| read[0])
+        let listed = address_set_values(set, |slots| {
+            words(self.storage, c.collateral_manager, slots)
         })?;
-        state.set_token_supported(*token, listed);
-    }
-    report.manager_tvl = state
-        .manager_tvl()
-        .ok_or_else(|| eyre!("the collateral manager's balances do not sum"))?;
-    let policy = [
-        "tokenCapBps",
-        "globalCapBps",
-        "tokenWindowBlocks",
-        "globalWindowBlocks",
-    ]
-    .map(|name| vec![Step::Member("policy"), Step::Member(name)]);
-    let policy = members(
-        storage,
-        import,
-        c.collateral_limit_keeper,
-        LIMIT_KEEPER,
-        &policy,
-    )?;
-    // `members` cut each one to its width: the casts keep what is there.
-    state.set_limit_policy(Policy {
-        token_cap_bps: policy[0].to(),
-        global_cap_bps: policy[1].to(),
-        token_window_blocks: policy[2].to(),
-        global_window_blocks: policy[3].to(),
-    });
-    let bucket = ["capacity", "refillPerBlock", "enabled"]
-        .map(|name| vec![Step::Member("globalBucket"), Step::Member(name)]);
-    let bucket = members(storage, import, c.collateral_manager, GUARD, &bucket)?;
-    state.set_global_bucket(Bucket {
-        capacity: bucket[0].to(),
-        refill_per_block: bucket[1].to(),
-        enabled: !bucket[2].is_zero(),
-    });
-
-    // 5. Fee tiers of the perps protocol.
-    let defaults = ["defaultMakerFeeBps", "defaultTakerFeeBps"]
-        .map(|name| vec![Step::Scope(pm), Step::Member(name)]);
-    let defaults = members(storage, import, c.fee_manager, FEE, &defaults)?;
-    state.set_default_fees(signed(defaults[0], 2) as i16, signed(defaults[1], 2) as i16);
-    let unset = FeeTier::default();
-    let keys: Vec<B256> = markets
-        .iter()
-        .map(|market| key32((*market).into()))
-        .collect();
-    for (market, tier) in markets
-        .iter()
-        .zip(fee_tiers(storage, ctx, "marketFeeTiers", &keys)?)
-    {
-        if tier != unset {
-            report.fee_tiers += 1;
-            state.set_market_fee_tier(*market, tier);
-        }
-    }
-    let keys: Vec<B256> = (1..=users).map(key32).collect();
-    for (user, tier) in (1..=users).zip(fee_tiers(storage, ctx, "feeTiers", &keys)?) {
-        if tier != unset {
-            report.fee_tiers += 1;
-            state.set_fee_tier(user, tier);
-        }
-    }
-    let keys: Vec<B256> = ctx.relayers.iter().map(Address::into_word).collect();
-    for (relayer, tier) in
-        ctx.relayers
+        if let Some(token) = listed
             .iter()
-            .zip(fee_tiers(storage, ctx, "relayerFeeTiers", &keys)?)
-    {
-        if tier != unset {
-            report.fee_tiers += 1;
-            report.relayers += 1;
-            state.set_relayer_fee_tier(*relayer, tier);
-        }
-    }
-
-    // 6. The oracle, then each market's book. Every gap a market holds was read above where one can
-    //    matter, so an account without an entry has none.
-    *state.oracle_mut() = import_oracle(storage, import, c.oracle, c.stork, count)?;
-    for market in markets {
-        state.set_gaps_complete(market);
-        if report
-            .books_failed
-            .iter()
-            .any(|(failed, _)| *failed == market)
+            .find(|token| ctx.tokens.iter().all(|(known, _)| known != *token))
         {
-            continue;
+            return Err(eyre!(
+                "the collateral manager lists token {token}, which the config's [tokens] does not: \
+                 its decimals and balance slot are a config release"
+            ));
         }
-        let mut tracked = Tracked {
-            inner: &mut *storage,
-            failed: false,
-        };
-        match import_book(&mut tracked, import, market) {
-            Ok(book) => {
-                report.books += 1;
-                state.set_book(market, book);
+        for (token, decimals) in ctx.tokens {
+            self.state.set_token_decimals(*token, *decimals);
+            let slots = (1..=users)
+                .map(|user| {
+                    self.slots
+                        .balance(*token, user)
+                        .map(|at| at.slot)
+                        .ok_or_else(|| eyre!("the layout has no collateral balance of user {user}"))
+                })
+                .collect::<eyre::Result<Vec<_>>>()?;
+            for (user, word) in (1..=users).zip(words(self.storage, c.collateral_manager, &slots)?)
+            {
+                if !word.is_zero() {
+                    self.report.balances += 1;
+                    self.state.set_balance(*token, user, decode_balance(word));
+                }
             }
-            Err(error) if tracked.failed => return Err(error),
-            Err(error) => report.books_failed.push((market, format!("{error:#}"))),
         }
+        for (token, _) in ctx.tokens {
+            let (_, mapping) = ctx
+                .balance_slots
+                .iter()
+                .find(|(held, _)| held == token)
+                .ok_or_else(|| eyre!("the config gives no balance slot for token {token}"))?;
+            let at = token_balance_slot(c.collateral_manager, *mapping);
+            let word = words(self.storage, *token, &[at])?[0];
+            // Decimals are set above, so the balance is taken.
+            ensure!(
+                self.state
+                    .set_manager_balance(*token, decode_token_balance(word)),
+                "the collateral manager's balance of token {token} was not taken: no decimals"
+            );
+            self.state
+                .set_token_supported(*token, listed.contains(token));
+        }
+        self.report.manager_tvl = self
+            .state
+            .manager_tvl()
+            .ok_or_else(|| eyre!("the collateral manager's balances do not sum"))?;
+        const POLICY: [&str; 4] = [
+            "tokenCapBps",
+            "globalCapBps",
+            "tokenWindowBlocks",
+            "globalWindowBlocks",
+        ];
+        let paths = POLICY.map(|name| [Step::Member("policy"), Step::Member(name)]);
+        let policy = members(
+            self.storage,
+            import,
+            c.collateral_limit_keeper,
+            LIMIT_KEEPER,
+            paths,
+        )?;
+        let field = |i: usize| format!("the keeper's policy {}", POLICY[i]);
+        self.state.set_limit_policy(Policy {
+            token_cap_bps: narrow(policy[0], field(0))?,
+            global_cap_bps: narrow(policy[1], field(1))?,
+            token_window_blocks: narrow(policy[2], field(2))?,
+            global_window_blocks: narrow(policy[3], field(3))?,
+        });
+        let bucket = ["capacity", "refillPerBlock", "enabled"]
+            .map(|name| [Step::Member("globalBucket"), Step::Member(name)]);
+        let bucket = members(self.storage, import, c.collateral_manager, GUARD, bucket)?;
+        self.state.set_global_bucket(Bucket {
+            capacity: narrow(bucket[0], "the global bucket's capacity")?,
+            refill_per_block: narrow(bucket[1], "the global bucket's refillPerBlock")?,
+            enabled: !bucket[2].is_zero(),
+        });
+        Ok(())
     }
-    Ok((state, report))
+
+    /// Fee tiers of the perps protocol: the defaults, then those of the markets, the users and the relayers.
+    fn fees(&mut self) -> eyre::Result<()> {
+        let (ctx, users) = (self.ctx, self.users);
+        let pm = ctx.import.perps_manager;
+        let key32 = |n: u32| B256::from(U256::from(n));
+        let defaults = ["defaultMakerFeeBps", "defaultTakerFeeBps"]
+            .map(|name| [Step::Scope(pm), Step::Member(name)]);
+        let defaults = members(
+            self.storage,
+            &ctx.import,
+            ctx.contracts.fee_manager,
+            FEE,
+            defaults,
+        )?;
+        self.state
+            .set_default_fees(signed(defaults[0], 2) as i16, signed(defaults[1], 2) as i16);
+        let unset = FeeTier::default();
+        let markets = self.market_ids();
+        let keys: Vec<B256> = markets
+            .iter()
+            .map(|market| key32((*market).into()))
+            .collect();
+        for (market, tier) in
+            markets
+                .iter()
+                .zip(fee_tiers(self.storage, ctx, "marketFeeTiers", &keys)?)
+        {
+            if tier != unset {
+                self.report.fee_tiers += 1;
+                self.state.set_market_fee_tier(*market, tier);
+            }
+        }
+        let keys: Vec<B256> = (1..=users).map(key32).collect();
+        for (user, tier) in (1..=users).zip(fee_tiers(self.storage, ctx, "feeTiers", &keys)?) {
+            if tier != unset {
+                self.report.fee_tiers += 1;
+                self.state.set_fee_tier(user, tier);
+            }
+        }
+        let keys: Vec<B256> = ctx.relayers.iter().map(Address::into_word).collect();
+        for (relayer, tier) in
+            ctx.relayers
+                .iter()
+                .zip(fee_tiers(self.storage, ctx, "relayerFeeTiers", &keys)?)
+        {
+            if tier != unset {
+                self.report.fee_tiers += 1;
+                self.report.relayers += 1;
+                self.state.set_relayer_fee_tier(*relayer, tier);
+            }
+        }
+        Ok(())
+    }
+
+    /// The oracle, then each market's book. Every gap a market holds was read where one can matter, so an
+    /// account without an entry has none.
+    fn oracle_and_books(&mut self) -> eyre::Result<()> {
+        let (ctx, users) = (self.ctx, self.users);
+        let (import, c) = (&ctx.import, &ctx.contracts);
+        let count = oracle_market_count(self.storage, import, c.oracle)?;
+        *self.state.oracle_mut() = import_oracle(self.storage, import, c.oracle, c.stork, count)?;
+        for market in self.market_ids() {
+            self.state.set_gaps_complete(market);
+        }
+        for (market, book) in import_books(self.storage, import, users, &self.books)? {
+            match book {
+                Ok(book) => {
+                    self.report.books += 1;
+                    self.state.set_book(market, book);
+                }
+                Err(error) => self
+                    .report
+                    .books_failed
+                    .push((market, format!("{error:#}"))),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Retries a failed read for up to an hour, 30 seconds apart: an import is over a million slots, and the

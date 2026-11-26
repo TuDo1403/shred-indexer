@@ -101,12 +101,12 @@ impl Layout {
     }
 
     /// Type id of a namespace's struct.
-    pub fn namespace(&self, namespace: &str) -> Option<&str> {
+    pub(crate) fn namespace(&self, namespace: &str) -> Option<&str> {
         self.namespaces.get(namespace).map(String::as_str)
     }
 
     /// A struct member by name: its slot relative to the struct, its byte offset in that slot, its type id.
-    pub fn member(&self, struct_ty: &str, label: &str) -> Option<(u64, u8, &str)> {
+    pub(crate) fn member(&self, struct_ty: &str, label: &str) -> Option<(u64, u8, &str)> {
         let member = self
             .ty(struct_ty)?
             .members
@@ -117,7 +117,7 @@ impl Layout {
     }
 
     /// The value type of a mapping, when `ty` is one and `key` fits its key type.
-    pub fn mapping_value(&self, ty: &str, key: &alloy::primitives::B256) -> Option<&str> {
+    pub(crate) fn mapping_value(&self, ty: &str, key: &alloy::primitives::B256) -> Option<&str> {
         let raw = self.ty(ty)?;
         if raw.encoding != "mapping" || !key_fits(self, raw.key.as_deref(), key) {
             return None;
@@ -127,7 +127,7 @@ impl Layout {
 
     /// Width in bytes of a plain value type (an integer, address, bool or enum). `None` for a struct, array,
     /// mapping, `bytes` or `string`.
-    pub fn value_bytes(&self, ty: &str) -> Option<u8> {
+    pub(crate) fn value_bytes(&self, ty: &str) -> Option<u8> {
         let raw = self.ty(ty)?;
         let plain = !raw.is_hashed() && raw.members.is_none() && raw.base.is_none();
         u8::try_from(self.bytes(ty)?)
@@ -136,7 +136,7 @@ impl Layout {
     }
 
     /// The element type of a dynamic array and that type's width in bytes. `None` when `ty` is not one.
-    pub fn array_element(&self, ty: &str) -> Option<(&str, u64)> {
+    pub(crate) fn array_element(&self, ty: &str) -> Option<(&str, u64)> {
         let raw = self.ty(ty)?;
         let base = raw
             .base
@@ -147,7 +147,7 @@ impl Layout {
 
     /// The element type of a fixed-size array, how many whole slots one element takes, and the array's
     /// length. `None` when `ty` is not one, or its elements are packed several to a slot.
-    pub fn fixed_array(&self, ty: &str) -> Option<(&str, u64, u64)> {
+    pub(crate) fn fixed_array(&self, ty: &str) -> Option<(&str, u64, u64)> {
         let raw = self.ty(ty)?;
         let base = raw.base.as_deref().filter(|_| raw.encoding == "inplace")?;
         let element = self.bytes(base).filter(|bytes| *bytes >= 32)?.div_ceil(32);

@@ -8,16 +8,18 @@ use std::{collections::BTreeMap, path::Path as FsPath};
 
 use alloy::primitives::{Address, B256, U256, address};
 use common::{LAYOUT_JSON, ROOTS_TOML};
-use risex_import::import::{
-    ImportCtx, MapStorage, RpcStorage, Storage, import_book, import_gaps, import_oracle,
+use risex_import::{
+    book::{book_headers, import_books},
+    import::{ImportCtx, MapStorage, RpcStorage, Storage, import_gaps, import_oracle, user_count},
 };
 use risex_layout::{
+    fields::Slots,
     layout::Layout,
     locate::{Step, locate},
     roots::Roots,
 };
 use risex_state::{
-    book::Book,
+    book::{Book, Level, Segment},
     ids::{RestingOrderId, Side},
 };
 
@@ -73,7 +75,19 @@ impl Fixture {
         *word = (*word & !mask) | ((U256::from(value) << shift) & mask);
     }
     fn import(&self, map: &mut MapStorage) -> eyre::Result<Book> {
-        import_book(map, &self.ctx(), M)
+        let users = user_count(map, &self.ctx())?;
+        let headers = book_headers(map, &self.ctx(), &[M])?;
+        let (_, book) = import_books(map, &self.ctx(), users, &headers)?.remove(0);
+        book
+    }
+    /// The slots of the perps manager's fields, which the gaps import reads by.
+    fn slots(&self) -> Slots<'_> {
+        Slots {
+            roots: &self.roots,
+            layout: &self.layout,
+            perps_manager: PM,
+            collateral_manager: Address::ZERO,
+        }
     }
 
     /// Writes `book` as market `M` the way the contract stores it, with user ids up to `users`.
@@ -112,6 +126,19 @@ impl Fixture {
             .filter(|(_, l)| !l.segments.is_empty())
             .count();
         self.put(&mut map, &queue("dirtyLevelCount"), dirty as u64);
+        // The dirty heap lists each of those levels, by the match sequence of its head segment.
+        let keys = |tail: &[Step<'static>]| [&queue("dirtyHeadHeap")[..], tail].concat();
+        self.put(
+            &mut map,
+            &keys(&[Step::Member("keys"), Step::Length]),
+            dirty as u64,
+        );
+        let pending = book.levels().filter(|(_, l)| !l.segments.is_empty());
+        for (index, (tick, level)) in pending.enumerate() {
+            let key = (u64::from(level.segments[0].match_seq) << 24) | u64::from(tick);
+            let path = keys(&[Step::Member("keys"), Step::Element(index as u64)]);
+            self.put(&mut map, &path, key);
+        }
 
         let mut bitmaps: BTreeMap<(u32, bool), u128> = BTreeMap::new();
         for (id, order) in book.orders() {
@@ -347,16 +374,62 @@ fn entry_without_a_slot_bit_is_still_imported() {
 fn dirty_count_mismatch_fails_the_import() {
     let (f, book) = (Fixture::new(), small_book());
     let mut map = f.write(&book, 3);
+    let heap = |tail: &[Step<'static>]| {
+        [
+            &[Step::Member("queue"), Step::Member("dirtyHeadHeap")][..],
+            tail,
+        ]
+        .concat()
+    };
     f.put(
         &mut map,
         &[Step::Member("queue"), Step::Member("dirtyLevelCount")],
         2,
+    );
+    // The count and the heap that holds the ticks must agree.
+    let error = f.import(&mut map).unwrap_err().to_string();
+    assert!(
+        error.contains("dirtyLevelCount is 2 and its heap lists 1"),
+        "{error}"
+    );
+    // A heap that lists a tick with no pending segment agrees with the count and not with the levels.
+    f.put(&mut map, &heap(&[Step::Member("keys"), Step::Length]), 2);
+    f.put(
+        &mut map,
+        &heap(&[Step::Member("keys"), Step::Element(1)]),
+        (9 << 24) | 90,
     );
     let error = f.import(&mut map).unwrap_err().to_string();
     assert!(
         error.contains("dirtyLevelCount 2") && error.contains("found 1"),
         "{error}"
     );
+}
+
+#[test]
+fn a_dirty_level_with_no_live_order_is_found_through_the_heap() {
+    // A is settled away and A2 cancelled: level 100 keeps its pending segment and has no live order, so no
+    // user's bitmap leads to it, and only the dirty heap lists it.
+    let f = Fixture::new();
+    let mut book = Book::new(1_000_000_000_000_000, 10_000_000_000_000, 41);
+    let level = Level {
+        entries: vec![0, 0],
+        claimable: 4,
+        settled: 4,
+        segment_head: 0,
+        segment_offset: 0,
+        segments: [Segment {
+            size_steps: 4,
+            match_seq: 41,
+            funding: 77,
+            taker_fee_ppm: Some(-15),
+        }]
+        .into(),
+    };
+    book.seed_level(100, level, &[]).unwrap();
+    // No bitmap names an order at all.
+    let mut map = f.write(&book, 2);
+    assert_eq!(f.import(&mut map).unwrap(), book);
 }
 
 #[test]
@@ -600,7 +673,7 @@ fn gaps_import_skips_zero_slots() {
         U256::from(9),
     );
 
-    let gaps = import_gaps(&mut map, &f.ctx(), M).unwrap();
+    let gaps = import_gaps(&mut map, &f.slots(), M, 3).unwrap();
     assert_eq!(gaps, [(2, risex_state::gaps::Gaps { bid: 5, ask: 7 })]);
     // The bid is the low half of the word.
     let at = locate(&f.roots, &f.layout, TRADING_ACCOUNT, &gap(M, 2, "bid")).unwrap();
@@ -668,7 +741,33 @@ async fn mainnet_oracle_and_gaps_import_agree_with_the_views() {
     );
 
     // M§4.1: user 2400 keeps a bid gap with no order on the book.
-    let gaps = import_gaps(&mut storage, &ctx, M).unwrap();
+    let users = user_count(&mut storage, &ctx).unwrap();
+    let slots = Slots {
+        perps_manager: address("perps_manager"),
+        ..f.slots()
+    };
+    let gaps = import_gaps(&mut storage, &slots, M, users).unwrap();
     let (_, of_2400) = gaps.iter().find(|(user, _)| *user == 2400).unwrap();
     assert_eq!(of_2400.bid, 1_924_585_085_587_971_880);
+}
+
+/// A level's length no contract allows is a layout read from the wrong slots: the book fails with why, and the
+/// import does not build the array of billions of paths it would take to read it.
+#[test]
+fn a_level_longer_than_the_contract_allows_fails_its_book_naming_the_layout() {
+    let (f, book) = (Fixture::new(), small_book());
+    let mut map = f.write(&book, 3);
+    let at = [
+        Step::Member("queue"),
+        Step::Member("tickLevel"),
+        key(100),
+        Step::Member("orderIds"),
+        Step::Length,
+    ];
+    f.put(&mut map, &at, 1 << 40);
+    let error = format!("{:#}", f.import(&mut map).unwrap_err());
+    assert!(
+        error.contains("market 1 tick 100") && error.contains("disagree"),
+        "{error}"
+    );
 }

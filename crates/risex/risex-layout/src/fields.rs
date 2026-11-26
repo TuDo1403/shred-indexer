@@ -47,6 +47,13 @@ impl Slots<'_> {
         Some([word("size")?, word("lastFundingPayment")?])
     }
 
+    /// The slot of the second position word alone (funding snapshot, leverage, margin mode, isolated balance): the one
+    /// that is set for every account that ever had a leverage or a funding settlement.
+    pub fn position_funding(&self, market: u16, user: u32) -> Option<U256> {
+        let path = [Step::Member("position"), Step::Member("lastFundingPayment")];
+        self.account(market, user, &path).map(|at| at.slot)
+    }
+
     /// The word holding an account's resting gaps, both sides: `None` also when the two sides are in different
     /// words, which the decoder would not read.
     pub fn gaps(&self, market: u16, user: u32) -> Option<U256> {
@@ -66,6 +73,21 @@ impl Slots<'_> {
             key(user.into()),
         ];
         locate(self.roots, self.layout, TOKEN, &path)
+    }
+
+    /// The three words `decode_market` reads, in its order: the market config's quote token, its step size and the
+    /// open interest. All kept by the perps manager.
+    pub fn market(&self, market: u16) -> Option<[U256; 3]> {
+        let base = [Step::Member("marketById"), key(market.into())];
+        let word = |tail: &[Step<'_>]| {
+            let path = [&base[..], tail].concat();
+            locate(self.roots, self.layout, PERPS_MARKET, &path).map(|at| at.slot)
+        };
+        Some([
+            word(&[Step::Member("config"), Step::Member("quote")])?,
+            word(&[Step::Member("config"), Step::Member("stepSize")])?,
+            word(&[Step::Member("openInterest")])?,
+        ])
     }
 
     /// The open interest of `market`, kept by the perps manager.

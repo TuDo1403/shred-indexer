@@ -1,44 +1,48 @@
-//! One market's order book read out of raw storage at one block (Q§5.2).
-//!
-//! Enumeration starts from the users: every user id up to the registry's counter, its two slot bitmaps, each
-//! order's metadata and tick, then each tick's level. A level's FIFO is its `orderIds` array, not the
-//! bitmaps, so an entry no bitmap names is still read. What the mirror does not port fails the import:
-//! an entry without metadata (a legacy entry) and the sentinel claimed counter.
+//! What every import reads through: the [`Storage`] trait and its fixed [`MapStorage`], the [`ImportCtx`] that says
+//! where the layout puts things, the checked reads built on them, and the reads of the oracle and of the resting
+//! gaps, which need no book. The books are `book.rs`, the whole state `state.rs`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{collections::BTreeMap, fmt::Display};
 
 use alloy::primitives::{Address, B256, I256, U256, keccak256};
-use eyre::{bail, ensure, eyre};
-use risex_config::Emitters;
-use risex_state::{
-    book::{Book, Level, Order, Segment},
-    gaps::Gaps,
-    ids::RestingOrderId,
-    oracle::Oracle,
-};
-
+use eyre::{ensure, eyre};
 use risex_layout::{
+    decode::{decode_gaps, signed},
+    fields::Slots,
     layout::Layout,
-    locate::{Location, Step, extract, locate},
+    locate::{Step, extract, locate},
+    ns::{ACCOUNT_REGISTRY, FEEDS, PERPS_ORACLE},
     roots::Roots,
 };
+use risex_state::{gaps::Gaps, oracle::Oracle};
 
-use risex_layout::{
-    decode::signed,
-    ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key},
-};
+use crate::reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT};
 
-/// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
-/// `quantizedValue << 64 | timestampNs`.
+/// The mapping slot of Stork's latest value per feed id (M§2.9): the word is `quantizedValue << 64 | timestampNs`.
+/// A code constant where a token's balance slot is configuration: there is one Stork, and a token's slot differs
+/// from one token to the next.
 const STORK_VALUES_SLOT: u8 = 3;
+
+/// The most users an import accepts. The registry's counter is a `uint32` the layout may read from the wrong slot,
+/// and a counter that large would make the import ask for billions of slots. There are tens of thousands of users
+/// today; a counter above this is a layout that does not match the deployment, not a registry to read.
+pub const MAX_USERS: u32 = 1 << 22;
+
+/// Slots asked of the storage in one call: a failed call is retried whole, so this bounds what a failure
+/// costs. It is a whole wave of the override route's calls (50,000 slots, 16 in flight), because the calls
+/// of [`words`] run one after another: asking for fewer leaves calls in flight idle. A failure then costs
+/// about ten seconds of reads on the override route; on the batch route it redoes up to 8,000 batches, which
+/// is minutes, and is rare, since each batch is already tried four times before the call fails.
+pub(crate) const CHUNK: usize = OVERRIDE_CHUNK * OVERRIDE_CONCURRENT;
 
 /// Reads storage words. The importer never sees the network.
 pub trait Storage {
-    /// The words at `slots` of `contract`, in the same order.
+    /// The words at `slots` of `contract`, in the same order: exactly one word for each slot, which the importer
+    /// checks once, in [`words`].
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>>;
 }
 
-pub use crate::rpc::{BATCH_TIMEOUT, Route, RpcStorage, retry};
+pub use crate::rpc::{Route, RpcStorage, retry};
 
 /// A fixed map, for tests and for reading a recorded pre-state. A slot it does not hold reads as zero.
 #[derive(Debug, Default)]
@@ -68,362 +72,76 @@ pub struct ImportCtx<'a> {
     pub account_registry: Address,
 }
 
-/// Locates members of one market's book and caches the words read for them.
-struct Reader<'a, S> {
-    storage: &'a mut S,
-    ctx: &'a ImportCtx<'a>,
-    market: u16,
-    words: HashMap<U256, U256>,
-}
-
-impl<S: Storage> Reader<'_, S> {
-    /// Where a member of this market's book lives in the orders manager.
-    fn at(&self, path: &[Step<'_>]) -> eyre::Result<Location> {
-        let head = [
-            Step::Scope(self.ctx.perps_manager),
-            Step::Member("bookByMarketId"),
-            key(self.market.into()),
-        ];
-        locate(
-            self.ctx.roots,
-            self.ctx.layout,
-            MARKET_BOOK,
-            &[&head[..], path].concat(),
+/// `word` as the integer of type `T` the reducer keeps the field `what` in. A word too wide for it is a layout that
+/// does not match the deployment: it is an error that says so, not a panic.
+pub(crate) fn narrow<T: TryFrom<U256>>(word: U256, what: impl Display) -> eyre::Result<T> {
+    T::try_from(word).map_err(|_| {
+        eyre!(
+            "{what} reads {word:#x}, too wide for the field: the layout and the deployment disagree"
         )
-        .ok_or_else(|| eyre!("the layout has no order-book member at {path:?}"))
-    }
-
-    /// Reads the slots of `at` that are not cached yet.
-    fn load(&mut self, at: &[Location]) -> eyre::Result<()> {
-        let slots: Vec<U256> = at
-            .iter()
-            .map(|at| at.slot)
-            .filter(|slot| !self.words.contains_key(slot))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let words = self.storage.words(self.ctx.orders_manager, &slots)?;
-        ensure!(
-            words.len() == slots.len(),
-            "asked for {} storage words, got {}",
-            slots.len(),
-            words.len()
-        );
-        self.words.extend(slots.into_iter().zip(words));
-        Ok(())
-    }
-
-    /// A loaded member's value.
-    fn value(&self, at: &Location) -> eyre::Result<U256> {
-        let word = self
-            .words
-            .get(&at.slot)
-            .ok_or_else(|| eyre!("slot {:#x} was not loaded", at.slot))?;
-        Ok(extract(*word, at))
-    }
-
-    /// Loads `paths` and returns their values in order.
-    fn read(&mut self, paths: &[Vec<Step<'_>>]) -> eyre::Result<Vec<U256>> {
-        let at = paths
-            .iter()
-            .map(|path| self.at(path))
-            .collect::<eyre::Result<Vec<_>>>()?;
-        self.load(&at)?;
-        at.iter().map(|at| self.value(at)).collect()
-    }
-
-    /// The metadata of each id as an [`Order`]. An id without metadata comes back with `size_steps == 0`.
-    fn orders(&mut self, ids: &[u64]) -> eyre::Result<Vec<Order>> {
-        const FIELDS: [&str; 7] = [
-            "sizeSteps",
-            "filledSteps",
-            "feeBps",
-            "tick",
-            "seqId",
-            "claimedStepsPlusOne",
-            "flags",
-        ];
-        let paths: Vec<Vec<Step<'_>>> = ids
-            .iter()
-            .flat_map(|id| {
-                FIELDS.map(|name| {
-                    vec![
-                        Step::Member("orderById"),
-                        Step::Member("metadataByOrderId"),
-                        key(*id),
-                        Step::Member(name),
-                    ]
-                })
-            })
-            .collect();
-        let values = self.read(&paths)?;
-        ids.iter()
-            .zip(values.chunks_exact(FIELDS.len()))
-            .map(|(id, v)| {
-                // Raw 0 is an order older than the plus-one encoding with nothing claimed (Q§1.5).
-                let claimed = match v[5].to::<u32>() {
-                    u32::MAX => bail!(
-                        "order {id:#x} of market {} has the sentinel claimedStepsPlusOne: not handled",
-                        self.market
-                    ),
-                    raw => raw.saturating_sub(1),
-                };
-                Ok(Order {
-                    size_steps: v[0].to(),
-                    filled_steps: v[1].to(),
-                    fee_ppm: signed(v[2], 2) as i16,
-                    tick: v[3].to(),
-                    seq_id: v[4].to(),
-                    claimed,
-                    reduce_only: v[6].bit(0),
-                })
-            })
-            .collect()
-    }
+    })
 }
 
-/// The book of one market as storage holds it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
-)]
-pub fn import_book(
+/// The words at `slots`, in order, at most [`CHUNK`] slots to a call.
+pub(crate) fn words(
     storage: &mut impl Storage,
-    ctx: &ImportCtx<'_>,
-    market: u16,
-) -> eyre::Result<Book> {
-    let users_at = locate(
-        ctx.roots,
-        ctx.layout,
-        ACCOUNT_REGISTRY,
-        &[Step::Member("s_currentUserId")],
-    )
-    .ok_or_else(|| eyre!("the layout has no user id counter"))?;
-    let users = storage.words(ctx.account_registry, &[users_at.slot])?;
-    let users: u32 = extract(*users.first().ok_or_else(|| eyre!("no word"))?, &users_at).to();
-
-    let mut reader = Reader {
-        storage,
-        ctx,
-        market,
-        words: HashMap::new(),
-    };
-    let queue = |name| vec![Step::Member("queue"), Step::Member(name)];
-    let config = |name| {
-        vec![
-            Step::Member("queue"),
-            Step::Member("config"),
-            Step::Member(name),
-        ]
-    };
-    let header = reader.read(&[
-        config("stepSize"),
-        config("stepPrice"),
-        queue("nextMatchSeq"),
-        queue("dirtyLevelCount"),
-    ])?;
-    let mut book = Book::new(header[0].to(), header[1].to(), header[2].to());
-    let dirty: u32 = header[3].to();
-
-    // Every slot a user holds on either side.
-    let bitmaps: Vec<Vec<Step<'_>>> = (1..=users)
-        .flat_map(|user| {
-            ["buyBitmap", "sellBitmap"].map(|name| {
-                vec![
-                    Step::Member("orderById"),
-                    Step::Member("openOrdersByUserId"),
-                    key(user.into()),
-                    Step::Member(name),
-                ]
-            })
-        })
-        .collect();
-    let bitmaps = reader.read(&bitmaps)?;
-    let mut ids = Vec::new();
-    for (user, sides) in (1..=u64::from(users)).zip(bitmaps.chunks_exact(2)) {
-        for (side, bitmap) in sides.iter().enumerate() {
-            let bitmap: u128 = bitmap.to();
-            ids.extend(
-                (0..128u64)
-                    .filter(|slot| bitmap >> slot & 1 == 1)
-                    .map(|slot| (slot << 33) | (user << 1) | side as u64),
-            );
-        }
-    }
-    let mut orders: HashMap<u64, Order> = ids.iter().copied().zip(reader.orders(&ids)?).collect();
-    if let Some((id, _)) = orders.iter().find(|(_, order)| order.size_steps == 0) {
-        bail!("market {market}: order {id:#x} has a slot bit and no metadata");
-    }
-
-    // The levels those orders rest at: counters first, then the entries and segments they announce.
-    let ticks: BTreeSet<u32> = orders.values().map(|order| order.tick).collect();
-    let level_at = |tick: u32, tail: &[Step<'static>]| {
-        let head = [
-            Step::Member("queue"),
-            Step::Member("tickLevel"),
-            key(tick.into()),
-        ];
-        [&head[..], tail].concat()
-    };
-    const COUNTERS: [&str; 5] = [
-        "totalClaimableSteps",
-        "totalSettledSteps",
-        "segmentHead",
-        "segmentTail",
-        "segmentOffset",
-    ];
-    let counters: Vec<Vec<Step<'_>>> = ticks
-        .iter()
-        .flat_map(|tick| {
-            let mut paths = vec![level_at(*tick, &[Step::Member("orderIds"), Step::Length])];
-            paths.extend(COUNTERS.map(|name| level_at(*tick, &[Step::Member(name)])));
-            paths
-        })
-        .collect();
-    let counters = reader.read(&counters)?;
-
-    const SEGMENT: [&str; 4] = [
-        "sizeSteps",
-        "matchSeq",
-        "fundingSnapshotX128",
-        "takerFeeBps",
-    ];
-    let mut contents = Vec::new();
-    for (tick, c) in ticks.iter().zip(counters.chunks_exact(1 + COUNTERS.len())) {
-        let (length, head, tail): (u64, u32, u32) = (c[0].to(), c[3].to(), c[4].to());
+    contract: Address,
+    slots: &[U256],
+) -> eyre::Result<Vec<U256>> {
+    let mut words = Vec::with_capacity(slots.len());
+    for chunk in slots.chunks(CHUNK) {
+        let read = storage.words(contract, chunk)?;
         ensure!(
-            head <= tail,
-            "market {market} tick {tick}: segmentHead {head} is past segmentTail {tail}"
+            read.len() == chunk.len(),
+            "asked for {} storage words, got {}",
+            chunk.len(),
+            read.len()
         );
-        contents.extend(
-            (0..length).map(|i| level_at(*tick, &[Step::Member("orderIds"), Step::Element(i)])),
-        );
-        for index in head..tail {
-            contents.extend(SEGMENT.map(|name| {
-                level_at(
-                    *tick,
-                    &[
-                        Step::Member("fillSegmentByIndex"),
-                        key(index.into()),
-                        Step::Member(name),
-                    ],
-                )
-            }));
-        }
+        words.extend(read);
     }
-    let contents = reader.read(&contents)?;
-
-    let mut contents = contents.into_iter();
-    let mut levels = Vec::with_capacity(ticks.len());
-    for (tick, c) in ticks.iter().zip(counters.chunks_exact(1 + COUNTERS.len())) {
-        let (length, head, tail): (usize, u32, u32) = (c[0].to(), c[3].to(), c[4].to());
-        let entries: Vec<u64> = contents.by_ref().take(length).map(|id| id.to()).collect();
-        let segments = (head..tail)
-            .map(|_| {
-                let v: Vec<U256> = contents.by_ref().take(SEGMENT.len()).collect();
-                Segment {
-                    size_steps: v[0].to(),
-                    match_seq: v[1].to(),
-                    funding: signed(v[2], 16),
-                    taker_fee_ppm: Some(signed(v[3], 2) as i16),
-                }
-            })
-            .collect();
-        levels.push((
-            *tick,
-            Level {
-                entries,
-                claimable: c[1].to(),
-                settled: c[2].to(),
-                segment_head: head,
-                segment_offset: c[5].to(),
-                segments,
-            },
-        ));
-    }
-
-    // Entries no bitmap named: the array decides what is queued.
-    let unnamed: Vec<u64> = levels
-        .iter()
-        .flat_map(|(_, level)| &level.entries)
-        .copied()
-        .filter(|id| *id != 0 && !orders.contains_key(id))
-        .collect();
-    let read = reader.orders(&unnamed)?;
-    orders.extend(unnamed.into_iter().zip(read));
-
-    let found = levels
-        .iter()
-        .filter(|(_, level)| !level.segments.is_empty())
-        .count();
-    for (tick, level) in levels {
-        let queued: Vec<(RestingOrderId, Order)> = level
-            .entries
-            .iter()
-            .filter(|id| **id != 0)
-            .filter_map(|id| Some((RestingOrderId(*id), *orders.get(id)?)))
-            .collect();
-        // An entry whose metadata is gone is reported here as a legacy entry, with its tick and index.
-        book.seed_level(tick, level, &queued)
-            .map_err(|e| eyre!("market {market}: {e}"))?;
-    }
-    if let Some(id) = ids
-        .iter()
-        .find(|id| book.order(RestingOrderId(**id)).is_none())
-    {
-        bail!("market {market}: order {id:#x} has a slot bit and no entry in its level's queue");
-    }
-    // A level with pending segments and no live order is found through no bitmap (Q§5.2 flag 2).
-    ensure!(
-        found == dirty as usize,
-        "market {market}: dirtyLevelCount {dirty} in storage, found {found} levels with pending segments"
-    );
-    Ok(book)
+    Ok(words)
 }
 
 /// The values of the members at `paths` of `namespace` in `contract`, in order, each slot read once.
-pub(crate) fn members(
+pub(crate) fn members<'a, P: AsRef<[Step<'a>]>>(
     storage: &mut impl Storage,
     ctx: &ImportCtx<'_>,
     contract: Address,
     namespace: &str,
-    paths: &[Vec<Step<'_>>],
+    paths: impl IntoIterator<Item = P>,
 ) -> eyre::Result<Vec<U256>> {
     let at = paths
-        .iter()
+        .into_iter()
         .map(|path| {
-            locate(ctx.roots, ctx.layout, namespace, path)
-                .ok_or_else(|| eyre!("the layout has no {namespace} member at {path:?}"))
+            locate(ctx.roots, ctx.layout, namespace, path.as_ref()).ok_or_else(|| {
+                eyre!(
+                    "the layout has no {namespace} member at {:?}",
+                    path.as_ref()
+                )
+            })
         })
         .collect::<eyre::Result<Vec<_>>>()?;
-    let slots: Vec<U256> = at
+    let mut slots: Vec<U256> = at.iter().map(|at| at.slot).collect();
+    slots.sort_unstable();
+    slots.dedup();
+    let words = words(storage, contract, &slots)?;
+    // Every member's slot is in `slots`, which is sorted: its word is where the slot would be inserted.
+    Ok(at
         .iter()
-        .map(|at| at.slot)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let words = storage.words(contract, &slots)?;
-    ensure!(
-        words.len() == slots.len(),
-        "asked for {} storage words, got {}",
-        slots.len(),
-        words.len()
-    );
-    let words: HashMap<U256, U256> = slots.into_iter().zip(words).collect();
-    Ok(at.iter().map(|at| extract(words[&at.slot], at)).collect())
+        .map(|at| extract(words[slots.partition_point(|slot| *slot < at.slot)], at))
+        .collect())
 }
 
-/// The user id counter of the registry: every assigned id is at most this.
-pub(crate) fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u32> {
-    let path = vec![Step::Member("s_currentUserId")];
-    let users = members(
-        storage,
-        ctx,
-        ctx.account_registry,
-        ACCOUNT_REGISTRY,
-        &[path],
-    )?;
-    Ok(users[0].to())
+/// The user id counter of the registry: every assigned id is at most this. More than [`MAX_USERS`] is an error.
+pub fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u32> {
+    let path = [Step::Member("s_currentUserId")];
+    let users = members(storage, ctx, ctx.account_registry, ACCOUNT_REGISTRY, [path])?;
+    let users: u32 = narrow(users[0], "the registry's s_currentUserId")?;
+    ensure!(
+        users <= MAX_USERS,
+        "the registry's s_currentUserId is {users}, over the {MAX_USERS} an import accepts: the layout and the deployment disagree"
+    );
+    Ok(users)
 }
 
 /// The highest market id the oracle has state for (`maxMarketId`).
@@ -432,8 +150,11 @@ pub fn oracle_market_count(
     ctx: &ImportCtx<'_>,
     oracle: Address,
 ) -> eyre::Result<u16> {
-    let path = vec![Step::Member("maxMarketId")];
-    Ok(members(storage, ctx, oracle, PERPS_ORACLE, &[path])?[0].to())
+    let path = [Step::Member("maxMarketId")];
+    narrow(
+        members(storage, ctx, oracle, PERPS_ORACLE, [path])?[0],
+        "the oracle's maxMarketId",
+    )
 }
 
 /// The oracle's inputs of the mark as storage holds them (M§2.1, M§6.1): the two words of each market
@@ -488,7 +209,8 @@ pub fn import_oracle(
         // An int96 on chain.
         state.premium_ema = signed(v[4], 12);
         state.delisted = !v[5].is_zero();
-        let (index, mark): (u64, u64) = (v[2].to(), v[3].to());
+        let slot = |word, what| narrow::<u64>(word, format!("market {market}'s {what} feed slot"));
+        let (index, mark) = (slot(v[2], "index")?, slot(v[3], "mark")?);
         feeds.extend(
             [index, mark]
                 .into_iter()
@@ -517,9 +239,9 @@ pub fn import_oracle(
         feeds.insert(*slot, id);
         let feed = result.feed_mut(id);
         feed.fallback_price = v[1];
-        feed.fallback_timestamp_ns = v[2].to();
+        feed.fallback_timestamp_ns = narrow(v[2], format!("feed {id}'s fallbackTimestampNs"))?;
         feed.halted = !v[3].is_zero();
-        feed.max_age_secs = v[4].to();
+        feed.max_age_secs = narrow(v[4], format!("feed {id}'s maxAgeSeconds"))?;
         feed.fallback_only = !v[5].is_zero();
     }
     let ids: Vec<B256> = feeds.values().copied().collect();
@@ -553,49 +275,25 @@ pub fn import_oracle(
     Ok(result)
 }
 
-/// The non-zero `restingGaps` of users `1..=s_currentUserId` in one market (M§4.1). A gap outlives the
-/// orders it was written for, so every trading account is read, not only those with an order.
+/// The non-zero `restingGaps` of users `1..=users` in one market (M§4.1). A gap outlives the orders it was
+/// written for, so every trading account is read, not only those with an order.
 pub fn import_gaps(
     storage: &mut impl Storage,
-    ctx: &ImportCtx<'_>,
+    slots: &Slots<'_>,
     market: u16,
+    users: u32,
 ) -> eyre::Result<Vec<(u32, Gaps)>> {
-    let users = user_count(storage, ctx)?;
-    let paths: Vec<Vec<Step<'_>>> = (1..=users)
-        .flat_map(|user| {
-            ["bid", "ask"].map(|side| {
-                vec![
-                    Step::Member("tradingAccountByMarketId"),
-                    key(market.into()),
-                    key(user.into()),
-                    Step::Member("restingGaps"),
-                    Step::Member(side),
-                ]
+    let at = (1..=users)
+        .map(|user| {
+            slots.gaps(market, user).ok_or_else(|| {
+                eyre!("the layout has no restingGaps of market {market} in one word")
             })
         })
-        .collect();
-    let values = members(storage, ctx, ctx.perps_manager, TRADING_ACCOUNT, &paths)?;
+        .collect::<eyre::Result<Vec<_>>>()?;
+    let words = words(storage, slots.perps_manager, &at)?;
     Ok((1..=users)
-        .zip(values.chunks_exact(2))
-        .map(|(user, v)| {
-            (
-                user,
-                Gaps {
-                    bid: v[0].to(),
-                    ask: v[1].to(),
-                },
-            )
-        })
+        .zip(words)
+        .map(|(user, word)| (user, decode_gaps(word)))
         .filter(|(_, gaps)| *gaps != Gaps::default())
         .collect())
-}
-
-/// The three addresses an import reads from, by their names in the config.
-pub fn import_addresses(emitters: &Emitters) -> eyre::Result<(Address, Address, Address)> {
-    let contracts = emitters.contracts()?;
-    Ok((
-        contracts.orders_manager,
-        contracts.perps_manager,
-        contracts.account_registry,
-    ))
 }

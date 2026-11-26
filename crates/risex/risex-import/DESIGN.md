@@ -1,56 +1,60 @@
 # risex-import: design
 
-Reads the reducer's whole state out of the contracts' raw storage at one block, so the indexer can start
-from the chain (`run --import`) and `risex-audit` can check the reducer against it. It only calls
-`eth_getStorageAt` and `eth_call` with a code override; `debug_traceTransaction` stays in `risex-audit`.
-`RpcStorage::words` blocks its thread with `block_in_place`, so it needs a multi-thread tokio runtime.
+Reads the reducer's whole state out of the contracts' raw storage at one block, so the indexer can start from the
+chain (`run --import`) and `risex-audit` can check the reducer against it, by `eth_getStorageAt` and `eth_call` with
+a code override. `RpcStorage::words` blocks its thread (`block_in_place`): it needs a multi-thread runtime.
+Uses `risex-config`, `risex-layout` (where each field lives, how a struct decodes) and `risex-state`.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
-| `src/import.rs` | `Storage` (the one trait the importer reads through), `MapStorage`; `import_book`, `import_oracle`, `import_gaps` |
-| `src/rpc.rs` | `RpcStorage` and its `Route` (the override, or batches of 100, 32 in flight), the sizing and fallback rules, the words kept for later checks, `retry` |
-| `src/reader.rs` | The override route: `READER_CODE` (26 bytes, its assembly in the doc), the calldata codec, `read_words`: calls of 50,000 slots, 16 at a time, each retried, timed out and spot-checked |
-| `src/state.rs` | `import_state`: every field of `State` at the storage's block; `ImportReport`; `Patient`, which retries a failed read for up to an hour |
-| `src/ns.rs` | The storage namespace names of the contracts' structs, `key` and `signed` |
+| `src/import.rs` | `Storage` (the one trait the importer reads through), `MapStorage`, `ImportCtx`; the checked reads (`words`, `members`, `narrow`), `user_count`, `import_oracle`, `import_gaps` |
+| `src/book.rs` | `book_headers`, `import_books`: every market's order book, one read per round across the markets |
+| `src/guard.rs` | `check_import_block`: the block's version and layout, then the proxies' implementations; run before `import_state` |
+| `src/rpc.rs`, `src/reader.rs` | `RpcStorage` and its `Route` (the override, or batches of 100, 32 in flight), the sizing rules, `retry`; `READER_CODE` (26 bytes, assembly in the doc), the calldata codec, `read_words` |
+| `src/state.rs` | `import_state`, a method for each phase; `ImportReport`; `Patient`, which retries a failed read for up to an hour |
 
-Uses `risex-config` (`Emitters`), `risex-layout` (where each field lives, how a stored struct decodes) and
-`risex-state` (the state it builds).
+## What an import reads, and when it refuses
+
+- **By block hash.** `run --import` and `bootstrap` give `BlockId::hash_canonical`, so every storage, call and
+  spot-check read names the block as EIP-1898 asks. A reorg makes the node answer "not canonical": an `Untrusted`
+  error, which `Patient` returns at once. The import fails; it never mixes two states.
+- **Only a version the layout reads** (`guard.rs`): the block's `versions.toml` entry has a reducer and names the
+  layout of `audit/layout/SOURCE`, and every tracked proxy runs an implementation it lists.
+- **A layout that does not match the deployment is an error naming what disagrees**, never a skip or a panic: a
+  market the perps manager counts with no quote token, a collateral token the manager lists and the config lacks, a
+  word too wide for its field (`narrow`), a user counter above `MAX_USERS`, a level longer than the contract
+  allows, a dirty heap that disagrees with its count. More than 255 markets is refused (one active-market bitmap
+  word covers ids 0 to 255), and so is what the mirror cannot port (an entry without metadata, the sentinel counter).
 
 ## The override route
 
-`eth_call` with a state override sets the reader's code for that one call and leaves storage as it is at the
-block, so `SLOAD` reads the contract's real storage: nothing is deployed, no transaction is sent, and the
-reader has no `SSTORE`, call or `CREATE`.
+`eth_call` with a state override sets the reader's code for that one call and leaves storage as it is at the block, so
+`SLOAD` reads the real storage: nothing is deployed or sent, and the reader has no `SSTORE`, call or `CREATE`.
 
-- **Sizing.** 50,000 slots a call (a cold `SLOAD` is 2,100 gas: about 105 million gas) and 16 in flight. A JSON-RPC
-  error halves the size for the rest of the run, down to 1,000; an error at 1,000 turns the route to batches, with
-  one `WARN`. A lost connection or no answer in 60 s is retried and never changes the route.
-- **Small reads stay on batches.** Under 3,200 slots is one wave of batches, one round trip, which an override
-  call and its spot check (two) cannot beat.
-- **A wrong answer is never used.** The reply must be exactly 32 bytes a slot. After each call the first slot, the
-  last and the first two non-zero words are read again by `eth_getStorageAt` and must equal. A node that ignores
-  the override answers with something else; one that runs the reader over empty storage answers zeros, which
-  that check cannot tell from a chunk that is truly zero, so the first two set words of each contract ride at the
-  end of every later call and must come back as they were. These are `Untrusted` errors, which `Patient`
-  returns at once instead of retrying.
-- **Needs of the node**: overrides at a historical block, request bodies of about 1.6 MB, a gas cap above a call's
-  cost (or the route shrinks). Batches need none, and are what the override route's snapshots are compared with.
-- Tests run no network: a fake node answers `eth_call` by running the reader in a fourteen-opcode EVM written in
-  the test, and can ignore, reject, cap, stall or shorten its answers.
+- **Sizing.** 50,000 slots a call, 16 in flight. A call is about 136 million gas (2,100 a cold `SLOAD`, calldata,
+  memory), so a node that caps `eth_call` at 50 million refuses it. A JSON-RPC error is asked once more after a
+  pause; a second refusal ends the pass and halves the size for the rest of the run, down to 1,000, and a refusal
+  at 1,000 turns the route to batches, with one `WARN`. A lost connection or no answer in 60 s is retried and never
+  changes the route. Under 3,200 slots a read goes by batches: one wave, one round trip, which an override call
+  and its spot check (two) cannot beat.
+- **A wrong answer is not used.** The reply must be exactly 32 bytes a slot (not retried: it would come again).
+  After each call the first slot, the last and the first two non-zero words are read again by `eth_getStorageAt`
+  and must equal. A node that runs the reader over empty storage answers zeros, which that check cannot tell from
+  a chunk that is truly zero, so the first two set words of each contract ride at the end of every later call, and
+  before the first call of a contract with none its EIP-1967 implementation slot is read and kept as one.
+- **Needs of the node**: overrides at a historical block, bodies of about 1.6 MB, a gas cap above a call's cost.
+  Tests use a fake node that runs the reader in a test-written EVM and can ignore, reject, cap, stall, shorten
+  or empty its answers, or reorg.
 
 ## Decisions and limits
 
-- **Relayer fee tiers** are keyed by address and storage cannot list them: only the addresses in
-  `BootstrapCtx::relayers` are read.
-- **A token's balance mapping is in no layout file**: `balance_slots` gives its slot (`[token_balances]`) and a
+- **Relayer fee tiers** are keyed by address, which storage cannot list: only `BootstrapCtx::relayers` are read.
+  Positions are found by the second position word of every (market, user): the import's biggest read.
+- **A token's balance mapping is in no layout file**: `balance_slots` gives its slot (`[token_balances]`), and a
   token without one is refused. The manager's balance of each token it lists is the TVL the limit keeper reads
-  (`ImportReport::manager_tvl`); the per-token rate-limit buckets are not imported.
-- **Positions are found by the second position word of every (market, user)**: 54 markets by about 25,000 users is
-  1.35 million reads, 13,500 of the import's 30,400 requests (`docs/audit/2026-11-bootstrap-shadow.md`).
-- **Time.** Batches take 115 to 1,308 s, set by the archive node, 32 in flight being the knee. The override route
-  takes about 70 s on the archive node and 230 s on the public endpoint, where batches did not finish in 540 s;
-  about 50 s of the 70 is the 59 order books, read in dependent rounds (`docs/audit/2026-11-override-reader.md`).
-- **What the mirror does not port fails the import** (an order without metadata, the sentinel claimed counter);
-  what cannot be read is absent in a way the reducer reports, never filled in.
+  (`manager_tvl`); the per-token buckets are not imported. Stork's values slot is a code constant.
+- **Books.** `import_books` reads each round for every market at once (bitmaps and heap keys, metadata, counters,
+  entries and segments, unnamed orders). A market whose book fails (`books_failed`) leaves the rounds; a storage
+  error fails the import.

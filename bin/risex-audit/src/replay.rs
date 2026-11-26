@@ -32,10 +32,11 @@ use crate::{
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
     verify::{BookEvent, Carried, fetch_states, names_settled_state, verify_tx},
 };
-use risex_import::import::{
-    ImportCtx, RpcStorage, import_addresses, import_book, import_gaps, import_oracle,
-    oracle_market_count,
+use risex_import::{
+    book::{book_headers, import_books},
+    import::{ImportCtx, RpcStorage, import_gaps, import_oracle, oracle_market_count, user_count},
 };
+use risex_layout::fields::Slots;
 
 mod margin;
 mod projection;
@@ -131,7 +132,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
-    let (orders_manager, perps_manager, account_registry) = import_addresses(&emitters)?;
+    let (orders_manager, perps_manager, account_registry) =
+        (c.orders_manager, c.perps_manager, c.account_registry);
     let import_ctx = ImportCtx {
         roots: &roots,
         layout: &layout,
@@ -139,20 +141,29 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         perps_manager,
         account_registry,
     };
+    let slots = Slots {
+        roots: &roots,
+        layout: &layout,
+        perps_manager: c.perps_manager,
+        collateral_manager: c.collateral_manager,
+    };
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let import = |block: u64| {
         let mut storage = RpcStorage::new(args.chain.rpc.clone(), BlockId::number(block));
-        args.markets
-            .iter()
-            .map(|market| Ok((*market, import_book(&mut storage, &import_ctx, *market)?)))
+        let users = user_count(&mut storage, &import_ctx)?;
+        let headers = book_headers(&mut storage, &import_ctx, &args.markets)?;
+        import_books(&mut storage, &import_ctx, users, &headers)?
+            .into_iter()
+            .map(|(market, book)| Ok((market, book?)))
             .collect::<eyre::Result<BTreeMap<u16, Book>>>()
     };
     let import_gaps_of = |storage: &mut RpcStorage| {
+        let users = user_count(storage, &import_ctx)?;
         args.markets
             .iter()
-            .map(|market| Ok((*market, import_gaps(storage, &import_ctx, *market)?)))
+            .map(|market| Ok((*market, import_gaps(storage, &slots, *market, users)?)))
             .collect::<eyre::Result<BTreeMap<u16, Vec<(u32, Gaps)>>>>()
     };
 

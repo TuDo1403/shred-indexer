@@ -1,7 +1,5 @@
 //! The network side of the importer: [`RpcStorage`], the [`Storage`] that reads a node, by `eth_call` with a
 //! code override (`reader.rs`) or by `eth_getStorageAt` batches, and `retry`, which both routes use.
-//!
-//! It was in `import.rs`, which re-exports it under its old paths.
 
 use std::{
     collections::HashMap,
@@ -36,7 +34,7 @@ const CONCURRENT_BATCHES: usize = 32;
 /// A batch the node has not answered in this long has failed, and is tried again. The HTTP client has no
 /// timeout of its own: a node that accepts the connection and never answers would otherwise hold the whole
 /// import, and a service's start, for good. A batch takes about two seconds.
-pub const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
+const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// A read of fewer slots than this goes by batches even on [`Route::Override`]: that many slots are one wave
 /// of batches, one round trip, and an override call and its spot check are two.
 const OVERRIDE_MIN: usize = BATCH * CONCURRENT_BATCHES;

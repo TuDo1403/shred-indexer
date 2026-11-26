@@ -28,10 +28,10 @@ use crate::rpc::{retry, storage_batch};
 /// below that, the common 50 million among them, rejects the call, and the route asks for smaller ones.
 pub const OVERRIDE_CHUNK: usize = 50_000;
 /// The least slots a call carries before the route gives up on overrides and reads by batches.
-pub const OVERRIDE_FLOOR: usize = 1_000;
+pub(crate) const OVERRIDE_FLOOR: usize = 1_000;
 /// Calls in flight at once. Measured on the archive node: 1 call 36,000 slots/s, 8 calls 203,000, 16 calls
 /// 263,000.
-pub const OVERRIDE_CONCURRENT: usize = 16;
+pub(crate) const OVERRIDE_CONCURRENT: usize = 16;
 
 /// The reader: for each 32-byte word of the calldata, `SLOAD` it, and return all the results in order.
 ///
@@ -63,10 +63,10 @@ pub fn encode_slots(slots: &[U256]) -> Vec<u8> {
         .collect()
 }
 
-/// An answer that cannot be believed: the wrong length, or words that differ from ones read another way. The
-/// node will answer the same again, so a caller must not retry it.
+/// An answer that cannot be believed: the wrong length, words that differ from ones read another way, or a block
+/// that a reorg replaced. The node will answer the same again, so a caller must not retry it.
 #[derive(Debug)]
-pub struct Untrusted(String);
+pub(crate) struct Untrusted(String);
 
 impl std::fmt::Display for Untrusted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

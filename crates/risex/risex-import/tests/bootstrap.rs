@@ -67,10 +67,13 @@ fn key(n: u64) -> Step<'static> {
 struct Recording {
     inner: MapStorage,
     asked: Vec<(Address, U256)>,
+    /// The contract of each call, in order.
+    calls: Vec<Address>,
 }
 
 impl Storage for Recording {
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>> {
+        self.calls.push(contract);
         self.asked
             .extend(slots.iter().map(|slot| (contract, *slot)));
         self.inner.words(contract, slots)
@@ -113,6 +116,12 @@ impl Fixture {
             C.oracle,
             PERPS_ORACLE,
             &[Step::Member("maxMarketId")],
+            U256::from(MARKETS),
+        );
+        f.put(
+            C.perps_manager,
+            PERPS_MARKET,
+            &[Step::Member("marketCount")],
             U256::from(MARKETS),
         );
         for market in 1..=MARKETS {
@@ -279,9 +288,10 @@ const fn tier(maker: i16, taker: i16) -> FeeTier {
     }
 }
 
-/// Lists `token` as the one value of the manager's supported-token set, as the contract's library stores a set of one: in the
-/// packed word of the root slot, which is the hash of the set's slot and the library's seed.
-fn list_token(f: &mut Fixture, token: Address) {
+/// Lists `tokens` as the values of the manager's supported-token set, as the contract's library stores a set of up to
+/// three: in the high bits of the root slot and the two after it, the root being the hash of the set's slot and the
+/// library's seed.
+fn list_tokens(f: &mut Fixture, tokens: &[Address]) {
     let set = f.slot(
         TOKEN_NS,
         &[Step::Member("supportedTokens"), Step::Member("_spacer")],
@@ -289,10 +299,19 @@ fn list_token(f: &mut Fixture, token: Address) {
     let root = alloy::primitives::keccak256(
         [&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat(),
     );
-    f.map.0.insert(
-        (C.collateral_manager, U256::from_be_bytes(root.0)),
-        U256::from_be_slice(token.as_slice()) << 96,
-    );
+    for (i, token) in tokens.iter().enumerate() {
+        f.map.0.insert(
+            (
+                C.collateral_manager,
+                U256::from_be_bytes(root.0) + U256::from(i),
+            ),
+            U256::from_be_slice(token.as_slice()) << 96,
+        );
+    }
+}
+
+fn list_token(f: &mut Fixture, token: Address) {
+    list_tokens(f, &[token]);
 }
 
 /// The manager's balance of the token is the entry of the token's own mapping, with the holder's blacklist flag
@@ -462,6 +481,7 @@ fn zero_second_slot_reads_nothing_else() {
     let mut storage = Recording {
         inner: MapStorage(f.map.0.clone()),
         asked: Vec::new(),
+        calls: Vec::new(),
     };
     f.import_from(&mut storage).unwrap();
     let asked = |slot| storage.asked.contains(&(C.perps_manager, slot));
@@ -748,4 +768,103 @@ fn bootstrap_fails_on_a_failed_book_and_passes_without() {
         ..clean
     };
     assert!(failed.failed());
+}
+
+/// What an import of the fixture's storage fails with.
+fn refusal(f: &Fixture) -> String {
+    let mut map = MapStorage(f.map.0.clone());
+    format!("{:#}", f.import_from(&mut map).unwrap_err())
+}
+
+/// The perps manager's count says which markets exist, and each one has a quote token: a market that reads none is
+/// storage the layout does not describe, not a market to skip.
+#[test]
+fn a_counted_market_with_no_quote_token_is_refused_naming_it() {
+    let mut f = Fixture::new();
+    let quote = |market| {
+        [
+            Step::Member("marketById"),
+            key(market),
+            Step::Member("config"),
+            Step::Member("quote"),
+        ]
+    };
+    f.put(C.perps_manager, PERPS_MARKET, &quote(2), U256::ZERO);
+    let error = refusal(&f);
+    assert!(
+        error.contains("market 2 of the 2") && error.contains("no quote token"),
+        "{error}"
+    );
+    // A market above the oracle's count is read too: the perps manager's count decides.
+    let mut f = Fixture::new();
+    f.put(
+        C.perps_manager,
+        PERPS_MARKET,
+        &[Step::Member("marketCount")],
+        U256::from(3),
+    );
+    assert!(refusal(&f).contains("market 3 of the 3"));
+}
+
+/// The keeper sums the tokens the manager lists, so a listed token the config lacks has balances the import would miss.
+#[test]
+fn a_token_the_manager_lists_and_the_config_lacks_is_refused() {
+    let mut f = Fixture::new();
+    let unknown = Address::repeat_byte(0x71);
+    list_tokens(&mut f, &[TOKEN, unknown]);
+    let error = refusal(&f);
+    assert!(
+        error.contains(&unknown.to_string()) && error.contains("[tokens]"),
+        "{error}"
+    );
+    // The listed token the config does know is not a reason to refuse.
+    list_token(&mut f, TOKEN);
+    f.map
+        .0
+        .retain(|_, word| *word != U256::from_be_slice(unknown.as_slice()) << 96);
+    assert!(f.import().1.markets > 0);
+}
+
+/// A counter no deployment has is a layout read from the wrong slot, and fails before it makes the import ask for
+/// billions of slots.
+#[test]
+fn a_user_counter_no_registry_has_is_refused_before_it_is_read_through() {
+    let mut f = Fixture::new();
+    f.put(
+        C.account_registry,
+        REGISTRY,
+        &[Step::Member("s_currentUserId")],
+        U256::from(5_000_000),
+    );
+    let error = refusal(&f);
+    assert!(
+        error.contains("s_currentUserId is 5000000") && error.contains("disagree"),
+        "{error}"
+    );
+}
+
+/// The calls the orders manager is asked in: one set of rounds for every book, not one for each.
+#[test]
+fn the_books_of_all_markets_are_read_in_the_same_rounds() {
+    let rounds = |markets: u16| {
+        let mut f = Fixture::new();
+        f.put(
+            C.perps_manager,
+            PERPS_MARKET,
+            &[Step::Member("marketCount")],
+            U256::from(markets),
+        );
+        let mut storage = Recording {
+            inner: MapStorage(f.map.0.clone()),
+            asked: Vec::new(),
+            calls: Vec::new(),
+        };
+        f.import_from(&mut storage).unwrap();
+        storage
+            .calls
+            .iter()
+            .filter(|contract| **contract == C.orders_manager)
+            .count()
+    };
+    assert_eq!(rounds(1), rounds(2));
 }

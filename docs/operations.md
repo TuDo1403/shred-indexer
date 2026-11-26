@@ -298,6 +298,8 @@ removing old ones only lengthens a replay, and keep the newest); anchors other t
 a segment range you keep starts from. **Never** remove segments the index or a query still needs, `open.rxl`,
 `state.snap` or `LOCK`. No pruning code exists.
 
+After each release run `risex-audit history fill`: a history snapshot belongs to the reducer that wrote it, so until a fill rewrites them every query below a long range replays from the anchor, and `backfill --replay` starts again from the anchor.
+
 ## 13. Adding an environment
 
 None exists for testnet, staging or shadow: only `config/mainnet.toml` has addresses. A new environment needs,

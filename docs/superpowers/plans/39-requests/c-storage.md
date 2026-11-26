@@ -38,3 +38,16 @@
    reader's file reads) there if wanted. One assertion was changed in `history_checked.rs`
    (`an_unchecked_snapshot_does_not_shorten_a_checked_fill`: `written` is 6 and not 0, since a checked fill now
    writes its own snapshot at each multiple it passes).
+
+# Round 2
+
+9. **`bin/risex-indexer/src/backfill.rs:188`** (`Reader::open(&config.log)?.coverage()`): call
+   `Reader::open_lenient(&config.log)?` instead, take the listing's `coverage()` as now, and `warn!` each returned path
+   (a sealed segment with a damaged head or the wrong name). The listing leaves that segment out, so the backfill sees
+   its range as a gap and writes it again over the damaged file. Why: one rotted old head stops every backfill with
+   an error today (`Reader::open` is strict), and the gap is exactly what the backfill is for. Every other reader keeps
+   `open`, an error naming the file. Finding M4 (ruling).
+10. **`crates/risex/risex-api/src/source.rs:72,89`** (the refresh, on top of request 2): keep the `Reader` the
+    shared state holds and replace `Reader::open(&shared.dir)` with `reader.refresh()`. Sealed segments never change, so
+    a refresh reads the directory names and the open file and opens none of the sealed files: 19,000 segments take
+    9 ms warm, against 280 to 390 ms for `open` (measured on a synthetic log). Finding N1.

@@ -5,7 +5,8 @@ transaction's logs and keeps capped rows of what went wrong; it is also the RISE
 reducer. `Exact` settles the marks `Risex` raised from the storage words a shred lists (or the node returns at a block).
 `write_jsonl` writes the rows. It is a library so that `bin/risex-audit` can run the same reducer over recorded data
 without linking the service. It starts no thread, reads no clock and opens no socket; the only files it touches are
-the one `write_jsonl` is given and, in `Exact::load`, the roots and layout it is handed.
+the one `write_jsonl` is given, the event-log directory `history::open` reads (through `rise_history::History`) and,
+in `Exact::load`, the roots and layout it is handed.
 
 | File | Responsibility |
 |---|---|
@@ -35,4 +36,4 @@ the one `write_jsonl` is given and, in `Exact::load`, the roots and layout it is
   counts them. A lost book itself, and history replays (the log holds no storage), are not covered
   (`docs/audit/2026-11-exact-from-storage.md`).
 - The reducer and the exact settling are proven in `bin/risex-indexer/tests`, `bin/risex-audit` and `risex-state`; the
-  inline tests of `exact.rs` and `tests/history_*.rs` live here.
+  inline tests of `exact.rs`, `tests/dapp.rs` (`Risex` as a `Dapp`) and `tests/history_*.rs` live here.

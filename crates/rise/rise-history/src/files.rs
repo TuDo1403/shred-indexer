@@ -9,6 +9,7 @@ use std::{
 use alloy::primitives::B256;
 use rise_plugin::Dapp;
 use serde::Serialize;
+use tracing::warn;
 
 use crate::{
     HistoryError,
@@ -110,10 +111,16 @@ pub fn record_stop(dir: &Path, block: u64, cause: &str) -> Result<(), HistoryErr
 /// read to say where a checked fill may resume; a marker that is missing or does not parse gives none, and
 /// the fill starts again from the anchor, which is slower and never skips a block that was not checked.
 pub(crate) fn read_checked(dir: &Path) -> BTreeMap<u64, u64> {
-    fs::read(snapshots_dir(dir).join("checked.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let path = snapshots_dir(dir).join("checked.json");
+    // No file (or none readable) is no marker, as before any checked fill; one that is there and does not
+    // parse is said, since it restarts a long fill.
+    let Ok(bytes) = fs::read(&path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        warn!(path = %path.display(), %error, "the checked-fill marker does not parse: starting from the anchor");
+        BTreeMap::new()
+    })
 }
 
 /// Sets the marker of `anchor` to `block`, keeping the others.

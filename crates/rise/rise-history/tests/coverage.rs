@@ -170,3 +170,11 @@ fn concurrent_stops_are_all_kept() {
     }
     assert_eq!(Coverage::load(dir.path()).unwrap().stops().len(), 100);
 }
+
+/// Two file names that parse as one block are one anchor.
+#[test]
+fn two_names_for_one_anchor_are_one_anchor() {
+    let dir = dir_with_anchors(&[7]);
+    fs::write(dir.path().join("anchors/007.snap"), b"").unwrap();
+    assert_eq!(Coverage::load(dir.path()).unwrap().anchors(), [7]);
+}

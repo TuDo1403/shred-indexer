@@ -96,7 +96,7 @@ fn block_too_far_ahead_of_the_sealed_tip_is_not_buffered() {
 }
 
 /// A shred that says it starts at transaction `at` and, when given, log `log`.
-fn starting(mut s: Shred, at: u32, log: Option<u32>) -> Shred {
+const fn starting(mut s: Shred, at: u32, log: Option<u32>) -> Shred {
     s.starting_tx_index = Some(at);
     s.starting_log_index = log;
     s

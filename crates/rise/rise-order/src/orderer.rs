@@ -268,10 +268,10 @@ impl Orderer {
                 }),
         );
         // A shred without transactions has no last one, and nothing it could mark.
-        if let (Some(storage), Some(last)) = (storage, buf.txs.len().checked_sub(1))
+        if let Some(storage) = storage
             && buf.txs.len() as u32 > first
         {
-            buf.storage.insert(last, storage);
+            buf.storage.insert(buf.txs.len() - 1, storage);
         }
         self.drain(out);
     }

@@ -11,6 +11,9 @@ pub trait Apply {
 
     /// A sealed block starts, or sealed without this copy having seen a transaction of it: a state that
     /// reads the block time moves it here. Nothing by default.
+    ///
+    /// Pending may already be in a later block (its first shred came before the seal), so the call can name
+    /// an older block than the state's: an implementor must not move its clock back for it.
     fn begin_block(&mut self, _block: u64, _timestamp: u64) {}
 }
 

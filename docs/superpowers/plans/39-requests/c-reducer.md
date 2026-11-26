@@ -18,3 +18,13 @@
 6. **`crates/plugins/risex-risk` (c-risk): a dropped book now reports the owners of its orders as touched** (`State::drop_book`). A
    publisher that re-sends a market's holders only when a book appears gets the old leg of an order-only account replaced by a
    fresh record. Nothing to change in the plugin, which reads the report; the finding is in `p2-debug-monitor-shards.md`.
+
+## Round 2
+
+- Request 1 is **done** for `risex-risk` (`record_with` walks `State::user_markets`, b0ff742); `risex-views::account_record` still
+  walks every market: it is c-risk's. `user_markets` is a superset, not exact, so the plugin keeps its own check of the position
+  and the book's orders.
+- Request 2 is **done** for `risex-views` (89ef0d9: it re-exports `risex_state::{HashMap, HashSet}`). `risex-risk` already
+  imported them from `risex-views` and needed no change.
+- Requests 3 (c-read, `risex-api`) and 4 (c-verify, `risex-audit`) stay open: `history::open_with`, `State::isolated_unknowns` and
+  `Oracle::market_ids` have no caller outside their crates until they are taken; delete each whose request is not taken in this phase.

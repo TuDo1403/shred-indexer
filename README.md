@@ -28,7 +28,8 @@ flowchart LR
 - **Pending and sealed sides**: the pending thread only applies shreds and publishes. Disk, chain reads and
   checks run on the sealed side, behind one bounded channel.
 - **Monitor** (`risex-risk`, a plugin over `risex-views`): the publisher sends what a transaction touched; shards
-  hold the accounts and compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on mainnet.
+  hold the accounts and compute verdicts with the contracts' own margin arithmetic. Equal to a full pass, checked on
+  mainnet.
 - **History** (`rise-log`, `rise-history`, `risex-index`): every sealed block's logs, append-only; the
   state at any block and the lookups are rebuilt from it.
 

@@ -30,11 +30,11 @@ use crate::{
     collect::class_of,
     ctx::{ChainArgs, VerifyCtx},
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
-    import::{
-        ImportCtx, RpcStorage, import_addresses, import_book, import_gaps, import_oracle,
-        oracle_market_count,
-    },
     verify::{BookEvent, Carried, fetch_states, names_settled_state, verify_tx},
+};
+use risex_import::import::{
+    ImportCtx, RpcStorage, import_addresses, import_book, import_gaps, import_oracle,
+    oracle_market_count,
 };
 
 mod margin;

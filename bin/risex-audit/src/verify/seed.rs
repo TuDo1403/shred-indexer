@@ -16,14 +16,14 @@ use super::{
     PreState,
     limits::{Limits, seed_limits},
 };
-use crate::{
-    ctx::{
-        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, PERPS_MARKET, TOKEN, TRADING_ACCOUNT, VerifyCtx,
-        key as key_step, signed,
-    },
-    decode::{decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position},
-    locate::{Location, Step, extract, locate},
+use crate::ctx::{
+    ACCOUNT_REGISTRY, FEE, FUNDING_RATE, PERPS_MARKET, TOKEN, TRADING_ACCOUNT, VerifyCtx,
+    key as key_step, signed,
 };
+use risex_layout::decode::{
+    decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position,
+};
+use risex_layout::locate::{Location, Step, extract, locate};
 
 /// Which part of the state a compared field belongs to, so the fields a reported inexactness makes
 /// meaningless can be left out.

@@ -9,11 +9,11 @@ use super::*;
 use crate::{
     bootstrap::{BootstrapCtx, import_state},
     ctx::{ACCOUNT_REGISTRY, PERPS_MARKET, TRADING_ACCOUNT, key},
-    import::{ImportCtx, MapStorage},
-    layout::Layout,
-    locate::{Step, locate},
-    resolve::Roots,
 };
+use risex_import::import::{ImportCtx, MapStorage};
+use risex_layout::layout::Layout;
+use risex_layout::locate::{Step, locate};
+use risex_layout::roots::Roots;
 
 const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 

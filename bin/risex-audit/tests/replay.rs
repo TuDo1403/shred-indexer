@@ -16,12 +16,12 @@ use risex_audit::{
     collect::PrestateDiff,
     ctx::VerifyCtx,
     diff::{BookDiff, GapDiff, diff_books, diff_gaps},
-    layout::Layout,
     replay::ReplayTotals,
-    resolve::Roots,
     verify::{Carried, PreState, TxVerdict, verify_tx},
 };
 use risex_config::{Emitters, load_tokens};
+use risex_layout::layout::Layout;
+use risex_layout::roots::Roots;
 use risex_state::{
     book::{Book, Level, Order, Segment},
     gaps::Gaps,

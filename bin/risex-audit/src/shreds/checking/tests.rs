@@ -11,12 +11,10 @@ use risex_config::Emitters;
 use serde_json::json;
 
 use super::{Checker, Field, apply_frames, key};
-use crate::{
-    ctx::TOKEN,
-    layout::Layout,
-    locate::{Step, locate},
-    resolve::Roots,
-};
+use crate::ctx::TOKEN;
+use risex_layout::layout::Layout;
+use risex_layout::locate::{Step, locate};
+use risex_layout::roots::Roots;
 use risex_state::state::{Contracts, State};
 
 const ALICE: Address = Address::repeat_byte(0xaa);

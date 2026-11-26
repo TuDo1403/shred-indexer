@@ -8,11 +8,12 @@ use std::path::Path as FsPath;
 use alloy::primitives::{Address, B256, U256, address, keccak256};
 use common::{LAYOUT_JSON, ROOTS_TOML, fixture_preimages, fixture_slots};
 use risex_audit::{
-    layout::{Layout, name},
-    locate::{Location, Step, extract, locate},
-    resolve::{Roots, resolve},
+    resolve::resolve,
     trace::{Preimages, Step as TraceStep},
 };
+use risex_layout::layout::{Layout, name};
+use risex_layout::locate::{Location, Step, extract, locate};
+use risex_layout::roots::Roots;
 
 const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
 const FEE: &str = "risex.storage.shared.fee.Fee";

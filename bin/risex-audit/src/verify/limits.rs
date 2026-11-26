@@ -12,10 +12,8 @@ use risex_state::state::{Contracts, State};
 use super::{Mismatch, PrestateDiff, word_after};
 
 use super::seed::{Check, Scope, Seeder};
-use crate::{
-    ctx::{GUARD, LIMIT_KEEPER, TOKEN},
-    locate::{Location, Step, extract},
-};
+use crate::ctx::{GUARD, LIMIT_KEEPER, TOKEN};
+use risex_layout::locate::{Location, Step, extract};
 
 /// A member compared: the name of its comparison, its name in storage, and how the reducer's state reads it back.
 type Member = (&'static str, &'static str, fn(&State) -> U256);
@@ -221,7 +219,7 @@ impl Seeder<'_> {
     /// empty slot, so the pre-state lacks the ones past it.
     fn listed(&self, token: Address, word: impl Fn(U256, &Self) -> Option<U256>) -> Option<bool> {
         let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
-        let set = crate::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path)?;
+        let set = risex_layout::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path)?;
         address_set_contains(set.slot, token, |slot| {
             Ok::<_, std::convert::Infallible>(word(slot, self).unwrap_or_default())
         })

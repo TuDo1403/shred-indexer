@@ -7,7 +7,8 @@ use alloy::primitives::Address;
 use risex_config::Emitters;
 use risex_state::state::Contracts;
 
-use crate::{layout::Layout, resolve::Roots};
+use risex_layout::layout::Layout;
+use risex_layout::roots::Roots;
 
 pub(crate) use risex_import::ns::{
     ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, PERPS_MARKET, TOKEN, TRADING_ACCOUNT,

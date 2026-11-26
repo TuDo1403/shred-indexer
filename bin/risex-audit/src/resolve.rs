@@ -4,7 +4,7 @@
 //! roots and the path types are `risex-layout`'s; they are re-exported here under their old names.
 
 use alloy::primitives::U256;
-pub use risex_layout::roots::{Hop, HopKind, MAX_OFFSET, PLAIN, Path, Roots};
+use risex_layout::roots::{Hop, HopKind, MAX_OFFSET, PLAIN, Path, Roots};
 
 use crate::trace::{Preimage, Preimages};
 

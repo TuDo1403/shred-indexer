@@ -7,10 +7,10 @@ use std::path::Path as FsPath;
 
 use alloy::primitives::{B256, U256};
 use common::{LAYOUT_JSON, ROOTS_TOML, fixture_preimages, fixture_slots};
-use risex_audit::{
-    layout::{Layout, changed_members, name},
-    resolve::{Hop, HopKind, Path, Roots, resolve},
-};
+use risex_audit::resolve::resolve;
+use risex_layout::layout::{Layout, changed_members, name};
+use risex_layout::roots::Roots;
+use risex_layout::roots::{Hop, HopKind, Path};
 
 // struct S { uint128 a; uint128 b; mapping(uint16 => mapping(uint32 => T)) m; uint256[3] arr; uint64[] dyn; }
 // struct T { int128 size; int128 quote; uint8 lev; uint112 bal; }

@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ctx::{TRADING_ACCOUNT, is_finding, key},
-    layout::Layout,
-    locate::{Location, Step, extract, locate},
-    resolve::Roots,
     verify::seed::{Entities, position_members},
 };
+use risex_layout::layout::Layout;
+use risex_layout::locate::{Location, Step, extract, locate};
+use risex_layout::roots::Roots;
 
 use super::FRAMES;
 

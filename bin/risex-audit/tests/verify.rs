@@ -11,12 +11,12 @@ use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_audit::{
     collect::{PrestateDiff, SlotRow},
     ctx::VerifyCtx,
-    layout::Layout,
-    locate::{Step, locate},
-    resolve::Roots,
     verify::{Carried, PreState, TxVerdict, VerifyTotals, verify_tx},
 };
 use risex_config::{Emitters, load_tokens};
+use risex_layout::layout::Layout;
+use risex_layout::locate::{Step, locate};
+use risex_layout::roots::Roots;
 use risex_state::{book::Book, ids::WideOrderId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -699,7 +699,7 @@ fn bucket_slot(member: &'static str) -> U256 {
 
 /// The slot of the manager's balance of the bridged USDC: the entry of the token's mapping at slot 9.
 fn manager_balance_slot() -> U256 {
-    risex_audit::locate::token_balance_slot(COLLATERAL_MANAGER.parse().unwrap(), 9)
+    risex_layout::locate::token_balance_slot(COLLATERAL_MANAGER.parse().unwrap(), 9)
 }
 
 /// Mainnet block 27,984,602: the keeper's `sync()`. Its three logs are the manager's two `ConfigUpdated` and the

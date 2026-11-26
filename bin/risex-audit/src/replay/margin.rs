@@ -19,11 +19,11 @@ use url::Url;
 use crate::{
     chain::view,
     ctx::{FUNDING_RATE, PERPS_MARKET, VerifyCtx, key, signed},
-    decode::decode_position,
-    import::{RpcStorage, Storage},
-    locate::{Step, extract, locate},
     verify::Carried,
 };
+use risex_import::import::{RpcStorage, Storage};
+use risex_layout::decode::decode_position;
+use risex_layout::locate::{Step, extract, locate};
 
 use super::{
     CONCURRENT_FETCHES, MARGIN_SAMPLE, getActiveMarketsCall, getAddressCall,

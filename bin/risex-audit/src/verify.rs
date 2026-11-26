@@ -39,8 +39,8 @@ use serde_json::json;
 use crate::{
     collect::{Account, PrestateDiff, SlotRow, class_of, receipt_logs},
     ctx::{ChainArgs, VerifyCtx, is_finding},
-    locate::extract,
 };
+use risex_layout::locate::extract;
 
 mod limits;
 pub(crate) mod seed;

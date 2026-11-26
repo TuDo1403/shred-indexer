@@ -12,11 +12,11 @@ use common::{
 use rise_source::{BlockSource, FileSource};
 use risex_audit::{
     collect::{Attributor, PrestateDiff, class_of},
-    layout::Layout,
-    resolve::Roots,
     trace::Preimages,
 };
 use risex_config::Emitters;
+use risex_layout::layout::Layout;
+use risex_layout::roots::Roots;
 
 const TX: B256 = b256!("675357510d13e83dd318d99cb64f53e032abca33d1b993587b582b8ebd7c6540");
 const ORDER_RISK: &str = "risex.storage.perps.market.TradingAccount+0[0x2][0x883]+2";

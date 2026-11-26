@@ -20,9 +20,9 @@ use url::Url;
 use crate::{
     chain::view,
     ctx::VerifyCtx,
-    import::RpcStorage,
     verify::{BookEvent, book_event},
 };
+use risex_import::import::RpcStorage;
 
 use super::rows::ProjectionRow;
 use super::{

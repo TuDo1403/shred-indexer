@@ -139,7 +139,7 @@ pub fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Resu
     let users: u32 = narrow(users[0], "the registry's s_currentUserId")?;
     ensure!(
         users <= MAX_USERS,
-        "the registry's s_currentUserId is {users}, over the {MAX_USERS} an import accepts: the layout and the deployment disagree"
+        "the registry's s_currentUserId is {users}, over the {MAX_USERS} an import accepts: the layout and the deployment disagree, or the registry has outgrown the limit"
     );
     Ok(users)
 }

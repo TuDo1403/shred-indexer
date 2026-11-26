@@ -276,11 +276,15 @@ impl Engine for Fixture {
             },
             past: Arc::clone(&past),
         };
-        let signal = self.signal.clone();
-        let stopper = tokio::spawn(async move {
-            past.notified().await;
-            signal.send_modify(|n| *n += 1);
-        });
+        // The run stops on the service's signal or when the source is asked past its blocks. It is the run's own
+        // stop and not a signal: a run that ends on a cause can ask past its blocks before its sealed side ends it,
+        // and a signal then would stop the next run, or the park, at once.
+        let stop = async move {
+            tokio::select! {
+                () = counted(signals, 1) => {}
+                () = past.notified() => {}
+            }
+        };
         let log = rise_log::spawn(common::log_config(&self.data.0)).unwrap();
         let report = common::run_started(
             &paths,
@@ -289,14 +293,16 @@ impl Engine for Fixture {
             shreds(&ahead),
             &options(),
             glue(NoGrids),
-            counted(signals, 1),
+            stop,
             pending(),
             Some(log),
         )
         .await;
-        // A run that ended on its own, a cause, must not leave its signal to stop the next one.
-        stopper.abort();
         let report = report?;
+        // A run that sealed everything tells the service to stop; one that ended on a cause does not.
+        if report.stopped_on.is_none() {
+            self.signal.send_modify(|n| *n += 1);
+        }
         self.logs.lock().unwrap().push(report.log);
         Ok(report)
     }

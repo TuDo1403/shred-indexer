@@ -15,7 +15,7 @@ use crate::{
     limits::{Bucket, Policy},
     math::{MathError, WAD},
     oracle::Prices,
-    position::{MarginMode, to_uint112},
+    position::{MarginMode, Position, to_uint112},
     sol::{
         FixedPointMathLib::{mulWad, mulWadUp},
         LibMathHelper::toWad,
@@ -1226,10 +1226,7 @@ impl State {
                 });
             }
         }
-        let market = self
-            .markets
-            .get_mut(&market_id)
-            .ok_or(ReduceError::UnknownMarket(market_id))?;
+        let max_leverage = self.market_or_err(market_id)?.max_leverage;
         let mut position = self
             .positions
             .get(&(market_id, user))
@@ -1242,28 +1239,9 @@ impl State {
             acc.funding,
             acc.side,
             taker_fee_ppm,
-            market.max_leverage,
+            max_leverage,
         )?;
-        let open_interest = market
-            .open_interest
-            .checked_sub(before)
-            .and_then(|oi| oi.checked_add(position.size.unsigned_abs()))
-            .ok_or(MathError::Overflow)?;
-        let balance = self
-            .balances
-            .get(&(market.quote_token, user))
-            .copied()
-            .unwrap_or_default()
-            .checked_add(pnl)
-            .ok_or(MathError::Overflow)?;
-
-        // Everything is computed; nothing above wrote.
-        market.open_interest = open_interest;
-        let quote_token = market.quote_token;
-        if !pnl.is_zero() {
-            self.set_balance(quote_token, user, balance);
-        }
-        self.write_position(market_id, user, position);
+        self.commit_fill(market_id, user, position, before, pnl)?;
         // Remembered in case the placement turns out to be a liquidation: see `Liquidate`.
         if acc.levels.iter().any(|level| level.runs.is_some()) {
             self.sliced_closes.push((market_id, user));
@@ -1309,13 +1287,18 @@ impl State {
             .get(&(e.marketId, e.userId))
             .copied()
             .unwrap_or_default();
-        let pnl = position
-            .apply_fill(funding, size, quote, I256::ZERO, side, market.max_leverage)?
-            .pnl;
-        if pnl != e.realizedPnl {
-            return Err(error(Some(pnl)));
+        let outcome =
+            position.apply_fill(funding, size, quote, I256::ZERO, side, market.max_leverage)?;
+        if outcome.pnl != e.realizedPnl {
+            return Err(error(Some(outcome.pnl)));
         }
-        self.fill(e.marketId, e.userId, funding, size, quote, I256::ZERO, side)?;
+        self.commit_fill(
+            e.marketId,
+            e.userId,
+            position,
+            outcome.open_interest_before,
+            outcome.pnl,
+        )?;
         Ok(Applied::Changed)
     }
 
@@ -1331,34 +1314,53 @@ impl State {
         fees: I256,
         side: Side,
     ) -> Result<(), ReduceError> {
-        let market = self
-            .markets
-            .get_mut(&market_id)
-            .ok_or(ReduceError::UnknownMarket(market_id))?;
+        let max_leverage = self.market_or_err(market_id)?.max_leverage;
         let mut position = self
             .positions
             .get(&(market_id, user))
             .copied()
             .unwrap_or_default();
-        let outcome = position.apply_fill(funding, size, quote, fees, side, market.max_leverage)?;
+        let outcome = position.apply_fill(funding, size, quote, fees, side, max_leverage)?;
+        self.commit_fill(
+            market_id,
+            user,
+            position,
+            outcome.open_interest_before,
+            outcome.pnl,
+        )
+    }
+
+    /// The tail every fill shares: the market's open interest moves from `size_before` to the new position's
+    /// size, the realized `pnl` is credited to the user's balance in the market's quote token, and the position
+    /// is written. Everything is computed first, so an error writes nothing.
+    fn commit_fill(
+        &mut self,
+        market_id: u16,
+        user: u32,
+        position: Position,
+        size_before: u128,
+        pnl: I256,
+    ) -> Result<(), ReduceError> {
+        let market = self
+            .markets
+            .get_mut(&market_id)
+            .ok_or(ReduceError::UnknownMarket(market_id))?;
         let open_interest = market
             .open_interest
-            .checked_sub(outcome.open_interest_before)
-            .and_then(|oi| oi.checked_add(outcome.open_interest_after))
+            .checked_sub(size_before)
+            .and_then(|oi| oi.checked_add(position.size.unsigned_abs()))
             .ok_or(MathError::Overflow)?;
+        let quote_token = market.quote_token;
         let balance = self
             .balances
-            .get(&(market.quote_token, user))
+            .get(&(quote_token, user))
             .copied()
-            .unwrap_or_default();
-        let balance = balance
-            .checked_add(outcome.pnl)
+            .unwrap_or_default()
+            .checked_add(pnl)
             .ok_or(MathError::Overflow)?;
 
-        // Everything is computed; nothing above wrote.
         market.open_interest = open_interest;
-        let quote_token = market.quote_token;
-        if !outcome.pnl.is_zero() {
+        if !pnl.is_zero() {
             self.set_balance(quote_token, user, balance);
         }
         self.write_position(market_id, user, position);

@@ -26,6 +26,11 @@ pub struct Publisher {
     /// the marks are a function of the state's time and the oracle, so while neither has moved since, a
     /// comparison finds nothing.
     compared_at: Option<u64>,
+    /// The ids of the state's markets, ascending, as of the last comparison of all of them: the order the rows are
+    /// published in, so that two runs write the same bytes for one input. A state's markets are only ever added,
+    /// and a state put back (a rollback) or a new one ([`Publisher::prime`]) clears it, so the same count is the
+    /// same set.
+    ids: Vec<u16>,
     /// What was published since the last seal: a rollback publishes it again from the restored state.
     /// By the block of the transaction that published them: a seal confirms the blocks up to it, and pending
     /// is routinely ahead, so what it published for later blocks must still be published again by a rollback.
@@ -95,8 +100,8 @@ impl Publisher {
     /// Takes the row of every market as published, without sending any: a full set ([`Publisher::republish`])
     /// gives the rows last published, so the first one has to find them here.
     pub fn prime(&mut self, state: &State) {
-        let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-        for id in ids {
+        self.ids.clear();
+        for (id, _) in state.markets() {
             self.sync_market(state, id);
         }
         self.compared_at = Some(state.now());
@@ -208,8 +213,13 @@ impl Publisher {
     /// Compares the row of every market with the last published, and adds to `users` the holders of those whose
     /// shape changed.
     fn compare_all(&mut self, state: &State, users: &mut Vec<u32>, out: &mut Vec<RiskItem>) {
-        for (market, _) in state.markets() {
-            self.publish_checked(state, market, users, out);
+        if self.ids.len() != state.markets().count() {
+            self.ids.clear();
+            self.ids.extend(state.markets().map(|(id, _)| id));
+            self.ids.sort_unstable();
+        }
+        for at in 0..self.ids.len() {
+            self.publish_checked(state, self.ids[at], users, out);
         }
         self.compared_at = Some(state.now());
     }
@@ -239,8 +249,9 @@ impl Publisher {
             markets.extend(state.markets().map(|(market, _)| market));
         }
         self.any_noted = false;
-        // The restored state is another time and oracle than the one last compared.
+        // The restored state is another time and oracle than the one last compared, and may hold fewer markets.
         self.compared_at = None;
+        self.ids.clear();
         // Ascending and once each, as the sets this was before.
         markets.sort_unstable();
         markets.dedup();

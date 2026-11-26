@@ -234,3 +234,34 @@ fn a_second_flush_publishes_nothing() {
     assert_eq!(record_users(&items(|out| publisher.flush(&s, out))), [USER]);
     assert!(items(|out| publisher.flush(&s, out)).is_empty());
 }
+
+/// What a flush after an oracle write publishes does not depend on the order of the state's hash map: two runs
+/// over one input write the same bytes, also when a market was opened since the last comparison.
+#[test]
+fn market_rows_are_published_in_ascending_market_order() {
+    let mut s = base(100 * W);
+    for id in 2..=9 {
+        add_market_apart(&mut s, id);
+    }
+    s.report_touched(true);
+    s.take_touched();
+    let (mut publisher, _) = started(&s);
+    for round in 0..2 {
+        let ids: Vec<u16> = s.markets().map(|(id, _)| id).collect();
+        for &id in &ids {
+            scale_mark(&mut s, id, 110, 100);
+        }
+        note(&mut publisher, &mut s, 1);
+        let sent = items(|out| publisher.flush(&s, out));
+        let rows: Vec<u16> = sent
+            .iter()
+            .filter_map(|item| match item {
+                risex_risk::RiskItem::Market(row) => Some(row.market),
+                risex_risk::RiskItem::Record(_) => None,
+            })
+            .collect();
+        assert!(rows.len() >= 9, "every mark moved: {rows:?}");
+        assert!(rows.is_sorted(), "round {round}: {rows:?}");
+        add_market_apart(&mut s, 10 + round);
+    }
+}

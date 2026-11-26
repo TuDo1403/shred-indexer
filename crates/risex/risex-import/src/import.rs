@@ -132,7 +132,7 @@ pub(crate) fn members<'a, P: AsRef<[Step<'a>]>>(
         .collect())
 }
 
-/// The user id counter of the registry: every assigned id is at most this. More than [`MAX_USERS`] is an error.
+/// The user id counter of the registry: every assigned id is at most this. More than 2^22 is an error.
 pub fn user_count(storage: &mut impl Storage, ctx: &ImportCtx<'_>) -> eyre::Result<u32> {
     let path = [Step::Member("s_currentUserId")];
     let users = members(storage, ctx, ctx.account_registry, ACCOUNT_REGISTRY, [path])?;

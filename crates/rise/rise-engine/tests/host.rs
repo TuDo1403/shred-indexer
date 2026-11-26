@@ -79,6 +79,8 @@ struct Watcher {
     seen: Seen,
     /// A frame that makes the worker panic: its thread ends.
     die_at: Option<u64>,
+    /// The records this worker was handed, in order: the log above is every worker's.
+    mine: Vec<u64>,
 }
 
 impl Worker for Watcher {
@@ -90,6 +92,9 @@ impl Worker for Watcher {
             && self.die_at == Some(*count)
         {
             panic!("the worker was asked to die");
+        }
+        if let Frame::Record(count) = &frame {
+            self.mine.push(*count);
         }
         self.seen.lock().unwrap().push(match frame {
             Frame::Record(count) => format!("record {count}"),
@@ -146,6 +151,7 @@ impl<const CRITICAL: bool, const RESETS: bool> Plugin<Counter> for Toy<CRITICAL,
         Watcher {
             seen: Arc::clone(&self.seen),
             die_at: None,
+            mine: Vec::new(),
         }
     }
 }
@@ -597,6 +603,7 @@ fn dying_named<const C: bool, const NAMED: u8>(
                 seen: Arc::clone(&self.0.seen),
                 // Worker 1 owns the odd counts: the first transaction's.
                 die_at: Some(1),
+                mine: Vec::new(),
             }
         }
     }
@@ -1557,6 +1564,8 @@ fn the_workers_of_a_partition_see_only_its_keys() {
     for index in 0..8 {
         tx(&mut dapp, &mut host, 1, index);
     }
+    // What each worker was handed, which waits for the threads to take what the loop sent.
+    let split = host.probe::<Toy<true>, _>(|worker| worker.mine.clone());
     host.finish();
     let records: Vec<u64> = seen(&log)
         .iter()
@@ -1566,6 +1575,8 @@ fn the_workers_of_a_partition_see_only_its_keys() {
     let mut sorted = records.clone();
     sorted.sort_unstable();
     assert_eq!(sorted, [0, 2, 4, 6, 8], "{records:?}");
+    // The keys 0, 2, 4, 6, 8 of the partition are its keys 0 to 4: worker `(key / 2) % 2` has the even ones of them.
+    assert_eq!(split, [vec![0, 4, 8], vec![2, 6]]);
 }
 
 /// A plugin that wants to know its partition is told it once, before the start's full set and the first note.

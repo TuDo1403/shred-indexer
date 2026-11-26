@@ -138,7 +138,9 @@ fn the_monitor_equals_the_full_pass_over_the_log() {
             state.state.opened_markets();
             state.state.take_inexact();
             apply += began.elapsed();
-            let (began, before) = (Instant::now(), direct_rechecks(&mut monitor, shards));
+            // The count is read outside the time taken for the detection.
+            let before = direct_rechecks(&mut monitor, shards);
+            let began = Instant::now();
             let at = At {
                 block: block.number,
                 tx: tx.tx_index,

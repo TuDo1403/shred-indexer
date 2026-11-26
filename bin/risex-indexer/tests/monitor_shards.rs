@@ -483,6 +483,8 @@ fn a_rollback_in_a_condemned_run_ends_no_doubt_even_for_a_shard_it_rebuilds() {
         block: blocks[9].number,
         tx: 0,
     };
+    // The rebuild this test is about is one made after this point, not one the doubt's setup already made.
+    let resets_before = resets(&monitor.live());
     monitor.rolled_back(&state, at);
     // A shard still behind is rebuilt at the next call after its backoff: wait that out.
     for _ in 0..6 {
@@ -491,10 +493,16 @@ fn a_rollback_in_a_condemned_run_ends_no_doubt_even_for_a_shard_it_rebuilds() {
     }
     let live = monitor.live();
     let report = monitor.finish();
-    assert!(report.shard_resets >= 1, "{report:?}");
+    assert!(report.shard_resets > resets_before, "{report:?}");
     // Nothing is told of the doubt after the rollback: it did not end, and it did not begin again.
     assert_eq!(doubts(&out), told, "the doubt lines after the rollback");
     assert_eq!(live.suspect_periods.load(Relaxed), periods);
+}
+
+/// How many times a shard that had fallen behind was rebuilt, so far.
+fn resets(live: &rise_engine::live::Live) -> u64 {
+    let drops = live.drops.lock().unwrap();
+    drops.values().map(|d| d.shard_resets.load(Relaxed)).sum()
 }
 
 /// A lock a thread panicked holding: the shard or consumer thread that is held by it panics at its next message.

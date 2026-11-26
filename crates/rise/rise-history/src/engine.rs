@@ -89,10 +89,20 @@ impl<D: Dapp> History<D> {
     /// afterwards is seen by opening again. Only segments labelled with one of `labels` carry state: they name
     /// the contracts versions `D` reduces.
     pub fn open(dir: &std::path::Path, labels: &[&str]) -> Result<Self, HistoryError> {
+        Self::with_reader(dir, Reader::open(dir)?, labels)
+    }
+
+    /// [`Self::open`] with the log listed already: a server that has opened a [`Reader`] of `dir` for its own
+    /// use does not list the log twice. `reader` must be of `dir`.
+    pub fn with_reader(
+        dir: &std::path::Path,
+        reader: Reader,
+        labels: &[&str],
+    ) -> Result<Self, HistoryError> {
         Ok(Self {
             dir: dir.to_path_buf(),
             labels: labels.iter().map(|&label| label.to_owned()).collect(),
-            reader: Reader::open(dir)?,
+            reader,
             coverage: Coverage::load(dir)?,
             cache: Mutex::new(VecDeque::new()),
         })

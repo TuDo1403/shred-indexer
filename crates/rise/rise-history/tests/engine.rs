@@ -6,6 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{RELEASE, anchor, history, log_dir};
+use rise_history::History;
 
 fn checked_marks(dir: &std::path::Path) -> BTreeMap<u64, u64> {
     serde_json::from_slice(&std::fs::read(dir.join("snapshots/checked.json")).unwrap()).unwrap()
@@ -77,4 +78,17 @@ fn a_transaction_query_keeps_the_state_before_its_block() {
     assert_eq!((first.state, first.from, first.replayed), (140, 100, 140));
     let second = history.state_at(240, Some(0)).unwrap();
     assert_eq!((second.state, second.from, second.replayed), (140, 239, 1));
+}
+
+#[test]
+fn a_history_made_from_a_reader_is_the_one_open_makes() {
+    let dir = log_dir(100, 250);
+    let made = History::<common::Toy>::with_reader(
+        dir.path(),
+        rise_log::Reader::open(dir.path()).unwrap(),
+        &[common::LABEL],
+    )
+    .unwrap();
+    assert_eq!(made.state_ranges(), history(dir.path()).state_ranges());
+    assert_eq!(made.state_at(240, None).unwrap().state, 140);
 }

@@ -54,3 +54,15 @@
     shared state holds and replace `Reader::open(&shared.dir)` with `reader.refresh()`. Sealed segments never change, so
     a refresh reads the directory names and the open file and opens none of the sealed files: 19,000 segments take
     9 ms warm, against 280 to 390 ms for `open` (measured on a synthetic log). Finding N1.
+
+# c-engine round 1b: what was done with the entries addressed to `bin/risex-indexer` and `rise-engine`
+
+1. **Done for `bin/risex-indexer`** (9cd9e70): `backfill --replay` takes `LOG/LOCK` and is refused, before the node is asked, while a run
+   holds it; a fetch (`backfill` without `--replay`) writes segments only and runs beside the live writer as before. **Not done**:
+   `bin/risex-audit` (`history fill`) is another group's.
+3. **Not done**: `rise_history::Check` is still `Result<(), String>` (`rise-history/src/engine.rs`), so the binary has nothing to return
+   for "could not ask"; the group's `Check`/`fill` change comes first, and `grid.rs` follows it in the same round.
+5. **Not done**: `rise-log` has no `into_block`; `to_block(&self)` is the only one. It needs the group's change and the `codec` bench
+   first, and then three call sites change (`replay.rs:66` and two in `rise-history`).
+9. **Done** (86a8aa8): the backfill lists with `Reader::open_lenient`, warns each damaged path and what to do if a pass leaves it listed.
+   Test: `a_segment_with_a_ruined_head_is_a_gap_and_is_filled_again` (it failed before).

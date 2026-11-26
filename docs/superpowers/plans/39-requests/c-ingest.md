@@ -26,3 +26,9 @@ and take `starting_tx_index: None, starting_log_index: None` on their `Shred` li
 
 Round 2: `crates/dev/risex-gate/src/lib.rs` imports `Frame` and `ShredNoState` from `rise_source::shred` now that `wire`
 is private (N4); one `use` line, no behaviour.
+
+# c-engine round 1b
+
+No entry is addressed to `bin/risex-indexer`, `rise-engine`, `rise-plugin` or the plugins: requests 1 to 4 are for `risex-audit`,
+`risex-dapp`, `risex-gate` and `docs/benchmarking.md`; request 5 is conditional on M11, which c-ingest did not take. The edit to
+`bin/risex-indexer/tests/trust_model.rs` that c-ingest made to compile is in the tree and is not undone.

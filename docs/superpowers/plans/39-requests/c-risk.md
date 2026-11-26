@@ -54,3 +54,20 @@
    now keeps whether the kernel took `MADV_POPULATE_WRITE` (`Writer::prefaulted()`; `rise-feed` has no logger). After
    the call, log one warning when it is `false` ("the ring's pages are not prefaulted: the pending thread takes a page
    fault at each first store of a lap; Linux 5.14 and later, on memory storage, avoids it"). Round-2 review N2.
+
+# c-engine round 1b: what was done with the entries addressed to c-engine, `rise-engine` and `bin/risex-indexer`
+
+3. **Done for `bin/risex-indexer`** (f2332fe): the tests and the width bench take `At` from `rise-plugin`. Not done, not c-engine's:
+   `crates/dev/risex-gate` (c-verify) and `benches/state-update` (outside the workspace); `risex-views` keeps its `pub use` until they move.
+6. **Not done**: moving `Histogram` needs a crate for it (`rise-plugin` is the traits, and `Histogram` is not one) and the deletion
+   of `Lag` in `risex-watch`, which is c-risk's; a new crate for 230 lines was not made in a fix round. Kept for the phase-3 list.
+7. **Done** (e12a70f): the consumer keeps the last message of each worker and writes the doubt line when the doubt of the newest
+   message changes. Test: `a_worker_behind_does_not_flip_the_doubt_line`.
+8. **Done**: `monitor_log.rs` times the detection without the count (094ddea); `monitor_shards.rs` condemned-rollback test reads the
+   reset count before `rolled_back` (094ddea); `host.rs the_workers_of_a_partition_see_only_its_keys` checks each worker's records
+   (094ddea); `monitor.rs a_full_queue...` is released by the stop, not by a clock (1a23826). **Not done**: `monitor_shards.rs
+   a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards`: its two waits are a 2 ms drain after each transaction and the 450 ms
+   backoff of `Health`; a `Host::probe` cannot wait for the held shard, and the backoff has no clock to inject.
+9. **Done** (f59378d): one `warn!` when `Writer::prefaulted()` is false.
+A. **Done** (e12a70f): a full set with no row is the line `{"block","full":true,"shard","tx"}`, in the keys of a full set's first row;
+   documented in `docs/operations.md`. B. **Done** (e12a70f): `monitor.rs` counts the trailing full lines that carry a verdict.

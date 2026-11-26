@@ -75,6 +75,8 @@ pub struct ReplayTotals {
     pub gap_diffs: u64,
     /// Oracle parts that differ from storage at the end block.
     pub oracle_diffs: u64,
+    /// Markets whose end-of-window prices differ from `getPerpsPrices`.
+    pub mark_differing: u64,
     /// Margin numbers that differ from the views.
     pub margin_differing: u64,
     /// Projections whose chunk list or position differs from the views.
@@ -95,6 +97,7 @@ impl ReplayTotals {
             || self.book_diffs != 0
             || self.gap_diffs != 0
             || self.oracle_diffs != 0
+            || self.mark_differing != 0
             || self.margin_differing != 0
             || self.projection_differing != 0
             || self.books_held < self.markets

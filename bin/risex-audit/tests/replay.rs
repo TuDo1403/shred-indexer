@@ -370,6 +370,7 @@ fn replay_fails_on_each_kind_of_finding() {
     assert!(one(|t| t.book_diffs = 1), "book field");
     assert!(one(|t| t.gap_diffs = 1), "gap");
     assert!(one(|t| t.oracle_diffs = 1), "oracle field");
+    assert!(one(|t| t.mark_differing = 1), "end-of-window mark");
     assert!(one(|t| t.margin_differing = 1), "margin");
     assert!(one(|t| t.projection_differing = 1), "projection");
 }

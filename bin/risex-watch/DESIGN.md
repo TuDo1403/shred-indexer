@@ -1,8 +1,8 @@
 # risex-watch: design
 
-`feed-watch` is the first consumer of the feed: a separate process that follows the ring
-`shred-indexer run --monitor --feed <path>` writes, keeps its own risk `Shard` (a `RiskWorker`) through `rise_feed::Mirror`,
-and prints one JSON line per change. It is the fast signal the slower gauge `accounts_negative_equity` backs up.
+`feed-watch` is the first consumer of the feed: a separate process that follows the ring `shred-indexer run --monitor
+--feed <path>` writes, keeps its own risk `Shard` (a `RiskWorker`) through `rise_feed::Mirror`, and prints one JSON
+line per change. It is the fast signal the slower gauge `accounts_negative_equity` backs up.
 
 | File | Responsibility |
 |---|---|
@@ -43,8 +43,8 @@ the commit that made them.
 
 | Exit | When |
 |---|---|
-| 0 | `--until-idle-ms`: nothing new for that long after at least one frame. A ring has no end marker, so this is how a test or a recorded run ends; a service runs until stopped |
-| 1 | the ring says the reader cannot go on: lapped with `--no-rejoin`, nothing to join from, another run's, a lost frame, malformed, not a ring of this version, unreadable; one stderr line says which |
+| 0 | `--until-idle-ms`: idle that long after a frame (a ring has no end marker); a service runs until stopped |
+| 1 | the ring says the reader cannot go on (lapped with `--no-rejoin`, no join, another run, lost, malformed) |
 | 2 | a usage error |
 
 - **Joining.** `Mirror::open_within` starts from the ring's first frame when it is still there, else joins from the

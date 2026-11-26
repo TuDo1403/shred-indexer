@@ -257,6 +257,13 @@ impl Writer {
         self.run
     }
 
+    /// Whether the ring's pages were made writable when it was mapped (Linux 5.14 and later), so that the first
+    /// lap takes no page fault. When it is not, the writer works as before and its first stores fault: a caller
+    /// that cares says so once.
+    pub const fn prefaulted(&self) -> bool {
+        self.map.populated()
+    }
+
     /// The data words published so far.
     pub const fn written_words(&self) -> u64 {
         self.written

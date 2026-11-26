@@ -24,6 +24,8 @@ pub(crate) struct Map {
     /// A raw mapping: it hands out a pointer, never a `&[u8]` or a `&mut [u8]`, which would claim that
     /// nothing else writes the bytes (or reads them, for the mutable one).
     raw: MmapRaw,
+    /// Whether the kernel made the pages writable at the mapping.
+    populated: bool,
 }
 
 impl Map {
@@ -32,23 +34,31 @@ impl Map {
     /// On Linux the pages are made writable now (`MADV_POPULATE_WRITE`, kernel 5.14 and later): else the writer's
     /// first store to each page, on the pending thread, is a page fault, over the whole first lap of the ring and
     /// again in a ring that was reused. `MAP_POPULATE` does not do it: it maps a shared file's pages read-only, and
-    /// each first store still faults. An older kernel refuses the advice, and the faults stay; nothing else changes.
+    /// each first store still faults. An older kernel refuses the advice and the faults stay; [`Map::populated`]
+    /// says which happened, and nothing else changes.
     pub(crate) fn read_write(file: &File) -> io::Result<Self> {
         let raw = MmapOptions::new().map_raw(file)?;
         #[cfg(target_os = "linux")]
-        let _ = raw.advise(memmap2::Advice::PopulateWrite);
-        Self::checked(raw)
+        let populated = raw.advise(memmap2::Advice::PopulateWrite).is_ok();
+        #[cfg(not(target_os = "linux"))]
+        let populated = false;
+        Self::checked(raw, populated)
+    }
+
+    /// Whether the pages were made writable at the mapping, so that no store faults.
+    pub(crate) const fn populated(&self) -> bool {
+        self.populated
     }
 
     #[allow(clippy::len_zero)] // `MmapRaw` has a `len` and no `is_empty`
-    fn checked(raw: MmapRaw) -> io::Result<Self> {
+    fn checked(raw: MmapRaw, populated: bool) -> io::Result<Self> {
         if raw.len() == 0 || !raw.len().is_multiple_of(8) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "the file's length is not a whole number of words",
             ));
         }
-        Ok(Self { raw })
+        Ok(Self { raw, populated })
     }
 
     /// The mapping's words. Valid as long as `self`, which owns the mapping.

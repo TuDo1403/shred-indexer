@@ -39,8 +39,8 @@ frame, and loads `written` again: if the writer could have reached what it copie
 MAX_FRAME / 8` words under the capacity) it is **lapped**. The second load is what a torn copy is caught by;
 `tests/ring_model.rs` shows the rule over every interleaving and that it fails without it, and the block index is read
 as a sequence lock too (`tests/index_model.rs`). A `Reader` never resynchronises by itself: lapped, late, of another
-run or a lost marker, it returns an error and keeps returning it. The writer's pages are made writable when the ring
-is mapped (`MADV_POPULATE_WRITE`, Linux), so the pending thread takes no page fault on a first lap.
+run or a lost marker, it returns an error and keeps returning it. The writer's pages are made writable at the mapping
+(`MADV_POPULATE_WRITE`, Linux 5.14+, memory storage; `Writer::prefaulted` says if it took): no fault on a first lap.
 
 ## Joining late
 

@@ -562,11 +562,13 @@ fn minor_faults() -> u64 {
 
 // The pending thread must not take a page fault on the first lap of a new ring: the mapping is filled when it
 // is made. A 4 MiB ring is a thousand pages; a lazily mapped one faults on each of them at its first store.
+// Fails on a kernel older than 5.14, which refuses the advice (`Writer::prefaulted` says so).
 #[cfg(target_os = "linux")]
 #[test]
 fn the_first_lap_of_a_new_ring_takes_no_page_fault() {
     let (_dir, path) = dir();
     let mut writer = Writer::create(&path, 4 << 20, PLUGIN).unwrap();
+    assert!(writer.prefaulted(), "the kernel refused the advice");
     let frame = record(1_000, 1);
     let before = minor_faults();
     while writer.written_words() < (4 << 20) / 8 {

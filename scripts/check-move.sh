@@ -28,7 +28,14 @@ lines_at() {
 }
 
 check() {
-    local base=$1 head=${2:-HEAD} out
+    local base=$1 head=${2:-HEAD} out ref
+    # A ref that does not resolve reads as an empty tree, and two empty trees are "only a move".
+    for ref in "$base" "$head"; do
+        git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null || {
+            echo "check-move: cannot resolve ${ref}" >&2
+            return 2
+        }
+    done
     out=$({
         lines_at "$base" | awk '{ print "B\t" $0 }'
         lines_at "$head" | awk '{ print "H\t" $0 }'
@@ -155,6 +162,10 @@ RS
     # A range that cannot be resolved is an error, not "nothing declared".
     declared "no-such-ref" >"$dir/out.txt" 2>&1 && got=ok || got=bad
     [[ $got == bad ]] || { echo "self-test: an unresolvable base: wanted bad, got ok" >&2; failed=1; }
+
+    # Refs that do not exist are an error, not an empty move.
+    check "no-such-ref-a" "no-such-ref-b" >"$dir/out.txt" 2>&1 && got=ok || got=bad
+    [[ $got == bad ]] || { echo "self-test: two refs that do not resolve: wanted bad, got ok" >&2; failed=1; }
 
     if ((failed)); then exit 1; fi
     echo "self-test: ok"

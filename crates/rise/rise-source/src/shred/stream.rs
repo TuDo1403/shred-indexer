@@ -46,16 +46,14 @@ pub enum StateChanges {
     /// As `Skip`, and keep their text with the shred ([`StreamItem::Shred::storage`]), to be decoded only
     /// when something needs it.
     Raw,
-    /// Parse them into `Shred::state_changes`.
-    Parsed,
 }
 
 impl StreamConfig {
-    /// A config for `ws_url` that parses everything.
+    /// A config for `ws_url` that skips `state_changes`.
     pub const fn new(ws_url: Url) -> Self {
         Self {
             ws_url,
-            state_changes: StateChanges::Parsed,
+            state_changes: StateChanges::Skip,
         }
     }
 }
@@ -379,16 +377,13 @@ impl<'a> Feed<'a> {
                 storage = raw;
                 shred
             }),
-            StateChanges::Parsed => one_pass::<Shred>(text),
         };
         let shred = match shred {
             Some(shred) => shred,
             // One frame per connection (the subscribe ack) and faults: the two passes say which.
             None => match two_pass(text, stats) {
                 Some(mut shred) => {
-                    if self.state_changes != StateChanges::Parsed {
-                        shred.state_changes.clear();
-                    }
+                    shred.state_changes.clear();
                     shred
                 }
                 None => return Some(()),

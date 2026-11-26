@@ -22,7 +22,7 @@ fn frame(block: u64, idx: u32, txs: usize) -> String {
 async fn feed(frames: &[String]) -> (Vec<StreamItem>, StreamStats) {
     let (tx, mut rx) = mpsc::channel(64);
     let stats = StreamStats::default();
-    let mut feed = Feed::new(&tx, StateChanges::Parsed);
+    let mut feed = Feed::new(&tx, StateChanges::Skip);
     for frame in frames {
         feed.on_text(frame, Instant::now(), &stats).await.unwrap();
     }
@@ -169,7 +169,8 @@ async fn frames_are_classified_as_before_the_single_pass() {
     assert_eq!(seen(&items), ["7.0/0"]);
     assert_eq!(counts(&stats), (0, 0));
 
-    let (frame, expected) = recorded();
+    let (frame, mut expected) = recorded();
+    expected.state_changes.clear();
     let (items, stats) = feed(&[frame]).await;
     assert_eq!(counts(&stats), (0, 0));
     let [StreamItem::Shred { shred, .. }] = items.as_slice() else {
@@ -193,7 +194,7 @@ async fn state_changes_are_skipped_when_asked() {
     assert_eq!(shred, expected);
 }
 
-/// `Raw` keeps the text: each contract's words decode to what `Parsed` built, an absent contract has
+/// `Raw` keeps the text: each contract's words decode to what `Shred::deserialize` built, an absent contract has
 /// none, and `Skip` keeps nothing. The shred itself carries no state changes in either.
 #[tokio::test]
 async fn raw_state_changes_decode_to_what_parsing_builds() {
@@ -222,7 +223,6 @@ async fn raw_state_changes_decode_to_what_parsing_builds() {
             .is_empty()
     );
     assert!(delivered(StateChanges::Skip).await.1.is_none());
-    assert!(delivered(StateChanges::Parsed).await.1.is_none());
 }
 
 #[tokio::test]
@@ -294,7 +294,7 @@ async fn an_immediate_repeat_of_a_later_shred_is_dropped_without_a_gap() {
 async fn the_first_shred_after_a_reconnect_is_a_gap_even_when_it_follows() {
     let (tx, mut rx) = mpsc::channel(8);
     let stats = StreamStats::default();
-    let mut feed = Feed::new(&tx, StateChanges::Parsed);
+    let mut feed = Feed::new(&tx, StateChanges::Skip);
     feed.on_text(&frame(7, 0, 0), Instant::now(), &stats)
         .await
         .unwrap();

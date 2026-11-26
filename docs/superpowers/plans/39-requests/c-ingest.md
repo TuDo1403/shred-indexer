@@ -1,12 +1,13 @@
-# Requests from c-ingest (`rise-source`, `rise-order`), round 1
+# Requests from c-ingest (`rise-source`, `rise-order`), rounds 1 and 2
 
 1. **`bin/risex-audit/src/shreds/checking.rs:513` (`words_of`, and the uses of `Shred::state_changes` at ~424, 428, 516)**:
    read the frames as `ShredRaw` and decode the words with the function the live path uses
    (`RawStorage::words`, or its single-pass `&str` successor, request 2). Why: it is the only user of
-   `StateChanges::Parsed`, `Shred::state_changes` and `AccountChange` outside the crate, so the audit does not test
-   the decoder the live run uses, and `Parsed` (the slowest mode, used by no binary) keeps a second decoder, a third
-   copy of the header fields (`ShredNoState`) and the `state_changes.clear()` in `on_text` alive. Finding I4. Once
-   this lands, c-ingest deletes `Parsed`, `Shred::state_changes`, `ShredNoState` and makes `AccountChange` private.
+   `Shred::state_changes` and `AccountChange` outside the crate, so the audit does not test the decoder the live run
+   uses, and the two keep a second decoder, a third copy of the header fields (`ShredNoState`) and the
+   `state_changes.clear()` in `on_text` alive. Finding I4. Once this lands, c-ingest deletes `Shred::state_changes`,
+   `ShredNoState` and makes `AccountChange` private. (`StateChanges::Parsed` has no user: the audit calls
+   `Shred::deserialize` itself; it went in round 2.)
 2. **`crates/risex/risex-dapp/src/exact.rs:46-60` (`shred_words`) and `:149`**: call one function that takes the
    shred's `&str` and the contracts and returns their words in one scan (c-ingest adds it with request 1's change);
    `RawStorage::new` there copies the text again just to call `words`, which scans the whole text once per contract.
@@ -22,3 +23,6 @@
 Edits made outside the group because the workspace did not compile without them (mechanical, no behaviour):
 `crates/dev/risex-testkit/src/lib.rs` and `bin/risex-indexer/tests/trust_model.rs` lose `Tx.to` and `Tx.input` (I2)
 and take `starting_tx_index: None, starting_log_index: None` on their `Shred` literals (I3); `Cargo.lock`.
+
+Round 2: `crates/dev/risex-gate/src/lib.rs` imports `Frame` and `ShredNoState` from `rise_source::shred` now that `wire`
+is private (N4); one `use` line, no behaviour.

@@ -82,3 +82,9 @@
    signature is `rise-history`'s.
 6. **Done** (`risex-state/DESIGN.md`): the keccak of `fixture::sample()`'s bytes is pinned to `STATE_REVISION`, and bincode is not
    self-describing.
+
+## c-read round 1
+
+- Request 2 is **done** (`01ddbca`): `Set::load` builds the `History` from a listing it made with `Reader::refresh`, as the round-1 text of
+  c-reducer request 3 says. It closes finding I8 of c-storage's review for the API (the log opened twice a refresh).
+- Filed by c-read: `rise-log`'s `Blocks` decodes every record before the first block asked for (`c-read.md`, request 4).

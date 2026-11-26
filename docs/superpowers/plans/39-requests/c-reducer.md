@@ -28,3 +28,9 @@
   imported them from `risex-views` and needed no change.
 - Requests 3 (c-read, `risex-api`) and 4 (c-verify, `risex-audit`) stay open: `history::open_with`, `State::isolated_unknowns` and
   `Oracle::market_ids` have no caller outside their crates until they are taken; delete each whose request is not taken in this phase.
+
+## c-read round 1
+
+- Request 3 is **done** (`01ddbca`): `Set::load` takes a listing of the log with `Reader::refresh` (it opens none of the sealed files the previous
+  set listed) and builds the `History` from a second one with `risex_dapp::history::open_with`, which takes the `Reader` by value, so a refresh
+  reads the directory's names and the open file twice and no sealed segment's head. `history::open_with` has its caller. Request 4 (c-verify) is still open.

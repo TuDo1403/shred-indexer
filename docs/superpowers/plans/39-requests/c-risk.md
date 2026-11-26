@@ -90,3 +90,8 @@ A. **Done** (e12a70f): a full set with no row is the line `{"block","full":true,
 2. **Done**: `risex_abi::{HashMap, HashSet}` own the hasher and the `gate_fixed_hash` switch; `risex_state::{HashMap, HashSet}` re-export
    them (`risex-state` drops its `foldhash` dependency). The views' copy and `foldhash` dependency, and `risex-risk`'s use, are the group's
    (request 2 of `c-reducer.md`).
+
+## c-read round 1
+
+- Request 5 is **done** (`a6e4f3c`): the recorder takes `MarketShape`, `market_shape` and `active_users` from `risex-views`; the copies in
+  `risex-index/src/history.rs` are deleted.

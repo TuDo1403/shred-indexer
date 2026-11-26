@@ -77,7 +77,6 @@ fn shred_of(number: u64, idx: u32, seed: u8, changed: bool) -> Shred {
         }],
         starting_tx_index: None,
         starting_log_index: None,
-        state_changes: Default::default(),
     }
 }
 

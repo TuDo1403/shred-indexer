@@ -1,12 +1,13 @@
 //! The recorded envelope and the shred frames on arbitrary and damaged bytes: they
 //! never panic, never reserve more than a small multiple of their input, and what they accept is what was
-//! written. The three ways the stream reads a frame (without the state changes, with them as text, with them
-//! parsed) agree with each other.
+//! written. The two ways the stream reads a frame (with the state changes passed over, with them as text) agree
+//! with each other.
 #![allow(clippy::unwrap_used, clippy::missing_const_for_fn, missing_docs)]
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
+    collections::{BTreeMap, HashMap},
 };
 
 use alloy::primitives::{Address, B256, Bytes, U256};
@@ -14,7 +15,7 @@ use proptest::prelude::*;
 use rise_source::{
     Block, parse_envelope,
     shred::{
-        RawStorage, Shred, {Frame, ShredNoState, ShredRaw},
+        RawStorage, Shred, {Frame, ShredRaw},
     },
     write_envelope,
 };
@@ -258,13 +259,10 @@ fn frame_text(block: u64, idx: u32, txs: usize, words: &[(U256, U256)], hex: boo
     .to_string()
 }
 
-/// The three readings of one frame's text, as the stream's passes make them.
-fn passes(text: &str) -> (Option<Shred>, Option<ShredNoState>, Option<ShredRaw<'_>>) {
+/// The two readings of one frame's text, as the stream's passes make them: the shred as a whole, and the
+/// shred with its state changes kept as text.
+fn passes(text: &str) -> (Option<Shred>, Option<ShredRaw<'_>>) {
     let parsed = serde_json::from_str::<Frame<Shred>>(text)
-        .ok()
-        .filter(|f| !f.error)
-        .map(|f| f.params.result);
-    let plain = serde_json::from_str::<Frame<ShredNoState>>(text)
         .ok()
         .filter(|f| !f.error)
         .map(|f| f.params.result);
@@ -272,30 +270,24 @@ fn passes(text: &str) -> (Option<Shred>, Option<ShredNoState>, Option<ShredRaw<'
         .ok()
         .filter(|f| !f.error)
         .map(|f| f.params.result);
-    (parsed, plain, raw)
+    (parsed, raw)
 }
 
-/// Everything the three readings must agree on, and what the raw one's words are.
+/// The accounts' words as a whole decode of `stateChanges` reads them: what `RawStorage::words` must give.
+fn all_words(state: &str) -> Option<BTreeMap<Address, HashMap<U256, U256>>> {
+    #[derive(serde::Deserialize)]
+    struct Account {
+        #[serde(default)]
+        storage: HashMap<U256, U256>,
+    }
+    let all: BTreeMap<Address, Account> = serde_json::from_str(state).ok()?;
+    Some(all.into_iter().map(|(a, c)| (a, c.storage)).collect())
+}
+
+/// Everything the two readings must agree on, and what the raw one's words are.
 fn agree(text: &str) -> Result<(), TestCaseError> {
-    let (parsed, plain, raw) = passes(text);
+    let (parsed, raw) = passes(text);
     if let Some(parsed) = &parsed {
-        let plain = plain
-            .as_ref()
-            .expect("a frame the parsed pass reads, the plain pass reads");
-        prop_assert_eq!(
-            (
-                parsed.block_number,
-                parsed.block_timestamp,
-                parsed.shred_idx,
-                &parsed.transactions
-            ),
-            (
-                plain.block_number,
-                plain.block_timestamp,
-                plain.shred_idx,
-                &plain.transactions
-            )
-        );
         let raw = raw
             .as_ref()
             .expect("a frame the parsed pass reads, the raw pass reads");
@@ -313,19 +305,17 @@ fn agree(text: &str) -> Result<(), TestCaseError> {
                 &raw.transactions
             )
         );
-        // The words of an account, read from the text kept, are the words the parsed pass built.
-        if let Some(state) = raw.state_changes {
+        // The words of an account, read from the text kept, are the words a whole decode builds.
+        if let Some(state) = raw.state_changes
+            && let Some(all) = all_words(state.get())
+        {
             let storage = RawStorage::new(state.get());
             for account in [
                 Address::repeat_byte(0xa1),
                 Address::repeat_byte(0xa2),
                 Address::repeat_byte(0xa3),
             ] {
-                let want = parsed
-                    .state_changes
-                    .get(&account)
-                    .map(|change| change.storage.clone())
-                    .unwrap_or_default();
+                let want = all.get(&account).cloned().unwrap_or_default();
                 prop_assert_eq!(storage.words(account).unwrap(), want);
             }
         }
@@ -335,7 +325,7 @@ fn agree(text: &str) -> Result<(), TestCaseError> {
 
 proptest! {
     #[test]
-    fn the_three_readings_of_a_frame_agree(
+    fn the_readings_of_a_frame_agree(
         block in prop_oneof![any::<u64>(), Just(u64::MAX), Just(0u64)],
         idx in any::<u32>(),
         txs in 0..3usize,
@@ -343,10 +333,11 @@ proptest! {
         hex in any::<bool>(),
     ) {
         let text = frame_text(block, idx, txs, &words, hex);
-        let (parsed, _, _) = passes(&text);
+        let (parsed, raw) = passes(&text);
         let parsed = parsed.expect("a frame as the node sends it");
         prop_assert_eq!((parsed.block_number, parsed.shred_idx, parsed.transactions.len()), (block, idx, txs));
-        let kept: usize = parsed.state_changes.get(&Address::repeat_byte(0xa1)).map_or(0, |c| c.storage.len());
+        let state = raw.unwrap().state_changes.unwrap();
+        let kept = RawStorage::new(state.get()).words(Address::repeat_byte(0xa1)).unwrap().len();
         prop_assert!(kept <= words.len());
         agree(&text)?;
     }

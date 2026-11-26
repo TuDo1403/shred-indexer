@@ -1,4 +1,4 @@
-//! Time to turn one text frame of the shred stream into a `Shred`, four ways, over the 200 consecutive
+//! Time to turn one text frame of the shred stream into a `Shred`, three ways, over the 200 consecutive
 //! mainnet frames of `frames/frames.jsonl` (recorded by the ignored test `record_frames`). Each figure is
 //! the time for all 200 frames; divide by 200 for one.
 #![allow(clippy::unwrap_used, missing_docs)]
@@ -7,7 +7,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use rise_source::shred::{
-    Shred, {Frame, ShredNoState, ShredRaw},
+    Shred, {Frame, ShredRaw},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,14 +30,6 @@ fn bench(c: &mut Criterion) {
         b.iter(|| {
             for frame in &frames {
                 let frame: Frame<Shred> = serde_json::from_str(frame).unwrap();
-                black_box(frame.params.result);
-            }
-        });
-    });
-    c.bench_function("one_pass_no_state", |b| {
-        b.iter(|| {
-            for frame in &frames {
-                let frame: Frame<ShredNoState> = serde_json::from_str(frame).unwrap();
                 black_box(frame.params.result);
             }
         });

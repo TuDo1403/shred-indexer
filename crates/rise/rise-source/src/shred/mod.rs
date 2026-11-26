@@ -12,6 +12,6 @@ pub use stream::{
     GapReason, SUBSCRIBE, StateChanges, StreamConfig, StreamItem, StreamStats,
     run_stream_with_stats,
 };
-pub use wire::{AccountChange, Log, RawStorage, Receipt, Shred, ShredTx, Tx};
 #[doc(hidden)]
-pub use wire::{Frame, ShredNoState, ShredRaw};
+pub use wire::{Frame, ShredRaw};
+pub use wire::{Log, RawStorage, Receipt, Shred, ShredTx, Tx};

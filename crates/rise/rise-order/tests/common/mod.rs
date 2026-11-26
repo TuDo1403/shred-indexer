@@ -28,7 +28,7 @@ pub fn shred_tx(seed: u8) -> ShredTx {
     }
 }
 
-pub fn shred_of(block: u64, idx: u32, transactions: Vec<ShredTx>) -> Shred {
+pub const fn shred_of(block: u64, idx: u32, transactions: Vec<ShredTx>) -> Shred {
     Shred {
         block_number: block,
         block_timestamp: block * 10,
@@ -36,7 +36,6 @@ pub fn shred_of(block: u64, idx: u32, transactions: Vec<ShredTx>) -> Shred {
         transactions,
         starting_tx_index: None,
         starting_log_index: None,
-        state_changes: Default::default(),
     }
 }
 

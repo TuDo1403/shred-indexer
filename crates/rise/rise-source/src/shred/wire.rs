@@ -2,10 +2,7 @@
 //! shred stream delivers it). Quantities arrive as JSON
 //! numbers or `0x` hex strings.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    fmt,
-};
+use std::{collections::HashMap, fmt};
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use serde::{
@@ -121,9 +118,6 @@ pub struct Shred {
     /// The transactions the shred adds to the block, in order.
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
-    /// The accounts' post-shred storage words; always empty when the shred comes from the stream, which skips them.
-    #[serde(default)]
-    pub state_changes: BTreeMap<Address, AccountChange>,
 }
 
 /// A transaction of a shred with its receipt.
@@ -168,8 +162,8 @@ pub struct Log {
 }
 
 /// Post-shred storage words of one account.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct AccountChange {
+#[derive(Deserialize)]
+struct AccountChange {
     /// Slot to new value.
     #[serde(default)]
     pub storage: HashMap<U256, U256>,
@@ -250,50 +244,6 @@ pub struct Frame<S> {
 pub struct Params<S> {
     /// The shred.
     pub result: S,
-}
-
-/// A [`Shred`] whose `state_changes` are passed over, not built.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShredNoState {
-    /// The block the shred belongs to.
-    #[serde(deserialize_with = "quantity")]
-    pub block_number: u64,
-    /// The block's timestamp.
-    #[serde(deserialize_with = "quantity")]
-    pub block_timestamp: u64,
-    /// The shred's position in its block, from 0.
-    #[serde(deserialize_with = "quantity")]
-    pub shred_idx: u32,
-    /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
-    /// frame does not carry it.
-    #[serde(
-        default,
-        rename = "startingTransactionIndex",
-        deserialize_with = "quantity_present"
-    )]
-    pub starting_tx_index: Option<u32>,
-    /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
-    /// does not carry it.
-    #[serde(default, deserialize_with = "quantity_present")]
-    pub starting_log_index: Option<u32>,
-    /// The transactions the shred adds to the block, in order.
-    #[serde(default)]
-    pub transactions: Vec<ShredTx>,
-}
-
-impl From<ShredNoState> for Shred {
-    fn from(s: ShredNoState) -> Self {
-        Self {
-            block_number: s.block_number,
-            block_timestamp: s.block_timestamp,
-            shred_idx: s.shred_idx,
-            starting_tx_index: s.starting_tx_index,
-            starting_log_index: s.starting_log_index,
-            transactions: s.transactions,
-            state_changes: BTreeMap::new(),
-        }
-    }
 }
 
 /// A [`Shred`] whose `state_changes` are kept as the text they came in.

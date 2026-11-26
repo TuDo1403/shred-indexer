@@ -21,14 +21,13 @@ fn parses_hex_and_decimal_quantities() {
     );
     assert_eq!(s.transactions.len(), 1);
     assert!(s.transactions[0].ok());
-    assert_eq!(s.state_changes.len(), 2);
 }
 
 #[test]
 fn missing_lists_default_to_empty() {
     let s: Shred =
         serde_json::from_str(r#"{"blockNumber":1,"blockTimestamp":1,"shredIdx":0}"#).unwrap();
-    assert!(s.transactions.is_empty() && s.state_changes.is_empty());
+    assert!(s.transactions.is_empty());
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
@@ -15,7 +15,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use url::Url;
 
-use super::wire::{Frame, RawStorage, Shred, ShredNoState, ShredRaw};
+use super::wire::{Frame, RawStorage, Shred, ShredRaw};
 
 /// `true` asks for state changes and receipts with every shred.
 pub const SUBSCRIBE: &str =
@@ -39,7 +39,7 @@ pub struct StreamConfig {
 /// What the stream does with the `state_changes` of a shred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateChanges {
-    /// Deliver shreds without their `state_changes` (an empty map), for a consumer that does not read
+    /// Deliver shreds without their `state_changes`, for a consumer that does not read
     /// them: they are half of the stream's bytes and more than half of the parse. They are then not
     /// looked at, so a shred whose `stateChanges` is not well formed is delivered, not counted malformed.
     Skip,
@@ -206,8 +206,8 @@ const fn key(s: &Shred) -> (u64, u32) {
     (s.block_number, s.shred_idx)
 }
 
-/// [`one_pass`] for [`StateChanges::Raw`]: the shred without its state changes and their text.
-fn one_pass_raw(text: &str) -> Option<(Shred, Option<RawStorage>)> {
+/// The shred of a frame that holds one and no `error`, and the text of its state changes when `keep`.
+fn one_pass(text: &str, keep: bool) -> Option<(Shred, Option<RawStorage>)> {
     let Frame {
         error: false,
         params,
@@ -216,8 +216,11 @@ fn one_pass_raw(text: &str) -> Option<(Shred, Option<RawStorage>)> {
         return None;
     };
     let s = params.result;
-    let storage = s.state_changes.map(|raw| RawStorage::new(raw.get()));
-    let shred = ShredNoState {
+    let storage = s
+        .state_changes
+        .filter(|_| keep)
+        .map(|raw| RawStorage::new(raw.get()));
+    let shred = Shred {
         block_number: s.block_number,
         block_timestamp: s.block_timestamp,
         shred_idx: s.shred_idx,
@@ -225,18 +228,7 @@ fn one_pass_raw(text: &str) -> Option<(Shred, Option<RawStorage>)> {
         starting_log_index: s.starting_log_index,
         transactions: s.transactions,
     };
-    Some((shred.into(), storage))
-}
-
-/// The shred of a frame that holds one and no `error`.
-fn one_pass<S: DeserializeOwned + Into<Shred>>(text: &str) -> Option<Shred> {
-    match serde_json::from_str::<Frame<S>>(text) {
-        Ok(Frame {
-            error: false,
-            params,
-        }) => Some(params.result.into()),
-        _ => None,
-    }
+    Some((shred, storage))
 }
 
 /// The frame as a JSON value first and a shred second: slower, and it tells an error from a frame
@@ -370,22 +362,12 @@ impl<'a> Feed<'a> {
         stats
             .connection_bytes
             .fetch_add(text.len() as u64, Ordering::Relaxed);
-        let mut storage = None;
-        let shred = match self.state_changes {
-            StateChanges::Skip => one_pass::<ShredNoState>(text),
-            StateChanges::Raw => one_pass_raw(text).map(|(shred, raw)| {
-                storage = raw;
-                shred
-            }),
-        };
-        let shred = match shred {
-            Some(shred) => shred,
+        let keep = self.state_changes == StateChanges::Raw;
+        let (shred, storage) = match one_pass(text, keep) {
+            Some(read) => read,
             // One frame per connection (the subscribe ack) and faults: the two passes say which.
             None => match two_pass(text, stats) {
-                Some(mut shred) => {
-                    shred.state_changes.clear();
-                    shred
-                }
+                Some(shred) => (shred, None),
                 None => return Some(()),
             },
         };

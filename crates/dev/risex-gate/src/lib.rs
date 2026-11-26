@@ -25,7 +25,7 @@ use rise_order::Orderer;
 use rise_plugin::{At, Frame as Plugged};
 use rise_source::{
     Block,
-    shred::{Frame, Shred, ShredNoState},
+    shred::{Frame, Shred, ShredRaw},
 };
 use risex_risk::{Publisher, Shard, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
@@ -433,7 +433,7 @@ pub const CASES: &[Case] = &[
         setup: || Box::new(FRAMES.lines().collect::<Vec<&str>>()),
         run: |data| {
             for frame in downcast::<Vec<&str>>(data).iter() {
-                let frame: Frame<ShredNoState> =
+                let frame: Frame<ShredRaw<'_>> =
                     serde_json::from_str(frame).expect("the recorded frames parse");
                 black_box(frame.params.result);
             }

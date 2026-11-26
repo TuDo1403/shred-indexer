@@ -172,8 +172,7 @@ async fn frames_are_classified_as_before_the_single_pass() {
     assert_eq!(seen(&items), ["7.0/0"]);
     assert_eq!(counts(&stats), (0, 0));
 
-    let (frame, mut expected) = recorded();
-    expected.state_changes.clear();
+    let (frame, expected) = recorded();
     let (items, stats) = feed(&[frame]).await;
     assert_eq!(counts(&stats), (0, 0));
     let [StreamItem::Shred { shred, .. }] = items.as_slice() else {
@@ -184,9 +183,8 @@ async fn frames_are_classified_as_before_the_single_pass() {
 
 #[tokio::test]
 async fn state_changes_are_skipped_when_asked() {
-    let (frame, mut expected) = recorded();
-    assert!(!expected.state_changes.is_empty());
-    expected.state_changes.clear();
+    let (frame, expected) = recorded();
+    assert!(frame.contains("stateChanges"));
     let (tx, mut rx) = mpsc::channel(4);
     let stats = StreamStats::default();
     let mut feed = Feed::new(&tx, StateChanges::Skip);
@@ -197,12 +195,19 @@ async fn state_changes_are_skipped_when_asked() {
     assert_eq!(shred, expected);
 }
 
-/// `Raw` keeps the text: each contract's words decode to what `Shred::deserialize` built, an absent contract has
-/// none, and `Skip` keeps nothing. The shred itself carries no state changes in either.
+/// `Raw` keeps the text: each contract's words decode to what the frame lists, an absent contract has none, and
+/// `Skip` keeps nothing.
 #[tokio::test]
-async fn raw_state_changes_decode_to_what_parsing_builds() {
+async fn raw_state_changes_decode_to_what_the_frame_lists() {
+    #[derive(Deserialize)]
+    struct Account {
+        storage: std::collections::HashMap<alloy::primitives::U256, alloy::primitives::U256>,
+    }
     let (frame, expected) = recorded();
-    assert!(expected.state_changes.len() > 1);
+    let v: Value = serde_json::from_str(&frame).unwrap();
+    let listed: std::collections::BTreeMap<Address, Account> =
+        serde_json::from_value(v.pointer("/params/result/stateChanges").unwrap().clone()).unwrap();
+    assert!(listed.len() > 1);
     let delivered = async |mode| {
         let (tx, mut rx) = mpsc::channel(4);
         let stats = StreamStats::default();
@@ -214,10 +219,9 @@ async fn raw_state_changes_decode_to_what_parsing_builds() {
         (shred, storage)
     };
     let (shred, storage) = delivered(StateChanges::Raw).await;
-    assert!(shred.state_changes.is_empty());
     assert_eq!(shred.starting_tx_index, expected.starting_tx_index);
     let storage = storage.unwrap();
-    for (contract, change) in &expected.state_changes {
+    for (contract, change) in &listed {
         assert_eq!(storage.words(*contract).unwrap(), change.storage);
     }
     assert!(

@@ -20,7 +20,7 @@ plugin's `note` and `extract` a thousand rounds over the fixture's start state, 
 | `reduce_all` | `State::apply_tx` over every transaction, reporting off |
 | `reduce_reporting` | the same with `report_touched(true)` and `take_touched_into` per transaction |
 | `reduce_oracle` | only the transactions whose logs are all oracle events, on the start state |
-| `parse_frames` | the frames of `rise-source/benches/frames/frames.jsonl` parsed, state changes skipped |
+| `parse_frames` | the frames of `rise-source/benches/frames/frames.jsonl` parsed as the stream's `Skip` path reads them: `ShredRaw`, the state changes' text not kept |
 | `orderer` | each block's transactions as shreds, then its seal, through `Orderer` |
 | `decode_block` | `risex_abi::decode` of every log of the block with the most logs |
 | `monitor_replay` | `Publisher::note_tx` and `flush` into one `Shard` with the wake filter, a flush per transaction |

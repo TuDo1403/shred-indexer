@@ -3,8 +3,12 @@
 
 mod common;
 
-use alloy::primitives::{Address, B256, I256};
-use common::{TOKEN, shadow_fixture as fixture};
+use alloy::{
+    primitives::{Address, B256, I256, U256},
+    sol_types::SolEvent,
+};
+use common::{CM, TOKEN, shadow_fixture as fixture};
+use risex_abi::RisexEvents::DepositedCollateral;
 use rise_source::write_envelope;
 use risex_audit::shadow::{ShadowArgs, ShadowReport, run};
 use serde_json::json;
@@ -73,6 +77,36 @@ async fn shadow_writes_the_snapshot_at_the_end_block() {
     assert!(rows[0]["error"].as_str().unwrap().contains("no user id"));
     let inexact = std::fs::read_to_string(dir.path().join("shadow/inexact.jsonl")).unwrap();
     assert!(inexact.is_empty());
+}
+
+/// A known event whose data is cut short: the reducer cannot apply it, and says so.
+#[tokio::test]
+async fn shadow_fails_on_a_log_that_does_not_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let deposit = DepositedCollateral {
+        payer: Address::ZERO,
+        receiver: Address::ZERO,
+        token: TOKEN,
+        amount: U256::from(1),
+    }
+    .encode_log_data();
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [{ "logIndex": "0x0", "address": CM, "topics": deposit.topics(), "data": "0x01" }],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 1);
+    assert!(report.failed());
+    let rows = std::fs::read_to_string(dir.path().join("shadow/undecodable.jsonl")).unwrap();
+    assert_eq!(rows.lines().count(), 1, "{rows}");
 }
 
 #[tokio::test]

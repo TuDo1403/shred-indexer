@@ -14,8 +14,9 @@ use alloy::primitives::B256;
 use eyre::{WrapErr, bail, ensure};
 use rise_history::apply_block_with;
 use rise_log::Reader;
+use rise_order::Apply;
 use rise_source::{Block, BlockSource, FileSource};
-use risex_dapp::{ErrorRow, InexactRow, Risex, write_jsonl};
+use risex_dapp::{Risex, write_jsonl};
 use serde::Serialize;
 
 /// What a shadow run applied.
@@ -27,6 +28,8 @@ pub struct ShadowReport {
     pub txs: u64,
     /// Reducer errors.
     pub errors: u64,
+    /// Logs of a tracked contract that did not decode.
+    pub undecodable: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
     /// Time in the reducer's apply of every transaction, summed. Reading and decoding are not in it.
@@ -53,10 +56,10 @@ pub struct SlowTx {
 const SLOWEST: usize = 16;
 
 impl ShadowReport {
-    /// Whether the command exits non-zero: the reducer reported an error, so the state written is not
-    /// one to compare.
+    /// Whether the command exits non-zero: the reducer reported an error or could not decode a log, so the
+    /// state written is not one to compare.
     pub const fn failed(&self) -> bool {
-        self.errors != 0
+        self.errors != 0 || self.undecodable != 0
     }
 }
 
@@ -82,7 +85,7 @@ pub struct ShadowArgs {
     /// Where the state after block `to` is written as a snapshot.
     #[arg(long)]
     pub out_snapshot: PathBuf,
-    /// Directory for `errors.jsonl` and `inexact.jsonl`.
+    /// Directory for `errors.jsonl`, `inexact.jsonl` and `undecodable.jsonl`.
     #[arg(long)]
     pub out: PathBuf,
 }
@@ -133,7 +136,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         _ => bail!("give --dir or --log, not both"),
     };
     let mut report = ShadowReport::default();
-    let (mut errors, mut inexact) = (Vec::new(), Vec::new());
+    let (mut errors, mut inexact, mut undecodable) = (Vec::new(), Vec::new(), Vec::new());
     let mut end = (header.block_hash, header.timestamp);
     let mut applying = Duration::ZERO;
     for number in args.from..=args.to {
@@ -144,9 +147,10 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         // The order of block time and transactions is `rise-history`'s, shared with the state engine; what
         // is done around each transaction is this command's.
         apply_block_with(&mut risex, &block, None, |risex, tx| {
-            let state = &mut risex.state;
+            // Through the live run's own apply, so what it counts and drains after each transaction is
+            // counted and drained here too.
             let began = Instant::now();
-            let failed = state.apply_tx(&tx.logs);
+            Apply::apply(risex, number, block.timestamp, tx);
             let took = began.elapsed();
             applying += took;
             let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
@@ -164,35 +168,25 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
                     },
                 );
             }
-            errors.extend(failed.errors.into_iter().map(|error| ErrorRow {
-                block: number,
-                tx_index: tx.tx_index,
-                tx: tx.tx_hash,
-                error: error.to_string(),
-            }));
-            for (market, user, why) in state.take_inexact() {
-                let reason = format!("{why:?}");
-                *report.inexact.entry(reason.clone()).or_default() += 1;
-                inexact.push(InexactRow {
-                    block: number,
-                    tx: tx.tx_hash,
-                    market,
-                    user,
-                    reason,
-                });
-            }
+            // The rows are capped by the reducer; taking them after each transaction keeps all of them.
+            errors.extend(risex.error_rows.drain(..));
+            inexact.extend(risex.inexact.drain(..));
+            undecodable.extend(risex.undecodable_rows.drain(..));
         });
         report.blocks += 1;
         report.txs += block.txs.len() as u64;
         end = (block.hash, block.timestamp);
     }
-    report.errors = errors.len() as u64;
+    report.errors = risex.errors;
+    report.undecodable = risex.undecodable;
+    report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);
 
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     write_jsonl(&args.out.join("errors.jsonl"), &errors)?;
     write_jsonl(&args.out.join("inexact.jsonl"), &inexact)?;
+    write_jsonl(&args.out.join("undecodable.jsonl"), &undecodable)?;
     rise_store::write(
         &args.out_snapshot,
         &risex_state::reducer_version(),

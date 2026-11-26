@@ -17,7 +17,12 @@ use risex_state::{
 };
 use url::Url;
 
-use crate::{chain::view, ctx::VerifyCtx, import::RpcStorage, verify::book_event};
+use crate::{
+    chain::view,
+    ctx::VerifyCtx,
+    import::RpcStorage,
+    verify::{BookEvent, book_event},
+};
 
 use super::rows::ProjectionRow;
 use super::{
@@ -31,14 +36,14 @@ pub(super) fn book_events(
     tx: &TxLogs,
     ctx: &VerifyCtx<'_>,
     markets: &[u16],
-) -> BTreeMap<u16, [u64; 6]> {
-    let mut counts: BTreeMap<u16, [u64; 6]> = BTreeMap::new();
+) -> BTreeMap<u16, [u64; BookEvent::COUNT]> {
+    let mut counts: BTreeMap<u16, [u64; BookEvent::COUNT]> = BTreeMap::new();
     for log in &tx.logs {
         let Ok(event) = decode(log) else { continue };
         if let Some((market, kind)) = book_event(&ctx.contracts, &log.address, &event)
             && markets.contains(&market)
         {
-            counts.entry(market).or_default()[kind] += 1;
+            counts.entry(market).or_default()[kind as usize] += 1;
         }
     }
     counts

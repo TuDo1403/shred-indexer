@@ -34,7 +34,7 @@ use crate::{
         ImportCtx, RpcStorage, import_addresses, import_book, import_gaps, import_oracle,
         oracle_market_count,
     },
-    verify::{Carried, fetch_states, names_settled_state, verify_tx},
+    verify::{BookEvent, Carried, fetch_states, names_settled_state, verify_tx},
 };
 
 mod margin;
@@ -211,7 +211,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
 
     let (mut verdicts, mut failures, mut mark_errors) = (Vec::new(), Vec::new(), Vec::new());
     // Events of each kind applied to a book that held, and events a dropped book never saw.
-    let (mut applied, mut missed) = ([0u64; 6], [0u64; 6]);
+    let (mut applied, mut missed) = ([0u64; BookEvent::COUNT], [0u64; BookEvent::COUNT]);
     let (mut traced, mut sliced) = (0u32, Vec::new());
     let (mut compared, mut changed, mut mismatching, mut errors) = (0u64, 0u64, 0u32, 0u32);
     let (mut checkpoints, mut gap_writes, mut gap_writes_inexact) = (0u64, 0u64, 0u64);
@@ -228,7 +228,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
                 let rests = || {
                     book_events(tx, ctx, markets)
                         .values()
-                        .any(|kinds| kinds[2] > 0)
+                        .any(|kinds| kinds[BookEvent::Rest as usize] > 0)
                 };
                 let states = if names_settled_state(&tx.logs, ctx) || rests() {
                     Some(retry(|| fetch_states(provider, tx.tx_hash)).await?)
@@ -423,10 +423,16 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         args.markets.len(),
         failures.len()
     );
+    let count = |kind: BookEvent| applied[kind as usize];
     println!(
         "book events applied: takes {} chunk checkpoints {} rests {} cancels {} reduce-only {} settlement calls {}; \
          missed by a dropped book: {missed:?}",
-        applied[0], applied[1], applied[2], applied[3], applied[4], applied[5]
+        count(BookEvent::TakeLevel),
+        count(BookEvent::MakerChunk),
+        count(BookEvent::Rest),
+        count(BookEvent::Cancel),
+        count(BookEvent::ReduceOnly),
+        count(BookEvent::Settlement)
     );
     println!(
         "book fields differing at block {}: {} (levels {} orders {} in storage)",

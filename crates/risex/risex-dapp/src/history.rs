@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use rise_history::HistoryError;
+use rise_log::Reader;
 use rise_source::{Block, TxLogs};
 use risex_state::{REDUCED_TAGS, reduce::Inexact, state::State};
 
@@ -18,6 +19,12 @@ pub const LABELS: &[&str] = &REDUCED_TAGS;
 /// Opens the history of the log directory `dir`, over the segments labelled [`LABELS`].
 pub fn open(dir: &Path) -> Result<History, HistoryError> {
     History::open(dir, LABELS)
+}
+
+/// [`open`] with the log listed already: a server that opened a `Reader` of `dir` for its own use does not list the
+/// log twice. `reader` must be of `dir`.
+pub fn open_with(dir: &Path, reader: Reader) -> Result<History, HistoryError> {
+    History::with_reader(dir, reader, LABELS)
 }
 
 /// A position the reducer could not make exact, and the transaction that made it so.

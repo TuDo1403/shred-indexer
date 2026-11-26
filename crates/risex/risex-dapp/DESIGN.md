@@ -12,7 +12,7 @@ in `Exact::load`, the roots and layout it is handed.
 |---|---|
 | `src/risex.rs` | `Risex`: a `State` behind `Apply` and `Dapp`, with capped rows of errors, undecodable logs and inexact reports, and the list of opened markets |
 | `src/exact.rs` | `Exact`: sets the marks `Risex` raised from storage words (`patch`, `at_shred_end`, `wanted`), `shred_words`, the `Words` map; its rules are in the module header |
-| `src/history.rs` | The event-log history for RISEx: the `History` alias, `open` (pairs the reducer with `REDUCED_TAGS`), `apply_block_observed` (a hook on the state between transactions), `BlockReport`, `InexactAt` |
+| `src/history.rs` | The event-log history for RISEx: the `History` alias, `open` and `open_with` (a `Reader` already listed) pair the reducer with `REDUCED_TAGS`, `apply_block_observed` (a hook on the state between transactions), `BlockReport`, `InexactAt` |
 | `src/jsonl.rs` | `write_jsonl`: rows to a JSON-lines file, replacing it |
 
 ## Invariants

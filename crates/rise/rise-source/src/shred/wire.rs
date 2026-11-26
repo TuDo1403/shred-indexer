@@ -121,7 +121,7 @@ pub struct Shred {
     /// The transactions the shred adds to the block, in order.
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
-    /// The accounts' post-shred storage words; empty when the stream skips them.
+    /// The accounts' post-shred storage words; always empty when the shred comes from the stream, which skips them.
     #[serde(default)]
     pub state_changes: BTreeMap<Address, AccountChange>,
 }
@@ -148,7 +148,7 @@ pub struct Tx {
 /// The part of a receipt the stream keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Receipt {
-    /// `1` for a success; `None` when the receipt has no status.
+    /// `1` for a success; `None` when the field is present but not a quantity. Absent, the parse fails and the shred is dropped.
     #[serde(deserialize_with = "quantity_opt")]
     pub status: Option<u64>,
     /// The logs it emitted.

@@ -381,11 +381,11 @@ pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, In
     Ok(state.accounts().map(|(user, a)| (a, user)).collect())
 }
 
-/// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after
-/// the registrations, which events alone then never show. One batch writes the addresses and moves the entries
-/// that were pending under them. An anchor that cannot be read costs the timelines those addresses and
-/// nothing else: every pass tries it again, and says so once per anchor (`unreadable`). The handle remembers
-/// the anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
+/// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after the
+/// registrations, which events alone then never show. One batch writes the addresses and moves the entries that were
+/// pending under them. An anchor that cannot be read costs the timelines those addresses and nothing else: every pass
+/// tries it again, and says so once per call (`unreadable`): once in `index`, at every pass of `serve`'s builder. The
+/// handle remembers the anchor it has read, so the passes of a service that keeps it do not read the snapshot again.
 fn seed_from_anchor(
     index: &Index,
     log: &Path,

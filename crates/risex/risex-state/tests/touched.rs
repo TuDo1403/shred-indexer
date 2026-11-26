@@ -408,6 +408,18 @@ fn a_dropped_book_touches_the_owners_of_its_orders() {
     assert_eq!(users(&t), BTreeSet::from([7, 9]));
 }
 
+/// A book set over a present book replaces it as a drop does: its owners lose their legs.
+#[test]
+fn a_book_set_over_a_present_book_touches_the_owners_of_the_old_one() {
+    let mut s = reporting();
+    rest(&mut s, 9, Sell, 2, PX);
+    s.take_touched();
+    s.set_book(M, Book::new(STEP as u64, 10_000_000_000_000, 0));
+    let t = s.take_touched();
+    assert_eq!(t.markets, vec![M]);
+    assert_eq!(users(&t), BTreeSet::from([9]));
+}
+
 #[test]
 fn a_book_set_or_taken_touches_its_market() {
     let mut s = reporting();

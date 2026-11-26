@@ -333,7 +333,8 @@ impl State {
         self.touch_market(id);
         self.markets.insert(id, m);
     }
-    /// Gives a market an order-book mirror, seeded as of the state's block.
+    /// Gives a market an order-book mirror, seeded as of the state's block. A book it replaces is dropped as
+    /// [`State::drop_book`] drops one: its owners are reported.
     pub fn set_book(&mut self, market: u16, book: Book) {
         self.touch_market(market);
         if let Some(by_user) = self.user_markets.built_mut() {
@@ -341,7 +342,11 @@ impl State {
                 note(by_user, owner, market);
             }
         }
-        self.books.insert(market, book);
+        if let Some(old) = self.books.insert(market, book)
+            && self.touch.on
+        {
+            self.touch.lists.users.extend(old.owners());
+        }
     }
     /// The markets where `user` may have a position with a size or a resting order, ascending: a candidate
     /// list for a caller that would otherwise ask every market. It is a superset. A market is added when a
@@ -384,7 +389,8 @@ impl State {
         self.drop_book(market)
     }
     /// Removes the market's book. Every holder's legs in the market change with it: the market is reported, and
-    /// so is each owner of an order in it, whose leg was only that order and is gone from a fresh record.
+    /// so is each owner of an order in it, since the orders are gone from a fresh record (for one whose leg was
+    /// only that order, the whole leg).
     pub(crate) fn drop_book(&mut self, market: u16) -> Option<Book> {
         self.touch_market(market);
         let book = self.books.remove(&market)?;

@@ -7,11 +7,13 @@ use std::{collections::BTreeMap, path::Path as FsPath};
 
 use alloy::primitives::{Address, B256, U256, address};
 use common::{LAYOUT_JSON, ROOTS_TOML};
-use risex_audit::{
-    import::{ImportCtx, MapStorage, RpcStorage, Storage, import_book, import_gaps, import_oracle},
+use risex_import::import::{
+    ImportCtx, MapStorage, RpcStorage, Storage, import_book, import_gaps, import_oracle,
+};
+use risex_layout::{
     layout::Layout,
     locate::{Step, locate},
-    resolve::Roots,
+    roots::Roots,
 };
 use risex_state::{
     book::Book,

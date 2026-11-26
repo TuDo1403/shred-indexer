@@ -8,12 +8,14 @@ use std::{collections::BTreeMap, path::Path as FsPath};
 
 use alloy::primitives::{Address, B256, I256, U256};
 use common::{LAYOUT_JSON, ROOTS_TOML};
-use risex_audit::{
-    bootstrap::{BootstrapCtx, ImportReport, import_state},
+use risex_import::{
     import::{ImportCtx, MapStorage, Storage},
+    state::{BootstrapCtx, ImportReport, import_state},
+};
+use risex_layout::{
     layout::Layout,
     locate::{Step, locate, token_balance_slot},
-    resolve::Roots,
+    roots::Roots,
 };
 use risex_state::{
     gaps::Gaps,
@@ -668,7 +670,7 @@ fn balances_and_fee_tiers_are_imported() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "calls the archive RPC for every (market, user) pair"]
 async fn mainnet_every_zero_second_slot_has_no_position_and_no_gap() {
-    use risex_audit::import::RpcStorage;
+    use risex_import::import::RpcStorage;
 
     const BLOCK: u64 = 26_708_573;
     let started = std::time::Instant::now();

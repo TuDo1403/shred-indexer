@@ -72,18 +72,37 @@ pub(crate) fn scan(bytes: &[u8]) -> Result<(Meta, Scan), LogError> {
     Ok((meta, Scan { end: pos, records }))
 }
 
-/// Where the first whole record that starts after `from` begins, if one does. Every byte after `from` is tried
-/// as the start of a record: its length is read, and the record is hashed only where that length fits in the
-/// file and holds a block number, so the scan costs one read per byte of the tail and a hash where the bytes
-/// look like a record. The open segment is bounded by `segment_blocks`, and a check of four bytes lets a
-/// chance match through about once in 4e9 hashes.
+/// The block number a record at `at` (the start of its frame) begins with, if the file holds it.
+fn number_at(bytes: &[u8], at: usize) -> Option<u64> {
+    let n = bytes.get(at + FRAME..at + FRAME + 8)?;
+    Some(u64::from_le_bytes([
+        n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7],
+    ]))
+}
+
+/// Where the first whole record that starts after `from` begins, if one does.
+///
+/// Every byte after `from` is tried as the start of a record, but a record is hashed only where it also looks
+/// like one in a chain: its length fits the file, and the record that would follow it, if the file holds the
+/// start of one, has the next block number. Bytes of ABI data that happen to read as a length of megabytes
+/// fail that second test at once, so the cost is a few reads per byte of the tail and the hash of the
+/// records that are there. (Hashing at every length that fits is quadratic: seconds for a few megabytes of
+/// tail and days for a full segment.) A whole record followed by one whose number is damaged is not found,
+/// but the whole ones after it are; a chance match of the check of four bytes and of that number is one in 2^96.
 fn whole_record_after(bytes: &[u8], from: usize) -> Option<usize> {
     (from + 1..bytes.len().saturating_sub(FRAME - 1)).find(|&at| {
         let frame = &bytes[at..at + FRAME];
         let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
-        len >= 8
+        let Some(number) = number_at(bytes, at).filter(|_| len >= 8) else {
+            return false;
+        };
+        let next = at + FRAME + len;
+        let chained = number
+            .checked_add(1)
+            .is_some_and(|after| number_at(bytes, next).is_none_or(|n| n == after));
+        chained
             && bytes
-                .get(at + FRAME..at + FRAME + len)
+                .get(at + FRAME..next)
                 .is_some_and(|record| keccak256(record)[..4] == frame[4..])
     })
 }

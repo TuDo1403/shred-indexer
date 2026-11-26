@@ -161,3 +161,43 @@ fn every_truncation_point_reopens_to_the_whole_records_before_it() {
         assert_eq!(open.range(), want, "cut at {cut} of {}", bytes.len());
     }
 }
+
+/// ABI-shaped data: 32-byte words that are zeros but for a small number, so that many four-byte windows read
+/// as a length that fits the file.
+fn abi_block(number: u64, words: usize) -> rise_log::LoggedBlock {
+    let mut b = block(number);
+    let data: Vec<u8> = (0..words as u32)
+        .flat_map(|k| {
+            let mut word = [0u8; 32];
+            word[24..28].copy_from_slice(&(k * 256).to_be_bytes());
+            word
+        })
+        .collect();
+    b.txs[0].logs[0].data = data.into();
+    b
+}
+
+/// A damaged record at the start of a large open file is found in bounded time: the search for a whole record
+/// after it does not hash a megabyte for every byte that happens to read as a length.
+#[test]
+fn damage_early_in_a_large_open_file_is_refused_quickly() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = OpenSegment::open(dir.path(), &meta()).unwrap();
+    for n in 0..40 {
+        open.append(&abi_block(n, 4_000)).unwrap();
+    }
+    drop(open);
+    let path = dir.path().join("open.rxl");
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.len() > 5_000_000);
+    bytes[200] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    let started = std::time::Instant::now();
+    let error = OpenSegment::open(dir.path(), &meta()).unwrap_err();
+    assert!(matches!(error, LogError::DamagedOpen { .. }), "{error}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}

@@ -186,8 +186,5 @@ fn a_sealed_segment_above_the_open_one_does_not_stop_the_writer() {
     push_range(&handle, 1_151, 1_160);
     let stats = handle.finish();
     assert_eq!((stats.written, stats.failed, stats.gaps), (9, false, 0));
-    assert_eq!(
-        Reader::open(dir.path()).unwrap().coverage(),
-        [(100, 1_159)]
-    );
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 1_159)]);
 }

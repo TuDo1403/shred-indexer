@@ -89,7 +89,7 @@ groups:
         annotations:
           summary: "A monitor shard thread ended: verdicts stopped. The run ends with an error; restart it."
       - alert: PluginWorkerDead
-        expr: increase(shred_indexer_plugin_dead_total[10m]) > 0
+        expr: shred_indexer_plugin_dead_total > 0
         for: 1m
         labels:
           severity: page

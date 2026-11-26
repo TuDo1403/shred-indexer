@@ -257,7 +257,7 @@ snapshot, and `/healthz` says `starting`.
 | `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
 | `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data` | none |
 | `SnapshotFailures` (1 m) | disk space | none |
-| `PluginWorkerDead` (1 m, a page) | `plugin_dead_total{plugin}` in section 8: which plugin; the log line `a plugin worker died` names the worker | none: a worker dies only while running. It stays firing for 10 m after the death; `/healthz` stays 503 until a restart |
+| `PluginWorkerDead` (1 m, a page) | `plugin_dead_total{plugin}` in section 8: which plugin; the log line `a plugin worker died` names the worker | none: a worker dies only while running. It stays firing until a restart, as `/healthz` stays 503 |
 | `MonitorOverflows` (5 m), `MonitorDead` (1 m) | the monitor's consumer; shard count | the catch-up does not feed the monitor |
 | `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |

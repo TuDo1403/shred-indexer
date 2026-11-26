@@ -33,7 +33,10 @@ pub enum Frame<R> {
     Reset,
     /// Everything up to and including this transaction has been handed over.
     Commit(At),
-    /// A block's timestamp, for a plugin that sets [`Plugin::WANTS_TIME`].
+    /// A block's timestamp, for a plugin that sets [`Plugin::WANTS_TIME`]. A rebuild (a full set after a `Reset`) ends
+    /// its records with the last one the host sent, before its `Commit`, so that a worker that evaluates at the time
+    /// holds what it did before the rebuild. That one is not a new block: a worker that counts blocks at `Time`
+    /// ignores it, which it knows by the `Reset` it follows.
     Time {
         /// The block.
         block: u64,

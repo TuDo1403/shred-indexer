@@ -105,9 +105,9 @@ impl Worker for StaleWorker {
             Frame::Record(StaleRecord::Unwatched(id)) => {
                 self.unwatched.insert(id);
             }
-            // Evaluated here, at a block's time and at the time a full set ends with: so that a replay raises what
-            // the live run did, and a rebuilt worker holds the alerts it raises in `full_output`. Only a change is
-            // said.
+            // Evaluated here, at a block's time and at the time a full set ends with (the host's last `Time`, or the
+            // state's for the first of a run): so that a replay raises what the live run did, and a rebuilt worker
+            // holds the alerts it raises in `full_output`. Only a change is said.
             Frame::Time { ts, .. } | Frame::Record(StaleRecord::Now(ts)) => self.evaluate(ts, fx),
             // A rebuilt worker is a fresh one: it holds no feed and no time until the full set that follows gives
             // them, and that set ends with the time, so its `full_output` is what it was.

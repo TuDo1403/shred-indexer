@@ -93,6 +93,8 @@ impl Worker for DriftWorker {
             Frame::Record(record) => {
                 self.markets.entry(record.market).or_default().quote = record.quote
             }
+            // The time that ends a rebuild is the last block's again, not a new one.
+            Frame::Time { .. } if self.rebuilding => {}
             // The one place a block is counted, so that a replay raises what the live run did.
             Frame::Time { .. } => {
                 for (&market, held) in &mut self.markets {

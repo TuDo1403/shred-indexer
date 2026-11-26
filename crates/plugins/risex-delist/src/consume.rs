@@ -139,7 +139,8 @@ impl Worker for DelistWorker {
                     }
                 }
             }
-            // Everything is told again after a reset, the time included: a rebuilt worker is a fresh one.
+            // Everything is told again after a reset, the time included (the host ends a rebuild with the last
+            // `Time`): a rebuilt worker is a fresh one.
             Frame::Reset => *self = Self::new(self.batch),
             // The doubt is the host's, and an intent is dry-run: it is a wish whoever sends it checks again.
             Frame::Suspect(_) | Frame::Settled | Frame::Commit(_) => {}

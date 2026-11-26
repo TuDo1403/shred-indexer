@@ -535,6 +535,14 @@ fn a_tap_is_told_of_a_block_only_when_it_is_above_the_last() {
 
 /// What a worker and a tap see of a rollback, with and without a cause the run went on past.
 fn rolled_back<const RESETS: bool>(condemned: bool) -> (Vec<String>, Vec<String>) {
+    rolled_back_after::<RESETS>(condemned, false)
+}
+
+/// The same, after the time moved at block 4 (`moved`).
+fn rolled_back_after<const RESETS: bool>(
+    condemned: bool,
+    moved: bool,
+) -> (Vec<String>, Vec<String>) {
     let (workers, tap) = (Seen::default(), Seen::default());
     let plugin = Toy::<true, RESETS> {
         touched: false,
@@ -555,6 +563,9 @@ fn rolled_back<const RESETS: bool>(condemned: bool) -> (Vec<String>, Vec<String>
         &mut dapp,
     )
     .unwrap();
+    if moved {
+        host.time_moved(&dapp, At { block: 4, tx: 0 }, 99);
+    }
     if condemned {
         host.condemned(&dapp, At { block: 5, tx: 0 });
     }
@@ -634,6 +645,29 @@ fn a_rollback_that_resets_settles_the_doubt_and_begins_it_again_at_the_cause_in_
         ]
     );
     assert_eq!(tap, workers);
+}
+
+/// A rebuild ends its records with the last time the host sent, so that a worker that evaluates at the time holds
+/// what it did before; before any time was sent it carries none.
+#[test]
+fn a_rebuild_ends_with_the_last_time() {
+    let (workers, tap) = rolled_back_after::<true>(false, true);
+    assert_eq!(
+        workers,
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "time",
+            "commit 4.0",
+            "reset",
+            "record 0",
+            "time",
+            "settled",
+            "commit 6.0"
+        ]
+    );
+    assert_eq!(tap[tap.len() - 5..], workers[workers.len() - 5..]);
 }
 
 /// A plugin that is not critical loses a worker and the run goes on: nothing ends it, the plugin's report says

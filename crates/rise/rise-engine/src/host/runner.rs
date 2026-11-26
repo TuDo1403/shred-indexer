@@ -184,6 +184,9 @@ where
     lossless: bool,
     queue: Option<SyncSender<Rows<Out<D, P>>>>,
     consumer: Option<JoinHandle<super::ConsumerReport>>,
+    /// The last time move published, which a rebuild ends with: a worker made from a state alone has seen no `Time`,
+    /// and one that evaluates at the time would raise nothing until the next block.
+    last_time: Option<(u64, u64)>,
     /// What `extract` left, reused.
     out: Vec<P::Record>,
     extract: Histogram,
@@ -209,6 +212,7 @@ where
             lossless: false,
             queue: None,
             consumer: None,
+            last_time: None,
             out: Vec::new(),
             extract: Histogram::default(),
             publish: Histogram::default(),
@@ -582,6 +586,7 @@ where
             Step::Flush { .. } => self.plugin.extract(state, &mut records),
             Step::Time { block, ts } => {
                 self.plugin.time(block, ts);
+                self.last_time = Some((block, ts));
                 self.plugin.extract(state, &mut records);
             }
             Step::RolledBack => self.plugin.rolled_back(state, &mut records),
@@ -596,8 +601,10 @@ where
         if matches!(step, Step::RolledBack) && P::RESETS_ON_ROLLBACK {
             // The records are the restored state's; what the workers held from the rolled-back blocks is not in them,
             // so each is told to forget it first, and ends as a fresh start from the restored state would.
+            let time = self.last_time.map(|(block, ts)| Frame::Time { block, ts });
             let frames = std::iter::once(Frame::Reset)
                 .chain(records.drain(..).map(Frame::Record))
+                .chain(time)
                 .chain(std::iter::once(Frame::Settled))
                 .chain(cx.suspect.map(Frame::Suspect))
                 .chain(std::iter::once(Frame::Commit(cx.at)));
@@ -668,6 +675,7 @@ where
             );
             let mut frames: Vec<_> = records.drain(..).map(Frame::Record).collect();
             self.out = records;
+            frames.extend(self.last_time.map(|(block, ts)| Frame::Time { block, ts }));
             frames.extend(suspect.map(Frame::Suspect));
             frames.push(Frame::Commit(at));
             let Runner::Thread(remote) = &mut self.workers[index] else {

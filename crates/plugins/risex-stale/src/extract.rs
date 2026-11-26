@@ -25,8 +25,8 @@ pub enum StaleRecord {
         /// `Feed::stork_timestamp_ns`, Unix nanoseconds. 0 when no observation was ever seen.
         timestamp_ns: u64,
     },
-    /// The block time, seconds, that `full` ends with. A worker that was rebuilt has seen no `Time`, and without it
-    /// could not say which feeds are stale: it would clear the alerts it held, and raise them again a block later.
+    /// The block time, seconds, that the first `full` of a run ends with, before any `Time` was told: the state's own.
+    /// Later rebuilds end with the host's last `Time`, as a worker that evaluates at the time needs.
     Now(u64),
     /// A feed that no market that is not delisted names any longer: the worker stops watching it, and clears its alert
     /// if one is on. A market's lock moves the feeds of that market in and out of this, and nothing else does.
@@ -244,12 +244,11 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Stale {
             })
             .collect();
         out.extend(feeds);
-        // The time the worker was last told, or at the start of a run the time the state knows.
-        out.push(StaleRecord::Now(if self.now == 0 {
-            s.now()
-        } else {
-            self.now
-        }));
+        // Before the first `Time` the worker knows no time, and at the start of a run it takes the state's. After it,
+        // the host ends the rebuild with that `Time`.
+        if self.now == 0 {
+            out.push(StaleRecord::Now(s.now()));
+        }
     }
 
     // A single worker takes every record, so the host's routing has nothing to choose.

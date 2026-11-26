@@ -36,7 +36,8 @@ raises intents.
 ## Invariants
 
 - The worker holds only what `full` and the frames rebuild: a reset worker is a fresh one, and `full_output` raises
-  everything held at the last block, as the executor's dedup makes safe. Nothing is raised before the first `Time`.
+  everything held at the last block (the host ends a rebuild with the last `Time`), as the executor's dedup makes
+  safe. Nothing is raised before the first `Time`.
 - `extract` reads only `&State`. It allocates only for a noted market, which a transaction with no lock, settlement
   or takeover of the perps manager never has (`delist_extract` of the gate: 0 allocations).
 - Intents come out in ascending market order, then ascending users.

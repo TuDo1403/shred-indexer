@@ -189,17 +189,21 @@ fn options_are_checked_and_a_refusal_names_the_option() {
 }
 
 #[test]
-fn the_full_set_ends_with_the_time_the_plugin_was_last_told_and_before_one_the_states() {
+fn the_full_set_ends_with_the_states_time_only_before_a_time_was_told() {
     let mut state = risex_testkit::replay_state();
     state.begin_block(1_700_000_000);
     let mut stale = Stale::from_options(None).unwrap();
     let last = |stale: &mut Stale, state: &State| *full(stale, state).last().unwrap();
     // The start of a run: no time has been told, the state's is the one.
     assert_eq!(last(&mut stale, &state), StaleRecord::Now(1_700_000_000));
-    // The pending state may be ahead of what the worker was told: the worker's time is the one it was told.
+    // After a time was told the host ends a rebuild with it, so the set says none, whatever time the state is at.
     Plugin::<Risex>::time(&mut stale, 7, 1_700_000_005);
     state.begin_block(1_700_000_009);
-    assert_eq!(last(&mut stale, &state), StaleRecord::Now(1_700_000_005));
+    assert!(
+        !full(&mut stale, &state)
+            .iter()
+            .any(|r| matches!(r, StaleRecord::Now(_)))
+    );
     // The steady-state extract says nothing of the time.
     Plugin::<Risex>::time(&mut stale, 8, 1_700_000_006);
     assert!(extracted(&mut stale, &state, vec![]).is_empty());

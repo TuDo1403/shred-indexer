@@ -47,7 +47,8 @@ or an oracle is off; it is worth a look, not a page, so it is a warning. Alerts 
   the sink writes nothing; the others are left out, which is how the sink writes their clear. Runs of markets not on
   start again from zero. A restart has an empty sink and an empty worker, so both are lost together: a market over the
   bound is raised after `blocks` blocks.
-- It counts at the `Time` frame, after that block's records, so a replay raises what the live run did.
+- It counts at the `Time` frame, after that block's records, so a replay raises what the live run did. The `Time` that
+  ends a rebuild, between a `Reset` and its `Commit`, is the last block's again and is not counted.
 - Over blocks 27,052,811 to 27,065,178 of the recorded log (`bin/risex-indexer/tests/drift_log.rs`, ignored, needs a
   log) every line of `alerts.jsonl` equals what a pass that reads the state at each block derives from scratch. The
   defaults give 9 raises and 8 clears over 6 markets (one is still on at the end); 10/5/3 give 785 and 763 over 47

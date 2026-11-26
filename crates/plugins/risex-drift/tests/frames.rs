@@ -235,7 +235,7 @@ fn sink_writes(held: &BTreeSet<u64>, full: &[Alert]) -> (Vec<u64>, Vec<u64>) {
     )
 }
 
-/// The host's rebuild: a reset, the full set, a commit, and no `Time`. The alerts the worker says after it.
+/// The host's rebuild without a time: a reset, the full set, a commit. The alerts the worker says after it.
 fn rebuilt(w: &mut DriftWorker, full: impl IntoIterator<Item = Frame<DriftRecord>>) -> Vec<Alert> {
     let mut fx = Effects::default();
     w.on(Frame::Reset, &mut fx);
@@ -252,6 +252,24 @@ fn held(w: &DriftWorker) -> BTreeSet<u64> {
     let mut fx = Effects::default();
     w.full_output(At::default(), &mut fx);
     fx.alerts.iter().map(|a| a.subject).collect()
+}
+
+/// The host ends a rebuild with the last block's `Time`: it is not a block, and does not count towards a raise.
+#[test]
+fn the_time_that_ends_a_rebuild_is_not_a_block() {
+    let mut w = worker();
+    let mut fx = Effects::default();
+    for frame in [
+        Frame::Reset,
+        at(7, AT_RAISE + 1),
+        TIME,
+        Frame::Commit(At::default()),
+    ] {
+        w.on(frame, &mut fx);
+    }
+    // Two blocks over the bound: not the three that raise, which the rebuild's `Time` would have made of them.
+    assert_eq!(run(&mut w, &[AT_RAISE + 1; 2]), [None, None]);
+    assert_eq!(run(&mut w, &[AT_RAISE + 1]), [Some(true)]);
 }
 
 #[test]

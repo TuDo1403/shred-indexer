@@ -38,7 +38,8 @@ what it can rebuild and raises intents.
 ## Invariants
 
 - The worker holds only what `full` and the frames rebuild: a reset worker is a fresh one, and `full_output` raises what is
-  due at the last block, as the executor's dedup makes safe. Nothing is raised before the first `Time`.
+  due at the last block (the host ends a rebuild with the last `Time`), as the executor's dedup makes safe. Nothing is
+  raised before the first `Time`.
 - `extract` reads only `&State` and says a record only when it differs from the last one said. In steady state it computes
   the TVL and allocates nothing.
 

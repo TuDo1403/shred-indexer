@@ -145,6 +145,26 @@ fn a_full_output_raises_what_is_due_again_and_a_reset_forgets_it() {
     );
 }
 
+/// The host ends a rebuild with the last `Time`, so what is due then is raised by the rebuilt worker, and the
+/// next block does not raise it again before its deadline.
+#[test]
+fn a_rebuild_ends_with_the_last_time_and_raises_what_is_due_then() {
+    let mut worker = FundingWorker::default();
+    let mut fx = Effects::default();
+    let commit = Frame::Commit(At { block: 11, tx: 0 });
+    for frame in [Frame::Reset, record(3, LAST), time(11, END - 1), commit] {
+        worker.on(frame, &mut fx);
+    }
+    let mut full = Effects::default();
+    worker.full_output(At { block: 11, tx: 0 }, &mut full);
+    assert_eq!(
+        full.intents.iter().map(|i| i.key).collect::<Vec<_>>(),
+        [key(3, END)]
+    );
+    assert_eq!(full.intents[0].deadline_block, 11 + 600);
+    assert!(raised(&mut worker, [time(12, END)]).is_empty());
+}
+
 #[test]
 fn a_record_that_says_nothing_is_due_drops_the_market_until_a_cursor_comes_back() {
     let mut worker = FundingWorker::default();

@@ -17,7 +17,7 @@ use rise_log::Reader;
 use rise_order::Apply;
 use rise_source::{Block, BlockSource, FileSource};
 use risex_config::Emitters;
-use risex_dapp::{Risex, write_jsonl};
+use risex_dapp::{Risex, UndecodableRow, write_jsonl};
 use serde::Serialize;
 
 use crate::ctx::is_finding;
@@ -158,6 +158,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         apply_block_with(&mut risex, &block, None, |risex, tx| {
             // Through the live run's own apply, so what it counts and drains after each transaction is
             // counted and drained here too.
+            let before = risex.undecodable;
             let began = Instant::now();
             Apply::apply(risex, number, block.timestamp, tx);
             let took = began.elapsed();
@@ -180,7 +181,24 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
             // The rows are capped by the reducer; taking them after each transaction keeps all of them.
             errors.extend(risex.error_rows.drain(..));
             inexact.extend(risex.inexact.drain(..));
-            undecodable.extend(risex.undecodable_rows.drain(..));
+            // It keeps only the last `ROWS_KEPT` undecodable rows, so a transaction with more of them than
+            // that has lost some: its logs are decoded again, as the live run does.
+            let rows = risex.undecodable_rows.drain(..);
+            if risex.undecodable - before <= rows.len() as u64 {
+                undecodable.extend(rows);
+            } else {
+                drop(rows);
+                undecodable.extend(tx.logs.iter().filter_map(|log| {
+                    let error = risex_abi::decode(log).err()?;
+                    Some(UndecodableRow {
+                        block: number,
+                        tx_index: tx.tx_index,
+                        tx: tx.tx_hash,
+                        address: log.address,
+                        error: error.to_string(),
+                    })
+                }));
+            }
         });
         report.blocks += 1;
         report.txs += block.txs.len() as u64;

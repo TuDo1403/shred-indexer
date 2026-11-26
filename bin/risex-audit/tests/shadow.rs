@@ -194,6 +194,42 @@ async fn shadow_without_a_config_counts_the_nine_contracts() {
     assert_eq!(run(args).await.unwrap().undecodable, 1);
 }
 
+/// The reducer keeps only the last thousand undecodable rows: a finding followed by more of them in one
+/// transaction is still counted.
+#[tokio::test]
+async fn shadow_finds_a_malformed_log_among_a_thousand_unknown_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = fixture(dir.path());
+    let deposit = DepositedCollateral {
+        payer: Address::ZERO,
+        receiver: Address::ZERO,
+        token: TOKEN,
+        amount: U256::from(1),
+    }
+    .encode_log_data();
+    let mut logs = vec![
+        json!({ "logIndex": "0x0", "address": CM, "topics": deposit.topics(), "data": "0x01" }),
+    ];
+    logs.extend((1..=1_001).map(|index| {
+        json!({ "logIndex": format!("{index:#x}"), "address": TOKEN, "topics": [B256::repeat_byte(9)], "data": "0x" })
+    }));
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": logs,
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
+    assert_eq!(report.undecodable, 1);
+    let rows = std::fs::read_to_string(dir.path().join("shadow/undecodable.jsonl")).unwrap();
+    assert_eq!(rows.lines().count(), 1, "{rows}");
+}
+
 #[tokio::test]
 async fn shadow_fails_on_a_block_that_was_not_recorded() {
     let dir = tempfile::tempdir().unwrap();

@@ -509,7 +509,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         book_diffs: diffs.len() as u64,
         gap_diffs: gap_diffs.len() as u64,
         oracle_diffs: oracle_diffs.len() as u64,
-        mark_differing: marks.iter().filter(|m| !m.equal).count() as u64,
+        mark_differing: rows::marks_differing(&marks),
         margin_compared: compared_margin().count() as u64,
         margin_differing: compared_margin().map(|row| row.differing).sum::<usize>() as u64,
         projection_differing: projections

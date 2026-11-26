@@ -151,9 +151,9 @@ fn an_unchecked_snapshot_does_not_shorten_a_checked_fill() {
             Ok(())
         })
         .unwrap();
-    // Every block is checked, though every snapshot is there.
+    // Every block is checked, though every snapshot is there, and the checked fill writes its own over each.
     assert_eq!(seen, (101..=160).collect::<Vec<_>>());
-    assert_eq!((report.written, report.blocks_replayed), (0, 60));
+    assert_eq!((report.written, report.blocks_replayed), (6, 60));
 }
 
 #[test]

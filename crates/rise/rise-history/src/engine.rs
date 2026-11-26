@@ -1,6 +1,6 @@
 //! `state_at`: load the newest state that is certain, replay the log to the point asked for.
 
-use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
+use std::{collections::VecDeque, fs, io::Read, path::PathBuf, sync::Mutex};
 
 use alloy::primitives::B256;
 use rise_log::{LogError, Reader};
@@ -15,6 +15,9 @@ use crate::{
 
 /// How many end-of-block states the engine keeps for the next query. A state is about 34 MB.
 const CACHE: usize = 8;
+
+/// A history snapshot written by another reducer build than this one.
+struct Stale;
 
 /// A state as of the end of a block.
 #[derive(Debug, Clone)]
@@ -186,38 +189,70 @@ impl<D: Dapp> History<D> {
         }
     }
 
-    /// Reads the history snapshot of `block`, or says why it is not used and returns `None`: it is
-    /// missing, or damaged, or another reducer build wrote it, or its header is of another block.
-    fn read_snapshot(&self, block: u64) -> Option<End<D::State>> {
+    /// The header of the history snapshot of `block`, from the first bytes of its compressed file: the file
+    /// is neither read whole nor decompressed whole. `None` if there is no such file or it has no header.
+    fn snapshot_header(&self, block: u64) -> Option<rise_store::Header> {
+        let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
+        let mut prefix = Vec::new();
+        let read = fs::File::open(&path)
+            .and_then(zstd::Decoder::new)
+            .and_then(|decoder| {
+                decoder
+                    .take(rise_store::HEADER_PREFIX as u64)
+                    .read_to_end(&mut prefix)
+            });
+        match read {
+            Ok(_) => rise_store::peek_header(&prefix).ok(),
+            Err(_) => None,
+        }
+    }
+
+    /// Whether the snapshot of `block` names this build and this block in its header.
+    fn snapshot_is_current(&self, block: u64) -> bool {
+        self.snapshot_header(block)
+            .is_some_and(|h| h.block == block && h.reducer == D::reducer_version())
+    }
+
+    /// Reads the history snapshot of `block`, or says why it is not used and returns `Ok(None)`: it is
+    /// missing, or damaged, or its header is of another block. `Err(Stale)` when another reducer build wrote
+    /// it, said from its header alone: the file is not read further, and nothing is logged (the caller counts).
+    fn read_snapshot(&self, block: u64) -> Result<Option<End<D::State>>, Stale> {
         let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
         let skipped = |why: &dyn std::fmt::Display| {
             warn!(path = %path.display(), %why, "history snapshot skipped");
         };
+        if let Some(header) = self.snapshot_header(block)
+            && header.reducer != D::reducer_version()
+        {
+            return Err(Stale);
+        }
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => {
                 skipped(&error);
-                return None;
+                return Ok(None);
             }
         };
-        let raw = zstd::decode_all(&bytes[..])
+        let Ok(raw) = zstd::decode_all(&bytes[..]).map_err(|error| skipped(&error)) else {
+            return Ok(None);
+        };
+        let Ok((header, state)) = rise_store::decode::<D::State>(&raw, &D::reducer_version())
             .map_err(|error| skipped(&error))
-            .ok()?;
-        let (header, state) = rise_store::decode::<D::State>(&raw, &D::reducer_version())
-            .map_err(|error| skipped(&error))
-            .ok()?;
+        else {
+            return Ok(None);
+        };
         if header.block != block {
             skipped(&format!("its header is of block {}", header.block));
-            return None;
+            return Ok(None);
         }
-        Some(End {
+        Ok(Some(End {
             chain_id: header.chain_id,
             block,
             hash: header.block_hash,
             timestamp: header.timestamp,
             state,
-        })
+        }))
     }
 
     /// The blocks that have a history snapshot file, ascending.
@@ -253,15 +288,24 @@ impl<D: Dapp> History<D> {
             .cloned();
         let floor = cached.as_ref().map_or(range.anchor, |e| e.block);
         let snapshots = self.snapshot_blocks();
+        let mut stale = 0;
         for &block in snapshots.iter().rev() {
             if block <= floor {
                 break;
             }
-            if block <= target
-                && let Some(end) = self.read_snapshot(block)
-            {
-                return Ok(end);
+            if block <= target {
+                match self.read_snapshot(block) {
+                    Ok(Some(end)) => return Ok(end),
+                    Ok(None) => {}
+                    Err(Stale) => stale += 1,
+                }
             }
+        }
+        if stale > 0 {
+            warn!(
+                stale,
+                target, "history snapshots of another reducer build skipped"
+            );
         }
         if let Some(end) = cached {
             return Ok(end);
@@ -301,7 +345,7 @@ impl<D: Dapp> History<D> {
             .get(&range.anchor)
             .copied()
             .filter(|&block| range.anchor < block && block <= range.last)
-            .and_then(|block| self.read_snapshot(block));
+            .and_then(|block| self.read_snapshot(block).ok().flatten());
         marked.map_or_else(|| self.anchor_end(range), Ok)
     }
 
@@ -454,22 +498,30 @@ impl<D: Dapp> History<D> {
         if every == 0 {
             return Ok((report, errors));
         }
+        let have = self.snapshot_blocks();
         for range in self.state_ranges() {
             let first = (range.anchor / every + 1) * every;
             let Ok(step) = usize::try_from(every) else {
                 continue;
             };
-            let missing: Vec<u64> = (first..=range.last)
-                .step_by(step)
-                .filter(|&block| self.read_snapshot(block).is_none())
-                .collect();
-            let (end, last) = if check.is_some() {
-                (self.checked_start(range)?, range.last)
+            let multiples = (first..=range.last).step_by(step);
+            let (end, last, missing) = if check.is_some() {
+                // A checked fill writes its own snapshot at every multiple it passes: one of unknown origin
+                // there says nothing about the blocks before it, and the marker follows what it wrote.
+                let end = self.checked_start(range)?;
+                let missing: Vec<u64> = multiples.filter(|&block| block > end.block).collect();
+                (end, range.last, missing)
             } else {
+                // A snapshot that is there and names this build and block is kept, on its header alone.
+                let missing: Vec<u64> = multiples
+                    .filter(|block| {
+                        !(have.binary_search(block).is_ok() && self.snapshot_is_current(*block))
+                    })
+                    .collect();
                 let (Some(&first), Some(&last)) = (missing.first(), missing.last()) else {
                     continue;
                 };
-                (self.start_for(range, first - 1)?, last)
+                (self.start_for(range, first - 1)?, last, missing)
             };
             let mut next = missing.partition_point(|&block| block <= end.block);
             if end.block >= last {

@@ -1,0 +1,69 @@
+//! The engine on a toy reducer: what a fill leaves, and which start a query takes.
+#![allow(clippy::unwrap_used, missing_docs)]
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::{RELEASE, anchor, history, log_dir};
+
+fn checked_marks(dir: &std::path::Path) -> BTreeMap<u64, u64> {
+    serde_json::from_slice(&std::fs::read(dir.join("snapshots/checked.json")).unwrap()).unwrap()
+}
+
+/// The live run writes a snapshot at every multiple, so a checked fill finds them all there. It still checked
+/// the blocks and replaced them, and its marker is where it ended: the next one starts there.
+#[test]
+fn a_checked_fill_over_existing_snapshots_moves_its_marker_to_the_last_multiple() {
+    let dir = log_dir(100, 250);
+    history(dir.path()).fill_snapshots(50).unwrap();
+    let report = history(dir.path())
+        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .unwrap();
+    assert_eq!(report.blocks_replayed, 150);
+    assert_eq!(checked_marks(dir.path()), BTreeMap::from([(100, 250)]));
+    // The next one has nothing left to replay.
+    let report = history(dir.path())
+        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .unwrap();
+    assert_eq!(report.blocks_replayed, 0);
+}
+
+/// An anchor file whose header is of another block than its name is not the start for the range its name
+/// gives: the state would be that of the other block.
+#[test]
+fn an_anchor_whose_header_is_of_another_block_is_refused() {
+    let dir = log_dir(100, 250);
+    std::fs::copy(
+        dir.path().join("anchors/100.snap"),
+        dir.path().join("anchors/150.snap"),
+    )
+    .unwrap();
+    let error = history(dir.path()).state_at(160, Some(0)).unwrap_err();
+    assert!(error.to_string().contains("150"), "{error}");
+}
+
+/// A fill takes a snapshot that is there for current without decoding it: only its header is read.
+#[test]
+fn a_fill_does_not_decode_the_snapshots_it_finds() {
+    let dir = log_dir(100, 250);
+    history(dir.path()).fill_snapshots(50).unwrap();
+    let path = dir.path().join("snapshots/150.snap.zst");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The body of the frame is damaged, its header is not: a decode fails, a header read does not.
+    let at = bytes.len() - 6;
+    bytes[at] ^= 0xff;
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(history(dir.path()).fill_snapshots(50).unwrap(), 0);
+}
+
+/// After a release the snapshots on disk name the old build: a query does not use them, and is right.
+#[test]
+fn a_query_after_a_release_replays_from_the_anchor() {
+    let dir = log_dir(100, 250);
+    history(dir.path()).fill_snapshots(50).unwrap();
+    RELEASE.set(2);
+    anchor(dir.path(), 100);
+    let at = history(dir.path()).state_at(240, None).unwrap();
+    assert_eq!((at.state, at.from), (140, 100));
+}

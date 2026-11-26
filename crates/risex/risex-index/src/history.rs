@@ -319,18 +319,32 @@ impl Recorder {
     }
 
     fn account(&mut self, user: u32, record: AccountRecord, at: Pos, write: bool) {
-        let head = AccountHead {
+        // Most of what a touched account holds is unchanged: compare first, and build or clone only a change.
+        let same_head = self.heads.get(&user).is_some_and(|head| {
+            head.address == record.address
+                && head.stored == record.stored
+                && head
+                    .markets
+                    .iter()
+                    .copied()
+                    .eq(record.legs.iter().map(LegRecord::market))
+        });
+        let head = (!same_head).then(|| AccountHead {
             address: record.address,
             stored: record.stored,
             markets: record.legs.iter().map(LegRecord::market).collect(),
-        };
+        });
         for leg in record.legs {
-            let before = self.legs.insert((user, leg.market()), leg.clone());
-            if before.as_ref() != Some(&leg) && write {
-                self.writes.push(Write::Leg(user, at, leg));
+            let key = (user, leg.market());
+            if self.legs.get(&key) == Some(&leg) {
+                continue;
             }
+            if write {
+                self.writes.push(Write::Leg(user, at, leg.clone()));
+            }
+            self.legs.insert(key, leg);
         }
-        if self.heads.get(&user) != Some(&head) {
+        if let Some(head) = head {
             if write {
                 self.writes.push(Write::Head(user, at, head.clone()));
             }

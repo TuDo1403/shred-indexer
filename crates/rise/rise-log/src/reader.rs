@@ -22,6 +22,9 @@ enum Kind {
     Open,
 }
 
+/// A sealed file's name as a range: its first and last block.
+type Named = (u64, u64);
+
 /// One segment as listed: the range it holds and where.
 #[derive(Debug, Clone)]
 struct Seg {
@@ -68,7 +71,7 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
 
 /// [`sealed_names`] with each file's inode, which the directory entry carries: a name rewritten by a rename
 /// has another one, so a reader can tell a replaced file from the one it listed, at no syscall.
-fn sealed_entries(dir: &Path) -> Result<Vec<((u64, u64), u64)>, LogError> {
+fn sealed_entries(dir: &Path) -> Result<Vec<(Named, u64)>, LogError> {
     let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

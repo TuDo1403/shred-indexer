@@ -23,7 +23,10 @@ use risex_layout::{
     roots::Roots,
 };
 
-use crate::ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key, signed};
+use risex_layout::{
+    decode::signed,
+    ns::{ACCOUNT_REGISTRY, FEEDS, MARKET_BOOK, PERPS_ORACLE, TRADING_ACCOUNT, key},
+};
 
 /// The mapping slot of Stork's latest value per feed id (M§2.9): the word is
 /// `quantizedValue << 64 | timestampNs`.

@@ -23,6 +23,11 @@ fn int(word: U256, offset: usize, bytes: usize) -> i128 {
     ((bits(word, offset, bytes).to::<u128>() << unused) as i128) >> unused
 }
 
+/// A signed storage member of `bytes` bytes at the low end of `word`, as `i128`.
+pub fn signed(word: U256, bytes: u32) -> i128 {
+    int(word, 0, bytes as usize)
+}
+
 /// `IPerpsAccount.Position` from its two words: size and quote, then funding snapshot, leverage, margin
 /// mode and isolated balance.
 pub fn decode_position(slot0: U256, slot1: U256) -> Position {

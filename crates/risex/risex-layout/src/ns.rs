@@ -1,8 +1,8 @@
-//! The storage namespaces of the contracts' structs, and the two small helpers every storage reader uses:
-//! a mapping key as a locate step and a signed member's decoding.
+//! The storage namespaces of the contracts' structs, and a mapping key as a locate step.
 
 use alloy::primitives::{B256, U256};
-use risex_layout::locate::Step;
+
+use crate::locate::Step;
 
 /// The trading account of a market and a user.
 pub const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
@@ -28,12 +28,6 @@ pub const GUARD: &str = "risex.storage.collateral.Guard";
 pub const LIMIT_KEEPER: &str = "risex.storage.collateral.LimitKeeper";
 /// An oracle feed.
 pub const FEEDS: &str = "risex.storage.oracles.Feed";
-
-/// A signed storage member of `bytes` bytes as `i128`.
-pub fn signed(raw: U256, bytes: u32) -> i128 {
-    let unused = 128 - 8 * bytes;
-    ((raw.to::<u128>() << unused) as i128) >> unused
-}
 
 /// A mapping key `n` as a locate step: the key word is `n` as a 256-bit number.
 pub fn key(n: u64) -> Step<'static> {

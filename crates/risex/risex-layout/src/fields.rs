@@ -1,24 +1,16 @@
 //! The slots of the fields of one account or one market that the reducer holds: where a storage word that
 //! sets them is kept. Each is `None` when the layout files do not reach the field.
 //!
-//! The paths are those the audit's `verify` (`verify/seed.rs`) and `import_gaps` read the fields by.
+//! The importer reads the fields by these paths, so do `risex-dapp`'s exact settling and the audit's replay.
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, U256};
 
 use crate::{
     layout::Layout,
     locate::{Location, Step, locate},
+    ns::{PERPS_MARKET, TOKEN, TRADING_ACCOUNT, key},
     roots::Roots,
 };
-
-const TRADING_ACCOUNT: &str = "risex.storage.perps.market.TradingAccount";
-const PERPS_MARKET: &str = "risex.storage.perps.market.PerpsMarket";
-const TOKEN: &str = "risex.storage.shared.token.Token";
-
-/// A mapping key `n` as a locate step: the key word is `n` as a 256-bit number.
-fn key(n: u64) -> Step<'static> {
-    Step::Key(B256::from(U256::from(n)))
-}
 
 /// The layout files and the two contracts the fields live in.
 #[derive(Debug, Clone, Copy)]

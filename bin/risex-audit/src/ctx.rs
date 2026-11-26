@@ -10,9 +10,12 @@ use risex_state::state::Contracts;
 use risex_layout::layout::Layout;
 use risex_layout::roots::Roots;
 
-pub(crate) use risex_import::ns::{
-    ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, PERPS_MARKET, TOKEN, TRADING_ACCOUNT,
-    key, signed,
+pub(crate) use risex_layout::{
+    decode::signed,
+    ns::{
+        ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, PERPS_MARKET, TOKEN,
+        TRADING_ACCOUNT, key,
+    },
 };
 
 /// The fixed inputs of verification.

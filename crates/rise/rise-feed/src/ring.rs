@@ -196,7 +196,7 @@ impl Writer {
                 left -= n as u64;
             }
         }
-        let map = Map::read_write(&file)?;
+        let map = Map::read_write(&file, true)?;
         let run = new_run_id(old_run);
         let words = map.words();
         // A reader that attaches while this runs must see a header that is whole or the magic missing.
@@ -341,7 +341,7 @@ fn is_ring(path: &Path) -> io::Result<bool> {
 /// old file's own size, which no one changes.
 fn retire(path: &Path) -> io::Result<()> {
     let file = OpenOptions::new().read(true).write(true).open(path)?;
-    let map = Map::read_write(&file)?;
+    let map = Map::read_write(&file, false)?;
     let words = map.words();
     if words.len() > W_WRITTEN {
         let old = words[W_RUN].load(Ordering::Relaxed);

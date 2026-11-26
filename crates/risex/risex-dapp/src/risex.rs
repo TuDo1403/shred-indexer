@@ -150,7 +150,7 @@ impl Risex {
             open,
             open_gaps,
             exact: _,
-            last_errors: _,
+            last_errors,
         } = from;
         self.state.restore(state);
         self.errors = errors;
@@ -163,6 +163,7 @@ impl Risex {
         self.opened = opened;
         self.open = open;
         self.open_gaps = open_gaps;
+        self.last_errors = last_errors;
     }
 }
 
@@ -199,6 +200,7 @@ impl Clone for Risex {
         self.opened.clone_from(&source.opened);
         self.open.clone_from(&source.open);
         self.open_gaps.clone_from(&source.open_gaps);
+        self.last_errors = source.last_errors;
     }
 }
 

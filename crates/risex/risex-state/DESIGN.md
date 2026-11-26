@@ -11,7 +11,7 @@ carries is the block timestamp, passed with `State::begin_block`. It does not re
 
 | File | Responsibility |
 |---|---|
-| `src/state.rs`, `touched.rs` | `State`, its getters, seeding setters and the reporting setters every write goes through; `Touched` |
+| `src/state.rs`, `wire.rs`, `touched.rs` | `State`, its getters, seeding setters and the reporting setters every write goes through; its snapshot encoding, written out in revision 6's order; `Touched` |
 | `src/reduce.rs`, `accounts.rs`, `collateral.rs`, `shared.rs`, `limits.rs` | `State::apply` (the event table: each arm names its emitter and calls the method that holds the rule), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the handlers of the registry, balances, the oracle events and the limit keeper's inputs |
 | `src/perps/` | `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs`, which keep their paths at the crate root |
 | `src/book.rs`, `book/*` | `Book`, `Level`, `Segment`: rest, take, cancel, finalize; the walk, queries, totals, derived values |

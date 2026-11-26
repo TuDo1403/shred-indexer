@@ -1,0 +1,153 @@
+//! The snapshot encoding of [`State`], written out in revision 6's field order.
+//!
+//! bincode writes a struct as its fields in order, and revision 6 interleaves the parts: a shared field, a
+//! perps field, a shared one again. Written out here, the order stays the same whatever the fields are grouped
+//! in, so the grouping needs no revision bump. At the next bump the grouped structs derive the encoding and
+//! this file goes. `touch`, `forgotten` and `user_markets` are not state and are not encoded.
+//! `tests/snapshot.rs` pins the bytes, and walks the field names, so a struct here is named like `State`.
+
+use crate::{
+    HashMap,
+    book::Book,
+    gaps::GapBook,
+    ids::Side,
+    limits::{Limits, Token},
+    oracle::Oracle,
+    perps::TakerFill,
+    position::Position,
+    reduce::Inexact,
+    state::{Contracts, FeeTier, Market, State},
+    touched::Report,
+};
+use alloy::primitives::{Address, I256};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeSet;
+
+#[derive(Serialize)]
+#[serde(rename = "State")]
+struct Out<'a> {
+    contracts: &'a Contracts,
+    markets: &'a HashMap<u16, Market>,
+    positions: &'a HashMap<(u16, u32), Position>,
+    balances: &'a HashMap<(Address, u32), I256>,
+    balance_tokens: &'a BTreeSet<Address>,
+    user_ids: &'a HashMap<Address, u32>,
+    accounts: &'a HashMap<u32, Address>,
+    fee_tiers: &'a HashMap<u32, FeeTier>,
+    relayer_fee_tiers: &'a HashMap<Address, FeeTier>,
+    market_fee_tiers: &'a HashMap<u16, FeeTier>,
+    default_maker_fee: &'a i16,
+    default_taker_fee: &'a i16,
+    tokens: &'a HashMap<Address, Token>,
+    limits: &'a Limits,
+    books: &'a HashMap<u16, Book>,
+    inexact: &'a Vec<(u16, u32, Inexact)>,
+    oracle: &'a Oracle,
+    now: &'a u64,
+    gaps: &'a GapBook,
+    isolated_unknown: &'a BTreeSet<(u16, u32)>,
+    own_cancels: &'a Vec<(u16, u32, Side)>,
+    taker_fills: &'a Vec<TakerFill>,
+    sliced_closes: &'a Vec<(u16, u32)>,
+    adjust_removed: &'a Vec<(u16, u64)>,
+    opened_markets: &'a Vec<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "State")]
+struct In {
+    contracts: Contracts,
+    markets: HashMap<u16, Market>,
+    positions: HashMap<(u16, u32), Position>,
+    balances: HashMap<(Address, u32), I256>,
+    balance_tokens: BTreeSet<Address>,
+    user_ids: HashMap<Address, u32>,
+    accounts: HashMap<u32, Address>,
+    fee_tiers: HashMap<u32, FeeTier>,
+    relayer_fee_tiers: HashMap<Address, FeeTier>,
+    market_fee_tiers: HashMap<u16, FeeTier>,
+    default_maker_fee: i16,
+    default_taker_fee: i16,
+    tokens: HashMap<Address, Token>,
+    limits: Limits,
+    books: HashMap<u16, Book>,
+    inexact: Vec<(u16, u32, Inexact)>,
+    oracle: Oracle,
+    now: u64,
+    gaps: GapBook,
+    isolated_unknown: BTreeSet<(u16, u32)>,
+    own_cancels: Vec<(u16, u32, Side)>,
+    taker_fills: Vec<TakerFill>,
+    sliced_closes: Vec<(u16, u32)>,
+    adjust_removed: Vec<(u16, u64)>,
+    opened_markets: Vec<u16>,
+}
+
+impl Serialize for State {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Out {
+            contracts: &self.contracts,
+            markets: &self.markets,
+            positions: &self.positions,
+            balances: &self.balances,
+            balance_tokens: &self.balance_tokens,
+            user_ids: &self.user_ids,
+            accounts: &self.accounts,
+            fee_tiers: &self.fee_tiers,
+            relayer_fee_tiers: &self.relayer_fee_tiers,
+            market_fee_tiers: &self.market_fee_tiers,
+            default_maker_fee: &self.default_maker_fee,
+            default_taker_fee: &self.default_taker_fee,
+            tokens: &self.tokens,
+            limits: &self.limits,
+            books: &self.books,
+            inexact: &self.inexact,
+            oracle: &self.oracle,
+            now: &self.now,
+            gaps: &self.gaps,
+            isolated_unknown: &self.isolated_unknown,
+            own_cancels: &self.own_cancels,
+            taker_fills: &self.taker_fills,
+            sliced_closes: &self.sliced_closes,
+            adjust_removed: &self.adjust_removed,
+            opened_markets: &self.opened_markets,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for State {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = In::deserialize(deserializer)?;
+        Ok(Self {
+            contracts: s.contracts,
+            markets: s.markets,
+            positions: s.positions,
+            balances: s.balances,
+            balance_tokens: s.balance_tokens,
+            user_ids: s.user_ids,
+            accounts: s.accounts,
+            fee_tiers: s.fee_tiers,
+            relayer_fee_tiers: s.relayer_fee_tiers,
+            market_fee_tiers: s.market_fee_tiers,
+            default_maker_fee: s.default_maker_fee,
+            default_taker_fee: s.default_taker_fee,
+            tokens: s.tokens,
+            limits: s.limits,
+            books: s.books,
+            inexact: s.inexact,
+            oracle: s.oracle,
+            now: s.now,
+            gaps: s.gaps,
+            isolated_unknown: s.isolated_unknown,
+            own_cancels: s.own_cancels,
+            taker_fills: s.taker_fills,
+            sliced_closes: s.sliced_closes,
+            adjust_removed: s.adjust_removed,
+            opened_markets: s.opened_markets,
+            touch: Report::default(),
+            forgotten: Report::default(),
+            user_markets: Default::default(),
+        })
+    }
+}

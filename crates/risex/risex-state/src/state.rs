@@ -99,8 +99,9 @@ pub struct FeeTier {
     pub taker: CustomFee,
 }
 
-/// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+/// Settled perps state. Mutated only through [`State::apply`] and the setters used for seeding. Its encoding is
+/// written out in `wire.rs`.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
     pub(crate) contracts: Contracts,
     pub(crate) markets: HashMap<u16, Market>,
@@ -154,15 +155,12 @@ pub struct State {
     pub(crate) opened_markets: Vec<u16>,
     /// What the transactions applied since the last [`State::take_touched`] touched, while a caller asked
     /// for it. Not state: not encoded, not compared, not cloned.
-    #[serde(skip)]
     pub(crate) touch: Report<Touched>,
     /// The gaps [`State::forget_gaps`] discarded, `(market, user, gaps)`, while a caller asked: what a settling
     /// of the account from storage falls back on when the slot was not written. Not state, like `touch`.
-    #[serde(skip)]
     pub(crate) forgotten: Report<Vec<(u16, u32, Gaps)>>,
     /// Each user's candidate markets, built when first asked (see [`State::user_markets`]). Derived: not
     /// encoded, not compared, and a clone starts without it.
-    #[serde(skip)]
     pub(crate) user_markets: Derived<HashMap<u32, Vec<u16>>>,
 }
 

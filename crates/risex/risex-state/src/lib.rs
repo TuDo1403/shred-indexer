@@ -18,6 +18,7 @@ mod shared;
 pub mod sol;
 pub mod state;
 pub mod touched;
+mod wire;
 
 pub use perps::{gaps, margin, position, projection, taker};
 pub use risex_abi::{HashMap, HashSet};

@@ -17,9 +17,10 @@ Uses `risex-config`, `risex-layout` (where each field lives, how a struct decode
 
 ## What an import reads, and when it refuses
 
-- **By block hash.** `run --import` and `bootstrap` give `BlockId::hash_canonical`, so every storage, call and
-  spot-check read names the block as EIP-1898 asks. A reorg makes the node answer "not canonical": an `Untrusted`
-  error, which `Patient` returns at once. The import fails; it never mixes two states.
+- **By block hash.** `run --import` and `bootstrap` give `BlockId::hash_canonical`, so every read names the block as
+  EIP-1898 asks. "Not canonical" (geth) is `Untrusted` at once; "block not found" (reth, -32001, which a lagging replica
+  also says) is asked again for 3 s and then is `Untrusted`, as is -32601/-32602 on a batch (no EIP-1898). `Patient`
+  returns `Untrusted` at once, anything else after an hour. The import fails; it never mixes two states.
 - **Only a version the layout reads** (`guard.rs`): the block's `versions.toml` entry has a reducer and names the
   layout of `audit/layout/SOURCE`, and every tracked proxy runs an implementation it lists.
 - **A layout that does not match the deployment is an error naming what disagrees**, never a skip or a panic: a
@@ -45,8 +46,7 @@ Uses `risex-config`, `risex-layout` (where each field lives, how a struct decode
   a chunk that is truly zero, so the first two set words of each contract ride at the end of every later call, and
   before the first call of a contract with none its EIP-1967 implementation slot is read and kept as one.
 - **Needs of the node**: overrides at a historical block, bodies of about 1.6 MB, a gas cap above a call's cost.
-  Tests use a fake node that runs the reader in a test-written EVM and can ignore, reject, cap, stall, shorten
-  or empty its answers, or reorg.
+  Tests use a fake node that runs the reader in a test-written EVM and misbehaves on demand.
 
 ## Decisions and limits
 

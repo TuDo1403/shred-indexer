@@ -81,19 +81,60 @@ pub fn is_untrusted(error: &eyre::Report) -> bool {
     error.downcast_ref::<Untrusted>().is_some()
 }
 
-/// `error` as the importer's error: [`Untrusted`] when it is the node saying that `block`, given by hash, is no
-/// longer on the canonical chain (a reorg replaced it; asking again cannot help), the error itself otherwise.
+/// The node does not know the block it was asked about: JSON-RPC code -32001, "block not found". A reorg replaced the
+/// block, or the node is a replica that has not seen what another replica of the pool named a moment ago. The reorg
+/// does not heal and the lag does, in seconds: [`crate::rpc::retry`] asks again for a few seconds, and what it gives up
+/// with is [`Untrusted`].
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct Unknown(String);
+
+/// `error` as the importer's error, for a read of `block`:
+///
+/// - [`Unknown`] when the node does not know a block given by hash (reth words a block a reorg replaced so, both
+///   for `eth_getStorageAt` and for `eth_call`, and the latter says "canonical" too);
+/// - [`Untrusted`] when it says the hash "is not currently canonical" (geth and erigon): asking again cannot help;
+/// - the error itself otherwise.
 pub(crate) fn rpc_error(error: RpcError<TransportErrorKind>, block: BlockId) -> eyre::Report {
+    let RpcError::ErrorResp(payload) = &error else {
+        return error.into();
+    };
+    let message = payload.message.to_ascii_lowercase();
+    if payload.code == -32001
+        && message.contains("block not found")
+        && matches!(block, BlockId::Hash(_))
+    {
+        Unknown(format!("block {block} is unknown to the node: {payload}")).into()
+    } else if message.contains("canonical") {
+        Untrusted(format!(
+            "block {block} is no longer on the canonical chain: {payload}"
+        ))
+        .into()
+    } else {
+        error.into()
+    }
+}
+
+/// [`rpc_error`] for a batch of `eth_getStorageAt`, where a node that has no such method (-32601) or takes no
+/// block as an object (-32602, no EIP-1898) will say the same again: [`Untrusted`].
+pub(crate) fn batch_error(error: RpcError<TransportErrorKind>, block: BlockId) -> eyre::Report {
     match &error {
-        RpcError::ErrorResp(payload)
-            if payload.message.to_ascii_lowercase().contains("canonical") =>
-        {
-            Untrusted(format!(
-                "block {block} is no longer on the canonical chain: {payload}"
-            ))
-            .into()
+        RpcError::ErrorResp(payload) if matches!(payload.code, -32601 | -32602) => {
+            Untrusted(format!("the node cannot read block {block}: {payload}")).into()
         }
-        _ => error.into(),
+        _ => rpc_error(error, block),
+    }
+}
+
+/// What [`crate::rpc::retry`] gives up with: a block the node still does not know after its pauses is the reorg's.
+pub(crate) fn given_up(error: eyre::Report) -> eyre::Report {
+    if error.is::<Unknown>() {
+        Untrusted(format!(
+            "{error}: asked again for a few seconds, so a reorg replaced it"
+        ))
+        .into()
+    } else {
+        error
     }
 }
 
@@ -160,7 +201,7 @@ async fn read_chunk(
     match reply {
         Ok(bytes) => Ok(Answer::Reply(bytes)),
         Err(error @ RpcError::ErrorResp(_)) => match rpc_error(error, block) {
-            gone if is_untrusted(&gone) => Err(gone),
+            gone if is_untrusted(&gone) || gone.is::<Unknown>() => Err(gone),
             other => Ok(Answer::Rejected(format!("{other:#}"))),
         },
         // A proxy in front of the node saying no to this call: a body that is too large (413), a method or

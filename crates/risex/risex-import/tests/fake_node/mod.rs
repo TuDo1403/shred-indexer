@@ -49,10 +49,12 @@ pub enum CallMode {
 }
 
 /// A reorg: after this many reads the block that was canonical is replaced, and a read by number sees
-/// `replacement` from then on, while a read of the old block's hash is answered that it is not canonical.
+/// `replacement` from then on, while a read of the old block's hash is answered that it is not canonical
+/// (as geth words it) or that it is not found (as reth does: `reth` is set).
 struct Reorg {
     after: usize,
     replacement: BTreeMap<U256, U256>,
+    reth: bool,
 }
 
 struct Shared {
@@ -69,6 +71,10 @@ struct Shared {
     max_open_calls: AtomicUsize,
     refused: AtomicUsize,
     refused_first: AtomicBool,
+    /// Reads of a block by hash still to be answered "block not found": a replica that lags the one that named it.
+    lag: AtomicUsize,
+    /// A node without EIP-1898: a block given as an object is an invalid parameter.
+    no_block_objects: bool,
 }
 
 pub struct FakeNode {
@@ -78,20 +84,40 @@ pub struct FakeNode {
 
 impl FakeNode {
     pub fn start(storage: BTreeMap<U256, U256>, mode: CallMode) -> Self {
-        Self::start_with(storage, None, mode)
+        Self::start_with(storage, None, mode, (0, false))
     }
 
-    /// A node whose canonical block is replaced after `after` reads: see [`Reorg`].
+    /// A node whose canonical block is replaced after `after` reads: see [`Reorg`]. `reth` words the answer
+    /// as reth does.
     pub fn start_reorging(
         storage: BTreeMap<U256, U256>,
         replacement: BTreeMap<U256, U256>,
-        after: usize,
+        (after, reth): (usize, bool),
     ) -> Self {
-        let reorg = Reorg { after, replacement };
-        Self::start_with(storage, Some(reorg), CallMode::Honor)
+        let reorg = Reorg {
+            after,
+            replacement,
+            reth,
+        };
+        Self::start_with(storage, Some(reorg), CallMode::Honor, (0, false))
     }
 
-    fn start_with(storage: BTreeMap<U256, U256>, reorg: Option<Reorg>, mode: CallMode) -> Self {
+    /// A node that answers "block not found" to the first `lag` reads of a block by hash, and knows it after.
+    pub fn start_lagging(storage: BTreeMap<U256, U256>, lag: usize) -> Self {
+        Self::start_with(storage, None, CallMode::Honor, (lag, false))
+    }
+
+    /// A node that does not take a block as an object (no EIP-1898).
+    pub fn start_without_block_objects(storage: BTreeMap<U256, U256>) -> Self {
+        Self::start_with(storage, None, CallMode::Honor, (0, true))
+    }
+
+    fn start_with(
+        storage: BTreeMap<U256, U256>,
+        reorg: Option<Reorg>,
+        mode: CallMode,
+        (lag, no_block_objects): (usize, bool),
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap())
             .parse()
@@ -108,6 +134,8 @@ impl FakeNode {
             max_open_calls: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
             refused_first: AtomicBool::new(false),
+            lag: AtomicUsize::new(lag),
+            no_block_objects,
         });
         let served = Arc::clone(&shared);
         thread::spawn(move || {
@@ -214,7 +242,7 @@ fn respond(shared: &Shared, request: &Value) -> Value {
     let id = request["id"].clone();
     let params = &request["params"];
     let result = match request["method"].as_str().unwrap() {
-        "eth_getStorageAt" => state_at(shared, &params[2]).map(|storage| {
+        "eth_getStorageAt" => state_at(shared, &params[2], false).map(|storage| {
             let slot =
                 U256::from_str_radix(params[1].as_str().unwrap().trim_start_matches("0x"), 16)
                     .unwrap();
@@ -234,16 +262,38 @@ fn respond(shared: &Shared, request: &Value) -> Value {
     }
 }
 
-/// The storage a read of `block` sees. A block given by hash is the one canonical when the node started and
-/// is gone after a reorg; a number is whatever is canonical now.
+/// What reth answers for a block it does not know: the two methods word it a little differently.
+fn not_found(call: bool) -> (i64, String) {
+    let canonical = if call { "canonical " } else { "" };
+    (-32001, format!("block not found: {canonical}hash 0x11"))
+}
+
+/// The storage a read of `block` sees (`call`: for `eth_call`). A block given by hash is the one canonical when
+/// the node started and is gone after a reorg; a number is whatever is canonical now.
 fn state_at<'a>(
     shared: &'a Shared,
     block: &Value,
+    call: bool,
 ) -> Result<&'a BTreeMap<U256, U256>, (i64, String)> {
     let read = shared.reads.fetch_add(1, Ordering::SeqCst);
     shared.blocks.lock().unwrap().push(block.clone());
+    if block.is_object() {
+        if shared.no_block_objects {
+            return Err((-32602, "invalid block number".into()));
+        }
+        if shared
+            .lag
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(not_found(call));
+        }
+    }
     let reorged = shared.reorg.as_ref().filter(|reorg| read >= reorg.after);
     match (block.is_object(), reorged) {
+        (true, Some(reorg)) if reorg.reth => Err(not_found(call)),
         (true, Some(_)) => Err((-32000, "hash is not currently canonical".into())),
         (false, Some(reorg)) => Ok(&reorg.replacement),
         _ => Ok(&shared.storage),
@@ -260,7 +310,7 @@ fn eth_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
 }
 
 fn run_call(shared: &Shared, params: &Value) -> Result<Value, (i64, String)> {
-    let state = state_at(shared, &params[1])?;
+    let state = state_at(shared, &params[1], true)?;
     let calldata = hex::decode(params[0]["data"].as_str().unwrap()).unwrap();
     let slots = calldata.len() / 32;
     let first_is_zero = calldata.iter().take(32).all(|b| *b == 0);

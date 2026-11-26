@@ -309,7 +309,7 @@ async fn every_read_of_an_import_names_its_block_by_hash() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reorg_during_a_read_fails_it_and_is_not_retried() {
     // The canonical block is replaced after the third read of the node.
-    let node = FakeNode::start_reorging(storage(), replaced_storage(), 3);
+    let node = FakeNode::start_reorging(storage(), replaced_storage(), (3, false));
     let mut rpc = RpcStorage::new(node.url.clone(), BlockId::hash_canonical(HASH));
     let started = Instant::now();
     let error = rpc.words(CONTRACT, &slots(130_000)).unwrap_err();
@@ -330,6 +330,59 @@ async fn a_reorg_during_a_read_fails_it_and_is_not_retried() {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// reth does not say "canonical" for a block a reorg replaced (a read by hash does not check): it says it does not
+/// know the block. That answer is asked again for a few seconds, a lagging replica being the other cause, and then
+/// it is the reorg's: `Patient` gives up on it at once, where it would wait an hour on any other error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_the_node_does_not_know_is_asked_again_and_then_fails_as_a_reorg() {
+    let node = FakeNode::start_reorging(storage(), replaced_storage(), (3, true));
+    let mut rpc = RpcStorage::new(node.url.clone(), BlockId::hash_canonical(HASH));
+    let started = Instant::now();
+    let error = rpc.words(CONTRACT, &slots(130_000)).unwrap_err();
+    assert!(is_untrusted(&error), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("block not found"),
+        "{error:#}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let mut patient = Patient::new(node.url, BlockId::hash_canonical(HASH));
+    let started = Instant::now();
+    assert!(is_untrusted(
+        &patient.words(CONTRACT, &slots(10)).unwrap_err()
+    ));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replica_that_has_not_seen_the_block_yet_is_asked_again() {
+    let (map, asked) = (storage(), slots(10));
+    let node = FakeNode::start_lagging(map.clone(), 2);
+    let mut rpc = RpcStorage::new(node.url, BlockId::hash_canonical(HASH));
+    assert_eq!(rpc.words(CONTRACT, &asked).unwrap(), expected(&map, &asked));
+}
+
+/// A node that takes no block as an object answers every read with an invalid parameter: nothing will change
+/// that, so the read fails at once, on either route, and does not wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_without_eip_1898_fails_at_once() {
+    let node = FakeNode::start_without_block_objects(storage());
+    let mut rpc = RpcStorage::new(node.url, BlockId::hash_canonical(HASH));
+    for read in [slots(10), slots(4_000)] {
+        let started = Instant::now();
+        let error = rpc.words(CONTRACT, &read).unwrap_err();
+        assert!(is_untrusted(&error), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{error:#}");
+    }
 }
 
 /// The EIP-1967 slot: the word a first override read of a contract is checked against.

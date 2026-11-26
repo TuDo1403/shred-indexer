@@ -41,9 +41,10 @@ const OVERRIDE_MIN: usize = BATCH * CONCURRENT_BATCHES;
 /// Words of a contract that are set, remembered from earlier reads to check later override reads against.
 const KNOWN_WORDS: usize = 2;
 
-/// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
-/// requests and the archive node resets a connection now and then. An `reader::Untrusted` answer is returned at
-/// once, as the node would give the same again. Each error that is retried is logged with its attempt.
+/// Runs `call` again, up to three more times with a growing pause (3 s in all), when it fails: a replay is thousands
+/// of requests and the archive node resets a connection now and then. An `reader::Untrusted` answer is returned at
+/// once, as the node would give the same again; a block the node does not know is asked again like any error and,
+/// when the pauses are spent, is `Untrusted` too (a reorg). Each error that is retried is logged with its attempt.
 pub async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
 where
     F: FnMut() -> Fut,
@@ -53,7 +54,8 @@ where
     loop {
         match call().await {
             Ok(value) => return Ok(value),
-            Err(e) if failures == 3 || reader::is_untrusted(&e) => return Err(e),
+            Err(e) if reader::is_untrusted(&e) => return Err(e),
+            Err(e) if failures == 3 => return Err(reader::given_up(e)),
             Err(e) => {
                 failures += 1;
                 warn!(attempt = failures, error = %format!("{e:#}"), "storage request failed, trying again");
@@ -82,7 +84,7 @@ pub(crate) async fn storage_batch(
             batch.send().await?;
             try_join_all(calls)
                 .await
-                .map_err(|e| reader::rpc_error(e, block))
+                .map_err(|e| reader::batch_error(e, block))
         };
         tokio::time::timeout(limit, read)
             .await

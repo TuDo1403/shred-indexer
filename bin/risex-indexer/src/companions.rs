@@ -222,7 +222,8 @@ async fn open_when_ready(
         // takes minutes): opening a log with no segment fails, so wait for the first as the builder does.
         if log.join(INDEX_DIR).is_dir() && log.join(SEGMENTS_DIR).is_dir() {
             let (dir, limits) = (log.to_owned(), limits.clone());
-            match tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await {
+            let error = match tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await
+            {
                 Ok(Ok(source)) => {
                     let source = Arc::new(source);
                     let done = Arc::new(AtomicBool::new(false));
@@ -237,14 +238,14 @@ async fn open_when_ready(
                     info!(log = %log.display(), "the account history service is serving");
                     return Some((done, thread));
                 }
-                Ok(Err(error)) => {
-                    if failures.is_multiple_of(120) {
-                        warn!(%error, failures, "the history service cannot open the log yet");
-                    }
-                    failures += 1;
-                }
-                Err(error) => warn!(%error, "opening the history service failed"),
+                Ok(Err(error)) => error.to_string(),
+                // The open panicked.
+                Err(error) => error.to_string(),
+            };
+            if failures.is_multiple_of(120) {
+                warn!(%error, failures, "the history service cannot open the log yet");
             }
+            failures += 1;
         }
         tokio::select! {
             _ = stopped.wait_for(|stop| *stop) => return None,

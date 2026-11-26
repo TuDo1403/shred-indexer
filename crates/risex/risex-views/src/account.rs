@@ -365,7 +365,7 @@ pub fn gather<'s>(
         .flatten()
         .map_or_else(|| book.resting_totals_from_scratch(user), Ok)
         .map_err(math)?;
-    leg.order_notional += resting.notional;
+    leg.order_notional = resting.notional;
     leg.buy = U256::from(resting.buy_steps) * step;
     leg.sell = U256::from(resting.sell_steps) * step;
 

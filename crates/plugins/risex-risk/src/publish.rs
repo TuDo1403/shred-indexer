@@ -172,8 +172,8 @@ impl Publisher {
             return;
         }
         let mut users = std::mem::take(&mut self.users);
-        users.clear();
-        users.extend_from_slice(&self.noted.users);
+        std::mem::swap(&mut users, &mut self.noted.users);
+        self.noted.users.clear();
         // The block's time moves every market's mark, and an oracle written as a whole names no market: look at
         // all of them. A feed write names the markets bound to it.
         if self.noted.oracle {
@@ -188,7 +188,6 @@ impl Publisher {
         }
         self.publish_users(state, &mut users, out);
         self.users = users;
-        self.noted.users.clear();
         self.noted.markets.clear();
         self.noted.oracle = false;
         self.any_noted = false;

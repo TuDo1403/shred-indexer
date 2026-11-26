@@ -1,10 +1,11 @@
 //! A value derived from a book's levels and orders (or from the state's, for `State::user_markets`), which is
 //! built when it is first asked for and then kept right (or dropped, to be built again).
 //!
-//! It is not state: not encoded, not compared, and a clone starts without it. Two such values exist: each
-//! maker's pending fills (`query.rs`: dropped by every change that can alter the settlement walk) and each
-//! user's resting totals (`totals.rs`: kept right by every change of an order's open steps). A book that
-//! nobody asks pays for neither: a mutator finds an empty slot and goes on.
+//! It is not state: not encoded, not compared, and a clone starts without it. Three such values exist: each
+//! maker's pending fills (`query.rs`: dropped by every change that can alter the settlement walk), each
+//! user's resting totals (`totals.rs`: kept right by every change of an order's open steps) and each user's
+//! candidate markets (`state.rs`: kept by every write that adds one). A value nobody asks for
+//! costs nothing: a mutator finds an empty slot and goes on.
 
 use std::sync::{
     OnceLock,
@@ -69,7 +70,7 @@ impl<T> Clone for Derived<T> {
     }
 }
 
-/// Derived from the book, so equal whatever it holds.
+/// Derived from what the owner holds, so equal whatever it holds.
 impl<T> PartialEq for Derived<T> {
     fn eq(&self, _: &Self) -> bool {
         true

@@ -22,8 +22,8 @@ carries is the block timestamp, passed with `State::begin_block`. It does not re
 ## How it works
 
 The module headers hold the mechanisms: the taker placement, the lazy book and its settlement walk, the derived values
-and the limits. Across them, **derived values are not state** (not encoded, compared or cloned, `State::user_markets` among them; each has a from-scratch
-reference the tests hold it to after every transaction of the replay fixture), and **the touched report** pushes, while on,
+and the limits. Across them, **derived values are not state** (not encoded, compared or cloned; each is held to a from-scratch
+reference after every transaction of the replay fixture, `State::user_markets` as a superset: it never drops a market), and **the touched report** pushes, while on,
 the user or market of every setter of a field the margin fold reads: it may over-report, never under-report.
 
 ## Invariants

@@ -14,14 +14,17 @@ use alloy::primitives::B256;
 use rise_history::{Coverage, HistoryError, StateRange};
 use rise_log::{LogError, LoggedBlock, Reader};
 use risex_dapp::history::History;
-use risex_index::{INDEX_DIR, Index, IndexError, Pos, Table};
+use risex_index::{
+    INDEX_DIR, Index, IndexError, Pos, Table,
+    ranges::{first_outside, intersect, merge, subtract},
+};
 
 use crate::{
     AccountId, AccountStateOut, ApiError, AsOf, InexactOut, Limits, Page, PageQuery, Point, Replay,
     Status, TableStatus, TxOut,
     cache::{Blocks, Key, SegmentCache, size_of},
     json::{TxOut as Tx, account_view_json, address_text},
-    ranges::{first_outside, intersect, merge, segment_of, subtract},
+    ranges::segment_of,
     stored::{self, tx_of},
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},

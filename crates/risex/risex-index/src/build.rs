@@ -27,7 +27,9 @@ use risex_state::reduce::Inexact;
 use serde::Serialize;
 
 use crate::{
-    Batch, Index, IndexError, InexactMark, Named, Pos, Table, decode_log, history::Recorder,
+    Batch, Index, IndexError, InexactMark, Named, Pos, Table, decode_log,
+    history::Recorder,
+    ranges::{merge, subtract},
     tx_accounts,
 };
 
@@ -161,7 +163,7 @@ fn index_sealed(
     // idle pass reads the directory's names and nothing else.
     let mut reader = None;
     for &(first, last) in &sealed {
-        for (from, to) in uncovered((first, last), &index.coverage(Table::Acct)?) {
+        for (from, to) in subtract(&[(first, last)], &index.coverage(Table::Acct)?) {
             if stop.load(Ordering::Relaxed) {
                 return Ok(sealed);
             }
@@ -189,10 +191,10 @@ fn finish(
     report.seconds = started.elapsed().as_secs();
     let covered = index.coverage(Table::Acct).unwrap_or_default();
     // Overlapping segments would count a block twice: merge them first.
-    let merged = merge(sealed);
+    let merged = merge(sealed.to_vec());
     report.remaining_blocks = merged
         .iter()
-        .flat_map(|&r| uncovered(r, &covered))
+        .flat_map(|r| subtract(&[*r], &covered))
         .map(|(a, b)| b - a + 1)
         .sum();
     report
@@ -216,43 +218,6 @@ impl From<rise_log::LogError> for InexactError {
     fn from(error: rise_log::LogError) -> Self {
         Self::Index(error.into())
     }
-}
-
-/// Ranges that overlap or touch, merged, ascending.
-fn merge(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    let mut merged: Vec<(u64, u64)> = Vec::new();
-    for &(a, b) in ranges {
-        match merged.last_mut() {
-            Some((_, end)) if a <= end.saturating_add(1) => *end = (*end).max(b),
-            _ => merged.push((a, b)),
-        }
-    }
-    merged
-}
-
-/// The parts of `range` that `covered` (ascending, disjoint) lacks.
-fn uncovered(range: (u64, u64), covered: &[(u64, u64)]) -> Vec<(u64, u64)> {
-    let (mut next, last) = range;
-    let mut out = Vec::new();
-    for &(a, b) in covered {
-        if b < next {
-            continue;
-        }
-        if a > last {
-            break;
-        }
-        if a > next {
-            out.push((next, a - 1));
-        }
-        next = b.saturating_add(1);
-        if next > last {
-            return out;
-        }
-    }
-    if next <= last {
-        out.push((next, last));
-    }
-    out
 }
 
 /// What one transaction names, log by log, before any address is resolved.
@@ -534,7 +499,7 @@ fn index_inexact(
     }
     let history = risex_dapp::history::open(log)?;
     // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
-    let sealed = merge(&pass.seen);
+    let sealed = merge(pass.seen.clone());
     let stop = pass.stop;
     // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (the live indexer
     // registers its own snapshot as one at every start) means the state engine now answers from an imported
@@ -557,7 +522,7 @@ fn index_inexact(
             if piece.0 > piece.1 {
                 continue;
             }
-            for (from, to) in uncovered(piece, &index.coverage(Table::Inex)?) {
+            for (from, to) in subtract(&[piece], &index.coverage(Table::Inex)?) {
                 if stop.load(Ordering::Relaxed) {
                     return Ok(());
                 }

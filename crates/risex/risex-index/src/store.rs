@@ -16,7 +16,10 @@ use rocksdb::{
 };
 
 use crate::history::{HACC, HBLK, HLEG, HMKT};
-use crate::{BUILDER_VERSION, Pos, keys};
+use crate::{
+    BUILDER_VERSION, Pos, keys,
+    ranges::{first_outside, merge},
+};
 
 /// A table that has a coverage: the block ranges it answers for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -342,12 +345,12 @@ impl Index {
                     merged.len() - 1
                 }
             };
-            insert_range(&mut merged[at].1, (from, to));
+            merged[at].1.push((from, to));
         }
         let cov = self.cf(COV);
         for (table, ranges) in merged {
             let mut v = self.version.to_be_bytes().to_vec();
-            for (from, to) in ranges {
+            for (from, to) in merge(ranges) {
                 v.extend_from_slice(&from.to_be_bytes());
                 v.extend_from_slice(&to.to_be_bytes());
             }
@@ -507,14 +510,9 @@ impl Index {
 
     /// `Ok` when `from..=to` lies inside one covered range, else the first block outside it.
     fn require(&self, table: Table, from: u64, to: u64) -> Result<(), IndexError> {
-        let ranges = self.coverage(table)?;
-        match ranges.iter().find(|r| r.0 <= from && from <= r.1) {
-            None => Err(IndexError::NotCovered { table, block: from }),
-            Some(r) if r.1 < to => Err(IndexError::NotCovered {
-                table,
-                block: r.1 + 1,
-            }),
-            Some(_) => Ok(()),
+        match first_outside(&self.coverage(table)?, from, to) {
+            Some(block) => Err(IndexError::NotCovered { table, block }),
+            None => Ok(()),
         }
     }
 
@@ -690,21 +688,6 @@ impl Drop for Index {
             let _ = std::fs::remove_dir_all(&follower.own);
         }
     }
-}
-
-/// Adds `range` to ascending, disjoint, non-touching ranges, merging what it overlaps or touches.
-fn insert_range(ranges: &mut Vec<(u64, u64)>, range: (u64, u64)) {
-    let (mut from, mut to) = range;
-    ranges.retain(|&(a, b)| {
-        let apart = b.saturating_add(1) < from || to.saturating_add(1) < a;
-        if !apart {
-            from = from.min(a);
-            to = to.max(b);
-        }
-        apart
-    });
-    ranges.push((from, to));
-    ranges.sort_unstable();
 }
 
 /// Writes collected for one atomic [`Index::write`].

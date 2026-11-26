@@ -13,6 +13,7 @@ pub mod build;
 mod history;
 pub mod keys;
 mod names;
+pub mod ranges;
 mod store;
 
 pub use history::AccountHead;

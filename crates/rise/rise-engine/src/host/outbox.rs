@@ -351,6 +351,21 @@ mod tests {
         assert_eq!(taken.recv().unwrap().suspect, None);
     }
 
+    /// A consumer owed the full set at the end gets it dated at the worker's last commit, not at the end of time.
+    #[test]
+    fn the_full_set_owed_at_the_end_is_dated_at_the_last_commit() {
+        let (queue, taken) = sync_channel(1);
+        let mut outbox = Outbox::new("test", 0, queue, Arc::new(Live::default()));
+        let mut fx = Effects::default();
+        outbox.full(&Empty, &mut fx, At { block: 7, tx: 1 }, None);
+        // The queue is full: this one is dropped, and the worker is behind.
+        let last = At { block: 8, tx: 0 };
+        outbox.full(&Empty, &mut fx, last, None);
+        assert_eq!(taken.recv().unwrap().at, At { block: 7, tx: 1 });
+        outbox.finish(&Empty, &mut fx);
+        assert_eq!(taken.recv().unwrap().at, last);
+    }
+
     fn full(row: u32) -> Rows<u32> {
         Rows {
             rows: vec![row],

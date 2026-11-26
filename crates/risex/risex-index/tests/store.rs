@@ -267,3 +267,34 @@ fn a_store_that_holds_the_old_kind_family_opens_and_loses_it() {
     assert!(!families.iter().any(|name| name == "kind"), "{families:?}");
     Index::open_read_only(dir.path()).expect("a reader after the drop");
 }
+
+/// What the builder of version 3 kept under the coverage key of `kind` goes with the tables it dropped with:
+/// nothing reads it, and it would stay in the `cov` family for ever.
+#[test]
+fn dropping_the_tables_of_an_old_version_drops_the_old_kind_coverage_too() {
+    use rocksdb::{DB, Options};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut options, mut names) = (Options::default(), risex_index::TABLES.to_vec());
+    options.create_if_missing(true);
+    options.create_missing_column_families(true);
+    names.push("kind");
+    {
+        let db = DB::open_cf(&options, dir.path(), &names).expect("an old store");
+        let mut coverage = 3u32.to_be_bytes().to_vec();
+        coverage.extend(0u64.to_be_bytes());
+        coverage.extend(9u64.to_be_bytes());
+        let cov = db.cf_handle("cov").expect("cov");
+        // `acct` is 0, `kind` was 2.
+        for table in [0u8, 2] {
+            db.put_cf(cov, [table], &coverage).expect("coverage");
+        }
+    }
+    let writer = Index::open(dir.path()).expect("the writer");
+    assert!(writer.drop_stale().expect("drop"));
+    let mut keys = Vec::new();
+    writer
+        .visit("cov", |k, _| keys.push(k.to_vec()))
+        .expect("visit");
+    assert!(keys.is_empty(), "{keys:?}");
+}

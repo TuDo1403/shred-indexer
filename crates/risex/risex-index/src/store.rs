@@ -39,7 +39,7 @@ impl Table {
         match self {
             Self::Acct => 0,
             Self::Txh => 1,
-            // 2 was `kind`, which no reader used.
+            // 2 was `kind`, which no reader used ([`LEGACY_KIND_COV`]).
             Self::Inex => 3,
         }
     }
@@ -114,6 +114,9 @@ const TXH: &str = "txh";
 /// A column family that builder version 3 and older kept and nothing reads. `RocksDB` opens a store only with
 /// all its families, so an old store is opened with it and the writer drops it.
 const LEGACY_KIND: &str = "kind";
+/// The key under which a builder of version 3 or older kept `kind`'s coverage: dropped with the other tables
+/// of a version change, or it would stay in `cov` for good.
+const LEGACY_KIND_COV: u8 = 2;
 const INEX: &str = "inex";
 const PEND: &str = "pend";
 const COV: &str = "cov";
@@ -431,6 +434,7 @@ impl Index {
             for table in covers {
                 wb.delete_cf(self.cf(COV), [table.id()]);
             }
+            wb.delete_cf(self.cf(COV), [LEGACY_KIND_COV]);
             self.db.write(wb)?;
             // The registry it seeded went with `addr`.
             self.seeded.store(u64::MAX, Ordering::Relaxed);

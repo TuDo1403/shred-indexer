@@ -28,10 +28,7 @@ use rise_order::Orderer;
 use rise_plugin::{Keys, Plugin, TxView};
 use rise_source::{
     Block, TxLogs,
-    shred::{
-        Shred,
-        wire::{Frame, ShredNoState},
-    },
+    shred::{Frame, Shred, ShredNoState},
 };
 use risex_abi::{
     RisexEvents::{SettleFundingRate, SnapshotPremiumIndex},

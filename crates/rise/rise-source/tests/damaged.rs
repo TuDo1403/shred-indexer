@@ -14,8 +14,7 @@ use proptest::prelude::*;
 use rise_source::{
     Block, parse_envelope,
     shred::{
-        RawStorage, Shred,
-        wire::{Frame, ShredNoState, ShredRaw},
+        RawStorage, Shred, {Frame, ShredNoState, ShredRaw},
     },
     write_envelope,
 };

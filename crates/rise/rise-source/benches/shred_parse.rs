@@ -7,8 +7,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use rise_source::shred::{
-    Shred,
-    wire::{Frame, ShredNoState, ShredRaw},
+    Shred, {Frame, ShredNoState, ShredRaw},
 };
 use serde::Deserialize;
 use serde_json::Value;

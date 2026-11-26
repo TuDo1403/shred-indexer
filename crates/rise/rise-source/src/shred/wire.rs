@@ -93,13 +93,17 @@ fn quantity_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error
     Ok(d.deserialize_any(Quantity)?.ok())
 }
 
+/// A shred: the transactions one mini-block adds to its block, as the node sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shred {
+    /// The block the shred belongs to.
     #[serde(deserialize_with = "quantity")]
     pub block_number: u64,
+    /// The block's timestamp.
     #[serde(deserialize_with = "quantity")]
     pub block_timestamp: u64,
+    /// The shred's position in its block, from 0.
     #[serde(deserialize_with = "quantity")]
     pub shred_idx: u32,
     /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
@@ -114,49 +118,65 @@ pub struct Shred {
     /// does not carry it.
     #[serde(default, deserialize_with = "quantity_present")]
     pub starting_log_index: Option<u32>,
+    /// The transactions the shred adds to the block, in order.
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
+    /// The accounts' post-shred storage words; empty when the stream skips them.
     #[serde(default)]
     pub state_changes: BTreeMap<Address, AccountChange>,
 }
 
+/// A transaction of a shred with its receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ShredTx {
+    /// The transaction.
     pub transaction: Tx,
+    /// Its receipt.
     pub receipt: Receipt,
 }
 
+/// The part of a transaction the stream keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Tx {
     /// The sender, when the stream carries it.
     #[serde(default)]
     pub from: Option<Address>,
+    /// The transaction hash.
     pub hash: B256,
 }
 
+/// The part of a receipt the stream keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Receipt {
+    /// `1` for a success; `None` when the receipt has no status.
     #[serde(deserialize_with = "quantity_opt")]
     pub status: Option<u64>,
+    /// The logs it emitted.
     #[serde(default)]
     pub logs: Vec<Log>,
 }
 
+/// A log as the receipt lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Log {
+    /// The emitting contract.
     pub address: Address,
+    /// The topics.
     pub topics: Vec<B256>,
+    /// The data.
     pub data: Bytes,
 }
 
 /// Post-shred storage words of one account.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct AccountChange {
+    /// Slot to new value.
     #[serde(default)]
     pub storage: HashMap<U256, U256>,
 }
 
 impl ShredTx {
+    /// Whether the transaction succeeded (a failed one emits no logs).
     pub fn ok(&self) -> bool {
         self.receipt.status == Some(1)
     }
@@ -172,6 +192,7 @@ use serde::de::IgnoredAny;
 pub struct RawStorage(Arc<str>);
 
 impl RawStorage {
+    /// Keeps a copy of `text`, the value of a shred's `stateChanges`.
     pub fn new(text: &str) -> Self {
         Self(text.into())
     }
@@ -217,13 +238,17 @@ impl RawStorage {
 /// node does not send it, and it is a shred.
 #[derive(Debug, Deserialize)]
 pub struct Frame<S> {
+    /// The frame has an `error` member.
     #[serde(default, deserialize_with = "present")]
     pub error: bool,
+    /// The notification's `params`.
     pub params: Params<S>,
 }
 
+/// The `params` of a notification.
 #[derive(Debug, Deserialize)]
 pub struct Params<S> {
+    /// The shred.
     pub result: S,
 }
 
@@ -231,10 +256,13 @@ pub struct Params<S> {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShredNoState {
+    /// The block the shred belongs to.
     #[serde(deserialize_with = "quantity")]
     pub block_number: u64,
+    /// The block's timestamp.
     #[serde(deserialize_with = "quantity")]
     pub block_timestamp: u64,
+    /// The shred's position in its block, from 0.
     #[serde(deserialize_with = "quantity")]
     pub shred_idx: u32,
     /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
@@ -249,6 +277,7 @@ pub struct ShredNoState {
     /// does not carry it.
     #[serde(default, deserialize_with = "quantity_present")]
     pub starting_log_index: Option<u32>,
+    /// The transactions the shred adds to the block, in order.
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
 }
@@ -271,10 +300,13 @@ impl From<ShredNoState> for Shred {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShredRaw<'a> {
+    /// The block the shred belongs to.
     #[serde(deserialize_with = "quantity")]
     pub block_number: u64,
+    /// The block's timestamp.
     #[serde(deserialize_with = "quantity")]
     pub block_timestamp: u64,
+    /// The shred's position in its block, from 0.
     #[serde(deserialize_with = "quantity")]
     pub shred_idx: u32,
     /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
@@ -289,8 +321,10 @@ pub struct ShredRaw<'a> {
     /// does not carry it.
     #[serde(default, deserialize_with = "quantity_present")]
     pub starting_log_index: Option<u32>,
+    /// The transactions the shred adds to the block, in order.
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
+    /// The text of `stateChanges`, when the frame has it.
     #[serde(default, borrow)]
     pub state_changes: Option<&'a serde_json::value::RawValue>,
 }

@@ -5,8 +5,7 @@
 
 #[cfg(feature = "shred")]
 mod stream;
-#[doc(hidden)]
-pub mod wire;
+mod wire;
 
 #[cfg(feature = "shred")]
 pub use stream::{
@@ -14,3 +13,5 @@ pub use stream::{
     run_stream_with_stats,
 };
 pub use wire::{AccountChange, Log, RawStorage, Receipt, Shred, ShredTx, Tx};
+#[doc(hidden)]
+pub use wire::{Frame, ShredNoState, ShredRaw};

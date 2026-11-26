@@ -394,6 +394,20 @@ fn a_book_dropped_by_a_book_error_touches_its_market() {
     assert_eq!(t.markets, vec![M]);
 }
 
+/// A holder's legs are "a position with a size, or an order in the book": a dropped book takes the legs
+/// that were only orders, so a caller that keeps a record per account must be told of each owner.
+#[test]
+fn a_dropped_book_touches_the_owners_of_its_orders() {
+    let mut s = reporting();
+    rest(&mut s, 9, Sell, 2, PX);
+    rest(&mut s, 7, Buy, 2, PX - 100);
+    s.take_touched();
+    s.take_book(M);
+    let t = s.take_touched();
+    assert_eq!(t.markets, vec![M]);
+    assert_eq!(users(&t), BTreeSet::from([7, 9]));
+}
+
 #[test]
 fn a_book_set_or_taken_touches_its_market() {
     let mut s = reporting();

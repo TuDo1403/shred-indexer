@@ -41,6 +41,11 @@ impl Book {
         !self.orders.ids_of(user).is_empty()
     }
 
+    /// The owner of every resting order, once per order.
+    pub(crate) fn owners(&self) -> impl Iterator<Item = u32> + '_ {
+        self.orders.keys().map(|id| RestingOrderId(*id).owner())
+    }
+
     /// The three runs of the level's tail segment around the maker that holds
     /// `trigger_step` (1-based within the segment), as `(before, maker, after)` in steps, and that maker's
     /// side. Call right after the [`Book::take`] that appended the segment.

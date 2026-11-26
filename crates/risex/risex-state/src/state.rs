@@ -341,11 +341,15 @@ impl State {
     pub fn take_book(&mut self, market: u16) -> Option<Book> {
         self.drop_book(market)
     }
-    /// Removes the market's book. Every holder's legs in the market change with it, so it is the market that
-    /// is reported.
+    /// Removes the market's book. Every holder's legs in the market change with it: the market is reported, and
+    /// so is each owner of an order in it, whose leg was only that order and is gone from a fresh record.
     pub(crate) fn drop_book(&mut self, market: u16) -> Option<Book> {
         self.touch_market(market);
-        self.books.remove(&market)
+        let book = self.books.remove(&market)?;
+        if self.touch.on {
+            self.touch.lists.users.extend(book.owners());
+        }
+        Some(book)
     }
     /// `(market, user)` of the taker placements of the current transaction that the contract settled in
     /// slices. Cleared by [`State::end_tx`].

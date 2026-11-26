@@ -22,7 +22,10 @@ use std::collections::HashMap;
 
 use alloy::primitives::{Address, B256, I256};
 use risex_state::{state::State, touched::Touched};
-use risex_views::{AccountRecord, LegRecord, MarketRow, account_record, market_row};
+use risex_views::{
+    AccountRecord, LegRecord, MarketRow, MarketShape, account_record, active_users, market_row,
+    market_shape,
+};
 use rocksdb::{Direction, IteratorMode, ReadOptions};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -222,42 +225,6 @@ enum Write {
     Row(Pos, MarketRow),
 }
 
-/// What of a market is not in its row but changes the legs of its holders: the maximum leverage a position
-/// without one takes, and the book's grid, which is also whether there is a book.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Shape {
-    max_leverage: u8,
-    grid: Option<(u64, u64)>,
-}
-
-fn shape_of(state: &State, market: u16) -> Option<Shape> {
-    Some(Shape {
-        max_leverage: state.market(market)?.max_leverage,
-        grid: state
-            .book(market)
-            .map(|book| (book.step_size(), book.step_price())),
-    })
-}
-
-/// The accounts that hold a balance, a position with a size or an order.
-fn active_users(state: &State) -> Vec<u32> {
-    let mut users: Vec<u32> = state
-        .balances()
-        .filter(|(_, balance)| !balance.is_zero())
-        .map(|((_, user), _)| user)
-        .collect();
-    users.extend(
-        state
-            .positions()
-            .filter(|(_, position)| position.size != 0)
-            .map(|((_, user), _)| user),
-    );
-    for (_, book) in state.books() {
-        users.extend(book.orders().map(|(id, _)| id.owner()));
-    }
-    users
-}
-
 /// What the replay pass keeps of a state as it applies a block: the state reports, after each transaction, the
 /// accounts and markets whose margin inputs may have changed ([`State::take_touched_into`]); the recorder
 /// gathers their values and buffers the ones that differ from the last it wrote. A block's writes go to the
@@ -274,7 +241,7 @@ pub(crate) struct Recorder {
     heads: HashMap<u32, AccountHead>,
     legs: HashMap<(u32, u16), LegRecord>,
     rows: HashMap<u16, MarketRow>,
-    shapes: HashMap<u16, Shape>,
+    shapes: HashMap<u16, MarketShape>,
     /// The current block's writes.
     writes: Vec<Write>,
     /// What the state reported since the last [`Self::note`], reused.
@@ -330,7 +297,7 @@ impl Recorder {
         }
         let mut shaped = false;
         for &market in &touched.markets {
-            let (Some(row), Some(shape)) = (market_row(state, market), shape_of(state, market))
+            let (Some(row), Some(shape)) = (market_row(state, market), market_shape(state, market))
             else {
                 continue;
             };

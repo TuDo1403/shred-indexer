@@ -77,11 +77,9 @@ pub struct MarketLeg {
 
 impl MarketLeg {
     /// A leg of `market` with the stored position and nothing gathered yet.
+    #[inline]
     pub fn new(state: &State, user: u32, market: u16) -> Self {
-        Self {
-            position: state.position(market, user),
-            ..new_leg_of(market)
-        }
+        leg_with(market, state.position(market, user))
     }
 }
 
@@ -291,9 +289,15 @@ pub(crate) fn fold_with<'s>(
 
 /// A leg of `market` with nothing in it.
 fn new_leg_of(market: u16) -> MarketLeg {
+    leg_with(market, Position::default())
+}
+
+/// A leg of `market` holding `position`, with nothing else in it.
+#[inline]
+fn leg_with(market: u16, position: Position) -> MarketLeg {
     MarketLeg {
         market,
-        position: Position::default(),
+        position,
         buy: U256::ZERO,
         sell: U256::ZERO,
         order_notional: U256::ZERO,
@@ -429,6 +433,7 @@ fn fill<'s>(
 /// The leg's inputs joined with its market's row, in the order the contract's views would fail: no row, or a
 /// row without a book, is `NoBook`; no mark is `NoMark`. The views, the records and the monitor's shards all
 /// join here, so that the order of the unknowns exists once.
+#[inline]
 pub fn join_row(input: &LegInput, row: Option<&MarketRow>) -> Result<MarketInput, Unknown> {
     let row = row.filter(|row| row.has_book).ok_or(Unknown::NoBook)?;
     Ok(MarketInput {

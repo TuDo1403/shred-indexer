@@ -41,6 +41,7 @@ pub struct MarketShape {
 }
 
 /// The shape of `market`; `None` when the state has no such market.
+#[inline]
 pub fn market_shape(state: &State, market: u16) -> Option<MarketShape> {
     Some(MarketShape {
         max_leverage: state.market(market)?.max_leverage,

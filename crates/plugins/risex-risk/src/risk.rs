@@ -127,8 +127,9 @@ impl MarketTable {
 
 /// The record of `user`: the inputs of its fold, gathered as the view gathers them.
 ///
-/// Its legs are the markets where it has a position with a size or an order, found from the book's index of
-/// owners and one lookup of a position per market.
+/// Its legs are the markets where it has a position with a size or an order, found among the few markets
+/// [`State::user_markets`] names: that list is a superset, so each is checked with a lookup of the position and
+/// of the book's orders of the user.
 pub fn record(state: &State, user: u32) -> RiskRecord {
     record_with(state, user, &mut Vec::new())
 }
@@ -137,11 +138,10 @@ pub fn record(state: &State, user: u32) -> RiskRecord {
 /// records keeps between them.
 pub(crate) fn record_with(state: &State, user: u32, markets: &mut Vec<u16>) -> RiskRecord {
     markets.clear();
-    markets.extend(state.markets().map(|(id, _)| id).filter(|&id| {
+    markets.extend(state.user_markets(user).iter().copied().filter(|&id| {
         state.position(id, user).size != 0
             || state.book(id).is_some_and(|book| book.has_orders(user))
     }));
-    markets.sort_unstable();
     let legs: Vec<Leg> = markets
         .iter()
         .map(|&market| {

@@ -82,6 +82,27 @@ fn the_reducer_entry_labels_are_the_store_tags() {
     assert_eq!(v.newest().contracts, risex_state::CONTRACTS_TAG);
 }
 
+/// An import is supported where a state exists: the reducer entries name the layout that reads them, the others none.
+#[test]
+fn the_reducer_entries_name_their_layout() {
+    let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters()).unwrap();
+    for entry in v.iter() {
+        let layout = entry.layout.as_deref();
+        assert_eq!(layout.is_some(), entry.reducer, "{}", entry.contracts);
+    }
+    assert_eq!(v.newest().layout.as_deref(), Some("v0.1.31"));
+}
+
+#[test]
+fn one_address_under_two_names_is_refused() {
+    let twice = "chain_id = 1\n[emitters]\na = \"0x0101010101010101010101010101010101010101\"\nb = \"0x0101010101010101010101010101010101010101\"\n";
+    let error = Emitters::parse(twice).unwrap_err();
+    assert!(
+        matches!(error, risex_config::ConfigError::DuplicateAddress { ref first, ref second, .. } if first == "a" && second == "b"),
+        "{error}"
+    );
+}
+
 fn mainnet() -> Versions {
     Versions::load(Path::new("../../../config/versions.toml"), &emitters()).unwrap()
 }
@@ -107,6 +128,9 @@ fn implementations_are_parsed() {
     assert!(!v.known_implementation(27_364_401, "perps_manager", v0_1_31));
     // The entry before counts: an `Upgraded` at the boundary block belongs to the new entry.
     assert!(v.known_implementation(27_364_401, "oracle", v0_1_30));
+    // Only at that block: a proxy back on the previous release one block later is not expected.
+    assert!(!v.known_implementation(27_364_402, "oracle", v0_1_30));
+    assert!(v.known_implementation(27_364_402, "oracle", v0_1_31));
     // A proxy the file does not name has no known implementation.
     assert!(!v.known_implementation(27_364_401, "nobody", v0_1_30));
     // Stork never moved; its implementation is listed in both reduced entries.

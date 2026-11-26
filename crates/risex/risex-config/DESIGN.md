@@ -4,14 +4,14 @@ Reads the indexer's two configuration files into checked values: the tracked con
 tokens' decimals and balance slots (`config/mainnet.toml`), and which contracts version applies from which
 block (`config/versions.toml`). It does not read the chain, parse arguments, or decide what a caller does with
 a block no version covers. Each loader returns a value or a `ConfigError`; the crate logs nothing and keeps
-nothing. `Emitters::load`, `Versions::load` and `load_tokens` each read one file; every other method is pure.
+nothing. `Emitters::load` and `Versions::load` each read one file; every other method is pure.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
 | `src/lib.rs` | `ConfigError` and the re-exports |
-| `src/emitters.rs` | `Emitters` (chain id, tracked contracts by address, tokens, balance slots), `load_tokens`, the `read` and `in_file` helpers |
+| `src/emitters.rs` | `Emitters` (chain id, tracked contracts by address, tokens with their decimals, balance slots), the `read` and `in_file` helpers |
 | `src/versions.rs` | `Version`, `Versions`: lookup by block, `split` of a range at the boundaries, a segment's `Meta`, the expected proxy implementations |
 | `tests/versions.rs` | Both rules, over inline text and over the shipped `config/` files |
 
@@ -44,16 +44,17 @@ Uses `risex-state` for `Contracts` and `rise-log` for `Meta`; the layout and imp
   implementation upgrade: no upgrade before v0.1.30 changed which address emits
   (`docs/audit/2026-11-backfill.md`, section 2). The backfill walks `split` so no segment crosses a boundary and
   no block outside every entry is fetched.
-- **`implementations` lists, per proxy, what it runs in each range**, and `known_implementation` also accepts
-  the entry before the block's: an `Upgraded` log at a boundary block belongs to the new entry while the old
-  implementation runs until that log. An upgrade to an unlisted implementation stops a live run
-  (`docs/audit/2026-11-release-v0.1.31.md`, section 1).
-- **`Version.reducer` is kept** although only a test reads it: it ties an entry to the store tag.
+- **`implementations` lists, per proxy, what it runs in each range**, and at an entry's first block
+  `known_implementation` also accepts the entry before: that block holds the `Upgraded` logs that open the
+  release. Later in the range a proxy back on the old release is not expected. An upgrade to an unlisted
+  implementation stops a live run (`docs/audit/2026-11-release-v0.1.31.md`, section 1).
+- **`Version.reducer` and `Version.layout` say where an import is supported**: a reducer entry names the layout
+  (`audit/layout/SOURCE`) that reads its storage, and `risex-import` refuses a block of any other entry or one
+  whose layout is not the loaded one. The v0.1.31 layout reads v0.1.30 because the one storage change is padding.
 - **Token decimals and balance slots are configuration**, because no event carries the decimals and no layout
   file holds a token's storage. A collateral token listed on chain but not in `[tokens]` needs a config release
   first, or the run stops with `UnknownTokenDecimals`.
-- **A `[[version]]` entry refuses unknown keys; the emitters file does not**, and `load_tokens` reads the config
-  file a second time instead of sharing `Emitters::load`'s parse.
+- **A `[[version]]` entry refuses unknown keys; the emitters file does not.**
 - **The addresses are not checked against the chain.** `config/mainnet.toml` records how each was read, and marks
   `fallback_oracle` as inferred, not confirmed by a getter. The range before v0.1.30 is labelled `pre-v0.1.30`
   because no deployment record names its implementations.

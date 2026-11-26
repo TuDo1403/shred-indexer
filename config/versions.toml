@@ -16,6 +16,9 @@ reducer = false
 from = 26616862          # the block of the v0.1.30 upgrade
 contracts = "v0.1.30"    # the label stored in every segment's Meta; one of risex_state::REDUCED_TAGS
 reducer = true           # state exists in this range
+# The storage layout that reads this range's state (audit/layout/SOURCE). The v0.1.31 layout reads v0.1.30's
+# storage the same: the one storage change between the tags, the oracle's `delisted` byte, was padding.
+layout = "v0.1.31"
 # tracked = [...]        # omitted: the addresses of config/mainnet.toml [emitters]
 
 # Per proxy of config/mainnet.toml [emitters], the implementation it runs in this range, read from its EIP-1967
@@ -41,6 +44,7 @@ fallback_oracle    = ["0x36996d275fe79d5b24752346329d8a6b361c5918"]
 from = 27364401
 contracts = "v0.1.31"
 reducer = true
+layout = "v0.1.31"
 
 [version.implementations]
 perps_manager      = ["0xe24d8970a1f9a440d8a9a651edfa66d10d6dcb59"]

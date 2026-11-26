@@ -26,6 +26,7 @@ struct Entry {
     from: u64,
     contracts: String,
     reducer: bool,
+    layout: Option<String>,
     tracked: Option<Vec<Address>>,
     #[serde(default)]
     implementations: BTreeMap<String, Vec<Address>>,
@@ -40,6 +41,10 @@ pub struct Version {
     pub contracts: String,
     /// Whether a reducer exists for it, so that state does.
     pub reducer: bool,
+    /// The tag (`audit/layout/SOURCE`) of the storage layout that reads this range's state correctly: a layout is
+    /// generated from one release and may read its neighbour's storage when the two differ only in padding. `None`
+    /// where no import is supported.
+    pub layout: Option<String>,
     /// The addresses whose logs a segment of this range holds, ascending.
     pub tracked: Vec<Address>,
     /// Per proxy name of `config/mainnet.toml` `[emitters]`, the implementations it runs in this range.
@@ -81,6 +86,7 @@ impl Versions {
                 from: entry.from,
                 contracts: entry.contracts,
                 reducer: entry.reducer,
+                layout: entry.layout,
                 tracked,
                 implementations: entry.implementations,
             });
@@ -98,14 +104,20 @@ impl Versions {
         self.0.iter().rev().find(|v| v.from <= block)
     }
 
-    /// Whether `proxy` running `implementation` is expected at `block`: the entry holding `block`, or the one
-    /// before it, lists it. The entry before counts because an `Upgraded` log at a boundary block belongs to
-    /// the new entry, yet the old implementation runs until that log.
+    /// Whether `proxy` running `implementation` is expected at `block`: the entry holding `block` lists it or, at
+    /// the first block of an entry, the entry before does. That block holds the `Upgraded` logs that open the
+    /// release, so a proxy checked as it is applied may still run the old implementation. Anywhere else only the
+    /// entry holding `block` counts: a proxy rolled back to the previous release is not expected.
     pub fn known_implementation(&self, block: u64, proxy: &str, implementation: Address) -> bool {
         let Some(i) = self.0.iter().rposition(|v| v.from <= block) else {
             return false;
         };
-        self.0[i.saturating_sub(1)..=i].iter().any(|v| {
+        let first = if block == self.0[i].from {
+            i.saturating_sub(1)
+        } else {
+            i
+        };
+        self.0[first..=i].iter().any(|v| {
             v.implementations
                 .get(proxy)
                 .is_some_and(|list| list.contains(&implementation))

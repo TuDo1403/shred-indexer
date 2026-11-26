@@ -148,6 +148,14 @@ fn rxl_sizes(dir: &Path) -> eyre::Result<Vec<u64>> {
     Ok(sizes)
 }
 
+/// The blocks missing between the ranges of `coverage`, ascending, as `(first, last)`.
+pub(crate) fn gaps(coverage: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    coverage
+        .windows(2)
+        .map(|w| (w[0].1 + 1, w[1].0 - 1))
+        .collect()
+}
+
 /// Runs `log stat`.
 pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
     let reader = Reader::open(&args.log)?;
@@ -155,11 +163,7 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
         coverage: reader.coverage(),
         ..StatReport::default()
     };
-    report.gaps = report
-        .coverage
-        .windows(2)
-        .map(|w| (w[0].1 + 1, w[1].0 - 1))
-        .collect();
+    report.gaps = gaps(&report.coverage);
     let sealed = rxl_sizes(&args.log.join(rise_log::SEGMENTS_DIR))?;
     report.segments = sealed.len() as u64;
     report.bytes = sealed.iter().sum();

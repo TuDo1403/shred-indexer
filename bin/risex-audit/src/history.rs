@@ -213,10 +213,7 @@ pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
                 last: r.last,
             })
             .collect(),
-        log_gaps: log_coverage
-            .windows(2)
-            .map(|w| (w[0].1 + 1, w[1].0 - 1))
-            .collect(),
+        log_gaps: crate::log::gaps(&log_coverage),
         log_coverage,
         snapshots,
         snapshot_bytes,

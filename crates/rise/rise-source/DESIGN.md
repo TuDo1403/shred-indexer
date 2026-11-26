@@ -49,9 +49,9 @@ classify it (`malformed`, `rpc_errors`, or nothing), and a shred it finds is del
 
 - `src/shred/{wire,stream}.rs` began as a copy of the risk bot's replica client; they have diverged and follow
   the workspace lints.
-- **The single pass is 13.7 to 7.7 µs a frame, and 3.4 µs without `stateChanges`** (50.5 % of the bytes): the
-  binary uses `StateChanges::Skip`, and `Raw` (the text kept, decoded for one contract on demand) for exact marks
-  (`docs/audit/2026-11-first-shred-and-queue.md`, section 2). A block's first shred is delivered at once.
+- **One frame is 3.0 µs with `Skip` and 3.1 µs with `Raw`** (the text of `stateChanges`, 50.5 % of the bytes,
+  kept and decoded for one contract on demand: for exact marks); the two-pass fallback is 8.9 µs
+  (`cargo bench -p rise-source --bench shred_parse`, `one_pass_no_state` is `Skip`). A block's first shred is delivered at once.
 - `RpcSource` has no timeout and no retry (`SourceError::Timeout` is built by the caller); the shred stream is not
   compressed (about 3.5 MB/s inbound). With `Skip` or `Raw`, a shred whose `stateChanges` is malformed is
   delivered, not counted. A shred's `TxLogs` gets its `first_log_index` from the frame's `startingLogIndex` (0 when the frame lacks it), and a zero sender when the stream gives none.

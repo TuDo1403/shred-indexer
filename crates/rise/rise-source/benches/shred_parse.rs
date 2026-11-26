@@ -26,7 +26,9 @@ fn bench(c: &mut Criterion) {
             }
         });
     });
-    c.bench_function("one_pass", |b| {
+    // Parses `Shred`, which ignores `stateChanges`: the figure `one_pass_no_state` gave in the audits, not
+    // the `one_pass` that decoded them.
+    c.bench_function("one_pass_no_state", |b| {
         b.iter(|| {
             for frame in &frames {
                 let frame: Frame<Shred> = serde_json::from_str(frame).unwrap();

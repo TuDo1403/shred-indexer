@@ -1,17 +1,18 @@
 //! Reading a log directory: which blocks it holds, and the blocks themselves.
 
 use std::{
-    fs,
+    fs::{self, File},
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
-use alloy::primitives::Address;
+use alloy::primitives::{Address, keccak256};
 
 use crate::{
-    LogError,
-    open::{Scan, scan},
+    LogError, damaged,
+    open::{FRAME, Scan, scan},
     record::{LoggedBlock, Src, decode_one},
-    segment::{parse_sealed_name, read_head, read_sealed},
+    segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,66 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
     Ok(names)
 }
 
+/// The shortest header: the magic, format, chain, an empty label and no tracked contract.
+const MIN_HEADER: usize = 4 + 2 + 8 + 1 + 2;
+
+/// The header and the first and last block of the open file at `path`, from its frames: it reads each record's
+/// length and number, not the record, and checks only the last record, which is the only one a crash can have
+/// torn. (Listing is done on every refresh of a server and the file is up to 150 MB; [`Blocks`] hashes the
+/// records it reads.) `None` when the file is missing, or empty or cut short inside its header, which is a
+/// file the writer has created and not written to, or holds no whole record. A damaged record in the middle
+/// shows when its block is read, as an error.
+fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let size = file.metadata()?.len();
+    let mut head = vec![0; usize::try_from(size.min(HEAD_MAX)).unwrap_or(0)];
+    file.read_exact_at(&mut head, 0)?;
+    if head.len() < MIN_HEADER && OPEN_MAGIC.starts_with(&head[..head.len().min(4)]) {
+        return Ok(None);
+    }
+    let mut src = Src::new(&head);
+    let meta = Meta::parse(OPEN_MAGIC, &mut src)?;
+    let mut pos = (head.len() - src.remaining()) as u64;
+    // The first and last record's number, the one before the last, and where the last starts.
+    let (mut first, mut last, mut before, mut last_at) = (None, None, None, 0);
+    let mut frame = [0u8; FRAME + 8];
+    while pos + (FRAME as u64) + 8 <= size {
+        file.read_exact_at(&mut frame, pos)?;
+        let len = u64::from(u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]));
+        let end = pos + FRAME as u64 + len;
+        if len < 8 || end > size {
+            break;
+        }
+        let number = u64::from_le_bytes([
+            frame[8], frame[9], frame[10], frame[11], frame[12], frame[13], frame[14], frame[15],
+        ]);
+        if number == u64::MAX {
+            return Err(damaged("a record is block u64::MAX"));
+        }
+        if let Some(last) = last
+            && number != last + 1
+        {
+            return Err(damaged(format!("block {number} follows block {last}")));
+        }
+        first.get_or_insert(number);
+        (before, last, last_at) = (last, Some(number), pos);
+        pos = end;
+    }
+    // The last record is the only one a crash can have torn: its check, or the record is not there.
+    if last.is_some() {
+        let mut record = vec![0; (pos - last_at) as usize];
+        file.read_exact_at(&mut record, last_at)?;
+        if keccak256(&record[FRAME..])[..4] != record[4..FRAME] {
+            last = before;
+        }
+    }
+    Ok(first.zip(last).map(|(first, last)| (meta, first, last)))
+}
+
 impl Reader {
     /// Lists the segments of `dir`. A sealed segment whose head does not match its file name is damaged.
     pub fn open(dir: &Path) -> Result<Self, LogError> {
@@ -102,17 +163,14 @@ impl Reader {
             });
         }
         let open = dir.join(crate::OPEN_FILE);
-        if open.exists() {
-            let (meta, found) = scan(&fs::read(&open)?).map_err(|e| e.at(&open))?;
-            if let Some((first, last)) = found.range() {
-                segs.push(Seg {
-                    first,
-                    last,
-                    path: open,
-                    kind: Kind::Open,
-                    contracts: meta.contracts,
-                });
-            }
+        if let Some((meta, first, last)) = list_open(&open).map_err(|e| e.at(&open))? {
+            segs.push(Seg {
+                first,
+                last,
+                path: open,
+                kind: Kind::Open,
+                contracts: meta.contracts,
+            });
         }
         segs.sort_by_key(|s| (s.first, s.last));
         Ok(Self { segs })

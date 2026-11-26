@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// A record's length and check.
-const FRAME: usize = 8;
+pub(crate) const FRAME: usize = 8;
 
 /// The whole records of an open segment's bytes.
 pub(crate) struct Scan {

@@ -20,7 +20,7 @@ pub(crate) const OPEN_MAGIC: &[u8; 4] = b"RXLO";
 const SEALED_MAGIC: &[u8; 4] = b"RXLS";
 const FORMAT: u16 = 1;
 /// More than any header and the four counts after it: enough to read a sealed segment's head.
-const HEAD_MAX: u64 = 8192;
+pub(crate) const HEAD_MAX: u64 = 8192;
 /// What is reserved for a segment's records, in bodies: the segments on mainnet are ten to eleven times their
 /// compressed size, so the reservation fits them in one allocation; a ratio past it only grows the buffer.
 const RAW_RESERVE_RATIO: usize = 32;

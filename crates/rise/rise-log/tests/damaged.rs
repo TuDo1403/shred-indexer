@@ -580,3 +580,37 @@ fn a_seal_crashed_at_any_step_loses_no_block_and_repeats_none() {
         );
     }
 }
+
+/// Listing an open file reads its frames and its last record, not the whole file: the server lists on every
+/// refresh, and the file is up to 150 MB.
+#[test]
+fn listing_a_large_open_file_does_not_read_it_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = OpenSegment::open(dir.path(), &meta()).unwrap();
+    for n in 0..40 {
+        let mut b = block(n);
+        b.txs[0].logs[0].data = vec![n as u8; 100_000].into();
+        open.append(&b).unwrap();
+    }
+    drop(open);
+    let size = fs::metadata(dir.path().join("open.rxl")).unwrap().len() as usize;
+    let (reader, reserved) = asked(|| Reader::open(dir.path()).unwrap());
+    assert_eq!(reader.coverage(), [(0, 39)]);
+    assert!(
+        reserved < size / 10,
+        "{reserved} bytes for a file of {size}"
+    );
+}
+
+/// An open file that is empty (created, not yet written) or missing holds no blocks: the readers do not fail
+/// on it, as the writer does not.
+#[test]
+fn an_empty_or_missing_open_file_lists_no_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    assert!(Reader::open(dir.path()).unwrap().coverage().is_empty());
+    fs::write(dir.path().join("open.rxl"), b"").unwrap();
+    assert!(Reader::open(dir.path()).unwrap().coverage().is_empty());
+    fs::write(dir.path().join("open.rxl"), b"RXL").unwrap();
+    assert!(Reader::open(dir.path()).unwrap().coverage().is_empty());
+}

@@ -549,12 +549,14 @@ impl View {
         if let Some(user) = tail.and_then(|t| t.registered.get(&address)) {
             return Ok(*user);
         }
-        self.still_covered(Table::Acct, plan)?;
         let waiting = self.index()?.pending(address).map_err(index_error)?.len() as u64
             + tail
                 .and_then(|t| t.pending.get(&address))
                 .copied()
                 .unwrap_or(0);
+        // After the count, so that a drop between the registration lookup and the count is caught: the count
+        // is of the entries of ranges the index still holds.
+        self.still_covered(Table::Acct, plan)?;
         Err(ApiError::NotFound {
             what: format!("account {}: no registration seen", address_text(&address)),
             covered: plan.covered.clone(),

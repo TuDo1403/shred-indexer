@@ -2,9 +2,10 @@
 //! the positions the reducer could not make exact, and each account's and market's margin inputs after each
 //! transaction. Everything here is derived from the log and can be deleted and rebuilt.
 //!
-//! The tables live in one embedded store (`RocksDB`). A query is answered only inside the block ranges the
-//! table's coverage lists, and a range that is not wholly covered is [`IndexError::NotCovered`], never a short
-//! answer. Numbers in keys are big-endian, so byte order is numeric order.
+//! The tables live in one embedded store (`RocksDB`). The checked lookups answer only inside the block ranges a
+//! table's coverage lists: a range that is not wholly covered is [`IndexError::NotCovered`], never a short answer.
+//! The raw walks and the history reads state nothing about coverage, and their caller reads it first. Numbers in
+//! keys are big-endian, so byte order is numeric order.
 
 /// The directory of the index in a log directory.
 pub const INDEX_DIR: &str = "index";
@@ -35,8 +36,8 @@ pub const BUILDER_VERSION: u32 = 4;
 
 /// A transaction's position in the log: its block and its index in the block.
 ///
-/// `u32` holds block numbers for 136 years at one a second; a block with more than 65,535 transactions that
-/// have tracked logs is an error where positions are made, not a truncation.
+/// `u32` holds block numbers for 136 years at one a second; a transaction whose index in its block passes 65,535
+/// is an error where positions are made, not a truncation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Pos {
     /// Block number.

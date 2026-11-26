@@ -56,5 +56,5 @@ then `progress` is called and `stop` looked at.
   seeding relies on it.
 - `index check` finds 0 differences between four tables and a log scan (`docs/audit/2026-11-index-store.md`, section
   4); `inex` is proven on a fixture only, as no mainnet data has produced an inexact mark.
-- **A failure of the replay pass is a warning**; only an engine error ends the build. A secondary keeps every file
+- **A failure of the replay pass is a warning**; an engine error, or a damaged segment found while it indexes one sealed meanwhile, ends the build. A secondary keeps every file
   open, as it is told nothing when a compaction removes one; `refresh` takes `&mut self`, so a service locks its reader.

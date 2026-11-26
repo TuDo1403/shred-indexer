@@ -16,16 +16,15 @@ fn open() -> (tempfile::TempDir, Index) {
 #[test]
 fn a_query_outside_coverage_is_not_covered() {
     let (_d, index) = open();
-    let topic = B256::repeat_byte(1);
     // Nothing covered yet: the first block asked for is the first outside.
     let err = index
-        .blocks_with(topic, 100, 150, 10)
+        .account_txs_in(1, 100, 150, None, false, 10)
         .expect_err("empty coverage");
     assert!(
         matches!(
             err,
             IndexError::NotCovered {
-                table: Table::Kind,
+                table: Table::Acct,
                 block: 100
             }
         ),
@@ -33,20 +32,22 @@ fn a_query_outside_coverage_is_not_covered() {
     );
 
     let mut b = index.batch();
-    b.kind(&topic, 120, 3);
-    index.write(b, &[(Table::Kind, 100, 199)]).expect("write");
+    b.acct(1, p(120, 0), 3);
+    index.write(b, &[(Table::Acct, 100, 199)]).expect("write");
     assert_eq!(
-        index.blocks_with(topic, 100, 199, 10).expect("covered"),
-        vec![(120, 3)]
+        index
+            .account_txs_in(1, 100, 199, None, false, 10)
+            .expect("covered"),
+        vec![(p(120, 0), 3)]
     );
     let err = index
-        .blocks_with(topic, 150, 250, 10)
+        .account_txs_in(1, 150, 250, None, false, 10)
         .expect_err("past the end");
     assert!(
         matches!(
             err,
             IndexError::NotCovered {
-                table: Table::Kind,
+                table: Table::Acct,
                 block: 200
             }
         ),
@@ -193,14 +194,14 @@ fn a_reader_does_not_trust_coverage_written_by_another_builder_version() {
     let dir = tempfile::tempdir().expect("tempdir");
     let writer = Index::open_versioned(dir.path(), risex_index::BUILDER_VERSION + 1).expect("open");
     writer
-        .write(writer.batch(), &[(Table::Kind, 0, 9)])
+        .write(writer.batch(), &[(Table::Acct, 0, 9)])
         .expect("write");
     let reader = Index::open_read_only(dir.path()).expect("open read only");
-    assert!(reader.coverage(Table::Kind).expect("coverage").is_empty());
+    assert!(reader.coverage(Table::Acct).expect("coverage").is_empty());
     assert!(matches!(
-        reader.blocks_with(B256::repeat_byte(1), 0, 9, 1),
+        reader.account_txs_in(1, 0, 9, None, false, 1),
         Err(IndexError::NotCovered {
-            table: Table::Kind,
+            table: Table::Acct,
             block: 0
         })
     ));
@@ -239,4 +240,30 @@ fn a_reader_follows_a_store_that_was_deleted_and_built_again() {
 fn a_second_writer_on_one_store_is_refused() {
     let (dir, _first) = open();
     assert!(Index::open(dir.path()).is_err());
+}
+
+/// A store that a builder of version 3 or older wrote holds a `kind` family, which `RocksDB` opens only
+/// along with the others: the writer opens it and drops it, a reader opens it beside the writer's.
+#[test]
+fn a_store_that_holds_the_old_kind_family_opens_and_loses_it() {
+    use rocksdb::{DB, Options};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut options, mut names) = (Options::default(), risex_index::TABLES.to_vec());
+    options.create_if_missing(true);
+    options.create_missing_column_families(true);
+    names.push("kind");
+    drop(DB::open_cf(&options, dir.path(), &names).expect("an old store"));
+    {
+        let reader = Index::open_read_only(dir.path()).expect("a reader beside an old writer");
+        assert!(reader.coverage(Table::Acct).expect("coverage").is_empty());
+    }
+    let writer = Index::open(dir.path()).expect("the writer");
+    writer
+        .write(writer.batch(), &[(Table::Acct, 0, 9)])
+        .expect("write");
+    drop(writer);
+    let families = DB::list_cf(&Options::default(), dir.path()).expect("families");
+    assert!(!families.iter().any(|name| name == "kind"), "{families:?}");
+    Index::open_read_only(dir.path()).expect("a reader after the drop");
 }

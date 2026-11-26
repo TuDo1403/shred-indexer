@@ -1,6 +1,6 @@
 [package]
 name = "risex-index"
-description = "Indexes over the event log: an account's transactions, a transaction by hash, the blocks of an event kind"
+description = "Indexes over the event log: an account's transactions, a transaction by hash, inexact positions and the history of margin inputs"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true

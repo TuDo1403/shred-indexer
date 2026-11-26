@@ -1,5 +1,6 @@
-//! Indexes over the event log: where in it to find an account's transactions, a transaction by its hash, and
-//! the blocks that hold an event kind. Everything here is derived from the log and can be deleted and rebuilt.
+//! Indexes over the event log: where in it to find an account's transactions and a transaction by its hash,
+//! the positions the reducer could not make exact, and each account's and market's margin inputs after each
+//! transaction. Everything here is derived from the log and can be deleted and rebuilt.
 //!
 //! The tables live in one embedded store (`RocksDB`). A query is answered only inside the block ranges the
 //! table's coverage lists, and a range that is not wholly covered is [`IndexError::NotCovered`], never a short

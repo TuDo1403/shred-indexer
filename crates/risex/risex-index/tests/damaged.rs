@@ -55,15 +55,11 @@ proptest! {
             keys::inex(a_user, a_pos, a_market, a_reason).cmp(&keys::inex(b_user, b_pos, b_market, b_reason)),
             (a_user, part(a_pos), a_market, a_reason).cmp(&(b_user, part(b_pos), b_market, b_reason))
         );
-        // The hash is a prefix of 8 bytes, the topic of 4, the address whole: bytes, then the numbers.
+        // The hash is a prefix of 8 bytes, the address whole: bytes, then the numbers.
         let (ha, hb) = (B256::from(a_hash), B256::from(b_hash));
         prop_assert_eq!(
             keys::txh(&ha, a_pos).cmp(&keys::txh(&hb, b_pos)),
             (&a_hash[..8], part(a_pos)).cmp(&(&b_hash[..8], part(b_pos)))
-        );
-        prop_assert_eq!(
-            keys::kind(&ha, a_pos.block).cmp(&keys::kind(&hb, b_pos.block)),
-            (&a_hash[..4], a_pos.block).cmp(&(&b_hash[..4], b_pos.block))
         );
         prop_assert_eq!(
             keys::pend(&Address::from(a_addr), a_pos).cmp(&keys::pend(&Address::from(b_addr), b_pos)),
@@ -77,7 +73,6 @@ proptest! {
         prop_assert_eq!(keys::acct_pos(&keys::acct(user, pos)), pos);
         prop_assert_eq!(keys::txh_pos(&keys::txh(&B256::from(hash), pos)), pos);
         prop_assert_eq!(keys::pend_pos(&keys::pend(&Address::from(addr), pos)), pos);
-        prop_assert_eq!(keys::kind_block(&keys::kind(&B256::from(hash), pos.block)), pos.block);
     }
 }
 
@@ -104,19 +99,8 @@ fn plant(dir: &Path, table: &str, key: &[u8], value: &[u8]) -> Index {
 
 #[test]
 fn a_value_that_does_not_parse_is_corrupt() {
-    // A kind count of one byte, an account entry of none, an address mapped to three bytes.
-    let (dir, index) = open();
-    let mut batch = index.batch();
-    batch.kind(&B256::repeat_byte(1), 120, 3);
-    index.write(batch, &[(Table::Kind, 100, 199)]).unwrap();
-    drop(index);
-    let topic = B256::repeat_byte(2);
-    let index = plant(dir.path(), "kind", &keys::kind(&topic, 150), &[7]);
-    assert!(matches!(
-        index.blocks_with(topic, 100, 199, 10),
-        Err(IndexError::Corrupt("kind"))
-    ));
-    drop(index);
+    // An account entry of no bytes, an address mapped to three.
+    let (dir, _) = open();
     let index = plant(dir.path(), "acct", &keys::acct(5, p(1, 1)), &[]);
     assert!(matches!(
         index.account_txs(5, None, false, 10),
@@ -134,14 +118,14 @@ fn a_value_that_does_not_parse_is_corrupt() {
 #[test]
 fn a_coverage_that_is_not_whole_ranges_is_corrupt() {
     let (dir, index) = open();
-    index.write(index.batch(), &[(Table::Kind, 1, 2)]).unwrap();
+    index.write(index.batch(), &[(Table::Txh, 1, 2)]).unwrap();
     drop(index);
     // The version of the builder, then fifteen bytes: not a number of ranges.
     let mut value = risex_index::BUILDER_VERSION.to_be_bytes().to_vec();
     value.extend_from_slice(&[0; 15]);
-    let index = plant(dir.path(), "cov", &[2], &value);
+    let index = plant(dir.path(), "cov", &[1], &value);
     assert!(matches!(
-        index.coverage(Table::Kind),
+        index.coverage(Table::Txh),
         Err(IndexError::Corrupt("coverage"))
     ));
 }
@@ -158,7 +142,6 @@ fn a_key_of_the_wrong_length_is_corrupt_and_never_a_panic() {
     type Read = fn(&Index) -> Result<usize, IndexError>;
     let user = 5u32;
     let hash = B256::repeat_byte(0x33);
-    let topic = B256::repeat_byte(0x44);
     let address = Address::repeat_byte(0x55);
     // The table, its covered table if any, the bytes every key of it starts with, the right length, and the
     // reads that walk it.
@@ -184,16 +167,6 @@ fn a_key_of_the_wrong_length_is_corrupt_and_never_a_panic() {
             14,
             vec![("candidates", |i| {
                 i.tx_candidates(B256::repeat_byte(0x33)).map(|v| v.len())
-            })],
-        ),
-        (
-            "kind",
-            Some(Table::Kind),
-            topic[..4].to_vec(),
-            8,
-            vec![("blocks with", |i| {
-                i.blocks_with(B256::repeat_byte(0x44), 0, 1_000, 10)
-                    .map(|v| v.len())
             })],
         ),
         (

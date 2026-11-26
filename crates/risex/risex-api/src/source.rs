@@ -316,7 +316,6 @@ const fn table_name(table: Table) -> &'static str {
     match table {
         Table::Acct => "acct",
         Table::Txh => "txh",
-        Table::Kind => "kind",
         Table::Inex => "inex",
     }
 }
@@ -374,7 +373,7 @@ impl View {
     pub fn status(&self) -> Result<Status, ApiError> {
         let index = self.index()?;
         let mut tables = Vec::new();
-        for table in [Table::Acct, Table::Txh, Table::Kind, Table::Inex] {
+        for table in [Table::Acct, Table::Txh, Table::Inex] {
             tables.push(TableStatus {
                 table: table_name(table),
                 ranges: index.coverage(table).map_err(index_error)?,

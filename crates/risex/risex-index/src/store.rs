@@ -25,8 +25,6 @@ pub enum Table {
     Acct,
     /// Transactions by hash.
     Txh,
-    /// The blocks that hold an event kind.
-    Kind,
     /// The positions the reducer could not make exact. It is also the coverage of the history tables, which
     /// the same replay pass writes: a block the pass covers has its values in all of them.
     Inex,
@@ -38,7 +36,7 @@ impl Table {
         match self {
             Self::Acct => 0,
             Self::Txh => 1,
-            Self::Kind => 2,
+            // 2 was `kind`, which no reader used.
             Self::Inex => 3,
         }
     }
@@ -110,21 +108,23 @@ pub struct Candidates {
     pub coverage: Vec<(u64, u64)>,
 }
 
-/// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `kind`, `inex`, `pend`, the history
+/// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `inex`, `pend`, the history
 /// tables `hacc`, `hleg`, `hmkt` and `hblk`, and the coverage, `cov`.
-pub const TABLES: [&str; 11] = [
-    "acct", "addr", "txh", "kind", "inex", "pend", "hacc", "hleg", "hmkt", "hblk", "cov",
+pub const TABLES: [&str; 10] = [
+    "acct", "addr", "txh", "inex", "pend", "hacc", "hleg", "hmkt", "hblk", "cov",
 ];
 
 const ACCT: &str = "acct";
 const ADDR: &str = "addr";
 const TXH: &str = "txh";
-const KIND: &str = "kind";
+/// A column family that builder version 3 and older kept and nothing reads. `RocksDB` opens a store only with
+/// all its families, so an old store is opened with it and the writer drops it.
+const LEGACY_KIND: &str = "kind";
 const INEX: &str = "inex";
 const PEND: &str = "pend";
 const COV: &str = "cov";
 /// The tables of the build pass, written together. `inex` has its own pass and its own coverage.
-const PASS: [&str; 5] = [ACCT, ADDR, TXH, KIND, PEND];
+const PASS: [&str; 4] = [ACCT, ADDR, TXH, PEND];
 /// The tables of the replay pass: `inex` and the history tables, dropped and covered together.
 const REPLAY: [&str; 5] = [INEX, HACC, HLEG, HMKT, HBLK];
 
@@ -169,7 +169,7 @@ fn open_secondary(primary: &Path, own: &Path) -> Result<DB, IndexError> {
         &o,
         primary,
         own,
-        descriptors(),
+        families(primary),
     )?)
 }
 
@@ -204,7 +204,6 @@ fn descriptors() -> Vec<ColumnFamilyDescriptor> {
         (ACCT, Some(4)),
         (ADDR, None),
         (TXH, Some(8)),
-        (KIND, Some(4)),
         (INEX, Some(4)),
         (PEND, Some(20)),
         (HACC, Some(4)),
@@ -216,6 +215,17 @@ fn descriptors() -> Vec<ColumnFamilyDescriptor> {
     .into_iter()
     .map(|(name, prefix)| ColumnFamilyDescriptor::new(name, cf_options(prefix)))
     .collect()
+}
+
+/// The families to open in the store at `dir`: ours, and `kind` where an older writer left it.
+fn families(dir: &Path) -> Vec<ColumnFamilyDescriptor> {
+    let mut all = descriptors();
+    let old = DB::list_cf(&Options::default(), dir)
+        .is_ok_and(|have| have.iter().any(|name| name == LEGACY_KIND));
+    if old {
+        all.push(ColumnFamilyDescriptor::new(LEGACY_KIND, Options::default()));
+    }
+    all
 }
 
 /// A key of a table has the length its layout says (`keys.rs`): one that has not comes from another layout or
@@ -247,8 +257,12 @@ impl Index {
         let mut o = Options::default();
         o.create_if_missing(true);
         o.create_missing_column_families(true);
+        let mut db = DB::open_cf_descriptors(&o, dir, families(dir))?;
+        if db.cf_handle(LEGACY_KIND).is_some() {
+            db.drop_cf(LEGACY_KIND)?;
+        }
         Ok(Self {
-            db: DB::open_cf_descriptors(&o, dir, descriptors())?,
+            db,
             version,
             secondary: None,
         })
@@ -388,7 +402,7 @@ impl Index {
                 .is_some_and(|v| v != self.version))
         };
         // The pass tables are written together; `inex` has its own pass and its own coverage.
-        let pass = differs(Table::Acct)? || differs(Table::Txh)? || differs(Table::Kind)?;
+        let pass = differs(Table::Acct)? || differs(Table::Txh)?;
         let inex = differs(Table::Inex)?;
         let stale = pass || inex;
         if stale {
@@ -396,7 +410,7 @@ impl Index {
             let (mut tables, mut covers) = (Vec::new(), Vec::new());
             if pass {
                 tables.extend(PASS);
-                covers.extend([Table::Acct, Table::Txh, Table::Kind]);
+                covers.extend([Table::Acct, Table::Txh]);
             }
             if inex {
                 tables.extend(REPLAY);
@@ -630,42 +644,6 @@ impl Index {
         })
     }
 
-    /// The blocks of `from..=to` that hold logs of `topic0`, with how many, ascending, at most `limit`.
-    pub fn blocks_with(
-        &self,
-        topic0: B256,
-        from: u64,
-        to: u64,
-        limit: usize,
-    ) -> Result<Vec<(u64, u16)>, IndexError> {
-        self.require(Table::Kind, from, to)?;
-        let mut ro = ReadOptions::default();
-        ro.set_prefix_same_as_start(true);
-        let start = keys::kind(&topic0, block32(from));
-        let mut out = Vec::new();
-        for item in self.db.iterator_cf_opt(
-            self.cf(KIND),
-            ro,
-            IteratorMode::From(&start, Direction::Forward),
-        ) {
-            let (k, v) = item?;
-            if k.get(..4) != Some(&topic0[..4]) {
-                break;
-            }
-            whole(&k, 8, "kind key")?;
-            let block = u64::from(keys::kind_block(&k));
-            if block > to || out.len() == limit {
-                break;
-            }
-            let count: [u8; 2] = v
-                .as_ref()
-                .try_into()
-                .map_err(|_| IndexError::Corrupt("kind"))?;
-            out.push((block, u16::from_be_bytes(count)));
-        }
-        Ok(out)
-    }
-
     /// The positions of `user` the reducer could not make exact in `from..=to`.
     pub fn inexact(&self, user: u32, from: u64, to: u64) -> Result<Vec<InexactMark>, IndexError> {
         self.require(Table::Inex, from, to)?;
@@ -785,14 +763,5 @@ impl Batch<'_> {
     /// A transaction's hash and position.
     pub fn txh(&mut self, hash: &B256, pos: Pos) {
         self.wb.put_cf(self.index.cf(TXH), keys::txh(hash, pos), []);
-    }
-
-    /// How many logs of `topic0` a block holds.
-    pub fn kind(&mut self, topic0: &B256, block: u32, count: u16) {
-        self.wb.put_cf(
-            self.index.cf(KIND),
-            keys::kind(topic0, block),
-            count.to_be_bytes(),
-        );
     }
 }

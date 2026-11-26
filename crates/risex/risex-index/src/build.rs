@@ -40,8 +40,8 @@ pub struct BuildReport {
     pub txs: u64,
     /// Logs read.
     pub logs: u64,
-    /// Logs that do not decode (an event of a version no longer deployed, or a malformed one): they count
-    /// under their topic in `kind` and nowhere else.
+    /// Logs that do not decode (an event of a version no longer deployed, or a malformed one): they name no
+    /// account.
     pub undecodable: u64,
     /// Logs that name an address with no user id known yet. Their entries wait under the address.
     pub unattributed: u64,
@@ -51,8 +51,6 @@ pub struct BuildReport {
     pub acct: u64,
     /// Entries written to `txh`.
     pub txh: u64,
-    /// Entries written to `kind`.
-    pub kind: u64,
     /// Blocks replayed to find inexact positions (the replay that brings the reducer's state to where it
     /// starts is not counted).
     pub inexact_blocks: u64,
@@ -281,8 +279,6 @@ fn index_range(
     let reader = Reader::open(log)?;
     let mut txs: Vec<TxNames> = Vec::new();
     let mut registrations: Vec<(Address, u32)> = Vec::new();
-    // Per block and 4-byte topic prefix (the key's width): the first topic0 seen and how many logs.
-    let mut kinds: HashMap<([u8; 4], u32), (B256, u32)> = HashMap::new();
     let mut blocks = 0;
     for block in reader.blocks(from, to) {
         let block = block?;
@@ -304,10 +300,6 @@ fn index_range(
                         registrations.extend(registers(&event));
                     }
                     Err(_) => report.undecodable += 1,
-                }
-                if let Some(topic0) = l.topics.first() {
-                    let prefix = [topic0[0], topic0[1], topic0[2], topic0[3]];
-                    kinds.entry((prefix, number)).or_insert((*topic0, 0)).1 += 1;
                 }
                 logs.push(names);
             }
@@ -387,23 +379,7 @@ fn index_range(
             batch.pend(address, tx.pos, &value);
         }
     }
-    for (&(_, block), &(topic0, count)) in &kinds {
-        batch.kind(
-            &topic0,
-            block,
-            u16::try_from(count)
-                .map_err(|_| IndexError::Overflow("logs of one kind in a block"))?,
-        );
-        report.kind += 1;
-    }
-    index.write(
-        batch,
-        &[
-            (Table::Acct, from, to),
-            (Table::Txh, from, to),
-            (Table::Kind, from, to),
-        ],
-    )?;
+    index.write(batch, &[(Table::Acct, from, to), (Table::Txh, from, to)])?;
     tracing::info!(
         from,
         to,

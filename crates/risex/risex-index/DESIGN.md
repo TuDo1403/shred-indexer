@@ -1,7 +1,7 @@
 # risex-index: design
 
 A RocksDB store of lookups over the event log: an account's transactions, the candidate positions of a
-transaction hash, the blocks of an event kind, the positions the reducer could not make exact, and each account's and
+transaction hash, the positions the reducer could not make exact, and each account's and
 market's margin inputs after each transaction (so an account's state at a point is read, not replayed). A builder
 fills it from the sealed segments; everything in it is derived and can be rebuilt. It stores no events (a position
 points into the log), indexes no open segment, writes no segment, anchor or snapshot, and answers no range outside a
@@ -20,8 +20,8 @@ secondary in `<log>/index/secondary-<pid>-<n>`.
 
 ## Tables and the build
 
-Eleven column families (`TABLES`): `acct` (user, block, tx: the account's log count, capped at 255), `addr`, `txh` (8
-bytes of the hash, block, tx), `kind` (4 bytes of topic0, block), `pend` (an address with no user id yet waits here),
+Ten column families (`TABLES`): `acct` (user, block, tx: the account's log count, capped at 255), `addr`, `txh` (8
+bytes of the hash, block, tx), `pend` (an address with no user id yet waits here),
 `inex` (the reason, 1 `TakerFlip`, 2 `IsolatedMakerCredit`, 3 `RestingGap`, is in the key), `cov` (per table, the builder
 version and the covered ranges), and the history tables `hacc`, `hleg`, `hmkt`, `hblk`: an entity's value after a
 position, written only where it differs from the last, so its value at a point is the newest entry at or before it.
@@ -49,12 +49,12 @@ then `progress` is called and `stop` looked at.
 
 - **RocksDB, not redb**: tables 4.5 times smaller; redb answered faster, and its reader could not open a file whose writer
   was killed (`docs/audit/2026-11-index-store.md`, section 1). `txh` has the position in its key, so two hashes sharing
-  a prefix are two keys; `kind` is one entry per block, since a per-log entry would outweigh the log.
+  a prefix are two keys. A `kind` table (the blocks of an event kind) had no reader and is gone; an old store's family is dropped at open.
 - **Addresses without a user id wait in `pend`**: refusing a segment until all older ones are indexed would make the
   index useless while a backfill runs newest first. Contracts, tokens, fee recipients, signers and access-manager
   members are not named (they could never resolve). A user id is never reused (`getOrRegister`, v0.1.30); the anchor
   seeding relies on it.
-- `index check` finds 0 differences between five tables and a log scan (`docs/audit/2026-11-index-store.md`, section
+- `index check` finds 0 differences between four tables and a log scan (`docs/audit/2026-11-index-store.md`, section
   4); `inex` is proven on a fixture only, as no mainnet data has produced an inexact mark.
 - **A failure of the replay pass is a warning**; only an engine error ends the build. A secondary keeps every file
   open, as it is told nothing when a compaction removes one; `refresh` takes `&mut self`, so a service locks its reader.

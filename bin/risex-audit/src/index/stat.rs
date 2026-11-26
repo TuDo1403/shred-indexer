@@ -5,10 +5,9 @@ use serde::Serialize;
 
 use super::{StatArgs, open};
 
-const COVERED: [(&str, Table); 4] = [
+const COVERED: [(&str, Table); 3] = [
     ("acct", Table::Acct),
     ("txh", Table::Txh),
-    ("kind", Table::Kind),
     ("inex", Table::Inex),
 ];
 

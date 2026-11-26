@@ -40,11 +40,6 @@ fn keys_round_trip_their_parts() {
     assert_eq!(&k[..8], &hash[..8]);
     assert_eq!(keys::txh_pos(&k), pos);
 
-    let topic = B256::repeat_byte(0x11);
-    let k = keys::kind(&topic, 9);
-    assert_eq!(&k[..4], &topic[..4]);
-    assert_eq!(keys::kind_block(&k), 9);
-
     let a = Address::repeat_byte(3);
     let k = keys::pend(&a, pos);
     assert_eq!(&k[..20], a.as_slice());

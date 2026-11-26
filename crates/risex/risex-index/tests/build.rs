@@ -192,18 +192,11 @@ fn one_entry_per_account_per_transaction() {
 }
 
 #[test]
-fn an_undecodable_log_counts_under_its_topic_only() {
+fn an_undecodable_log_names_nobody() {
     let dir = tempfile::tempdir().expect("tempdir");
     seal(dir.path(), &older());
     let report = run(dir.path());
     assert_eq!(report.undecodable, 1);
-    let index = open(dir.path());
-    assert_eq!(
-        index
-            .blocks_with(B256::repeat_byte(0x77), 10, 12, 10)
-            .expect("kind"),
-        vec![(12, 1)]
-    );
     let acct_entries = dump(dir.path()).iter().filter(|e| e.0 == "acct").count();
     assert_eq!(
         acct_entries, 2,
@@ -270,7 +263,7 @@ fn a_failed_segment_leaves_the_rest_exactly_covered_and_a_rerun_completes() {
         vec![(10, 12)]
     );
     assert!(matches!(
-        index.blocks_with(B256::repeat_byte(0x77), 10, 15, 10),
+        index.account_txs_in(5, 10, 15, None, false, 10),
         Err(risex_index::IndexError::NotCovered { block: 13, .. })
     ));
     drop(index);
@@ -289,7 +282,7 @@ fn a_new_builder_version_rebuilds_and_is_not_covered_meanwhile() {
 
     let mut reader = open(dir.path());
     assert_eq!(
-        reader.coverage(Table::Kind).expect("coverage"),
+        reader.coverage(Table::Txh).expect("coverage"),
         vec![(10, 12)]
     );
 
@@ -298,9 +291,9 @@ fn a_new_builder_version_rebuilds_and_is_not_covered_meanwhile() {
         Index::open_versioned(&dir.path().join("index"), BUILDER_VERSION + 1).expect("open");
     assert!(newer_builder.drop_stale().expect("drop"));
     reader.refresh().expect("refresh");
-    assert!(reader.coverage(Table::Kind).expect("coverage").is_empty());
+    assert!(reader.coverage(Table::Txh).expect("coverage").is_empty());
     assert!(matches!(
-        reader.blocks_with(B256::repeat_byte(0x77), 10, 12, 10),
+        reader.account_txs_in(5, 10, 12, None, false, 10),
         Err(risex_index::IndexError::NotCovered { .. })
     ));
     assert!(
@@ -316,12 +309,12 @@ fn a_new_builder_version_rebuilds_and_is_not_covered_meanwhile() {
     // The rebuilt tables are the newer version's: a reader of the old version does not trust them, and the
     // newer one does.
     assert_eq!(
-        reader.stored_version(Table::Kind).expect("version"),
+        reader.stored_version(Table::Txh).expect("version"),
         Some(BUILDER_VERSION + 1)
     );
-    assert!(reader.coverage(Table::Kind).expect("coverage").is_empty());
+    assert!(reader.coverage(Table::Txh).expect("coverage").is_empty());
     assert_eq!(
-        newer_builder.coverage(Table::Kind).expect("coverage"),
+        newer_builder.coverage(Table::Txh).expect("coverage"),
         vec![(10, 12)]
     );
 }
@@ -362,7 +355,7 @@ fn a_finished_build_leaves_every_table_in_files() {
     // A reader sees files and not the writer's memtables only after they were flushed: nothing is left to
     // replay from the write-ahead log when the builder stops.
     let index = open(dir.path());
-    for table in ["acct", "txh", "kind", "pend", "cov"] {
+    for table in ["acct", "txh", "pend", "cov"] {
         assert!(
             index.disk_bytes(table).expect("bytes") > 0,
             "{table} is not in a file"

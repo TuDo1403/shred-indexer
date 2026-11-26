@@ -4,7 +4,6 @@
 //! |---|---|
 //! | `acct` | user `u32`, block `u32`, tx `u16` |
 //! | `txh` | first 8 bytes of the transaction hash, block `u32`, tx `u16` |
-//! | `kind` | first 4 bytes of topic0, block `u32` |
 //! | `inex` | user `u32`, block `u32`, tx `u16`, market `u16`, reason `u8` |
 //! | `pend` | address (20 bytes), block `u32`, tx `u16` |
 //! | `hacc` | user `u32`, block `u32`, tx `u16` |
@@ -57,19 +56,6 @@ pub fn txh(hash: &B256, pos: Pos) -> [u8; 14] {
 /// The position of a `txh` key.
 pub fn txh_pos(key: &[u8]) -> Pos {
     tail_pos(key)
-}
-
-/// Key in `kind`.
-pub fn kind(topic0: &B256, block: u32) -> [u8; 8] {
-    let mut k = [0; 8];
-    k[..4].copy_from_slice(&topic0[..4]);
-    k[4..].copy_from_slice(&block.to_be_bytes());
-    k
-}
-
-/// The block of a `kind` key.
-pub fn kind_block(key: &[u8]) -> u32 {
-    u32::from_be_bytes([key[4], key[5], key[6], key[7]])
 }
 
 /// Key in `pend`.

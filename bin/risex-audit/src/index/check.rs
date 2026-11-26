@@ -28,8 +28,6 @@ pub struct Totals {
     pub pend: u64,
     /// `txh` entries.
     pub txh: u64,
-    /// `kind` entries.
-    pub kind: u64,
 }
 
 /// Result of `index check`.
@@ -47,8 +45,6 @@ pub struct CheckReport {
     pub hashes_checked: usize,
     /// Random hashes that were absent.
     pub absent_checked: usize,
-    /// Event kinds compared through `blocks_with`.
-    pub topics_checked: usize,
     /// How many things differed.
     pub difference_count: u64,
     /// The first of them.
@@ -131,7 +127,6 @@ struct Scan {
     acct: Vec<(u32, u32, u16, u8)>,
     pend: Vec<Pending>,
     txh: Vec<([u8; 8], u32, u16)>,
-    kind: HashMap<([u8; 4], u32), (B256, u32)>,
     blocks: u64,
 }
 
@@ -179,7 +174,6 @@ fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
         acct: Vec::new(),
         pend: Vec::new(),
         txh: Vec::new(),
-        kind: HashMap::new(),
         blocks: 0,
     };
     for &(from, to) in ranges {
@@ -197,12 +191,6 @@ fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
                 let mut per_user: HashMap<u32, u16> = HashMap::new();
                 let mut per_address: HashSet<Address> = HashSet::new();
                 for l in &tx.logs {
-                    if let Some(t0) = l.topics.first() {
-                        s.kind
-                            .entry(([t0[0], t0[1], t0[2], t0[3]], number))
-                            .or_insert((*t0, 0))
-                            .1 += 1;
-                    }
                     let mut names = Vec::new();
                     if let Ok(event) = decode_raw(&l.topics, &l.data) {
                         named(&event, &mut names);
@@ -258,13 +246,11 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     if ranges.is_empty() {
         bail!("the index covers nothing");
     }
-    for table in [Table::Txh, Table::Kind] {
-        if index.coverage(table)? != ranges {
-            diffs.add(format!(
-                "{table:?} covers {:?}, Acct {ranges:?}",
-                index.coverage(table)?
-            ));
-        }
+    if index.coverage(Table::Txh)? != ranges {
+        diffs.add(format!(
+            "Txh covers {:?}, Acct {ranges:?}",
+            index.coverage(Table::Txh)?
+        ));
     }
     let s = scan(&args.log, &ranges)?;
     for conflict in &s.conflicts {
@@ -321,21 +307,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         found_txh.push(((k[..8].try_into().unwrap_or([0; 8]), keys::txh_pos(k)), ()))
     })?;
     diffs.compare("txh", &expected_txh, &found_txh);
-
-    let mut expected_kind: Vec<(([u8; 4], u32), u16)> = s
-        .kind
-        .iter()
-        .map(|(k, (_, c))| (*k, u16::try_from(*c).unwrap_or(u16::MAX)))
-        .collect();
-    expected_kind.sort_unstable();
-    let mut found_kind = Vec::new();
-    index.visit("kind", |k, v| {
-        found_kind.push((
-            (k[..4].try_into().unwrap_or([0; 4]), keys::kind_block(k)),
-            u16::from_be_bytes([v[0], v[1]]),
-        ))
-    })?;
-    diffs.compare("kind", &expected_kind, &found_kind);
 
     // The queries, sampled.
     let mut rng = Rng(args.seed.max(1));
@@ -444,32 +415,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         }
     }
 
-    // Event kinds, over each covered range.
-    let mut topics: HashMap<[u8; 4], B256> = HashMap::new();
-    for ((prefix, _), (t0, _)) in &s.kind {
-        topics.entry(*prefix).or_insert(*t0);
-    }
-    for (&prefix, &topic0) in &topics {
-        let mut want: Vec<(u64, u16)> = s
-            .kind
-            .iter()
-            .filter(|((p, _), _)| *p == prefix)
-            .map(|((_, block), (_, c))| (u64::from(*block), u16::try_from(*c).unwrap_or(u16::MAX)))
-            .collect();
-        want.sort_unstable();
-        let mut got = Vec::new();
-        for &(from, to) in &ranges {
-            got.extend(index.blocks_with(topic0, from, to, usize::MAX)?);
-        }
-        if got != want {
-            diffs.add(format!(
-                "blocks_with({topic0}) returned {} blocks, the log has {}",
-                got.len(),
-                want.len()
-            ));
-        }
-    }
-
     Ok(CheckReport {
         blocks: s.blocks,
         expected: Totals {
@@ -477,19 +422,16 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
             addr: expected_addr.len() as u64,
             pend: expected_pend.len() as u64,
             txh: expected_txh.len() as u64,
-            kind: expected_kind.len() as u64,
         },
         found: Totals {
             acct: found_acct.len() as u64,
             addr: found_addr.len() as u64,
             pend: found_pend.len() as u64,
             txh: found_txh.len() as u64,
-            kind: found_kind.len() as u64,
         },
         accounts_checked: sample.len(),
         hashes_checked,
         absent_checked,
-        topics_checked: topics.len(),
         difference_count: diffs.count,
         differences: diffs.first,
     })

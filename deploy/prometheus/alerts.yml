@@ -79,10 +79,10 @@ groups:
         annotations:
           summary: "A periodic snapshot could not be written: check the disk space. The one before it stands."
       - alert: MonitorOverflows
-        expr: increase(shred_indexer_monitor_queue_overflows_total[10m]) + increase(shred_indexer_monitor_shard_overflows_total[10m]) + increase(shred_indexer_monitor_shard_resets_total[10m]) > 0
+        expr: increase(shred_indexer_monitor_queue_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_overflows_total{plugin="risk"}[10m]) + increase(shred_indexer_monitor_shard_resets_total{plugin="risk"}[10m]) > 0
         for: 5m
         annotations:
-          summary: "Plugin {{ $labels.plugin }} dropped updates or rebuilt a worker: its consumer or one of its workers is too slow."
+          summary: "The liquidation monitor dropped updates or rebuilt a shard: its consumer or a shard is too slow."
       - alert: MonitorDead
         expr: shred_indexer_monitor_dead == 1
         for: 1m

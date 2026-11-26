@@ -9,7 +9,7 @@ opens no thread, file or clock.
 |---|---|
 | `src/extract.rs` | `Risk: Plugin<D>` (`CRITICAL`: a dead worker ends the run), `RiskItem`, `RiskReport`, `figures`: the pending-thread half |
 | `src/consume.rs` | `RiskWorker: Worker` owning one `Shard`, `RiskOut` (a change or a unit of a full set: one line of `--monitor-out`) |
-| `src/plugin.rs` | `Publisher`, `Update`: what the reducer touched, as the updates a shard applies |
+| `src/publish.rs` | `Publisher`, `Update`: what the reducer touched, as the updates a shard applies |
 | `src/worker.rs`, `wake.rs` | `Shard`, `Change`: the records, the table, the unhealthy units; the wake filter |
 | `src/risk.rs`, `codec.rs` | `RiskRecord`, `MarketTable`, `verdicts`; `RiskItem: Codec`, the ring's bytes (`RING_ID` 0) |
 

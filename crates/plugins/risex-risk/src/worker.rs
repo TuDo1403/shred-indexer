@@ -6,7 +6,7 @@
 //! verdicts only through [`crate::verdicts`], which is the margin arithmetic the views use.
 
 use crate::{
-    plugin::Update,
+    publish::Update,
     risk::{LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from},
     wake::Wake,
 };

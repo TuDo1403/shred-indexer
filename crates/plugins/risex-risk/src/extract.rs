@@ -1,4 +1,4 @@
-//! The pending-thread half: the publisher (`plugin.rs`) behind the plugin contract.
+//! The pending-thread half: the publisher (`publish.rs`) behind the plugin contract.
 
 use std::cell::Cell;
 

@@ -12,7 +12,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use alloy::primitives::U256;
-use eyre::{Report, bail, ensure, eyre};
+use eyre::{bail, ensure, eyre};
 use risex_layout::{
     decode::signed,
     locate::Step,
@@ -229,6 +229,8 @@ impl Counters {
 
 /// What is known of one market's book between rounds.
 struct Run {
+    /// The position of the market's header in the list that was asked for.
+    at: usize,
     market: u16,
     book: Book,
     /// `dirtyLevelCount`, which is also the length of the dirty heap (`begin` checks it).
@@ -294,7 +296,7 @@ impl Run {
 }
 
 /// Starts the run of one market: its book on its grid, and the counters it must come to.
-fn begin(header: &BookHeader) -> eyre::Result<Run> {
+fn begin(at: usize, header: &BookHeader) -> eyre::Result<Run> {
     let market = header.market;
     let what = |name: &str| format!("market {market}'s book {name}");
     let book = Book::new(
@@ -313,6 +315,7 @@ fn begin(header: &BookHeader) -> eyre::Result<Run> {
         "market {market}: dirtyLevelCount is {dirty} and its heap lists {heap} ticks"
     );
     Ok(Run {
+        at,
         market,
         book,
         dirty,
@@ -387,39 +390,73 @@ fn level_path<'a>(ctx: &ImportCtx<'_>, market: u16, tick: u32, tail: &[Step<'a>]
     book_path(ctx, market, &[&head[..], tail].concat())
 }
 
-/// One read across the markets still being read: `paths` are the members one market's book is asked, and `apply`
-/// takes that market's values. A market whose `apply` fails is out of the later rounds, with why.
+/// The outcome of each market asked for, by the position of its header: `None` while it is being read.
+type Done = Vec<Option<eyre::Result<Book>>>;
+
+/// One read across the markets still being read, `per_read` of them at a time: `paths` are the members one market's
+/// book is asked, and `apply` takes that market's values. A market whose `apply` fails is out of the later rounds,
+/// and `done` says why. The read takes the paths as it goes, so only one market's are held at once.
 fn round<'a>(
     storage: &mut impl Storage,
     ctx: &ImportCtx<'_>,
-    (runs, failed): (&mut Vec<Run>, &mut Vec<(u16, Report)>),
+    (runs, done, per_read): (&mut Vec<Run>, &mut Done, usize),
     paths: impl Fn(&Run) -> Vec<Vec<Step<'a>>>,
     apply: impl Fn(&mut Run, &[U256]) -> eyre::Result<()>,
 ) -> eyre::Result<()> {
-    let asked: Vec<Vec<Vec<Step<'a>>>> = runs.iter().map(paths).collect();
-    let values = book_members(storage, ctx, asked.iter().flatten())?;
-    let mut from = 0;
-    let mut kept = Vec::with_capacity(runs.len());
-    for (mut run, asked) in std::mem::take(runs).into_iter().zip(&asked) {
-        let mine = &values[from..from + asked.len()];
-        from += asked.len();
-        match apply(&mut run, mine) {
-            Ok(()) => kept.push(run),
-            Err(error) => failed.push((run.market, error)),
+    let mut waiting = std::mem::take(runs);
+    while !waiting.is_empty() {
+        let group: Vec<Run> = waiting.drain(..per_read.min(waiting.len())).collect();
+        let mut counts = Vec::with_capacity(group.len());
+        let asked = group.iter().flat_map(|run| {
+            let asked = paths(run);
+            counts.push(asked.len());
+            asked
+        });
+        let values = book_members(storage, ctx, asked)?;
+        let mut rest = &values[..];
+        for (mut run, count) in group.into_iter().zip(counts) {
+            let (mine, after) = rest.split_at(count);
+            rest = after;
+            match apply(&mut run, mine) {
+                Ok(()) => runs.push(run),
+                Err(error) => done[run.at] = Some(Err(error)),
+            }
         }
     }
-    *runs = kept;
     Ok(())
 }
 
-/// The ids of the orders one market's bitmaps name, and the ticks of its dirty heap's keys. Slot `s` of side
-/// `side` of a user's bitmaps is the order `s << 33 | user << 1 | side`, and a key is `(matchSeq << 24) | tick`.
-fn scan<'a>(
-    run: &mut Run,
-    bitmaps: &[U256],
-    keys: impl Iterator<Item = &'a U256>,
-) -> eyre::Result<()> {
+/// The paths of every user's two bitmaps in a market, and then of its dirty heap's keys.
+fn scan_paths<'a>(ctx: &ImportCtx<'_>, run: &Run, users: u32) -> Vec<Vec<Step<'a>>> {
+    let bitmaps = (1..=users).flat_map(|user| {
+        ["buyBitmap", "sellBitmap"].map(|side| {
+            let tail = [
+                Step::Member("orderById"),
+                Step::Member("openOrdersByUserId"),
+                key(user.into()),
+                Step::Member(side),
+            ];
+            book_path(ctx, run.market, &tail)
+        })
+    });
+    let keys = (0..u64::from(run.dirty)).map(|i| {
+        let tail = [
+            Step::Member("queue"),
+            Step::Member("dirtyHeadHeap"),
+            Step::Member("keys"),
+            Step::Element(i),
+        ];
+        book_path(ctx, run.market, &tail)
+    });
+    bitmaps.chain(keys).collect()
+}
+
+/// The ids of the orders one market's bitmaps name, and the ticks of its dirty heap's keys, from the values of its
+/// `scan_paths`. Slot `s` of side `side` of a user's bitmaps is the order `s << 33 | user << 1 | side`, and a key is
+/// `(matchSeq << 24) | tick`.
+fn scan(run: &mut Run, values: &[U256], users: u32) -> eyre::Result<()> {
     let market = run.market;
+    let (bitmaps, keys) = values.split_at(2 * users as usize);
     for (user, sides) in (1u64..).zip(bitmaps.chunks_exact(2)) {
         for (side, bitmap) in sides.iter().enumerate() {
             let bitmap: u128 = narrow(*bitmap, format!("market {market} user {user}'s bitmap"))?;
@@ -437,61 +474,6 @@ fn scan<'a>(
     Ok(())
 }
 
-/// Every user's two bitmaps in every market, and the dirty heaps' keys: the round with the most slots. The
-/// markets go in groups of about one [`CHUNK`] of slots, so the paths and slots a group holds at once stay few.
-fn bitmaps(
-    storage: &mut impl Storage,
-    ctx: &ImportCtx<'_>,
-    users: u32,
-    (runs, failed): (&mut Vec<Run>, &mut Vec<(u16, Report)>),
-) -> eyre::Result<()> {
-    let per_group = (CHUNK / users.max(1) as usize).max(1);
-    let per_run = users as usize * 2;
-    let mut waiting = std::mem::take(runs);
-    while !waiting.is_empty() {
-        let group: Vec<Run> = waiting.drain(..per_group.min(waiting.len())).collect();
-        let bitmap_paths = group.iter().flat_map(|run| {
-            (1..=users).flat_map(move |user| {
-                ["buyBitmap", "sellBitmap"].map(|side| {
-                    let tail = [
-                        Step::Member("orderById"),
-                        Step::Member("openOrdersByUserId"),
-                        key(user.into()),
-                        Step::Member(side),
-                    ];
-                    book_path(ctx, run.market, &tail)
-                })
-            })
-        });
-        let key_paths = group.iter().flat_map(|run| {
-            (0..u64::from(run.dirty)).map(|i| {
-                let tail = [
-                    Step::Member("queue"),
-                    Step::Member("dirtyHeadHeap"),
-                    Step::Member("keys"),
-                    Step::Element(i),
-                ];
-                book_path(ctx, run.market, &tail)
-            })
-        });
-        let values = book_members(storage, ctx, bitmap_paths.chain(key_paths))?;
-        let (bitmap_values, key_values) = values.split_at(group.len() * per_run);
-        let mut keys = key_values.iter();
-        for (i, mut run) in group.into_iter().enumerate() {
-            let heap = keys.by_ref().take(run.dirty as usize);
-            match scan(
-                &mut run,
-                &bitmap_values[i * per_run..(i + 1) * per_run],
-                heap,
-            ) {
-                Ok(()) => runs.push(run),
-                Err(error) => failed.push((run.market, error)),
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The books of the markets of `headers` as storage holds them: a book for each market whose import holds, and for
 /// the others why it failed, in the order of `headers`. A storage error fails every market, and is the outer error.
 ///
@@ -502,23 +484,32 @@ pub fn import_books(
     users: u32,
     headers: &[BookHeader],
 ) -> eyre::Result<Vec<(u16, eyre::Result<Book>)>> {
-    let mut failed: Vec<(u16, Report)> = Vec::new();
+    let mut done: Done = headers.iter().map(|_| None).collect();
     let mut runs = Vec::with_capacity(headers.len());
-    for header in headers {
-        match begin(header) {
+    for (at, header) in headers.iter().enumerate() {
+        match begin(at, header) {
             Ok(run) => runs.push(run),
-            Err(error) => failed.push((header.market, error)),
+            Err(error) => done[at] = Some(Err(error)),
         }
     }
 
-    // 1. Every slot a user holds on either side, and the dirty heaps' ticks.
-    bitmaps(storage, ctx, users, (&mut runs, &mut failed))?;
+    // 1. Every slot a user holds on either side, and the dirty heaps' ticks: the round with the most slots, read for
+    // as many markets at a time as hold about one `CHUNK` of them. A user's two bitmaps are the halves of one word,
+    // so a market's are `users` slots (read once each), not twice that.
+    let per_read = (CHUNK / users as usize).max(1);
+    round(
+        storage,
+        ctx,
+        (&mut runs, &mut done, per_read),
+        |run| scan_paths(ctx, run, users),
+        |run, values| scan(run, values, users),
+    )?;
 
     // 2. The metadata of the orders the bitmaps name.
     round(
         storage,
         ctx,
-        (&mut runs, &mut failed),
+        (&mut runs, &mut done, usize::MAX),
         |run| order_paths(ctx, run.market, &run.ids),
         |run, values| {
             let orders = decode_orders(run.market, &run.ids, values)?;
@@ -541,7 +532,7 @@ pub fn import_books(
     round(
         storage,
         ctx,
-        (&mut runs, &mut failed),
+        (&mut runs, &mut done, usize::MAX),
         |run| {
             run.ticks
                 .iter()
@@ -562,7 +553,7 @@ pub fn import_books(
     round(
         storage,
         ctx,
-        (&mut runs, &mut failed),
+        (&mut runs, &mut done, usize::MAX),
         |run| {
             run.counters
                 .iter()
@@ -586,7 +577,7 @@ pub fn import_books(
     round(
         storage,
         ctx,
-        (&mut runs, &mut failed),
+        (&mut runs, &mut done, usize::MAX),
         |run| order_paths(ctx, run.market, &run.unnamed()),
         |run, values| {
             let unnamed = run.unnamed();
@@ -596,22 +587,13 @@ pub fn import_books(
         },
     )?;
 
-    let mut done: HashMap<u16, eyre::Result<Book>> = HashMap::new();
     for run in runs {
-        done.insert(run.market, run.finish());
+        let at = run.at;
+        done[at] = Some(run.finish());
     }
-    done.extend(
-        failed
-            .into_iter()
-            .map(|(market, error)| (market, Err(error))),
-    );
-    Ok(headers
-        .iter()
-        .map(|header| {
-            let book = done
-                .remove(&header.market)
-                .unwrap_or_else(|| Err(eyre!("market {}: no book was read", header.market)));
-            (header.market, book)
-        })
+    let unread = |market| Err(eyre!("market {market}: no book was read"));
+    let books = headers.iter().zip(done);
+    Ok(books
+        .map(|(header, book)| (header.market, book.unwrap_or_else(|| unread(header.market))))
         .collect())
 }

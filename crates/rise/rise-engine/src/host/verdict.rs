@@ -13,9 +13,8 @@
 //! slow. A worker falls that far behind by drops (and is rebuilt, with old commits still queued) or by one long
 //! delivery while flushes that send it nothing pass; its end then finds the cell refiled and is counted
 //! ([`Verdicts::late`]). The count is not complete: an end that loads the cell's flush just before the loop refiles
-//! the cell writes into the new flush's cell unseen, and no check after the write can tell it from an end that
-//! came first, short of a lock on the loop's path. The new flush's verdict may then read high, by a slow worker's
-//! end.
+//! the cell writes into the new flush's cell unseen, and no later check can tell it from an end that came first,
+//! short of a lock on the loop's path. The new flush's verdict may then read high.
 
 use std::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},

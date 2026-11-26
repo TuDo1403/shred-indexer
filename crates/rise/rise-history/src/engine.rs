@@ -277,6 +277,13 @@ impl<D: Dapp> History<D> {
                 path: path.clone(),
                 why: error.to_string(),
             })?;
+        // Anchors come from the file names, so a copied file would start the range with another block's state.
+        if header.block != range.anchor {
+            return Err(HistoryError::Anchor {
+                path,
+                why: format!("its header is of block {}", header.block),
+            });
+        }
         Ok(End {
             chain_id: header.chain_id,
             block: header.block,

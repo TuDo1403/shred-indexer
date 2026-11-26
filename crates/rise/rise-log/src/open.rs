@@ -239,7 +239,18 @@ impl OpenSegment {
         let mut bytes = Vec::new();
         self.file.seek(SeekFrom::Start(0))?;
         self.file.read_to_end(&mut bytes)?;
-        let (_, scan) = scan(&bytes)?;
+        let open_path = self.dir.join(crate::OPEN_FILE);
+        let (_, scan) = scan(&bytes).map_err(|e| e.at(&open_path))?;
+        // What the file holds now must be what was appended: the open file is removed once it is sealed.
+        if scan.range() != Some(range) || scan.end != bytes.len() {
+            return Err(damaged(format!(
+                "holds {:?} up to byte {} of {}, not the blocks {range:?} that were appended",
+                scan.range(),
+                scan.end,
+                bytes.len()
+            ))
+            .at(&open_path));
+        }
         let raw_len: usize = scan.records.iter().map(|(_, r)| r.len()).sum();
 
         let body = compress(
@@ -249,7 +260,7 @@ impl OpenSegment {
         )?;
 
         let path = write_sealed(&self.dir, &self.meta, range, raw_len as u64, &body)?;
-        fs::remove_file(self.dir.join(crate::OPEN_FILE))?;
+        fs::remove_file(open_path)?;
         sync_dir(&self.dir)?;
         Ok(path)
     }

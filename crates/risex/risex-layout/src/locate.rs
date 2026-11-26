@@ -1,7 +1,7 @@
 //! Finds the storage slot of a named field: the forward walk of the layout that [`crate::layout::name`] does
 //! backward. The verifier uses it to read a position or a balance out of a transaction's pre-state.
 
-use alloy::primitives::{Address, B256, U256, keccak256};
+use alloy::primitives::{Address, B256, U256, keccak256, uint};
 
 use crate::{layout::Layout, roots::Roots};
 
@@ -56,13 +56,11 @@ pub fn address_set_contains<E>(
     value: Address,
     mut word: impl FnMut(U256) -> Result<U256, E>,
 ) -> Result<bool, E> {
-    // The library refuses the zero address (its sentinel); no set holds it.
+    // The library stores the zero address as a sentinel word, so reading it here as an entry would be wrong.
     if value.is_zero() {
         return Ok(false);
     }
-    let root = U256::from_be_bytes(
-        keccak256([&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat()).0,
-    );
+    let root = set_root(set);
     let packed = word(root)?;
     // The low 96 bits, below the value of the 0th entry packed in the high 160.
     let length = packed & U256::from_limbs([u64::MAX, u32::MAX.into(), 0, 0]);
@@ -82,6 +80,67 @@ pub fn address_set_contains<E>(
     }
     let position = hashed(value.into_word(), root);
     Ok(!word(position)?.is_zero())
+}
+
+/// The root slot of the address set whose `_spacer` slot is `set`: `keccak256(set ‖ 0x978aab92)`, the library's seed.
+fn set_root(set: U256) -> U256 {
+    U256::from_be_bytes(
+        keccak256([&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat()).0,
+    )
+}
+
+/// The most values `address_set_values` accepts: a set of collateral tokens is a handful, and a length word that
+/// reads larger is a layout that does not match the deployment, not a set to read.
+const MAX_SET: u64 = 1_024;
+
+/// `uint72(bytes9(keccak256("_ZERO_SENTINEL")))`: how the library stores the zero address.
+const ZERO_SENTINEL: U256 = uint!(0xfbb67fda52d4bfb8bf_U256);
+
+/// Every value of the address set whose `_spacer` slot is `set`, in the order the library holds them. `words`
+/// reads the slots it is given and answers their words in order; it is called once for the root and the two slots
+/// after it, and once more for the rest of a set larger than three.
+///
+/// A set of up to three values keeps them in the high 160 bits of the root slot and the two after it, and a zero
+/// word ends the list; the low 96 bits of the root slot are zero. A larger set keeps twice its length there and
+/// its values in the slots from the root on, as the library's `values` reads them.
+pub fn address_set_values(
+    set: U256,
+    mut words: impl FnMut(&[U256]) -> eyre::Result<Vec<U256>>,
+) -> eyre::Result<Vec<Address>> {
+    let root = set_root(set);
+    let mut held = words(&[root, root + U256::from(1), root + U256::from(2)])?;
+    eyre::ensure!(
+        held.len() == 3,
+        "asked for 3 words of a set, got {}",
+        held.len()
+    );
+    let doubled: u128 = (held[0] & U256::from_limbs([u64::MAX, u32::MAX.into(), 0, 0])).to();
+    if doubled == 0 {
+        let used = held.iter().take_while(|word| !word.is_zero()).count();
+        held.truncate(used);
+    } else {
+        let length = (doubled >> 1) as u64;
+        eyre::ensure!(
+            length <= MAX_SET,
+            "the address set at {set:#x} claims {length} values: the layout and the deployment disagree"
+        );
+        if length > 3 {
+            let rest: Vec<U256> = (3..length).map(|i| root + U256::from(i)).collect();
+            held.extend(words(&rest)?);
+        }
+        held.truncate(length as usize);
+    }
+    Ok(held
+        .into_iter()
+        .map(|word| {
+            let value: U256 = word >> 96;
+            if value == ZERO_SENTINEL {
+                Address::ZERO
+            } else {
+                Address::from_word(value.into())
+            }
+        })
+        .collect())
 }
 
 /// Forward walk of the layout: namespace root, then members, mapping keys and array elements, to one value

@@ -8,7 +8,10 @@ use alloy::primitives::{Address, U256, address, uint};
 use risex_layout::{
     decode::decode_token_balance,
     layout::Layout,
-    locate::{Location, Step, address_set_contains, extract, locate, token_balance_slot},
+    locate::{
+        Location, Step, address_set_contains, address_set_values, extract, locate,
+        token_balance_slot,
+    },
     roots::Roots,
 };
 
@@ -186,4 +189,58 @@ fn a_larger_set_is_read_by_the_slot_of_the_values_position() {
         address_set_contains(set, Address::repeat_byte(8), &mut read),
         Ok(false)
     );
+}
+
+/// The values of a set are listed as the library's `values` lists them: an inline set ends at its first zero word, and
+/// a larger one keeps twice its length in the root word and its values in the slots from the root on.
+#[test]
+fn a_set_is_listed_whole_in_either_mode() {
+    let set = uint!(0x9225a2d8e25375b189f7676090bd6b2890860e3abde43b71ff154cb0823f4f00_U256);
+    let root = U256::from_be_bytes(
+        alloy::primitives::keccak256(
+            [&set.to_be_bytes::<32>()[..], &[0x97, 0x8a, 0xab, 0x92]].concat(),
+        )
+        .0,
+    );
+    let value = |n: u8| Address::repeat_byte(n);
+    let word = |n: u8| U256::from_be_slice(value(n).as_slice()) << 96;
+    let list = |words: &std::collections::BTreeMap<U256, U256>, asked: &mut Vec<usize>| {
+        address_set_values(set, |slots| {
+            asked.push(slots.len());
+            Ok(slots
+                .iter()
+                .map(|slot| words.get(slot).copied().unwrap_or_default())
+                .collect())
+        })
+    };
+    let mut words = std::collections::BTreeMap::new();
+    let mut asked = Vec::new();
+    assert_eq!(list(&words, &mut asked).unwrap(), Vec::<Address>::new());
+    words.insert(root, word(1));
+    words.insert(root + U256::from(1), word(2));
+    // The third slot is empty, so the fourth word is not part of the set.
+    words.insert(root + U256::from(3), word(9));
+    assert_eq!(list(&words, &mut asked).unwrap(), [value(1), value(2)]);
+    assert_eq!(asked, [3, 3], "an inline set is one read");
+
+    // Five values: twice the length in the low bits of the root word, which also holds the first value.
+    words.insert(root, word(1) | U256::from(10));
+    words.insert(root + U256::from(2), word(3));
+    words.insert(root + U256::from(3), word(4));
+    words.insert(root + U256::from(4), word(5));
+    asked.clear();
+    assert_eq!(
+        list(&words, &mut asked).unwrap(),
+        [value(1), value(2), value(3), value(4), value(5)]
+    );
+    assert_eq!(asked, [3, 2], "the rest of a larger set is one more read");
+
+    // The zero address is stored as a sentinel.
+    words.insert(root + U256::from(2), uint!(0xfbb67fda52d4bfb8bf_U256) << 96);
+    assert_eq!(list(&words, &mut asked).unwrap()[2], Address::ZERO);
+
+    // A length no set has is a layout that does not match the deployment.
+    words.insert(root, U256::from(u64::MAX));
+    let error = format!("{:#}", list(&words, &mut asked).unwrap_err());
+    assert!(error.contains("disagree"), "{error}");
 }

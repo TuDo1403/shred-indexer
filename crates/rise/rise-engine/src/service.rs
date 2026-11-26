@@ -109,7 +109,7 @@ impl DataDir {
 
 /// What the process is doing, as `/healthz` and the metrics say it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub enum Phase {
+pub enum ServicePhase {
     /// Deciding how to begin.
     #[default]
     Starting,
@@ -131,7 +131,7 @@ pub enum Phase {
 pub struct Service {
     /// Which contracts the reducer implements: the build-info label before a run has a status of its own.
     contracts_label: Arc<str>,
-    phase: Mutex<Phase>,
+    phase: Mutex<ServicePhase>,
     status: Mutex<Option<Arc<Status>>>,
     reimports: AtomicU64,
     index_passes: AtomicU64,
@@ -154,7 +154,7 @@ impl Service {
     }
 
     /// The phase now.
-    pub fn phase(&self) -> Phase {
+    pub fn phase(&self) -> ServicePhase {
         self.phase.lock().map(|p| p.clone()).unwrap_or_default()
     }
 
@@ -196,8 +196,8 @@ impl Service {
     pub fn figures(&self) -> ServiceFigures {
         let phase = self.phase();
         ServiceFigures {
-            importing: u64::from(matches!(phase, Phase::Importing { .. })),
-            parked: u64::from(matches!(phase, Phase::Parked(_))),
+            importing: u64::from(matches!(phase, ServicePhase::Importing { .. })),
+            parked: u64::from(matches!(phase, ServicePhase::Parked(_))),
             reimports: self.reimports(),
             index_passes: self.index_passes.load(Ordering::Relaxed),
             index_failures: self.index_failures.load(Ordering::Relaxed),
@@ -206,7 +206,7 @@ impl Service {
     }
 
     /// Says what the process is doing now.
-    pub fn set_phase(&self, phase: Phase) {
+    pub fn set_phase(&self, phase: ServicePhase) {
         if let Ok(mut slot) = self.phase.lock() {
             *slot = phase;
         }
@@ -316,7 +316,7 @@ async fn decide<E: Engine>(
 /// Stays up, saying `why`, until told to stop.
 async fn park(service: &Service, signals: &watch::Receiver<u32>, why: String) -> u8 {
     error!(%why, "parked: the service stays up and runs nothing");
-    service.set_phase(Phase::Parked(why));
+    service.set_phase(ServicePhase::Parked(why));
     counted(signals.clone(), 1).await;
     info!("told to stop while parked");
     0
@@ -339,7 +339,7 @@ async fn import<E: Engine>(
     signals: &watch::Receiver<u32>,
     reimport: bool,
 ) -> Imported<<E::Dapp as Dapp>::State> {
-    service.set_phase(Phase::Importing { reimport });
+    service.set_phase(ServicePhase::Importing { reimport });
     tokio::select! {
         result = engine.import() => match result {
             Ok(start) => Imported::Start(Box::new(start)),
@@ -371,7 +371,7 @@ pub async fn serve<E: Engine>(
         if *signals.borrow() > 0 {
             return Ok(0);
         }
-        service.set_phase(Phase::Starting);
+        service.set_phase(ServicePhase::Starting);
         // The decision may replay a long log on a blocking thread: a signal does not wait for it. The thread is
         // left behind; `main` ends the process.
         let decided = tokio::select! {
@@ -434,7 +434,7 @@ pub async fn serve<E: Engine>(
                 return Ok(park(service, &signals, why).await);
             }
         };
-        service.set_phase(Phase::Running);
+        service.set_phase(ServicePhase::Running);
         let report = engine.run(start, signals.clone()).await?;
         if let Some(stopped) = report.stopped_on() {
             error!(block = stopped.block, tx = %stopped.tx_hash, cause = %stopped.cause, "the run stopped on a cause");

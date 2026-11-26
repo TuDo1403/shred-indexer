@@ -17,7 +17,7 @@ use tracing::warn;
 
 use crate::{
     metrics::render,
-    service::{Phase, Service},
+    service::{Service, ServicePhase},
     status::{Health, Limits, Snapshot, Status},
 };
 
@@ -156,12 +156,12 @@ fn answer_service(request: &Request, service: &Service, limits: &Limits) -> Answ
             ("200 OK", PROMETHEUS, render(&snapshot))
         }
         Request::Get(path) if path == "/healthz" => match service.phase() {
-            Phase::Starting => (
+            ServicePhase::Starting => (
                 NOT_READY,
                 TEXT,
                 "starting: choosing the starting state\n".into(),
             ),
-            Phase::Importing { reimport } => {
+            ServicePhase::Importing { reimport } => {
                 let why = if reimport {
                     " (after a stop on a cause)"
                 } else {
@@ -173,8 +173,8 @@ fn answer_service(request: &Request, service: &Service, limits: &Limits) -> Answ
                     format!("importing the chain's state{why}\n"),
                 )
             }
-            Phase::Parked(why) => (NOT_READY, TEXT, format!("parked: {why}\n")),
-            Phase::Running => service.status().map_or_else(
+            ServicePhase::Parked(why) => (NOT_READY, TEXT, format!("parked: {why}\n")),
+            ServicePhase::Running => service.status().map_or_else(
                 || ("200 OK", TEXT, "starting: 0 blocks behind\n".to_owned()),
                 |status| health_answer(status.read().health(limits)),
             ),

@@ -21,7 +21,7 @@ use rise_engine::{
     phase::Event,
     progress::Progress,
     serve::serve_service,
-    service::{Phase, Service},
+    service::{Service, ServicePhase},
     status::{Limits as HealthLimits, Status, Ticked},
 };
 use rise_log::{LoggedBlock, Meta, OpenSegment};
@@ -102,11 +102,19 @@ fn ticked() -> Ticked {
 async fn livez_answers_in_every_phase_and_healthz_says_which() {
     let service = Arc::new(Service::default());
     let addr = listening(&service).await;
-    let parked = Phase::Parked("stopped on a cause at block 7: no user id".into());
+    let parked = ServicePhase::Parked("stopped on a cause at block 7: no user id".into());
     for (phase, code, says) in [
-        (Phase::Starting, "503", "starting"),
-        (Phase::Importing { reimport: false }, "503", "importing"),
-        (Phase::Importing { reimport: true }, "503", "importing"),
+        (ServicePhase::Starting, "503", "starting"),
+        (
+            ServicePhase::Importing { reimport: false },
+            "503",
+            "importing",
+        ),
+        (
+            ServicePhase::Importing { reimport: true },
+            "503",
+            "importing",
+        ),
         (
             parked,
             "503",
@@ -125,7 +133,7 @@ async fn livez_answers_in_every_phase_and_healthz_says_which() {
     // Running: the run's own verdict, as today: starting while it catches up, ok once it follows.
     let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
     service.attach(Arc::clone(&status));
-    service.set_phase(Phase::Running);
+    service.set_phase(ServicePhase::Running);
     let (health, body) = get(addr, "/healthz").await;
     assert!(
         health.contains(" 200 ") && body.starts_with("starting"),
@@ -169,10 +177,10 @@ async fn metrics_say_the_phase_and_count_what_the_process_did() {
     ] {
         assert_eq!(value(&text, name), 0, "{name}");
     }
-    service.set_phase(Phase::Importing { reimport: true });
+    service.set_phase(ServicePhase::Importing { reimport: true });
     let (_, text) = get(addr, "/metrics").await;
     assert_eq!(value(&text, "shred_indexer_importing"), 1);
-    service.set_phase(Phase::Parked("x".into()));
+    service.set_phase(ServicePhase::Parked("x".into()));
     let (_, text) = get(addr, "/metrics").await;
     assert_eq!(value(&text, "shred_indexer_parked"), 1);
     assert_eq!(value(&text, "shred_indexer_importing"), 0);
@@ -184,7 +192,7 @@ async fn metrics_say_the_phase_and_count_what_the_process_did() {
 async fn the_build_info_names_the_contracts_before_a_run_attaches() {
     let service = Arc::new(Service::new("v0.1.31"));
     let addr = listening(&service).await;
-    service.set_phase(Phase::Importing { reimport: false });
+    service.set_phase(ServicePhase::Importing { reimport: false });
     let (_, text) = get(addr, "/metrics").await;
     assert!(text.contains("contracts_tag=\"v0.1.31\"} 1"), "{text}");
 }

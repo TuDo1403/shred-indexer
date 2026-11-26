@@ -21,7 +21,7 @@ use common::{
 use rise_engine::{
     recovery::{Begin, Budget, Policy, begin},
     run::RunPaths,
-    service::{DataDir, Engine, Phase, Service, counted, serve},
+    service::{DataDir, Engine, Service, ServicePhase, counted, serve},
 };
 use rise_history::{Stop, record_stop};
 use rise_source::Block;
@@ -340,7 +340,7 @@ async fn start_of_many(
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(20)).await;
-                if matches!(service.phase(), Phase::Parked(_)) {
+                if matches!(service.phase(), ServicePhase::Parked(_)) {
                     if let Some(look) = look.lock().unwrap().take() {
                         look(&service);
                     }
@@ -405,7 +405,7 @@ async fn a_planted_cause_parks_and_stays_up() {
     )
     .await;
     assert_eq!(code, 0, "a parked service ends on the signal, cleanly");
-    let Some(Phase::Parked(why)) = seen.lock().unwrap().take() else {
+    let Some(ServicePhase::Parked(why)) = seen.lock().unwrap().take() else {
         panic!("not parked")
     };
     assert!(why.contains("no user id") && why.contains("101"), "{why}");
@@ -518,7 +518,7 @@ async fn a_directory_with_a_log_and_no_state_is_not_imported_over() {
     assert_eq!(code, 0);
     assert!(run.imports.lock().unwrap().is_empty());
     assert!(run.runs.lock().unwrap().is_empty());
-    assert!(matches!(run.service.phase(), Phase::Parked(_)));
+    assert!(matches!(run.service.phase(), ServicePhase::Parked(_)));
 }
 
 /// An engine whose import never finishes, for the signal that comes during one.
@@ -555,7 +555,7 @@ async fn a_signal_during_an_import_ends_the_service_at_once() {
     let data = DataDir(dir.path().to_owned());
     let watcher = Arc::clone(&service);
     tokio::spawn(async move {
-        while watcher.phase() != (Phase::Importing { reimport: false }) {
+        while watcher.phase() != (ServicePhase::Importing { reimport: false }) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         signal.send_modify(|n| *n += 1);

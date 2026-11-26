@@ -21,7 +21,7 @@ pass, on the machine at hand, for looking at a change while working, not for dec
 
 ## 2. The gate (CI, every pull request)
 
-`crates/dev/risex-gate` holds seventeen cases (`crates/dev/risex-gate/DESIGN.md`), each a whole pass over a committed input on one thread. Two
+`crates/dev/risex-gate` holds eighteen cases (`crates/dev/risex-gate/DESIGN.md`), each a whole pass over a committed input on one thread (`host_shred` on several: its allocations are not exact). Two
 counters, run on the merge base and on the head in one job, with the state's hash seeds fixed (`--cfg gate_fixed_hash`):
 
 - **Instructions** (`gungraun`, Valgrind, Linux only): immune to the load of the runner.

@@ -1,6 +1,6 @@
 # risex-gate: design
 
-The seventeen cases the speed gate counts (`docs/benchmarking.md`; the thresholds and where they come from are
+The eighteen cases the speed gate counts (`docs/benchmarking.md`; the thresholds and where they come from are
 in `docs/audit/2026-11-gates.md`). Wall-clock time cannot be gated on a shared runner, so each case is counted
 twice, and `scripts/check-gate.sh` compares the merge base with the head:
 
@@ -35,6 +35,7 @@ plugin's `note` and `extract` a thousand rounds over the fixture's start state, 
 | `drift_extract` | `risex-drift`'s `time` and `extract`: a record of `State::prices` for every market |
 | `delist_extract` | `risex-delist`'s `note` of a transaction with no delisting in it, and `extract`: no record |
 | `limits_extract` | `risex-limits`'s `extract`: the manager's TVL summed and the derived one computed, no record |
+| `host_shred` | the fixture through `rise_engine::host::Host`: risk at one shard (a direct call) and the five keepers (a thread each), lossless, to the end of the run. Several threads: the allocations are not exact (`allocs_stable: false`) |
 
 ## Invariants
 
@@ -48,7 +49,7 @@ plugin's `note` and `extract` a thousand rounds over the fixture's start state, 
 
 ## Decisions and limits
 
-- **The event-name table is built on first look-up**; `blocks()` builds it before any pass, so no case pays for it.
+- **The event-name table is built on first look-up**; `blocks()` builds it first, so no case pays for it.
 - **The gate hashes with a fixed seed** (`--cfg gate_fixed_hash`, set by `scripts/gate-run.sh`; production seeds its maps at
   random), so one build counts the same on every run and the gate compares the merge base with the head within the spreads
   of `scripts/gate-thresholds.json` (measured before the seed was fixed, so looser than needed).

@@ -4172,6 +4172,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "gungraun",
+ "rise-engine",
  "rise-feed",
  "rise-order",
  "rise-plugin",

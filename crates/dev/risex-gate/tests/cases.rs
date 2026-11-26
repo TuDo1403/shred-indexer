@@ -6,8 +6,8 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 
 use rise_feed::Step;
 use risex_gate::{
-    CASES, DelistExtract, DriftExtract, FeedReplay, FundingExtract, LimitsExtract, MonitorReplay,
-    Reduce, StaleExtract,
+    CASES, DelistExtract, DriftExtract, FeedReplay, FundingExtract, HostPass, LimitsExtract,
+    MonitorReplay, Reduce, StaleExtract,
 };
 use risex_risk::Verdict;
 use risex_state::margin::Health;
@@ -15,7 +15,7 @@ use risex_views::{sweep, unhealthy};
 
 #[test]
 fn every_case_runs_to_completion() {
-    assert_eq!(CASES.len(), 17);
+    assert_eq!(CASES.len(), 18);
     for case in CASES {
         let mut data = (case.setup)();
         (case.run)(&mut *data);
@@ -155,6 +155,25 @@ fn the_limits_case_sums_a_tvl_and_extracts_nothing() {
     assert!(case.tvl().is_some_and(|tvl| !tvl.is_zero()));
     assert_eq!(case.round(), 0);
     assert_eq!(case.round(), 0);
+}
+
+/// The host case runs the fixture through risk (a direct call) and the five keepers (a thread each) and loses
+/// nothing: it ends in the state `reduce_all` ends in, with every thread whole and every frame taken.
+#[test]
+fn the_host_case_ends_in_the_end_state_with_every_thread_whole() {
+    let mut pass = HostPass::new();
+    pass.run();
+    let report = pass.report.as_ref().unwrap();
+    assert_eq!((report.panicked, report.shards_dead), (0, 0), "{report:?}");
+    assert_eq!((report.shard_overflows, report.queue_overflows), (0, 0));
+    assert_eq!(report.plugins.len(), 6);
+    assert!(report.flushes > 100, "{} flushes", report.flushes);
+    let mut reduce = Reduce::all();
+    reduce.run();
+    assert!(
+        pass.state() == &reduce.state,
+        "the host case's state differs from reduce_all's"
+    );
 }
 
 /// One line per case from one run of the counting binary: `(allocs, bytes)` by name.

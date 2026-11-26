@@ -1,4 +1,4 @@
-//! The seventeen cases of the speed gate (`DESIGN.md`).
+//! The eighteen cases of the speed gate (`DESIGN.md`).
 //!
 //! Each case is a whole pass over a committed input, on one thread. `setup` builds everything the pass
 //! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
@@ -9,6 +9,7 @@
 
 mod count;
 mod delist;
+mod host;
 mod limits;
 
 use std::{
@@ -47,6 +48,7 @@ use risex_views::{At, sweep, unhealthy};
 
 pub use count::{Counting, counts};
 pub use delist::DelistExtract;
+pub use host::HostPass;
 pub use limits::LimitsExtract;
 
 /// A gate case.
@@ -600,7 +602,7 @@ fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {
     data.downcast_mut().expect("a case is run on its own setup")
 }
 
-/// The gate's seventeen cases, in the order of the gate's tables.
+/// The gate's eighteen cases, in the order of the gate's tables.
 pub const CASES: &[Case] = &[
     Case {
         name: "reduce_all",
@@ -740,5 +742,10 @@ pub const CASES: &[Case] = &[
         name: "limits_extract",
         setup: || Box::new(LimitsExtract::new()),
         run: |data| downcast::<LimitsExtract>(data).run(),
+    },
+    Case {
+        name: "host_shred",
+        setup: || Box::new(HostPass::new()),
+        run: |data| downcast::<HostPass>(data).run(),
     },
 ];

@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs::{self, File},
-    os::unix::fs::FileExt,
+    os::unix::fs::{DirEntryExt, FileExt},
     path::{Path, PathBuf},
 };
 
@@ -31,6 +31,8 @@ struct Seg {
     kind: Kind,
     /// The contracts label of the segment's header.
     contracts: String,
+    /// The inode of a sealed file when it was listed; 0 for the open file.
+    ino: u64,
 }
 
 /// The segments of a log directory. Readers never write: the open segment is read up to its last whole
@@ -58,6 +60,15 @@ fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
 /// which reads every segment's head and the open file. A name that does not parse is not a sealed segment.
 /// A log without a `segments` directory has none.
 pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
+    Ok(sealed_entries(dir)?
+        .into_iter()
+        .map(|(named, _)| named)
+        .collect())
+}
+
+/// [`sealed_names`] with each file's inode, which the directory entry carries: a name rewritten by a rename
+/// has another one, so a reader can tell a replaced file from the one it listed, at no syscall.
+fn sealed_entries(dir: &Path) -> Result<Vec<((u64, u64), u64)>, LogError> {
     let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -65,8 +76,9 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
     };
     let mut names = Vec::new();
     for entry in entries {
-        if let Some(named) = entry?.file_name().to_str().and_then(parse_sealed_name) {
-            names.push(named);
+        let entry = entry?;
+        if let Some(named) = entry.file_name().to_str().and_then(parse_sealed_name) {
+            names.push((named, entry.ino()));
         }
     }
     names.sort_unstable();
@@ -158,7 +170,7 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
 }
 
 /// The sealed segment at `path`, named for the range `named`, from its head.
-fn sealed_head(path: &Path, named: (u64, u64)) -> Result<Seg, LogError> {
+fn sealed_head(path: &Path, named: (u64, u64), ino: u64) -> Result<Seg, LogError> {
     let head = read_head(path)?;
     if (head.first, head.last) != named {
         return Err(LogError::Damaged {
@@ -175,6 +187,7 @@ fn sealed_head(path: &Path, named: (u64, u64)) -> Result<Seg, LogError> {
         path: path.to_path_buf(),
         kind: Kind::Sealed,
         contracts: head.meta.contracts,
+        ino,
     })
 }
 
@@ -193,9 +206,9 @@ impl Reader {
         Self::list(dir, &[], true)
     }
 
-    /// The listing of the same directory now. A sealed segment is never modified (a range written twice
-    /// has the same blocks), so the heads of the names this reader already lists are reused and only new
-    /// names are read: a refresh of 19,000 segments opens none of them. The open file is read again.
+    /// The listing of the same directory now. A sealed file is never modified in place, only replaced by
+    /// a rename (which gives it a new inode, and the new head, label included, is read), so the heads of the
+    /// files this reader already lists are reused and only new or replaced ones are read: a refresh of 19,000 segments opens none of them. The open file is read again.
     pub fn refresh(&self) -> Result<Self, LogError> {
         Self::list(&self.dir, &self.segs, false).map(|(reader, _)| reader)
     }
@@ -207,15 +220,15 @@ impl Reader {
             .map(|s| ((s.first, s.last), s))
             .collect();
         let (mut segs, mut skipped) = (Vec::new(), Vec::new());
-        for named in sealed_names(dir)? {
-            if let Some(seg) = known.get(&named) {
+        for (named, ino) in sealed_entries(dir)? {
+            if let Some(seg) = known.get(&named).filter(|s| s.ino == ino) {
                 segs.push((*seg).clone());
                 continue;
             }
             let path = dir
                 .join(crate::SEGMENTS_DIR)
                 .join(sealed_name(named.0, named.1));
-            match sealed_head(&path, named) {
+            match sealed_head(&path, named, ino) {
                 Ok(seg) => segs.push(seg),
                 Err(LogError::Damaged { .. }) if lenient => {
                     skipped.push(path);
@@ -231,6 +244,7 @@ impl Reader {
                 path: open,
                 kind: Kind::Open,
                 contracts: meta.contracts,
+                ino: 0,
             });
         }
         segs.sort_by_key(|s| (s.first, s.last));

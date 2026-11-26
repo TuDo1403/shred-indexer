@@ -70,6 +70,28 @@ fn a_refresh_reuses_the_heads_of_sealed_segments_it_has_listed() {
     assert_eq!(again.sealed(), [(0, 9), (10, 19)]);
 }
 
+/// A file renamed over a listed name (a repair under another label) is a new file: a refresh reads its head.
+#[test]
+fn a_refresh_reads_the_head_of_a_sealed_file_replaced_under_the_same_name() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 0, 9);
+    let reader = Reader::open(dir.path()).unwrap();
+    assert_eq!(reader.coverage_of(&["other"]), []);
+    let other = tempfile::tempdir().unwrap();
+    let relabelled = rise_log::Meta {
+        contracts: "other".into(),
+        ..meta()
+    };
+    let blocks: Vec<_> = (0..=9).map(block).collect();
+    rise_log::write_segment(other.path(), &relabelled, &blocks, 3).unwrap();
+    std::fs::rename(
+        other.path().join("segments/0-9.rxl"),
+        dir.path().join("segments/0-9.rxl"),
+    )
+    .unwrap();
+    assert_eq!(reader.refresh().unwrap().coverage_of(&["other"]), [(0, 9)]);
+}
+
 /// The backfill's listing leaves a damaged sealed segment out and names it; every other reader is an error.
 #[test]
 fn a_lenient_listing_names_the_damaged_sealed_segments_it_leaves_out() {

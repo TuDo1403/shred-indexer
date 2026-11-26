@@ -39,6 +39,10 @@ pub struct Publisher {
     /// The rows last published.
     table: MarketTable,
     shapes: Vec<Option<Shape>>,
+    /// The state's time at the last comparison of every market's row, if there was one since the last rollback:
+    /// the marks are a function of the state's time and the oracle, so while neither has moved since, a
+    /// comparison finds nothing.
+    compared_at: Option<u64>,
     /// What was published since the last seal: a rollback publishes it again from the restored state.
     /// By the block of the transaction that published them: a seal confirms the blocks up to it, and pending
     /// is routinely ahead, so what it published for later blocks must still be published again by a rollback.
@@ -104,6 +108,7 @@ impl Publisher {
         for id in ids {
             self.sync_market(state, id);
         }
+        self.compared_at = Some(state.now());
         // Nothing since a seal that a rollback would have to publish again.
         self.markets_since_seal.clear();
     }
@@ -175,9 +180,7 @@ impl Publisher {
         // The block's time moves every market's mark, and an oracle written as a whole names no market: look at
         // all of them. A feed write names the markets bound to it.
         if self.noted.oracle {
-            for (market, _) in state.markets() {
-                self.publish_checked(state, market, &mut users, out);
-            }
+            self.compare_all(state, &mut users, out);
         } else {
             // A batch names a market many times.
             self.noted.markets.sort_unstable();
@@ -194,19 +197,30 @@ impl Publisher {
         self.any_noted = false;
     }
 
-    /// The pending state's time moved: the marks of every market are looked at, as are the accounts of any market
-    /// whose shape changed. What was noted and not flushed is published first, as the caller should have done
-    /// (free when none is noted).
+    /// The pending state's time moved, or is about to be sealed: the marks of every market are looked at, as are
+    /// the accounts of any market whose shape changed, unless the first transaction of the block already did at
+    /// this time. What was noted and not flushed is published first, as the caller should have done (free when
+    /// none is noted).
     pub fn time_moved(&mut self, state: &State, out: &mut Vec<RiskItem>) {
         debug_assert!(!self.any_noted, "the time moves with notes not flushed");
         self.flush(state, out);
+        if self.compared_at == Some(state.now()) {
+            return;
+        }
         let mut users = std::mem::take(&mut self.users);
         users.clear();
-        for (market, _) in state.markets() {
-            self.publish_checked(state, market, &mut users, out);
-        }
+        self.compare_all(state, &mut users, out);
         self.publish_users(state, &mut users, out);
         self.users = users;
+    }
+
+    /// Compares the row of every market with the last published, and adds to `users` the holders of those whose
+    /// shape changed.
+    fn compare_all(&mut self, state: &State, users: &mut Vec<u32>, out: &mut Vec<RiskItem>) {
+        for (market, _) in state.markets() {
+            self.publish_checked(state, market, users, out);
+        }
+        self.compared_at = Some(state.now());
     }
 
     /// A block was sealed: nothing published before it need be published again by a rollback.
@@ -234,6 +248,8 @@ impl Publisher {
             markets.extend(state.markets().map(|(market, _)| market));
         }
         self.any_noted = false;
+        // The restored state is another time and oracle than the one last compared.
+        self.compared_at = None;
         // Ascending and once each, as the sets this was before.
         markets.sort_unstable();
         markets.dedup();

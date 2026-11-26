@@ -200,3 +200,28 @@ fn a_rollback_republishes_each_user_touched_since_the_seal_once() {
     let again = items(|out| publisher.rolled_back(&sealed, out));
     assert!(record_users(&again).is_empty());
 }
+
+/// A block's first transaction already looked at every market at the block's time, so the seal looks at none; a
+/// rollback puts back a state of another time, and the next time move looks at every market again.
+#[test]
+fn a_seal_after_a_transaction_of_the_block_compares_no_market_again() {
+    let (mut s, mut publisher) = published();
+    let sealed = s.clone();
+    s.begin_block(NOW + 200);
+    s.set_balance(USDC, USER, i(90 * W));
+    note(&mut publisher, &mut s, 1);
+    publisher.flush(&s, &mut Vec::new());
+    let compared = publisher.rows_compared();
+    assert!(compared > 0, "the first transaction looks at every market");
+    publisher.time_moved(&s, &mut Vec::new());
+    assert_eq!(publisher.rows_compared(), compared, "nothing moved since");
+    publisher.rolled_back(&sealed, &mut Vec::new());
+    publisher.time_moved(&sealed, &mut Vec::new());
+    assert!(publisher.rows_compared() > compared, "a rollback forgets");
+    // A block with no transaction has a time nobody looked at.
+    let mut next = sealed.clone();
+    next.begin_block(NOW + 400);
+    let before = publisher.rows_compared();
+    publisher.time_moved(&next, &mut Vec::new());
+    assert!(publisher.rows_compared() > before);
+}

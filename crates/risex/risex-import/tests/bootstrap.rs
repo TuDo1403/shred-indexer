@@ -118,29 +118,77 @@ impl Fixture {
             U256::from(MARKETS),
         );
         for market in 1..=MARKETS {
-            for (name, value) in [
-                ("quote", U256::from_be_slice(TOKEN.as_slice())),
-                ("maxLeverage", U256::from(20)),
-                ("maintenanceMarginFactor", U256::from(40)),
-                ("stepSize", U256::from(1_000)),
-                ("stepPrice", U256::from(10)),
-            ] {
-                f.put(
-                    C.perps_manager,
-                    PERPS_MARKET,
-                    &[
-                        Step::Member("marketById"),
-                        key(market.into()),
-                        Step::Member("config"),
-                        Step::Member(name),
-                    ],
-                    value,
-                );
-            }
-            f.put_book(market, &["queue", "config", "stepSize"], 1_000);
-            f.put_book(market, &["queue", "config", "stepPrice"], 10);
+            f.put_market(market);
         }
         f
+    }
+
+    /// Market `market`'s config, and an empty book on the same grid.
+    fn put_market(&mut self, market: u16) {
+        for (name, value) in [
+            ("quote", U256::from_be_slice(TOKEN.as_slice())),
+            ("maxLeverage", U256::from(20)),
+            ("maintenanceMarginFactor", U256::from(40)),
+            ("stepSize", U256::from(1_000)),
+            ("stepPrice", U256::from(10)),
+        ] {
+            self.put(
+                C.perps_manager,
+                PERPS_MARKET,
+                &[
+                    Step::Member("marketById"),
+                    key(market.into()),
+                    Step::Member("config"),
+                    Step::Member(name),
+                ],
+                value,
+            );
+        }
+        self.put_book(market, &["queue", "config", "stepSize"], 1_000);
+        self.put_book(market, &["queue", "config", "stepPrice"], 10);
+    }
+
+    /// The order `id` (slot 0) of `market` resting at `tick` as entry `index` of its level: its metadata, and its bit
+    /// in its owner's bitmap when `named`.
+    fn put_order(&mut self, (market, id): (u16, u64), (tick, index): (u32, u64), named: bool) {
+        let order = |name| {
+            [
+                Step::Member("orderById"),
+                Step::Member("metadataByOrderId"),
+                key(id),
+                Step::Member(name),
+            ]
+        };
+        for (name, value) in [
+            ("sizeSteps", 5),
+            ("tick", tick.into()),
+            ("seqId", index + 1),
+            ("claimedStepsPlusOne", 1),
+        ] {
+            self.put_book_at(market, &order(name), value);
+        }
+        if named {
+            let side = if id & 1 == 0 {
+                "buyBitmap"
+            } else {
+                "sellBitmap"
+            };
+            let bitmap = [
+                Step::Member("orderById"),
+                Step::Member("openOrdersByUserId"),
+                key(id >> 1),
+                Step::Member(side),
+            ];
+            self.put_book_at(market, &bitmap, 1);
+        }
+        let level = [
+            Step::Member("queue"),
+            Step::Member("tickLevel"),
+            key(tick.into()),
+        ];
+        let ids = |tail| [&level[..], &[Step::Member("orderIds"), tail]].concat();
+        self.put_book_at(market, &ids(Step::Element(index)), id);
+        self.put_book_at(market, &ids(Step::Length), index + 1);
     }
 
     fn slot(&self, namespace: &str, path: &[Step<'_>]) -> U256 {
@@ -836,7 +884,9 @@ fn a_user_counter_no_registry_has_is_refused_before_it_is_read_through() {
     );
 }
 
-/// The calls the orders manager is asked in: one set of rounds for every book, not one for each.
+/// The calls the orders manager is asked in: one set of rounds for every book, not one for each: the headers, the
+/// bitmaps, the metadata of the orders they name, the levels' counters, their entries, and the metadata of the
+/// entries no bitmap named.
 #[test]
 fn the_books_of_all_markets_are_read_in_the_same_rounds() {
     let rounds = |markets: u16| {
@@ -847,19 +897,80 @@ fn the_books_of_all_markets_are_read_in_the_same_rounds() {
             &[Step::Member("marketCount")],
             U256::from(markets),
         );
+        // An order the bitmaps name and one only its level's queue names: every round has words to read.
+        for market in 1..=markets {
+            f.put_order((market, 2), (100, 0), true);
+            f.put_order((market, 4), (100, 1), false);
+        }
         let mut storage = Recording {
             inner: MapStorage(f.map.0.clone()),
             asked: Vec::new(),
             calls: Vec::new(),
         };
-        f.import_from(&mut storage).unwrap();
+        let (state, _) = f.import_from(&mut storage).unwrap();
+        assert!(
+            (1..=markets).all(|market| state.book(market).is_some()),
+            "every book is read whole"
+        );
         storage
             .calls
             .iter()
             .filter(|contract| **contract == C.orders_manager)
             .count()
     };
-    assert_eq!(rounds(1), rounds(2));
+    assert_eq!((rounds(1), rounds(2)), (6, 6));
+}
+
+/// A market that fails leaves the rounds, and the markets after it are still read from their own words: market 1
+/// fails in the third round, market 2 in the second, and market 3, behind both, is read whole.
+#[test]
+fn markets_that_fail_in_different_rounds_leave_the_others_their_own_words() {
+    let mut f = Fixture::new();
+    f.put_market(3);
+    f.put(
+        C.perps_manager,
+        PERPS_MARKET,
+        &[Step::Member("marketCount")],
+        U256::from(3),
+    );
+    let level = [Step::Member("queue"), Step::Member("tickLevel"), key(100)];
+    f.put_order((1, 2), (100, 0), true);
+    f.put_book_at(
+        1,
+        &[&level[..], &[Step::Member("orderIds"), Step::Length]].concat(),
+        1 << 40,
+    );
+    f.put_order((2, 2), (100, 0), true);
+    f.put_book_at(
+        2,
+        &[
+            Step::Member("orderById"),
+            Step::Member("metadataByOrderId"),
+            key(2),
+            Step::Member("sizeSteps"),
+        ],
+        0,
+    );
+    f.put_order((3, 2), (100, 0), true);
+    f.put_order((3, 6), (100, 1), true);
+    let (state, report) = f.import();
+    let failed: Vec<(u16, bool)> = report
+        .books_failed
+        .iter()
+        .map(|(market, why)| {
+            (
+                *market,
+                why.contains("disagree") || why.contains("no metadata"),
+            )
+        })
+        .collect();
+    assert_eq!(failed, [(1, true), (2, true)], "{:?}", report.books_failed);
+    assert_eq!(report.books, 1);
+    assert_eq!(
+        state.book(3).unwrap().level(100).unwrap().entries,
+        [2, 6],
+        "market 3's words"
+    );
 }
 
 /// A storage that fails once the books are being read.

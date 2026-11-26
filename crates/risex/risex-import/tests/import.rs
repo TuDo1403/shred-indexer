@@ -776,8 +776,44 @@ fn several_orders_without_metadata_name_the_lowest_id() {
     f.put(&mut map, &metadata(A2, "sizeSteps"), 0);
     f.put(&mut map, &metadata(D, "sizeSteps"), 0);
     let lowest = format!("{:#x}", A2.0.min(D.0));
-    for _ in 0..5 {
+    // The map order differs from one import to the next: the first order found is the lowest one in 1 try of 2^40.
+    for _ in 0..40 {
         let error = f.import(&mut map).unwrap_err().to_string();
         assert!(error.contains(&lowest), "{error}");
     }
+}
+
+/// Two words of one level that no deployment holds apart: a segment head and tail further than any level has
+/// pending. The import fails the book, and does not ask for the millions of segments between them.
+#[test]
+fn a_level_with_more_pending_segments_than_a_level_holds_fails_its_book() {
+    let (f, book) = (Fixture::new(), small_book());
+    let mut map = f.write(&book, 3);
+    let at = [&tick_level(100)[..], &[Step::Member("segmentTail")]].concat();
+    f.put(&mut map, &at, 1 << 21);
+    let error = format!("{:#}", f.import(&mut map).unwrap_err());
+    assert!(
+        error.contains("market 1 tick 100") && error.contains("pending segments"),
+        "{error}"
+    );
+}
+
+/// The dirty heap's positions are 16 bits wide: a length past 65,535 is a word read from the wrong slot, and the
+/// book fails before the import asks for its keys.
+#[test]
+fn a_dirty_heap_longer_than_the_contract_allows_fails_its_book() {
+    let (f, book) = (Fixture::new(), small_book());
+    let mut map = f.write(&book, 3);
+    let at = [
+        Step::Member("queue"),
+        Step::Member("dirtyHeadHeap"),
+        Step::Member("keys"),
+        Step::Length,
+    ];
+    f.put(&mut map, &at, 70_000);
+    let error = format!("{:#}", f.import(&mut map).unwrap_err());
+    assert!(
+        error.contains("the dirty heap claims 70000 ticks"),
+        "{error}"
+    );
 }

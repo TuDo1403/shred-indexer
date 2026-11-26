@@ -1,0 +1,212 @@
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+
+use alloy::{
+    primitives::{Address, Log, U256},
+    sol_types::SolEvent,
+};
+use risex_abi::RisexEvents::DepositedCollateral;
+use risex_config::Emitters;
+use serde_json::json;
+
+use super::{Checker, Field, apply_frames, key};
+use crate::{
+    ctx::TOKEN,
+    layout::Layout,
+    locate::{Step, locate},
+    resolve::Roots,
+};
+use risex_state::state::{Contracts, State};
+
+const ALICE: Address = Address::repeat_byte(0xaa);
+const T: Address = Address::repeat_byte(0x70);
+
+fn contracts() -> Contracts {
+    let c = Address::repeat_byte;
+    Contracts {
+        perps_manager: c(1),
+        orders_manager: c(2),
+        collateral_manager: c(3),
+        collateral_limit_keeper: c(9),
+        fee_manager: c(4),
+        funding: c(5),
+        account_registry: c(6),
+        oracle: c(7),
+        stork: c(8),
+    }
+}
+
+fn start() -> State {
+    let mut state = State::new(contracts());
+    state.register(ALICE, 9);
+    state.set_token_decimals(T, 6);
+    state
+}
+
+fn inputs() -> (Roots, Layout, Emitters) {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit");
+    (
+        Roots::load(Path::new(&format!("{dir}/roots.toml"))).unwrap(),
+        Layout::load(Path::new(&format!("{dir}/layout/layout.json"))).unwrap(),
+        Emitters::empty(),
+    )
+}
+
+/// Alice (user 9) deposits 5 tokens.
+fn deposit() -> Log {
+    let event = DepositedCollateral {
+        payer: ALICE,
+        receiver: ALICE,
+        token: T,
+        amount: U256::from(5_000_000),
+    };
+    Log {
+        address: contracts().collateral_manager,
+        data: event.encode_log_data(),
+    }
+}
+
+/// The shred of block `block`, index `idx`, as the node sends it: the first shred of block 101 holds the
+/// deposit and lists `words` of the collateral manager; any other holds nothing.
+fn shred(words: &[(U256, U256)], block: u64, idx: u32) -> serde_json::Value {
+    let mut shred = json!({
+        "blockNumber": block, "blockTimestamp": 1_000, "shredIdx": idx, "transactions": [],
+    });
+    if (block, idx) == (101, 0) {
+        let log = deposit();
+        let storage: serde_json::Map<_, _> = words
+            .iter()
+            .map(|(slot, word)| (format!("{slot:#x}"), json!(format!("{word:#x}"))))
+            .collect();
+        shred["transactions"] = json!([{
+            "transaction": {"hash": format!("0x{}", "11".repeat(32)), "input": "0x"},
+            "receipt": {"status": "0x1", "logs": [{
+                "address": log.address,
+                "topics": log.data.topics(),
+                "data": log.data.data,
+            }]},
+        }]);
+        shred["stateChanges"] = json!({
+            format!("{:#x}", contracts().collateral_manager): {"storage": storage},
+        });
+    }
+    shred
+}
+
+/// The frame line `record` writes for that shred.
+fn frame(words: &[(U256, U256)], block: u64, idx: u32) -> String {
+    json!({"params": {"result": shred(words, block, idx)}}).to_string()
+}
+
+/// Applies the first shred of block 101, listing `words`.
+fn apply(checker: &mut Checker<'_>, words: &[(U256, U256)]) {
+    let text = shred(words, 101, 0).to_string();
+    checker
+        .shred(&serde_json::from_str(&text).unwrap())
+        .unwrap();
+}
+
+/// A broken recording is not a pass: a frame that is not JSON before the last line, or a shred that does not
+/// follow, leaves part of it unchecked.
+#[test]
+fn a_broken_recording_fails() {
+    let i = inputs();
+    let (slot, word) = alice_balance(&i.0, &i.1);
+    let good = frame(&[(slot, word)], 101, 0);
+    let run = |text: &str| {
+        let mut c = checker(&i);
+        assert!(apply_frames(&mut c, text, (101, 0)).unwrap());
+        c.finish().0
+    };
+    assert!(!run(&format!("{good}\n")).failed());
+    // The recorder was stopped in the middle of its last line.
+    assert!(!run(&format!("{good}\n{{\"params\":{{\"res")).failed());
+    // A garbled line with a frame after it.
+    let report = run(&format!("{good}\nnot json\n{}\n", frame(&[], 101, 1)));
+    assert_eq!(report.unparsed, 1);
+    assert!(report.failed());
+    // A gap in the shred indexes ends the run.
+    let report = run(&format!("{good}\n{}\n", frame(&[], 101, 5)));
+    assert!(report.stopped.is_some() && report.failed());
+}
+
+/// The slot of Alice's balance and the word the reducer holds after the deposit.
+fn alice_balance(roots: &Roots, layout: &Layout) -> (U256, U256) {
+    let path = [Step::Member("balance"), Step::Key(T.into_word()), key(9)];
+    let at = locate(roots, layout, TOKEN, &path).unwrap();
+    let mut state = start();
+    state.apply_tx(&[deposit()]);
+    (at.slot, state.balance(T, 9).into_raw())
+}
+
+fn checker<'a>(i: &'a (Roots, Layout, Emitters)) -> Checker<'a> {
+    Checker::new(start(), 100, &i.0, &i.1, &i.2)
+}
+
+/// Every member of every kind of field has a place in the layout: a member that has none is never compared.
+#[test]
+fn the_layout_places_every_member() {
+    let i = inputs();
+    let mut c = checker(&i);
+    let fields = [
+        (Field::Position(1, 9), 6),
+        (Field::Gaps(1, 9), 2),
+        (Field::Balance(T, 9), 1),
+        (Field::OpenInterest(1), 1),
+    ];
+    for (field, members) in fields {
+        assert_eq!(c.members(field).len(), members, "{field:?}");
+    }
+    assert_eq!(c.report.fields_unlocated, 0);
+}
+
+#[test]
+fn words_equal_to_the_state_differ_in_nothing() {
+    let i = inputs();
+    let (slot, word) = alice_balance(&i.0, &i.1);
+    let mut c = checker(&i);
+    apply(&mut c, &[(slot, word)]);
+    let (report, diffs, _) = c.finish();
+    assert_eq!(report.fields_compared, 1, "{report:?}");
+    assert_eq!(report.fields_different, 0, "{report:?}");
+    assert_eq!(report.fields_unlisted_changed, 0, "{report:?}");
+    assert!(diffs.is_empty());
+}
+
+#[test]
+fn a_wrong_word_is_one_named_difference() {
+    let i = inputs();
+    let (slot, word) = alice_balance(&i.0, &i.1);
+    let mut c = checker(&i);
+    apply(&mut c, &[(slot, word + U256::from(1))]);
+    let (report, diffs, _) = c.finish();
+    assert_eq!(report.fields_different, 1, "{report:?}");
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(
+        (diffs[0].field.as_str(), diffs[0].kind.as_str()),
+        ("balance", "different")
+    );
+}
+
+#[test]
+fn a_changed_field_the_shred_does_not_list_is_found() {
+    let i = inputs();
+    let mut c = checker(&i);
+    apply(&mut c, &[]);
+    let (report, diffs, _) = c.finish();
+    assert_eq!(report.fields_unlisted_changed, 1, "{report:?}");
+    assert_eq!(diffs[0].kind, "unlisted");
+}
+
+#[test]
+fn a_slot_no_field_reaches_is_counted() {
+    let i = inputs();
+    let (slot, word) = alice_balance(&i.0, &i.1);
+    let mut c = checker(&i);
+    let stray = (U256::from(0x1234_5678_u64), U256::from(1));
+    apply(&mut c, &[(slot, word), stray]);
+    let (report, _, _) = c.finish();
+    assert_eq!(report.slots_not_attributed, 1, "{report:?}");
+    assert_eq!(report.fields_different, 0, "{report:?}");
+}

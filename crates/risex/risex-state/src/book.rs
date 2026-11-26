@@ -5,7 +5,7 @@
 //! steps. A taker fill writes nothing per maker: which order was filled is derived from FIFO prefix sums
 //! against the level's live frontier (Q§1.9).
 
-mod derived;
+pub(crate) mod derived;
 mod orders;
 mod query;
 mod settle;

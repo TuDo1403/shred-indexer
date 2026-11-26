@@ -14,7 +14,7 @@ use alloy::primitives::{Address, B256, I256, U256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::HashMap;
+use crate::{HashMap, book::derived::Derived};
 
 /// The contracts whose events the reducer acts on. An event from any other emitter is ignored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -159,6 +159,10 @@ pub struct State {
     /// of the account from storage falls back on when the slot was not written. Not state, like `touch`.
     #[serde(skip)]
     pub(crate) forgotten: Report<Vec<(u16, u32, Gaps)>>,
+    /// Each user's candidate markets, built when first asked (see [`State::user_markets`]). Derived: not
+    /// encoded, not compared, and a clone starts without it.
+    #[serde(skip)]
+    pub(crate) user_markets: Derived<HashMap<u32, Vec<u16>>>,
 }
 
 impl State {
@@ -192,6 +196,7 @@ impl State {
             opened_markets: Vec::new(),
             touch: Report::default(),
             forgotten: Report::default(),
+            user_markets: Derived::default(),
         }
     }
 
@@ -331,7 +336,44 @@ impl State {
     /// Gives a market an order-book mirror, seeded as of the state's block.
     pub fn set_book(&mut self, market: u16, book: Book) {
         self.touch_market(market);
+        if let Some(by_user) = self.user_markets.built_mut() {
+            for owner in book.owners() {
+                note(by_user, owner, market);
+            }
+        }
         self.books.insert(market, book);
+    }
+    /// The markets where `user` may have a position with a size or a resting order, ascending: a candidate
+    /// list for a caller that would otherwise ask every market. It is a superset. A market is added when a
+    /// position of the user is written there or an order of the user rests there, and is not removed when the
+    /// position closes, the order is gone or the book is dropped, so a market in it may hold neither: the
+    /// caller checks [`State::position`] and the book, for these few markets and not for all of them. A
+    /// market the user never had anything in is never in it.
+    ///
+    /// Built from the positions and the books when first asked (one pass), then kept by the writes that add a
+    /// market. Derived: not encoded or compared, and a clone starts without it.
+    pub fn user_markets(&self, user: u32) -> &[u16] {
+        self.user_markets
+            .get_or_build(|| {
+                let mut by_user: HashMap<u32, Vec<u16>> = HashMap::default();
+                for &(market, user) in self.positions.keys() {
+                    note(&mut by_user, user, market);
+                }
+                for (&market, book) in &self.books {
+                    for owner in book.owners() {
+                        note(&mut by_user, owner, market);
+                    }
+                }
+                by_user
+            })
+            .get(&user)
+            .map_or(&[][..], Vec::as_slice)
+    }
+    /// Keeps [`State::user_markets`] right for an order that rested.
+    pub(crate) fn note_user_market(&mut self, market: u16, user: u32) {
+        if let Some(by_user) = self.user_markets.built_mut() {
+            note(by_user, user, market);
+        }
     }
     /// The market's order-book mirror. `None` if it was never set, or was dropped after an error.
     pub fn book(&self, market: u16) -> Option<&Book> {
@@ -372,11 +414,13 @@ impl State {
     /// Every position write goes through here or [`State::position_mut`], so that it is reported.
     pub(crate) fn write_position(&mut self, market: u16, user: u32, p: Position) {
         self.touch_user(user);
+        self.note_user_market(market, user);
         self.positions.insert((market, user), p);
     }
     /// The position to change in place, stored flat if there is none.
     pub(crate) fn position_mut(&mut self, market: u16, user: u32) -> &mut Position {
         self.touch_user(user);
+        self.note_user_market(market, user);
         self.positions.entry((market, user)).or_default()
     }
     /// Marks the Isolated position's margin balance unknown, or known again.
@@ -591,5 +635,13 @@ impl State {
     /// The price of the market's mark feed at the current block's timestamp (see [`Oracle::external_mark`]).
     pub fn external_mark(&self, market: u16) -> Option<U256> {
         self.oracle.external_mark(market, self.now)
+    }
+}
+
+/// Adds `market` to `user`'s ascending list in `by_user`, once.
+fn note(by_user: &mut HashMap<u32, Vec<u16>>, user: u32, market: u16) {
+    let markets = by_user.entry(user).or_default();
+    if let Err(at) = markets.binary_search(&market) {
+        markets.insert(at, market);
     }
 }

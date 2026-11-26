@@ -1,5 +1,5 @@
-//! A value derived from a book's levels and orders, which the book builds when it is first asked for and then
-//! keeps right (or drops, to be built again).
+//! A value derived from a book's levels and orders (or from the state's, for `State::user_markets`), which is
+//! built when it is first asked for and then kept right (or dropped, to be built again).
 //!
 //! It is not state: not encoded, not compared, and a clone starts without it. Two such values exist: each
 //! maker's pending fills (`query.rs`: dropped by every change that can alter the settlement walk) and each
@@ -14,7 +14,7 @@ use std::sync::{
 /// See the module's documentation. `OnceLock` so that a value is built from a shared reference, by the first
 /// of several threads that read the state.
 #[derive(Debug)]
-pub(super) struct Derived<T> {
+pub(crate) struct Derived<T> {
     value: OnceLock<T>,
     builds: AtomicU32,
 }
@@ -30,7 +30,7 @@ impl<T> Default for Derived<T> {
 
 impl<T> Derived<T> {
     /// The value, built by `build` if it is not there.
-    pub(super) fn get_or_build(&self, build: impl FnOnce() -> T) -> &T {
+    pub(crate) fn get_or_build(&self, build: impl FnOnce() -> T) -> &T {
         self.value.get_or_init(|| {
             self.builds.fetch_add(1, Ordering::Relaxed);
             build()
@@ -38,17 +38,17 @@ impl<T> Derived<T> {
     }
 
     /// The value to keep right, if it was built.
-    pub(super) fn built_mut(&mut self) -> Option<&mut T> {
+    pub(crate) fn built_mut(&mut self) -> Option<&mut T> {
         self.value.get_mut()
     }
 
     /// Whether the value was built and not dropped since.
-    pub(super) fn is_built(&self) -> bool {
+    pub(crate) fn is_built(&self) -> bool {
         self.value.get().is_some()
     }
 
     /// Drops the value: the next question builds it again.
-    pub(super) fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         // Most of the time there is nothing to drop: a test costs less than moving the lock out.
         if self.is_built() {
             self.value.take();
@@ -57,7 +57,7 @@ impl<T> Derived<T> {
 
     /// How many times the value was built. For tests and metrics: it says whether a change was seen as one
     /// that alters the value.
-    pub(super) fn builds(&self) -> u32 {
+    pub(crate) fn builds(&self) -> u32 {
         self.builds.load(Ordering::Relaxed)
     }
 }

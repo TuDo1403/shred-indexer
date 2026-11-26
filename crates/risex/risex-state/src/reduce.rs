@@ -727,6 +727,9 @@ impl State {
             }
             Ok(id.is_resting() || !segments.is_empty())
         })?;
+        if booked.is_some() && id.is_resting() {
+            self.note_user_market(e.marketId, id.owner());
+        }
         // The rate the contract charged, which it formed under the same `int16` bound: the event
         // carries the base rate. Checked here too, for a market without a book.
         let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)

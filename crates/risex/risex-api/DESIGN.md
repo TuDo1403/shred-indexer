@@ -27,9 +27,10 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
   covers. A range outside them is `NotCovered` with the ranges that are; a part of the log neither the index
   nor the open segment answers for (the builder is behind) is listed in the answer as a gap. Every answer says
   which block it is as of.
-- **A request sees one set.** `Source::refresh` reopens the log reader, `History` and the stops, catches the
-  index reader up (under a lock held for that call only) and swaps the new set in whole; a request keeps its
-  `View` to the end, so a refresh never gives it a mix. The owner calls `refresh` every `Limits::refresh_every`.
+- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up in place, then
+  swaps in a new log reader, `History` and stops whole; a request keeps its `View` and takes the index lock for one
+  call at a time, so it may read an index newer than its set for a refresh's length. The index only grows between
+  refreshes; after a drop, a request that planned under the old coverage is `Internal` and asked again on a new set.
 - **Absence is proven only inside coverage.** A hash the covered ranges do not hold is `NotFound { covered }`;
   an address no registration resolves is `NotFound { pending }`.
 - **A page repeats nothing and skips nothing**, also when it goes from the tail into the index and when the open
@@ -40,10 +41,11 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 - **The plan of a timeline.** Covered = the index's `acct` coverage intersected with the sealed segments the
   reader lists; the tail = the open segment; gaps = blocks the log holds that neither covers. A page walks the
   pieces newest (or oldest) first.
-- **The tail is read from the log with the builder's naming rule** (`named`, registrations first), because the
-  index covers sealed segments only. It is rebuilt when the open segment grows or the index covers more; an
-  address registered in a sealed segment the builder has not indexed is unresolved in it, which the gaps say.
-  It is decoded whole per refresh that changes it (up to 1,000 blocks), outside the cache's byte budget.
+- **The tail is read from the log with the builder's naming rule** (`risex_index::tx_accounts`, registrations first),
+  because the index covers sealed segments only, and when a request needs it: a piece of the timeline in the open
+  segment, an address the index lacks, a hash it misses. It is read whole (up to 1,000 blocks, outside the cache's
+  budget) with no lock held, again when the segment grows or the index covers more, and not kept after a drop. An
+  address registered in a sealed segment not indexed yet is unresolved in it, which the gaps say.
 - **Bounds.** A page is at most `page_max`. A request decompresses at most `cold_segments_per_request` segments
   the cache lacks, then returns its page with a cursor (`partial`). Decompressing or building the tail takes one
   of `heavy_concurrency` permits and waits for it while the request has time (`Timeout`), so a burst of cold pages
@@ -54,6 +56,5 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
   anchor block, in the open segment, where a market has no book (a view lists every such market as a leg) or
   where the account has no record (only a replay tells an empty account from an unknown one). A block with no
   state is `NotCovered` listing the ranges that have state.
-- A transaction's logs are those the log keeps (the tracked contracts'); the chain's other logs are not here.
-- Tests: `tests/source.rs` (tail, cursors, coverage, gaps, state four ways, caps, refresh in flight, timeout,
-  permits, no file written) and `tests/cache.rs`.
+- A transaction's logs are those the log keeps (the tracked contracts'). Tests: `tests/source.rs`, `tests/tail.rs` (when
+  the open segment is read) and `tests/cache.rs`.

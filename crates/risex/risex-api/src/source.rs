@@ -1,7 +1,7 @@
 //! [`Source`]: the three read-only handles, swapped whole on refresh, and the three questions asked of them.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fmt::Display,
     path::PathBuf,
     sync::{
@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use alloy::primitives::B256;
+use alloy::primitives::{Address, B256};
 use rise_history::HistoryError;
 use rise_log::{LogError, LoggedBlock};
 use risex_index::{
@@ -38,8 +38,8 @@ pub(crate) fn index_error(e: IndexError) -> ApiError {
     internal(e)
 }
 
-/// The log, the index and the state engine, for requests. Handles are reopened by [`Self::refresh`] and
-/// swapped in whole, so a request sees one consistent set from start to end.
+/// The log, the index and the state engine, for requests. The files' handles are reopened by [`Self::refresh`]
+/// and swapped in whole, so a request sees one set of them from start to end; the index is shared (DESIGN.md).
 #[derive(Debug)]
 pub struct Source {
     shared: Arc<Shared>,
@@ -252,6 +252,17 @@ pub struct View {
     set: Arc<Set>,
 }
 
+/// What of the piece `from..=to` a page asks for: its part inside the request's range, or `None` when that is
+/// empty or the piece lies wholly behind the cursor (an earlier page visited it).
+fn asked((from, to): (u64, u64), (lo, hi): (u64, u64), q: &PageQuery) -> Option<(u64, u64)> {
+    let (from, to) = (from.max(lo), to.min(hi));
+    let behind = q.cursor.is_some_and(|c| {
+        let at = u64::from(c.block);
+        (q.newest_first && at < from) || (!q.newest_first && at > to)
+    });
+    (from <= to && !behind).then_some((from, to))
+}
+
 const fn table_name(table: Table) -> &'static str {
     match table {
         Table::Acct => "acct",
@@ -298,10 +309,30 @@ impl View {
         if let Some(tail) = cached(self)? {
             return Ok(Some(tail));
         }
-        // Built with no lock held, so a request that waits for a permit blocks nobody else; two requests that
-        // both missed may both build, which the permits bound.
+        // No lock is held while the segment is read, so a request that waits for a permit blocks nobody else: the
+        // index lock is taken for the lookup of addresses, one call. Two requests that both missed may both
+        // build, which the permits bound.
         work.heavy_wait()?;
-        let tail = Arc::new(Tail::build(&self.set.reader, &*self.index()?, range)?);
+        let lookup = |addresses: &[Address]| {
+            let index = self.index()?;
+            let mut found = HashMap::new();
+            for &a in addresses {
+                if let Some(user) = index.user_of(a).map_err(index_error)? {
+                    found.insert(a, user);
+                }
+            }
+            Ok(found)
+        };
+        let tail = Arc::new(Tail::build(&self.set.reader, range, &lookup)?);
+        // The addresses were resolved against the index as it is now. A drop that took coverage this request
+        // counted on while the segment was read leaves them unresolved: the request fails (it is asked again
+        // on a new set) and the tail is not kept under the old coverage.
+        let now = self.index()?.coverage(Table::Acct).map_err(index_error)?;
+        if !subtract(&plan.indexed, &now).is_empty() {
+            return Err(internal(
+                "the index lost ranges while the open segment was read",
+            ));
+        }
         *self.shared.tail.lock().map_err(internal)? = Some((key, Arc::clone(&tail)));
         Ok(Some(tail))
     }
@@ -443,8 +474,25 @@ impl View {
         {
             return Err(not_covered(u64::from(c.block)));
         }
-        let tail = self.tail(&plan, &mut work)?;
-        let user = self.user_of(id, &plan, tail.as_deref())?;
+        let known = match id {
+            AccountId::User(0) => {
+                return Err(ApiError::BadRequest("user ids start at 1".to_owned()));
+            }
+            AccountId::User(user) => Ok(user),
+            AccountId::Address(a) => self.index()?.user_of(a).map_err(index_error)?.ok_or(a),
+        };
+        // The open segment is read only for what needs it: a piece of the timeline that lies in it, or an
+        // address that no sealed segment registered.
+        let reads_tail = plan.tail.is_some_and(|r| asked(r, (lo, hi), &q).is_some());
+        let tail = if known.is_err() || reads_tail {
+            self.tail(&plan, &mut work)?
+        } else {
+            None
+        };
+        let user = match known {
+            Ok(user) => user,
+            Err(address) => self.unregistered(address, &plan, tail.as_deref())?,
+        };
         let found = self.positions(user, &q, (lo, hi), &plan, tail.as_deref(), limit + 1)?;
         let more = found.len() > limit;
         let mut items = Vec::new();
@@ -483,28 +531,27 @@ impl View {
         })
     }
 
-    /// The user an account id names: a user id as given, an address through the index or the open segment.
-    fn user_of(&self, id: AccountId, plan: &Plan, tail: Option<&Tail>) -> Result<u32, ApiError> {
-        match id {
-            AccountId::User(0) => Err(ApiError::BadRequest("user ids start at 1".to_owned())),
-            AccountId::User(user) => Ok(user),
-            AccountId::Address(a) => {
-                let index = self.index()?;
-                if let Some(user) = index.user_of(a).map_err(index_error)? {
-                    return Ok(user);
-                }
-                if let Some(user) = tail.and_then(|t| t.registered.get(&a)) {
-                    return Ok(*user);
-                }
-                let waiting = index.pending(a).map_err(index_error)?.len() as u64
-                    + tail.and_then(|t| t.pending.get(&a)).copied().unwrap_or(0);
-                Err(ApiError::NotFound {
-                    what: format!("account {}: no registration seen", address_text(&a)),
-                    covered: plan.covered.clone(),
-                    pending: Some(waiting),
-                })
-            }
+    /// The user of an address the index does not know: one the open segment registers, else `NotFound` with the
+    /// entries waiting under it.
+    fn unregistered(
+        &self,
+        address: Address,
+        plan: &Plan,
+        tail: Option<&Tail>,
+    ) -> Result<u32, ApiError> {
+        if let Some(user) = tail.and_then(|t| t.registered.get(&address)) {
+            return Ok(*user);
         }
+        let waiting = self.index()?.pending(address).map_err(index_error)?.len() as u64
+            + tail
+                .and_then(|t| t.pending.get(&address))
+                .copied()
+                .unwrap_or(0);
+        Err(ApiError::NotFound {
+            what: format!("account {}: no registration seen", address_text(&address)),
+            covered: plan.covered.clone(),
+            pending: Some(waiting),
+        })
     }
 
     /// `want` positions of `user` after the cursor in the order asked for, walking the covered pieces from the
@@ -527,16 +574,11 @@ impl View {
         }
         let mut out: Vec<(Pos, u8)> = Vec::new();
         for (from, to, is_tail) in pieces {
-            let (from, to) = (from.max(lo), to.min(hi));
-            if from > to || out.len() == want {
+            let Some((from, to)) = asked((from, to), (lo, hi), q) else {
                 continue;
-            }
-            // A piece wholly behind the cursor was visited by an earlier page.
-            if let Some(c) = q.cursor {
-                let at = u64::from(c.block);
-                if (q.newest_first && at < from) || (!q.newest_first && at > to) {
-                    continue;
-                }
+            };
+            if out.len() == want {
+                break;
             }
             let room = want - out.len();
             if is_tail {
@@ -561,7 +603,6 @@ impl View {
     pub fn tx(&self, hash: B256) -> Result<TxOut, ApiError> {
         let mut work = Work::new(&self.shared, usize::MAX);
         let plan = self.plan(Table::Txh)?;
-        let tail = self.tail(&plan, &mut work)?;
         let candidates = self.index()?.tx_candidates(hash).map_err(index_error)?;
         for pos in candidates {
             let block = u64::from(pos.block);
@@ -569,10 +610,12 @@ impl View {
             if !plan.indexed.iter().any(|r| r.0 <= block && block <= r.1) {
                 continue;
             }
-            if let Some(Some(tx)) = self.tx_at(&mut work, tail.as_deref(), pos, Some(hash))? {
+            // An indexed position lies in a sealed segment: the open segment is read only if they all miss.
+            if let Some(Some(tx)) = self.tx_at(&mut work, None, pos, Some(hash))? {
                 return Ok(tx);
             }
         }
+        let tail = self.tail(&plan, &mut work)?;
         if let Some(pos) = tail.as_deref().and_then(|t| t.by_hash.get(&hash)).copied()
             && let Some(Some(tx)) = self.tx_at(&mut work, tail.as_deref(), pos, Some(hash))?
         {

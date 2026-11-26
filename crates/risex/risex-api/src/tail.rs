@@ -7,13 +7,13 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use rise_log::{LogError, LoggedBlock, Reader};
-use risex_index::{Index, Pos, decode_log, tx_accounts};
+use risex_index::{Named, Pos, decode_log, tx_accounts};
 
-use crate::{
-    ApiError, PageQuery,
-    cache::Blocks,
-    source::{index_error, internal},
-};
+use crate::{ApiError, PageQuery, cache::Blocks, source::internal};
+
+/// Looks up the users of addresses in the index. The caller takes the index lock for the one call, so reading
+/// a segment holds nobody up.
+pub(crate) type Lookup<'a> = &'a dyn Fn(&[Address]) -> Result<HashMap<Address, u32>, ApiError>;
 
 /// The open segment, read once into what a timeline needs: its blocks, each account's transactions by the
 /// builder's naming rule, and each hash.
@@ -30,8 +30,8 @@ pub(crate) struct Tail {
 impl Tail {
     pub(crate) fn build(
         reader: &Reader,
-        index: &Index,
         (first, last): (u64, u64),
+        lookup: Lookup<'_>,
     ) -> Result<Self, ApiError> {
         let blocks = reader
             .blocks(first, last)
@@ -58,24 +58,26 @@ impl Tail {
                 txs.push((pos, tx.tx_hash, logs));
             }
         }
-        let mut known: HashMap<Address, Option<u32>> = HashMap::new();
-        let mut resolve = |a: Address| -> Result<Option<u32>, ApiError> {
-            if let Some(user) = known.get(&a) {
-                return Ok(*user);
-            }
-            let user = match index.user_of(a).map_err(index_error)? {
-                Some(user) => Some(user),
-                None => registered.get(&a).copied(),
-            };
-            known.insert(a, user);
-            Ok(user)
+        let named: Vec<Address> = txs
+            .iter()
+            .flat_map(|(_, _, logs)| logs.iter().flatten())
+            .filter_map(|name| match *name {
+                Named::Address(a) => Some(a),
+                Named::User(_) => None,
+            })
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let found = lookup(&named)?;
+        let resolve = |a: Address| -> Result<Option<u32>, ApiError> {
+            Ok(found.get(&a).or_else(|| registered.get(&a)).copied())
         };
         let mut by_user: HashMap<u32, Vec<(Pos, u8)>> = HashMap::new();
         let mut by_hash = HashMap::new();
         let mut pending: HashMap<Address, u64> = HashMap::new();
         for (pos, hash, logs) in &txs {
             by_hash.insert(*hash, *pos);
-            let accounts = tx_accounts(logs, &mut resolve)?;
+            let accounts = tx_accounts(logs, resolve)?;
             for (user, count) in accounts.counts {
                 by_user.entry(user).or_default().push((*pos, count));
             }

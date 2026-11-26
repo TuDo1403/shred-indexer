@@ -33,6 +33,10 @@ pub struct Live {
     /// The alerts that are on, by name and subject, with how loud each is: what the alert gauge shows. Written
     /// when one changes.
     pub alerts: Mutex<BTreeMap<(&'static str, u64), Severity>>,
+    /// For each plugin that is not critical, how many of its workers have died: a series from the start, so that a
+    /// death is an increase and not a counter that first appears at 1. A critical worker's death ends the run and
+    /// is the monitor's `dead`.
+    pub dead: Mutex<BTreeMap<&'static str, u64>>,
 }
 
 impl std::fmt::Display for Live {

@@ -88,6 +88,13 @@ groups:
         for: 1m
         annotations:
           summary: "A monitor shard thread ended: verdicts stopped. The run ends with an error; restart it."
+      - alert: PluginWorkerDead
+        expr: increase(shred_indexer_plugin_dead_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "A worker of plugin {{ $labels.plugin }} died and the run goes on without it: its keys are no longer followed. Restart the process (every worker is rebuilt from the state); docs/operations.md section 8, `plugin_dead_total`."
       - alert: PluginAlertPage
         expr: shred_indexer_alert{severity="Page"} == 1
         for: 1m

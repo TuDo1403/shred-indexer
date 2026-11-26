@@ -14,6 +14,7 @@ use alloy::primitives::B256;
 use rise_engine::{
     glue::Sound,
     host::{Host, HostOptions, Slot, SlotOptions, Tap, Written},
+    status::{Health, Limits, Status},
 };
 use rise_plugin::{
     Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Partition, Plugin, Route, Severity,
@@ -325,11 +326,18 @@ fn a_dead_worker_is_reported_and_ends_the_run_only_for_a_critical_plugin() {
 /// A plugin with `workers` workers, of which the one that owns the odd counts dies on the first record it is sent
 /// after the start, beside a critical one that does not: its log is the last of the three.
 fn dying<const C: bool>(workers: usize) -> (Host<Counter>, Counter, Seen, Seen) {
-    struct Dying<const C: bool>(Toy<C>);
-    impl<const C: bool> Plugin<Counter> for Dying<C> {
+    dying_named::<C, 0>(workers)
+}
+
+/// `NAMED` 1 gives the plugin a name of its own, so that a test that reads the process's log can tell its lines.
+fn dying_named<const C: bool, const NAMED: u8>(
+    workers: usize,
+) -> (Host<Counter>, Counter, Seen, Seen) {
+    struct Dying<const C: bool, const NAMED: u8>(Toy<C>);
+    impl<const C: bool, const NAMED: u8> Plugin<Counter> for Dying<C, NAMED> {
         type Record = u64;
         type Worker = Watcher;
-        const NAME: &'static str = "dying";
+        const NAME: &'static str = if NAMED == 1 { "dying-logged" } else { "dying" };
         const CRITICAL: bool = C;
 
         fn note(&mut self, tx: &TxView<'_, Counter>) {
@@ -353,7 +361,7 @@ fn dying<const C: bool>(workers: usize) -> (Host<Counter>, Counter, Seen, Seen) 
         }
     }
     let seen = Seen::default();
-    let plugin = Dying::<C>(Toy {
+    let plugin = Dying::<C, NAMED>(Toy {
         touched: false,
         seen: Arc::clone(&seen),
     });
@@ -528,6 +536,77 @@ fn a_dead_worker_of_a_plugin_that_is_not_critical_does_not_end_the_run() {
     let dying = report.plugins.iter().find(|p| p.name == "dying").unwrap();
     assert_eq!(dying.dead, 1);
     assert!(!report.sound());
+}
+
+/// The death of a worker of a plugin that is not critical is reported while the run goes on: one error line naming the
+/// plugin and the worker, the plugin's counter, and a health verdict that says so.
+#[test]
+fn a_dead_worker_of_a_plugin_that_is_not_critical_is_reported_once() {
+    log();
+    let (mut host, mut dapp, ..) = dying_named::<false, 1>(2);
+    let status = Status::new(Arc::default(), "test");
+    status.attach_live(host.live());
+    assert_eq!(status.read().plugins_dead, [("dying-logged", 0)]);
+    for index in 0..20 {
+        tx(&mut dapp, &mut host, 1, index);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let snapshot = status.read();
+    assert_eq!(snapshot.plugins_dead, [("dying-logged", 1)]);
+    let Health::Unhealthy(why) = snapshot.health(&Limits::default()) else {
+        panic!("a dead worker is not healthy");
+    };
+    assert!(
+        why.iter()
+            .any(|why| why.contains("plugin's worker is dead"))
+    );
+    host.finish();
+    let log = log().text();
+    let lines: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("plugin=\"dying-logged\""))
+        .collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(lines[0].contains("ERROR"), "{log}");
+    assert!(lines[0].contains("worker=1"), "{log}");
+}
+
+/// The process's log, from the first call on: a scoped subscriber of one test would miss the lines of a call site
+/// that another test's thread reached first.
+fn log() -> &'static Captured {
+    static LOG: std::sync::OnceLock<Captured> = std::sync::OnceLock::new();
+    LOG.get_or_init(|| {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        )
+        .unwrap();
+        captured
+    })
+}
+
+/// What a test's subscriber wrote.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Captured {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The same with one worker, whose worker has a thread of its own: a panic in it ends that thread, not

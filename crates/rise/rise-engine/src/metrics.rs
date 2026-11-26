@@ -271,6 +271,18 @@ pub fn render(snapshot: &Snapshot) -> String {
             "shred_indexer_alert{{name=\"{name}\",subject=\"{subject}\",severity=\"{severity:?}\"}} 1"
         );
     }
+    // A series for each plugin that is not critical from the start, so that `increase` sees a first death.
+    m.family(
+        "shred_indexer_plugin_dead_total",
+        "counter",
+        "Workers of a plugin that is not critical that died: the run goes on without them until it is restarted.",
+    );
+    for (plugin, dead) in &snapshot.plugins_dead {
+        let _ = writeln!(
+            m.0,
+            "shred_indexer_plugin_dead_total{{plugin=\"{plugin}\"}} {dead}"
+        );
+    }
     m.counter(
         "shred_indexer_feed_frames_total",
         "Frames written to the feed's ring; 0 without a feed.",

@@ -154,6 +154,8 @@ pub struct Snapshot {
     pub suspect_periods: u64,
     /// The alerts that are on, by name and subject, with how loud each is.
     pub alerts: Vec<(&'static str, u64, Severity)>,
+    /// For each plugin that is not critical, how many of its workers died; the run went on without them.
+    pub plugins_dead: Vec<(&'static str, u64)>,
     /// Frames and words written to the feed, and updates it could not carry; 0 without a feed.
     pub feed_frames: u64,
     /// See [`Snapshot::feed_frames`].
@@ -232,6 +234,9 @@ impl Snapshot {
         let ticked = self.ticked.as_deref();
         if ticked.is_some_and(|t| t.monitor_dead.is_some()) {
             why.push("a monitor shard is dead");
+        }
+        if self.plugins_dead.iter().any(|&(_, dead)| dead > 0) {
+            why.push("a plugin's worker is dead: the run goes on without it");
         }
         // Shreds are taken whether or not they are of a block the run applies yet, so silence is a fault from the
         // start: a stream that never delivers must not read as a start that never ends.
@@ -341,6 +346,12 @@ impl Status {
                             .map(|(&(name, subject), &s)| (name, subject, s))
                             .collect()
                     },
+                )
+            }),
+            plugins_dead: live.map_or_else(Vec::new, |live| {
+                live.dead.lock().map_or_else(
+                    |_| Vec::new(),
+                    |set| set.iter().map(|(&plugin, &dead)| (plugin, dead)).collect(),
                 )
             }),
             feed_frames: load(live, |l| &l.feed_frames),

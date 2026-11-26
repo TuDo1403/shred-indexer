@@ -325,10 +325,28 @@ where
                 remote.health = remote.health.on(Event::Dropped(Instant::now()));
                 self.drop_one();
             }
-            Err(TrySendError::Disconnected(_)) => {
-                remote.health = remote.health.on(Event::Gone);
-                self.counts.shards_dead += 1;
-            }
+            Err(TrySendError::Disconnected(_)) => self.died(at),
+        }
+    }
+
+    /// Worker `index`'s thread is gone, found once, when its queue is next used. A critical plugin's death ends the
+    /// run (`dead`); one that is not goes unnoticed by the run, so it is told here: a line, and the plugin's
+    /// counter that the metrics, the health verdict and the alert rules read.
+    fn died(&mut self, index: usize) {
+        if let Runner::Thread(remote) = &mut self.workers[index] {
+            remote.health = remote.health.on(Event::Gone);
+        }
+        self.counts.shards_dead += 1;
+        if P::CRITICAL {
+            return;
+        }
+        tracing::error!(
+            plugin = P::NAME,
+            worker = index,
+            "a plugin worker died: the run goes on without it until restarted, and its keys are not followed"
+        );
+        if let Ok(mut dead) = self.live.dead.lock() {
+            *dead.entry(P::NAME).or_default() += 1;
         }
     }
 
@@ -450,6 +468,11 @@ where
             "a worker's queue must hold a frame"
         );
         self.live = Arc::clone(live);
+        if !P::CRITICAL
+            && let Ok(mut dead) = live.dead.lock()
+        {
+            dead.insert(P::NAME, 0);
+        }
         self.partition = partition;
         self.lossless = lossless;
         // Before the first note and the first `full`, which both leave out what is not this partition's.
@@ -601,8 +624,7 @@ where
                 }
                 // The thread is gone: no rebuild helps.
                 Err(TrySendError::Disconnected(_)) => {
-                    remote.health = remote.health.on(Event::Gone);
-                    self.counts.shards_dead += 1;
+                    self.died(index);
                     continue;
                 }
             }

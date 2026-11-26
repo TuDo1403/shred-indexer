@@ -74,6 +74,7 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_monitor_suspect_periods_total", "counter"),
     ("shred_indexer_monitor_dead", "gauge"),
     ("shred_indexer_alert", "gauge"),
+    ("shred_indexer_plugin_dead_total", "counter"),
     ("shred_indexer_feed_frames_total", "counter"),
     ("shred_indexer_feed_words_total", "counter"),
     ("shred_indexer_feed_lost_total", "counter"),
@@ -278,6 +279,27 @@ fn an_alert_is_a_series_while_it_is_on_and_none_after() {
     let cleared = parse(&render(&Snapshot::default()));
     assert_eq!(cleared.types["shred_indexer_alert"], "gauge");
     assert!(cleared.samples.iter().all(|s| s.0 != "shred_indexer_alert"));
+}
+
+/// A plugin that is not critical has a series from the start, at 0, so that its first death is an increase.
+#[test]
+fn a_plugin_that_can_die_has_a_counter_from_the_start() {
+    let snapshot = Snapshot {
+        plugins_dead: vec![("drift", 0), ("funding", 2)],
+        ..Snapshot::default()
+    };
+    let parsed = parse(&render(&snapshot));
+    assert_eq!(parsed.types["shred_indexer_plugin_dead_total"], "counter");
+    let dead: Vec<_> = parsed
+        .samples
+        .iter()
+        .filter(|s| s.0 == "shred_indexer_plugin_dead_total")
+        .map(|s| (s.1.as_str(), s.2))
+        .collect();
+    assert_eq!(
+        dead,
+        [(r#"plugin="drift""#, 0.0), (r#"plugin="funding""#, 2.0)]
+    );
 }
 
 #[test]

@@ -212,6 +212,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `fetch_timeouts_total`, `fetch_errors_total`, `fetch_stalled_max_seconds` | the JSON-RPC endpoint; the stall maximum never falls until restart |
 | `log_written_total`, `log_dropped_total`, `log_skipped_known_total`, `log_segments_sealed_total`, `log_gaps_total`, `log_failed` | `dropped`: the writer's queue was full; `failed` 1: the writer hit an I/O error and stopped |
 | `monitor_queue_overflows_total`, `monitor_shard_overflows_total`, `monitor_shard_resets_total`, `monitor_suspect_periods_total`, `monitor_dead` | the monitor dropped updates or lost a shard; `dead` 1 ends the run with an error. `suspect_periods` counts the times the state became suspect; in a run that went on past a cause (`--on-error continue`) the doubt lasts through rollbacks, so a rollback adds no period and no `{"suspect":null}` line to `--monitor-out` |
+| `plugin_dead_total{plugin}` | workers of a plugin that is not critical (`funding`, `limits`, `stale`, `drift`, `delist`) that died: the run goes on without them, and the keys they followed are no longer followed (a dead `stale` raises no more alerts). 0 from the start for each plugin that is on, so a first death is an increase. Restart the process: every worker is rebuilt from the state at start. `/healthz` says 503 until then |
 | `feed_frames_total`, `feed_words_total`, `feed_lost_total` | the feed's ring (`--feed`): frames and words written (0 without a feed); `lost` above 0: an update did not fit a frame, and every reader stops at its marker (the run goes on) |
 | `feed_full_written_total`, `feed_full_skipped_total`, `feed_full_failures_total`, `feed_full_block` | the full set beside the ring (`--feed-full-every`): written, skipped because the write before still ran, failed; and the block of the last one. `block` far behind the sealed block: readers that start late wait (section 15) |
 | `snapshot_failures_total` | a periodic snapshot write failed |
@@ -229,7 +230,7 @@ is importing or parked is not killed. `/healthz` is the readiness probe. In `ser
 state`, `503 importing the chain's state`, `503 parked: <cause>`, and once a run is going:
 
 `200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
-the run stopped on a cause; the run is condemned; the event log failed; a monitor shard is dead; the pending
+the run stopped on a cause; the run is condemned; the event log failed; a monitor shard is dead; a plugin's worker is dead (the run goes on without it); the pending
 thread has not made its copy for 30 s (stuck, judged only after the first block sealed from shreds); no shred for
 `--health-shred-silence` while blocks seal from receipts (judged from the start: shreds arrive during a
 catch-up too, so a `--ws` that never delivers is unhealthy at once); the sealed side took no block for 60 s while
@@ -256,6 +257,7 @@ snapshot, and `/healthz` says `starting`.
 | `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
 | `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data` | none |
 | `SnapshotFailures` (1 m) | disk space | none |
+| `PluginWorkerDead` (1 m, a page) | `plugin_dead_total{plugin}` in section 8: which plugin; the log line `a plugin worker died` names the worker | none: a worker dies only while running. It stays firing for 10 m after the death; `/healthz` stays 503 until a restart |
 | `MonitorOverflows` (5 m), `MonitorDead` (1 m) | the monitor's consumer; shard count | the catch-up does not feed the monitor |
 | `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
@@ -272,6 +274,7 @@ at `warn`), `rise_engine=debug` the monitor's host.
 |---|---|
 | `stop:` / `the run goes on past a cause` | a cause; stopped (exit 2) or condemned |
 | `rollback: pending did not match the sealed block` | pending was wrong for a block and was restored |
+| `a plugin worker died` | a worker of a plugin that is not critical ended (`plugin=`, `worker=`), once per death: the run goes on without it; restart |
 | `monitor shard N ended: its verdicts stopped` | a monitor shard thread died; the run ends with an error |
 | `the sealed queue is full: pending waits for the sealed side` | pending is held |
 | `no shred arrived while sealed blocks advance`, `pending is not ahead` | the stream is silent or lost |

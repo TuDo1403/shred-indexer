@@ -1,5 +1,6 @@
 //! Finds the storage slot of a named field: the forward walk of the layout that [`crate::layout::name`] does
-//! backward. The verifier uses it to read a position or a balance out of a transaction's pre-state.
+//! backward. The importer, `risex-dapp` and the verifier use it to read a position, a balance or a book out of
+//! storage.
 
 use alloy::primitives::{Address, B256, U256, keccak256, uint};
 

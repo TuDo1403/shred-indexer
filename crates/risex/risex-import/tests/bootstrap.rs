@@ -725,9 +725,9 @@ fn balances_and_fee_tiers_are_imported() {
 }
 
 /// Opt-in: needs the network and about half an hour.
-/// `cargo test --release -p risex-audit --test bootstrap mainnet_every -- --ignored --nocapture`.
+/// `cargo test --release -p risex-import --test bootstrap mainnet_every -- --ignored --nocapture`.
 ///
-/// The assumption of the test above, checked in full instead of sampled: at block 26,708,573, every
+/// The assumption the import's position read rests on, checked in full instead of sampled: at block 26,708,573, every
 /// (market, user) whose second position word is zero has a zero first position word and a zero gap word.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "calls the archive RPC for every (market, user) pair"]

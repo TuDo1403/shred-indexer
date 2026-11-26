@@ -440,7 +440,7 @@ fn users_beyond_the_registry_count_are_not_scanned() {
     assert_eq!(imported.level(100), book.level(100));
 }
 
-/// Opt-in: needs the network. `cargo test -p risex-audit --test import -- --ignored`.
+/// Opt-in: needs the network. `cargo test -p risex-import --test import -- --ignored`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "calls the archive RPC"]
 async fn rpc_storage_batches_in_hundreds() {
@@ -679,7 +679,7 @@ fn gaps_import_skips_zero_slots() {
     );
 }
 
-/// Opt-in: needs the network. `cargo test -p risex-audit --test import -- --ignored`.
+/// Opt-in: needs the network. `cargo test -p risex-import --test import -- --ignored`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "calls the archive RPC"]
 async fn mainnet_oracle_and_gaps_import_agree_with_the_views() {

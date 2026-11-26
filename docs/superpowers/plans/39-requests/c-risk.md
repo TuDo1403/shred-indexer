@@ -50,3 +50,7 @@
    `monitor_shards.rs a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards` are load-flaky (the two that the
    fixer did not touch; the three in the group's crates are fixed); `rise-engine/tests/host.rs:1234`
    `the_workers_of_a_partition_see_only_its_keys` checks the union and not the per-worker split its doc names.
+9. **`bin/risex-indexer/src/monitor.rs:76` (c-engine): say once when the feed ring was not prefaulted.** `Writer::create`
+   now keeps whether the kernel took `MADV_POPULATE_WRITE` (`Writer::prefaulted()`; `rise-feed` has no logger). After
+   the call, log one warning when it is `false` ("the ring's pages are not prefaulted: the pending thread takes a page
+   fault at each first store of a lap; Linux 5.14 and later, on memory storage, avoids it"). Round-2 review N2.

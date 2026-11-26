@@ -3968,10 +3968,8 @@ name = "rise-order"
 version = "0.1.0"
 dependencies = [
  "alloy",
- "criterion",
  "proptest",
  "rise-source",
- "risex-testkit",
  "serde",
  "serde_json",
  "stateright",

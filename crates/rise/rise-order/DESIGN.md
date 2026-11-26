@@ -55,6 +55,6 @@ Two cursors move over the chain: `next_sealed`, the first block whose receipts h
 - **`MAX_AHEAD` bounds the buffers** while the sealed side is stalled (a block further ahead is applied from its
   receipts); why 64 is not recorded, and a stall past it was never reached live.
 - **`on_shred` takes the shred by value and `Ordered::Tx` shares an `Arc<TxLogs>` with the buffer**:
-  `orderer/shreds_then_seal` 5,703.7 to 3,064.6 µs (`docs/audit/2026-11-refactor.md`, fix 5.2).
+  `orderer/shreds_then_seal` 5,703.7 to 3,064.6 µs (`docs/audit/2026-11-refactor.md`, fix 5.2); the gate case `orderer` (`risex-gate`) runs the same loop over the same fixture.
 - **`Follower` has no undo journal**: a rollback copies the sealed state over the pending one, which doubles the
   state's memory and applies every transaction twice, and in exchange no mutation needs an inverse.

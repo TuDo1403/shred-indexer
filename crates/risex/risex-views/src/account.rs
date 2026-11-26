@@ -414,7 +414,16 @@ fn fill<'s>(
     running_totals: bool,
 ) -> Result<(), Unknown> {
     let input = gather(leg, state, user, chunks, running_totals)?;
-    finish_leg(leg, &input, market_row(state, leg.market).as_ref())
+    let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
+    // `gather` found the book, so the row has one: and `market_row` would look it up again, for each leg of a sweep.
+    let row = MarketRow {
+        market: leg.market,
+        mark: state.prices(leg.market).map(|prices| prices.mark),
+        accumulated_funding: market.funding.accumulated,
+        maintenance_margin_factor: market.maintenance_margin_factor,
+        has_book: true,
+    };
+    finish_leg(leg, &input, Some(&row))
 }
 
 /// The leg's inputs joined with its market's row, in the order the contract's views would fail: no row, or a

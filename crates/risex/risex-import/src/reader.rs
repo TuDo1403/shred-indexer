@@ -65,16 +65,9 @@ pub fn encode_slots(slots: &[U256]) -> Vec<u8> {
 
 /// An answer that cannot be believed: the wrong length, words that differ from ones read another way, or a block
 /// that a reorg replaced. The node will answer the same again, so a caller must not retry it.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
 pub(crate) struct Untrusted(String);
-
-impl std::fmt::Display for Untrusted {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Untrusted {}
 
 /// Whether `error`, at any depth of context, is an `Untrusted` answer.
 pub fn is_untrusted(error: &eyre::Report) -> bool {
@@ -170,16 +163,9 @@ enum Answer {
 }
 
 /// A call the node refused, as the error that stops a pass.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
 struct Refused(String);
-
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Refused {}
 
 /// How long a refused call waits before it is asked once more. A rate limit or a busy node answers with a
 /// JSON-RPC error too, and must not read as a limit of the call's size.

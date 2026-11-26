@@ -86,8 +86,14 @@ struct Set {
 
 impl Set {
     fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {
-        let reader = Reader::open(&shared.dir).map_err(internal)?;
-        let history = risex_dapp::history::open(&shared.dir).map_err(internal)?;
+        // A listing again opens no sealed file the previous one opened; the history takes a listing of its own.
+        let reader = match previous {
+            Some(p) => p.reader.refresh(),
+            None => Reader::open(&shared.dir),
+        }
+        .map_err(internal)?;
+        let own = reader.refresh().map_err(internal)?;
+        let history = risex_dapp::history::open_with(&shared.dir, own).map_err(internal)?;
         let stops = Coverage::load(&shared.dir)
             .map_err(internal)?
             .stops()

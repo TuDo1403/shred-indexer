@@ -357,7 +357,7 @@ impl<D: Dapp> History<D> {
     /// names, or else the anchor. A snapshot written by anything else says nothing about the blocks
     /// before it having been checked.
     fn checked_start(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
-        let marked = read_checked(&self.dir)
+        let marked = read_checked(&self.dir, &D::reducer_version())
             .get(&range.anchor)
             .copied()
             .filter(|&block| range.anchor < block && block <= range.last)
@@ -579,7 +579,12 @@ impl<D: Dapp> History<D> {
                     report.written += 1;
                     next += 1;
                     if check.is_some() {
-                        write_checked(&self.dir, range.anchor, block.number)?;
+                        write_checked(
+                            &self.dir,
+                            range.anchor,
+                            &D::reducer_version(),
+                            block.number,
+                        )?;
                     }
                 }
             }

@@ -298,8 +298,6 @@ removing old ones only lengthens a replay, and keep the newest); anchors other t
 a segment range you keep starts from. **Never** remove segments the index or a query still needs, `open.rxl`,
 `state.snap` or `LOCK`. No pruning code exists.
 
-After each release run `risex-audit history fill`: a history snapshot belongs to the reducer that wrote it, so until a fill rewrites them every query below a long range replays from the anchor, and `backfill --replay` starts again from the anchor.
-
 ## 13. Adding an environment
 
 None exists for testnet, staging or shadow: only `config/mainnet.toml` has addresses. A new environment needs,
@@ -463,6 +461,10 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   after the first block of the new list.
 - **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
   are configuration, and a deposit in a token with no decimals stops the run with `UnknownTokenDecimals`.
+
+**After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them.** A history snapshot
+belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).
+`backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored.
 
 **`--partition K/N` (`PARTITION`)** makes a process own the route keys with `key % N == K` (an account's registry index, a market id),
 so more processes share the work that grows with accounts; every process still follows the whole stream. Run one process for each `K`:

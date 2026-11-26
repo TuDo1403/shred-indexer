@@ -8,7 +8,7 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_plugin::Dapp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::{
@@ -107,10 +107,14 @@ pub fn record_stop(dir: &Path, block: u64, cause: &str) -> Result<(), HistoryErr
     )
 }
 
-/// The marker a checked fill leaves: for each anchor, the block of the last snapshot it wrote. It is
-/// read to say where a checked fill may resume; a marker that is missing or does not parse gives none, and
-/// the fill starts again from the anchor, which is slower and never skips a block that was not checked.
-pub(crate) fn read_checked(dir: &Path) -> BTreeMap<u64, u64> {
+/// What the marker of one anchor says: the checked fill of `reducer` wrote its snapshot at `block` last.
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    block: u64,
+    reducer: String,
+}
+
+fn read_marks(dir: &Path) -> BTreeMap<u64, Mark> {
     let path = snapshots_dir(dir).join("checked.json");
     // No file (or none readable) is no marker, as before any checked fill; one that is there and does not
     // parse is said, since it restarts a long fill.
@@ -123,11 +127,36 @@ pub(crate) fn read_checked(dir: &Path) -> BTreeMap<u64, u64> {
     })
 }
 
-/// Sets the marker of `anchor` to `block`, keeping the others.
-pub(crate) fn write_checked(dir: &Path, anchor: u64, block: u64) -> Result<(), HistoryError> {
+/// The marker a checked fill leaves: for each anchor, the block of the last snapshot it wrote. It is
+/// read to say where a checked fill may resume, so only marks of the build `reducer` count: the unchecked
+/// fill after a release rewrites the snapshot an older build's mark names, and resuming there would never
+/// check the blocks before it under this build. A marker that is missing, does not parse or is of another
+/// build gives none, and the fill starts again from the anchor, which is slower and never skips a block that
+/// was not checked.
+pub(crate) fn read_checked(dir: &Path, reducer: &str) -> BTreeMap<u64, u64> {
+    read_marks(dir)
+        .into_iter()
+        .filter(|(_, mark)| mark.reducer == reducer)
+        .map(|(anchor, mark)| (anchor, mark.block))
+        .collect()
+}
+
+/// Sets the marker of `anchor` to `block`, written by `reducer`, keeping the others.
+pub(crate) fn write_checked(
+    dir: &Path,
+    anchor: u64,
+    reducer: &str,
+    block: u64,
+) -> Result<(), HistoryError> {
     let _held = lock(dir)?;
-    let mut marks = read_checked(dir);
-    marks.insert(anchor, block);
+    let mut marks = read_marks(dir);
+    marks.insert(
+        anchor,
+        Mark {
+            block,
+            reducer: reducer.to_owned(),
+        },
+    );
     let bytes = serde_json::to_vec_pretty(&marks).map_err(|error| HistoryError::Coverage {
         path: snapshots_dir(dir).join("checked.json"),
         why: error.to_string(),

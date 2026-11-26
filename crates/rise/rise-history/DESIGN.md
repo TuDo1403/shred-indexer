@@ -16,7 +16,7 @@ delete an anchor, or start a thread (the cache is behind a `Mutex`). `risex-dapp
 
 Beside the log: `anchors/<block>.snap` (imported from the chain, read from the file names so `coverage.json` cannot
 disagree), `snapshots/<block>.snap.zst` (derived by replay, zstd level 3), `snapshots/checked.json` (anchor block to
-the last snapshot a checked fill wrote), `coverage.json` (the stops).
+the last snapshot a checked fill wrote, and the reducer build that did; another build's mark is ignored), `coverage.json` (the stops).
 
 ## How it works
 

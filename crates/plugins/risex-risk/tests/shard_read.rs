@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, U256};
-use rise_plugin::Frame;
+use rise_plugin::{At, Frame};
 use risex_risk::{MarketRow, RiskItem, RiskRecord, Shard};
 
 const fn record(user: u32) -> RiskRecord {
@@ -75,4 +75,31 @@ fn a_reset_forgets_both() {
     shard.apply(row_frame(3), &mut changes);
     shard.apply(Frame::Reset, &mut changes);
     assert_eq!((shard.record(7), shard.row(3)), (None, None));
+}
+
+#[test]
+fn a_commit_with_nothing_dirty_checks_nothing_and_leaves_nothing_rechecked() {
+    let at = At { block: 1, tx: 0 };
+    let mut shard = Shard::with_wake(true);
+    let mut changes = Vec::new();
+    shard.apply(row_frame(3), &mut changes);
+    shard.apply(record_frame(record(7)), &mut changes);
+    shard.apply(Frame::Commit(at), &mut changes);
+    assert_eq!(
+        shard.rechecked().map(|(user, _)| user).collect::<Vec<_>>(),
+        [7]
+    );
+    let (rechecks, computes) = (shard.rechecks(), shard.leg_computes());
+    changes.clear();
+    shard.apply(Frame::Commit(at), &mut changes);
+    assert!(changes.is_empty());
+    assert_eq!(
+        (shard.rechecks(), shard.leg_computes()),
+        (rechecks, computes)
+    );
+    assert_eq!(
+        shard.rechecked().count(),
+        0,
+        "the last commit rechecked none"
+    );
 }

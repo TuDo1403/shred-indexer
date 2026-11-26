@@ -27,8 +27,13 @@ risex-views.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+criterion = "0.7"
 rise-plugin.workspace = true
 risex-dapp.workspace = true
 risex-state.workspace = true
 risex-testkit.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "watch"
+harness = false

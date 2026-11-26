@@ -4394,6 +4394,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "clap",
+ "criterion",
  "rise-feed",
  "rise-plugin",
  "risex-dapp",

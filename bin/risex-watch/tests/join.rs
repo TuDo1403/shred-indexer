@@ -46,7 +46,6 @@ fn write_joinable_ring(
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
     let counted = Cell::new(0usize);
-    let mut users: Vec<u32> = Vec::new();
     let mut clock = 1_000_000_000u64;
     let mut emit = |frame: Plugged<RiskItem>, shard: &mut Shard, writer: &mut Writer| {
         let mut changes = Vec::new();
@@ -54,15 +53,11 @@ fn write_joinable_ring(
             clock += 1_000;
             writer.push_commit(at, clock);
             shard.apply(frame, &mut changes);
-            let lines = watcher.commit(shard, &users, &changes, at);
-            users.clear();
+            let lines = watcher.commit(shard, &changes, at);
             commits.push((at, lines));
             counted.set(commits.len());
         } else {
             push_frame(writer, &frame);
-            if let Plugged::Record(item) = &frame {
-                users.extend(item.user());
-            }
             shard.apply(frame, &mut changes);
         }
     };

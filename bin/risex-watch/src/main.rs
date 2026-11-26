@@ -89,10 +89,8 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut lag = Lag::default();
     let (mut seen, mut idle_since) = (false, None::<Instant>);
-    // The users whose records came since the last commit.
-    let mut users = Vec::new();
     loop {
-        let step = match mirror.step_seen(|item| users.extend(item.user())) {
+        let step = match mirror.step() {
             Ok(step) => step,
             Err(ReadError::Lapped { .. }) if !args.no_rejoin => {
                 mirror.rejoin(patience)?;
@@ -108,7 +106,6 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     "{}",
                     serde_json::json!({"rejoined": {"block": block, "missed_blocks": missed_blocks}})
                 )?;
-                users.clear();
                 for line in watcher.reseed(mirror.worker().shard(), At { block, tx: 0 }) {
                     writeln!(out, "{}", line.json(0))?;
                 }
@@ -155,8 +152,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                         RiskOut::Unit { .. } => None,
                     })
                     .collect();
-                let lines = watcher.commit(mirror.worker().shard(), &users, &changes, at);
-                users.clear();
+                let lines = watcher.commit(mirror.worker().shard(), &changes, at);
                 if !lines.is_empty() {
                     for line in &lines {
                         writeln!(out, "{}", line.json(lag_us))?;

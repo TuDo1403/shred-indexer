@@ -28,11 +28,12 @@ opening set's commit is not counted, and a reader that attached late carries the
 ## Why a balance below zero is computed here
 
 A shard reports a verdict only when it changes, and "liquidatable" or "closeout" does not say the balance is
-negative. `Watcher` computes each unit's balance from the shard's record and rows with `risex_risk::verdicts`
-(the monitor's arithmetic) for the accounts that can have changed: those whose records came with the commit, those
-the shard lists as not healthy (a healthy unit has `balance >= margin >= 0`, so a mark move that takes an account
-below zero makes it unhealthy first or at once), and those last seen below zero (so a return is seen without a
-record). It keeps the set of units below zero and reports the transitions.
+negative. `Watcher` reads each unit's balance in the verdicts the shard just found (`Shard::rechecked`: the monitor's
+own arithmetic, no second fold) for the accounts the commit rechecked: those whose records came, those in a market
+whose row changed, and every account with a unit that is not healthy at a move of its market (a healthy unit has
+`balance >= margin >= 0`, so a mark move that takes an account below zero makes it unhealthy first or at once), which
+includes those last seen below zero. It keeps the set of units below zero and reports the transitions. A commit costs
+what the shard rechecked, not what is unhealthy: 20 ns beside 0.4 ms at 1,000 accounts below zero, `benches/watch.rs`.
 
 ## The program
 

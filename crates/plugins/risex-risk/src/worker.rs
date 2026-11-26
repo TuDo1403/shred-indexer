@@ -65,6 +65,9 @@ pub struct Shard {
     /// The thresholds of the wake filter, when it is on.
     wake: Option<Wake>,
     scratch: Vec<UnitVerdict>,
+    /// The accounts the last commit rechecked and, in `checked_units[from..to]`, the verdicts of each one's units.
+    checked: Vec<(u32, usize, usize)>,
+    checked_units: Vec<UnitVerdict>,
     rechecks: u64,
 }
 
@@ -146,6 +149,17 @@ impl Shard {
     /// The markets without a book, ascending. While there are any, every Cross unit is unknown.
     pub fn bookless(&self) -> Vec<u16> {
         self.table.bookless().collect()
+    }
+
+    /// The accounts the last commit rechecked, each with the verdicts of its units as the check found them
+    /// (the Cross unit of an account that was never reported is not among them while a market has no book), in
+    /// ascending user id. A unit's balance or margin can change only through an input of its account, and
+    /// every account with a changed input is rechecked: its record came, or a row of a market it is in
+    /// changed and the wake filter, which wakes every unit that is not healthy, did not rule it out.
+    pub fn rechecked(&self) -> impl Iterator<Item = (u32, &[UnitVerdict])> + '_ {
+        self.checked
+            .iter()
+            .map(|&(user, from, to)| (user, &self.checked_units[from..to]))
     }
 
     /// Since when the monitored state is suspect: the transaction of the first reducer error not yet settled.
@@ -233,6 +247,11 @@ impl Shard {
     }
 
     fn commit(&mut self, changes: &mut Vec<Change>) {
+        self.checked.clear();
+        self.checked_units.clear();
+        if self.dirty_users.is_empty() && self.dirty_markets.is_empty() {
+            return;
+        }
         let was = self.bookless;
         self.bookless = self.table.has_bookless();
         // Both lists are emptied and put back below, so the next transaction pushes into the same memory.
@@ -323,6 +342,12 @@ impl Shard {
                 .find(|unit| unit.market == market)
                 .map_or(Verdict::Healthy, |unit| unit.verdict)
         };
+        self.checked.push((
+            user,
+            self.checked_units.len(),
+            self.checked_units.len() + self.scratch.len(),
+        ));
+        self.checked_units.extend_from_slice(&self.scratch);
         let address = record.address;
         let change = |unit: &UnitVerdict| Change {
             user,

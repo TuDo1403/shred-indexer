@@ -87,13 +87,6 @@ impl Run {
     /// Applies `frames` and a commit to the shard, and what the watcher says of it.
     fn commit(&mut self, frames: Vec<Frame<RiskItem>>) -> Vec<Line> {
         let mut changes: Vec<Change> = Vec::new();
-        let records: Vec<u32> = frames
-            .iter()
-            .filter_map(|frame| match frame {
-                Frame::Record(item) => item.user(),
-                _ => None,
-            })
-            .collect();
         for frame in frames {
             self.shard.apply(frame, &mut changes);
         }
@@ -103,7 +96,7 @@ impl Run {
             block: self.block,
             tx: 0,
         };
-        self.watcher.commit(&self.shard, &records, &changes, at)
+        self.watcher.commit(&self.shard, &changes, at)
     }
 }
 
@@ -150,7 +143,6 @@ fn a_seeded_watcher_does_not_report_what_is_already_below_zero_and_reports_what_
     let mut fresh = Watcher::default();
     fresh.seed(&run.shard);
     // The account is touched again, still below zero: nothing new.
-    let records = [7];
     let mut changes = Vec::new();
     run.shard.apply(
         record_frame(account(7, MarginMode::Cross, 500)),
@@ -160,14 +152,14 @@ fn a_seeded_watcher_does_not_report_what_is_already_below_zero_and_reports_what_
     let at = At { block: 9, tx: 0 };
     assert!(
         fresh
-            .commit(&run.shard, &records, &changes, at)
+            .commit(&run.shard, &changes, at)
             .iter()
             .all(|line| !matches!(line.kind, Kind::BelowZero { .. })),
         "already below zero at the join"
     );
     // An unseeded watcher, in the same place, calls it a crossing: what seeding is for.
     let mut unseeded = Watcher::default();
-    let lines = unseeded.commit(&run.shard, &records, &changes, at);
+    let lines = unseeded.commit(&run.shard, &changes, at);
     assert!(
         lines
             .iter()
@@ -177,7 +169,7 @@ fn a_seeded_watcher_does_not_report_what_is_already_below_zero_and_reports_what_
     let mut changes = Vec::new();
     run.shard.apply(market_frame(row(1000)), &mut changes);
     run.shard.apply(Frame::Commit(AT), &mut changes);
-    let lines = fresh.commit(&run.shard, &[], &changes, At { block: 10, tx: 0 });
+    let lines = fresh.commit(&run.shard, &changes, At { block: 10, tx: 0 });
     assert_eq!(
         kinds(&lines)
             .iter()
@@ -386,7 +378,6 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
     let mut shard = Shard::with_wake(true);
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
-    let mut users: Vec<u32> = Vec::new();
     let mut clock = 1_000_000_000u64;
     let mut emit = |frame: Frame<RiskItem>, shard: &mut Shard, writer: &mut Writer| {
         let mut changes = Vec::new();
@@ -394,14 +385,18 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
             clock += 1_000;
             writer.push_commit(at, clock);
             shard.apply(frame, &mut changes);
-            let lines = watcher.commit(shard, &users, &changes, at);
-            users.clear();
+            let lines = watcher.commit(shard, &changes, at);
+            // What the commits left in the set is what a recount of the whole shard gives: reading only the
+            // accounts the shard rechecked misses nothing. A recount reads every account, so it is every 20th.
+            if commits.len() % 20 == 0 {
+                assert!(
+                    watcher.reseed(shard, at).is_empty(),
+                    "the set drifted at {at:?}"
+                );
+            }
             commits.push((at, lines));
         } else {
             assert_eq!(common::push_frame(writer, &frame), Pushed::Written);
-            if let Frame::Record(item) = &frame {
-                users.extend(item.user());
-            }
             shard.apply(frame, &mut changes);
         }
     };

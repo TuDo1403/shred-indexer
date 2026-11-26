@@ -142,7 +142,10 @@ impl Writer {
             .max(MIN_BYTES)
             .checked_next_power_of_two()
             .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "the ring's capacity is too large")
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the ring's capacity is too large",
+                )
             })?
             / 8;
         let len = (HEADER_WORDS as u64 + capacity) * 8;

@@ -550,7 +550,12 @@ fn a_paced_writer_and_a_spinning_reader_lose_nothing() {
 fn minor_faults() -> u64 {
     let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
     let after_name = stat.rsplit_once(')').unwrap().1;
-    after_name.split_whitespace().nth(7).unwrap().parse().unwrap()
+    after_name
+        .split_whitespace()
+        .nth(7)
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 // The pending thread must not take a page fault on the first lap of a new ring: the mapping is filled when it
@@ -566,5 +571,8 @@ fn the_first_lap_of_a_new_ring_takes_no_page_fault() {
         push(&mut writer, &frame);
     }
     let faults = minor_faults() - before;
-    assert!(faults < 16, "{faults} page faults over a lap of 1,024 pages");
+    assert!(
+        faults < 16,
+        "{faults} page faults over a lap of 1,024 pages"
+    );
 }

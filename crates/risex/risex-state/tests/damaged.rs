@@ -11,22 +11,10 @@ use std::{
 
 use alloy::primitives::{B256, keccak256};
 use proptest::prelude::*;
-use rise_store::{Header, StoreError};
-use risex_state::{reducer_version, state::State};
+use rise_store::Header;
 
-fn encode(
-    chain_id: u64,
-    block: u64,
-    hash: B256,
-    timestamp: u64,
-    state: &State,
-) -> Result<(Header, Vec<u8>), StoreError> {
-    rise_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
-}
-
-fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
-    rise_store::decode(bytes, &reducer_version())
-}
+mod common;
+use common::{decode, encode};
 
 /// Counts the bytes this thread asks the allocator for.
 struct Counting;

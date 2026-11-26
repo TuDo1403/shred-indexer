@@ -8,6 +8,9 @@ use alloy::primitives::B256;
 use rise_store::{Header, SCHEMA_VERSION, StoreError};
 use risex_state::{reducer_version, state::State};
 
+mod common;
+use common::{decode, encode};
+
 const HASH: B256 = B256::repeat_byte(0xb1);
 
 // The store's functions with this build's reducer string and the RISEx state.
@@ -31,22 +34,8 @@ fn write(
     )
 }
 
-fn encode(
-    chain_id: u64,
-    block: u64,
-    hash: B256,
-    timestamp: u64,
-    state: &State,
-) -> Result<(Header, Vec<u8>), StoreError> {
-    rise_store::encode(&reducer_version(), chain_id, block, hash, timestamp, state)
-}
-
 fn read(path: &Path) -> Result<(Header, State), StoreError> {
     rise_store::read(path, &reducer_version())
-}
-
-fn decode(bytes: &[u8]) -> Result<(Header, State), StoreError> {
-    rise_store::decode(bytes, &reducer_version())
 }
 
 fn read_compatible(path: &Path) -> Result<(Header, State), StoreError> {

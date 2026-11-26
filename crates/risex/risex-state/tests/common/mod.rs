@@ -390,6 +390,28 @@ pub fn seed_oracle(s: &mut State) {
     s.oracle_mut().feed_mut(MARK_FEED);
 }
 
+/// A snapshot of `state` as the store writes it, and its decoding; the pairs the snapshot tests share.
+pub fn encode(
+    chain_id: u64,
+    block: u64,
+    hash: B256,
+    timestamp: u64,
+    state: &State,
+) -> Result<(rise_store::Header, Vec<u8>), rise_store::StoreError> {
+    rise_store::encode(
+        &risex_state::reducer_version(),
+        chain_id,
+        block,
+        hash,
+        timestamp,
+        state,
+    )
+}
+
+pub fn decode(bytes: &[u8]) -> Result<(rise_store::Header, State), rise_store::StoreError> {
+    rise_store::decode(bytes, &risex_state::reducer_version())
+}
+
 /// The state as the snapshot file encodes it, for comparing two states byte for byte.
 pub fn encoded(state: &State) -> Vec<u8> {
     rise_store::encode(

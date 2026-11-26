@@ -1,6 +1,6 @@
 //! The off-thread half: a shard of the accounts and the verdicts it keeps, as a worker.
 
-use crate::{Change, Shard, Update, Verdict};
+use crate::{Change, Shard, Verdict};
 use rise_plugin::{At, Effects, Frame, Worker};
 use serde::{Serialize, Serializer};
 
@@ -91,11 +91,6 @@ impl RiskWorker {
         &self.shard
     }
 
-    /// The shard, for a test that drives it by hand.
-    pub const fn shard_mut(&mut self) -> &mut Shard {
-        &mut self.shard
-    }
-
     /// Verdict changes found.
     pub const fn changes(&self) -> u64 {
         self.found
@@ -107,7 +102,7 @@ impl RiskWorker {
     }
 
     fn commit(&mut self, at: At, fx: &mut Effects<RiskOut>) {
-        self.shard.apply(Update::Commit, &mut self.changes);
+        self.shard.apply(Frame::Commit(at), &mut self.changes);
         if std::mem::take(&mut self.rebuilding) {
             self.changes.clear();
             return;
@@ -127,20 +122,16 @@ impl Worker for RiskWorker {
     type Output = RiskOut;
 
     fn on(&mut self, frame: Frame<RiskItem>, fx: &mut Effects<RiskOut>) {
-        let update = match frame {
-            Frame::Record(item) => item.into_update(),
-            Frame::Suspect(at) => Update::Suspect(at),
-            Frame::Settled => Update::Settled,
+        match frame {
+            Frame::Commit(at) => return self.commit(at, fx),
             Frame::Reset => {
                 // The new shard counts from zero.
                 self.rechecks += self.shard.rechecks();
                 self.rebuilding = true;
-                Update::Reset
             }
-            Frame::Commit(at) => return self.commit(at, fx),
-            Frame::Time { .. } => return,
-        };
-        self.shard.apply(update, &mut self.changes);
+            _ => {}
+        }
+        self.shard.apply(frame, &mut self.changes);
     }
 
     fn full_output(&self, at: At, fx: &mut Effects<RiskOut>) {

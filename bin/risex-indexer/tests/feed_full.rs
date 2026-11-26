@@ -22,8 +22,7 @@ use rise_source::Block;
 use risex_indexer::glue::BookConfigs;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
-use risex_risk::{Publisher, Update};
-use risex_risk::{RING_ID, RiskItem};
+use risex_risk::{Publisher, RING_ID, RiskItem};
 use risex_views::At;
 
 struct NoGrids;
@@ -100,32 +99,21 @@ async fn the_full_set_is_of_the_last_multiple_and_holds_the_sealed_records_of_th
         &risex_state::reducer_version(),
     )
     .unwrap();
-    let mut expected = Vec::new();
-    Publisher::new(1).start(&ended, &mut |_, update| {
-        expected.push(match update {
-            Update::Commit => Frame::Commit {
-                at: At {
-                    block: START + 6,
-                    tx: 0,
-                },
-                wall_ns: 0,
-            },
-            Update::Record(record) => Frame::Record(RiskItem::Record(record)),
-            Update::Market(row) => Frame::Record(RiskItem::Market(row)),
-            Update::Suspect(at) => Frame::Suspect(at),
-            Update::Settled => Frame::Settled,
-            Update::Reset => Frame::Reset,
-        });
-    });
-    // The full set lists the markets by ascending id; the publisher's start, in the order of the state's map.
-    let rows = expected
-        .iter()
-        .filter(|frame| matches!(frame, Frame::Record(RiskItem::Market(_))))
-        .count();
-    expected[1..=rows].sort_by_key(|frame| match frame {
-        Frame::Record(RiskItem::Market(row)) => row.market,
-        _ => u16::MAX,
-    });
+    let mut publisher = Publisher::new();
+    publisher.prime(&ended);
+    let mut items = Vec::new();
+    publisher.republish(&ended, |_| true, &mut items);
+    let commit = Frame::Commit {
+        at: At {
+            block: START + 6,
+            tx: 0,
+        },
+        wall_ns: 0,
+    };
+    let expected: Vec<Frame<RiskItem>> = std::iter::once(Frame::Reset)
+        .chain(items.into_iter().map(Frame::Record))
+        .chain(std::iter::once(commit))
+        .collect();
     assert_eq!(set.frames, expected);
 }
 

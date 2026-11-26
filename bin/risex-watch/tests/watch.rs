@@ -5,7 +5,8 @@
 mod common;
 
 use alloy::primitives::{Address, I256, U256};
-use risex_risk::{Change, Leg, MarketRow, RiskRecord, Shard, Update, Verdict};
+use rise_plugin::Frame;
+use risex_risk::{Change, Leg, MarketRow, RiskItem, RiskRecord, Shard, Verdict};
 use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
@@ -83,20 +84,20 @@ impl Run {
         }
     }
 
-    /// Applies `updates` and a commit to the shard, and what the watcher says of it.
-    fn commit(&mut self, updates: Vec<Update>) -> Vec<Line> {
+    /// Applies `frames` and a commit to the shard, and what the watcher says of it.
+    fn commit(&mut self, frames: Vec<Frame<RiskItem>>) -> Vec<Line> {
         let mut changes: Vec<Change> = Vec::new();
-        let records: Vec<u32> = updates
+        let records: Vec<u32> = frames
             .iter()
-            .filter_map(|update| match update {
-                Update::Record(record) => Some(record.user),
+            .filter_map(|frame| match frame {
+                Frame::Record(item) => item.user(),
                 _ => None,
             })
             .collect();
-        for update in updates {
-            self.shard.apply(update, &mut changes);
+        for frame in frames {
+            self.shard.apply(frame, &mut changes);
         }
-        self.shard.apply(Update::Commit, &mut changes);
+        self.shard.apply(Frame::Commit(AT), &mut changes);
         self.block += 1;
         let at = At {
             block: self.block,
@@ -105,6 +106,19 @@ impl Run {
         self.watcher.commit(&self.shard, &records, &changes, at)
     }
 }
+
+/// A market's row as a frame.
+fn market_frame(row: MarketRow) -> Frame<RiskItem> {
+    Frame::Record(RiskItem::Market(row))
+}
+
+/// An account's record as a frame.
+fn record_frame(record: RiskRecord) -> Frame<RiskItem> {
+    Frame::Record(RiskItem::Record(record))
+}
+
+/// Where a commit is: the shard does not read it.
+const AT: At = At { block: 0, tx: 0 };
 
 fn kinds(lines: &[Line]) -> Vec<String> {
     lines
@@ -122,10 +136,10 @@ fn kinds(lines: &[Line]) -> Vec<String> {
 fn below_zero_shard(collateral: i128) -> Run {
     let mut run = Run::new();
     run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(7, MarginMode::Cross, collateral)),
+        market_frame(row(1000)),
+        record_frame(account(7, MarginMode::Cross, collateral)),
     ]);
-    run.commit(vec![Update::Market(row(940))]);
+    run.commit(vec![market_frame(row(940))]);
     run
 }
 
@@ -139,10 +153,10 @@ fn a_seeded_watcher_does_not_report_what_is_already_below_zero_and_reports_what_
     let records = [7];
     let mut changes = Vec::new();
     run.shard.apply(
-        Update::Record(account(7, MarginMode::Cross, 500)),
+        record_frame(account(7, MarginMode::Cross, 500)),
         &mut changes,
     );
-    run.shard.apply(Update::Commit, &mut changes);
+    run.shard.apply(Frame::Commit(AT), &mut changes);
     let at = At { block: 9, tx: 0 };
     assert!(
         fresh
@@ -161,8 +175,8 @@ fn a_seeded_watcher_does_not_report_what_is_already_below_zero_and_reports_what_
     );
     // And a return above zero after the join is a line.
     let mut changes = Vec::new();
-    run.shard.apply(Update::Market(row(1000)), &mut changes);
-    run.shard.apply(Update::Commit, &mut changes);
+    run.shard.apply(market_frame(row(1000)), &mut changes);
+    run.shard.apply(Frame::Commit(AT), &mut changes);
     let lines = fresh.commit(&run.shard, &[], &changes, At { block: 10, tx: 0 });
     assert_eq!(
         kinds(&lines)
@@ -184,10 +198,10 @@ fn a_reseeded_watcher_reports_only_what_changed_below_zero_across_the_gap() {
     let mut after = below_zero_shard(9_999);
     let mut changes = Vec::new();
     after.shard.apply(
-        Update::Record(account(8, MarginMode::Cross, 500)),
+        record_frame(account(8, MarginMode::Cross, 500)),
         &mut changes,
     );
-    after.shard.apply(Update::Commit, &mut changes);
+    after.shard.apply(Frame::Commit(AT), &mut changes);
     let lines = watcher.reseed(&after.shard, At { block: 50, tx: 0 });
     assert_eq!(
         kinds(&lines),
@@ -205,11 +219,11 @@ fn a_reseeded_watcher_reports_only_what_changed_below_zero_across_the_gap() {
 fn a_unit_that_turns_liquidatable_gives_one_line() {
     let mut run = Run::new();
     let opening = run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(7, MarginMode::Cross, 1_000)),
+        market_frame(row(1000)),
+        record_frame(account(7, MarginMode::Cross, 1_000)),
     ]);
     assert!(opening.is_empty(), "healthy at the start: {opening:?}");
-    let lines = run.commit(vec![Update::Market(row(940))]);
+    let lines = run.commit(vec![market_frame(row(940))]);
     assert_eq!(kinds(&lines), ["7:None:Liquidatable"]);
     let Kind::Verdict {
         balance, margin, ..
@@ -226,19 +240,19 @@ fn a_unit_that_turns_liquidatable_gives_one_line() {
 fn a_balance_that_crosses_below_zero_by_a_mark_move_gives_a_line_and_back_above_another() {
     let mut run = Run::new();
     run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(7, MarginMode::Cross, 1_000)),
+        market_frame(row(1000)),
+        record_frame(account(7, MarginMode::Cross, 1_000)),
     ]);
-    run.commit(vec![Update::Market(row(940))]);
+    run.commit(vec![market_frame(row(940))]);
     // No record in this commit: the account is found because it is unhealthy.
-    let lines = run.commit(vec![Update::Market(row(800))]);
+    let lines = run.commit(vec![market_frame(row(800))]);
     assert_eq!(kinds(&lines), ["7:None:Closeout", "7:None:below_zero=true"]);
     let Kind::BelowZero { balance, .. } = lines[1].kind else {
         panic!("a below-zero line");
     };
     assert_eq!(balance, Some(iwad(-1_000)));
     // Back to healthy: no record, and the account is not unhealthy now, but it was below zero.
-    let lines = run.commit(vec![Update::Market(row(1000))]);
+    let lines = run.commit(vec![market_frame(row(1000))]);
     assert_eq!(kinds(&lines), ["7:None:Healthy", "7:None:below_zero=false"]);
 }
 
@@ -248,26 +262,26 @@ fn a_balance_that_crosses_below_zero_by_a_mark_move_gives_a_line_and_back_above_
 fn an_unknown_balance_is_neither_a_return_nor_a_second_crossing() {
     let mut run = Run::new();
     run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(7, MarginMode::Cross, 1_000)),
+        market_frame(row(1000)),
+        record_frame(account(7, MarginMode::Cross, 1_000)),
     ]);
-    let lines = run.commit(vec![Update::Market(row(800))]);
+    let lines = run.commit(vec![market_frame(row(800))]);
     assert!(kinds(&lines).contains(&"7:None:below_zero=true".to_owned()));
     let no_mark = MarketRow {
         mark: None,
         ..row(800)
     };
-    let lines = run.commit(vec![Update::Market(no_mark)]);
+    let lines = run.commit(vec![market_frame(no_mark)]);
     assert!(
         !kinds(&lines).iter().any(|k| k.contains("below_zero")),
         "{lines:?}"
     );
-    let lines = run.commit(vec![Update::Market(row(800))]);
+    let lines = run.commit(vec![market_frame(row(800))]);
     assert!(
         !kinds(&lines).iter().any(|k| k.contains("below_zero")),
         "{lines:?}"
     );
-    let lines = run.commit(vec![Update::Market(row(1000))]);
+    let lines = run.commit(vec![market_frame(row(1000))]);
     assert!(
         kinds(&lines).contains(&"7:None:below_zero=false".to_owned()),
         "{lines:?}"
@@ -278,14 +292,14 @@ fn an_unknown_balance_is_neither_a_return_nor_a_second_crossing() {
 fn nothing_changes_gives_nothing() {
     let mut run = Run::new();
     run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(7, MarginMode::Cross, 1_000)),
+        market_frame(row(1000)),
+        record_frame(account(7, MarginMode::Cross, 1_000)),
     ]);
-    run.commit(vec![Update::Market(row(800))]);
+    run.commit(vec![market_frame(row(800))]);
     // The same row again, and a record that says what the shard already holds.
     let lines = run.commit(vec![
-        Update::Market(row(800)),
-        Update::Record(account(7, MarginMode::Cross, 1_000)),
+        market_frame(row(800)),
+        record_frame(account(7, MarginMode::Cross, 1_000)),
     ]);
     assert!(lines.is_empty(), "{lines:?}");
     assert!(run.commit(vec![]).is_empty());
@@ -295,16 +309,16 @@ fn nothing_changes_gives_nothing() {
 fn an_isolated_position_is_its_own_unit_below_zero() {
     let mut run = Run::new();
     run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(9, MarginMode::Isolated, 600)),
+        market_frame(row(1000)),
+        record_frame(account(9, MarginMode::Isolated, 600)),
     ]);
     // 600 of its own against a loss of 600: at zero, which is not below.
-    let at_zero = run.commit(vec![Update::Market(row(940))]);
+    let at_zero = run.commit(vec![market_frame(row(940))]);
     assert!(
         !kinds(&at_zero).iter().any(|k| k.contains("below_zero")),
         "{at_zero:?}"
     );
-    let lines = run.commit(vec![Update::Market(row(930))]);
+    let lines = run.commit(vec![market_frame(row(930))]);
     assert!(
         kinds(&lines).contains(&"9:Some(1):below_zero=true".to_owned()),
         "{lines:?}"
@@ -314,8 +328,8 @@ fn an_isolated_position_is_its_own_unit_below_zero() {
 #[test]
 fn a_record_that_makes_an_account_negative_is_reported_without_any_mark_move() {
     let mut run = Run::new();
-    run.commit(vec![Update::Market(row(800))]);
-    let lines = run.commit(vec![Update::Record(account(7, MarginMode::Cross, 1_000))]);
+    run.commit(vec![market_frame(row(800))]);
+    let lines = run.commit(vec![record_frame(account(7, MarginMode::Cross, 1_000))]);
     assert!(
         kinds(&lines).contains(&"7:None:below_zero=true".to_owned()),
         "{lines:?}"
@@ -326,10 +340,10 @@ fn a_record_that_makes_an_account_negative_is_reported_without_any_mark_move() {
 fn a_line_is_one_json_object_with_the_lag() {
     let mut run = Run::new();
     run.commit(vec![
-        Update::Market(row(1000)),
-        Update::Record(account(7, MarginMode::Cross, 1_000)),
+        market_frame(row(1000)),
+        record_frame(account(7, MarginMode::Cross, 1_000)),
     ]);
-    let lines = run.commit(vec![Update::Market(row(800))]);
+    let lines = run.commit(vec![market_frame(row(800))]);
     let json: Vec<serde_json::Value> = lines
         .iter()
         .map(|line| serde_json::from_str(&line.json(1_234)).unwrap())
@@ -351,9 +365,8 @@ fn a_line_is_one_json_object_with_the_lag() {
 
 // The program against a ring.
 
-use rise_feed::{Pushed, Writer, frame::Frame};
-use risex_risk::Publisher;
-use risex_risk::{RING_ID, RiskItem};
+use rise_feed::{Pushed, Writer, frame::Frame as Framed};
+use risex_risk::RING_ID;
 use std::{
     path::Path,
     process::{Command, Output},
@@ -369,33 +382,32 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
     state.take_touched();
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     let mut writer = Writer::create(path, 256 << 20, RING_ID).unwrap();
-    let mut publisher = Publisher::new(1);
+    let (mut publisher, opening) = common::start(&state);
     let mut shard = Shard::with_wake(true);
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
     let mut users: Vec<u32> = Vec::new();
-    let mut at = At { block: 0, tx: 0 };
     let mut clock = 1_000_000_000u64;
-    let mut emit = |update: Update, at: At, shard: &mut Shard, writer: &mut Writer| {
+    let mut emit = |frame: Frame<RiskItem>, shard: &mut Shard, writer: &mut Writer| {
         let mut changes = Vec::new();
-        if matches!(update, Update::Commit) {
+        if let Frame::Commit(at) = frame {
             clock += 1_000;
             writer.push_commit(at, clock);
-            shard.apply(update, &mut changes);
+            shard.apply(frame, &mut changes);
             let lines = watcher.commit(shard, &users, &changes, at);
             users.clear();
             commits.push((at, lines));
         } else {
-            assert_eq!(common::push_update(writer, &update), Pushed::Written);
-            if let Update::Record(record) = &update {
-                users.push(record.user);
+            assert_eq!(common::push_frame(writer, &frame), Pushed::Written);
+            if let Frame::Record(item) = &frame {
+                users.extend(item.user());
             }
-            shard.apply(update, &mut changes);
+            shard.apply(frame, &mut changes);
         }
     };
-    publisher.start(&state, &mut |_, update| {
-        emit(update, at, &mut shard, &mut writer)
-    });
+    for frame in opening {
+        emit(frame, &mut shard, &mut writer);
+    }
     let (mut percent, mut pushed) = (100, 0usize);
     for (b, block) in all.iter().take(blocks).enumerate() {
         state.begin_block(block.timestamp);
@@ -403,13 +415,13 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
             let report = state.apply_tx(&tx.logs);
             state.opened_markets();
             state.take_inexact();
-            at = At {
+            let at = At {
                 block: block.number,
                 tx: tx.tx_index,
             };
-            publisher.after_tx(&mut state, !report.is_clean(), at, &mut |_, update| {
-                emit(update, at, &mut shard, &mut writer);
-            });
+            for frame in common::after_tx(&mut publisher, &mut state, !report.is_clean(), at) {
+                emit(frame, &mut shard, &mut writer);
+            }
         }
         publisher.sealed(block.number);
         if b % 5 == 4 && pushed < 5 {
@@ -418,13 +430,13 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
                 risex_testkit::scale_mark(&mut state, id, target, percent);
             }
             (percent, pushed) = (target, pushed + 1);
-            at = At {
+            let at = At {
                 block: block.number,
                 tx: u32::MAX,
             };
-            publisher.after_tx(&mut state, false, at, &mut |_, update| {
-                emit(update, at, &mut shard, &mut writer);
-            });
+            for frame in common::after_tx(&mut publisher, &mut state, false, at) {
+                emit(frame, &mut shard, &mut writer);
+            }
         }
     }
     commits
@@ -507,7 +519,7 @@ fn a_reader_that_cannot_go_on_exits_1_with_the_reason() {
     // A lost frame.
     let mut writer = Writer::create(&ring, 1 << 20, RING_ID).unwrap();
     writer.push_commit(At { block: 1, tx: 0 }, 5);
-    writer.push(&Frame::<RiskItem>::Lost);
+    writer.push(&Framed::<RiskItem>::Lost);
     let ran = feed_watch(&["--feed", path, "--until-idle-ms", "10"]);
     assert_eq!(ran.status.code(), Some(1));
     assert!(

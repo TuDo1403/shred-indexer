@@ -17,7 +17,7 @@ mod worker;
 pub use codec::MAX_LEGS;
 pub use consume::{RiskOut, RiskWorker, Unit};
 pub use extract::{Risk, RiskItem, RiskReport, figures};
-pub use publish::{Publisher, Update};
+pub use publish::Publisher;
 pub use risex_views::{MarketRow, market_row};
 pub use risk::{
     Leg, LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, record, verdicts,

@@ -9,7 +9,7 @@ opens no thread, file or clock.
 |---|---|
 | `src/extract.rs` | `Risk: Plugin<D>` (`CRITICAL`: a dead worker ends the run), `RiskItem`, `RiskReport`, `figures`: the pending-thread half |
 | `src/consume.rs` | `RiskWorker: Worker` owning one `Shard`, `RiskOut` (a change or a unit of a full set: one line of `--monitor-out`) |
-| `src/publish.rs` | `Publisher`, `Update`: what the reducer touched, as the updates a shard applies |
+| `src/publish.rs` | `Publisher`: what the reducer touched, as the `RiskItem`s the workers are sent |
 | `src/worker.rs`, `wake.rs` | `Shard`, `Change`: the records, the table, the unhealthy units; the wake filter |
 | `src/risk.rs`, `codec.rs` | `RiskRecord`, `MarketTable`, `verdicts`; `RiskItem: Codec`, the ring's bytes (`RING_ID` 0) |
 
@@ -19,16 +19,17 @@ opens no thread, file or clock.
   `MarketRow` (mark, funding, maintenance factor, `has_book`) is those, once per market. `verdicts` joins them with the
   functions the views call, so a record and a view cannot disagree. A leg with no row, book or mark makes the Cross sum
   unknown; an Isolated leg is a unit of its own.
-- **`Publisher`** drains the state's touched lists at `note_tx` and publishes at `flush`: `Suspect(at)` if a noted
-  transaction had a reducer error; market rows (every market after an oracle write, since a feed names no market),
-  only if changed, adding every holder of a market whose shape changed; one `Record` per user, sorted and de-duplicated,
-  to `user % shards`; `Commit`. The host flushes at 32 notes, at the end of a burst, before the time moves, a seal or a
-  rollback. `rolled_back` publishes again everything since the last seal (the since-seal sets are keyed by block, as
-  pending is routinely ahead of the seal), then `Settled` and `Commit`.
-- **`Shard`** never reads the state: it is a function of the ordered updates, so it can be a call, a thread or another
+- **`Publisher`** is what `Risk` does with the state. `note` takes the touched lists of a transaction (the host drains
+  them) and `extract` publishes, appending `RiskItem`s to the host's vector: market rows (every market after an oracle
+  write, since a feed names no market), only if changed, adding every holder of a market whose shape changed; then one
+  `Record` per user, sorted and de-duplicated. It sends no marker and no shard index: the host routes by `Risk::route`
+  and owns the doubt, the reset and the commit. The host flushes at 32 notes, at the end of a burst, before the time
+  moves, a seal or a rollback. `rolled_back` publishes again everything since the last seal (the since-seal sets are
+  keyed by block, as pending is routinely ahead of the seal).
+- **`Shard`** never reads the state: it is a function of the ordered frames, so it can be a call, a thread or another
   machine. `Commit` rechecks the dirty users and, per dirty market, every holder, or with the wake filter on and a pure
   mark move only what `Wake::moved` returns; `recheck` reports a `Change` per unit that differs from the tracked one.
-  A verdict that exists only between two updates of one transaction is never reported. The wake filter is only a filter
+  A verdict that exists only between two frames of one transaction is never reported. The wake filter is only a filter
   in front of the exact check (the argument is in `wake.rs`).
 - **Unknown** (`NoMark`, `NoBook`, `NoGaps`, `Projection`, `Credit`) is `Verdict::Unknown` with no balance, tracked like
   an unhealthy unit. When a market loses its book, each Cross unit already reported becomes one `Unknown` change and
@@ -59,4 +60,4 @@ opens no thread, file or clock.
   flush per block would delay a verdict by up to 5 ms.
 - **The slack is split equally over a unit's markets** (why not by sensitivity is not recorded); stale heap entries are
   dropped when a heap doubles from 1,024. `MarketTable` is a vector indexed by market id (`shortcut:` in `risk.rs`).
-- `Publisher::start` folds on one thread (458 ms at 16 times the accounts). The monitor reports health only.
+- A full set (`Publisher::republish`) folds on one thread (458 ms at 16 times the accounts). The monitor reports health only.

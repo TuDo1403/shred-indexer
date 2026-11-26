@@ -105,6 +105,35 @@ pub fn users_of(state: &State) -> Vec<u32> {
 
 pub use risex_testkit::scale_mark;
 
+/// A publisher that has published `state`: its market rows and the record of every active account, as a full set
+/// holds them, and what it sent.
+pub fn started(state: &State) -> (risex_risk::Publisher, Vec<risex_risk::RiskItem>) {
+    let mut publisher = risex_risk::Publisher::new();
+    publisher.prime(state);
+    let mut sent = Vec::new();
+    publisher.republish(state, |_| true, &mut sent);
+    (publisher, sent)
+}
+
+/// What `state` touched since it was last asked, noted by `publisher` as a transaction of `block`.
+pub fn note(publisher: &mut risex_risk::Publisher, state: &mut State, block: u64) {
+    publisher.note_touched(&state.take_touched(), block);
+}
+
+/// What `f` appends to a vector it is given.
+pub fn items(f: impl FnOnce(&mut Vec<risex_risk::RiskItem>)) -> Vec<risex_risk::RiskItem> {
+    let mut out = Vec::new();
+    f(&mut out);
+    out
+}
+
+/// The accounts a set of items holds a record of, ascending.
+pub fn record_users(sent: &[risex_risk::RiskItem]) -> Vec<u32> {
+    let mut users: Vec<u32> = sent.iter().filter_map(risex_risk::RiskItem::user).collect();
+    users.sort_unstable();
+    users
+}
+
 /// `state` after the mark of `market` has been scaled by `num / den`.
 pub fn mark_scaled(state: &State, market: u16, num: u64, den: u64) -> State {
     let mut state = state.clone();

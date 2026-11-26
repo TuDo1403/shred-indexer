@@ -117,11 +117,14 @@ impl MarketTable {
         self.bookless != 0
     }
 
+    /// The rows the table holds, ascending by market.
+    pub fn rows(&self) -> impl Iterator<Item = &MarketRow> + '_ {
+        self.rows.iter().flatten()
+    }
+
     /// The markets the table holds no book for, ascending.
     pub fn bookless(&self) -> impl Iterator<Item = u16> + '_ {
-        self.rows
-            .iter()
-            .flatten()
+        self.rows()
             .filter(|row| !row.has_book)
             .map(|row| row.market)
     }

@@ -13,10 +13,11 @@ use std::{
 
 use alloy::primitives::I256;
 use criterion::{Criterion, criterion_group, criterion_main};
-use risex_risk::{Publisher, Shard, Update};
+use rise_plugin::{At, Frame};
+use risex_risk::{Publisher, RiskItem, Shard};
 use risex_state::state::State;
 use risex_testkit::{multiplied, replay_state, scale_mark};
-use risex_views::{At, sweep, unhealthy};
+use risex_views::{sweep, unhealthy};
 
 /// Markets by the number of accounts that hold them, fewest first, those held by nobody left out.
 fn by_holders(state: &State) -> Vec<(usize, u16)> {
@@ -41,7 +42,7 @@ struct Rig {
     state: State,
     publisher: Publisher,
     shard: Shard,
-    sink: Vec<Update>,
+    sink: Vec<RiskItem>,
     tx: u32,
 }
 
@@ -49,10 +50,17 @@ impl Rig {
     fn start(mut state: State, wake: bool) -> Self {
         state.report_touched(true);
         state.take_touched();
-        let mut publisher = Publisher::new(1);
+        let mut publisher = Publisher::new();
         let mut shard = Shard::with_wake(wake);
         let mut changes = Vec::new();
-        publisher.start(&state, &mut |_, update| shard.apply(update, &mut changes));
+        publisher.prime(&state);
+        let mut opening = Vec::new();
+        publisher.republish(&state, |_| true, &mut opening);
+        shard.apply(Frame::Reset, &mut changes);
+        for item in opening {
+            shard.apply(Frame::Record(item), &mut changes);
+        }
+        shard.apply(Frame::Commit(At { block: 0, tx: 0 }), &mut changes);
         Self {
             state,
             publisher,
@@ -71,17 +79,16 @@ impl Rig {
         };
         let began = Instant::now();
         self.sink.clear();
-        let sink = &mut self.sink;
         self.publisher
-            .after_tx(&mut self.state, false, at, &mut |_, update| {
-                sink.push(update)
-            });
+            .note_touched(&self.state.take_touched(), at.block);
+        self.publisher.flush(&self.state, &mut self.sink);
         let published = began.elapsed();
         let began = Instant::now();
         let mut changes = Vec::new();
-        for update in self.sink.drain(..) {
-            self.shard.apply(update, &mut changes);
+        for item in self.sink.drain(..) {
+            self.shard.apply(Frame::Record(item), &mut changes);
         }
+        self.shard.apply(Frame::Commit(at), &mut changes);
         black_box(&changes);
         (published, began.elapsed())
     }
@@ -183,11 +190,17 @@ fn scenario(c: &mut Criterion, size: &str, base: &State) {
     group.sample_size(10);
     group.bench_function("start", |b| {
         b.iter_batched_ref(
-            || (base.clone(), Publisher::new(1), Shard::new()),
+            || (base.clone(), Publisher::new(), Shard::new()),
             |(state, publisher, shard)| {
                 state.report_touched(true);
                 let mut changes = Vec::new();
-                publisher.start(state, &mut |_, update| shard.apply(update, &mut changes));
+                let mut opening = Vec::new();
+                publisher.prime(state);
+                publisher.republish(state, |_| true, &mut opening);
+                for item in opening {
+                    shard.apply(Frame::Record(item), &mut changes);
+                }
+                shard.apply(Frame::Commit(At { block: 0, tx: 0 }), &mut changes);
                 black_box(&changes);
             },
             criterion::BatchSize::LargeInput,

@@ -1,10 +1,10 @@
-//! A mirror over the ring holds what an in-process shard fed the same updates holds: the same units after
+//! A mirror over the ring holds what an in-process shard fed the same frames holds: the same units after
 //! every block, and the same changes at every commit, the opening set's included.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use rise_feed::{Mirror, Step, Writer, frame::Frame};
-use rise_plugin::At;
-use risex_risk::{Change, Publisher, Shard, Update};
+use rise_plugin::{At, Frame as Plugged};
+use risex_risk::{Change, Publisher, Shard};
 use risex_risk::{RING_ID, RiskItem, RiskOut, RiskWorker, mirror_worker};
 use risex_state::state::State;
 
@@ -23,39 +23,59 @@ struct Harness {
 }
 
 impl Harness {
-    fn emit(&mut self, update: Update) {
-        if matches!(update, Update::Commit) {
-            self.clock += 1;
-            self.writer.push_commit(self.at, self.clock);
-        } else {
-            match &update {
-                Update::Record(record) => {
-                    self.writer.push_record(&RiskItem::Record(record.clone()));
-                    self.users.push(record.user);
-                }
-                Update::Market(row) => {
-                    self.writer.push_record(&RiskItem::Market(*row));
-                }
-                Update::Suspect(at) => {
-                    self.writer.push(&Frame::<RiskItem>::Suspect(*at));
-                }
-                Update::Settled => {
-                    self.writer.push(&Frame::<RiskItem>::Settled);
-                }
-                Update::Reset => {
-                    self.writer.push(&Frame::<RiskItem>::Reset);
-                }
-                Update::Commit => unreachable!("a commit is written above"),
+    /// A frame that is not a commit: written to the ring, and applied to the in-process shard.
+    fn send(&mut self, frame: Plugged<RiskItem>) {
+        match &frame {
+            Plugged::Record(item) => {
+                self.writer.push_record(item);
+                self.users.extend(item.user());
             }
+            Plugged::Suspect(at) => {
+                self.writer.push(&Frame::<RiskItem>::Suspect(*at));
+            }
+            Plugged::Settled => {
+                self.writer.push(&Frame::<RiskItem>::Settled);
+            }
+            Plugged::Reset => {
+                self.writer.push(&Frame::<RiskItem>::Reset);
+            }
+            Plugged::Commit(_) | Plugged::Time { .. } => unreachable!("not sent through here"),
         }
-        let mut changes = Vec::new();
-        self.shard.apply(update.clone(), &mut changes);
-        if matches!(update, Update::Commit) {
-            self.commits.push((self.at, changes));
-            self.touched
-                .push((self.at, std::mem::take(&mut self.users)));
+        self.shard.apply(frame, &mut Vec::new());
+    }
+
+    fn items(&mut self, items: Vec<RiskItem>) {
+        for item in items {
+            self.send(Plugged::Record(item));
         }
     }
+
+    fn commit(&mut self) {
+        self.clock += 1;
+        self.writer.push_commit(self.at, self.clock);
+        let mut changes = Vec::new();
+        self.shard.apply(Plugged::Commit(self.at), &mut changes);
+        self.commits.push((self.at, changes));
+        self.touched
+            .push((self.at, std::mem::take(&mut self.users)));
+    }
+
+    /// What the host does for one transaction: the doubt if it had a reducer error, what the publisher
+    /// publishes for it, and a commit.
+    fn after_tx(&mut self, publisher: &mut Publisher, state: &mut State, errors: bool) {
+        publisher.note_touched(&state.take_touched(), self.at.block);
+        if errors {
+            self.send(Plugged::Suspect(self.at));
+        }
+        self.items(items(|out| publisher.flush(state, out)));
+        self.commit();
+    }
+}
+
+fn items(f: impl FnOnce(&mut Vec<RiskItem>)) -> Vec<RiskItem> {
+    let mut out = Vec::new();
+    f(&mut out);
+    out
 }
 
 /// What the mirror made of the ring, to compare with the harness.
@@ -90,7 +110,7 @@ fn start(state: &mut State, path: &std::path::Path) -> Harness {
     state.report_touched(true);
     state.take_touched();
     Harness {
-        publisher: Publisher::new(1),
+        publisher: Publisher::new(),
         shard: Shard::new(),
         writer: Writer::create(path, 4 << 20, RING_ID).unwrap(),
         commits: Vec::new(),
@@ -117,8 +137,11 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
     let mut harness = start(&mut state, &path);
     let mut mirror = Mirror::open(&path, RING_ID, mirror_worker(false)).unwrap();
     // Publishes the opening set.
-    let mut publisher = std::mem::replace(&mut harness.publisher, Publisher::new(1));
-    publisher.start(&state, &mut |_, update| harness.emit(update));
+    let mut publisher = std::mem::take(&mut harness.publisher);
+    publisher.prime(&state);
+    harness.send(Plugged::Reset);
+    harness.items(items(|out| publisher.republish(&state, |_| true, out)));
+    harness.commit();
     harness.publisher = publisher;
 
     let (mut seen, mut users) = (Vec::new(), Vec::new());
@@ -139,13 +162,14 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
     let mut pushed = 0;
     for (b, block) in all.iter().take(blocks).enumerate() {
         state.begin_block(block.timestamp);
-        let mut publisher = std::mem::replace(&mut harness.publisher, Publisher::new(1));
+        let mut publisher = std::mem::take(&mut harness.publisher);
         if block.txs.is_empty() {
             harness.at = At {
                 block: block.number,
                 tx: 0,
             };
-            publisher.time_moved(&state, &mut |_, update| harness.emit(update));
+            harness.items(items(|out| publisher.time_moved(&state, out)));
+            harness.commit();
         }
         for (t, tx) in block.txs.iter().enumerate() {
             let report = state.apply_tx(&tx.logs);
@@ -155,14 +179,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
                 block: block.number,
                 tx: t as u32,
             };
-            publisher.after_tx(
-                &mut state,
-                !report.is_clean(),
-                harness.at,
-                &mut |_, update| {
-                    harness.emit(update);
-                },
-            );
+            harness.after_tx(&mut publisher, &mut state, !report.is_clean());
         }
         publisher.sealed(block.number);
         if b % 10 == 9 && pushed < pushes.len() {
@@ -175,9 +192,7 @@ fn run(blocks: usize, opening: u64, pushes: &[u64]) -> usize {
                 block: block.number,
                 tx: u32::MAX,
             };
-            publisher.after_tx(&mut state, false, harness.at, &mut |_, update| {
-                harness.emit(update)
-            });
+            harness.after_tx(&mut publisher, &mut state, false);
         }
         harness.publisher = publisher;
         drain(&mut mirror, &mut seen, &mut users);

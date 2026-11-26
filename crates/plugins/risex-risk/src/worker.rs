@@ -1,17 +1,17 @@
 //! A shard of the liquidatable monitor: the accounts whose user id maps to it, as risk records, and the
 //! verdicts of their units.
 //!
-//! A shard never reads the state. It is a function of the ordered updates it is given, so it can be a call
-//! on the loop's thread, a thread of its own, or later another machine fed the same updates. It computes
+//! A shard never reads the state. It is a function of the ordered frames it is given, so it can be a call
+//! on the loop's thread, a thread of its own, or later another machine fed the same frames. It computes
 //! verdicts only through [`crate::verdicts`], which is the margin arithmetic the views use.
 
 use crate::{
-    publish::Update,
+    extract::RiskItem,
     risk::{LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, verdicts_from},
     wake::Wake,
 };
 use alloy::primitives::{Address, I256, U256};
-use rise_plugin::At;
+use rise_plugin::{At, Frame};
 use risex_views::{HashMap, HashSet, MarketRow};
 
 /// A unit whose verdict changed. A unit that stops being unhealthy, or stops existing, changes to
@@ -82,13 +82,13 @@ impl Shard {
         }
     }
 
-    /// Applies one update. Records and market rows only note what changed; [`Update::Commit`], which ends the
-    /// updates of one transaction, checks it, so that a verdict that exists only between two updates of one
+    /// Applies one frame. Records and market rows only note what changed; [`Frame::Commit`], which ends the
+    /// frames of one transaction, checks it, so that a verdict that exists only between two frames of one
     /// transaction is never reported. Pushes a [`Change`] for every unit whose verdict changed.
-    pub fn apply(&mut self, update: Update, changes: &mut Vec<Change>) {
-        match update {
-            Update::Record(record) => self.set_record(record),
-            Update::Market(row) => {
+    pub fn apply(&mut self, frame: Frame<RiskItem>, changes: &mut Vec<Change>) {
+        match frame {
+            Frame::Record(RiskItem::Record(record)) => self.set_record(record),
+            Frame::Record(RiskItem::Market(row)) => {
                 // Only a mark that moved, with both marks known and nothing else changed, is a price move.
                 let moved = self.table.get(row.market).and_then(|old| {
                     let (before, after) = (old.mark?, row.mark?);
@@ -111,16 +111,17 @@ impl Shard {
                 self.versions[at] += 1;
                 self.dirty_markets.push((row.market, moved));
             }
-            Update::Suspect(at) => {
+            Frame::Suspect(at) => {
                 self.suspect.get_or_insert(at);
             }
-            Update::Settled => self.suspect = None,
-            Update::Reset => {
+            Frame::Settled => self.suspect = None,
+            Frame::Reset => {
                 let leg_computes = self.leg_computes;
                 *self = Self::with_wake(self.wake.is_some());
                 self.leg_computes = leg_computes;
             }
-            Update::Commit => self.commit(changes),
+            Frame::Commit(_) => self.commit(changes),
+            Frame::Time { .. } => {}
         }
     }
 

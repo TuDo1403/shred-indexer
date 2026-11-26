@@ -3,8 +3,9 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, I256, U256};
+use rise_plugin::{At, Frame};
 use risex_risk::{
-    Leg, MarketRow, MarketTable, RiskRecord, Shard, Update, Verdict, leg_unit, verdicts,
+    Leg, MarketRow, MarketTable, RiskItem, RiskRecord, Shard, Verdict, leg_unit, verdicts,
     verdicts_from,
 };
 use risex_state::{
@@ -14,6 +15,8 @@ use risex_state::{
 use risex_views::LegInput;
 
 const W: i128 = 1_000_000_000_000_000_000;
+/// Where a commit is: the shard does not read it.
+const AT: At = At { block: 1, tx: 0 };
 
 fn u(x: i128) -> U256 {
     U256::from(x)
@@ -90,25 +93,25 @@ impl Pair {
         }
     }
 
-    fn apply(&mut self, update: Update) {
-        self.recheck.apply(update.clone(), &mut self.sink);
-        self.wake.apply(update, &mut self.sink);
+    fn apply(&mut self, frame: Frame<RiskItem>) {
+        self.recheck.apply(frame.clone(), &mut self.sink);
+        self.wake.apply(frame, &mut self.sink);
     }
 
     fn market(&mut self, row: MarketRow) {
         self.table.set(row);
-        self.apply(Update::Market(row));
+        self.apply(Frame::Record(RiskItem::Market(row)));
     }
 
     fn record(&mut self, record: RiskRecord) {
         self.records.retain(|held| held.user != record.user);
         self.records.push(record.clone());
-        self.apply(Update::Record(record));
+        self.apply(Frame::Record(RiskItem::Record(record)));
     }
 
     /// Commits, and asserts that C equals B equals the verdicts.
     fn commit(&mut self, at: &str) {
-        self.apply(Update::Commit);
+        self.apply(Frame::Commit(AT));
         let mut want = Vec::new();
         let mut out = Vec::new();
         for record in &self.records {
@@ -493,18 +496,21 @@ impl Held {
                 leg(3, 2 * W, 100 * W, MarginMode::Isolated, (0, 0)),
             ],
         );
-        self.shard
-            .apply(Update::Record(self.record.clone()), &mut self.sink);
+        self.shard.apply(
+            Frame::Record(RiskItem::Record(self.record.clone())),
+            &mut self.sink,
+        );
         self.commit();
     }
 
     fn market(&mut self, row: MarketRow) {
         self.table.set(row);
-        self.shard.apply(Update::Market(row), &mut self.sink);
+        self.shard
+            .apply(Frame::Record(RiskItem::Market(row)), &mut self.sink);
     }
 
     fn commit(&mut self) {
-        self.shard.apply(Update::Commit, &mut self.sink);
+        self.shard.apply(Frame::Commit(AT), &mut self.sink);
         let mut fresh = Vec::new();
         verdicts(&self.record, &self.table, &mut fresh);
         let want: Vec<_> = fresh
@@ -542,13 +548,19 @@ fn a_record_that_changed_one_leg_recomputes_one_leg() {
     let computed = held.computed_by(|h| {
         h.record.stored = Some(I256::try_from(900 * W).unwrap());
         h.record.legs[2] = leg(3, 3 * W, 100 * W, MarginMode::Isolated, (0, 0));
-        h.shard.apply(Update::Record(h.record.clone()), &mut h.sink);
+        h.shard.apply(
+            Frame::Record(RiskItem::Record(h.record.clone())),
+            &mut h.sink,
+        );
         h.commit();
     });
     assert_eq!(computed, 1);
     // The same record again: nothing differs, nothing is computed.
     let computed = held.computed_by(|h| {
-        h.shard.apply(Update::Record(h.record.clone()), &mut h.sink);
+        h.shard.apply(
+            Frame::Record(RiskItem::Record(h.record.clone())),
+            &mut h.sink,
+        );
         h.commit();
     });
     assert_eq!(computed, 0);
@@ -558,7 +570,7 @@ fn a_record_that_changed_one_leg_recomputes_one_leg() {
 fn a_reset_forgets_every_kept_leg() {
     let mut held = Held::new();
     let computed = held.computed_by(|h| {
-        h.shard.apply(Update::Reset, &mut h.sink);
+        h.shard.apply(Frame::Reset, &mut h.sink);
         h.start();
     });
     assert_eq!(computed, 3);

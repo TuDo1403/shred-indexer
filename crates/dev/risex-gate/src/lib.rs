@@ -25,7 +25,7 @@ use alloy::{
 };
 use rise_feed::{Mirror, Step, Writer, frame::Frame as Framed};
 use rise_order::Orderer;
-use rise_plugin::{Keys, Plugin, TxView};
+use rise_plugin::{Frame as Plugged, Keys, Plugin, TxView};
 use rise_source::{
     Block, TxLogs,
     shred::{Frame, Shred, ShredNoState},
@@ -37,7 +37,7 @@ use risex_abi::{
 use risex_dapp::Risex;
 use risex_drift::{Drift, DriftRecord};
 use risex_funding::{Funding, FundingRecord};
-use risex_risk::{Publisher, Shard, Update, record};
+use risex_risk::{Publisher, Shard, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_stale::{Stale, StaleRecord};
 use risex_state::{state::State, touched::Touched};
@@ -174,8 +174,21 @@ pub struct MonitorReplay {
     /// The shard the publisher feeds; after [`MonitorReplay::run`], its units are those of the end state.
     pub shard: Shard,
     publisher: Publisher,
+    touched: Touched,
     blocks: Vec<Block>,
 }
+
+/// A publisher that has published `state` whole, and what it sent: a start, as the host's full set is.
+fn opening(state: &State) -> (Publisher, Vec<RiskItem>) {
+    let mut publisher = Publisher::new();
+    publisher.prime(state);
+    let mut sent = Vec::new();
+    publisher.republish(state, |_| true, &mut sent);
+    (publisher, sent)
+}
+
+/// Where the start's commit is.
+const START: At = At { block: 0, tx: 0 };
 
 impl MonitorReplay {
     /// The start state, published whole to a shard with the wake filter on.
@@ -183,14 +196,19 @@ impl MonitorReplay {
         let mut state = start_state();
         state.report_touched(true);
         state.take_touched();
-        let mut publisher = Publisher::new(1);
+        let (publisher, sent) = opening(&state);
         let mut shard = Shard::with_wake(true);
         let mut changes = Vec::new();
-        publisher.start(&state, &mut |_, update| shard.apply(update, &mut changes));
+        shard.apply(Plugged::Reset, &mut changes);
+        for item in sent {
+            shard.apply(Plugged::Record(item), &mut changes);
+        }
+        shard.apply(Plugged::Commit(START), &mut changes);
         Self {
             state,
             shard,
             publisher,
+            touched: Touched::default(),
             blocks: blocks(),
         }
     }
@@ -198,6 +216,7 @@ impl MonitorReplay {
     /// One pass.
     pub fn run(&mut self) {
         let mut changes = Vec::new();
+        let mut sent = Vec::new();
         for block in &self.blocks {
             self.state.begin_block(block.timestamp);
             for (index, tx) in block.txs.iter().enumerate() {
@@ -206,11 +225,16 @@ impl MonitorReplay {
                     block: block.number,
                     tx: u32::try_from(index).expect("a block has fewer than 2^32 transactions"),
                 };
-                self.publisher.note_tx(&mut self.state, !clean, at);
-                let shard = &mut self.shard;
-                self.publisher.flush(&self.state, &mut |_, update| {
-                    shard.apply(update, &mut changes)
-                });
+                self.state.take_touched_into(&mut self.touched);
+                self.publisher.note_touched(&self.touched, at.block);
+                if !clean {
+                    self.shard.apply(Plugged::Suspect(at), &mut changes);
+                }
+                self.publisher.flush(&self.state, &mut sent);
+                for item in sent.drain(..) {
+                    self.shard.apply(Plugged::Record(item), &mut changes);
+                }
+                self.shard.apply(Plugged::Commit(at), &mut changes);
                 changes.clear();
             }
             self.publisher.sealed(block.number);
@@ -233,6 +257,7 @@ pub struct FeedReplay {
     /// The shard the publisher feeds; after [`FeedReplay::run`], its units are those of the end state.
     pub shard: Shard,
     publisher: Publisher,
+    touched: Touched,
     blocks: Vec<Block>,
     writer: Writer,
     path: PathBuf,
@@ -241,30 +266,36 @@ pub struct FeedReplay {
 /// The ring's size: more than the opening set and the pass write.
 const FEED_BYTES: u64 = 256 << 20;
 
-/// One emission into the ring, and the update back for the shard: a commit with the position and the clock, as
-/// `rise-feed`'s writer writes it for the host.
-fn feed(writer: &mut Writer, update: Update, at: At) -> Update {
-    match RiskItem::of(update) {
-        Ok(item) => {
-            writer.push_record(&item);
-            item.into_update()
+/// One frame into the ring, then to the shard: a commit with the position and the clock, as `rise-feed`'s writer
+/// writes it for the host.
+fn feed(
+    writer: &mut Writer,
+    shard: &mut Shard,
+    frame: Plugged<RiskItem>,
+    changes: &mut Vec<risex_risk::Change>,
+) {
+    match &frame {
+        Plugged::Record(item) => {
+            writer.push_record(item);
         }
-        Err(Update::Commit) => {
+        Plugged::Commit(at) => {
             let wall_ns = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_nanos() as u64);
-            writer.push_commit(at, wall_ns);
-            Update::Commit
+            writer.push_commit(*at, wall_ns);
         }
-        Err(marker) => {
-            match marker {
-                Update::Suspect(at) => writer.push(&Framed::<RiskItem>::Suspect(at)),
-                Update::Settled => writer.push(&Framed::<RiskItem>::Settled),
-                _ => writer.push(&Framed::<RiskItem>::Reset),
-            };
-            marker
+        Plugged::Suspect(at) => {
+            writer.push(&Framed::<RiskItem>::Suspect(*at));
         }
+        Plugged::Settled => {
+            writer.push(&Framed::<RiskItem>::Settled);
+        }
+        Plugged::Reset => {
+            writer.push(&Framed::<RiskItem>::Reset);
+        }
+        Plugged::Time { .. } => {}
     }
+    shard.apply(frame, changes);
 }
 
 impl FeedReplay {
@@ -280,17 +311,24 @@ impl FeedReplay {
         let mut state = start_state();
         state.report_touched(true);
         state.take_touched();
-        let mut publisher = Publisher::new(1);
+        let (publisher, sent) = opening(&state);
         let mut shard = Shard::with_wake(true);
         let mut changes = Vec::new();
-        let start = At { block: 0, tx: 0 };
-        publisher.start(&state, &mut |_, update| {
-            shard.apply(feed(&mut writer, update, start), &mut changes);
-        });
+        feed(&mut writer, &mut shard, Plugged::Reset, &mut changes);
+        for item in sent {
+            feed(&mut writer, &mut shard, Plugged::Record(item), &mut changes);
+        }
+        feed(
+            &mut writer,
+            &mut shard,
+            Plugged::Commit(START),
+            &mut changes,
+        );
         Self {
             state,
             shard,
             publisher,
+            touched: Touched::default(),
             blocks: blocks(),
             writer,
             path,
@@ -300,6 +338,7 @@ impl FeedReplay {
     /// One pass: [`MonitorReplay::run`], each emission written to the ring before the shard gets it.
     pub fn run(&mut self) {
         let mut changes = Vec::new();
+        let mut sent = Vec::new();
         for block in &self.blocks {
             self.state.begin_block(block.timestamp);
             for (index, tx) in block.txs.iter().enumerate() {
@@ -310,11 +349,17 @@ impl FeedReplay {
                     block: block.number,
                     tx: u32::try_from(index).expect("a block has fewer than 2^32 transactions"),
                 };
-                self.publisher.note_tx(&mut self.state, !clean, at);
+                self.state.take_touched_into(&mut self.touched);
+                self.publisher.note_touched(&self.touched, at.block);
                 let (shard, writer) = (&mut self.shard, &mut self.writer);
-                self.publisher.flush(&self.state, &mut |_, update| {
-                    shard.apply(feed(writer, update, at), &mut changes)
-                });
+                if !clean {
+                    feed(writer, shard, Plugged::Suspect(at), &mut changes);
+                }
+                self.publisher.flush(&self.state, &mut sent);
+                for item in sent.drain(..) {
+                    feed(writer, shard, Plugged::Record(item), &mut changes);
+                }
+                feed(writer, shard, Plugged::Commit(at), &mut changes);
                 changes.clear();
             }
             self.publisher.sealed(block.number);
@@ -378,9 +423,14 @@ fn flush_widest() -> Flush {
         .max_by_key(|view| view.markets.len())
         .map(|view| view.user)
         .expect("the fixture's start state has accounts");
+    let (_, sent) = opening(&state);
     let mut shard = Shard::with_wake(true);
     let mut changes = Vec::new();
-    Publisher::new(1).start(&state, &mut |_, update| shard.apply(update, &mut changes));
+    shard.apply(Plugged::Reset, &mut changes);
+    for item in sent {
+        shard.apply(Plugged::Record(item), &mut changes);
+    }
+    shard.apply(Plugged::Commit(START), &mut changes);
     Flush { state, shard, user }
 }
 
@@ -680,10 +730,10 @@ pub const CASES: &[Case] = &[
             let flush = downcast::<Flush>(data);
             let mut changes = Vec::new();
             flush.shard.apply(
-                Update::Record(record(&flush.state, flush.user)),
+                Plugged::Record(RiskItem::Record(record(&flush.state, flush.user))),
                 &mut changes,
             );
-            flush.shard.apply(Update::Commit, &mut changes);
+            flush.shard.apply(Plugged::Commit(START), &mut changes);
             black_box(&changes);
         },
     },

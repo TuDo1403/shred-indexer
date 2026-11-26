@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use crate::{MarketRow, Publisher, RiskRecord, Update};
+use crate::{MarketRow, Publisher, RiskRecord};
 use rise_plugin::{Dapp, Keys, Partition, Plugin, Route, TxView};
 use risex_state::{state::State, touched::Touched};
 use serde::{Deserialize, Serialize};
@@ -26,23 +26,6 @@ impl RiskItem {
             Self::Market(_) => None,
         }
     }
-
-    /// The record or the row an update carries, or the update when it is a marker.
-    pub fn of(update: Update) -> Result<Self, Update> {
-        match update {
-            Update::Record(record) => Ok(Self::Record(record)),
-            Update::Market(row) => Ok(Self::Market(row)),
-            marker => Err(marker),
-        }
-    }
-
-    /// The update this item is.
-    pub fn into_update(self) -> Update {
-        match self {
-            Self::Record(record) => Update::Record(record),
-            Self::Market(row) => Update::Market(row),
-        }
-    }
 }
 
 /// The monitor's plugin. It never reads the state but through the publisher, and pays per transaction only
@@ -60,8 +43,6 @@ pub struct Risk {
     primed: bool,
     /// The block's time moved since the last extract: every market is looked at, not only the noted ones.
     time_moved: bool,
-    records: u64,
-    market_rows: u64,
     max_touched: usize,
 }
 
@@ -69,40 +50,19 @@ impl Risk {
     /// A plugin for `workers` workers.
     pub fn new(workers: usize, wake: bool) -> Self {
         Self {
-            publisher: Publisher::new(workers),
+            publisher: Publisher::new(),
             workers,
             wake,
             made: Cell::new(0),
             primed: false,
             time_moved: false,
-            records: 0,
-            market_rows: 0,
             max_touched: 0,
         }
     }
 
     /// The row of `market` as last published.
-    pub fn row(&self, market: u16) -> Option<&crate::MarketRow> {
+    pub fn row(&self, market: u16) -> Option<&MarketRow> {
         self.publisher.row(market)
-    }
-}
-
-/// Keeps what the publisher emits that a worker is sent and drops what the host says itself (the doubt, the
-/// reset, the commit).
-fn keep(
-    out: &mut Vec<RiskItem>,
-    records: &mut u64,
-    market_rows: &mut u64,
-) -> impl FnMut(Option<usize>, Update) {
-    move |_, update| {
-        let Ok(item) = RiskItem::of(update) else {
-            return;
-        };
-        match item {
-            RiskItem::Record(_) => *records += 1,
-            RiskItem::Market(_) => *market_rows += 1,
-        }
-        out.push(item);
     }
 }
 
@@ -122,7 +82,7 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Risk {
 
     fn note(&mut self, tx: &TxView<'_, D>) {
         // The host owns the doubt: a failed transaction is told to the workers as a frame, not as a record.
-        self.publisher.note_touched(tx.touched, false, tx.at);
+        self.publisher.note_touched(tx.touched, tx.at.block);
         self.max_touched = self.max_touched.max(self.publisher.last_touched());
     }
 
@@ -131,30 +91,24 @@ impl<D: Dapp<State = State, Touched = Touched>> Plugin<D> for Risk {
     }
 
     fn extract(&mut self, s: &State, out: &mut Vec<RiskItem>) {
-        let mut emit = keep(out, &mut self.records, &mut self.market_rows);
         if std::mem::take(&mut self.time_moved) {
-            self.publisher.time_moved(s, &mut emit);
+            self.publisher.time_moved(s, out);
         } else {
-            self.publisher.flush(s, &mut emit);
+            self.publisher.flush(s, out);
         }
     }
 
     fn full(&mut self, s: &State, keys: &Keys, out: &mut Vec<RiskItem>) {
         if !self.primed {
             self.primed = true;
-            self.publisher.publish_markets(s, &mut |_, _| {});
+            self.publisher.prime(s);
         }
-        self.publisher.republish(
-            s,
-            |user| keys.owns(u64::from(user)),
-            None,
-            &mut keep(out, &mut 0, &mut 0),
-        );
+        self.publisher
+            .republish(s, |user| keys.owns(u64::from(user)), out);
     }
 
     fn rolled_back(&mut self, s: &State, out: &mut Vec<RiskItem>) {
-        self.publisher
-            .rolled_back(s, &mut keep(out, &mut self.records, &mut self.market_rows));
+        self.publisher.rolled_back(s, out);
     }
 
     fn sealed(&mut self, block: u64) {
@@ -200,8 +154,8 @@ pub struct RiskReport {
 /// The monitor's figures of a run that ended: the plugin and its workers, as the report's JSON object.
 pub fn figures(risk: &Risk, workers: &[RiskWorker]) -> serde_json::Value {
     let mut report = RiskReport {
-        records: risk.records,
-        market_rows: risk.market_rows,
+        records: risk.publisher.records(),
+        market_rows: risk.publisher.market_rows(),
         max_touched_users: risk.max_touched as u64,
         market_rows_compared: risk.publisher.rows_compared(),
         ..RiskReport::default()

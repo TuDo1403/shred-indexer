@@ -1,29 +1,21 @@
-//! Folding a touched account once per batch of transactions: `Publisher::note_tx` and `Publisher::flush`.
-//! A batch of one is `after_tx`; at every flush the shards equal the full pass.
+//! Folding a touched account once per batch of transactions: `Publisher::note_touched` and `Publisher::flush`.
+//! At every flush the shards equal the full pass.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 mod common;
 
 use alloy::primitives::I256;
 use common::*;
-use risex_risk::{Publisher, Update};
+use risex_risk::Publisher;
 use risex_state::state::State;
-use risex_views::At;
 
 /// `base` with reporting on, and a publisher that has published it.
-fn started() -> (State, Publisher) {
+fn published() -> (State, Publisher) {
     let mut s = base(100 * W);
     s.report_touched(true);
     s.take_touched();
-    let mut publisher = Publisher::new(1);
-    publisher.start(&s, &mut |_, _| {});
+    let (publisher, _) = started(&s);
     (s, publisher)
-}
-
-fn updates(f: impl FnOnce(&mut dyn FnMut(Option<usize>, Update))) -> Vec<(Option<usize>, Update)> {
-    let mut out = Vec::new();
-    f(&mut |to, update| out.push((to, update)));
-    out
 }
 
 #[test]
@@ -68,33 +60,6 @@ fn a_change_that_appears_and_disappears_inside_a_batch_is_not_reported() {
     s.set_balance(USDC, USER, i(100 * W));
     monitor.note_tx(&mut s, false, 1);
     assert_eq!(monitor.flush(&s).len(), 1);
-}
-
-#[test]
-fn batch_of_one_is_the_old_behaviour() {
-    let steps: [&dyn Fn(&mut State); 4] = [
-        &|s| s.set_balance(USDC, USER, i(-47 * W)),
-        &|s| scale_mark(s, M, 80, 100),
-        &|s| s.set_balance(USDC, USER, i(100 * W)),
-        &|s| s.begin_block(NOW + 200),
-    ];
-    let (mut old_state, mut old) = started();
-    let (mut new_state, mut new) = started();
-    for (n, step) in steps.iter().enumerate() {
-        let at = At {
-            block: 1,
-            tx: n as u32,
-        };
-        step(&mut old_state);
-        step(&mut new_state);
-        let before = updates(|emit| old.after_tx(&mut old_state, n == 1, at, emit));
-        let after = updates(|emit| {
-            new.note_tx(&mut new_state, n == 1, at);
-            new.flush(&new_state, emit);
-        });
-        assert!(!before.is_empty());
-        assert_eq!(before, after, "step {n}");
-    }
 }
 
 #[test]
@@ -208,43 +173,30 @@ fn at_every_flush_of_the_whole_fixture_the_shard_equals_the_full_pass() {
     should_panic(expected = "the time moves with notes not flushed")
 )]
 fn a_note_outstanding_at_a_time_move_is_published_before_the_rows() {
-    let (mut s, mut publisher) = started();
+    let (mut s, mut publisher) = published();
     s.set_balance(USDC, USER, i(-47 * W));
-    publisher.note_tx(&mut s, false, At { block: 1, tx: 1 });
-    let sent = updates(|emit| publisher.time_moved(&s, emit));
-    let record = sent
-        .iter()
-        .position(|(_, update)| matches!(update, Update::Record(_)))
-        .expect("the noted account was not published");
-    let last = sent.len() - 1;
-    assert_eq!(sent[last].1, Update::Commit);
-    assert!(record < last);
+    note(&mut publisher, &mut s, 1);
+    let sent = items(|out| publisher.time_moved(&s, out));
+    assert_eq!(
+        record_users(&sent),
+        [USER],
+        "the noted account was not published"
+    );
 }
 
 #[test]
 fn a_rollback_republishes_each_user_touched_since_the_seal_once() {
-    let (mut s, mut publisher) = started();
+    let (mut s, mut publisher) = published();
     let sealed = s.clone();
     // One account touched by three transactions of one block, each flushed alone.
-    for (tx, balance) in [(0, -10), (1, -20), (2, -30)] {
+    for balance in [-10, -20, -30] {
         s.set_balance(USDC, USER, i(balance * W));
-        publisher.note_tx(&mut s, false, At { block: 1, tx });
-        publisher.flush(&s, &mut |_, _| {});
+        note(&mut publisher, &mut s, 1);
+        publisher.flush(&s, &mut Vec::new());
     }
-    let republished = updates(|emit| publisher.rolled_back(&sealed, emit));
-    let records: Vec<u32> = republished
-        .iter()
-        .filter_map(|(_, update)| match update {
-            Update::Record(record) => Some(record.user),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(records, [USER]);
+    let republished = items(|out| publisher.rolled_back(&sealed, out));
+    assert_eq!(record_users(&republished), [USER]);
     // Nothing is left to republish: a second rollback publishes no record.
-    let again = updates(|emit| publisher.rolled_back(&sealed, emit));
-    assert!(
-        again
-            .iter()
-            .all(|(_, update)| !matches!(update, Update::Record(_)))
-    );
+    let again = items(|out| publisher.rolled_back(&sealed, out));
+    assert!(record_users(&again).is_empty());
 }

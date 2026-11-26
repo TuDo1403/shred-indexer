@@ -5,9 +5,10 @@
 
 mod common;
 
-use common::{push_update, write_full};
+use common::{after_tx, push_frame, start, write_full};
 use rise_feed::{Mirror, ReadError, Reader, Writer, frame::Frame, full::full_path};
-use risex_risk::{Publisher, Shard, Update};
+use rise_plugin::Frame as Plugged;
+use risex_risk::Shard;
 use risex_risk::{RING_ID, RiskItem, mirror_worker};
 use risex_views::At;
 use risex_watch::watch::{Line, Watcher};
@@ -40,35 +41,34 @@ fn write_joinable_ring(
     state.take_touched();
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     let mut writer = Writer::create(path, bytes, RING_ID).unwrap();
-    let mut publisher = Publisher::new(1);
+    let (mut publisher, opening) = start(&state);
     let mut shard = Shard::with_wake(true);
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
     let counted = Cell::new(0usize);
     let mut users: Vec<u32> = Vec::new();
     let mut clock = 1_000_000_000u64;
-    let mut emit = |update: Update, at: At, shard: &mut Shard, writer: &mut Writer| {
+    let mut emit = |frame: Plugged<RiskItem>, shard: &mut Shard, writer: &mut Writer| {
         let mut changes = Vec::new();
-        if matches!(update, Update::Commit) {
+        if let Plugged::Commit(at) = frame {
             clock += 1_000;
             writer.push_commit(at, clock);
-            shard.apply(update, &mut changes);
+            shard.apply(frame, &mut changes);
             let lines = watcher.commit(shard, &users, &changes, at);
             users.clear();
             commits.push((at, lines));
             counted.set(commits.len());
         } else {
-            push_update(writer, &update);
-            if let Update::Record(record) = &update {
-                users.push(record.user);
+            push_frame(writer, &frame);
+            if let Plugged::Record(item) = &frame {
+                users.extend(item.user());
             }
-            shard.apply(update, &mut changes);
+            shard.apply(frame, &mut changes);
         }
     };
-    let start = At { block: 0, tx: 0 };
-    publisher.start(&state, &mut |_, update| {
-        emit(update, start, &mut shard, &mut writer);
-    });
+    for frame in opening {
+        emit(frame, &mut shard, &mut writer);
+    }
     let (mut percent, mut pushed, mut cut) = (100, 0usize, 0);
     for (b, block) in all.iter().take(blocks).enumerate() {
         if b == join_at + 1 {
@@ -84,9 +84,9 @@ fn write_joinable_ring(
                 block: block.number,
                 tx: tx.tx_index,
             };
-            publisher.after_tx(&mut state, !report.is_clean(), at, &mut |_, update| {
-                emit(update, at, &mut shard, &mut writer);
-            });
+            for frame in after_tx(&mut publisher, &mut state, !report.is_clean(), at) {
+                emit(frame, &mut shard, &mut writer);
+            }
         }
         publisher.sealed(block.number);
         if b % 5 == 4 && pushed < 5 {
@@ -99,9 +99,9 @@ fn write_joinable_ring(
                 block: block.number,
                 tx: u32::MAX,
             };
-            publisher.after_tx(&mut state, false, at, &mut |_, update| {
-                emit(update, at, &mut shard, &mut writer);
-            });
+            for frame in after_tx(&mut publisher, &mut state, false, at) {
+                emit(frame, &mut shard, &mut writer);
+            }
         }
         if b == join_at {
             write_full(&full_path(path), writer.run_id(), block.number, &state).unwrap();
@@ -186,14 +186,16 @@ fn a_watcher_started_after_the_opening_set_was_overwritten_joins_and_reports_wha
 fn opening_set_only(ring: &Path) -> Writer {
     let state = risex_testkit::replay_state();
     let mut writer = Writer::create(ring, 4 << 20, RING_ID).unwrap();
-    Publisher::new(1).start(&state, &mut |_, update| match update {
-        Update::Commit => {
-            writer.push_commit(At { block: 0, tx: 0 }, 1);
+    for frame in start(&state).1 {
+        match frame {
+            Plugged::Commit(at) => {
+                writer.push_commit(at, 1);
+            }
+            frame => {
+                push_frame(&mut writer, &frame);
+            }
         }
-        update => {
-            push_update(&mut writer, &update);
-        }
-    });
+    }
     writer
 }
 

@@ -237,20 +237,9 @@ pub fn view_of(record: &AccountRecord, row: impl Fn(u16) -> Option<MarketRow>) -
     assemble(record.user, legs, record.stored)
 }
 
-/// The view of `user` over `markets`: its active markets and every market without a book, in ascending
-/// order.
-pub fn fold_account(state: &State, user: u32, markets: &[u16]) -> AccountView {
-    fold_with(
-        state,
-        user,
-        markets,
-        |_, book| book.projected_chunks_in(user).ok(),
-        false,
-    )
-}
-
-/// [`fold_account`] with the source of the user's pending chunks in a market given: `None` when they
-/// cannot be projected. The sweep passes chunks it projected once per book.
+/// The view of `user` over `markets`, its active markets and every market without a book in ascending order, with
+/// the source of the user's pending chunks in a market given: `None` when they cannot be projected. The sweep passes
+/// chunks it projected once per book.
 pub(crate) fn fold_with<'s>(
     state: &'s State,
     user: u32,

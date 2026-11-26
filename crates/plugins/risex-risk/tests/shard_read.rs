@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{Address, U256};
-use risex_risk::{MarketRow, RiskRecord, Shard, Update};
+use rise_plugin::Frame;
+use risex_risk::{MarketRow, RiskItem, RiskRecord, Shard};
 
 const fn record(user: u32) -> RiskRecord {
     RiskRecord {
@@ -24,17 +25,25 @@ fn row(market: u16) -> MarketRow {
     }
 }
 
+fn record_frame(record: RiskRecord) -> Frame<RiskItem> {
+    Frame::Record(RiskItem::Record(record))
+}
+
+fn row_frame(market: u16) -> Frame<RiskItem> {
+    Frame::Record(RiskItem::Market(row(market)))
+}
+
 #[test]
 fn a_record_set_is_read_back_and_an_unknown_id_is_none() {
     let mut shard = Shard::new();
     let mut changes = Vec::new();
     assert_eq!(shard.record(7), None);
-    shard.apply(Update::Record(record(7)), &mut changes);
+    shard.apply(record_frame(record(7)), &mut changes);
     assert_eq!(shard.record(7), Some(&record(7)));
     assert_eq!(shard.record(8), None);
     let mut newer = record(7);
     newer.active = false;
-    shard.apply(Update::Record(newer.clone()), &mut changes);
+    shard.apply(record_frame(newer.clone()), &mut changes);
     assert_eq!(shard.record(7), Some(&newer), "the latest record wins");
 }
 
@@ -43,7 +52,7 @@ fn a_market_row_set_is_read_back_and_an_unknown_market_is_none() {
     let mut shard = Shard::new();
     let mut changes = Vec::new();
     assert_eq!(shard.row(3), None);
-    shard.apply(Update::Market(row(3)), &mut changes);
+    shard.apply(row_frame(3), &mut changes);
     assert_eq!(shard.row(3), Some(&row(3)));
     assert_eq!(shard.row(4), None);
     assert_eq!(shard.row(u16::MAX), None);
@@ -54,7 +63,7 @@ fn the_table_holds_the_rows_applied() {
     let mut shard = Shard::new();
     let mut changes = Vec::new();
     assert!(shard.table().is_empty());
-    shard.apply(Update::Market(row(3)), &mut changes);
+    shard.apply(row_frame(3), &mut changes);
     assert_eq!(shard.table().get(3), Some(&row(3)));
 }
 
@@ -62,8 +71,8 @@ fn the_table_holds_the_rows_applied() {
 fn a_reset_forgets_both() {
     let mut shard = Shard::new();
     let mut changes = Vec::new();
-    shard.apply(Update::Record(record(7)), &mut changes);
-    shard.apply(Update::Market(row(3)), &mut changes);
-    shard.apply(Update::Reset, &mut changes);
+    shard.apply(record_frame(record(7)), &mut changes);
+    shard.apply(row_frame(3), &mut changes);
+    shard.apply(Frame::Reset, &mut changes);
     assert_eq!((shard.record(7), shard.row(3)), (None, None));
 }

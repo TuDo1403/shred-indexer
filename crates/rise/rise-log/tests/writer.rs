@@ -175,3 +175,19 @@ fn a_damaged_old_segment_does_not_stop_the_writer_from_starting() {
     let stats = second.finish();
     assert_eq!((stats.written, stats.failed), (2, false));
 }
+
+#[test]
+fn a_sealed_segment_above_the_open_one_does_not_stop_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    // A backfill past the end of the log wrote 151-1150 while open.rxl holds 100..150.
+    common::append(dir.path(), 100, 150);
+    common::seal_to(dir.path(), 151, 1_150);
+    let handle = spawn(config(dir.path(), 1_000, 600)).unwrap();
+    push_range(&handle, 1_151, 1_160);
+    let stats = handle.finish();
+    assert_eq!((stats.written, stats.failed, stats.gaps), (9, false, 0));
+    assert_eq!(
+        Reader::open(dir.path()).unwrap().coverage(),
+        [(100, 1_159)]
+    );
+}

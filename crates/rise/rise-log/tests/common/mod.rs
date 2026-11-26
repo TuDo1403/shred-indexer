@@ -63,3 +63,9 @@ pub fn append(dir: &Path, first: u64, last: u64) -> OpenSegment {
 pub fn seal(dir: &Path, first: u64, last: u64) {
     append(dir, first, last).seal(3).unwrap();
 }
+
+/// A sealed segment of blocks `first..=last` that leaves the open segment alone.
+pub fn seal_to(dir: &Path, first: u64, last: u64) {
+    let blocks: Vec<_> = (first..=last).map(block).collect();
+    rise_log::write_segment(dir, &meta(), &blocks, 3).unwrap();
+}

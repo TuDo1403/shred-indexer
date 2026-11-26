@@ -235,15 +235,23 @@ impl Appender {
             self.shared.skipped_known.fetch_add(1, Relaxed);
             return Ok(());
         }
-        if let Some(end) = self.end
-            && block.number != end + 1
-        {
+        let gap = self.end.filter(|end| block.number != end + 1);
+        if let Some(end) = gap {
             warn!(
                 from = end + 1,
                 to = block.number - 1,
                 "event log gap: these blocks are not in the log"
             );
             self.shared.gaps.fetch_add(1, Relaxed);
+        }
+        // The open segment can end below the log's end (a backfill wrote sealed segments above it while
+        // the indexer was down): a block that continues the log may still not continue the open file.
+        let breaks_open = self
+            .open
+            .as_ref()
+            .and_then(OpenSegment::range)
+            .is_some_and(|(_, last)| block.number != last + 1);
+        if gap.is_some() || breaks_open {
             self.roll()?;
         }
         let open = self

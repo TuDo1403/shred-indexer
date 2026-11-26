@@ -31,7 +31,9 @@ opens no thread, file or clock.
   A verdict that exists only between two updates of one transaction is never reported. The wake filter is only a filter
   in front of the exact check (the argument is in `wake.rs`).
 - **Unknown** (`NoMark`, `NoBook`, `NoGaps`, `Projection`, `Credit`) is `Verdict::Unknown` with no balance, tracked like
-  an unhealthy unit; while a market has no book no Cross unit is tracked and the bookless set is reported.
+  an unhealthy unit. When a market loses its book, each Cross unit already reported becomes one `Unknown` change and
+  stays tracked as unknown; no other account gets a Cross unit, and `units()` lists none. When the book returns every
+  account is rechecked, so a reported unit ends as `Healthy` or its verdict.
 - **Doubt** is the host's: `Suspect` reaches a shard from a flush or the sealed side, a shard keeps the first, and it
   ends at `Settled`, sent once the sealed side's checks have passed the block it began at.
 

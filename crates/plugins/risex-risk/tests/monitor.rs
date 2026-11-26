@@ -32,6 +32,14 @@ fn unhealthy(changes: &[Change]) -> Vec<(u32, Option<u16>)> {
         .collect()
 }
 
+/// The change stream as a consumer of it reads it: every change, healthy ones too.
+fn stream(changes: &[Change]) -> Vec<(u32, Option<u16>, Verdict)> {
+    changes
+        .iter()
+        .map(|change| (change.user, change.market, change.verdict))
+        .collect()
+}
+
 #[test]
 fn a_touched_account_is_rechecked() {
     let mut s = base(100 * W);
@@ -188,8 +196,8 @@ fn a_dropped_book_is_one_market_not_every_unit() {
     );
     s.take_book(2);
     let changes = monitor.after_tx(&mut s, false);
-    // No unit is reported: the market is.
-    assert!(changes.iter().all(|c| c.market.is_some()), "{changes:?}");
+    // Only the reported unit, which is unknown now, not every account's: the market is the news.
+    assert_eq!(stream(&changes), [(7, None, Verdict::Unknown)]);
     assert_eq!(monitor.workers[0].shard().bookless(), [2]);
     assert_equals_sweep(&monitor, &s);
     // The book comes back: each Cross unit has a verdict again, and the unhealthy one is reported.
@@ -197,6 +205,26 @@ fn a_dropped_book_is_one_market_not_every_unit() {
     let back = monitor.after_tx(&mut s, false);
     assert_eq!(unhealthy(&back), [(7, None)], "{back:?}");
     assert!(monitor.workers[0].shard().bookless().is_empty());
+    assert_equals_sweep(&monitor, &s);
+}
+
+#[test]
+fn a_dropped_book_leaves_no_stale_verdict_in_the_change_stream() {
+    let mut s = two_markets();
+    s.set_balance(USDC, 7, i(-48 * W));
+    scale_mark(&mut s, M, 80, 100);
+    let mut monitor = Monitor::start(&mut s, 1);
+    // User 7's Cross unit is liquidatable: it is what a consumer of the changes holds.
+    s.take_book(2);
+    let dropped = monitor.after_tx(&mut s, false);
+    assert_eq!(stream(&dropped), [(7, None, Verdict::Unknown)]);
+    // While the book is away the account is put right; its Cross unit stays unknown, which says nothing new.
+    s.set_balance(USDC, 7, i(100 * W));
+    assert!(monitor.after_tx(&mut s, false).is_empty());
+    // The book returns: the consumer is told where the unit stands, which is healthy.
+    s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    let back = monitor.after_tx(&mut s, false);
+    assert_eq!(stream(&back), [(7, None, Verdict::Healthy)]);
     assert_equals_sweep(&monitor, &s);
 }
 

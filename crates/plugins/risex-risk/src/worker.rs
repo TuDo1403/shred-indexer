@@ -50,7 +50,8 @@ pub struct Shard {
     /// Per account, its units that are not healthy, unknown included. A unit not listed is healthy.
     tracked: HashMap<u32, Vec<UnitVerdict>>,
     /// Whether the table had a market without a book at the last commit. While it has, every Cross unit is
-    /// unknown and none is tracked: the set of such markets is what is reported (see [`Shard::bookless`]).
+    /// unknown, and only one that was reported before the book went is tracked, as unknown (the markets
+    /// without a book are [`Shard::bookless`]).
     bookless: bool,
     suspect: Option<At>,
     dirty_users: Vec<u32>,
@@ -124,13 +125,16 @@ impl Shard {
     }
 
     /// Units not healthy now, unknown included, by `(user, market)`; the market `None` is the Cross unit.
-    /// While a market has no book no Cross unit is listed.
+    /// While a market has no book no Cross unit is listed: the changes say those went unknown, and the
+    /// full set a reader joins with is the same for every account.
     pub fn units(&self) -> Vec<(u32, Option<u16>, Verdict)> {
+        let listed = |market: Option<u16>| market.is_some() || !self.bookless;
         let mut units: Vec<_> = self
             .tracked
             .iter()
             .flat_map(|(user, list)| {
                 list.iter()
+                    .filter(|unit| listed(unit.market))
                     .map(move |unit| (*user, unit.market, unit.verdict))
             })
             .collect();
@@ -245,10 +249,14 @@ impl Shard {
             users.extend(self.records.keys().copied());
         } else {
             if !was && self.bookless {
-                self.tracked.retain(|_, list| {
-                    list.retain(|unit| unit.market.is_some());
-                    !list.is_empty()
-                });
+                // Each Cross unit that was reported goes unknown, so that the changes say it did. Only those:
+                // the others have nothing reported that could go stale.
+                users.extend(
+                    self.tracked
+                        .iter()
+                        .filter(|(_, list)| list.iter().any(|unit| unit.market.is_none()))
+                        .map(|(&user, _)| user),
+                );
             }
             users.extend(self.woken.iter().copied());
             // Any other change of a market is a new input for all its holders; they are checked once
@@ -300,11 +308,15 @@ impl Shard {
         }
         self.scratch.clear();
         verdicts_from(record, &self.table, &self.leg_scratch, &mut self.scratch);
-        if self.bookless {
-            self.scratch.retain(|unit| unit.market.is_some());
-        }
         // The account's old list is read below and then refilled with the new one.
         let old = self.tracked.remove(&user).unwrap_or_default();
+        if self.bookless {
+            // No Cross unit has a verdict, and giving every account one would be a change for each. One that
+            // was reported stays, unknown, until the book is back and it is rechecked against what was reported.
+            let reported = old.iter().any(|unit| unit.market.is_none());
+            self.scratch
+                .retain(|unit| unit.market.is_some() || reported);
+        }
         let held = |market: Option<u16>| {
             old.iter()
                 .find(|unit| unit.market == market)

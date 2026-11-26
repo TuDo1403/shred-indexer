@@ -190,16 +190,7 @@ fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
             for tx in &block.txs {
                 let tx_index = tx.tx_index as u16;
                 s.txh.push((
-                    [
-                        tx.tx_hash[0],
-                        tx.tx_hash[1],
-                        tx.tx_hash[2],
-                        tx.tx_hash[3],
-                        tx.tx_hash[4],
-                        tx.tx_hash[5],
-                        tx.tx_hash[6],
-                        tx.tx_hash[7],
-                    ],
+                    tx.tx_hash[..8].try_into().expect("8 bytes"),
                     number,
                     tx_index,
                 ));

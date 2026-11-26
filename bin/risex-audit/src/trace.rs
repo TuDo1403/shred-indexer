@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 /// A slot is taken to sit inside the value at a hash when it is fewer than this many slots above it. Far above
 /// any struct or fixed array in the contracts, and far below the distance between two unrelated hashes.
-pub use risex_layout::roots::MAX_OFFSET;
+use risex_layout::roots::MAX_OFFSET;
 
 /// One opcode step of a struct-log trace. Only these fields are read.
 #[derive(Debug, Clone, Deserialize)]

@@ -81,7 +81,7 @@ impl<P: Plugin<Risex>, const NOTE: bool, const TIME: bool> Extract<P, NOTE, TIME
     }
 
     /// How many logs the transaction holds.
-    pub fn logs(&self) -> usize {
+    pub const fn logs(&self) -> usize {
         self.tx.0.logs.len()
     }
 

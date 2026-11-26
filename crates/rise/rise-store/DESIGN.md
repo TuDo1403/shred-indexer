@@ -2,22 +2,21 @@
 
 The snapshot file: one reducer state (any serde type) as of the end of one block, with a header saying which
 block, which chain and which reducer wrote it. It writes the file, reads it back and refuses one it cannot
-trust. It does not know the state (the caller names the reducer with a string; for RISEx that is
-`risex_state::reducer_version()`), decide when a snapshot is taken or where it lives, compress, migrate, or
-hold history (`rise-history`). Pure: `encode`, `decode`. File I/O: `write`, `write_atomic`, `read`,
-`read_compatible`, `FileLock`. Used by the engine (start, sealed side), `rise-history` (anchors and derived
-snapshots, kept compressed around `encode` and `decode`) and `risex-audit`.
+trust. It does not know the state (the caller names the reducer with a string), decide when a snapshot is taken
+or where it lives, compress, migrate, or hold history (`rise-history`). Pure: `encode`, `decode`, `peek_header`.
+File I/O: `write`, `write_atomic`, `create_dir_all`, `sync_dir`, `read`, `read_compatible`, `FileLock`. Used by
+the engine (start, sealed side), `rise-log` (the durable write), `rise-history` (anchors and derived snapshots, kept
+compressed around `encode` and `decode`) and `risex-audit`.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
 | `src/lib.rs` | The layout, `Header`, `StoreError`, the checksum, `write`, `write_atomic`, the checked read |
-| `src/lock.rs` | `FileLock`: the writer's lock on a data directory, the operating system's, released when the process ends |
+| `src/lock.rs` | `FileLock`: an operating-system lock on a file, released when the process ends |
 
 The snapshot's tests need the RISEx fixture state, so they live in `risex-state` (`tests/snapshot.rs`,
-`tests/damaged.rs`); the crate's own tests cover `read_compatible`'s `+` rule, the order of a durable write and
-the lock.
+`tests/damaged.rs`); the crate's own cover the `+` rule, `peek_header`, the durable write and the lock.
 
 ## Layout and reading
 
@@ -34,10 +33,11 @@ is the keccak of the header encoded with a zero checksum followed by the body, s
 - **Nothing of the file is trusted before the checksum**, and the body is not decoded before schema, reducer and
   checksum pass, so a corrupt length is an error and never an allocation.
 - **`encode` is byte for byte the file `write` makes.** A flipped byte in the header or the body fails the checksum.
-- **A write is whole, durable or absent**: `path.tmp` is written and synced, renamed, and the directory synced
-  (a rename is not on disk until its directory is). A death during it leaves the old file; `.tmp` may remain.
-- **The encoding of `risex_state::fixture::sample()` is pinned to `STATE_REVISION`** by the keccak of its body.
-- **One writer per data directory**: `FileLock::acquire` never waits and is `Held` while another process has it.
+- **A write is whole, durable or absent**: a temporary file of the writer's own name (process and count, so two
+  writers of one path never share one) is written and synced, renamed, and the directory synced; a directory the
+  write makes is synced in its parent. A death leaves the old file; a `.tmp` may remain, and nothing removes it.
+- **One writer per data directory**: `FileLock::acquire` never waits and is `Held` while another process has it;
+  `wait` is for a lock held around one short rewrite.
 
 ## Decisions and limits
 
@@ -45,9 +45,8 @@ is the keccak of the header encoded with a zero checksum followed by the body, s
   `STATE_REVISION` sits beside the crate version and is bumped by hand, since the crate version alone does not
   change between two commits.
 - **The reducer string is a parameter, not a type**: the store is the engine's and must not know the dapp's state.
-- **The pin test exists because bincode is not self-describing**: after a field is added, removed or reordered an old
-  snapshot would still decode, into the wrong fields. A change of the state's meaning that keeps its encoding is
-  not caught; that still depends on whoever makes it.
+- **bincode is not self-describing**: after a field is added, removed or reordered an old snapshot would still
+  decode, into the wrong fields, so the caller pins the state's encoding to its revision (`risex-state`).
 - **`read_compatible`** accepts any file whose string equals the reader's after the first `+`: the crate version
   changes with releases that leave the encoding and the meaning alone. A string with no `+` is compatible with
   nothing. `rise-history` reads anchors with it (`docs/audit/2026-11-state-engine.md`); the engine's start uses `read`.

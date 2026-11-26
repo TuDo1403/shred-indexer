@@ -13,7 +13,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 |---|---|
 | `src/lib.rs` | The directory layout (`open.rxl`, `segments/<first>-<last>.rxl`), exports, `LogError` |
 | `src/record.rs` | `LoggedBlock`, `LoggedTx`, `LoggedLog`; `from_block` and `to_block`; `encode`, `decode` over a bounds-checked cursor |
-| `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names; `sync_dir` |
+| `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names |
 | `src/open.rs` | The open segment: `scan`, `OpenSegment::{open, append, seal}`; `write_segment`; the shared `compress` |
 | `src/writer.rs` | `WriterConfig`, `LogHandle`, `LogStats`, `spawn`, and the `Appender` that skips, rolls and counts |
 | `src/reader.rs` | `Reader` (listing, coverage, labels), the `Blocks` iterator, `sealed_names` (the ranges from file names alone, cheap to call often) |
@@ -24,13 +24,14 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   (`OutOfOrder`; a whole record breaking the sequence is `Damaged`).
 - **A crash leaves at most the last record torn**: reopening keeps every whole record and cuts the tail. A record
   that is not whole with a whole one after it is `DamagedOpen`, and nothing is cut (synced blocks follow it).
-- **A sealed segment appears under its final name only complete and synced, and is never modified.** A seal stopped
-  after the rename and before the removal loses nothing: `OpenSegment::open` finds the sealed file of the range.
+- **A sealed segment appears under its final name only complete and synced (`rise_store::write_atomic`), and is
+  never modified.** A seal stopped after the rename and before the removal loses nothing: `open` finds the file.
 - **Damaged bytes are an error naming the file, never shorter or empty data**; decode pre-allocation is bounded by the
   bytes left, so a damaged count cannot reserve memory. `Blocks` ends after an error rather than skip a block.
 - **`push` never blocks**; a block the log already holds is not written twice; overlapping sealed segments yield
   each block once; `write_segment` and `seal` write identical bytes (they share `compress`).
-- **Readers never write**: the open segment is not repaired by a reader.
+- **Readers never write**: the open segment is not repaired by a reader. They list it by its frames and hash only
+  its last record (a damaged one in the middle shows when its block is read); an empty or missing file has no blocks.
 
 ## Decisions and limits
 
@@ -44,7 +45,8 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   (`docs/audit/2026-11-event-log.md`, section 1); 15 and 19 were measured and not taken.
 - **The log's end is read from file names at start-up, not contents**, so one rotted old segment does not stop the
   indexer and start-up does not grow with the number of segments. Every block at or below the end is skipped, also
-  one in an older gap: appending below the open segment would break the order.
+  one in an older gap. A block that does not continue the open file rolls it, though it continues the log (a backfill
+  wrote above it). A block the format cannot hold is left out and the next one is a gap.
 - Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; 1,000
   blocks a segment and a queue of 600.
 - **One zstd frame per segment**: reading any block decompresses the whole segment, 75 to 80 ms
@@ -54,7 +56,5 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 - **Not proven**: a real disk stall (`finish` would hold the exit), reading while another process writes, and
   `Reader::open` at about 19,000 segments.
 - Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
-- Tests: `tests/{record,open,segment,reader,writer,damaged}.rs` (damaged: no panic, a bounded reservation, the open
-  file cut at every length, a seal crashed after every step); `docs/audit/2026-11-event-log.md` (replay from the log
-  equals the live end state) and `2026-11-backfill.md`, sections 4 and 5 (a backfilled segment equals the live
-  writer's byte for byte; SIGKILL leaves no partial segment).
+- Tests: `tests/*.rs` (damaged: no panic, a bounded reservation, the open file cut at every length, a seal crashed
+  after every step); `docs/audit/2026-11-event-log.md`, `2026-11-backfill.md`, sections 4 and 5 (replay; backfill).

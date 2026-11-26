@@ -28,8 +28,8 @@ pub fn apply_block_with<D: Dapp>(
 
 /// Applies `block` as the live reducer does, with no shred words, and returns the first transaction that
 /// reported reducer errors with the text of its first error ([`Dapp::first_error`]), or how many there were
-/// when the dapp keeps no text. The rest of the block is still applied. Whatever the live reducer drains after each transaction
-/// is drained by [`Dapp::apply`], so the state left equals the one the live run wrote.
+/// when the dapp keeps no text. The rest of the block is still applied. Whatever the live reducer drains after
+/// each transaction is drained by [`Dapp::apply`], so the state left equals the one the live run wrote.
 pub fn apply_block<D: Dapp>(d: &mut D, block: &Block, upto: Option<u32>) -> Option<(u32, String)> {
     let mut first = None;
     apply_block_with(d, block, upto, |d, tx| {

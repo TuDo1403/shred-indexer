@@ -19,7 +19,7 @@ use crate::{
     files::{anchors_dir, read_checked, record_stop, snapshots_dir, write_checked, write_snapshot},
 };
 
-/// How many end-of-block states the engine keeps for the next query. A state is about 34 MB.
+/// How many end-of-block states the engine keeps for the next query. A state can be tens of MB.
 const CACHE: usize = 8;
 
 /// A history snapshot written by another reducer build than this one.

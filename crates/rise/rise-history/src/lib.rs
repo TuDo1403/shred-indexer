@@ -7,7 +7,7 @@
 //!   deletes or rewrites one.
 //! - `snapshots/<block>.snap.zst`: a state derived by replaying the log, compressed. Valid for the reducer
 //!   build that wrote it and rebuilt when that changes.
-//! - `coverage.json`: where state stopped (a reducer error, a market whose grid was not confirmed).
+//! - `coverage.json`: where state stopped (a reducer error, or a check the caller ran that failed).
 //!
 //! A *state range* runs from an anchor through the last block the log holds without a gap, cut at the first
 //! stop after the anchor and at the block before the next anchor. State exists inside a range and nowhere

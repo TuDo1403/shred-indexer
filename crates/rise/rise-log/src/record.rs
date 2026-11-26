@@ -52,6 +52,17 @@ pub struct LoggedLog {
     pub data: Bytes,
 }
 
+/// The chain index of `tx`'s first stored log, if the stored logs are consecutive from it; 0 if not.
+fn first_log_index(tx: &LoggedTx) -> u32 {
+    let Some(first) = tx.logs.first().map(|l| l.log_index) else {
+        return 0;
+    };
+    let consecutive = tx.logs.iter().enumerate().all(|(i, l)| {
+        u32::try_from(i).ok().and_then(|i| first.checked_add(i)) == Some(l.log_index)
+    });
+    if consecutive { first } else { 0 }
+}
+
 impl LoggedBlock {
     /// Keeps the logs whose address is in `tracked`, and the transactions that have one. A block left with
     /// no transaction is still a block: its hash and timestamp are kept so that coverage has no hole.
@@ -92,8 +103,9 @@ impl LoggedBlock {
         }
     }
 
-    /// The reducer's input: the stored transactions in order, each with its stored logs. Its
-    /// `first_log_index` is the chain index of its first stored log.
+    /// The reducer's input: the stored transactions in order, each with its stored logs. A transaction's
+    /// `first_log_index` is the chain index of its first stored log when the stored logs are consecutive, as
+    /// `TxLogs` promises, and 0 ("not carried") when an untracked log sat between them and was not kept.
     pub fn to_block(&self) -> Block {
         Block {
             number: self.number,
@@ -107,7 +119,7 @@ impl LoggedBlock {
                     tx_index: tx.tx_index,
                     tx_hash: tx.tx_hash,
                     from: tx.from,
-                    first_log_index: tx.logs.first().map_or(0, |l| l.log_index),
+                    first_log_index: first_log_index(tx),
                     logs: tx
                         .logs
                         .iter()

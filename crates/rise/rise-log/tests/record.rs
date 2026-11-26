@@ -134,6 +134,19 @@ fn to_block_gives_the_reducers_input() {
     assert_eq!(b.txs[1].logs[1].address, TRACKED[0]);
 }
 
+/// A token transfer between two tracked logs is not stored, so the stored indices skip one: the block does not
+/// claim a first index it cannot keep for the second log.
+#[test]
+fn to_block_does_not_carry_a_first_log_index_over_a_skipped_log() {
+    let mut b = block(9);
+    b.txs = vec![
+        tx(0, vec![log(5, 0, 1, 0), log(7, 0, 1, 0)]),
+        tx(1, vec![log(8, 0, 1, 0), log(9, 1, 0, 0)]),
+    ];
+    let got: Vec<_> = b.to_block().txs.iter().map(|t| t.first_log_index).collect();
+    assert_eq!(got, [0, 8]);
+}
+
 #[test]
 fn a_record_cut_short_is_damaged_not_a_shorter_block() {
     let mut bytes = Vec::new();

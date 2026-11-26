@@ -76,7 +76,10 @@ fn users(state: &State) -> (Vec<u32>, Vec<u32>) {
         .collect();
     held.sort_unstable();
     held.dedup();
-    (held, state.accounts().map(|(user, _)| user).collect())
+    // Sorted too: `accounts` iterates a randomly seeded map, and `--seed` must give the same samples.
+    let mut all: Vec<u32> = state.accounts().map(|(user, _)| user).collect();
+    all.sort_unstable();
+    (held, all)
 }
 
 /// The most differences listed; the count goes on.

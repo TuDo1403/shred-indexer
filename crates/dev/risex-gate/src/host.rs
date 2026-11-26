@@ -36,8 +36,9 @@ const fn one_worker() -> SlotOptions {
 ///
 /// The host is lossless, as a replay's is, so that a keeper's queue that is full waits and nothing is dropped:
 /// every thread gets the same frames in every pass, whatever the order the threads run in. The counting allocator
-/// and Valgrind count the whole process, so the keepers' and the consumers' threads are in the counts, and the
-/// counts are not exact (see `DESIGN.md`).
+/// counts the whole process, so the keepers' and the consumers' threads are in its counts, and those are not exact
+/// (see `DESIGN.md`); Valgrind counts the instructions of the bench thread only, which the threads spawned from it
+/// are not part of.
 #[allow(
     missing_debug_implementations,
     reason = "it holds the host, which holds plugins that need not be Debug"
@@ -82,7 +83,7 @@ impl HostPass {
             )),
         ];
         let mut dapp = <Risex as Dapp>::new(start_state());
-        let host = Host::start(
+        let mut host = Host::start(
             hosted,
             &HostOptions {
                 batch: BATCH,
@@ -94,6 +95,13 @@ impl HostPass {
             &mut dapp,
         )
         .expect("the plugins start on the fixture's state");
+        // A probe is answered once the keeper's thread has taken everything sent before it, the start's batch
+        // included: the pass starts when no thread is still at it, which the allocation count would catch.
+        host.probe::<Funding, _>(|_| ());
+        host.probe::<Stale, _>(|_| ());
+        host.probe::<Drift, _>(|_| ());
+        host.probe::<Delist, _>(|_| ());
+        host.probe::<Limits, _>(|_| ());
         Self {
             dapp,
             host: Some(host),

@@ -38,7 +38,7 @@ pub(crate) const CHUNK: usize = OVERRIDE_CHUNK * OVERRIDE_CONCURRENT;
 /// Reads storage words. The importer never sees the network.
 pub trait Storage {
     /// The words at `slots` of `contract`, in the same order: exactly one word for each slot, which the importer
-    /// checks once, in [`words`].
+    /// checks once, in `words`.
     fn words(&mut self, contract: Address, slots: &[U256]) -> eyre::Result<Vec<U256>>;
 }
 

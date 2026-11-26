@@ -334,7 +334,7 @@ impl State {
         self.markets.insert(id, m);
     }
     /// Gives a market an order-book mirror, seeded as of the state's block. A book it replaces is dropped as
-    /// [`State::drop_book`] drops one: its owners are reported.
+    /// `State::drop_book` drops one: its owners are reported.
     pub fn set_book(&mut self, market: u16, book: Book) {
         self.touch_market(market);
         if let Some(by_user) = self.user_markets.built_mut() {

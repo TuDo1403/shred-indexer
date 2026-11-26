@@ -34,7 +34,7 @@ pub struct Feed {
     pub fallback_price: U256,
     /// The fallback's observation time, Unix nanoseconds.
     pub fallback_timestamp_ns: u64,
-    /// Seconds an observation stays fresh. 0 selects [`DEFAULT_MAX_AGE_SECS`].
+    /// Seconds an observation stays fresh. 0 selects `DEFAULT_MAX_AGE_SECS`.
     pub max_age_secs: u16,
     /// A halted feed serves nothing. Wins over `fallback_only`.
     pub halted: bool,

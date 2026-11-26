@@ -76,7 +76,7 @@ impl std::fmt::Display for Untrusted {
 
 impl std::error::Error for Untrusted {}
 
-/// Whether `error`, at any depth of context, is an [`Untrusted`] answer.
+/// Whether `error`, at any depth of context, is an `Untrusted` answer.
 pub fn is_untrusted(error: &eyre::Report) -> bool {
     error.downcast_ref::<Untrusted>().is_some()
 }
@@ -97,7 +97,7 @@ pub(crate) fn rpc_error(error: RpcError<TransportErrorKind>, block: BlockId) -> 
     }
 }
 
-/// The `expected` words of a reply. Fails ([`Untrusted`]) unless the reply is exactly 32 bytes a word: a
+/// The `expected` words of a reply. Fails (`Untrusted`) unless the reply is exactly 32 bytes a word: a
 /// short or long reply is not an answer, whatever it starts with.
 pub fn decode_words(bytes: &[u8], expected: usize) -> eyre::Result<Vec<U256>> {
     if bytes.len() != 32 * expected {

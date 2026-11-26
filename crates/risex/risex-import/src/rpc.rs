@@ -42,7 +42,7 @@ const OVERRIDE_MIN: usize = BATCH * CONCURRENT_BATCHES;
 const KNOWN_WORDS: usize = 2;
 
 /// Runs `call` again, up to three more times with a growing pause, when it fails: a replay is thousands of
-/// requests and the archive node resets a connection now and then. An [`reader::Untrusted`] answer is returned at
+/// requests and the archive node resets a connection now and then. An `reader::Untrusted` answer is returned at
 /// once, as the node would give the same again. Each error that is retried is logged with its attempt.
 pub async fn retry<T, F, Fut>(mut call: F) -> eyre::Result<T>
 where
@@ -152,7 +152,7 @@ impl RpcStorage {
         self.chunk
     }
 
-    /// The same, with a batch given up on after `timeout` instead of [`BATCH_TIMEOUT`].
+    /// The same, with a batch given up on after `timeout` instead of `BATCH_TIMEOUT`.
     #[must_use]
     pub const fn with_batch_timeout(mut self, timeout: Duration) -> Self {
         self.batch_timeout = timeout;

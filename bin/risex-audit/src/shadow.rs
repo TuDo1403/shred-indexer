@@ -35,7 +35,8 @@ pub struct ShadowReport {
     pub undecodable: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,
-    /// Time in the reducer's apply of every transaction, summed. Reading and decoding are not in it.
+    /// Time in `Risex`'s apply of every transaction (the reducer and its bookkeeping), summed. Reading and
+    /// decoding are not in it.
     pub apply_micros_total: u64,
     /// The transactions whose apply took longest, slowest first, at most 16.
     pub slowest_txs: Vec<SlowTx>,

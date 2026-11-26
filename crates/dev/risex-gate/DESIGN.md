@@ -13,7 +13,7 @@ twice, and `scripts/check-gate.sh` compares the merge base with the head:
 
 Each `run` is a whole pass over a committed input, on the calling thread but `host_shred`'s (counts are per
 process); `setup` builds the input and is not counted. "The fixture" is `fixtures/replay` (13,023 transactions); an `_extract` case runs its
-plugin's `note` and `extract` a thousand rounds over the fixture's start state, after one round in `setup`.
+plugin's calls (`note`, `time`, `extract`; the table says which) a thousand rounds over the fixture's start state, after one round in `setup`.
 
 | Case | `run` |
 |---|---|
@@ -36,7 +36,7 @@ plugin's `note` and `extract` a thousand rounds over the fixture's start state, 
 | `limits_extract` | `risex-limits`'s `extract`: the manager's TVL summed and the derived one computed, no record |
 | `host_shred` | the fixture through `rise_engine::host::Host`: risk at one shard (a direct call) and the five keepers (a thread each), lossless, to the end of the run. Several threads: the allocations are not exact (`allocs_stable: false`) |
 
-Files: `src/lib.rs` (`Case`, `CASES`, cases 1 to 12), `extract.rs` (`Extract<P>`, 13 to 17), `host.rs` (18), `count.rs` and
+Files: `src/lib.rs` (`Case`, `CASES`, cases 1 to 12), `extract.rs` (`Extract<P, NOTE, TIME>`, 13 to 17), `host.rs` (18), `count.rs` and
 `bin/alloc-count.rs` (the counter), `benches/instructions.rs`.
 
 ## Invariants

@@ -200,7 +200,7 @@ pub(crate) enum BookEvent {
 
 impl BookEvent {
     /// How many kinds there are.
-    pub(crate) const COUNT: usize = 6;
+    pub(crate) const COUNT: usize = Self::Settlement as usize + 1;
 }
 
 /// The market of an order-book event the reducer would act on, and its kind.
@@ -316,15 +316,15 @@ pub fn verify_tx(
             }
         }
     };
-    // A tracked contract's known event that does not decode is not applied: the transaction is not checked.
-    let malformed: Vec<String> = logs
+    // A log of a tracked contract that does not decode is not applied: the transaction is not checked.
+    let undecodable: Vec<String> = logs
         .iter()
         .filter(|log| is_finding(&ctx.contracts, Some(ctx.emitters), &log.address))
         .filter_map(|log| decode(log).err())
         .map(|e| e.to_string())
         .collect();
-    if !malformed.is_empty() {
-        verdict.error = Some(malformed.join("; "));
+    if !undecodable.is_empty() {
+        verdict.error = Some(undecodable.join("; "));
         drop_named(&mut carried.books);
         return verdict;
     }
@@ -516,6 +516,7 @@ pub fn verify_tx(
 /// the checks cover: it is unknown there, not out of scope. Order storage is `replay`'s, and its slots the
 /// sample leaves unresolved (`docs/audit/attribution.md`) must not fail a run.
 fn unattributed(row: &SlotRow) -> bool {
+    // The contracts that hold a label `in_scope` lists: a label in a new contract needs it here too.
     const CHECKED: [&str; 5] = [
         "perps_manager",
         "collateral_manager",

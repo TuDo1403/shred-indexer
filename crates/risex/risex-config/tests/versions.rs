@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use alloy::primitives::Address;
-use risex_config::{Emitters, Versions, load_tokens};
+use risex_config::{Emitters, Versions};
 
 fn emitters() -> Emitters {
     Emitters::load(Path::new("../../../config/mainnet.toml")).unwrap()
@@ -208,7 +208,7 @@ fn the_mainnet_config_tracks_the_limit_keeper_and_the_collateral_token() {
 #[test]
 fn every_collateral_token_has_a_balance_slot() {
     let emitters = emitters();
-    let tokens = load_tokens(Path::new("../../../config/mainnet.toml")).unwrap();
+    let tokens = emitters.token_decimals();
     assert!(!tokens.is_empty());
     for token in tokens.keys() {
         assert_eq!(emitters.token_balance_slot(token), Some(9), "{token}");

@@ -8,7 +8,7 @@ use alloy::primitives::Address;
 mod emitters;
 mod versions;
 
-pub use emitters::{Emitters, load_tokens};
+pub use emitters::Emitters;
 pub use versions::{Version, Versions};
 
 /// Why a configuration file could not be used.

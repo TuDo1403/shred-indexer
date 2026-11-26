@@ -403,7 +403,7 @@ async fn starting_state(
                 versions: &args.versions,
             };
             let kept = (args.out_snapshot.as_path(), args.log.as_deref());
-            import_at_tip(provider, &args.rpc, emitters, &args.config, files, kept).await
+            import_at_tip(provider, &args.rpc, emitters, files, kept).await
         }
     }
 }

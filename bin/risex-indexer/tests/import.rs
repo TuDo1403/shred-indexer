@@ -5,7 +5,7 @@ use std::fs;
 
 use alloy::primitives::{Address, B256, U256};
 use rise_history::Coverage;
-use risex_config::{Emitters, Versions, load_tokens};
+use risex_config::{Emitters, Versions};
 use risex_import::{
     import::{ImportCtx, MapStorage},
     state::{BootstrapCtx, ImportReport},
@@ -36,11 +36,8 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
         Layout::load(LAYOUT.as_ref()).unwrap(),
     );
     let contracts = emitters.contracts().unwrap();
-    let tokens: Vec<(Address, u8)> = load_tokens(CONFIG.as_ref()).unwrap().into_iter().collect();
-    let slots: Vec<(Address, u64)> = tokens
-        .iter()
-        .map(|(token, _)| (*token, emitters.token_balance_slot(token).unwrap()))
-        .collect();
+    let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
+    let slots = emitters.token_balance_slots();
     let ctx = BootstrapCtx {
         import: ImportCtx {
             roots: &roots,

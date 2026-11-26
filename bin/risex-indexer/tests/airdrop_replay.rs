@@ -21,7 +21,9 @@ fn fixture() -> &'static Path {
 /// The collateral token of the fixture's config: the one `[tokens]` lists.
 fn token() -> Address {
     let config = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");
-    let tokens = risex_config::load_tokens(Path::new(config)).unwrap();
+    let tokens = risex_config::Emitters::load(Path::new(config))
+        .unwrap()
+        .token_decimals();
     let [token] = tokens.keys().copied().collect::<Vec<_>>()[..] else {
         panic!("{tokens:?}")
     };

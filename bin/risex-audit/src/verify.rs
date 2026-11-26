@@ -23,7 +23,6 @@ use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, stream};
 use rise_source::TxLogs;
 use risex_abi::{Event, RisexEventsEvents as Ev, decode};
-use risex_config::load_tokens;
 use risex_state::{
     book::Book,
     gaps::GapBook,
@@ -634,7 +633,7 @@ pub(crate) async fn fetch_states(
 /// Runs the `verify` command. `Ok(false)` when its totals [`VerifyTotals::failed`].
 pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
     let (emitters, roots, layout) = args.chain.load()?;
-    let tokens = load_tokens(&args.chain.config)?;
+    let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
 

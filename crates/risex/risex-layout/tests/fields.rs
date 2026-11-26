@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use alloy::primitives::{Address, U256};
-use risex_config::load_tokens;
+use risex_config::Emitters;
 use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
 use serde_json::Value;
 
@@ -57,8 +57,9 @@ fn a_takers_position_open_interest_and_balance_are_the_slots_verify_reads() {
 
     let cm = pre_slots("taker_fill", COLLATERAL_MANAGER);
     let config = Path::new(&format!("{ROOT}/../../../config/mainnet.toml")).to_owned();
-    let held = load_tokens(&config)
+    let held = Emitters::load(&config)
         .unwrap()
+        .token_decimals()
         .keys()
         .filter(|token| cm.contains(&s.balance(**token, 8686).unwrap().slot))
         .count();

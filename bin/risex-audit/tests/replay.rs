@@ -19,7 +19,7 @@ use risex_audit::{
     replay::ReplayTotals,
     verify::{Carried, PreState, TxVerdict, verify_tx},
 };
-use risex_config::{Emitters, load_tokens};
+use risex_config::Emitters;
 use risex_layout::layout::Layout;
 use risex_layout::roots::Roots;
 use risex_state::{
@@ -194,7 +194,7 @@ fn e18(n: u64) -> U256 {
 /// Applies one synthetic transaction of `logs` at block time 1000, with nothing in its pre-state.
 fn apply(logs: &[Log], carried: &mut Carried) -> TxVerdict {
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let roots = Roots::load(FsPath::new(ROOTS_TOML)).unwrap();
     let layout = Layout::load(FsPath::new(LAYOUT_JSON)).unwrap();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();

@@ -6,7 +6,6 @@ use std::{path::PathBuf, time::Instant};
 use alloy::primitives::Address;
 use eyre::WrapErr;
 use rise_source::{BlockSource, RpcSource};
-use risex_config::load_tokens;
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
 use risex_import::{
     import::{ImportCtx, Route},
@@ -40,13 +39,10 @@ pub struct BootstrapArgs {
 /// [`ImportReport`] as JSON. `Ok(false)` when the report [`ImportReport::failed`].
 pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     let (emitters, roots, layout) = args.chain.load()?;
-    let token_decimals = load_tokens(&args.chain.config)?;
+    let token_decimals = emitters.token_decimals();
     let contracts = VerifyCtx::new(&roots, &layout, &emitters, &token_decimals)?.contracts;
     let tokens: Vec<(Address, u8)> = token_decimals.iter().map(|(t, d)| (*t, *d)).collect();
-    let balance_slots: Vec<(Address, u64)> = tokens
-        .iter()
-        .filter_map(|(token, _)| Some((*token, emitters.token_balance_slot(token)?)))
-        .collect();
+    let balance_slots = emitters.token_balance_slots();
     let relayers = match &args.relayers {
         Some(path) => read_relayers(path)?,
         None => Vec::new(),

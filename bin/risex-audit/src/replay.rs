@@ -17,7 +17,6 @@ use alloy::{primitives::U256, providers::RootProvider, sol};
 use eyre::WrapErr;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use rise_source::{BlockSource, FileSource};
-use risex_config::load_tokens;
 use risex_dapp::write_jsonl;
 use risex_state::{
     book::Book,
@@ -128,7 +127,7 @@ pub struct ReplayArgs {
 )]
 pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let (emitters, roots, layout) = args.chain.load()?;
-    let tokens = load_tokens(&args.chain.config)?;
+    let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
     let (orders_manager, perps_manager, account_registry) = import_addresses(&emitters)?;

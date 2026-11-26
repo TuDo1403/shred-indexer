@@ -312,7 +312,7 @@ impl Engine for Real {
     async fn import(&mut self) -> eyre::Result<Start> {
         let provider = self.ctx.books.provider.clone();
         let emitters = self.ctx.emitters.clone();
-        let (rpc, config) = (self.args.rpc.clone(), self.args.config.clone());
+        let rpc = self.args.rpc.clone();
         let snapshot = self.args.out_snapshot.clone();
         let log = self.args.log.clone().unwrap_or_default();
         let versions = self.args.versions.clone();
@@ -327,7 +327,7 @@ impl Engine for Real {
                 versions: &versions,
             };
             let kept = (snapshot.as_path(), Some(log.as_path()));
-            import_at_tip(&provider, &rpc, &emitters, &config, files, kept).await
+            import_at_tip(&provider, &rpc, &emitters, files, kept).await
         })
         .await
         .wrap_err("the import task ended")?

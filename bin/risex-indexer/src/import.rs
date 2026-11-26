@@ -12,7 +12,7 @@ use alloy::{
 };
 use eyre::{WrapErr, bail, eyre};
 use rise_source::{BlockSource, RpcSource};
-use risex_config::{Emitters, Versions, load_tokens};
+use risex_config::{Emitters, Versions};
 use risex_import::{
     import::{ImportCtx, Storage},
     state::{BootstrapCtx, ImportReport, Patient, import_state, read_relayers},
@@ -167,7 +167,6 @@ pub async fn import_at_tip(
     provider: &RootProvider,
     rpc: &Url,
     emitters: &Emitters,
-    config: &Path,
     files: ImportFiles<'_>,
     (out_snapshot, log): (&Path, Option<&Path>),
 ) -> eyre::Result<Start> {
@@ -182,11 +181,8 @@ pub async fn import_at_tip(
         .wrap_err_with(|| format!("header of block {block}"))?;
     let (roots, layout) = (Roots::load(files.roots)?, Layout::load(files.layout)?);
     let contracts = emitters.contracts()?;
-    let tokens: Vec<(Address, u8)> = load_tokens(config)?.into_iter().collect();
-    let balance_slots: Vec<(Address, u64)> = tokens
-        .iter()
-        .filter_map(|(token, _)| Some((*token, emitters.token_balance_slot(token)?)))
-        .collect();
+    let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
+    let balance_slots = emitters.token_balance_slots();
     let relayers = match files.relayers {
         Some(path) => read_relayers(path)?,
         None => {

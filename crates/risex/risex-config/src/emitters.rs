@@ -1,7 +1,7 @@
 //! Which contracts the indexer listens to.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::Path,
 };
 
@@ -19,20 +19,6 @@ struct File {
     tokens: HashMap<Address, u8>,
     #[serde(default)]
     token_balances: HashMap<Address, u64>,
-}
-
-#[derive(Deserialize)]
-struct TokensFile {
-    #[serde(default)]
-    tokens: HashMap<Address, u8>,
-}
-
-/// Reads the `[tokens]` table (`"0x…" = decimals`) of a config file: each collateral token's ERC-20 decimals.
-/// Empty when the file has no such table.
-pub fn load_tokens(path: &Path) -> Result<HashMap<Address, u8>, ConfigError> {
-    let text = read(path)?;
-    let file: TokensFile = toml::from_str(&text).map_err(|e| in_file(path, e.into()))?;
-    Ok(file.tokens)
 }
 
 /// The text of the file at `path`.
@@ -59,8 +45,9 @@ pub(crate) fn in_file(path: &Path, error: ConfigError) -> ConfigError {
 pub struct Emitters {
     chain_id: u64,
     names: HashMap<Address, String>,
-    /// The `[tokens]` of the file: emitters that are not ours, tracked for the one event the reducer reads.
-    tokens: HashSet<Address>,
+    /// The `[tokens]` of the file: emitters that are not ours, tracked for the one event the reducer reads, with
+    /// their ERC-20 decimals.
+    tokens: HashMap<Address, u8>,
     /// The `[token_balances]` of the file: the slot of each token's mapping of balances.
     balance_slots: HashMap<Address, u64>,
 }
@@ -93,7 +80,7 @@ impl Emitters {
         Ok(Self {
             chain_id: file.chain_id,
             names,
-            tokens: file.tokens.into_keys().collect(),
+            tokens: file.tokens,
             balance_slots: file.token_balances,
         })
     }
@@ -140,7 +127,20 @@ impl Emitters {
     /// Whether `address` is a collateral token of the `[tokens]` table. Its contract is not one of ours: a log it
     /// emits that does not decode is not a reason to stop, as it is for the contracts the reducer implements.
     pub fn is_token(&self, address: &Address) -> bool {
-        self.tokens.contains(address)
+        self.tokens.contains_key(address)
+    }
+
+    /// Each collateral token of `[tokens]` with its ERC-20 decimals: no event carries them.
+    pub fn token_decimals(&self) -> HashMap<Address, u8> {
+        self.tokens.clone()
+    }
+
+    /// The slot of the balance mapping of each token of `[tokens]` that the config gives one.
+    pub fn token_balance_slots(&self) -> Vec<(Address, u64)> {
+        self.tokens
+            .keys()
+            .filter_map(|token| Some((*token, self.balance_slots.get(token).copied()?)))
+            .collect()
     }
 
     /// The slot of the `address => uint256` mapping where `token` keeps its holders' balances: the token's layout is

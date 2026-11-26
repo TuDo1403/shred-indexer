@@ -13,7 +13,7 @@ use risex_audit::{
     ctx::VerifyCtx,
     verify::{Carried, PreState, TxVerdict, VerifyTotals, verify_tx},
 };
-use risex_config::{Emitters, load_tokens};
+use risex_config::Emitters;
 use risex_layout::layout::Layout;
 use risex_layout::locate::{Step, locate};
 use risex_layout::roots::Roots;
@@ -79,7 +79,7 @@ fn verify(f: &Fixture) -> TxVerdict {
 /// Verifies with `written`: the attribution rows of the slots the transaction wrote.
 fn verify_with(f: &Fixture, written: &[SlotRow]) -> TxVerdict {
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
@@ -444,7 +444,7 @@ fn a_transaction_that_is_not_fully_applied_drops_the_books_it_names() {
         ..Carried::default()
     };
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let pre: PreState = serde_json::from_value(f.pre.clone()).unwrap();
@@ -475,7 +475,7 @@ fn a_carried_gap_is_checked_against_the_pre_state() {
     };
     let run = |carried_gaps| {
         let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-        let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+        let tokens = emitters.token_decimals();
         let (roots, layout) = (roots(), layout());
         let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
         let mut carried = Carried::default();
@@ -516,7 +516,7 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
     // without an oracle the write is reported inexact. Neither may count as a compared write.
     use alloy::sol_types::SolEvent;
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
-    let tokens = load_tokens(FsPath::new(MAINNET_TOML)).unwrap();
+    let tokens = emitters.token_decimals();
     let (roots, layout) = (roots(), layout());
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
     let mut place = risex_abi::RisexEvents::PlaceOrder {

@@ -79,9 +79,10 @@ pub struct ShadowArgs {
     /// the transactions that have a log of a tracked contract, so `txs` in the report counts those.
     #[arg(long)]
     pub log: Option<PathBuf>,
-    /// Config file naming the tracked contracts: a log of one of them that does not decode is a finding.
+    /// Config file naming the emitters. Without it only the snapshot's nine contracts count when a log does
+    /// not decode; with it a named emitter that is not a token counts too, as in the live run.
     #[arg(long)]
-    pub config: PathBuf,
+    pub config: Option<PathBuf>,
     /// First block applied.
     #[arg(long)]
     pub from: u64,
@@ -122,8 +123,9 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         &risex_state::reducer_version(),
     )
     .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let contracts = state.contracts();
     let mut risex = Risex::new(state);
-    let emitters = Emitters::load(&args.config)?;
+    let emitters = args.config.as_deref().map(Emitters::load).transpose()?;
     ensure!(
         header.block + 1 == args.from && args.from <= args.to,
         "the snapshot is as of block {}: the first block to apply is {}, not {}",
@@ -185,7 +187,7 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
         end = (block.hash, block.timestamp);
     }
     report.errors = risex.errors;
-    undecodable.retain(|row| is_finding(&emitters, &row.address));
+    undecodable.retain(|row| is_finding(&contracts, emitters.as_ref(), &row.address));
     report.undecodable = undecodable.len() as u64;
     report.inexact = risex.inexact_counts.clone();
     report.apply_micros_total = u64::try_from(applying.as_micros()).unwrap_or(u64::MAX);

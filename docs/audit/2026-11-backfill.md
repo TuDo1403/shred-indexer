@@ -397,5 +397,5 @@ cargo run --release -p risex-indexer -- backfill --replay --config config/mainne
 mkdir -p data/proof/anchors && ln -s $PWD/$D/segments data/proof/segments && cp $D/anchors/27032810.snap data/proof/anchors/
 cargo run --release -p risex-audit -- history state-at --log data/proof --block 27052810 --out-snapshot at.snap
 cargo run --release -p risex-audit -- diff-snapshots at.snap $D/boot-live.snap --out diff.jsonl
-cargo run --release -p risex-audit -- shadow --config config/mainnet.toml --snapshot recordings/replay-26946853/start.snap --dir recordings/replay-26946853/blocks --from 26946853 --to 26947852 --out-snapshot shadow.snap --out shadow.out
+cargo run --release -p risex-audit -- shadow --snapshot recordings/replay-26946853/start.snap --dir recordings/replay-26946853/blocks --from 26946853 --to 26947852 --out-snapshot shadow.snap --out shadow.out
 ```

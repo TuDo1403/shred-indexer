@@ -137,7 +137,7 @@ async fn shadow_counts_the_logs_of_every_named_emitter_but_a_token() {
     let args = fixture(dir.path());
     let router = Address::repeat_byte(0xcc);
     std::fs::write(
-        &args.config,
+        args.config.as_ref().unwrap(),
         format!(
             "chain_id = 4153\n[emitters]\nrouter = \"{router}\"\ntoken = \"{TOKEN}\"\n[tokens]\n\"{TOKEN}\" = 6\n"
         ),
@@ -157,6 +157,41 @@ async fn shadow_counts_the_logs_of_every_named_emitter_but_a_token() {
     .unwrap();
     let report = run(ShadowArgs { to: 103, ..args }).await.unwrap();
     assert_eq!(report.undecodable, 1);
+}
+
+/// Without `--config` the snapshot's nine contracts are the rule: a malformed log of one counts, a router's
+/// (which the reducer applies nothing of) does not.
+#[tokio::test]
+async fn shadow_without_a_config_counts_the_nine_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        config: None,
+        to: 103,
+        ..fixture(dir.path())
+    };
+    let router = Address::repeat_byte(0xcc);
+    let deposit = DepositedCollateral {
+        payer: Address::ZERO,
+        receiver: Address::ZERO,
+        token: TOKEN,
+        amount: U256::from(1),
+    }
+    .encode_log_data();
+    let receipts = json!([{
+        "transactionIndex": "0x0",
+        "transactionHash": B256::repeat_byte(203),
+        "from": Address::ZERO,
+        "logs": [
+            { "logIndex": "0x0", "address": router, "topics": [B256::repeat_byte(9)], "data": "0x" },
+            { "logIndex": "0x1", "address": CM, "topics": deposit.topics(), "data": "0x01" },
+        ],
+    }]);
+    std::fs::write(
+        args.dir.as_ref().unwrap().join("103.json"),
+        write_envelope(103, B256::repeat_byte(103), 1_103, &receipts),
+    )
+    .unwrap();
+    assert_eq!(run(args).await.unwrap().undecodable, 1);
 }
 
 #[tokio::test]

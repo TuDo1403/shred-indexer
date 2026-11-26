@@ -130,7 +130,7 @@ pub fn shadow_fixture(dir: &Path) -> ShadowArgs {
         snapshot,
         dir: Some(recordings),
         log: None,
-        config,
+        config: Some(config),
         from: 101,
         to: 102,
         out_snapshot: dir.join("out.snap"),

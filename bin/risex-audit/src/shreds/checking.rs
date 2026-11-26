@@ -388,7 +388,11 @@ impl<'a> Checker<'a> {
             match decode(log) {
                 Ok(event) => events.push((log.address, event)),
                 Err(_) => {
-                    self.report.undecodable += u64::from(is_finding(self.emitters, &log.address))
+                    self.report.undecodable += u64::from(is_finding(
+                        &self.contracts,
+                        Some(self.emitters),
+                        &log.address,
+                    ))
                 }
             }
         }

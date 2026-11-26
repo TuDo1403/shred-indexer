@@ -213,7 +213,7 @@ cargo run --release -p risex-audit -- bootstrap --config config/mainnet.toml --r
 ```
 
 ```bash
-cargo run --release -p risex-audit -- shadow --config config/mainnet.toml --snapshot a.snap --dir recordings --from 26708334 --to 26708573 --out-snapshot b.snap --out shadow
+cargo run --release -p risex-audit -- shadow --snapshot a.snap --dir recordings --from 26708334 --to 26708573 --out-snapshot b.snap --out shadow
 ```
 
 ```bash

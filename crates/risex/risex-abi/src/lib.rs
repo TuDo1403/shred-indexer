@@ -8,7 +8,7 @@
 //! Decoding looks only at the log's topics and data. Whether the emitter is a contract we trust is the
 //! caller's check: the same topic0 from an unrelated contract decodes just as well.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::sync::LazyLock;
 
 use alloy::{
     json_abi::Event as AbiEvent,
@@ -16,13 +16,19 @@ use alloy::{
     sol_types::{SolEvent, SolEventInterface},
 };
 
-/// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users
-/// choose; the gate counts instructions and needs the same hashing on every run (`--cfg gate_fixed_hash`, set
-/// only by `scripts/gate-run.sh`).
+/// The hasher of the workspace's hash maps. Production seeds it at random because some maps are keyed by
+/// addresses users choose; the gate counts instructions and needs the same hashing on every run (`--cfg
+/// gate_fixed_hash`, set only by `scripts/gate-run.sh`). Defined here, once, so that the switch cannot drift
+/// between crates; `risex-state` re-exports the two aliases below.
 #[cfg(not(gate_fixed_hash))]
 type Seed = foldhash::fast::RandomState;
 #[cfg(gate_fixed_hash)]
 type Seed = foldhash::fast::FixedState;
+/// A hash map for ids and addresses, looked up several times per transaction: `foldhash` is three to four
+/// times faster on them than the default `SipHash`, and it is still seeded at random.
+pub type HashMap<K, V> = std::collections::HashMap<K, V, Seed>;
+/// A set on the same hasher as [`HashMap`].
+pub type HashSet<T> = std::collections::HashSet<T, Seed>;
 
 #[allow(
     missing_docs,
@@ -89,12 +95,12 @@ pub enum DecodeError {
 }
 
 /// Event name by topic0 for everything [`decode`] accepts but a `Transfer`, which [`event_name`] adds.
-static NAMES: LazyLock<HashMap<B256, String, Seed>> = LazyLock::new(|| {
+static NAMES: LazyLock<HashMap<B256, String>> = LazyLock::new(|| {
     // The file is embedded at compile time and the generated bindings above were built from the same bytes,
     // so a parse failure here is a build defect, not a runtime condition.
     let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
         .expect("embedded risex_events.json is a list of ABI events");
-    let mut names: HashMap<B256, String, Seed> =
+    let mut names: HashMap<B256, String> =
         events.into_iter().map(|e| (e.selector(), e.name)).collect();
     names.insert(ValueUpdate::SIGNATURE_HASH, "ValueUpdate".to_owned());
     names
@@ -103,10 +109,10 @@ static NAMES: LazyLock<HashMap<B256, String, Seed>> = LazyLock::new(|| {
 /// The ABI definition of every event [`decode`] accepts, by topic0: the names and types of its fields, for a
 /// reader that shows a log's fields without a generated type. Built on first use, so decoding does not pay
 /// for it.
-static DEFINITIONS: LazyLock<HashMap<B256, AbiEvent, Seed>> = LazyLock::new(|| {
+static DEFINITIONS: LazyLock<HashMap<B256, AbiEvent>> = LazyLock::new(|| {
     let events: Vec<AbiEvent> = serde_json::from_str(RISEX_EVENTS_JSON)
         .expect("embedded risex_events.json is a list of ABI events");
-    let mut definitions: HashMap<B256, AbiEvent, Seed> =
+    let mut definitions: HashMap<B256, AbiEvent> =
         events.into_iter().map(|e| (e.selector(), e)).collect();
     let stork = AbiEvent::parse(
         "event ValueUpdate(bytes32 indexed id, uint64 timestampNs, int192 quantizedValue)",

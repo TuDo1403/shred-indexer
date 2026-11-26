@@ -212,7 +212,7 @@ impl Source {
     ///
     /// # Errors
     /// Returns `result` unchanged.
-    pub fn counted<T>(&self, endpoint: &str, result: Result<T, ApiError>) -> Result<T, ApiError> {
+    fn counted<T>(&self, endpoint: &str, result: Result<T, ApiError>) -> Result<T, ApiError> {
         self.count(endpoint, result.as_ref().err().map(ApiError::code));
         result
     }

@@ -500,7 +500,7 @@ impl Index {
     }
 
     /// The number of logs the store holds for the account in the transaction; 0 when it has no entry.
-    pub fn acct_count(&self, user: u32, pos: Pos) -> Result<u8, IndexError> {
+    pub(crate) fn acct_count(&self, user: u32, pos: Pos) -> Result<u8, IndexError> {
         Ok(self
             .db
             .get_cf(self.cf(ACCT), keys::acct(user, pos))?

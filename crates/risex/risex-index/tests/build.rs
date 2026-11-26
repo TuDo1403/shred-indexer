@@ -3,7 +3,7 @@
 use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
 
 use alloy::{
-    primitives::{Address, B256, Bytes, aliases::U56},
+    primitives::{Address, B256, Bytes, U256, aliases::U56},
     sol_types::SolEvent,
 };
 use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, OpenSegment, write_segment};
@@ -361,4 +361,51 @@ fn a_finished_build_leaves_every_table_in_files() {
             "{table} is not in a file"
         );
     }
+}
+
+/// A log may name any number of accounts: 256 counterparties that are registered, and one address that is
+/// not, must wait under that address and move to its user when the registration comes, not stop the build.
+#[test]
+fn a_log_naming_many_accounts_beside_an_unknown_one_is_indexed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let counterparties: Vec<Address> = (0..256u32)
+        .map(|n| Address::from_word(B256::from(U256::from(1_000 + n))))
+        .collect();
+    let registrations = counterparties
+        .iter()
+        .zip(1u32..)
+        .map(|(&a, user)| registered(a, user))
+        .collect();
+    let adl = log_of(
+        &E::ADL {
+            account: addr(9),
+            counterparties,
+            ..Default::default()
+        },
+        0,
+    );
+    seal(
+        dir.path(),
+        &[
+            block(10, vec![tx(0, 1, registrations)]),
+            block(11, vec![tx(0, 2, vec![adl])]),
+        ],
+    );
+    run(dir.path());
+    let index = open(dir.path());
+    assert_eq!(index.pending(addr(9)).expect("pending").len(), 1);
+    assert_eq!(index.account_txs(7, None, false, 10).expect("txs").len(), 2);
+    // The account registers later: the entry moves to its timeline, counted once.
+    seal(
+        dir.path(),
+        &[block(12, vec![tx(0, 3, vec![registered(addr(9), 900)])])],
+    );
+    run(dir.path());
+    let mut index = index;
+    index.refresh().expect("refresh");
+    assert!(index.pending(addr(9)).expect("pending").is_empty());
+    assert_eq!(
+        index.account_txs(900, None, false, 10).expect("txs"),
+        vec![(Pos { block: 11, tx: 0 }, 1), (Pos { block: 12, tx: 0 }, 1)]
+    );
 }

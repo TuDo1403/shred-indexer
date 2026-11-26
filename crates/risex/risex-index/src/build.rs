@@ -339,7 +339,7 @@ fn index_range(
     for tx in &txs {
         batch.txh(&tx.hash, tx.pos);
         report.txh += 1;
-        let mut counts: HashMap<u32, u16> = HashMap::new();
+        let mut counts: HashMap<u32, u8> = HashMap::new();
         let mut pending: HashMap<Address, Vec<u8>> = HashMap::new();
         for names in &tx.logs {
             let (mut users, mut addresses) = (Vec::new(), Vec::new());
@@ -358,21 +358,22 @@ fn index_range(
             addresses.sort_unstable();
             addresses.dedup();
             for &user in &users {
-                *counts.entry(user).or_default() += 1;
+                let count = counts.entry(user).or_default();
+                *count = count.saturating_add(1);
             }
             if !addresses.is_empty() {
                 report.unattributed += 1;
-                let n = u8::try_from(users.len())
+                let n = u32::try_from(users.len())
                     .map_err(|_| IndexError::Overflow("accounts in one log"))?;
                 for a in addresses {
                     let v = pending.entry(a).or_default();
-                    v.push(n);
+                    v.extend(n.to_be_bytes());
                     v.extend(users.iter().flat_map(|u| u.to_be_bytes()));
                 }
             }
         }
         for (user, count) in counts {
-            batch.acct(user, tx.pos, u8::try_from(count).unwrap_or(u8::MAX));
+            batch.acct(user, tx.pos, count);
             report.acct += 1;
         }
         for (address, value) in pending {
@@ -519,8 +520,12 @@ fn resolve(
 /// Parses the value of a pending entry: per log, the users it named otherwise.
 fn records(mut value: &[u8]) -> Result<Vec<Vec<u32>>, IndexError> {
     let mut out = Vec::new();
-    while let Some((&n, rest)) = value.split_first() {
-        let end = usize::from(n) * 4;
+    while !value.is_empty() {
+        let (n, rest) = value
+            .split_first_chunk::<4>()
+            .ok_or(IndexError::Corrupt("pend"))?;
+        let end =
+            usize::try_from(u32::from_be_bytes(*n)).map_or(usize::MAX, |n| n.saturating_mul(4));
         let users = rest.get(..end).ok_or(IndexError::Corrupt("pend"))?;
         out.push(
             users

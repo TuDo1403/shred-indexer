@@ -188,3 +188,24 @@ fn a_sealed_segment_above_the_open_one_does_not_stop_the_writer() {
     assert_eq!((stats.written, stats.failed, stats.gaps), (9, false, 0));
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 1_159)]);
 }
+
+#[test]
+fn a_block_the_format_cannot_hold_is_left_out_and_the_writer_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = spawn(config(dir.path(), 1_000, 600)).unwrap();
+    push_range(&handle, 0, 2);
+    // A transaction of 65,536 tracked logs: the log count of a transaction is a u16.
+    let mut huge = block(2);
+    let log = huge.txs[0].logs[0].clone();
+    Arc::get_mut(&mut huge).unwrap().txs[0].logs = vec![log; 65_536];
+    while !handle.push(Arc::clone(&huge)) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    push_range(&handle, 3, 5);
+    let stats = handle.finish();
+    assert_eq!((stats.written, stats.failed, stats.gaps), (4, false, 1));
+    assert_eq!(
+        Reader::open(dir.path()).unwrap().coverage(),
+        [(0, 1), (3, 4)]
+    );
+}

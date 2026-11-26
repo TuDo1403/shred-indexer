@@ -256,7 +256,16 @@ impl Appender {
             .open
             .as_mut()
             .ok_or_else(|| io::Error::other("the open segment is gone"))?;
-        open.append(block)?;
+        match open.append(block) {
+            Ok(()) => {}
+            // A block the format cannot hold must not stop the log for the run: it is left out, and the next
+            // block is a gap that starts a segment.
+            Err(LogError::Unencodable(why)) => {
+                error!(block = block.number, %why, "event log cannot hold this block: left out");
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        }
         self.end = Some(block.number);
         self.shared.written.fetch_add(1, Relaxed);
         if open

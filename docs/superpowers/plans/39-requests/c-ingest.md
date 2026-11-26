@@ -1,0 +1,24 @@
+# Requests from c-ingest (`rise-source`, `rise-order`), round 1
+
+1. **`bin/risex-audit/src/shreds/checking.rs:513` (`words_of`, and the uses of `Shred::state_changes` at ~424, 428, 516)**:
+   read the frames as `ShredRaw` and decode the words with the function the live path uses
+   (`RawStorage::words`, or its single-pass `&str` successor, request 2). Why: it is the only user of
+   `StateChanges::Parsed`, `Shred::state_changes` and `AccountChange` outside the crate, so the audit does not test
+   the decoder the live run uses, and `Parsed` (the slowest mode, used by no binary) keeps a second decoder, a third
+   copy of the header fields (`ShredNoState`) and the `state_changes.clear()` in `on_text` alive. Finding I4. Once
+   this lands, c-ingest deletes `Parsed`, `Shred::state_changes`, `ShredNoState` and makes `AccountChange` private.
+2. **`crates/risex/risex-dapp/src/exact.rs:46-60` (`shred_words`) and `:149`**: call one function that takes the
+   shred's `&str` and the contracts and returns their words in one scan (c-ingest adds it with request 1's change);
+   `RawStorage::new` there copies the text again just to call `words`, which scans the whole text once per contract.
+   Finding M6 (also `StreamItem` then carries the `Arc<str>`).
+3. **`crates/dev/risex-gate/src/lib.rs:625-628` (`parse_frames`)**: follow the frame type when `ShredNoState` goes
+   (`ShredRaw`, with `Skip` dropping the borrowed slice). Finding I4.
+4. **`docs/benchmarking.md` §1**: `shred_parse` measures four ways, not three; the `rise-order orderer` row goes (the
+   bench was removed, the gate case `orderer` runs the same loop); add `rise-source envelope` (`parse_envelope` over
+   `fixtures/26708390.json`: 651 allocations and 124 µs, from 8,331 and 337 µs). Findings I5, I7.
+5. **If M11 is taken** (catch-up deep-clones every transaction in `on_sealed`, measured first): consumers of
+   `Block.txs` (`rise-log`, `rise-engine`, `risex-dapp`, tests) take `Arc<TxLogs>`.
+
+Edits made outside the group because the workspace did not compile without them (mechanical, no behaviour):
+`crates/dev/risex-testkit/src/lib.rs` and `bin/risex-indexer/tests/trust_model.rs` lose `Tx.to` and `Tx.input` (I2)
+and take `starting_tx_index: None, starting_log_index: None` on their `Shred` literals (I3); `Cargo.lock`.

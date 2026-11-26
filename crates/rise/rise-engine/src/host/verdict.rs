@@ -14,7 +14,9 @@
 //! delivery while flushes that send it nothing pass; its end then finds the cell refiled and is counted
 //! ([`Verdicts::late`]). The count is not complete: an end that loads the cell's flush just before the loop refiles
 //! the cell writes into the new flush's cell unseen, and no later check can tell it from an end that came first,
-//! short of a lock on the loop's path. The new flush's verdict may then read high.
+//! short of a lock on the loop's path. The race cannot make the new flush's verdict read high: a late end is always
+//! earlier than any real end of that flush (its time is taken before its load of the old number), so the race can only
+//! give a flush that no worker ended an extra short verdict.
 
 use std::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},

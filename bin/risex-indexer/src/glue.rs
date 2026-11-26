@@ -179,7 +179,8 @@ pub struct RisexGlue<B> {
     /// Keeps the set of liquidatable accounts current on the pending state, when given: risk's settings, and
     /// risk is on.
     monitor: Option<MonitorOptions>,
-    /// The plugins named with `--plugin`, besides risk, which `monitor` turns on.
+    /// The plugins named with `--plugin`, as given: `risk` may be among them. `begin` adds risk when `monitor` is on
+    /// and it is not named, so that `monitor` does not build risk twice.
     plugins: Vec<String>,
     /// The share of the route keys this process follows.
     partition: Partition,

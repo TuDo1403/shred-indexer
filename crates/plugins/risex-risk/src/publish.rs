@@ -8,26 +8,9 @@ use crate::{
     risk::{MarketTable, record_with},
 };
 use risex_state::{state::State, touched::Touched};
-use risex_views::{MarketRow, market_row};
+use risex_views::{MarketRow, MarketShape, active_users, market_row, market_shape};
 
 use rise_plugin::Partition;
-
-/// What of a market is not in its row but changes what its holders' records hold: the maximum leverage a
-/// position without one takes, the book's grid, and whether there is a book.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Shape {
-    max_leverage: u8,
-    grid: Option<(u64, u64)>,
-}
-
-fn shape_of(state: &State, market: u16) -> Option<Shape> {
-    Some(Shape {
-        max_leverage: state.market(market)?.max_leverage,
-        grid: state
-            .book(market)
-            .map(|book| (book.step_size(), book.step_price())),
-    })
-}
 
 /// Publishes the state's changes as the items a worker is sent: a market's row for every worker, an account's
 /// record for the one that owns it. The host routes them (`Risk::route`) and owns the doubt, the reset and the
@@ -38,7 +21,7 @@ pub struct Publisher {
     partition: Partition,
     /// The rows last published.
     table: MarketTable,
-    shapes: Vec<Option<Shape>>,
+    shapes: Vec<Option<MarketShape>>,
     /// The state's time at the last comparison of every market's row, if there was one since the last rollback:
     /// the marks are a function of the state's time and the oracle, so while neither has moved since, a
     /// comparison finds nothing.
@@ -297,7 +280,7 @@ impl Publisher {
         }
     }
 
-    fn shape(&self, market: u16) -> Option<Shape> {
+    fn shape(&self, market: u16) -> Option<MarketShape> {
         self.shapes.get(usize::from(market)).copied().flatten()
     }
 
@@ -305,7 +288,7 @@ impl Publisher {
     /// then the one published.
     fn sync_market(&mut self, state: &State, market: u16) -> Option<MarketRow> {
         let row = market_row(state, market)?;
-        if let Some(shape) = shape_of(state, market)
+        if let Some(shape) = market_shape(state, market)
             && self.shape(market) != Some(shape)
         {
             let at = usize::from(market);
@@ -367,25 +350,4 @@ fn holders_into(state: &State, market: u16, users: &mut Vec<u32>) {
     if let Some(book) = state.book(market) {
         users.extend(book.orders().map(|(id, _)| id.owner()));
     }
-}
-
-/// The accounts a full pass lists: with a non-zero balance, a position with a size, or an order. Ascending.
-fn active_users(state: &State) -> Vec<u32> {
-    let mut users: Vec<u32> = state
-        .balances()
-        .filter(|(_, balance)| !balance.is_zero())
-        .map(|((_, user), _)| user)
-        .collect();
-    users.extend(
-        state
-            .positions()
-            .filter(|(_, position)| position.size != 0)
-            .map(|((_, user), _)| user),
-    );
-    for (_, book) in state.books() {
-        users.extend(book.orders().map(|(id, _)| id.owner()));
-    }
-    users.sort_unstable();
-    users.dedup();
-    users
 }

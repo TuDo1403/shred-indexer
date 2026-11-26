@@ -29,3 +29,23 @@ pub fn market_row(state: &State, market: u16) -> Option<MarketRow> {
         has_book: state.book(market).is_some(),
     })
 }
+
+/// What of a market is not in its row but changes what its holders' records hold: the maximum leverage a position
+/// without one takes, and the book's grid, which is also whether there is a book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarketShape {
+    /// The maximum leverage of the market's config.
+    pub max_leverage: u8,
+    /// The book's `(step_size, step_price)`; `None` when the state has no book.
+    pub grid: Option<(u64, u64)>,
+}
+
+/// The shape of `market`; `None` when the state has no such market.
+pub fn market_shape(state: &State, market: u16) -> Option<MarketShape> {
+    Some(MarketShape {
+        max_leverage: state.market(market)?.max_leverage,
+        grid: state
+            .book(market)
+            .map(|book| (book.step_size(), book.step_price())),
+    })
+}

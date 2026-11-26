@@ -10,11 +10,11 @@ mod sweep;
 
 pub use account::{
     AccountRecord, AccountView, LegInput, LegRecord, MarketLeg, Unknown, account_record,
-    account_view, gather, join_row, stored, view_of,
+    account_view, active_users, gather, join_row, stored, view_of,
 };
 pub use market::{MarketView, market_view, size_until_price};
 pub use rise_plugin::At;
-pub use row::{MarketRow, market_row};
+pub use row::{MarketRow, MarketShape, market_row, market_shape};
 pub use sweep::{sweep, unhealthy};
 
 /// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users

@@ -214,6 +214,27 @@ pub fn account_record(state: &State, user: u32) -> AccountRecord {
     }
 }
 
+/// The accounts a full pass lists: with a non-zero balance, a position with a size, or an order. Ascending.
+pub fn active_users(state: &State) -> Vec<u32> {
+    let mut users: Vec<u32> = state
+        .balances()
+        .filter(|(_, balance)| !balance.is_zero())
+        .map(|((_, user), _)| user)
+        .collect();
+    users.extend(
+        state
+            .positions()
+            .filter(|(_, position)| position.size != 0)
+            .map(|((_, user), _)| user),
+    );
+    for (_, book) in state.books() {
+        users.extend(book.orders().map(|(id, _)| id.owner()));
+    }
+    users.sort_unstable();
+    users.dedup();
+    users
+}
+
 /// The view of a record against the market rows of its point in time: `row` gives a market's row, `None`
 /// for a market the state does not have. The same arithmetic as [`account_view`] over the state.
 pub fn view_of(record: &AccountRecord, row: impl Fn(u16) -> Option<MarketRow>) -> AccountView {

@@ -108,12 +108,12 @@ impl Run {
 }
 
 /// A market's row as a frame.
-fn market_frame(row: MarketRow) -> Frame<RiskItem> {
+const fn market_frame(row: MarketRow) -> Frame<RiskItem> {
     Frame::Record(RiskItem::Market(row))
 }
 
 /// An account's record as a frame.
-fn record_frame(record: RiskRecord) -> Frame<RiskItem> {
+const fn record_frame(record: RiskRecord) -> Frame<RiskItem> {
     Frame::Record(RiskItem::Record(record))
 }
 

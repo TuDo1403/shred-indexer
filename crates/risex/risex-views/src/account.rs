@@ -75,6 +75,16 @@ pub struct MarketLeg {
     pub unknown: Option<Unknown>,
 }
 
+impl MarketLeg {
+    /// A leg of `market` with the stored position and nothing gathered yet.
+    pub fn new(state: &State, user: u32, market: u16) -> Self {
+        Self {
+            position: state.position(market, user),
+            ..new_leg_of(market)
+        }
+    }
+}
+
 /// An account's margin numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountView {
@@ -175,7 +185,7 @@ pub fn account_record(state: &State, user: u32) -> AccountRecord {
     let legs = markets
         .into_iter()
         .map(|market| {
-            let mut leg = new_leg(state, user, market);
+            let mut leg = MarketLeg::new(state, user, market);
             let input = gather(
                 &mut leg,
                 state,
@@ -250,20 +260,12 @@ pub(crate) fn fold_with<'s>(
     let legs: Vec<MarketLeg> = markets
         .iter()
         .map(|&market| {
-            let mut leg = new_leg(state, user, market);
+            let mut leg = MarketLeg::new(state, user, market);
             leg.unknown = fill(&mut leg, state, user, &chunks, running_totals).err();
             leg
         })
         .collect();
     assemble(user, legs, stored(state, user))
-}
-
-/// A leg with the stored position and nothing gathered yet.
-fn new_leg(state: &State, user: u32, market: u16) -> MarketLeg {
-    MarketLeg {
-        position: state.position(market, user),
-        ..new_leg_of(market)
-    }
 }
 
 /// A leg of `market` with nothing in it.
@@ -391,29 +393,15 @@ fn fill<'s>(
     running_totals: bool,
 ) -> Result<(), Unknown> {
     let input = gather(leg, state, user, chunks, running_totals)?;
-    let market = state.market(leg.market).ok_or(Unknown::NoBook)?;
-    // `gather` found the book, so the row has one.
-    let row = MarketRow {
-        market: leg.market,
-        mark: state.prices(leg.market).map(|prices| prices.mark),
-        accumulated_funding: market.funding.accumulated,
-        maintenance_margin_factor: market.maintenance_margin_factor,
-        has_book: true,
-    };
-    finish_leg(leg, &input, Some(&row))
+    finish_leg(leg, &input, market_row(state, leg.market).as_ref())
 }
 
-/// The rest of a leg once its inputs are gathered: the market's row joined with them, in the order the
-/// contract's views would fail. No row, or a row without a book, is `NoBook`; no mark is `NoMark`. The view
-/// over the state and the view over a record both end here, so the leg's arithmetic exists once.
-fn finish_leg(
-    leg: &mut MarketLeg,
-    input: &LegInput,
-    row: Option<&MarketRow>,
-) -> Result<(), Unknown> {
-    let math = |_: MathError| Unknown::Projection;
+/// The leg's inputs joined with its market's row, in the order the contract's views would fail: no row, or a
+/// row without a book, is `NoBook`; no mark is `NoMark`. The views, the records and the monitor's shards all
+/// join here, so that the order of the unknowns exists once.
+pub fn join_row(input: &LegInput, row: Option<&MarketRow>) -> Result<MarketInput, Unknown> {
     let row = row.filter(|row| row.has_book).ok_or(Unknown::NoBook)?;
-    let input = MarketInput {
+    Ok(MarketInput {
         position: input.position,
         pnl: input.pnl,
         buy: input.buy,
@@ -423,7 +411,18 @@ fn finish_leg(
         mark: row.mark.ok_or(Unknown::NoMark)?,
         accumulated_funding: row.accumulated_funding,
         maintenance_margin_factor: row.maintenance_margin_factor,
-    };
+    })
+}
+
+/// The rest of a leg once its inputs are gathered: the market's row joined with them ([`join_row`]). The view
+/// over the state and the view over a record both end here, so the leg's arithmetic exists once.
+fn finish_leg(
+    leg: &mut MarketLeg,
+    input: &LegInput,
+    row: Option<&MarketRow>,
+) -> Result<(), Unknown> {
+    let math = |_: MathError| Unknown::Projection;
+    let input = join_row(input, row)?;
     leg.facts = Some(market_facts(&input).map_err(math)?);
     if leg.position.margin_mode == MarginMode::Isolated && leg.position.size != 0 {
         let own = isolated(&input).map_err(math)?;

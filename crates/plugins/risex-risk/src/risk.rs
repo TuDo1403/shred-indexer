@@ -12,7 +12,7 @@ use risex_state::{
     sol::LibMarginTotals,
     state::State,
 };
-use risex_views::{LegInput, MarketLeg, MarketRow, Unknown, gather, stored};
+use risex_views::{LegInput, MarketLeg, MarketRow, Unknown, gather, join_row, stored};
 
 /// One active market of an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,17 +150,7 @@ pub(crate) fn record_with(state: &State, user: u32, markets: &mut Vec<u16>) -> R
     let legs: Vec<Leg> = markets
         .iter()
         .map(|&market| {
-            let mut leg = MarketLeg {
-                market,
-                position: state.position(market, user),
-                buy: U256::ZERO,
-                sell: U256::ZERO,
-                order_notional: U256::ZERO,
-                facts: None,
-                isolated: None,
-                isolated_health: None,
-                unknown: None,
-            };
+            let mut leg = MarketLeg::new(state, user, market);
             // The book's running totals of the account's orders, not the loop over them: the full pass uses
             // the loop, and the two must agree.
             let input = gather(
@@ -314,22 +304,7 @@ const fn verdict_of(health: Health) -> Verdict {
     }
 }
 
-/// The leg's inputs joined with its market's row: what `fill` has for the leg, or the first thing missing.
+/// The leg's inputs joined with its market's row: what the view has for the leg, or the first thing missing.
 fn joined(leg: &Leg, table: &MarketTable) -> Result<MarketInput, Unknown> {
-    let input = leg.input?;
-    let row = table.get(leg.market).ok_or(Unknown::NoBook)?;
-    if !row.has_book {
-        return Err(Unknown::NoBook);
-    }
-    Ok(MarketInput {
-        position: input.position,
-        pnl: input.pnl,
-        buy: input.buy,
-        sell: input.sell,
-        order_notional: input.order_notional,
-        gaps: input.gaps,
-        mark: row.mark.ok_or(Unknown::NoMark)?,
-        accumulated_funding: row.accumulated_funding,
-        maintenance_margin_factor: row.maintenance_margin_factor,
-    })
+    join_row(&leg.input?, table.get(leg.market))
 }

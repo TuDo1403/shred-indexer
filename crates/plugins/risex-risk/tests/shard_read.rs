@@ -25,7 +25,7 @@ fn row(market: u16) -> MarketRow {
     }
 }
 
-fn record_frame(record: RiskRecord) -> Frame<RiskItem> {
+const fn record_frame(record: RiskRecord) -> Frame<RiskItem> {
     Frame::Record(RiskItem::Record(record))
 }
 

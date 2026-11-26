@@ -88,7 +88,8 @@ fn a_commit_with_nothing_dirty_checks_nothing_and_leaves_nothing_rechecked() {
     shard.apply(Frame::Commit(at), &mut changes);
     assert_eq!(
         shard.rechecked().map(|(user, _)| user).collect::<Vec<_>>(),
-        [7]
+        [7],
+        "its Cross unit is unknown, which is not healthy"
     );
     let (rechecks, computes) = (shard.rechecks(), shard.leg_computes());
     changes.clear();
@@ -103,4 +104,25 @@ fn a_commit_with_nothing_dirty_checks_nothing_and_leaves_nothing_rechecked() {
         0,
         "the last commit rechecked none"
     );
+}
+
+#[test]
+fn an_account_that_is_healthy_before_and_after_is_rechecked_and_not_listed() {
+    let at = At { block: 1, tx: 0 };
+    let mut shard = Shard::new();
+    let mut changes = Vec::new();
+    let mut healthy = record(8);
+    healthy.stored = Some(alloy::primitives::I256::ZERO);
+    shard.apply(record_frame(healthy.clone()), &mut changes);
+    shard.apply(Frame::Commit(at), &mut changes);
+    assert_eq!(shard.rechecks(), 1);
+    assert_eq!(shard.rechecked().count(), 0, "healthy, and it was healthy");
+    // It turns unknown, then comes back: listed both times, the second because it had a unit that was not.
+    shard.apply(record_frame(record(8)), &mut changes);
+    shard.apply(Frame::Commit(at), &mut changes);
+    assert_eq!(shard.rechecked().count(), 1);
+    shard.apply(record_frame(healthy), &mut changes);
+    shard.apply(Frame::Commit(at), &mut changes);
+    assert_eq!(shard.rechecked().count(), 1);
+    assert_eq!(shard.rechecked().next().unwrap().1.len(), 1);
 }

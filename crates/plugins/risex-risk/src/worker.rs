@@ -66,7 +66,8 @@ pub struct Shard {
     /// The thresholds of the wake filter, when it is on.
     wake: Option<Wake>,
     scratch: Vec<UnitVerdict>,
-    /// The accounts the last commit rechecked and, in `checked_units[from..to]`, the verdicts of each one's units.
+    /// The accounts the last commit rechecked that have a unit that is not healthy, or had one, and, in
+    /// `checked_units[from..to]`, the verdicts of each one's units.
     checked: Vec<(u32, usize, usize)>,
     checked_units: Vec<UnitVerdict>,
     rechecks: u64,
@@ -152,11 +153,13 @@ impl Shard {
         self.table.bookless().collect()
     }
 
-    /// The accounts the last commit rechecked, each with the verdicts of its units as the check found them
-    /// (the Cross unit of an account that was never reported is not among them while a market has no book), in
-    /// ascending user id. A unit's balance or margin can change only through an input of its account, and
-    /// every account with a changed input is rechecked: its record came, or a row of a market it is in
-    /// changed and the wake filter, which wakes every unit that is not healthy, did not rule it out.
+    /// The accounts the last commit rechecked that have a unit that is not healthy, or had one, each with the verdicts
+    /// of its units as the check found them (the Cross unit of an account that was never reported is not among them
+    /// while a market has no book), in ascending user id. An account with every unit healthy before and after has
+    /// no balance below zero before or after (a healthy unit has `balance >= margin >= 0`), so a reader of balances
+    /// below zero needs no more. A unit's balance changes only through an input of its account, and every account
+    /// with a changed input is rechecked: its record came, or a row of a market it is in changed and the wake
+    /// filter, which wakes every unit that is not healthy, did not rule it out.
     pub fn rechecked(&self) -> impl Iterator<Item = (u32, &[UnitVerdict])> + '_ {
         self.checked
             .iter()
@@ -341,12 +344,21 @@ impl Shard {
                 .find(|unit| unit.market == market)
                 .map_or(Verdict::Healthy, |unit| unit.verdict)
         };
-        self.checked.push((
-            user,
-            self.checked_units.len(),
-            self.checked_units.len() + self.scratch.len(),
-        ));
-        self.checked_units.extend_from_slice(&self.scratch);
+        // Only an account with a unit that is not healthy, now or before: a balance below zero is one of those (it
+        // is below the margin), and so is one that came back.
+        if !old.is_empty()
+            || self
+                .scratch
+                .iter()
+                .any(|unit| unit.verdict != Verdict::Healthy)
+        {
+            self.checked.push((
+                user,
+                self.checked_units.len(),
+                self.checked_units.len() + self.scratch.len(),
+            ));
+            self.checked_units.extend_from_slice(&self.scratch);
+        }
         let address = record.address;
         let change = |unit: &UnitVerdict| Change {
             user,

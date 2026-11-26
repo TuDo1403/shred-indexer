@@ -20,10 +20,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rise_plugin::{At, Dapp, Effects, Frame, Keys, Partition, Plugin, Route, TxView, Worker};
+use rise_plugin::{
+    At, Dapp, Effects, Frame, FullSet, Keys, Partition, Plugin, Route, TxView, Worker,
+};
 
 use super::{
-    Cx, Dispatch, Hosted, Step, Tap, Totals,
+    Cx, Dispatch, FullFeed, Hosted, Step, Tap, Totals,
     health::{Event, Health},
     outbox::{Outbox, Rows, consume},
 };
@@ -175,6 +177,8 @@ where
     plugin: P,
     options: SlotOptions,
     tap: Option<Box<dyn Tap<P::Record>>>,
+    /// The full set written beside the tap's ring, if the plugin has one.
+    full_set: Option<Arc<dyn FullSet<D>>>,
     figures: Option<FiguresOf<D, P>>,
     live: Arc<Live>,
     /// The route keys this process follows: a record of another key goes to no worker.
@@ -205,6 +209,7 @@ where
             plugin,
             options,
             tap: None,
+            full_set: None,
             figures: None,
             live: Arc::new(Live::default()),
             partition: Partition::default(),
@@ -225,6 +230,13 @@ where
     #[must_use]
     pub fn with_tap(mut self, tap: Box<dyn Tap<P::Record>>) -> Self {
         self.tap = Some(tap);
+        self
+    }
+
+    /// The same, with the full set the sealed side writes beside the tap's ring for readers that start late.
+    #[must_use]
+    pub fn with_full_set(mut self, full: Box<dyn FullSet<D>>) -> Self {
+        self.full_set = Some(Arc::from(full));
         self
     }
 
@@ -480,6 +492,16 @@ where
     fn feed(&self) -> Option<(PathBuf, u64)> {
         let (path, run) = self.tap.as_ref()?.file()?;
         Some((path.to_path_buf(), run))
+    }
+
+    fn full_feed(&self) -> Option<FullFeed<D>> {
+        let (path, run) = self.tap.as_ref()?.file()?;
+        Some(FullFeed {
+            path: path.to_path_buf(),
+            run,
+            partition: self.partition,
+            full: Arc::clone(self.full_set.as_ref()?),
+        })
     }
 
     fn start(

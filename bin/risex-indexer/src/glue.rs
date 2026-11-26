@@ -16,13 +16,11 @@ use rise_engine::{
     host::HostReport,
     stopped::Stopped,
 };
-use rise_feed::full::{full_path, write_full};
 use rise_plugin::Partition;
 use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 use risex_dapp::{Exact, Risex, write_jsonl};
-use risex_risk::{RING_ID, Risk};
 use risex_state::state::State;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -495,20 +493,5 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             report.sealed_exact_unpatched = exact.unpatched;
         }
         report
-    }
-
-    fn write_full(&self, ring: &Path, run: u64, block: u64, state: &State) -> std::io::Result<()> {
-        write_full::<Risex, _>(
-            &full_path(ring),
-            RING_ID,
-            run,
-            block,
-            &mut Risk::new(1, false),
-            state,
-            // The ring carries this partition's accounts only: a reader that joins through the full set and
-            // follows the ring must not hold the others', frozen at this block.
-            &self.partition.keys(0, 1),
-        )
-        .map(|_| ())
     }
 }

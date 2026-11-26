@@ -79,14 +79,4 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
 
     /// The dapp's fields of the report of a run that ended with these two copies.
     fn report(&self, pending: &D, sealed: &D) -> Self::Report;
-
-    /// Writes the full set of `state` as of `block` beside the ring at `ring`, which its writer began as run
-    /// `run`, for readers that start late.
-    fn write_full(
-        &self,
-        ring: &Path,
-        run: u64,
-        block: u64,
-        state: &D::State,
-    ) -> std::io::Result<()>;
 }

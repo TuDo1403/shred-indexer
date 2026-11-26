@@ -1,8 +1,12 @@
 //! A sink for the frames a plugin's workers are handed.
 
-use std::path::Path;
+use std::{io, path::Path};
 
-use crate::{dapp::At, plugin::Frame};
+use crate::{
+    dapp::{At, Dapp},
+    keys::Partition,
+    plugin::Frame,
+};
 
 /// What a sink wrote.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -27,4 +31,21 @@ pub trait Tap<R>: Send {
     fn written(&self) -> Written;
     /// The file written and the run it began, for the full set written beside it, if the sink has a file.
     fn file(&self) -> Option<(&Path, u64)>;
+}
+
+/// A plugin's full set: what a reader that starts late joins its ring from. The sealed side writes it beside the
+/// ring, from a copy of the sealed state, off both loops; a plugin with a ring and no full set leaves its readers to
+/// start at the ring's first frame.
+pub trait FullSet<D: Dapp>: Send + Sync + 'static {
+    /// Writes the records of all of `partition`'s keys in `state`, as of `block`, beside the ring at `ring`, which its
+    /// writer began as run `run`: a reader that joins through it and follows the ring must not hold the keys of
+    /// another partition, frozen at this block.
+    fn write(
+        &self,
+        ring: &Path,
+        run: u64,
+        block: u64,
+        state: &D::State,
+        partition: Partition,
+    ) -> io::Result<()>;
 }

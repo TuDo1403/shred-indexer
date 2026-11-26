@@ -12,22 +12,20 @@ use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use super::SealedSide;
-use crate::{options::RunReport, status::Status};
+use crate::{host::FullFeed, options::RunReport, status::Status};
 
-/// The full set the sealed side writes beside the feed's ring: where, for which run, how many sealed blocks
-/// since the last write began, and the write in flight (one at a time: they share the temporary file).
-pub(super) struct FeedFull {
-    path: PathBuf,
-    run: u64,
+/// The full set the sealed side writes beside one feed's ring: the feed, how many sealed blocks since the last
+/// write began, and the write in flight (one at a time for a ring: they share the temporary file).
+pub(super) struct FeedFull<D: Dapp> {
+    feed: FullFeed<D>,
     since: u64,
     pub(super) writing: Option<JoinHandle<bool>>,
 }
 
-impl FeedFull {
-    pub(super) const fn new(path: PathBuf, run: u64) -> Self {
+impl<D: Dapp> FeedFull<D> {
+    pub(super) const fn new(feed: FullFeed<D>) -> Self {
         Self {
-            path,
-            run,
+            feed,
             since: 0,
             writing: None,
         }
@@ -40,58 +38,58 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
     /// write before is still running (counted; the next block tries again).
     pub(super) async fn feed_full(&mut self, block: &Block) {
         let every = self.options.feed_full_every;
-        let Some(full) = self.feed_full.as_mut() else {
-            return;
-        };
-        full.since += 1;
-        if full.since < every || self.condemned {
-            return;
-        }
-        if full
-            .writing
-            .as_ref()
-            .is_some_and(|task| !task.is_finished())
-        {
-            if let Some(status) = &self.status {
-                status
-                    .sealed
-                    .feed_full_skipped
-                    .fetch_add(1, Ordering::Relaxed);
+        for full in &mut self.feed_full {
+            full.since += 1;
+            if full.since < every || self.condemned {
+                continue;
             }
-            return;
-        }
-        if let Some(done) = full.writing.take() {
-            drop(done.await);
-        }
-        full.since = 0;
-        let (path, run, number) = (full.path.clone(), full.run, block.number);
-        let state = self.reducer.state().clone();
-        let status = self.status.clone();
-        let glue = Arc::clone(&self.glue);
-        full.writing = Some(spawn_write("feed full set", number, move || {
-            let written = glue.write_full(&path, run, number, &state);
-            if let Some(status) = &status {
-                match &written {
-                    Ok(_) => {
-                        status
-                            .sealed
-                            .feed_full_written
-                            .fetch_add(1, Ordering::Relaxed);
-                        status
-                            .sealed
-                            .feed_full_block
-                            .store(number, Ordering::Relaxed);
-                    }
-                    Err(_) => {
-                        status
-                            .sealed
-                            .feed_full_failures
-                            .fetch_add(1, Ordering::Relaxed);
+            if full
+                .writing
+                .as_ref()
+                .is_some_and(|task| !task.is_finished())
+            {
+                if let Some(status) = &self.status {
+                    status
+                        .sealed
+                        .feed_full_skipped
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                continue;
+            }
+            if let Some(done) = full.writing.take() {
+                drop(done.await);
+            }
+            full.since = 0;
+            let number = block.number;
+            let (path, run) = (full.feed.path.clone(), full.feed.run);
+            let (partition, set) = (full.feed.partition, Arc::clone(&full.feed.full));
+            let state = self.reducer.state().clone();
+            let status = self.status.clone();
+            full.writing = Some(spawn_write("feed full set", number, move || {
+                let written = set.write(&path, run, number, &state, partition);
+                if let Some(status) = &status {
+                    match &written {
+                        Ok(()) => {
+                            status
+                                .sealed
+                                .feed_full_written
+                                .fetch_add(1, Ordering::Relaxed);
+                            status
+                                .sealed
+                                .feed_full_block
+                                .store(number, Ordering::Relaxed);
+                        }
+                        Err(_) => {
+                            status
+                                .sealed
+                                .feed_full_failures
+                                .fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
-            }
-            written
-        }));
+                written
+            }));
+        }
     }
 
     /// Starts the history snapshot and the periodic snapshot of the sealed state as of `block`, when due.

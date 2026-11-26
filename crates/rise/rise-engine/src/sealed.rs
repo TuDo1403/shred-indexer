@@ -4,7 +4,7 @@
 //! snapshot. A rollback asks it for a copy of its state through the same channel, so the copy is of exactly
 //! the blocks sent before the request.
 
-use std::{ops::ControlFlow, path::Path, sync::Arc, time::Instant};
+use std::{ops::ControlFlow, sync::Arc, time::Instant};
 
 use crate::{
     glue::{Glue, Since},
@@ -23,6 +23,7 @@ use tokio::{
 use tracing::{error, info, warn};
 
 use crate::{
+    host::FullFeed,
     latency::Histogram,
     options::{ReportOf, RunOptions, RunPaths},
     phase::Event,
@@ -93,7 +94,7 @@ pub(crate) struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     /// The copies of the sealed state handed to periodic snapshot writes.
     snapshot_copy: Histogram,
     /// The full set written beside the feed's ring, when the run has a feed and asks for one.
-    feed_full: Option<FeedFull>,
+    feed_full: Vec<FeedFull<D>>,
     /// Where the periodic snapshot's check of the accounts and its failures are left, when the run has one.
     status: Option<Arc<Status>>,
 }
@@ -149,17 +150,17 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
             writing: None,
             since_snapshot: 0,
             snapshot_copy: Histogram::default(),
-            feed_full: None,
+            feed_full: Vec::new(),
             status: None,
         }
     }
 
-    /// Writes the full set beside the ring at `ring`, which the writer began as run `run`, every
-    /// `options.feed_full_every` sealed blocks (none when that is 0).
-    pub(crate) fn with_feed_full(mut self, ring: Option<(&Path, u64)>) -> Self {
-        self.feed_full = ring
-            .filter(|_| self.options.feed_full_every != 0)
-            .map(|(ring, run)| FeedFull::new(ring.to_path_buf(), run));
+    /// Writes each feed's full set beside its ring every `options.feed_full_every` sealed blocks (none when that
+    /// is 0).
+    pub(crate) fn with_feed_full(mut self, feeds: Vec<FullFeed<D>>) -> Self {
+        if self.options.feed_full_every != 0 {
+            self.feed_full = feeds.into_iter().map(FeedFull::new).collect();
+        }
         self
     }
 
@@ -198,7 +199,11 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         if let Some(write) = self.writing.take() {
             reap(write, &mut self.report).await;
         }
-        if let Some(write) = self.feed_full.as_mut().and_then(|full| full.writing.take()) {
+        for write in self
+            .feed_full
+            .iter_mut()
+            .filter_map(|full| full.writing.take())
+        {
             // Its own counters say how it went.
             drop(write.await);
         }

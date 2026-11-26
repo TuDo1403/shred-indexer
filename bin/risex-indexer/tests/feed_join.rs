@@ -8,17 +8,17 @@
 
 mod common;
 
-use common::{SlowBook, glue, start_monitor, write_full};
-use rise_engine::{glue::Glue, host::Host};
+use common::{start_monitor, write_full};
+use rise_engine::host::Host;
 use rise_feed::{
     Mirror, Opened, Reader, Step,
     frame::Frame,
     full::{full_path, read_full},
 };
-use rise_plugin::Partition;
+use rise_plugin::{FullSet, Partition};
 use rise_source::Block;
 use risex_dapp::Risex;
-use risex_indexer::monitor::MonitorOptions;
+use risex_indexer::monitor::{MonitorOptions, RiskFull};
 use risex_risk::RiskRecord;
 use risex_risk::{RING_ID, Risk, RiskItem, RiskWorker, mirror_worker};
 use risex_state::state::State;
@@ -502,7 +502,6 @@ fn a_reader_joined_through_a_partitions_full_set_ends_with_that_partitions_accou
         plugins.options.partition = partition;
         let mut monitor = Host::start(plugins.hosted, &plugins.options, &mut state).unwrap();
         let run_id = Reader::open(&ring, RING_ID).unwrap().run_id();
-        let glue = glue(SlowBook(Duration::ZERO)).with_partition(partition);
         let (mut joined, mut scratch) = (None, HashMap::new());
         let mut sealed = None;
         for (i, block) in blocks.iter().enumerate() {
@@ -510,7 +509,9 @@ fn a_reader_joined_through_a_partitions_full_set_ends_with_that_partitions_accou
             // A join needs the ring to hold the start of the block after the one sealed, as it does live: the
             // sealed state is the one before it, and this block's accounts are followed from the ring.
             if let Some((at, state_at)) = sealed.take_if(|_| i == 11) {
-                glue.write_full(&ring, run_id, at, &state_at).unwrap();
+                RiskFull
+                    .write(&ring, run_id, at, &state_at, partition)
+                    .unwrap();
                 let held: BTreeSet<u32> = read_full::<RiskItem>(&full_path(&ring), RING_ID)
                     .unwrap()
                     .frames

@@ -148,7 +148,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
         })
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
-    let ring = monitor.as_ref().and_then(Host::feed);
+    let feeds = monitor.as_ref().map(Host::full_feeds).unwrap_or_default();
     if let (Some(status), Some(monitor)) = (&status, &monitor) {
         status.attach_live(monitor.live());
     }
@@ -171,7 +171,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
         Arc::clone(&progress),
     )
     .with_status(status.clone())
-    .with_feed_full(ring.as_ref().map(|(path, run)| (path.as_path(), *run)));
+    .with_feed_full(feeds);
     let fetch_on = tokio::runtime::Handle::current();
     let both = async {
         if options.pending_thread {

@@ -28,7 +28,7 @@ use std::{
     time::Instant,
 };
 
-use rise_plugin::{At, Dapp, Partition, Plugin, TxView};
+use rise_plugin::{At, Dapp, FullSet, Partition, Plugin, TxView};
 use rise_source::TxLogs;
 use serde::Serialize;
 
@@ -165,6 +165,8 @@ pub trait Hosted<D: Dapp>: Send + 'static {
     fn critical(&self) -> bool;
     /// The file of the plugin's feed and the run its writer began, when it has one.
     fn feed(&self) -> Option<(PathBuf, u64)>;
+    /// The same with the full set written beside it, when the plugin has one.
+    fn full_feed(&self) -> Option<FullFeed<D>>;
     /// Starts the workers and hands them everything `state` holds.
     fn start(
         &mut self,
@@ -192,6 +194,23 @@ pub trait Hosted<D: Dapp>: Send + 'static {
     fn finish(self: Box<Self>, into: &mut Totals);
     /// For reaching the plugin's own type.
     fn as_any(&mut self) -> &mut dyn Any;
+}
+
+/// A plugin's feed that has a full set: where its ring is, the run its writer began, the partition it follows, and how
+/// the sealed side writes the full set beside it.
+#[allow(
+    missing_debug_implementations,
+    reason = "the full set need not be Debug"
+)]
+pub struct FullFeed<D: Dapp> {
+    /// The ring's file.
+    pub path: PathBuf,
+    /// The run its writer began.
+    pub run: u64,
+    /// The share of the keys the process follows, which the ring carries.
+    pub partition: Partition,
+    /// Writes the full set.
+    pub full: Arc<dyn FullSet<D>>,
 }
 
 /// What one plugin's extract cost.
@@ -574,9 +593,12 @@ impl<D: Dapp> Host<D> {
         Arc::clone(&self.live)
     }
 
-    /// The file of the feed's ring and the run its writer began, when a plugin has one.
-    pub fn feed(&self) -> Option<(PathBuf, u64)> {
-        self.slots.iter().find_map(|slot| slot.feed())
+    /// The feeds that have a full set, one for each plugin that has one.
+    pub fn full_feeds(&self) -> Vec<FullFeed<D>> {
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.full_feed())
+            .collect()
     }
 
     /// The first worker whose thread ended, of a plugin the run cannot go on without: its output stopped, and

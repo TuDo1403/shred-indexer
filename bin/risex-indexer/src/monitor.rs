@@ -1,7 +1,7 @@
 //! The liquidatable monitor's settings, and the plugin and the host options they make.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -9,10 +9,41 @@ use rise_engine::{
     glue::Plugins,
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
-use rise_feed::Writer;
-use rise_plugin::Partition;
+use rise_feed::{
+    Writer,
+    full::{full_path, write_full},
+};
+use rise_plugin::{FullSet, Partition};
 use risex_dapp::Risex;
 use risex_risk::{RING_ID, Risk};
+use risex_state::state::State;
+
+/// The monitor's full set: every record of the accounts and markets of the state, which a reader that starts late joins
+/// the ring from.
+#[derive(Debug, Clone, Copy)]
+pub struct RiskFull;
+
+impl FullSet<Risex> for RiskFull {
+    fn write(
+        &self,
+        ring: &Path,
+        run: u64,
+        block: u64,
+        state: &State,
+        partition: Partition,
+    ) -> std::io::Result<()> {
+        write_full::<Risex, _>(
+            &full_path(ring),
+            RING_ID,
+            run,
+            block,
+            &mut Risk::new(1, false),
+            state,
+            &partition.keys(0, 1),
+        )
+        .map(|_| ())
+    }
+}
 
 /// How the monitor runs.
 #[derive(Debug, Clone)]
@@ -75,7 +106,9 @@ impl MonitorOptions {
         if let Some((path, size)) = &self.feed {
             let ring = Writer::create(path, *size, RING_ID)
                 .map_err(|error| eyre::eyre!("creating the feed at {}: {error}", path.display()))?;
-            slot = slot.with_tap(Box::new(ring));
+            slot = slot
+                .with_tap(Box::new(ring))
+                .with_full_set(Box::new(RiskFull));
         }
         Ok(Box::new(slot))
     }

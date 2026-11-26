@@ -11,7 +11,7 @@ use alloy::primitives::{Address, keccak256};
 
 use crate::{
     LogError, damaged,
-    open::{FRAME, Scan, scan},
+    open::{FRAME, Scan, scan, whole_record_after},
     record::{LoggedBlock, Src, decode_one},
     segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed, sealed_name},
 };
@@ -87,8 +87,9 @@ fn whole(file: &File, at: u64, end: u64) -> Result<bool, LogError> {
 /// length and number, not the record, and checks only the last record, which is the only one a crash can have
 /// torn. (Listing is done on every refresh of a server and the file is up to 150 MB; [`Blocks`] hashes the
 /// records it reads.) `None` when the file is missing, or empty or cut short inside its header, which is a
-/// file the writer has created and not written to, or holds no whole record. A damaged record in the middle
-/// shows when its block is read, as an error.
+/// file the writer has created and not written to, or holds no whole record. A record in the middle that is not
+/// whole, with a whole one after it, is an error, as it is for the writer; one whose check fails is an error
+/// when its block is read.
 fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -125,12 +126,12 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
             _ => None,
         };
         if let Some(why) = broken {
-            // A crash can leave the last record torn with its length written and its number not: that is the
-            // tail the writer cuts, as `scan` reads it, so it ends the list. Anywhere else, or whole, it is damage.
-            if end == size && !whole(&file, pos, end)? {
-                break;
+            // A whole record out of sequence is damage. One that is not whole ends the walk, like a record
+            // that does not fit: the tail check below says whether it is a torn tail or damage.
+            if whole(&file, pos, end)? {
+                return Err(damaged(why));
             }
-            return Err(damaged(why));
+            break;
         }
         first.get_or_insert(number);
         (before, last, last_at) = (last, Some(number), pos);
@@ -138,7 +139,20 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
     }
     // The last record is the only one a crash can have torn: its check, or the record is not there.
     if last.is_some() && !whole(&file, last_at, pos)? {
-        last = before;
+        (last, pos) = (before, last_at);
+    }
+    // What is left from `pos` is a torn tail only if no whole record follows its start, as the writer's
+    // `scan` decides it (`whole_record_after`): else the file is damaged in the middle, and listing the
+    // blocks before it would hide the rest. A torn tail is at most one record, so the read is small.
+    if pos < size {
+        let mut tail = vec![0; (size - pos) as usize];
+        file.read_exact_at(&mut tail, pos)?;
+        if let Some(after) = whole_record_after(&tail, 0) {
+            return Err(damaged(format!(
+                "the record at byte {pos} is not whole, and a whole one starts at byte {}",
+                pos + after as u64
+            )));
+        }
     }
     Ok(first.zip(last).map(|(first, last)| (meta, first, last)))
 }
@@ -203,7 +217,7 @@ impl Reader {
                 .join(sealed_name(named.0, named.1));
             match sealed_head(&path, named) {
                 Ok(seg) => segs.push(seg),
-                Err(LogError::Damaged { .. } | LogError::Meta { .. }) if lenient => {
+                Err(LogError::Damaged { .. }) if lenient => {
                     skipped.push(path);
                 }
                 Err(e) => return Err(e),

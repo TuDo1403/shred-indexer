@@ -90,7 +90,7 @@ fn number_at(bytes: &[u8], at: usize) -> Option<u64> {
 /// records that are there. (Hashing at every length that fits is quadratic: seconds for a few megabytes of
 /// tail and days for a full segment.) A whole record followed by one whose number is damaged is not found,
 /// but the whole ones after it are; a chance match of the check of four bytes and of that number is one in 2^96.
-fn whole_record_after(bytes: &[u8], from: usize) -> Option<usize> {
+pub(crate) fn whole_record_after(bytes: &[u8], from: usize) -> Option<usize> {
     (from + 1..bytes.len().saturating_sub(FRAME - 1)).find(|&at| {
         let frame = &bytes[at..at + FRAME];
         let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;

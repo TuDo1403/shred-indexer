@@ -401,11 +401,46 @@ fn a_last_record_torn_in_its_number_ends_the_list_and_a_whole_one_out_of_order_i
     file.extend(&torn);
     fs::write(dir.path().join("open.rxl"), &file).unwrap();
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(0, 2)]);
-    assert!(OpenSegment::open(dir.path(), &meta()).is_ok());
+    assert_eq!(
+        OpenSegment::open(dir.path(), &meta()).unwrap().range(),
+        Some((0, 2))
+    );
 
     let mut file = open_file(&(0..3).map(block).collect::<Vec<_>>());
     file.extend(frame_numbered(9));
     fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    assert!(Reader::open(dir.path()).is_err());
+}
+
+/// A torn record that does not end the file, with nothing whole after it (zeros where the device had not
+/// yet written): the writer cuts it, so a reader lists the blocks before it.
+#[test]
+fn a_torn_record_followed_by_nothing_whole_ends_the_list_as_the_writer_cuts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    let mut file = open_file(&(0..3).map(block).collect::<Vec<_>>());
+    let mut torn = frame(&block(3));
+    torn[FRAME_NUMBER].fill(0);
+    file.extend(&torn);
+    file.extend([0; 100]);
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(0, 2)]);
+    let open = OpenSegment::open(dir.path(), &meta()).unwrap();
+    assert_eq!(open.range(), Some((0, 2)));
+}
+
+/// A length field damaged in the middle of the file, with whole records after it: the writer refuses the
+/// file, and a reader must not list the blocks before it as if the rest were not there.
+#[test]
+fn a_damaged_length_in_the_middle_is_an_error_for_a_reader_as_it_is_for_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    let blocks: Vec<_> = (0..10).map(block).collect();
+    let mut file = open_file(&blocks);
+    let at = header_of_open(&file) + blocks[..5].iter().map(|b| frame(b).len()).sum::<usize>();
+    file[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_le_bytes());
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    assert!(OpenSegment::open(dir.path(), &meta()).is_err());
     assert!(Reader::open(dir.path()).is_err());
 }
 

@@ -118,7 +118,7 @@ with one checksummed, synced record per block, and every 1,000 blocks a zstd seg
 never modified. **History** gives the state at any sealed block or after any transaction: an *anchor* (a state imported from the
 chain, kept for good) plus a replay, with derived snapshots rebuilt when the reducer changes and `coverage.json` recording where
 state stopped. **Backfill** fills the log backwards from an archive node as whole sealed segments, never touching the open one. **Indexes** (RocksDB, rebuildable) answer an account's
-transactions, a transaction by hash and the blocks of an event kind, and keep stored history tables so an account's state at a
+transactions, a transaction by hash and the positions the reducer could not make exact, and keep stored history tables so an account's state at a
 point is read, not replayed (`docs/audit/2026-11-state-changes.md`); the builder's replay pass gives way to newly sealed segments
 (`docs/audit/2026-11-rebuild-without-lag.md`). A range not wholly covered is an error, never a short answer. **`shred-indexer api`** serves
 these over HTTP through `risex-api`, exact or refused.

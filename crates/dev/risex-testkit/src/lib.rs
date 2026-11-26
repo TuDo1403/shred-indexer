@@ -138,6 +138,8 @@ pub fn shreds_of(block: &Block, with_sender: bool) -> Vec<Shred> {
                         .collect(),
                 },
             }],
+            starting_tx_index: None,
+            starting_log_index: None,
             state_changes: Default::default(),
         })
         .collect()

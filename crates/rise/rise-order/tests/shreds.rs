@@ -94,3 +94,40 @@ fn block_too_far_ahead_of_the_sealed_tip_is_not_buffered() {
     assert!(out.is_empty());
     assert_eq!(orderer.stats().shred_txs, 1);
 }
+
+/// A shred that says it starts at transaction `at` and, when given, log `log`.
+fn starting(mut s: Shred, at: u32, log: Option<u32>) -> Shred {
+    s.starting_tx_index = Some(at);
+    s.starting_log_index = log;
+    s
+}
+
+#[test]
+fn a_shred_that_lost_a_transaction_breaks_the_block() {
+    // Shred 1 follows shred 0 by index, but starts at transaction 3 where 2 are held.
+    let (orderer, out) = run(&[
+        starting(shred_of(10, 0, vec![shred_tx(1), shred_tx(2)]), 0, None),
+        starting(shred(10, 1, 3), 3, None),
+    ]);
+    assert_eq!(out, [tx_item(10, 0, 1), tx_item(10, 1, 2)]);
+    assert_eq!(orderer.stats().broken_blocks, 1);
+}
+
+#[test]
+fn shred_transactions_get_the_chains_first_log_index() {
+    let mut logless = shred_tx(2);
+    logless.receipt.logs.clear();
+    let (_, out) = run(&[
+        starting(shred_of(10, 0, vec![shred_tx(1), logless]), 0, Some(5)),
+        starting(shred(10, 1, 3), 2, Some(6)),
+    ]);
+    let firsts: Vec<u32> = out
+        .iter()
+        .map(|o| match o {
+            Ordered::Tx { tx, .. } => tx.first_log_index,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    // A transaction without logs has none, as in a receipt.
+    assert_eq!(firsts, [5, 0, 6]);
+}

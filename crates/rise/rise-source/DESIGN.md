@@ -55,6 +55,6 @@ classify it (`malformed`, `rpc_errors`, or nothing). A shred with the key delive
   (`docs/audit/2026-11-first-shred-and-queue.md`, section 2). A block's first shred is delivered at once.
 - `RpcSource` has no timeout and no retry (`SourceError::Timeout` is built by the caller); the shred stream is not
   compressed (about 3.5 MB/s inbound). With `Skip` or `Raw`, a shred whose `stateChanges` is malformed is
-  delivered, not counted. A shred's `TxLogs` has a zero `first_log_index`, and a zero sender when the stream gives none.
+  delivered, not counted. A shred's `TxLogs` gets its `first_log_index` from the frame's `startingLogIndex` (0 when the frame lacks it), and a zero sender when the stream gives none.
 - **The gap and reconnect paths were not seen on mainnet in the recorded runs**; they rest on unit tests and the
   orderer's (`docs/audit/2026-11-live-ordering.md`, section 5).

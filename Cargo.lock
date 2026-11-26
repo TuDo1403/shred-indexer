@@ -3973,6 +3973,7 @@ dependencies = [
  "rise-source",
  "risex-testkit",
  "serde",
+ "serde_json",
  "stateright",
  "thiserror",
 ]

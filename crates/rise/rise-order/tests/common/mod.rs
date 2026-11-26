@@ -34,6 +34,8 @@ pub fn shred_of(block: u64, idx: u32, transactions: Vec<ShredTx>) -> Shred {
         block_timestamp: block * 10,
         shred_idx: idx,
         transactions,
+        starting_tx_index: None,
+        starting_log_index: None,
         state_changes: Default::default(),
     }
 }

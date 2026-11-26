@@ -168,11 +168,13 @@ pub struct Orderer {
 
 /// The transaction of a shred as a source transaction; a failed transaction has no logs.
 pub fn tx_logs(tx: &ShredTx, tx_index: u32) -> TxLogs {
-    owned_tx_logs(tx.clone(), tx_index)
+    owned_tx_logs(tx.clone(), tx_index, 0)
 }
 
 /// [`tx_logs`] of a shred transaction that is given up: its topics and data are moved, not copied.
-fn owned_tx_logs(tx: ShredTx, tx_index: u32) -> TxLogs {
+/// `log_index` is the chain's index of the transaction's first log; a transaction without logs has 0, as in
+/// a receipt.
+fn owned_tx_logs(tx: ShredTx, tx_index: u32, log_index: u32) -> TxLogs {
     let logs = if tx.ok() {
         tx.receipt
             .logs
@@ -186,7 +188,7 @@ fn owned_tx_logs(tx: ShredTx, tx_index: u32) -> TxLogs {
         tx_index,
         tx_hash: tx.transaction.hash,
         from: tx.transaction.from.unwrap_or_default(),
-        first_log_index: 0,
+        first_log_index: if logs.is_empty() { 0 } else { log_index },
         logs,
     }
 }
@@ -218,7 +220,7 @@ impl Orderer {
         }
         let buf = match self.bufs.entry(shred.block_number) {
             Entry::Occupied(e) => e.into_mut(),
-            // Transaction indexes are counted from the block's first shred, so a block joined part-way
+            // Pending would lack the transactions of the block's earlier shreds, so a block joined part-way
             // cannot be emitted; it is applied from its sealed receipts.
             Entry::Vacant(e)
                 if shred.shred_idx == 0 && shred.block_number - self.next_sealed < MAX_AHEAD =>
@@ -237,7 +239,11 @@ impl Orderer {
         if buf.broken {
             return;
         }
-        if shred.shred_idx != buf.next_idx {
+        // The shred's own count of the transactions before it catches one lost with the index kept.
+        let lost = shred
+            .starting_tx_index
+            .is_some_and(|at| at as usize != buf.txs.len());
+        if shred.shred_idx != buf.next_idx || lost {
             buf.broken = true;
             self.stats.broken_blocks += 1;
             return;
@@ -245,12 +251,21 @@ impl Orderer {
         buf.next_idx += 1;
         let first = buf.txs.len() as u32;
         self.stats.shred_txs += shred.transactions.len() as u64;
+        // Logs are numbered across the block, so each transaction starts where the one before it ended. A
+        // frame without the shred's first index leaves them all 0, as a source that does not carry it does.
+        let mut logs_before = 0u32;
         buf.txs.extend(
             shred
                 .transactions
                 .into_iter()
                 .zip(first..)
-                .map(|(tx, index)| Arc::new(owned_tx_logs(tx, index))),
+                .map(|(tx, index)| {
+                    let at = shred
+                        .starting_log_index
+                        .map_or(0, |start| start.saturating_add(logs_before));
+                    logs_before = logs_before.saturating_add(tx.receipt.logs.len() as u32);
+                    Arc::new(owned_tx_logs(tx, index, at))
+                }),
         );
         // A shred without transactions has no last one, and nothing it could mark.
         if let (Some(storage), Some(last)) = (storage, buf.txs.len().checked_sub(1))

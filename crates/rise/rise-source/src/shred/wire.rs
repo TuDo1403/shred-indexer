@@ -79,6 +79,13 @@ pub(super) fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Resu
     }
 }
 
+/// A quantity that may be absent: `None` then. Present, it must be a quantity.
+fn quantity_present<'de, D: Deserializer<'de>, T: TryFrom<u64>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    quantity(d).map(Some)
+}
+
 /// A receipt status that is not a quantity reads as "not successful".
 fn quantity_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     Ok(d.deserialize_any(Quantity)?.ok())
@@ -93,6 +100,14 @@ pub struct Shred {
     pub block_timestamp: u64,
     #[serde(deserialize_with = "quantity")]
     pub shred_idx: u32,
+    /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
+    /// frame does not carry it.
+    #[serde(default, deserialize_with = "quantity_present")]
+    pub starting_tx_index: Option<u32>,
+    /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
+    /// does not carry it.
+    #[serde(default, deserialize_with = "quantity_present")]
+    pub starting_log_index: Option<u32>,
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
     #[serde(default)]
@@ -221,6 +236,14 @@ pub struct ShredNoState {
     pub block_timestamp: u64,
     #[serde(deserialize_with = "quantity")]
     pub shred_idx: u32,
+    /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
+    /// frame does not carry it.
+    #[serde(default, deserialize_with = "quantity_present")]
+    pub starting_tx_index: Option<u32>,
+    /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
+    /// does not carry it.
+    #[serde(default, deserialize_with = "quantity_present")]
+    pub starting_log_index: Option<u32>,
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
 }
@@ -231,6 +254,8 @@ impl From<ShredNoState> for Shred {
             block_number: s.block_number,
             block_timestamp: s.block_timestamp,
             shred_idx: s.shred_idx,
+            starting_tx_index: s.starting_tx_index,
+            starting_log_index: s.starting_log_index,
             transactions: s.transactions,
             state_changes: BTreeMap::new(),
         }
@@ -247,6 +272,14 @@ pub struct ShredRaw<'a> {
     pub block_timestamp: u64,
     #[serde(deserialize_with = "quantity")]
     pub shred_idx: u32,
+    /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
+    /// frame does not carry it.
+    #[serde(default, deserialize_with = "quantity_present")]
+    pub starting_tx_index: Option<u32>,
+    /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
+    /// does not carry it.
+    #[serde(default, deserialize_with = "quantity_present")]
+    pub starting_log_index: Option<u32>,
     #[serde(default)]
     pub transactions: Vec<ShredTx>,
     #[serde(default, borrow)]

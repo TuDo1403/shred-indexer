@@ -21,7 +21,7 @@ Two cursors move over the chain: `next_sealed`, the first block whose receipts h
 
 - **A shred** below `next_sealed` is dropped. A block gets a buffer only from its shred 0 and less than `MAX_AHEAD`
   (64) blocks past `next_sealed`, so a block joined part-way is never emitted. A shred whose index is not the
-  buffer's next breaks it. `drain` emits every buffered transaction that directly continues pending, and moves on
+  buffer's next, or whose `startingTransactionIndex` is not the count held, breaks it. `drain` emits every buffered transaction that directly continues pending, and moves on
   only once the next block has a buffer (no shred marks a block's end).
 - **A sealed block** removes its buffer and compares only the log-bearing transactions, `(hash, logs)` in order, then
   the timestamp. Equal: `Seal { from_shreds: true }`. The shreds a strict prefix, same block and timestamp: the rest
@@ -40,7 +40,7 @@ Two cursors move over the chain: `next_sealed`, the first block whose receipts h
   altered and swapped shreds, gaps and a late start; `tests/model.rs` over every interleaving: 2 blocks of 2 shreds,
   2,265 states, in the suite; 3 of 2, 84,497, `#[ignore]`d).
 - **A faultless stream that stays ahead of its seals, or catching up from receipts alone, never rolls back.** A
-  transaction without logs never causes a mismatch; `from` and `first_log_index` are not compared.
+  transaction without logs never causes a mismatch; `from` and `first_log_index` are not compared (a shred's is the frame's `startingLogIndex` plus the logs before it).
 
 ## Decisions and limits
 

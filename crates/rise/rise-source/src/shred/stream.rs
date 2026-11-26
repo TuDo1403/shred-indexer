@@ -226,6 +226,8 @@ fn one_pass_raw(text: &str) -> Option<(Shred, Option<RawStorage>)> {
         block_number: s.block_number,
         block_timestamp: s.block_timestamp,
         shred_idx: s.shred_idx,
+        starting_tx_index: s.starting_tx_index,
+        starting_log_index: s.starting_log_index,
         transactions: s.transactions,
     };
     Some((shred.into(), storage))

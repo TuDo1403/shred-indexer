@@ -4,11 +4,13 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, Log, U256, Uint};
+use alloy::sol_types::SolEvent;
 use rise_order::Apply;
 use rise_plugin::{Applied, Dapp};
-use rise_source::shred::RawStorage;
-use risex_dapp::{Exact, Risex, shred_words};
+use rise_source::{TxLogs, shred::RawStorage};
+use risex_abi::RisexEvents::OnTakeLevel_1;
+use risex_dapp::{Exact, ROWS_KEPT, Risex, shred_words};
 use risex_state::state::Contracts;
 use risex_testkit::{replay_fixture, replay_state};
 
@@ -134,4 +136,46 @@ fn a_rollback_keeps_the_pending_exact() {
     assert_eq!(counts(&sealed), None);
     assert_eq!(counts(&sealed.copy_for(&old)), Some((5, 2, 1)));
     assert_eq!(counts(&old.stand_in()), Some((5, 2, 1)));
+}
+
+/// A take on a market the state does not hold: one reducer error that names the market.
+fn unknown_market_take(contracts: Contracts, market: u16) -> Log {
+    let e = OnTakeLevel_1 {
+        marketId: market,
+        tickLevel: Uint::from(100_000),
+        matchedSize: 1_000_000_000_000_000_000,
+        ..Default::default()
+    };
+    Log {
+        address: contracts.perps_manager,
+        data: e.encode_log_data(),
+    }
+}
+
+/// The rows are capped by dropping the oldest, and `first_error` finds the transaction's first row by how many
+/// errors it added: past the cap it is the oldest row kept, and the call still reports every error.
+#[test]
+fn first_error_past_the_cap_is_the_oldest_row_kept() {
+    let state = replay_state();
+    let contracts = state.contracts();
+    let mut risex = Risex::new(state);
+    let first_market = 1_000;
+    let extra = 5;
+    let errors = ROWS_KEPT + extra;
+    let tx = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::ZERO,
+        from: Address::ZERO,
+        first_log_index: 0,
+        logs: (0..errors)
+            .map(|i| unknown_market_take(contracts, first_market + u16::try_from(i).unwrap()))
+            .collect(),
+    };
+    let applied = Dapp::apply(&mut risex, 1, 1, &tx, None);
+    assert_eq!(applied.errors, u32::try_from(errors).unwrap());
+    assert_eq!(risex.error_rows.len(), ROWS_KEPT);
+    let oldest_kept = first_market + u16::try_from(extra).unwrap();
+    let row = risex.first_error().unwrap();
+    assert!(row.contains(&oldest_kept.to_string()), "{row}");
+    assert_eq!(row, risex.error_rows[0].error);
 }

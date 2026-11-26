@@ -227,37 +227,37 @@ impl State {
         reason = "the event table: one arm per event, each calling the method that holds its rule"
     )]
     pub fn apply(&mut self, emitter: &Address, event: &Event) -> Result<Applied, ReduceError> {
-        let c = self.contracts;
+        let c = self.shared.contracts;
         let event = match event {
             Event::Risex(event) => event,
             Event::Stork(e) => {
                 if *emitter != c.stork {
                     return Ok(Applied::Ignored);
                 }
-                return Ok(self.stork_value_updated(e));
+                return Ok(self.shared.stork_value_updated(e));
             }
-            Event::Transfer(e) => return self.token_transfer(emitter, e),
+            Event::Transfer(e) => return self.shared.token_transfer(emitter, e),
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
-                Ok(self.fallback_price_updated(e))
+                Ok(self.shared.fallback_price_updated(e))
             }
-            Ev::FeedHaltUpdated(e) if *emitter == c.oracle => Ok(self.feed_halt_updated(e)),
+            Ev::FeedHaltUpdated(e) if *emitter == c.oracle => Ok(self.shared.feed_halt_updated(e)),
             Ev::FeedFallbackOnlyUpdated(e) if *emitter == c.oracle => {
-                Ok(self.feed_fallback_only_updated(e))
+                Ok(self.shared.feed_fallback_only_updated(e))
             }
-            Ev::FeedConfigured(e) if *emitter == c.oracle => Ok(self.feed_configured(e)),
+            Ev::FeedConfigured(e) if *emitter == c.oracle => Ok(self.shared.feed_configured(e)),
             Ev::PerpsFeedsConfigured(e) if *emitter == c.oracle => {
-                Ok(self.perps_feeds_configured(e))
+                Ok(self.shared.perps_feeds_configured(e))
             }
             Ev::PerpsImpactPricesUpdated(e) if *emitter == c.oracle => {
-                Ok(self.perps_impact_prices_updated(e))
+                Ok(self.shared.perps_impact_prices_updated(e))
             }
             Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
-                self.perps_premium_ema_updated(e)
+                self.shared.perps_premium_ema_updated(e)
             }
-            Ev::FeedRegistered(e) if *emitter == c.oracle => Ok(self.feed_registered(e)),
-            Ev::OracleData(e) if *emitter == c.oracle => self.oracle_data(e),
+            Ev::FeedRegistered(e) if *emitter == c.oracle => Ok(self.shared.feed_registered(e)),
+            Ev::OracleData(e) if *emitter == c.oracle => self.shared.oracle_data(e),
             Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => self.on_take_level(e),
             Ev::PlaceOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
                 self.place_order(e)
@@ -279,34 +279,34 @@ impl State {
                 self.settle_maker_chunk(e)
             }
             Ev::MatchOtcOrder(e) if *emitter == c.perps_manager => self.match_otc_order(e),
-            Ev::DepositedCollateral(e) if *emitter == c.collateral_manager => {
-                self.move_collateral(&e.receiver, e.token, e.amount, false)
-            }
+            Ev::DepositedCollateral(e) if *emitter == c.collateral_manager => self
+                .shared
+                .move_collateral(&e.receiver, e.token, e.amount, false),
             // The debited account is the sender, wherever the tokens went (R§2.9).
-            Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => {
-                self.move_collateral(&e.sender, e.token, e.amount, true)
-            }
+            Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => self
+                .shared
+                .move_collateral(&e.sender, e.token, e.amount, true),
             // Which bucket it is, `limits_synced` says.
             Ev::ConfigUpdated(e) if *emitter == c.collateral_manager => {
-                Ok(self.bucket_configured(Bucket {
+                Ok(self.shared.bucket_configured(Bucket {
                     enabled: e.config.enabled,
                     capacity: e.config.capacity,
                     refill_per_block: e.config.refillPerBlock,
                 }))
             }
             Ev::SupportedCollateralToken(e) if *emitter == c.collateral_manager => {
-                self.collateral_token_listed(e.token, e.isSupported)
+                self.shared.collateral_token_listed(e.token, e.isSupported)
             }
             Ev::PolicyUpdated(e) if *emitter == c.collateral_limit_keeper => {
-                Ok(self.policy_updated(e))
+                Ok(self.shared.policy_updated(e))
             }
             Ev::LimitsSynced(e) if *emitter == c.collateral_limit_keeper => {
-                self.limits_synced(e.tvl)
+                self.shared.limits_synced(e.tvl)
             }
             Ev::CollectedLiquidationFees(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
             {
-                self.collect_liquidation_fees(e)
+                self.shared.collect_liquidation_fees(e)
             }
             Ev::UpdateLeverage(e) if *emitter == c.perps_manager => self.update_leverage(e),
             Ev::UpdateMarginMode(e) if *emitter == c.perps_manager => self.update_margin_mode(e),
@@ -319,7 +319,7 @@ impl State {
             Ev::SettleFundingRate(e) if *emitter == c.funding => self.settle_funding_rate(e),
             Ev::SetDividendYield(e) if *emitter == c.funding => self.set_dividend_yield(e),
             Ev::AccountRegistered(e) if *emitter == c.account_registry => {
-                self.account_registered(e)
+                self.shared.account_registered(e)
             }
             Ev::UpdateFeeTier(e) if *emitter == c.fee_manager && e.protocol == c.perps_manager => {
                 self.update_fee_tier(e)
@@ -381,7 +381,7 @@ impl State {
         self.sliced_closes.clear();
         self.adjust_removed.clear();
         self.own_cancels.clear();
-        self.end_limits();
+        self.shared.end_limits();
         dangling.map_or(Ok(()), Err)
     }
 

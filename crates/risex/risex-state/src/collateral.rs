@@ -1,14 +1,32 @@
+//! Collateral balances: what a deposit, a withdrawal and a liquidation fee do to an account's balance, and
+//! the limit keeper's policy.
+
 use crate::{
     limits::Policy,
     math::MathError,
     reduce::{Applied, ReduceError},
+    shared::Shared,
     sol::LibMathHelper::toWad,
-    state::State,
 };
 use alloy::primitives::{Address, I256, U256};
 use risex_abi::RisexEvents;
 
-impl State {
+impl Shared {
+    /// A user's collateral balance of a token, WAD, signed. Zero when none is stored.
+    pub(crate) fn balance(&self, token: Address, user: u32) -> I256 {
+        self.balances
+            .get(&(token, user))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Seeds or replaces a collateral balance. Every balance write goes through here.
+    pub(crate) fn set_balance(&mut self, token: Address, user: u32, v: I256) {
+        self.touch_user(user);
+        self.balance_tokens.insert(token);
+        self.balances.insert((token, user), v);
+    }
+
     pub(crate) fn credit(
         &mut self,
         token: Address,
@@ -67,12 +85,12 @@ impl State {
 
     /// `PolicyUpdated` of the limit keeper.
     pub(crate) const fn policy_updated(&mut self, e: &RisexEvents::PolicyUpdated) -> Applied {
-        self.set_limit_policy(Policy {
+        self.limits.policy = Policy {
             token_cap_bps: e.policy.tokenCapBps,
             global_cap_bps: e.policy.globalCapBps,
             token_window_blocks: e.policy.tokenWindowBlocks,
             global_window_blocks: e.policy.globalWindowBlocks,
-        });
+        };
         Applied::Changed
     }
 }

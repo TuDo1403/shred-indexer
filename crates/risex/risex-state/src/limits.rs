@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     math::MathError,
     reduce::{Applied, ReduceError},
+    shared::Shared,
     sol::LibMathHelper::toWad,
     state::State,
 };
@@ -75,49 +76,70 @@ pub(crate) struct Limits {
 impl State {
     /// The limit keeper's policy: all zero before the first `PolicyUpdated`.
     pub const fn limit_policy(&self) -> Policy {
-        self.limits.policy
+        self.shared.limits.policy
     }
 
     /// Seeds the limit keeper's policy.
     pub const fn set_limit_policy(&mut self, policy: Policy) {
-        self.limits.policy = policy;
+        self.shared.limits.policy = policy;
     }
 
     /// The manager's global withdrawal bucket, as it was last configured. `None` = unknown: never seeded, or
     /// configured in a transaction that holds no `LimitsSynced`.
     pub const fn global_bucket(&self) -> Option<Bucket> {
-        self.limits.global
+        self.shared.limits.global
     }
 
     /// Seeds the manager's global withdrawal bucket.
     pub const fn set_global_bucket(&mut self, bucket: Bucket) {
-        self.limits.global = Some(bucket);
+        self.shared.limits.global = Some(bucket);
     }
 
     /// The manager's balance of a collateral token, in the token's units. `None` when the token is not followed.
     pub fn manager_balance(&self, token: &Address) -> Option<U256> {
-        self.tokens.get(token).map(|t| t.manager_balance)
+        self.shared.tokens.get(token).map(|t| t.manager_balance)
     }
 
     /// Every collateral token followed, in no particular order.
     pub fn manager_tokens(&self) -> impl Iterator<Item = Address> + '_ {
-        self.tokens.keys().copied()
+        self.shared.tokens.keys().copied()
     }
 
     /// Whether the manager lists the token as collateral. `None` when the token is not followed.
     pub fn token_supported(&self, token: &Address) -> Option<bool> {
-        self.tokens.get(token).map(|t| t.supported)
+        self.shared.tokens.get(token).map(|t| t.supported)
     }
 
     /// Seeds whether the manager lists a followed token as collateral. `false`, and nothing seeded, when the token's
     /// decimals were not.
     pub fn set_token_supported(&mut self, token: Address, supported: bool) -> bool {
-        self.tokens
+        self.shared
+            .tokens
             .get_mut(&token)
             .map(|t| t.supported = supported)
             .is_some()
     }
 
+    /// Seeds the manager's balance of a collateral token. `false`, and nothing seeded, when the token's decimals
+    /// were not: a balance is worth nothing without them.
+    pub fn set_manager_balance(&mut self, token: Address, balance: U256) -> bool {
+        self.shared
+            .tokens
+            .get_mut(&token)
+            .map(|t| t.manager_balance = balance)
+            .is_some()
+    }
+
+    /// The TVL as the keeper sums it: the manager's balance of each followed token at par, normalized to WAD.
+    /// `None` when the sum does not fit, where the keeper would revert.
+    ///
+    /// Contracts v0.1.31 `CollateralLimitKeeper._computeTvlInUsdc`.
+    pub fn manager_tvl(&self) -> Option<U256> {
+        self.shared.manager_tvl()
+    }
+}
+
+impl Shared {
     /// `SupportedCollateralToken`: the manager lists a token or drops it. A token the state does not follow cannot be
     /// valued, so listing one is an error (the keeper's TVL would include what the mirror cannot sum); dropping one
     /// changes nothing here.
@@ -136,20 +158,8 @@ impl State {
         }
     }
 
-    /// Seeds the manager's balance of a collateral token. `false`, and nothing seeded, when the token's decimals
-    /// were not: a balance is worth nothing without them.
-    pub fn set_manager_balance(&mut self, token: Address, balance: U256) -> bool {
-        self.tokens
-            .get_mut(&token)
-            .map(|t| t.manager_balance = balance)
-            .is_some()
-    }
-
-    /// The TVL as the keeper sums it: the manager's balance of each followed token at par, normalized to WAD.
-    /// `None` when the sum does not fit, where the keeper would revert.
-    ///
-    /// Contracts v0.1.31 `CollateralLimitKeeper._computeTvlInUsdc`.
-    pub fn manager_tvl(&self) -> Option<U256> {
+    /// The TVL as the keeper sums it (see [`State::manager_tvl`]).
+    pub(crate) fn manager_tvl(&self) -> Option<U256> {
         let mut tvl = U256::ZERO;
         for t in self.tokens.values().filter(|t| t.supported) {
             tvl = tvl.checked_add(toWad(t.manager_balance, t.decimals).ok()?)?;

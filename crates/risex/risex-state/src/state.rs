@@ -4,14 +4,15 @@ use crate::{
     book::Book,
     gaps::{GapBook, Gaps},
     ids::Side,
-    limits::{Limits, Token},
-    oracle::{Feed, MarketOracle, Oracle, Prices},
+    limits::Token,
+    oracle::{Oracle, Prices},
     perps::TakerFill,
     position::Position,
     reduce::Inexact,
+    shared::Shared,
     touched::{Report, Touched},
 };
-use alloy::primitives::{Address, B256, I256, U256};
+use alloy::primitives::{Address, I256, U256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -103,34 +104,20 @@ pub struct FeeTier {
 /// written out in `wire.rs`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
-    pub(crate) contracts: Contracts,
+    /// What the registry, the balances, the oracle and the touched report are, for every protocol's part.
+    pub(crate) shared: Shared,
     pub(crate) markets: HashMap<u16, Market>,
     pub(crate) positions: HashMap<(u16, u32), Position>,
-    pub(crate) balances: HashMap<(Address, u32), I256>,
-    /// Every token a balance was ever written in: what an account's collateral is summed over, without
-    /// a pass over all balances. Ordered, so that its encoding is the same on every run.
-    pub(crate) balance_tokens: BTreeSet<Address>,
-    pub(crate) user_ids: HashMap<Address, u32>,
-    /// The registry's other direction, to reject a second address for one id.
-    pub(crate) accounts: HashMap<u32, Address>,
     // Fee tiers of the perps protocol. No fill formula reads them: the fees charged are in the fill events.
     pub(crate) fee_tiers: HashMap<u32, FeeTier>,
     pub(crate) relayer_fee_tiers: HashMap<Address, FeeTier>,
     pub(crate) market_fee_tiers: HashMap<u16, FeeTier>,
     pub(crate) default_maker_fee: i16,
     pub(crate) default_taker_fee: i16,
-    /// The collateral tokens followed: each one's decimals, and the manager's balance of it.
-    pub(crate) tokens: HashMap<Address, Token>,
-    /// The manager's withdrawal limits and the policy they are derived from.
-    pub(crate) limits: Limits,
     /// Order-book mirrors, for the markets that have one. A market without one is reduced from the fill
     /// events alone.
     pub(crate) books: HashMap<u16, Book>,
     pub(crate) inexact: Vec<(u16, u32, Inexact)>,
-    /// The mirrored oracle inputs of the mark.
-    pub(crate) oracle: Oracle,
-    /// Timestamp of the block being reduced, seconds: the one input of the mark no event carries.
-    pub(crate) now: u64,
     /// What is known of the accounts' resting gaps.
     pub(crate) gaps: GapBook,
     /// `(market, user)` of the Isolated positions whose margin balance missed a maker credit
@@ -153,9 +140,6 @@ pub struct State {
     /// Markets an `OpenMarket` event created, until [`State::opened_markets`] reads them: their grid is
     /// the event's and has not been confirmed against the order book's.
     pub(crate) opened_markets: Vec<u16>,
-    /// What the transactions applied since the last [`State::take_touched`] touched, while a caller asked
-    /// for it. Not state: not encoded, not compared, not cloned.
-    pub(crate) touch: Report<Touched>,
     /// The gaps [`State::forget_gaps`] discarded, `(market, user, gaps)`, while a caller asked: what a settling
     /// of the account from storage falls back on when the slot was not written. Not state, like `touch`.
     pub(crate) forgotten: Report<Vec<(u16, u32, Gaps)>>,
@@ -168,24 +152,16 @@ impl State {
     /// An empty state for these contracts.
     pub fn new(contracts: Contracts) -> Self {
         Self {
-            contracts,
+            shared: Shared::new(contracts),
             markets: HashMap::default(),
             positions: HashMap::default(),
-            balances: HashMap::default(),
-            balance_tokens: BTreeSet::new(),
-            user_ids: HashMap::default(),
-            accounts: HashMap::default(),
             fee_tiers: HashMap::default(),
             relayer_fee_tiers: HashMap::default(),
             market_fee_tiers: HashMap::default(),
             default_maker_fee: 0,
             default_taker_fee: 0,
-            tokens: HashMap::default(),
-            limits: Limits::default(),
             books: HashMap::default(),
             inexact: Vec::new(),
-            oracle: Oracle::default(),
-            now: 0,
             gaps: GapBook::default(),
             isolated_unknown: BTreeSet::new(),
             own_cancels: Vec::new(),
@@ -193,7 +169,6 @@ impl State {
             sliced_closes: Vec::new(),
             adjust_removed: Vec::new(),
             opened_markets: Vec::new(),
-            touch: Report::default(),
             forgotten: Report::default(),
             user_markets: Derived::default(),
         }
@@ -201,13 +176,13 @@ impl State {
 
     /// The contracts this state reduces events of.
     pub const fn contracts(&self) -> Contracts {
-        self.contracts
+        self.shared.contracts
     }
 
     /// Turns reporting of touched accounts and markets on or off. Off by default, and off costs a branch per
     /// write. Turning it off drops what was collected.
     pub fn report_touched(&mut self, on: bool) {
-        self.touch = Report {
+        self.shared.touch = Report {
             on,
             lists: Touched::default(),
         };
@@ -234,12 +209,12 @@ impl State {
 
     /// Whether reporting is on.
     pub const fn reporting(&self) -> bool {
-        self.touch.on
+        self.shared.touch.on
     }
 
     /// Removes and returns what was touched since the last call. Empty when reporting is off.
     pub fn take_touched(&mut self) -> Touched {
-        std::mem::take(&mut self.touch.lists)
+        std::mem::take(&mut self.shared.touch.lists)
     }
 
     /// [`State::take_touched`] without allocating: `out` is emptied, then swapped with what was collected, so
@@ -248,73 +223,25 @@ impl State {
         out.users.clear();
         out.markets.clear();
         out.oracle = false;
-        std::mem::swap(&mut self.touch.lists, out);
+        std::mem::swap(&mut self.shared.touch.lists, out);
     }
 
     /// Replaces this state by a copy of `other` and keeps this state's reporting setting, with nothing
     /// collected: a copy never reports (see `Report`), and a rollback that copied the sealed state over
     /// the pending one must not turn the pending one's reporting off.
     pub fn restore_from(&mut self, other: &Self) {
-        let (on, keep) = (self.touch.on, self.forgotten.on);
+        let (on, keep) = (self.shared.touch.on, self.forgotten.on);
         self.clone_from(other);
-        self.touch.on = on;
+        self.shared.touch.on = on;
         self.forgotten.on = keep;
     }
 
     /// As [`State::restore_from`], taking `other` by value: no second copy.
     pub fn restore(&mut self, other: Self) {
-        let (on, keep) = (self.touch.on, self.forgotten.on);
+        let (on, keep) = (self.shared.touch.on, self.forgotten.on);
         *self = other;
         self.report_touched(on);
         self.report_forgotten(keep);
-    }
-
-    pub(crate) fn touch_user(&mut self, user: u32) {
-        if self.touch.on {
-            self.touch.lists.users.push(user);
-        }
-    }
-
-    pub(crate) fn touch_market(&mut self, market: u16) {
-        if self.touch.on {
-            self.touch.lists.markets.push(market);
-        }
-    }
-
-    /// The feed an event names, reported as touching the markets bound to it.
-    pub(crate) fn feed_event(&mut self, id: B256) -> &mut Feed {
-        self.touch_feed(&id);
-        self.oracle.feed_event(id)
-    }
-
-    /// The feed, for seeding, reported as touching the markets bound to it.
-    pub(crate) fn seed_feed(&mut self, id: B256) -> &mut Feed {
-        self.touch_feed(&id);
-        self.oracle.feed_mut(id)
-    }
-
-    /// The market's oracle inputs an event names, reported as touching the market.
-    pub(crate) fn market_oracle_event(&mut self, market: u16) -> &mut MarketOracle {
-        self.touch_market(market);
-        self.oracle.market_event(market)
-    }
-
-    /// The market's oracle inputs, for seeding, reported as touching the market.
-    pub(crate) fn seed_market_oracle(&mut self, market: u16) -> &mut MarketOracle {
-        self.touch_market(market);
-        self.oracle.market_mut(market)
-    }
-
-    fn touch_feed(&mut self, id: &B256) {
-        if self.touch.on {
-            self.touch.lists.markets.extend(self.oracle.markets_of(id));
-        }
-    }
-
-    pub(crate) const fn touch_oracle(&mut self) {
-        if self.touch.on {
-            self.touch.lists.oracle = true;
-        }
     }
 
     /// Removes and returns the markets created by an `OpenMarket` event since the last call, in event
@@ -329,22 +256,20 @@ impl State {
     }
     /// Seeds or replaces a market.
     pub fn set_market(&mut self, id: u16, m: Market) {
-        self.touch_market(id);
+        self.shared.touch_market(id);
         self.markets.insert(id, m);
     }
     /// Gives a market an order-book mirror, seeded as of the state's block. A book it replaces is dropped as
     /// `State::drop_book` drops one: its owners are reported.
     pub fn set_book(&mut self, market: u16, book: Book) {
-        self.touch_market(market);
+        self.shared.touch_market(market);
         if let Some(by_user) = self.user_markets.built_mut() {
             for owner in book.owners() {
                 note(by_user, owner, market);
             }
         }
-        if let Some(old) = self.books.insert(market, book)
-            && self.touch.on
-        {
-            self.touch.lists.users.extend(old.owners());
+        if let Some(old) = self.books.insert(market, book) {
+            self.shared.touch_users(old.owners());
         }
     }
     /// The markets where `user` may have a position with a size or a resting order, ascending: a candidate
@@ -391,11 +316,9 @@ impl State {
     /// so is each owner of an order in it, since the orders are gone from a fresh record (for one whose leg was
     /// only that order, the whole leg).
     pub(crate) fn drop_book(&mut self, market: u16) -> Option<Book> {
-        self.touch_market(market);
+        self.shared.touch_market(market);
         let book = self.books.remove(&market)?;
-        if self.touch.on {
-            self.touch.lists.users.extend(book.owners());
-        }
+        self.shared.touch_users(book.owners());
         Some(book)
     }
     /// `(market, user)` of the taker placements of the current transaction that the contract settled in
@@ -418,19 +341,19 @@ impl State {
     }
     /// Every position write goes through here or [`State::position_mut`], so that it is reported.
     pub(crate) fn write_position(&mut self, market: u16, user: u32, p: Position) {
-        self.touch_user(user);
+        self.shared.touch_user(user);
         self.note_user_market(market, user);
         self.positions.insert((market, user), p);
     }
     /// The position to change in place, stored flat if there is none.
     pub(crate) fn position_mut(&mut self, market: u16, user: u32) -> &mut Position {
-        self.touch_user(user);
+        self.shared.touch_user(user);
         self.note_user_market(market, user);
         self.positions.entry((market, user)).or_default()
     }
     /// Marks the Isolated position's margin balance unknown, or known again.
     pub(crate) fn set_isolated_unknown(&mut self, market: u16, user: u32, unknown: bool) {
-        self.touch_user(user);
+        self.shared.touch_user(user);
         if unknown {
             self.isolated_unknown.insert((market, user));
         } else {
@@ -448,30 +371,23 @@ impl State {
     }
     /// A user's collateral balance of a token, WAD, signed. Zero when none is stored.
     pub fn balance(&self, token: Address, user: u32) -> I256 {
-        self.balances
-            .get(&(token, user))
-            .copied()
-            .unwrap_or_default()
+        self.shared.balance(token, user)
     }
     /// Seeds or replaces a collateral balance. Every balance write goes through here.
     pub fn set_balance(&mut self, token: Address, user: u32, v: I256) {
-        self.touch_user(user);
-        self.balance_tokens.insert(token);
-        self.balances.insert((token, user), v);
+        self.shared.set_balance(token, user, v);
     }
     /// Every token a balance was ever written in, ascending.
     pub fn balance_tokens(&self) -> impl Iterator<Item = Address> + '_ {
-        self.balance_tokens.iter().copied()
+        self.shared.balance_tokens.iter().copied()
     }
     /// The user id registered for an account.
     pub fn user_id(&self, account: &Address) -> Option<u32> {
-        self.user_ids.get(account).copied()
+        self.shared.user_id(account)
     }
     /// Seeds an account's user id.
     pub fn register(&mut self, account: Address, user: u32) {
-        self.touch_user(user);
-        self.user_ids.insert(account, user);
-        self.accounts.insert(user, account);
+        self.shared.register(account, user);
     }
     /// A user's fee tier in the perps protocol; unset when none is stored.
     pub fn fee_tier(&self, user: u32) -> FeeTier {
@@ -515,7 +431,7 @@ impl State {
     }
     /// The account registered for a user id.
     pub fn account(&self, user: u32) -> Option<Address> {
-        self.accounts.get(&user).copied()
+        self.shared.accounts.get(&user).copied()
     }
     /// Every market held, in no particular order.
     pub fn markets(&self) -> impl Iterator<Item = (u16, &Market)> {
@@ -529,12 +445,16 @@ impl State {
     }
     /// Every collateral balance held, by `(token, user)`, in no particular order.
     pub fn balances(&self) -> impl Iterator<Item = ((Address, u32), I256)> + '_ {
-        self.balances.iter().map(|(key, balance)| (*key, *balance))
+        self.shared
+            .balances
+            .iter()
+            .map(|(key, balance)| (*key, *balance))
     }
 
     /// Every registered account, by user id, in no particular order.
     pub fn accounts(&self) -> impl Iterator<Item = (u32, Address)> + '_ {
-        self.accounts
+        self.shared
+            .accounts
             .iter()
             .map(|(user, account)| (*user, *account))
     }
@@ -566,7 +486,8 @@ impl State {
     /// The token is followed from here, and the manager's balance of it is zero until seeded.
     pub fn set_token_decimals(&mut self, token: Address, decimals: u8) {
         // Supported until the manager says otherwise: the config lists the tokens it lists.
-        self.tokens
+        self.shared
+            .tokens
             .entry(token)
             .and_modify(|t| t.decimals = decimals)
             .or_insert(Token {
@@ -582,12 +503,12 @@ impl State {
     }
     /// Seeds one account's resting gaps, read from storage.
     pub fn seed_gaps(&mut self, market: u16, user: u32, gaps: Gaps) {
-        self.touch_user(user);
+        self.shared.touch_user(user);
         self.gaps.seed(market, user, gaps);
     }
     /// Forgets one account's gaps: a write to them could not be computed.
     pub(crate) fn forget_gaps(&mut self, market: u16, user: u32) {
-        self.touch_user(user);
+        self.shared.touch_user(user);
         if self.forgotten.on
             && let Some(known) = self.gaps.get(market, user)
         {
@@ -599,7 +520,7 @@ impl State {
     /// gaps.
     pub fn set_gaps_complete(&mut self, market: u16) {
         // Every holder's gaps with no entry turn from unknown to zero.
-        self.touch_market(market);
+        self.shared.touch_market(market);
         self.gaps.set_complete(market);
     }
     /// The account's resting gaps. `None` = unknown: never seeded, or a write could not be computed.
@@ -613,33 +534,28 @@ impl State {
     }
     /// Sets the timestamp of the block whose logs are applied next. Feed freshness is judged against it.
     pub const fn begin_block(&mut self, timestamp: u64) {
-        // The time is an input of every market's mark (a feed that is too old gives none).
-        if timestamp != self.now {
-            self.touch_oracle();
-        }
-        self.now = timestamp;
+        self.shared.begin_block(timestamp);
     }
     /// The timestamp of the block being reduced, as last set by [`State::begin_block`].
     pub const fn now(&self) -> u64 {
-        self.now
+        self.shared.now
     }
     /// The mirrored oracle.
     pub const fn oracle(&self) -> &Oracle {
-        &self.oracle
+        &self.shared.oracle
     }
     /// The mirrored oracle, to write: every write to it goes through here, so that it is reported.
     pub const fn oracle_mut(&mut self) -> &mut Oracle {
-        self.touch_oracle();
-        &mut self.oracle
+        self.shared.oracle_mut()
     }
     /// Index, mark and impact prices of a market at the current block's timestamp. `None` = no mark.
     pub fn prices(&self, market: u16) -> Option<Prices> {
-        self.oracle.prices(market, self.now)
+        self.shared.prices(market)
     }
 
     /// The price of the market's mark feed at the current block's timestamp (see [`Oracle::external_mark`]).
     pub fn external_mark(&self, market: u16) -> Option<U256> {
-        self.oracle.external_mark(market, self.now)
+        self.shared.external_mark(market)
     }
 }
 

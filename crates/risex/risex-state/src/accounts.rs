@@ -1,11 +1,25 @@
+//! The account registry: the user id of each account, and the account of each id.
+
 use crate::{
     reduce::{Applied, ReduceError},
-    state::State,
+    shared::Shared,
 };
 use alloy::primitives::Address;
 use risex_abi::RisexEvents;
 
-impl State {
+impl Shared {
+    /// The user id registered for an account.
+    pub(crate) fn user_id(&self, account: &Address) -> Option<u32> {
+        self.user_ids.get(account).copied()
+    }
+
+    /// Seeds an account's user id.
+    pub(crate) fn register(&mut self, account: Address, user: u32) {
+        self.touch_user(user);
+        self.user_ids.insert(account, user);
+        self.accounts.insert(user, account);
+    }
+
     pub(crate) fn user_or_err(&self, account: &Address) -> Result<u32, ReduceError> {
         self.user_id(account)
             .ok_or(ReduceError::UnknownAccount(*account))

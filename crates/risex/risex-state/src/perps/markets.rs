@@ -65,7 +65,7 @@ impl State {
         self.books
             .insert(e.marketId, Book::new(step_size, step_price, 0));
         self.gaps.set_complete(e.marketId);
-        self.seed_market_oracle(e.marketId);
+        self.shared.seed_market_oracle(e.marketId);
         self.opened_markets.push(e.marketId);
         Ok(Applied::Changed)
     }
@@ -73,7 +73,7 @@ impl State {
     /// The market to write, reported as touched: the one way an event writes a market's fields, so that a new
     /// event that writes one is reported without anyone remembering to (see `touched.rs`).
     fn market_mut_or_err(&mut self, id: u16) -> Result<&mut Market, ReduceError> {
-        self.touch_market(id);
+        self.shared.touch_market(id);
         self.markets
             .get_mut(&id)
             .ok_or(ReduceError::UnknownMarket(id))
@@ -107,7 +107,7 @@ impl State {
         &mut self,
         e: &RisexEvents::UpdateLeverage,
     ) -> Result<Applied, ReduceError> {
-        let user = self.user_or_err(&e.account)?;
+        let user = self.shared.user_or_err(&e.account)?;
         // The event carries leverage in WAD; the position stores the whole number in a uint8.
         // @sol src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage
         // Diverges: a fraction of a whole leverage is an error where the contract truncates it
@@ -125,7 +125,7 @@ impl State {
         &mut self,
         e: &RisexEvents::UpdateMarginMode,
     ) -> Result<Applied, ReduceError> {
-        let user = self.user_or_err(&e.account)?;
+        let user = self.shared.user_or_err(&e.account)?;
         let mode = match e.newMarginMode {
             0 => MarginMode::Cross,
             1 => MarginMode::Isolated,
@@ -140,7 +140,7 @@ impl State {
         &mut self,
         e: &RisexEvents::UpdateIsolatedPositionMarginBalance,
     ) -> Result<Applied, ReduceError> {
-        let user = self.user_or_err(&e.account)?;
+        let user = self.shared.user_or_err(&e.account)?;
         let balance = to_uint112(e.newBalance)?;
         // An earmark only: collateral does not move (R§2.12).
         self.position_mut(e.marketId, user).isolated_balance = balance;
@@ -154,7 +154,7 @@ impl State {
         &mut self,
         e: &RisexEvents::RestingGapsBackfilled,
     ) -> Result<Applied, ReduceError> {
-        let user = self.user_or_err(&e.account)?;
+        let user = self.shared.user_or_err(&e.account)?;
         self.seed_gaps(
             e.marketId,
             user,
@@ -197,7 +197,7 @@ impl State {
         &mut self,
         e: &RisexEvents::UpdateFeeTier,
     ) -> Result<Applied, ReduceError> {
-        let user = self.user_or_err(&e.account)?;
+        let user = self.shared.user_or_err(&e.account)?;
         self.fee_tiers.insert(user, fee_tier!(e.newFeeTier));
         Ok(Applied::Changed)
     }
@@ -268,10 +268,10 @@ impl State {
         // The contract locks and unlocks only a market it holds.
         self.market_or_err(e.marketId)?;
         if e.unlocked {
-            let now = u32::try_from(self.now).map_err(|_| MathError::Overflow)?;
+            let now = u32::try_from(self.shared.now).map_err(|_| MathError::Overflow)?;
             self.market_mut_or_err(e.marketId)?.funding.restart(now);
         }
-        self.market_oracle_event(e.marketId).delisted = !e.unlocked;
+        self.shared.market_oracle_event(e.marketId).delisted = !e.unlocked;
         Ok(Applied::Changed)
     }
 

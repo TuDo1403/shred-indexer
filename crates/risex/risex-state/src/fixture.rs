@@ -22,6 +22,7 @@ use crate::{
     perps::TakerFill,
     position::{MarginMode, Position},
     reduce::Inexact,
+    shared::Shared,
     state::{Contracts, CustomFee, FeeTier, Funding, Market, State},
     taker::TakenLevel,
 };
@@ -104,16 +105,51 @@ pub fn sample() -> State {
     gaps.set_unknown(3, 11);
 
     State {
-        contracts: Contracts {
-            perps_manager: Address::repeat_byte(1),
-            orders_manager: Address::repeat_byte(2),
-            collateral_manager: Address::repeat_byte(3),
-            collateral_limit_keeper: Address::repeat_byte(9),
-            fee_manager: Address::repeat_byte(4),
-            funding: Address::repeat_byte(5),
-            account_registry: Address::repeat_byte(6),
-            oracle: Address::repeat_byte(7),
-            stork: Address::repeat_byte(8),
+        shared: Shared {
+            contracts: Contracts {
+                perps_manager: Address::repeat_byte(1),
+                orders_manager: Address::repeat_byte(2),
+                collateral_manager: Address::repeat_byte(3),
+                collateral_limit_keeper: Address::repeat_byte(9),
+                fee_manager: Address::repeat_byte(4),
+                funding: Address::repeat_byte(5),
+                account_registry: Address::repeat_byte(6),
+                oracle: Address::repeat_byte(7),
+                stork: Address::repeat_byte(8),
+            },
+            oracle,
+            now: 1_700_000_123,
+            user_ids: HashMap::from_iter([(account, user)]),
+            accounts: HashMap::from_iter([(user, account)]),
+            balances: HashMap::from_iter([((token, user), I256::unchecked_from(-123))]),
+            balance_tokens: BTreeSet::from([token, Address::repeat_byte(0x71)]),
+            tokens: HashMap::from_iter([(
+                token,
+                Token {
+                    decimals: 6,
+                    manager_balance: U256::from(55),
+                    supported: true,
+                },
+            )]),
+            limits: Limits {
+                policy: Policy {
+                    token_cap_bps: 1_000,
+                    global_cap_bps: 1_500,
+                    token_window_blocks: 7_200,
+                    global_window_blocks: 14_400,
+                },
+                global: Some(Bucket {
+                    enabled: true,
+                    capacity: 51,
+                    refill_per_block: 52,
+                }),
+                pending: Some(Bucket {
+                    enabled: true,
+                    capacity: 53,
+                    refill_per_block: 54,
+                }),
+            },
+            touch: Default::default(),
         },
         markets: HashMap::from_iter([(
             market,
@@ -142,48 +178,15 @@ pub fn sample() -> State {
                 isolated_balance: 12,
             },
         )]),
-        balances: HashMap::from_iter([((token, user), I256::unchecked_from(-123))]),
-        balance_tokens: BTreeSet::from([token, Address::repeat_byte(0x71)]),
-        user_ids: HashMap::from_iter([(account, user)]),
-        accounts: HashMap::from_iter([(user, account)]),
         fee_tiers: HashMap::from_iter([(user, tier(15, 310))]),
         relayer_fee_tiers: HashMap::from_iter([(Address::repeat_byte(0xbb), tier(-25, 120))]),
         market_fee_tiers: HashMap::from_iter([(market, tier(35, -45))]),
         default_maker_fee: -20,
         default_taker_fee: 450,
-        tokens: HashMap::from_iter([(
-            token,
-            Token {
-                decimals: 6,
-                manager_balance: U256::from(55),
-                supported: true,
-            },
-        )]),
-        limits: Limits {
-            policy: Policy {
-                token_cap_bps: 1_000,
-                global_cap_bps: 1_500,
-                token_window_blocks: 7_200,
-                global_window_blocks: 14_400,
-            },
-            global: Some(Bucket {
-                enabled: true,
-                capacity: 51,
-                refill_per_block: 52,
-            }),
-            pending: Some(Bucket {
-                enabled: true,
-                capacity: 53,
-                refill_per_block: 54,
-            }),
-        },
         books: HashMap::from_iter([(market, book)]),
         inexact: vec![(market, user, Inexact::RestingGap)],
-        oracle,
-        now: 1_700_000_123,
         gaps,
         isolated_unknown: BTreeSet::from([(4, 12)]),
-        touch: Default::default(),
         forgotten: Default::default(),
         user_markets: Default::default(),
         own_cancels: vec![(5, 13, Side::Sell)],

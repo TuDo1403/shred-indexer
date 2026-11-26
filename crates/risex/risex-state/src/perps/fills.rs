@@ -133,7 +133,7 @@ impl State {
             event: e.realizedPnl,
         };
         // While delisted both impact prices hold the settlement price, which every price read serves.
-        let price = match self.oracle.market(e.marketId) {
+        let price = match self.shared.oracle.market(e.marketId) {
             Some(m) if m.delisted => m.impact_bid,
             _ => return Err(error(None)),
         };
@@ -218,6 +218,7 @@ impl State {
             .ok_or(MathError::Overflow)?;
         let quote_token = market.quote_token;
         let balance = self
+            .shared
             .balances
             .get(&(quote_token, user))
             .copied()
@@ -227,7 +228,7 @@ impl State {
 
         market.open_interest = open_interest;
         if !pnl.is_zero() {
-            self.set_balance(quote_token, user, balance);
+            self.shared.set_balance(quote_token, user, balance);
         }
         self.write_position(market_id, user, position);
         Ok(())
@@ -238,8 +239,8 @@ impl State {
         &mut self,
         e: &RisexEvents::MatchOtcOrder,
     ) -> Result<Applied, ReduceError> {
-        let maker = self.user_or_err(&e.maker)?;
-        let taker = self.user_or_err(&e.taker)?;
+        let maker = self.shared.user_or_err(&e.maker)?;
+        let taker = self.shared.user_or_err(&e.taker)?;
         let maker_side = if e.makerSide == 0 {
             Side::Buy
         } else {

@@ -271,7 +271,7 @@ impl State {
         tick: u32,
     ) -> Result<(), ReduceError> {
         let inputs = self.books.get(&market).and_then(|book| {
-            let mark = self.prices(market)?.mark;
+            let mark = self.shared.prices(market)?.mark;
             let (has_buy, has_sell) = (
                 book.has_resting(user, Side::Buy),
                 book.has_resting(user, Side::Sell),
@@ -311,7 +311,7 @@ impl State {
         market: u16,
         op: impl FnOnce(&mut Book) -> Result<T, BookError>,
     ) -> Result<Option<T>, ReduceError> {
-        let on = self.touch.on;
+        let on = self.shared.touch.on;
         let Some(book) = self.books.get_mut(&market) else {
             return Ok(None);
         };
@@ -319,7 +319,7 @@ impl State {
         let result = op(book);
         // What the book changed for whom: the owners of the orders it touched, however it got to them.
         if on {
-            self.touch.lists.users.extend(book.drain_noted());
+            self.shared.touch_users(book.drain_noted());
         }
         match result {
             Ok(value) => Ok(Some(value)),

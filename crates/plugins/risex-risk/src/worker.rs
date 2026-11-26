@@ -76,13 +76,16 @@ pub struct Shard {
 impl Shard {
     /// An empty shard.
     pub fn new() -> Self {
-        Self::default()
+        Self::with_wake(false)
     }
 
     /// An empty shard that, when `wake` is on, re-checks only the accounts a mark move can have changed.
     pub fn with_wake(wake: bool) -> Self {
         Self {
             wake: wake.then(Wake::default),
+            // Room for the accounts of a crash, so that a commit that lists them allocates nothing.
+            checked: Vec::with_capacity(256),
+            checked_units: Vec::with_capacity(512),
             ..Self::default()
         }
     }

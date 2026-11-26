@@ -20,7 +20,7 @@ depends on `rise-plugin`, `risex-views` and `risex-state`, never on `rise-engine
   unknown; an Isolated leg is a unit of its own.
 - **`Publisher`** is what `Risk` does with the state. `note` takes a transaction's touched lists and `extract`
   appends `RiskItem`s to the host's vector: market rows (every market after an oracle write, since a feed names no
-  market; at a seal only if the block's first flush did not), only if changed, in ascending id, adding every holder of
+  market; at a seal only if the block's first flush did not), only if changed, adding every holder of
   a market whose shape changed; then one `Record` per user, sorted and de-duplicated. No marker, no shard index: the
   host routes by `Risk::route` and owns the doubt, the reset and the commit, and flushes before the time moves, a seal
   or a rollback. `rolled_back` publishes again what was published since the last seal, keyed by block.

@@ -123,8 +123,6 @@ pub fn shreds_of(block: &Block, with_sender: bool) -> Vec<Shred> {
             transactions: vec![ShredTx {
                 transaction: Tx {
                     from: with_sender.then_some(tx.from),
-                    to: None,
-                    input: Default::default(),
                     hash: tx.tx_hash,
                 },
                 receipt: Receipt {

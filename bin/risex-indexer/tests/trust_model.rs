@@ -60,8 +60,6 @@ fn shred_of(number: u64, idx: u32, seed: u8, changed: bool) -> Shred {
         transactions: vec![ShredTx {
             transaction: Tx {
                 from: None,
-                to: None,
-                input: Bytes::new(),
                 hash: B256::repeat_byte(seed),
             },
             receipt: Receipt {

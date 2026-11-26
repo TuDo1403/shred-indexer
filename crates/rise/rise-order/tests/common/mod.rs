@@ -15,8 +15,6 @@ pub fn shred_tx(seed: u8) -> ShredTx {
     ShredTx {
         transaction: Tx {
             from: None,
-            to: None,
-            input: Bytes::new(),
             hash: B256::repeat_byte(seed),
         },
         receipt: Receipt {

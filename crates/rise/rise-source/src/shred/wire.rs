@@ -110,10 +110,6 @@ pub struct Tx {
     /// The sender, when the stream carries it.
     #[serde(default)]
     pub from: Option<Address>,
-    #[serde(default)]
-    pub to: Option<Address>,
-    #[serde(default)]
-    pub input: Bytes,
     pub hash: B256,
 }
 
@@ -142,19 +138,6 @@ pub struct AccountChange {
 impl ShredTx {
     pub fn ok(&self) -> bool {
         self.receipt.status == Some(1)
-    }
-
-    /// `target:selector`, for naming where a mismatch happened.
-    pub fn tag(&self) -> String {
-        let sel = self.transaction.input.get(..4).map(alloy::hex::encode);
-        format!(
-            "{}:0x{}",
-            self.transaction
-                .to
-                .map(|a| format!("{a:#x}"))
-                .unwrap_or_default(),
-            sel.unwrap_or_default()
-        )
     }
 }
 

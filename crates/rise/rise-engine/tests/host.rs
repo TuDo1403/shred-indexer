@@ -1367,14 +1367,16 @@ fn a_rollback_is_a_reset_the_records_the_settling_and_a_commit() {
     for index in 0..2 {
         tx(&mut dapp, &mut host, 1, index);
     }
+    // The worker is a thread: what it saw is read once it has taken everything, before the rollback and after it.
+    host.probe::<Toy<false, true>, _>(|_| ());
+    let before = seen(&log).len();
     host.rolled_back(&Counter::new(1), At { block: 2, tx: 0 });
-    host.finish();
-    // The worker is a thread: what it saw is read once it has taken everything. The last four are the rollback's.
-    let log = seen(&log);
+    host.probe::<Toy<false, true>, _>(|_| ());
     assert_eq!(
-        log[log.len() - 4..],
+        seen(&log)[before..],
         ["reset", "record 1", "settled", "commit 2.0"]
     );
+    host.finish();
 }
 
 /// A restart has no sink and no in-flight table: every alert the state has on is written once, none is cleared

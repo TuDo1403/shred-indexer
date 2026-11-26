@@ -101,7 +101,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Plugin alert {{ $labels.name }} is on for subject {{ $labels.subject }}, at page severity: the last line for it in out/alerts.jsonl has the value; docs/operations.md section 1 says what the subject is."
+          summary: "Plugin alert {{ $labels.name }} is on for subject {{ $labels.subject }}, at page severity: the last line for it in out/alerts.jsonl has the value; docs/operations.md section 2 (`PLUGINS__ENABLED`) says what the subject is."
       - alert: PluginAlertWarn
         expr: shred_indexer_alert{severity="Warn"} == 1
         for: 5m

@@ -6,8 +6,10 @@ use std::{path::PathBuf, time::Instant};
 use alloy::{eips::BlockId, primitives::Address};
 use eyre::WrapErr;
 use rise_source::{BlockSource, RpcSource};
+use risex_config::Versions;
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
 use risex_import::{
+    guard::check_import_block,
     import::{ImportCtx, Route},
     state::{Patient, read_relayers},
 };
@@ -26,6 +28,10 @@ pub struct BootstrapArgs {
     /// File of addresses, one per line, that may hold a relayer fee tier.
     #[arg(long)]
     pub relayers: Option<PathBuf>,
+    /// The contract versions file: a block it does not list, or one whose proxies run an implementation it does
+    /// not list, is refused.
+    #[arg(long, default_value = "config/versions.toml")]
+    pub versions: PathBuf,
     /// Where the snapshot is written.
     #[arg(long)]
     pub out: PathBuf,
@@ -53,6 +59,7 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
         .wrap_err_with(|| format!("header of block {}", args.block))?;
 
     let started = Instant::now();
+    let versions = Versions::load(&args.versions, &emitters)?;
     let route = if args.http_batches {
         Route::Batches
     } else {
@@ -73,6 +80,7 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
         balance_slots: &balance_slots,
         relayers: &relayers,
     };
+    check_import_block(&mut storage, (&emitters, &versions, &layout), args.block)?;
     let (state, mut report) = import_state(&mut storage, &ctx)?;
     report.requests = storage.requests();
     report.seconds = started.elapsed().as_secs();

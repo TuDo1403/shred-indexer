@@ -62,14 +62,27 @@ pub struct Layout {
     /// Namespace (dots restored) to the type id of its struct.
     namespaces: HashMap<String, String>,
     types: HashMap<String, RawType>,
+    /// The contracts tag the layout was generated from: the first word of the `SOURCE` file beside the JSON, which
+    /// `scripts/sync-layout.sh` writes. `None` for a layout parsed from text, or with no such file.
+    source: Option<String>,
 }
 
 impl Layout {
-    /// Reads a `forge inspect <contract> storageLayout --json` file.
+    /// Reads a `forge inspect <contract> storageLayout --json` file, and the `SOURCE` file beside it if there is one.
     pub fn load(path: &FsPath) -> eyre::Result<Self> {
         let json = std::fs::read_to_string(path)
             .wrap_err_with(|| format!("reading {}", path.display()))?;
-        Self::parse(&json).wrap_err_with(|| format!("parsing {}", path.display()))
+        let mut layout =
+            Self::parse(&json).wrap_err_with(|| format!("parsing {}", path.display()))?;
+        layout.source = std::fs::read_to_string(path.with_file_name("SOURCE"))
+            .ok()
+            .and_then(|text| text.split_whitespace().next().map(str::to_owned));
+        Ok(layout)
+    }
+
+    /// The contracts tag the layout was generated from, if the `SOURCE` file beside it said.
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
     }
 
     /// Parses the layout JSON. Each state variable is one namespace, named with underscores for dots.
@@ -83,6 +96,7 @@ impl Layout {
         Ok(Self {
             namespaces,
             types: raw.types,
+            source: None,
         })
     }
 

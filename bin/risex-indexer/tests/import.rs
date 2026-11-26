@@ -7,14 +7,12 @@ use alloy::primitives::{Address, B256, U256};
 use rise_history::Coverage;
 use risex_config::{Emitters, Versions};
 use risex_import::{
+    guard::check_implementations,
     import::{ImportCtx, MapStorage},
     state::{BootstrapCtx, ImportReport},
 };
 use risex_indexer::{
-    import::{
-        ImportAt, Next, check_implementations, import_start, refuse_failed_books, save_and_start,
-        start_or_import,
-    },
+    import::{ImportAt, Next, import_start, refuse_failed_books, save_and_start, start_or_import},
     start::{StartFrom, find_start},
 };
 use risex_layout::{layout::Layout, roots::Roots};

@@ -8,13 +8,14 @@ use std::{path::Path, time::Instant};
 
 use alloy::{
     eips::BlockId,
-    primitives::{Address, B256, U256, uint},
+    primitives::{Address, B256},
     providers::{Provider, RootProvider},
 };
 use eyre::{WrapErr, bail, eyre};
 use rise_source::{BlockSource, RpcSource};
 use risex_config::{Emitters, Versions};
 use risex_import::{
+    guard::check_import_block,
     import::{ImportCtx, Storage},
     state::{BootstrapCtx, ImportReport, Patient, import_state, read_relayers},
 };
@@ -83,39 +84,6 @@ pub fn import_start(
 ) -> eyre::Result<(Start, ImportReport)> {
     let (state, report) = import_state(storage, ctx)?;
     save_and_start(state, report, at, out_snapshot, log)
-}
-
-/// The EIP-1967 slot a proxy keeps its implementation's address in.
-const IMPLEMENTATION_SLOT: U256 =
-    uint!(0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc_U256);
-
-/// Refuses an import of a chain whose tracked proxies run an implementation `versions` does not list at
-/// `block`. A run stops on the `Upgraded` log of an upgrade it follows; this is the check for one that happened
-/// while nothing was following, read once at the start.
-pub fn check_implementations(
-    storage: &mut impl Storage,
-    emitters: &Emitters,
-    versions: &Versions,
-    block: u64,
-) -> eyre::Result<()> {
-    for proxy in emitters.addresses() {
-        // A collateral token is not a contract of ours, and Circle's proxy keeps its implementation elsewhere.
-        if emitters.is_token(&proxy) {
-            continue;
-        }
-        let name = emitters.name(&proxy).unwrap_or("an unnamed emitter");
-        let word = storage.words(proxy, &[IMPLEMENTATION_SLOT])?;
-        let word = word
-            .first()
-            .ok_or_else(|| eyre!("no implementation word for {name}"))?;
-        let implementation = Address::from_word(B256::from(*word));
-        if !versions.known_implementation(block, name, implementation) {
-            bail!(
-                "at block {block} {name} runs {implementation}, which config/versions.toml does not list"
-            );
-        }
-    }
-    Ok(())
 }
 
 /// Refuses an imported state that lacks a book, writes the rest to `out_snapshot`, and starts from that file
@@ -206,12 +174,8 @@ pub async fn import_at_tip(
     };
     let started = Instant::now();
     let mut storage = Patient::new(rpc.clone(), BlockId::hash_canonical(header.hash));
-    check_implementations(
-        &mut storage,
-        emitters,
-        &Versions::load(files.versions, emitters)?,
-        block,
-    )?;
+    let versions = Versions::load(files.versions, emitters)?;
+    check_import_block(&mut storage, (emitters, &versions, &layout), block)?;
     let at = ImportAt {
         chain_id: emitters.chain_id(),
         block,

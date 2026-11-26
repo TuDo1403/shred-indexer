@@ -149,7 +149,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     .iter()
                     .filter_map(|row| match row {
                         RiskOut::Change { change, .. } => Some(*change),
-                        RiskOut::Unit { .. } => None,
+                        RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
                     })
                     .collect();
                 let lines = watcher.commit(mirror.worker().shard(), &changes, at);

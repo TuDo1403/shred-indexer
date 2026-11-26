@@ -30,6 +30,16 @@ pub enum RiskOut {
         /// The unit.
         unit: Unit,
     },
+    /// The first row of a full set taken while a market has no book. Every Cross unit is unknown then and none is
+    /// listed, so a reader that applies full sets must not take a Cross unit it finds absent for a healthy one.
+    Bookless {
+        /// The worker.
+        shard: usize,
+        /// The transaction after which this is the state.
+        at: At,
+        /// The markets without a book, ascending.
+        markets: Vec<u16>,
+    },
 }
 
 impl Serialize for RiskOut {
@@ -51,6 +61,9 @@ impl Serialize for RiskOut {
             } => serde_json::json!({
                 "full": true, "shard": shard, "block": at.block, "tx": at.tx, "user": user,
                 "market": market, "verdict": format!("{verdict:?}"),
+            }),
+            Self::Bookless { shard, at, markets } => serde_json::json!({
+                "full": true, "shard": shard, "block": at.block, "tx": at.tx, "bookless": markets,
             }),
         };
         line.serialize(serializer)
@@ -143,6 +156,10 @@ impl Worker for RiskWorker {
 
     fn full_output(&self, at: At, fx: &mut Effects<RiskOut>) {
         let shard = self.index;
+        let markets = self.shard.bookless();
+        if !markets.is_empty() {
+            fx.out.push(RiskOut::Bookless { shard, at, markets });
+        }
         fx.out.extend(
             self.shard
                 .units()

@@ -6,7 +6,7 @@ mod common;
 
 use alloy::primitives::I256;
 use common::*;
-use risex_risk::{Change, Verdict};
+use risex_risk::{Change, RiskOut, Verdict};
 use risex_state::{
     book::Book, margin::Health, position::MarginMode, position::Position, state::State,
 };
@@ -225,6 +225,104 @@ fn a_dropped_book_leaves_no_stale_verdict_in_the_change_stream() {
     s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
     let back = monitor.after_tx(&mut s, false);
     assert_eq!(stream(&back), [(7, None, Verdict::Healthy)]);
+    assert_equals_sweep(&monitor, &s);
+}
+
+#[test]
+fn a_full_set_taken_while_a_book_is_away_names_the_markets_without_one() {
+    let mut s = two_markets();
+    s.set_balance(USDC, 7, i(-48 * W));
+    scale_mark(&mut s, M, 80, 100);
+    let mut monitor = Monitor::start(&mut s, 2);
+    let units = |monitor: &Monitor| {
+        monitor
+            .full_set()
+            .into_iter()
+            .filter(|row| matches!(row, RiskOut::Unit { .. }))
+            .count()
+    };
+    assert_eq!(units(&monitor), 1);
+    assert_eq!(monitor.full_set().len(), 1, "no market is without a book");
+    s.take_book(2);
+    monitor.after_tx(&mut s, false);
+    // The reported Cross unit is unknown, so it is not a unit of the full set: the first row of each worker says why.
+    let full = monitor.full_set();
+    let bookless: Vec<_> = full
+        .iter()
+        .filter_map(|row| match row {
+            RiskOut::Bookless { shard, markets, .. } => Some((*shard, markets.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bookless, [(0, vec![2]), (1, vec![2])]);
+    assert_eq!(units(&monitor), 0);
+    assert!(matches!(full[0], RiskOut::Bookless { .. }));
+    s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    monitor.after_tx(&mut s, false);
+    assert!(
+        monitor
+            .full_set()
+            .iter()
+            .all(|row| !matches!(row, RiskOut::Bookless { .. }))
+    );
+    assert_eq!(units(&monitor), 1);
+}
+
+#[test]
+fn a_rollback_inside_the_window_of_a_dropped_book_says_each_transition_once() {
+    let mut sealed = two_markets();
+    sealed.set_balance(USDC, 7, i(-48 * W));
+    scale_mark(&mut sealed, M, 80, 100);
+    let mut s = sealed.clone();
+    let mut monitor = Monitor::start(&mut s, 1);
+    s.take_book(2);
+    let dropped = monitor.after_tx(&mut s, false);
+    assert_eq!(stream(&dropped), [(7, None, Verdict::Unknown)]);
+    // Back to the sealed state, which has the book: the unit has a verdict again.
+    s.restore_from(&sealed);
+    let back = monitor.rolled_back(&s);
+    assert_eq!(stream(&back), [(7, None, Verdict::Closeout)]);
+    assert_equals_sweep(&monitor, &s);
+    // The drop again, then the book returns in pending and a rollback to a sealed state without the book brings
+    // the window back: the unit goes unknown once more.
+    s.take_book(2);
+    assert_eq!(
+        stream(&monitor.after_tx(&mut s, false)),
+        [(7, None, Verdict::Unknown)]
+    );
+    let window = s.clone();
+    s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    assert_eq!(
+        stream(&monitor.after_tx(&mut s, false)),
+        [(7, None, Verdict::Closeout)]
+    );
+    s.restore_from(&window);
+    assert_eq!(
+        stream(&monitor.rolled_back(&s)),
+        [(7, None, Verdict::Unknown)]
+    );
+    assert_equals_sweep(&monitor, &s);
+}
+
+#[test]
+fn a_rebuild_inside_the_window_of_a_dropped_book_reports_the_return_as_a_verdict() {
+    let mut s = two_markets();
+    s.set_balance(USDC, 7, i(-48 * W));
+    scale_mark(&mut s, M, 80, 100);
+    let mut monitor = Monitor::start(&mut s, 1);
+    s.take_book(2);
+    assert_eq!(
+        stream(&monitor.after_tx(&mut s, false)),
+        [(7, None, Verdict::Unknown)]
+    );
+    // The rebuilt worker has nothing reported to take back, and the rebuild's own finds are not changes.
+    monitor.rebuild(&s, 0, None);
+    assert!(monitor.units().is_empty());
+    s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    assert_eq!(
+        stream(&monitor.after_tx(&mut s, false)),
+        [(7, None, Verdict::Closeout)]
+    );
     assert_equals_sweep(&monitor, &s);
 }
 

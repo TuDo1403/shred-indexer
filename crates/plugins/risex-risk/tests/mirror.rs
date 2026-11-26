@@ -96,7 +96,7 @@ fn drain(
                 assert!(wall_ns > 0);
                 let changes = out.iter().filter_map(|row| match row {
                     RiskOut::Change { change, .. } => Some(*change),
-                    RiskOut::Unit { .. } => None,
+                    RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
                 });
                 commits.push((at, changes.collect()));
                 touched.push((at, std::mem::take(&mut users)));

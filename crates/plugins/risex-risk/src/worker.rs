@@ -149,8 +149,8 @@ impl Shard {
     }
 
     /// Units not healthy now, unknown included, by `(user, market)`; the market `None` is the Cross unit.
-    /// While a market has no book no Cross unit is listed: the changes say those went unknown, and the
-    /// full set a reader joins with is the same for every account.
+    /// While a market has no book no Cross unit is listed (each is unknown, and a full set says so with
+    /// [`Shard::bookless`]): the changes say which of them went unknown.
     pub fn units(&self) -> Vec<(u32, Option<u16>, Verdict)> {
         let listed = |market: Option<u16>| market.is_some() || !self.bookless;
         let mut units: Vec<_> = self

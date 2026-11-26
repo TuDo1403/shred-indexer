@@ -92,7 +92,7 @@ impl Monitor {
             .drain(..)
             .filter_map(|row| match row {
                 RiskOut::Change { change, .. } => Some(change),
-                RiskOut::Unit { .. } => None,
+                RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
             })
             .collect()
     }
@@ -258,6 +258,19 @@ impl Monitor {
             .collect();
         units.sort_unstable_by_key(|&(user, market, _)| (user, market));
         units
+    }
+
+    /// The full set of every worker, as the host sends it after a rebuild, as of the monitor's last transaction.
+    pub fn full_set(&self) -> Vec<RiskOut> {
+        let at = At {
+            block: 1,
+            tx: self.seq,
+        };
+        let mut fx = Effects::default();
+        for worker in &self.workers {
+            worker.full_output(at, &mut fx);
+        }
+        fx.out
     }
 
     pub fn rechecks(&self) -> u64 {

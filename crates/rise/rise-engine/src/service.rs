@@ -458,6 +458,21 @@ pub async fn serve<E: Engine>(
     }
 }
 
+/// `text` as a part of a file name: the reducer string comes from a file's header, and a `/` in it or a length past
+/// the file system's would stop the repair. What is not a letter, a digit, `.`, `+` or `-` becomes `_`; at most 64.
+fn file_safe(text: &str) -> String {
+    text.chars()
+        .take(64)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 /// The repair of a state another reducer wrote: keeps its snapshot aside, imports. Not counted in the budget: the
 /// import is of this build's state, which no later start refuses.
 async fn reimport_state_of<E: Engine>(
@@ -467,7 +482,7 @@ async fn reimport_state_of<E: Engine>(
     signals: &watch::Receiver<u32>,
     reducer: &str,
 ) -> eyre::Result<Imported<<E::Dapp as Dapp>::State>> {
-    data.keep_aside_as(&format!("written-by-{reducer}"))
+    data.keep_aside_as(&format!("written-by-{}", file_safe(reducer)))
         .wrap_err("keeping the refused state aside")?;
     error!(
         reducer,
@@ -511,5 +526,15 @@ mod tests {
         service.index_progressed(41);
         let f = service.figures();
         assert_eq!((f.index_covered_block, f.index_passes), (42, 0));
+    }
+
+    #[test]
+    fn a_reducer_string_makes_a_file_name_that_holds() {
+        assert_eq!(
+            file_safe("0.1.0+contracts-v0.1.31+state-5"),
+            "0.1.0+contracts-v0.1.31+state-5"
+        );
+        assert_eq!(file_safe("../a/b c"), ".._a_b_c");
+        assert_eq!(file_safe(&"x".repeat(300)).len(), 64);
     }
 }

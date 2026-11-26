@@ -33,13 +33,13 @@ src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:29 leverageWad 
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:39 leverageWad 4a7b08804466439f crates/risex/risex-state/src/margin.rs::leverage_wad
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:101 applyFill 96a38ec00e6c1cf1 crates/risex/risex-state/src/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:160 applyProjectedFill 7287b7b1f007ad89 crates/risex/risex-state/src/position.rs::Position::apply_fill
-src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage b45105a24919ff75 crates/risex/risex-state/src/reduce.rs::State::apply
+src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage b45105a24919ff75 crates/risex/risex-state/src/reduce.rs::State::update_leverage
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:252 _effectiveLeverage dc20b0417b07db32 crates/risex/risex-state/src/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:272 _applyStorageTransition 98a4259715812c7d crates/risex/risex-state/src/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:302 _applyProjectedTransition d87ec69178f49a82 crates/risex/risex-state/src/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/risk/LibPerpsRiskResolution.sol:65 isUnhealthy a9b0fdb8efcc5175 crates/risex/risex-state/src/sol/LibPerpsRiskResolution.rs::isUnhealthy
 src/libraries/exchanges/perps/engine/risk/LibPerpsRiskResolution.sol:75 isInCloseout 324bab41fe47941c crates/risex/risex-state/src/sol/LibPerpsRiskResolution.rs::isInCloseout
-src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place 1a99c9a7f2447c65 crates/risex/risex-state/src/reduce.rs::State::apply
+src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place 1a99c9a7f2447c65 crates/risex/risex-state/src/reduce.rs::State::match_otc_order
 src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:208 closeAtPrice 7ac117f8fd9f6164 crates/risex/risex-state/src/reduce.rs::State::settle_delisted
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:75 onTakeLevel 1df009c5e11c333f crates/risex/risex-state/src/taker.rs::replay
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:230 _creditMakerFill ffa4b3df698ecdef crates/risex/risex-state/src/gaps.rs::credit_maker_chunk

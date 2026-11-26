@@ -1,64 +1,28 @@
 //! Addresses learned from an anchor: the registry inside the newest anchor names accounts whose registration
 //! lies before the first block of the log, and the builder uses it beside the registration events.
 
+mod common;
+
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
-use alloy::{
-    primitives::{Address, B256},
-    sol_types::SolEvent,
-};
+use alloy::primitives::{Address, B256};
+use common::{addr, block, dump, log_of, open, registered, seal, tx};
 use rise_history::add_anchor;
-use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
+use rise_log::{LoggedBlock, LoggedLog};
 use risex_abi::RisexEvents as E;
 use risex_dapp::Risex;
 use risex_index::{
-    Index, IndexError, Pos, TABLES, Table,
+    Index, IndexError, Pos, Table,
     build::{BuildReport, build, build_index},
 };
 use risex_state::state::{Contracts, State};
 
-const fn tracked() -> Address {
-    Address::repeat_byte(0xee)
-}
-
-fn meta() -> Meta {
-    Meta {
-        chain_id: 4153,
-        contracts: "test".into(),
-        tracked: vec![tracked()],
-    }
-}
-
-const fn addr(n: u8) -> Address {
-    Address::repeat_byte(n)
-}
-
 const fn p(block: u32, tx: u16) -> Pos {
     Pos { block, tx }
-}
-
-fn log_of<T: SolEvent>(event: &T, log_index: u32) -> LoggedLog {
-    let data = event.encode_log_data();
-    LoggedLog {
-        log_index,
-        address: tracked(),
-        topics: data.topics().to_vec(),
-        data: data.data.clone(),
-    }
-}
-
-fn registered(a: Address, user: u32) -> LoggedLog {
-    log_of(
-        &E::AccountRegistered {
-            account: a,
-            userId: user,
-        },
-        0,
-    )
 }
 
 fn withdrawn(a: Address) -> LoggedLog {
@@ -69,28 +33,6 @@ fn withdrawn(a: Address) -> LoggedLog {
         },
         0,
     )
-}
-
-const fn tx(tx_index: u32, hash_byte: u8, logs: Vec<LoggedLog>) -> LoggedTx {
-    LoggedTx {
-        tx_index,
-        tx_hash: B256::repeat_byte(hash_byte),
-        from: addr(1),
-        logs,
-    }
-}
-
-const fn block(number: u64, txs: Vec<LoggedTx>) -> LoggedBlock {
-    LoggedBlock {
-        number,
-        hash: B256::repeat_byte(number as u8),
-        timestamp: 1_000 + number,
-        txs,
-    }
-}
-
-fn seal(dir: &Path, blocks: &[LoggedBlock]) {
-    write_segment(dir, &meta(), blocks, 3).expect("segment");
 }
 
 /// Blocks 20 and 21: `addr(5)` and `addr(6)` withdraw, and nothing registers either.
@@ -165,24 +107,6 @@ fn try_run(dir: &Path) -> Result<BuildReport, IndexError> {
 
 fn run(dir: &Path) -> BuildReport {
     try_run(dir).expect("build")
-}
-
-fn open(dir: &Path) -> Index {
-    Index::open_read_only(&dir.join("index")).expect("reader")
-}
-
-type Entry = (&'static str, Box<[u8]>, Box<[u8]>);
-
-/// Every entry of every table, for comparing two stores.
-fn dump(dir: &Path) -> Vec<Entry> {
-    let index = open(dir);
-    let mut out = Vec::new();
-    for name in TABLES {
-        index
-            .visit(name, |k, v| out.push((name, k.into(), v.into())))
-            .expect("visit");
-    }
-    out
 }
 
 #[test]

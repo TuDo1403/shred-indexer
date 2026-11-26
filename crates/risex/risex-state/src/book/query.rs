@@ -15,8 +15,7 @@ impl Book {
     pub fn resting_steps(&self, user: u32, side: Side) -> u64 {
         self.user_orders(user)
             .filter(|(id, _)| id.side() == side)
-            .filter_map(|(id, _)| self.open_steps(id))
-            .map(u64::from)
+            .map(|(_, order)| u64::from(order.queued() - self.claimable_of(order)))
             .sum()
     }
 
@@ -24,7 +23,7 @@ impl Book {
     /// open. The reducer asks this for every resting placement.
     pub fn has_resting(&self, user: u32, side: Side) -> bool {
         self.user_orders(user)
-            .any(|(id, _)| id.side() == side && self.open_steps(id).is_some_and(|steps| steps != 0))
+            .any(|(id, order)| id.side() == side && order.queued() != self.claimable_of(order))
     }
 
     /// The user's resting orders, both sides, in no particular order: from an index, no scan of the book and

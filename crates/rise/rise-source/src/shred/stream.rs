@@ -458,6 +458,7 @@ impl<'a> Feed<'a> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use alloy::primitives::Address;
+    use tokio::time::timeout;
 
     use super::*;
 
@@ -693,5 +694,155 @@ mod tests {
         }
         let bytes = (frames[0].len() + frames[1].len()) as u64;
         assert_eq!(stats.connection_bytes.load(Ordering::Relaxed), bytes);
+    }
+
+    #[test]
+    fn a_next_shred_is_classified_against_the_last() {
+        use GapReason::{ShredIdx, SkippedBlock};
+        // (last, next, reason)
+        let cases = [
+            ((7, 3), (7, 4), None),
+            ((7, 3), (7, 5), Some(ShredIdx)),
+            ((7, 3), (7, 2), Some(ShredIdx)),
+            ((7, 3), (8, 0), None),
+            ((7, 3), (8, 1), Some(ShredIdx)),
+            ((7, 3), (9, 0), Some(SkippedBlock)),
+            ((7, 3), (6, 0), Some(SkippedBlock)),
+            ((7, 3), (6, 4), Some(SkippedBlock)),
+            ((u64::MAX, 3), (0, 0), Some(SkippedBlock)),
+            ((7, u32::MAX), (7, 0), Some(ShredIdx)),
+        ];
+        for (last, next, reason) in cases {
+            assert_eq!(classify(last, next), reason, "{last:?} then {next:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_skipped_or_backwards_block_is_a_gap() {
+        let frames = [frame(7, 0, 0), frame(9, 0, 0), frame(8, 0, 0)];
+        let (items, _) = feed(&frames).await;
+        assert_eq!(
+            seen(&items),
+            [
+                "7.0/0",
+                "gap SkippedBlock",
+                "9.0/0",
+                "gap SkippedBlock",
+                "8.0/0"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_immediate_repeat_of_a_later_shred_is_dropped_without_a_gap() {
+        let frames = [
+            frame(7, 0, 0),
+            frame(7, 1, 0),
+            frame(7, 1, 0),
+            frame(7, 2, 0),
+        ];
+        let (items, stats) = feed(&frames).await;
+        assert_eq!(seen(&items), ["7.0/0", "7.1/0", "7.2/0"]);
+        assert_eq!(copies(&stats), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn the_first_shred_after_a_reconnect_is_a_gap_even_when_it_follows() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let stats = StreamStats::default();
+        let mut feed = Feed::new(&tx, StateChanges::Parsed);
+        feed.on_text(&frame(7, 0, 0), Instant::now(), &stats)
+            .await
+            .unwrap();
+        feed.resumed = true;
+        feed.on_text(&frame(7, 1, 0), Instant::now(), &stats)
+            .await
+            .unwrap();
+        // Only the first shred of the connection: the next one is judged by its index alone.
+        feed.on_text(&frame(7, 2, 0), Instant::now(), &stats)
+            .await
+            .unwrap();
+        drop(tx);
+        let mut items = Vec::new();
+        while let Some(item) = rx.recv().await {
+            items.push(item);
+        }
+        assert_eq!(seen(&items), ["7.0/0", "gap Reconnect", "7.1/0", "7.2/0"]);
+    }
+
+    /// A local node that, on each of its two connections, reads the subscribe and sends these frames; the
+    /// first connection then closes and the second stays open.
+    async fn serve_two_connections(frames: [Vec<String>; 2]) -> Url {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            for (n, frames) in frames.into_iter().enumerate() {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                let subscribe = ws.next().await.unwrap().unwrap();
+                assert_eq!(subscribe.into_text().unwrap().as_str(), SUBSCRIBE);
+                for frame in frames {
+                    ws.send(Message::text(frame)).await.unwrap();
+                }
+                if n == 0 {
+                    ws.close(None).await.unwrap();
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_is_reconnected_and_the_next_shred_follows_a_gap() {
+        let url = serve_two_connections([vec![frame(7, 0, 1)], vec![frame(7, 1, 0)]]).await;
+        let (tx, mut rx) = mpsc::channel(16);
+        let (stop, stopped) = watch::channel(false);
+        let stats = Arc::new(StreamStats::default());
+        let task = tokio::spawn(run_stream_with_stats(
+            StreamConfig::new(url),
+            tx,
+            stopped,
+            Arc::clone(&stats),
+        ));
+        let mut items = Vec::new();
+        while items.len() < 6 {
+            let item = timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            items.push(item);
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap();
+        let sequence: Vec<&str> = items
+            .iter()
+            .map(|item| match item {
+                StreamItem::Connected => "connected",
+                StreamItem::Shred { .. } => "shred",
+                StreamItem::Gap { .. } => "gap",
+                StreamItem::Disconnected { .. } => "disconnected",
+            })
+            .collect();
+        assert_eq!(
+            sequence,
+            [
+                "connected",
+                "shred",
+                "disconnected",
+                "connected",
+                "gap",
+                "shred"
+            ]
+        );
+        assert!(matches!(
+            items[4],
+            StreamItem::Gap {
+                after: Some((7, 0)),
+                next: (7, 1),
+                reason: GapReason::Reconnect
+            }
+        ));
     }
 }

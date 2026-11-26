@@ -106,6 +106,12 @@ impl MonitorOptions {
         if let Some((path, size)) = &self.feed {
             let ring = Writer::create(path, *size, RING_ID)
                 .map_err(|error| eyre::eyre!("creating the feed at {}: {error}", path.display()))?;
+            if !ring.prefaulted() {
+                tracing::warn!(
+                    path = %path.display(),
+                    "the ring's pages are not prefaulted: the pending thread takes a page fault at each first store of a lap; Linux 5.14 and later, on memory storage, avoids it"
+                );
+            }
             slot = slot
                 .with_tap(Box::new(ring))
                 .with_full_set(Box::new(RiskFull));

@@ -855,8 +855,9 @@ impl State {
         // is empty, no account has a gap, and its oracle words (impact prices, premium EMA) are
         // zero, because only orders and funding of an open market write them. Its feeds are known
         // only from a `PerpsFeedsConfigured` the reducer saw; until then it has no mark. Its funding is the
-        // default, so `last_updated_at` is 0 until the first `SnapshotPremiumIndex` sets the cursor (a seeded
-        // market has the cursor the import read): a reader of that field must not take 0 for a time.
+        // default, so `last_updated_at` is 0 until the first `SnapshotPremiumIndex` or a `SetMarketLock` unlock
+        // sets the cursor (a seeded market has the cursor the import read): a reader of that field must not take
+        // 0 for a time.
         let (step_size, step_price) = (e.perpsConfig.stepSize, e.perpsConfig.stepPrice);
         self.markets.insert(
             e.marketId,

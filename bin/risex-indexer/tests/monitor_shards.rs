@@ -449,18 +449,21 @@ fn a_rollback_after_the_rebuild_ends_the_doubt_for_both_shards() {
         tx: 0,
     };
     monitor.rolled_back(&state, at);
-    // A shard still behind is rebuilt at the next call after its backoff: wait that out.
-    for _ in 0..6 {
-        std::thread::sleep(Duration::from_millis(450));
-        monitor.time_moved(&state, at, blocks[9].timestamp);
-    }
     // A fresh monitor over the same state is the reference: what a shard rebuilt in a doubt must equal.
     let mut copy = state.clone();
     let mut fresh = start_monitor(&options(2), &mut copy).unwrap();
-    assert!(
-        units(&mut monitor) == units(&mut fresh),
-        "units differ from a fresh start"
-    );
+    let reference = units(&mut fresh);
+    // A shard still behind is rebuilt at the next call after its backoff (at most two seconds): call until
+    // the units are the reference and the doubt is over, up to a bound far above the backoff, not for a
+    // fixed time.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut now = units(&mut monitor);
+    while (now != reference || doubts(&out).last() != Some(&false)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        monitor.time_moved(&state, at, blocks[9].timestamp);
+        now = units(&mut monitor);
+    }
+    assert!(now == reference, "units differ from a fresh start");
     fresh.finish();
     let report = monitor.finish();
     assert!(report.shard_resets >= 1, "{report:?}");

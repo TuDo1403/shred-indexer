@@ -2,13 +2,12 @@ use alloy::{
     primitives::{Address, B256, Bytes, Log, LogData},
     sol_types::SolEvent,
 };
-use rise_plugin::{Keys, Plugin, TxView};
+use rise_plugin::{At, Keys, Plugin, TxView};
 use rise_source::TxLogs;
 use risex_abi::RisexEvents::{SetMarketLock, SettleFundingRate};
 use risex_dapp::Risex;
 use risex_delist::{Delist, DelistRecord};
 use risex_state::{state::State, touched::Touched};
-use risex_views::At;
 use std::hint::black_box;
 
 use super::{FUNDING_ROUNDS, start_state};

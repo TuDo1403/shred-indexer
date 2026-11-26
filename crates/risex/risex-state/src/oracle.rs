@@ -130,6 +130,11 @@ pub struct Oracle {
 }
 
 impl Oracle {
+    /// The id of every market the oracle holds inputs for, in no particular order.
+    pub fn market_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.markets.keys().copied()
+    }
+
     /// The feed with this price id, if any event or seed named it.
     pub fn feed(&self, id: &B256) -> Option<&Feed> {
         self.feeds.get(id)

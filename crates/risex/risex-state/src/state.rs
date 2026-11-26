@@ -393,6 +393,10 @@ impl State {
     pub fn isolated_unknown(&self, market: u16, user: u32) -> bool {
         self.isolated_unknown.contains(&(market, user))
     }
+    /// Every `(market, user)` whose Isolated margin balance is unknown (see [`State::isolated_unknown`]), ascending.
+    pub fn isolated_unknowns(&self) -> impl Iterator<Item = (u16, u32)> + '_ {
+        self.isolated_unknown.iter().copied()
+    }
     /// A user's collateral balance of a token, WAD, signed. Zero when none is stored.
     pub fn balance(&self, token: Address, user: u32) -> I256 {
         self.balances

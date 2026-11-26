@@ -261,6 +261,7 @@ fn a_skipped_isolated_credit_leaves_the_balance_unknown_until_it_is_set() {
     s.take_inexact();
     assert!(s.isolated_unknown(M, 9));
     assert!(!s.isolated_unknown(M, 7));
+    assert_eq!(s.isolated_unknowns().collect::<Vec<_>>(), [(M, 9)]);
     // The event carries the absolute balance the contract stored.
     let set = risex_abi::Event::Risex(
         risex_abi::RisexEventsEvents::UpdateIsolatedPositionMarginBalance(

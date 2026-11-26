@@ -167,3 +167,14 @@ fn unbound_feed_is_no_mark() {
     assert_eq!(oracle.prices(1, NOW), None);
     assert_eq!(oracle.prices(2, NOW), None);
 }
+
+#[test]
+fn market_ids_lists_every_market_the_oracle_holds() {
+    let mut oracle = Oracle::default();
+    assert_eq!(oracle.market_ids().count(), 0);
+    oracle.market_mut(3);
+    oracle.market_mut(9);
+    let mut ids: Vec<u16> = oracle.market_ids().collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [3, 9]);
+}

@@ -34,6 +34,7 @@ whose row changed, and every account with a unit that is not healthy at a move o
 `balance >= margin >= 0`, so a mark move that takes an account below zero makes it unhealthy first or at once), which
 includes those last seen below zero. It keeps the set of units below zero and reports the transitions. A commit costs
 what the shard rechecked, not what is unhealthy: 20 ns beside 0.4 ms at 1,000 accounts below zero, `benches/watch.rs`.
+The shard must keep what it rechecked (`mirror_worker`'s does), or no crossing is seen.
 
 ## The program
 

@@ -1,5 +1,5 @@
 //! The frames a host sends the risk monitor, written once for the tests and the cases that play the host: the
-//! start, and one transaction. The order is `Slot::publish` and `Slot::recover` in
+//! start, and one transaction. The order is `Slot::start` (`opening`) and `Slot::publish` in
 //! `crates/rise/rise-engine/src/host/runner.rs`: a change there is a change here, and reaches every caller.
 
 use rise_plugin::{At, Frame};

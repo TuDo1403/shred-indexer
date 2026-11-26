@@ -97,7 +97,8 @@ pub struct Watcher {
 
 impl Watcher {
     /// The lines for one commit: first the verdict changes (`changes`, as the shard made them), then the units
-    /// that crossed zero, among the accounts the shard rechecked at this commit with the verdicts it found.
+    /// that crossed zero, among the accounts the shard rechecked at this commit with the verdicts it found. The
+    /// shard must keep what it rechecked ([`Shard::keep_rechecked`]), else no unit is seen to cross.
     pub fn commit(&mut self, shard: &Shard, changes: &[Change], at: At) -> Vec<Line> {
         let mut lines: Vec<Line> = changes
             .iter()

@@ -50,6 +50,8 @@ what it can rebuild and raises intents.
 - **The per-token buckets are not looked at:** a sync derives every bucket from one TVL, so the global bucket says what
   the rule needs, and the event of a token's bucket names no token; the mirror holds only the global bucket.
 - **The share is of the derived TVL, not of the TVL,** so that the rule is the one the contract's own numbers state.
+- **Derived is read at the current cap:** a `setPolicy` that changes the global cap moves `derived` without a sync, and so can raise;
+  a change of the window or of a token's cap never raises.
 - Over blocks 27,052,811 to 27,065,178 of a log that holds the keeper's and the token's logs
   (`bin/risex-indexer/tests/limits_log.rs`, ignored, needs one): the three `LimitsSynced` (blocks 27,056,086, 27,059,686
   and 27,063,286, an hour apart) each state the TVL the mirror holds, to the wei, and the plugin's intents equal a pass

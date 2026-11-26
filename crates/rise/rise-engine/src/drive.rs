@@ -113,7 +113,7 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change"
 )]
-// Eight because where the fetch runs is the caller's choice; a struct for them would only move the same fields.
+// Eleven because where the fetch runs is the caller's choice; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]
 pub async fn drive_steps<B: BlockSource + Send + 'static>(
     start: u64,
@@ -402,7 +402,7 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
 
 /// [`drive_steps`] for a caller that wants the steps only: no tick is made, and `on_item` is called as it
 /// always was.
-// Eight as `drive_steps`.
+// Nine: `drive_steps` without its ticks and phase.
 #[allow(clippy::too_many_arguments)]
 pub async fn drive<B: BlockSource + Send + 'static>(
     start: u64,

@@ -7,14 +7,12 @@ mod common;
 use std::path::Path;
 
 use alloy::primitives::{Address, U256};
-use common::{LAYOUT_JSON, MAINNET_TOML};
+use common::{IMPLEMENTATION_SLOT, LAYOUT_JSON, MAINNET_TOML};
 use risex_config::{Emitters, Versions};
 use risex_import::{guard::check_import_block, import::MapStorage};
 use risex_layout::layout::Layout;
 
 const VERSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../config/versions.toml");
-/// The EIP-1967 slot of a proxy's implementation.
-const IMPLEMENTATION: &str = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 /// In the v0.1.31 range, and past its first block.
 const BLOCK: u64 = 27_922_370;
 
@@ -30,7 +28,6 @@ fn inputs() -> (Emitters, Versions, Layout) {
 
 /// A node whose tracked proxies run the implementation `versions` lists for `block`.
 fn proxies(emitters: &Emitters, versions: &Versions, block: u64) -> MapStorage {
-    let slot: U256 = IMPLEMENTATION.parse().unwrap();
     let listed = &versions.at(block).unwrap().implementations;
     let mut map = MapStorage::default();
     for proxy in emitters
@@ -40,7 +37,7 @@ fn proxies(emitters: &Emitters, versions: &Versions, block: u64) -> MapStorage {
     {
         let name = emitters.name(&proxy).unwrap();
         map.0.insert(
-            (proxy, slot),
+            (proxy, IMPLEMENTATION_SLOT),
             U256::from_be_slice(listed[name][0].as_slice()),
         );
     }
@@ -120,8 +117,9 @@ fn a_proxy_that_runs_an_unlisted_implementation_is_refused() {
     let (emitters, versions, layout) = inputs();
     let mut storage = proxies(&emitters, &versions, BLOCK);
     let oracle = emitters.address("oracle").unwrap();
-    let slot: U256 = IMPLEMENTATION.parse().unwrap();
-    storage.0.insert((oracle, slot), U256::from(1));
+    storage
+        .0
+        .insert((oracle, IMPLEMENTATION_SLOT), U256::from(1));
     let error = refusal(&mut storage, (&emitters, &versions, &layout), BLOCK);
     assert_eq!(
         error,

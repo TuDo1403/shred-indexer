@@ -2,6 +2,7 @@
 //! can ignore, reject, cap, stall or shorten its answers.
 #![allow(clippy::unwrap_used, missing_docs)]
 
+mod common;
 mod fake_node;
 mod mini_evm;
 
@@ -11,7 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::{Address, B256, U256, uint};
+use alloy::primitives::{Address, B256, U256};
+use common::IMPLEMENTATION_SLOT;
 use fake_node::{CallMode, FakeNode};
 use risex_import::{
     import::{Route, RpcStorage, Storage},
@@ -385,16 +387,12 @@ async fn a_node_without_eip_1898_fails_at_once() {
     }
 }
 
-/// The EIP-1967 slot: the word a first override read of a contract is checked against.
-const IMPLEMENTATION: U256 =
-    uint!(0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc_U256);
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_override_read_of_a_contract_is_checked_against_its_implementation_slot() {
     // A node that reads empty storage answers zeros for slots that are zero in the real storage too, and nothing has
     // been read of the contract before: only the proxy's implementation slot, set in the real storage, can tell.
     let mut map = storage();
-    map.insert(IMPLEMENTATION, U256::from(0xabcd));
+    map.insert(IMPLEMENTATION_SLOT, U256::from(0xabcd));
     let node = FakeNode::start(map.clone(), CallMode::EmptyStorage);
     let mut rpc = RpcStorage::new(node.url, BlockId::number(7));
     let error = rpc.words(CONTRACT, &zero_slots()).unwrap_err();

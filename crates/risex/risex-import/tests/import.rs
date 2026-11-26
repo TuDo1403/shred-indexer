@@ -817,3 +817,16 @@ fn a_dirty_heap_longer_than_the_contract_allows_fails_its_book() {
         "{error}"
     );
 }
+
+/// `replay --markets 3 3` asks for a market twice: each copy is read, and neither fails for the other.
+#[test]
+fn a_market_listed_twice_is_read_twice() {
+    let (f, book) = (Fixture::new(), small_book());
+    let mut map = f.write(&book, 3);
+    let headers = book_headers(&mut map, &f.ctx(), &[M, M]).unwrap();
+    let books = import_books(&mut map, &f.ctx(), 3, &headers).unwrap();
+    assert_eq!(books.len(), 2);
+    for (market, imported) in books {
+        assert_eq!((market, imported.unwrap()), (M, book.clone()));
+    }
+}

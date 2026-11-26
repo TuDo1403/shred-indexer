@@ -11,6 +11,7 @@ time and interprets no event: what an event means is `risex-state`'s concern. Pu
 | `src/lib.rs` | The generated bindings, the hand-written `ValueUpdate` (Stork) and `Transfer` (ERC-20), `Event`, `DecodeError`, `decode`, `decode_raw`, `event_name`, `abi_event` |
 | `abi/risex_events.json` | The ABI the bindings are generated from: one entry per distinct event signature. Rebuilt by `scripts/sync-abi.sh`, never by hand |
 | `abi/SOURCE` | The commit of the contracts repository the JSON was built from |
+| `tests/abi_event.rs` | `abi_event` and `event_name` agree for every event of the JSON and for the two written by hand |
 | `tests/decode.rs` | One recorded mainnet block decodes in full with fixed counts per event; the error cases; no panic on cut input |
 | `benches/decode.rs` | `decode/fixture_block` |
 

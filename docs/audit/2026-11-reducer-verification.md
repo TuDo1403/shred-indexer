@@ -112,7 +112,8 @@ transaction behind it, so the `Liquidate` marker of such a placement marks the p
   default fees, a liquidation surcharge with no receiver, a taker placement that ends on the other side of zero,
   a liquidation that buys a short exactly to zero (applied, but reported inexact), a deposit or withdrawal in a token other than USDC.e.
 - **The uncovered-write check depends on plan 2's rows.** It names slots from `recordings/attribution.jsonl`; a
-  slot plan 2 could not name (0.1% of them) is not classified, and a transaction verified by `--tx` alone gets no
+  slot plan 2 could not name (0.1% of them, all order slots) is not classified: in a contract whose fields the checks
+  cover it is uncovered, in the orders manager it is `replay`'s, and a transaction verified by `--tx` alone gets no
   such check.
 - **Fee tiers are reduced but not compared with storage.** `UpdateFeeTier` appears in 2 transactions; only the
   registry lookup beside it was compared.

@@ -274,6 +274,18 @@ fn a_changed_slot_with_no_path_is_uncovered() {
     assert!(uncovered.contains(&format!("{slot:#x}")), "{uncovered}");
 }
 
+/// The documented sample (`docs/audit/attribution.md`) holds order slots `resolve` cannot place. Order storage
+/// is `replay`'s, not a check of `verify`, so they are not a finding here.
+#[test]
+fn an_unattributed_order_slot_is_not_uncovered() {
+    let f = load("maker_settlement");
+    let mut order = row(U256::from(0xf3e8_be6f_u64), "", &[]);
+    order.field = None;
+    order.contract = "orders_manager".to_owned();
+    let v = verify_with(&f, &[order]);
+    assert!(v.uncovered.is_empty(), "{:?}", v.uncovered);
+}
+
 #[test]
 fn a_wrong_reducer_result_is_reported() {
     let mut f = load("taker_fill");

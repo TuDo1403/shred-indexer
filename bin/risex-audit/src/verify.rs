@@ -494,8 +494,7 @@ pub fn verify_tx(
     verdict.uncovered = written
         .iter()
         .filter(|row| {
-            // A changed slot `collect` could not attribute (a preimage it never saw) is unknown, not out of scope.
-            (in_scope(row) || (row.path.is_none() && row.field.is_none() && row.pre != row.post))
+            (in_scope(row) || unattributed(row))
                 && !covered.contains(&(row.contract.as_str(), row.slot))
         })
         .map(|row| {
@@ -511,6 +510,23 @@ pub fn verify_tx(
     carried.oracle = std::mem::take(state.oracle_mut());
     carried.gaps = std::mem::take(state.gap_book_mut());
     verdict
+}
+
+/// Whether a changed slot `collect` could not attribute (a preimage it never saw) is in a contract whose fields
+/// the checks cover: it is unknown there, not out of scope. Order storage is `replay`'s, and its slots the
+/// sample leaves unresolved (`docs/audit/attribution.md`) must not fail a run.
+fn unattributed(row: &SlotRow) -> bool {
+    const CHECKED: [&str; 5] = [
+        "perps_manager",
+        "collateral_manager",
+        "fee_manager",
+        "funding",
+        "collateral_limit_keeper",
+    ];
+    row.path.is_none()
+        && row.field.is_none()
+        && row.pre != row.post
+        && CHECKED.contains(&row.contract.as_str())
 }
 
 /// Whether a written slot holds state the reducer maintains, going by the field name `collect` attributed to it (`docs/audit/attribution.md`).

@@ -38,13 +38,11 @@ impl Lines {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        if self.out.is_none() {
-            self.out = Some(BufWriter::new(File::create(path)?));
-        }
-        match self.out.as_mut() {
-            Some(out) => writeln!(out, "{line}"),
-            None => Ok(()),
-        }
+        let out = match self.out.take() {
+            Some(out) => out,
+            None => BufWriter::new(File::create(path)?),
+        };
+        writeln!(self.out.insert(out), "{line}")
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

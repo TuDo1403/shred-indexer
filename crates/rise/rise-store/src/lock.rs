@@ -33,6 +33,16 @@ pub struct FileLock {
 impl FileLock {
     /// Takes the lock on `path`, making the file (and its directory) if need be. Never waits.
     pub fn acquire(path: &Path) -> Result<Self, LockError> {
+        Self::take(path, false)
+    }
+
+    /// [`Self::acquire`], but waits for the holder to let go: for a lock held briefly around a read and a
+    /// rewrite, not for one held for a process's life.
+    pub fn wait(path: &Path) -> Result<Self, LockError> {
+        Self::take(path, true)
+    }
+
+    fn take(path: &Path, wait: bool) -> Result<Self, LockError> {
         let io = |source| LockError::Io {
             path: path.to_path_buf(),
             source,
@@ -46,6 +56,10 @@ impl FileLock {
             .truncate(false)
             .open(path)
             .map_err(io)?;
+        if wait {
+            file.lock().map_err(io)?;
+            return Ok(Self { _held: file });
+        }
         match file.try_lock() {
             Ok(()) => Ok(Self { _held: file }),
             Err(TryLockError::WouldBlock) => Err(LockError::Held(path.to_path_buf())),

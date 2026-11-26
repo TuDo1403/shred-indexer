@@ -18,3 +18,18 @@ fn a_second_lock_on_a_held_file_is_refused_until_the_first_is_dropped() {
     assert!(path.exists());
     FileLock::acquire(&path).unwrap();
 }
+
+#[test]
+fn wait_takes_the_lock_once_the_holder_lets_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("LOCK");
+    let first = FileLock::acquire(&path).unwrap();
+    let waiter = {
+        let path = path.clone();
+        std::thread::spawn(move || FileLock::wait(&path).map(drop))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!waiter.is_finished());
+    drop(first);
+    waiter.join().unwrap().unwrap();
+}

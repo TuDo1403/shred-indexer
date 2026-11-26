@@ -13,6 +13,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::Path,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
 mod lock;
@@ -112,16 +113,29 @@ pub fn write<S: Serialize>(
     Ok(header)
 }
 
-/// Writes `bytes` to `path` whole or not at all, and durably: to `path` + `.tmp`, synced, renamed, and the
-/// directory synced, since a rename is not on disk until its directory is.
+/// Writes `bytes` to `path` whole or not at all, and durably: to a temporary file beside it, synced, renamed,
+/// and the directory synced, since a rename is not on disk until its directory is. A directory that does
+/// not exist is made first, durably (see [`create_dir_all`]).
+///
+/// The temporary name is the writer's own (process and a count), so two writers of one path each rename
+/// a whole file: the later rename wins, and neither writes into the other's bytes.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_steps(path, bytes, &mut |_| {})
 }
 
+/// Makes the temporary names of this process's writes differ.
+static TMP_COUNT: AtomicU64 = AtomicU64::new(0);
+
 /// [`write_atomic`], telling `step` what it has done after each step, for a test to see the order.
 fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) -> io::Result<()> {
+    let dir = parent_of(path);
+    create_dir_all(dir)?;
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        TMP_COUNT.fetch_add(1, Relaxed)
+    ));
     let mut file = File::create(&tmp)?;
     step("create");
     file.write_all(bytes)?;
@@ -130,18 +144,35 @@ fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) ->
     step("sync_file");
     fs::rename(&tmp, path)?;
     step("rename");
-    sync_dir(
-        path.parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    )?;
+    sync_dir(dir)?;
     step("sync_dir");
     Ok(())
 }
 
+/// The directory a file is in: `.` for a bare file name.
+fn parent_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 /// Makes what was created, renamed or removed in `dir` durable.
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
+}
+
+/// [`fs::create_dir_all`], and each directory it made is made durable in its own parent: a directory
+/// entry is not on disk until its parent is synced, so the files in a new directory are lost with it.
+pub fn create_dir_all(dir: &Path) -> io::Result<()> {
+    let missing: Vec<&Path> = dir
+        .ancestors()
+        .take_while(|d| !d.as_os_str().is_empty() && !d.exists())
+        .collect();
+    fs::create_dir_all(dir)?;
+    // Another process may have made one of them first: syncing its parent is harmless.
+    missing
+        .into_iter()
+        .try_for_each(|made| sync_dir(parent_of(made)))
 }
 
 /// The bytes of the snapshot file of `state` as of `block`, and its header: what [`write()`] puts on disk,

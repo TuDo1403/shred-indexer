@@ -12,7 +12,10 @@ use alloy::{
 };
 use rise_log::{LoggedLog, LoggedTx};
 use risex_abi::{abi_event, decode_raw};
-use risex_state::position::{MarginMode, Position};
+use risex_state::{
+    margin::Health,
+    position::{MarginMode, Position},
+};
 use risex_views::{AccountView, MarketLeg, Unknown};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -169,7 +172,7 @@ pub(crate) fn account_view_json(view: &AccountView) -> Value {
             "collateral": b.collateral.to_string(), "cross_balance": b.cross_balance.to_string(),
             "free_cross": b.free_cross.to_string(),
         })),
-        "cross_health": view.cross_health.map(|h| format!("{h:?}").to_lowercase()),
+        "cross_health": view.cross_health.map(health_name),
         "markets": view.markets.iter().map(|m| leg_json(m, &facts)).collect::<Vec<_>>(),
     })
 }
@@ -183,7 +186,7 @@ fn leg_json(m: &MarketLeg, facts: &dyn Fn(&risex_state::margin::Facts) -> Value)
         "isolated": m.isolated.map(|i| json!({
             "balance": i.balance.to_string(), "mm": i.mm.to_string(), "im": i.im.to_string(),
         })),
-        "isolated_health": m.isolated_health.map(|h| format!("{h:?}").to_lowercase()),
+        "isolated_health": m.isolated_health.map(health_name),
         "unknown": m.unknown.map(unknown_name),
     })
 }
@@ -195,6 +198,15 @@ fn position_json(p: &Position) -> Value {
         "margin_mode": match p.margin_mode { MarginMode::Cross => "cross", MarginMode::Isolated => "isolated" },
         "isolated_balance": p.isolated_balance.to_string(),
     })
+}
+
+/// The name the API gives a health: its own, so that renaming the variant does not rename it.
+const fn health_name(h: Health) -> &'static str {
+    match h {
+        Health::Healthy => "healthy",
+        Health::Liquidatable => "liquidatable",
+        Health::Closeout => "closeout",
+    }
 }
 
 const fn unknown_name(u: Unknown) -> &'static str {

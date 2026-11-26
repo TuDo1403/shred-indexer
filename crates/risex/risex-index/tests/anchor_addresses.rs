@@ -17,7 +17,7 @@ use risex_abi::RisexEvents as E;
 use risex_dapp::Risex;
 use risex_index::{
     Index, IndexError, Pos, TABLES, Table,
-    build::{BuildReport, build},
+    build::{BuildReport, build, build_index},
 };
 use risex_state::state::{Contracts, State};
 
@@ -126,6 +126,13 @@ fn newer() -> Vec<LoggedBlock> {
 
 /// An anchor at `at` whose registry holds `accounts`.
 fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
+    let path = dir.join(format!("start-{at}.snap"));
+    snapshot(&path, at, accounts);
+    add_anchor::<Risex>(dir, &path).expect("anchor");
+}
+
+/// A snapshot at `path` of block `at` whose registry holds `accounts`.
+fn snapshot(path: &Path, at: u64, accounts: &[(Address, u32)]) {
     let mut state = State::new(Contracts {
         perps_manager: addr(0xa1),
         orders_manager: addr(0xa2),
@@ -140,9 +147,8 @@ fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
     for &(a, user) in accounts {
         state.register(a, user);
     }
-    let path = dir.join(format!("start-{at}.snap"));
     rise_store::write(
-        &path,
+        path,
         &risex_state::reducer_version(),
         4153,
         at,
@@ -151,7 +157,6 @@ fn anchor(dir: &Path, at: u64, accounts: &[(Address, u32)]) {
         &state,
     )
     .expect("snapshot");
-    add_anchor::<Risex>(dir, &path).expect("anchor");
 }
 
 fn try_run(dir: &Path) -> Result<BuildReport, IndexError> {
@@ -365,4 +370,29 @@ fn a_running_builder_sees_an_anchor_that_arrives_while_it_idles() {
             .expect("pending")
             .is_empty()
     );
+}
+
+/// An anchor is never rewritten, so a handle that has read the newest one does not read it again: the passes of
+/// a service that keeps its handle open skip the snapshot.
+#[test]
+fn a_handle_that_builds_again_does_not_read_the_same_anchor_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    seal(dir.path(), &unregistered());
+    anchor(dir.path(), 19, &[(addr(5), 5)]);
+    let index = Index::open(&dir.path().join("index")).expect("open");
+    let stop = AtomicBool::new(false);
+    let again = || build_index(&index, dir.path(), true, Duration::ZERO, &stop).expect("build");
+    assert_eq!(again().seeded, 1);
+    // The kept anchor now names another id for the address: a pass that read it would refuse it.
+    snapshot(
+        &rise_history::anchors_dir(dir.path()).join("19.snap"),
+        19,
+        &[(addr(5), 7)],
+    );
+    assert_eq!(again().seeded, 0);
+    drop(index);
+    assert!(matches!(
+        try_run(dir.path()),
+        Err(IndexError::RegistryConflict { .. })
+    ));
 }

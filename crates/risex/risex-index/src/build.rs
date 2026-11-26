@@ -108,9 +108,8 @@ pub fn build_index_with(
             "dropped the tables of another builder version; they are rebuilt from the log"
         );
     }
-    let mut seeded = None;
     loop {
-        seed_from_anchor(index, log, &mut seeded, &mut report)?;
+        seed_from_anchor(index, log, &mut report)?;
         let sealed = index_sealed(index, log, stop, &mut report)?;
         if stop.load(Ordering::Relaxed) {
             return Ok(finish(index, &sealed, report, started));
@@ -442,16 +441,12 @@ pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, In
     Ok(state.accounts().map(|(user, a)| (a, user)).collect())
 }
 
-/// Learns the addresses of the newest anchor's registry, once per anchor: the log may begin after the
-/// registrations, which events alone then never show. One batch writes the addresses and moves the entries
+/// Learns the addresses of the newest anchor's registry, once per anchor and handle: the log may begin after
+/// the registrations, which events alone then never show. One batch writes the addresses and moves the entries
 /// that were pending under them. An anchor that cannot be read costs the timelines those addresses and
-/// nothing else: it is said, and not tried again until another anchor appears.
-fn seed_from_anchor(
-    index: &Index,
-    log: &Path,
-    seeded: &mut Option<u64>,
-    report: &mut BuildReport,
-) -> Result<(), IndexError> {
+/// nothing else: it is said, and not tried again until another anchor appears. The handle remembers the
+/// anchor, so the passes of a service that keeps it do not read the snapshot again.
+fn seed_from_anchor(index: &Index, log: &Path, report: &mut BuildReport) -> Result<(), IndexError> {
     let newest = match newest_anchor(log) {
         Ok(Some(block)) => block,
         Ok(None) => return Ok(()),
@@ -460,10 +455,10 @@ fn seed_from_anchor(
             return Ok(());
         }
     };
-    if *seeded == Some(newest) {
+    if index.seeded() == Some(newest) {
         return Ok(());
     }
-    *seeded = Some(newest);
+    index.set_seeded(newest);
     let registry = match anchor_registry(log, newest) {
         Ok(registry) => registry,
         Err(e) => {
@@ -492,7 +487,9 @@ fn seed_from_anchor(
             Some(_) => {}
         }
     }
-    index.write(batch, &[])?;
+    if learned > 0 {
+        index.write(batch, &[])?;
+    }
     report.seeded += learned;
     tracing::info!(
         anchor = newest,

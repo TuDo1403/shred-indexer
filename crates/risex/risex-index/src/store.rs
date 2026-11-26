@@ -6,7 +6,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
 use alloy::primitives::{Address, B256};
@@ -127,6 +127,9 @@ pub struct Index {
     version: u32,
     /// A reader's bookkeeping; `None` for the writer.
     secondary: Option<Follower>,
+    /// The block of the anchor whose registry the builder has read into `addr` through this handle, or
+    /// `u64::MAX` for none: a pass that finds the same newest anchor does not read the snapshot again.
+    seeded: AtomicU64,
 }
 
 /// What a reader needs to follow the writer.
@@ -256,6 +259,7 @@ impl Index {
             db,
             version,
             secondary: None,
+            seeded: AtomicU64::new(u64::MAX),
         })
     }
 
@@ -274,6 +278,7 @@ impl Index {
                 files,
                 identity,
             }),
+            seeded: AtomicU64::new(u64::MAX),
         })
     }
 
@@ -302,6 +307,15 @@ impl Index {
         // Best effort: a leftover directory is only the bookkeeping of a reader that is gone.
         let _ = std::fs::remove_dir_all(old);
         Ok(())
+    }
+
+    /// The anchor whose registry the builder has read into `addr` through this handle.
+    pub(crate) fn seeded(&self) -> Option<u64> {
+        Some(self.seeded.load(Ordering::Relaxed)).filter(|&block| block != u64::MAX)
+    }
+
+    pub(crate) fn set_seeded(&self, block: u64) {
+        self.seeded.store(block, Ordering::Relaxed);
     }
 
     /// An empty batch of writes.
@@ -415,6 +429,8 @@ impl Index {
                 wb.delete_cf(self.cf(COV), [table.id()]);
             }
             self.db.write(wb)?;
+            // The registry it seeded went with `addr`.
+            self.seeded.store(u64::MAX, Ordering::Relaxed);
         }
         Ok(stale)
     }

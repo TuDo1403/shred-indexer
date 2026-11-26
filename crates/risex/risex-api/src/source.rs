@@ -493,8 +493,12 @@ impl View {
             covered: plan.covered.clone(),
         };
         if q.from_block.is_some() || q.to_block.is_some() {
-            // An explicit range is answered whole or refused: clip an open end to the head first.
-            let (from, to) = (lo, hi.min(self.head()));
+            // An explicit range is answered whole or refused: an open end is clipped to what the log holds, the
+            // head above and its first block below (an upper end before it has nothing to answer from).
+            let to = hi.min(self.head());
+            let from = q
+                .from_block
+                .unwrap_or_else(|| self.set.log.first().map_or(0, |r| r.0).min(to));
             if let Some(block) = first_outside(&plan.covered, from, to.max(from)) {
                 return Err(not_covered(block));
             }

@@ -218,6 +218,35 @@ fn a_cursor_or_a_range_outside_coverage_is_not_covered() {
 }
 
 #[test]
+fn a_range_with_only_an_upper_end_starts_at_the_log_s_first_block() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let upto = PageQuery {
+        to_block: Some(111),
+        ..oldest(10)
+    };
+    let both = PageQuery {
+        from_block: Some(S1.0),
+        ..upto
+    };
+    let page = source.account_txs(ALICE_USER, upto).unwrap();
+    assert!(!page.items.is_empty());
+    assert_eq!(
+        ids(&page.items),
+        ids(&source.account_txs(ALICE_USER, both).unwrap().items)
+    );
+    // An upper end before the log holds anything has nothing to answer from.
+    let before = PageQuery {
+        to_block: Some(S1.0 - 1),
+        ..upto
+    };
+    assert!(matches!(
+        source.account_txs(ALICE_USER, before).unwrap_err(),
+        ApiError::NotCovered { block, .. } if block == S1.0 - 1
+    ));
+}
+
+#[test]
 fn a_limit_above_the_maximum_is_clamped_and_said() {
     let f = Fixture::new(false);
     let source = f.source_with(Limits {

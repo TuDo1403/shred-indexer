@@ -260,6 +260,20 @@ fn an_unchecked_gap_write_is_uncovered() {
     assert!(uncovered.contains(&format!("{stranger:#x}")), "{uncovered}");
 }
 
+/// A slot whose preimage the trace never showed is unknown, not out of scope: it is reported.
+#[test]
+fn a_changed_slot_with_no_path_is_uncovered() {
+    let f = load("maker_settlement");
+    let slot = gaps_slot(ISOLATED_MAKER.0, 0xdead_beef);
+    let mut unknown = row(slot, "", &[]);
+    unknown.field = None;
+    let v = verify_with(&f, &[unknown]);
+    let [uncovered] = v.uncovered.as_slice() else {
+        panic!("{:?}", v.uncovered)
+    };
+    assert!(uncovered.contains(&format!("{slot:#x}")), "{uncovered}");
+}
+
 #[test]
 fn a_wrong_reducer_result_is_reported() {
     let mut f = load("taker_fill");
@@ -527,14 +541,29 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
 
 #[test]
 fn verify_without_a_mismatch_error_or_uncovered_write_passes() {
-    assert!(!VerifyTotals::default().failed());
+    assert!(!clean_totals().failed());
+}
+
+/// One transaction, one value compared, nothing wrong.
+fn clean_totals() -> VerifyTotals {
+    VerifyTotals {
+        txs: 1,
+        compared: 1,
+        ..VerifyTotals::default()
+    }
+}
+
+#[test]
+fn verify_fails_when_it_checked_nothing() {
+    assert!(VerifyTotals { txs: 0, ..clean_totals() }.failed(), "no transaction");
+    assert!(VerifyTotals { compared: 0, ..clean_totals() }.failed(), "no value");
 }
 
 #[test]
 fn verify_fails_on_a_mismatch() {
     let totals = VerifyTotals {
         mismatching: 1,
-        ..VerifyTotals::default()
+        ..clean_totals()
     };
     assert!(totals.failed());
 }
@@ -543,7 +572,7 @@ fn verify_fails_on_a_mismatch() {
 fn verify_fails_on_an_error() {
     let totals = VerifyTotals {
         errors: 1,
-        ..VerifyTotals::default()
+        ..clean_totals()
     };
     assert!(totals.failed());
 }
@@ -552,7 +581,7 @@ fn verify_fails_on_an_error() {
 fn verify_fails_on_an_uncovered_write() {
     let totals = VerifyTotals {
         uncovered: 1,
-        ..VerifyTotals::default()
+        ..clean_totals()
     };
     assert!(totals.failed());
 }
@@ -795,12 +824,17 @@ fn a_syncs_in_scope_writes_are_all_covered() {
     let f = load("limits_sync");
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
     let (roots, layout) = (roots(), layout());
-    let rows = Attributor {
+    let mut rows = Attributor {
         roots: &roots,
         layout: &layout,
         emitters: &emitters,
     }
     .attribute(f.tx, 0, "limits", &f.diff, &Preimages::default());
+    // The fixture has no trace, so the per-token bucket's slots have no path; a real trace shows their
+    // preimage, and a slot with no path at all is reported as unknown.
+    for row in rows.iter_mut().filter(|r| r.field.is_none()) {
+        row.path = Some("per-token bucket".to_owned());
+    }
     let bucket = rows
         .iter()
         .filter(|r| r.field.as_deref() == Some("risex.storage.collateral.Guard.globalBucket"))

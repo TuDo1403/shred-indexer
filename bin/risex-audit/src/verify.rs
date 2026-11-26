@@ -22,7 +22,7 @@ use alloy::{
 use eyre::{WrapErr, eyre};
 use futures_util::{StreamExt, stream};
 use rise_source::TxLogs;
-use risex_abi::{Event, RisexEventsEvents as Ev, decode};
+use risex_abi::{DecodeError, Event, RisexEventsEvents as Ev, decode};
 use risex_config::load_tokens;
 use risex_state::{
     book::Book,
@@ -130,6 +130,10 @@ pub struct TxVerdict {
 /// The counts of transactions that decide the `verify` command's exit code.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct VerifyTotals {
+    /// Transactions verified.
+    pub txs: u32,
+    /// Settled-state values compared with storage, over all transactions.
+    pub compared: u64,
     /// Transactions with a value that differs from storage.
     pub mismatching: u32,
     /// Transactions with a reducer error or a missing slot.
@@ -141,7 +145,12 @@ pub struct VerifyTotals {
 impl VerifyTotals {
     /// Whether the command exits non-zero.
     pub const fn failed(&self) -> bool {
-        self.mismatching != 0 || self.errors != 0 || self.uncovered != 0
+        // Nothing verified or nothing compared is not a pass.
+        self.txs == 0
+            || self.compared == 0
+            || self.mismatching != 0
+            || self.errors != 0
+            || self.uncovered != 0
     }
 }
 
@@ -274,6 +283,19 @@ pub fn verify_tx(
             }
         }
     };
+    // A tracked contract's known event that does not decode is not applied: the transaction is not checked.
+    let malformed: Vec<String> = logs
+        .iter()
+        .filter(|log| ctx.emitters.name(&log.address).is_some())
+        .filter_map(|log| decode(log).err())
+        .filter(|e| matches!(e, DecodeError::Malformed { .. }))
+        .map(|e| e.to_string())
+        .collect();
+    if !malformed.is_empty() {
+        verdict.error = Some(malformed.join("; "));
+        drop_named(&mut carried.books);
+        return verdict;
+    }
     if !seeder.missing.is_empty() {
         verdict.error = Some(seeder.missing.join("; "));
         drop_named(&mut carried.books);
@@ -439,7 +461,11 @@ pub fn verify_tx(
         .collect();
     verdict.uncovered = written
         .iter()
-        .filter(|row| in_scope(row) && !covered.contains(&(row.contract.as_str(), row.slot)))
+        .filter(|row| {
+            // A changed slot `collect` could not attribute (a preimage it never saw) is unknown, not out of scope.
+            (in_scope(row) || (row.path.is_none() && row.field.is_none() && row.pre != row.post))
+                && !covered.contains(&(row.contract.as_str(), row.slot))
+        })
         .map(|row| {
             format!(
                 "{} slot {:#x} ({}) changed {}",
@@ -582,7 +608,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
     let file = std::fs::File::create(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let mut out = std::io::BufWriter::new(file);
-    let (mut compared, mut changed, mut totals) = (0u64, 0u64, VerifyTotals::default());
+    let (mut changed, mut totals) = (0u64, VerifyTotals::default());
     let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
     // `buffered` keeps the verdicts in input order.
     let mut fetched = stream::iter(&txs)
@@ -613,7 +639,8 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
             &mut Carried::default(),
             timestamp,
         );
-        compared += u64::from(verdict.compared);
+        totals.txs += 1;
+        totals.compared += u64::from(verdict.compared);
         changed += u64::from(verdict.changed);
         totals.uncovered += u32::from(!verdict.uncovered.is_empty());
         totals.mismatching += u32::from(!verdict.mismatches.is_empty());
@@ -631,12 +658,18 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
         out.write_all(b"\n")?;
     }
     out.flush()?;
+    // The uncovered-write check needs the written slots: only `--from-rows` brings them.
+    let uncovered = if args.from_rows.is_some() {
+        totals.uncovered.to_string()
+    } else {
+        "n/a".to_owned()
+    };
     println!(
-        "transactions {} compared {compared} changed {changed} mismatching {} errors {} uncovered {} inexact {inexact:?}",
+        "transactions {} compared {} changed {changed} mismatching {} errors {} uncovered {uncovered} inexact {inexact:?}",
         txs.len(),
+        totals.compared,
         totals.mismatching,
         totals.errors,
-        totals.uncovered
     );
     Ok(!totals.failed())
 }

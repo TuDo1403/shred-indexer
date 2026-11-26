@@ -7,7 +7,7 @@ mod common;
 use std::path::Path as FsPath;
 
 use alloy::{
-    primitives::{Address, B256, Log, U256, aliases::I192},
+    primitives::{Address, B256, Bytes, Log, LogData, U256, aliases::I192},
     sol_types::SolEvent,
 };
 use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
@@ -271,6 +271,18 @@ fn carried_oracle_survives_between_transactions() {
         (second.oracle_checkpoints, second.oracle_checkpoints_ignored),
         (1, 0)
     );
+}
+
+/// A known event of a tracked contract with its data cut short is an error of the transaction, and the
+/// books it names are dropped, not a log that is silently "not one of ours".
+#[test]
+fn a_malformed_known_event_is_an_error() {
+    let mut carried = bound();
+    carried.books.insert(M, unchanged());
+    let mut cut = oracle_data(e18(100));
+    cut.data = LogData::new_unchecked(cut.data.topics().to_vec(), Bytes::from_static(&[1]));
+    let v = apply(&[cut], &mut carried);
+    assert!(v.error.as_deref().is_some_and(|e| e.contains("malformed")), "{v:?}");
 }
 
 #[test]

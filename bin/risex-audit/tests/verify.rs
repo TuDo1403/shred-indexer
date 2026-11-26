@@ -555,8 +555,22 @@ fn clean_totals() -> VerifyTotals {
 
 #[test]
 fn verify_fails_when_it_checked_nothing() {
-    assert!(VerifyTotals { txs: 0, ..clean_totals() }.failed(), "no transaction");
-    assert!(VerifyTotals { compared: 0, ..clean_totals() }.failed(), "no value");
+    assert!(
+        VerifyTotals {
+            txs: 0,
+            ..clean_totals()
+        }
+        .failed(),
+        "no transaction"
+    );
+    assert!(
+        VerifyTotals {
+            compared: 0,
+            ..clean_totals()
+        }
+        .failed(),
+        "no value"
+    );
 }
 
 #[test]

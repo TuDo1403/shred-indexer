@@ -8,8 +8,8 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{CM, TOKEN, shadow_fixture as fixture};
-use risex_abi::RisexEvents::DepositedCollateral;
 use rise_source::write_envelope;
+use risex_abi::RisexEvents::DepositedCollateral;
 use risex_audit::shadow::{ShadowArgs, ShadowReport, run};
 use serde_json::json;
 

@@ -282,7 +282,10 @@ fn a_malformed_known_event_is_an_error() {
     let mut cut = oracle_data(e18(100));
     cut.data = LogData::new_unchecked(cut.data.topics().to_vec(), Bytes::from_static(&[1]));
     let v = apply(&[cut], &mut carried);
-    assert!(v.error.as_deref().is_some_and(|e| e.contains("malformed")), "{v:?}");
+    assert!(
+        v.error.as_deref().is_some_and(|e| e.contains("malformed")),
+        "{v:?}"
+    );
 }
 
 #[test]

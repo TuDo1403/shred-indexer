@@ -1,6 +1,7 @@
 # Requests from c-read (`risex-index`, `risex-api`), round 1
 
-1. **`bin/risex-audit/src/index/history.rs:128-137` (the point mapping), `:148` (`rows_at`), `:185` (`record_at`), `:195` (`view_of`) (c-verify), with `risex-index` (c-read): one place for the
+1. **`bin/risex-audit/src/index/history.rs:128-137` (the point mapping), `:148` (`rows_at`), `:185` (`record_at`),
+   `:195` (`view_of`) (c-verify), with `risex-index` (c-read): one place for the
    stored read's point and join.** `risex-api/src/stored.rs` and `index history` each map a point to `(pos, since)` with the
    same `u16::MAX` rules (a whole block is `tx = u16::MAX`; `since` is the range's anchor with `tx = u16::MAX`) and each join
    `Index::record_at` with `Index::rows_at` through `risex_views::view_of`; a change of the sentinel or of `since` must land

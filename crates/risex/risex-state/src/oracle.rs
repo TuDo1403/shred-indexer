@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// The freshness limit of a feed whose `maxAgeSeconds` is 0.
 ///
 /// @sol :28 `DEFAULT_MAX_AGE_SECONDS`
-pub const DEFAULT_MAX_AGE_SECS: u16 = 150;
+const DEFAULT_MAX_AGE_SECS: u16 = 150;
 
 /// The largest price a feed may serve: `type(uint88).max`.
 pub const MAX_PRICE: U256 = U256::from_limbs([u64::MAX, (1 << 24) - 1, 0, 0]);
@@ -213,6 +213,23 @@ impl Oracle {
             return None;
         }
         self.prices_of_seeded(market, now)
+    }
+
+    /// The price of the market's mark feed at block time `now` (`getPerpsExternalMarkPrice`); for a delisted
+    /// market, the settlement price, with no feed read. `None` when the market's oracle is not seeded or the
+    /// feed has no price.
+    ///
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:311 getPerpsExternalMarkPrice
+    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:240 `_feedRead`
+    pub fn external_mark(&self, market: u16, now: u64) -> Option<U256> {
+        if !self.is_seeded(market) {
+            return None;
+        }
+        let m = self.market(market)?;
+        if m.delisted {
+            return Some(m.impact_bid);
+        }
+        self.feed(&m.mark_feed?)?.price(now)
     }
 
     /// [`Oracle::prices`] for a market the caller has just found [`Oracle::is_seeded`]: the check is not

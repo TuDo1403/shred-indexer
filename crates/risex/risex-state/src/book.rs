@@ -550,7 +550,10 @@ impl Book {
     }
 
     /// [`Self::cancel`], and the open steps the cancel dropped: 0 when the book held no such order.
-    pub fn cancel_open(&mut self, id: RestingOrderId) -> Result<(Cancelled, u32), BookError> {
+    pub(crate) fn cancel_open(
+        &mut self,
+        id: RestingOrderId,
+    ) -> Result<(Cancelled, u32), BookError> {
         let Some(open) = self.open_steps(id) else {
             return Ok((Cancelled::Unknown, 0));
         };

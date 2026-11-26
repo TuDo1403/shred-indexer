@@ -174,7 +174,7 @@ impl Book {
     }
 
     /// What `order`, with `open` steps open to takers, adds to its owner's totals.
-    pub fn contribution_of(
+    fn contribution_of(
         &self,
         id: RestingOrderId,
         order: &Order,

@@ -23,10 +23,10 @@ pub mod touched;
 pub use risex_abi::{HashMap, HashSet};
 
 /// This crate's version. A snapshot records it: a state written by one reducer is not read by another.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Bumped by hand whenever the encoding or the meaning of [`state::State`] changes. A snapshot records it
-/// beside [`VERSION`], which alone would not change between two commits; a test of this crate
+/// beside the crate's version, which alone would not change between two commits; a test of this crate
 /// (`tests/snapshot.rs`) pins the encoding of a fixed state to it.
 pub const STATE_REVISION: u32 = 6;
 

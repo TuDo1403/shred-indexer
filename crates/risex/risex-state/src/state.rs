@@ -75,7 +75,7 @@ impl Funding {
     ///
     /// @sol src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding
     /// @sol src/libraries/exchanges/perps/funding-rate/LibFundingRateV2.sol:146 seed
-    pub const fn restart(&mut self, now: u32) {
+    pub(crate) const fn restart(&mut self, now: u32) {
         self.last_updated_at = now;
     }
 }
@@ -584,20 +584,8 @@ impl State {
         self.oracle.prices(market, self.now)
     }
 
-    /// The price of the market's mark feed at the current block's timestamp (`getPerpsExternalMarkPrice`);
-    /// for a delisted market, the settlement price, with no feed read. `None` when the market's oracle is not
-    /// seeded or the feed has no price.
-    ///
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:311 getPerpsExternalMarkPrice
-    /// @sol src/protocols/oracles/extensions/OraclePerps.sol:240 `_feedRead`
+    /// The price of the market's mark feed at the current block's timestamp (see [`Oracle::external_mark`]).
     pub fn external_mark(&self, market: u16) -> Option<U256> {
-        if !self.oracle.is_seeded(market) {
-            return None;
-        }
-        let m = self.oracle.market(market)?;
-        if m.delisted {
-            return Some(m.impact_bid);
-        }
-        self.oracle.feed(&m.mark_feed?)?.price(self.now)
+        self.oracle.external_mark(market, self.now)
     }
 }

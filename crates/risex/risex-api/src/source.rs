@@ -623,11 +623,8 @@ impl View {
         let mut work = Work::new(&self.shared, usize::MAX);
         let plan = self.plan(Table::Txh)?;
         let tail = self.tail(&plan, &mut work)?;
-        let candidates = self
-            .index()?
-            .tx_candidates_covered(hash)
-            .map_err(index_error)?;
-        for pos in candidates.positions {
+        let candidates = self.index()?.tx_candidates(hash).map_err(index_error)?;
+        for pos in candidates {
             let block = u64::from(pos.block);
             // Only where the plan says the table is answering: a position beyond it is not yet readable.
             if !plan.indexed.iter().any(|r| r.0 <= block && block <= r.1) {

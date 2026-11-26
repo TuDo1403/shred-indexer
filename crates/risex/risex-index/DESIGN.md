@@ -38,8 +38,8 @@ then `progress` is called and `stop` looked at.
 ## Invariants
 
 - **The store answers for exactly what its coverage says after a kill at any moment**: entries and coverage are one
-  `WriteBatch`. A ranged query outside coverage is `NotCovered`, never a short answer; the checked lookups
-  (`account_txs_in`, `tx_candidates_covered`) do the same and the raw ones the audit tools use do not.
+  `WriteBatch`. The checked lookups (`account_txs_in`, `inexact`) refuse a range outside coverage, never a short answer;
+  the raw walks and the history reads state nothing about it, and their caller reads the coverage first.
 - **The finished store is the same in any order of segments**; a second run writes nothing. Coverage of another builder
   version is not trusted; raise `BUILDER_VERSION` by hand with any change to the keys, `named`, the ABI or the reducer.
 - **`inex` and the history tables are written only inside state ranges**, their coverage stopping at a stop; a number

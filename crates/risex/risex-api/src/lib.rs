@@ -282,11 +282,6 @@ pub struct TableStatus {
     pub version: Option<u32>,
 }
 
-/// `block:tx`, the cursor of a position.
-pub fn cursor_text(pos: Pos) -> String {
-    format!("{}:{}", pos.block, pos.tx)
-}
-
 /// The position a cursor names.
 ///
 /// # Errors

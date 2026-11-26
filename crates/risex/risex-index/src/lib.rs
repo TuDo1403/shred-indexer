@@ -17,7 +17,7 @@ mod store;
 
 pub use history::AccountHead;
 pub use names::{Named, named, registers};
-pub use store::{Batch, Candidates, Index, IndexError, InexactMark, TABLES, Table};
+pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
 
 /// The version of the code that fills the tables. A table written by another version is dropped and rebuilt.
 ///
@@ -47,9 +47,4 @@ pub struct Pos {
 impl Pos {
     /// The smallest position.
     pub const MIN: Self = Self { block: 0, tx: 0 };
-    /// The largest position.
-    pub const MAX: Self = Self {
-        block: u32::MAX,
-        tx: u16::MAX,
-    };
 }

@@ -99,15 +99,6 @@ pub struct InexactMark {
     pub reason: u8,
 }
 
-/// What [`Index::tx_candidates_covered`] found, with the blocks the `txh` table covers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidates {
-    /// The positions whose hash starts with the same 8 bytes, ascending.
-    pub positions: Vec<Pos>,
-    /// The inclusive block ranges the table covers. No position means "no such transaction" only inside them.
-    pub coverage: Vec<(u64, u64)>,
-}
-
 /// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `inex`, `pend`, the history
 /// tables `hacc`, `hleg`, `hmkt` and `hblk`, and the coverage, `cov`.
 pub const TABLES: [&str; 10] = [
@@ -610,7 +601,9 @@ impl Index {
     }
 
     /// The positions whose hash starts with the same 8 bytes as `hash`, ascending. The caller compares the full
-    /// hash in the log.
+    /// hash in the log. A hash has no block to check coverage against, so this states nothing about it: the
+    /// caller reads [`Self::coverage`] first (a build that lands between the two reads only adds entries) and
+    /// proves an absence only inside the ranges.
     pub fn tx_candidates(&self, hash: B256) -> Result<Vec<Pos>, IndexError> {
         let mut ro = ReadOptions::default();
         ro.set_prefix_same_as_start(true);
@@ -629,19 +622,6 @@ impl Index {
             out.push(keys::txh_pos(&k));
         }
         Ok(out)
-    }
-
-    /// [`Self::tx_candidates`] with the ranges the `txh` table covers beside the answer. A hash has no block to
-    /// check coverage against, so the caller compares the ranges with the log: a miss proves absence only
-    /// where they reach.
-    pub fn tx_candidates_covered(&self, hash: B256) -> Result<Candidates, IndexError> {
-        // Coverage first: a build that lands between the two reads can only add to what the answer holds, so
-        // the ranges never claim more than the positions were read under.
-        let coverage = self.coverage(Table::Txh)?;
-        Ok(Candidates {
-            positions: self.tx_candidates(hash)?,
-            coverage,
-        })
     }
 
     /// The positions of `user` the reducer could not make exact in `from..=to`.

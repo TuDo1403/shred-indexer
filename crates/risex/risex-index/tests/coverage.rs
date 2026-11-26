@@ -150,30 +150,3 @@ fn a_cursor_outside_the_range_starts_at_the_range_edge_not_beyond_it() {
             .is_empty()
     );
 }
-
-#[test]
-fn a_hash_lookup_carries_the_ranges_txh_covers() {
-    let (_d, index) = open();
-    let hash = B256::repeat_byte(7);
-
-    // Nothing covered: a miss says so, with no ranges.
-    let none = index.tx_candidates_covered(hash).expect("lookup");
-    assert!(none.positions.is_empty());
-    assert!(none.coverage.is_empty());
-
-    let mut b = index.batch();
-    b.txh(&hash, p(10, 4));
-    index
-        .write(b, &[(Table::Txh, 0, 99), (Table::Txh, 200, 299)])
-        .expect("write");
-    let found = index.tx_candidates_covered(hash).expect("found");
-    assert_eq!(found.positions, vec![p(10, 4)]);
-    assert_eq!(found.coverage, vec![(0, 99), (200, 299)]);
-
-    // A hash that is not there: empty, and the ranges tell where "not there" holds.
-    let miss = index
-        .tx_candidates_covered(B256::repeat_byte(8))
-        .expect("miss");
-    assert!(miss.positions.is_empty());
-    assert_eq!(miss.coverage, vec![(0, 99), (200, 299)]);
-}

@@ -357,6 +357,9 @@ fn frame(block: &LoggedBlock) -> Vec<u8> {
     out
 }
 
+/// Where a framed record's block number is: after the length and the check.
+const FRAME_NUMBER: std::ops::Range<usize> = 8..16;
+
 fn header_of_open(file: &[u8]) -> usize {
     // The bytes before the first record: what an empty open segment is.
     open_file(&[]).len().min(file.len())
@@ -382,6 +385,27 @@ fn a_block_numbered_u64_max_followed_by_another_record_is_damage_not_a_panic() {
     fs::create_dir_all(dir.path().join("segments")).unwrap();
     assert!(OpenSegment::open(dir.path(), &meta()).is_err());
     // A reader of the same directory says the same.
+    assert!(Reader::open(dir.path()).is_err());
+}
+
+/// A crash leaves the last record with its length and not its number. The writer cuts it as a torn tail, so
+/// a reader lists the blocks before it, as it would with any other torn tail; a whole record out of
+/// sequence is damage.
+#[test]
+fn a_last_record_torn_in_its_number_ends_the_list_and_a_whole_one_out_of_order_is_damage() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    let mut file = open_file(&(0..3).map(block).collect::<Vec<_>>());
+    let mut torn = frame(&block(3));
+    torn[FRAME_NUMBER].fill(0);
+    file.extend(&torn);
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(0, 2)]);
+    assert!(OpenSegment::open(dir.path(), &meta()).is_ok());
+
+    let mut file = open_file(&(0..3).map(block).collect::<Vec<_>>());
+    file.extend(frame_numbered(9));
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
     assert!(Reader::open(dir.path()).is_err());
 }
 
@@ -550,7 +574,7 @@ fn a_seal_crashed_at_any_step_loses_no_block_and_repeats_none() {
             fs::write(dir.path().join("open.rxl"), open).unwrap();
         }
         if let Some(tmp) = tmp {
-            fs::write(dir.path().join("segments/5-14.rxl.tmp"), tmp).unwrap();
+            fs::write(dir.path().join("segments/5-14.rxl.1-0.tmp"), tmp).unwrap();
         }
         if let Some(done) = done {
             fs::write(dir.path().join("segments/5-14.rxl"), done).unwrap();

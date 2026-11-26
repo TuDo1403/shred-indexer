@@ -74,6 +74,13 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
 /// The shortest header: the magic, format, chain, an empty label and no tracked contract.
 const MIN_HEADER: usize = 4 + 2 + 8 + 1 + 2;
 
+/// Whether the frame at `at..end` of `file` has its check.
+fn whole(file: &File, at: u64, end: u64) -> Result<bool, LogError> {
+    let mut record = vec![0; (end - at) as usize];
+    file.read_exact_at(&mut record, at)?;
+    Ok(keccak256(&record[FRAME..])[..4] == record[4..FRAME])
+}
+
 /// The header and the first and last block of the open file at `path`, from its frames: it reads each record's
 /// length and number, not the record, and checks only the last record, which is the only one a crash can have
 /// torn. (Listing is done on every refresh of a server and the file is up to 150 MB; [`Blocks`] hashes the
@@ -108,25 +115,28 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
         let number = u64::from_le_bytes([
             frame[8], frame[9], frame[10], frame[11], frame[12], frame[13], frame[14], frame[15],
         ]);
-        if number == u64::MAX {
-            return Err(damaged("a record is block u64::MAX"));
-        }
-        if let Some(last) = last
-            && number != last + 1
-        {
-            return Err(damaged(format!("block {number} follows block {last}")));
+        let broken = match last {
+            _ if number == u64::MAX => Some("a record is block u64::MAX".to_string()),
+            Some(last) if number != last + 1 => {
+                Some(format!("block {number} follows block {last}"))
+            }
+            _ => None,
+        };
+        if let Some(why) = broken {
+            // A crash can leave the last record torn with its length written and its number not: that is the
+            // tail the writer cuts, as `scan` reads it, so it ends the list. Anywhere else, or whole, it is damage.
+            if end == size && !whole(&file, pos, end)? {
+                break;
+            }
+            return Err(damaged(why));
         }
         first.get_or_insert(number);
         (before, last, last_at) = (last, Some(number), pos);
         pos = end;
     }
     // The last record is the only one a crash can have torn: its check, or the record is not there.
-    if last.is_some() {
-        let mut record = vec![0; (pos - last_at) as usize];
-        file.read_exact_at(&mut record, last_at)?;
-        if keccak256(&record[FRAME..])[..4] != record[4..FRAME] {
-            last = before;
-        }
+    if last.is_some() && !whole(&file, last_at, pos)? {
+        last = before;
     }
     Ok(first.zip(last).map(|(first, last)| (meta, first, last)))
 }

@@ -198,6 +198,10 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
                 .pre
                 .word(&seeder.ctx.contracts.collateral_manager, slot)
         });
+        let Some(listed) = listed else {
+            seeder.missing.push(NO_SET.to_owned());
+            continue;
+        };
         state.set_token_supported(token, listed);
     }
     if limits.policy {
@@ -208,19 +212,20 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
     }
 }
 
+/// What a missing set location is called, in the seeder's errors and in a mismatch.
+const NO_SET: &str = "supportedTokens has no location in the storage layout";
+
 impl Seeder<'_> {
-    /// Whether the manager's set of supported tokens holds `token`, reading its words through `word`. A word it holds
-    /// no slot of is empty: the contract stops reading a set at its first empty slot, so the pre-state lacks the ones
-    /// past it.
-    fn listed(&self, token: Address, word: impl Fn(U256, &Self) -> Option<U256>) -> bool {
+    /// Whether the manager's set of supported tokens holds `token`, reading its words through `word`; `None` when the
+    /// layout has no such set. A word it holds no slot of is empty: the contract stops reading a set at its first
+    /// empty slot, so the pre-state lacks the ones past it.
+    fn listed(&self, token: Address, word: impl Fn(U256, &Self) -> Option<U256>) -> Option<bool> {
         let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
-        let Some(set) = crate::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path) else {
-            return false;
-        };
+        let set = crate::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path)?;
         address_set_contains(set.slot, token, |slot| {
             Ok::<_, std::convert::Infallible>(word(slot, self).unwrap_or_default())
         })
-        .unwrap_or_default()
+        .ok()
     }
 }
 
@@ -244,6 +249,16 @@ pub(super) fn check_listings(
             let before = seeder.pre.word(&manager, slot).unwrap_or_default();
             Some(word_after(&manager, slot, before, post))
         });
+        let Some(stored) = stored else {
+            found.push(Mismatch {
+                tx,
+                field: "token.supported".to_owned(),
+                key: format!("token {token}"),
+                expected: NO_SET.to_owned(),
+                got: "not checked".to_owned(),
+            });
+            continue;
+        };
         compared += 1;
         let held = state.token_supported(token);
         if held != Some(stored) {

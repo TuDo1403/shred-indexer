@@ -470,12 +470,12 @@ impl State {
                 self.collateral_token_listed(e.token, e.isSupported)
             }
             Ev::PolicyUpdated(e) if *emitter == c.collateral_limit_keeper => {
-                self.limits.policy = Policy {
+                self.set_limit_policy(Policy {
                     token_cap_bps: e.policy.tokenCapBps,
                     global_cap_bps: e.policy.globalCapBps,
                     token_window_blocks: e.policy.tokenWindowBlocks,
                     global_window_blocks: e.policy.globalWindowBlocks,
-                };
+                });
                 Ok(Applied::Changed)
             }
             Ev::LimitsSynced(e) if *emitter == c.collateral_limit_keeper => {
@@ -549,7 +549,6 @@ impl State {
                         .map_err(|_| MathError::Overflow)?,
                 };
                 self.market_mut_or_err(e.marketId)?.funding = funding;
-                self.touch_market(e.marketId);
                 Ok(Applied::Changed)
             }
             Ev::SetDividendYield(e) if *emitter == c.funding => {
@@ -559,7 +558,6 @@ impl State {
                     .accumulated
                     .checked_sub(dividend)
                     .ok_or(MathError::Overflow)?;
-                self.touch_market(e.marketId);
                 Ok(Applied::Changed)
             }
             Ev::AccountRegistered(e) if *emitter == c.account_registry => {
@@ -618,13 +616,16 @@ impl State {
             // carries the cursor itself, moves it afterwards.
             Ev::SnapshotPremiumIndex(e) if *emitter == c.funding => {
                 let start = u32::try_from(e.startTimestamp).map_err(|_| MathError::Overflow)?;
-                match self.markets.get_mut(&e.marketId) {
-                    Some(market) if market.funding.last_updated_at == 0 && start != 0 => {
-                        market.funding.last_updated_at = start;
-                        self.touch_market(e.marketId);
-                        Ok(Applied::Changed)
-                    }
-                    _ => Ok(Applied::Ignored),
+                if start != 0
+                    && self
+                        .markets
+                        .get(&e.marketId)
+                        .is_some_and(|market| market.funding.last_updated_at == 0)
+                {
+                    self.market_mut_or_err(e.marketId)?.funding.last_updated_at = start;
+                    Ok(Applied::Changed)
+                } else {
+                    Ok(Applied::Ignored)
                 }
             }
             // A market the state holds keeps its grid: the stored step size and step price come from the
@@ -858,7 +859,10 @@ impl State {
         Ok(Applied::Changed)
     }
 
+    /// The market to write, reported as touched: the one way an event writes a market's fields, so that a new
+    /// event that writes one is reported without anyone remembering to (see `touched.rs`).
     fn market_mut_or_err(&mut self, id: u16) -> Result<&mut Market, ReduceError> {
+        self.touch_market(id);
         self.markets
             .get_mut(&id)
             .ok_or(ReduceError::UnknownMarket(id))
@@ -875,7 +879,6 @@ impl State {
         market.max_leverage = max_leverage;
         market.maintenance_margin_factor = maintenance_margin_factor;
         market.quote_token = quote_token;
-        self.touch_market(id);
         Ok(Applied::Changed)
     }
 

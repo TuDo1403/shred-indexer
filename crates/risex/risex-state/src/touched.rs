@@ -2,9 +2,10 @@
 //!
 //! A caller that keeps something current from the state (the liquidatable monitor) asks the state to report
 //! while it applies transactions, and drains the lists after each one. The lists are filled where the fields
-//! are written, not per event kind, so that a new event that writes an old field is reported without anyone
-//! remembering to. Reporting too much is allowed and costs the caller a wasted check; reporting too little is
-//! a missed liquidation.
+//! are written, not per event kind (the setters, and `market_mut_or_err` for a market's own fields), so that a
+//! new event that writes an old field is reported without anyone remembering to. Reporting too much is allowed
+//! and costs the caller a wasted check (a fill writes a market's open interest through the map and reports
+//! nothing, which the fold does not read); reporting too little is a missed liquidation.
 
 /// What one transaction may have changed that an account's margin fold reads.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

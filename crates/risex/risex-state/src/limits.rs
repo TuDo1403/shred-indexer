@@ -78,7 +78,8 @@ impl State {
         self.limits.policy = policy;
     }
 
-    /// The manager's global withdrawal bucket, as it was last configured. `None` = unknown: never seeded, or configured in a transaction that holds no `LimitsSynced`.
+    /// The manager's global withdrawal bucket, as it was last configured. `None` = unknown: never seeded, or
+    /// configured in a transaction that holds no `LimitsSynced`.
     pub const fn global_bucket(&self) -> Option<Bucket> {
         self.limits.global
     }

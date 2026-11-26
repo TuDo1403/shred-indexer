@@ -58,6 +58,7 @@ fn a_quantity_is_a_non_negative_integer_or_a_hex_string() {
         r#""7""#,
         r#""0x""#,
         r#""0xzz""#,
+        r#""0x+1""#,
         "null",
         "true",
         "[]",

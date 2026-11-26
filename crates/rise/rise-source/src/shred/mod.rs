@@ -1,32 +1,10 @@
 //! The live shred stream: RISE's per-transaction mini-blocks, delivered over WebSocket before the block seals.
 //!
-//! `wire` and `stream` are copied from the Rust risk bot (`riskbot/src/replica/{wire,stream}.rs` at commit
-//! `f151414`) with their imports changed and, in `stream`, the hold of a first shred for its later copy removed (it
-//! was never turned on), so the two copies can still be diffed against each other.
-//! The workspace's stricter lints are relaxed for them for that reason; do not restyle them here.
+//! `wire` and `stream` began as a copy of the Rust risk bot's replica client; they have diverged and follow the
+//! workspace lints like the rest of the crate.
 
-#[allow(
-    missing_docs,
-    missing_debug_implementations,
-    unreachable_pub,
-    rust_2018_idioms,
-    clippy::all,
-    clippy::pedantic,
-    clippy::nursery,
-    clippy::unwrap_used
-)]
 #[cfg(feature = "shred")]
 mod stream;
-#[allow(
-    missing_docs,
-    missing_debug_implementations,
-    unreachable_pub,
-    rust_2018_idioms,
-    clippy::all,
-    clippy::pedantic,
-    clippy::nursery,
-    clippy::unwrap_used
-)]
 #[doc(hidden)]
 pub mod wire;
 

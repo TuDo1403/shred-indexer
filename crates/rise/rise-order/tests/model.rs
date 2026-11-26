@@ -1,5 +1,5 @@
 //! Every interleaving of shreds, faults and seals over a small chain, against the real `Orderer` and
-//! `Follower` (register rows 71, 72, 73).
+//! `Follower`.
 //!
 //! The chain is fixed: `blocks` blocks of `shreds` shreds, one log-bearing transaction each. A state of the
 //! model is what the real orderer and follower hold after a sequence of actions; `Orderer` is not `Clone`,

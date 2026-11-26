@@ -1,5 +1,5 @@
-//! Shred wire format: only the fields the replica reads (camelCase JSON as the
-//! shred stream and `probe record` deliver it). Quantities arrive as JSON
+//! Shred wire format: only the fields the indexer reads (camelCase JSON as the
+//! shred stream delivers it). Quantities arrive as JSON
 //! numbers or `0x` hex strings.
 
 use std::{
@@ -50,7 +50,9 @@ impl<'de> Visitor<'de> for Quantity {
     }
 
     fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
+        // `from_str_radix` takes a leading `+`, which is not a quantity.
         Ok(s.strip_prefix("0x")
+            .filter(|hex| !hex.starts_with('+'))
             .and_then(|hex| u64::from_str_radix(hex, 16).ok())
             .ok_or_else(|| Value::from(s).to_string()))
     }
@@ -69,7 +71,7 @@ impl<'de> Visitor<'de> for Quantity {
     }
 }
 
-pub(super) fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
+fn quantity<'de, D: Deserializer<'de>, T: TryFrom<u64>>(d: D) -> Result<T, D::Error> {
     let bad = |shown: &dyn fmt::Display| {
         serde::de::Error::custom(format!("not a number or 0x quantity: {shown}"))
     };
@@ -175,11 +177,6 @@ impl RawStorage {
         self.0
     }
 
-    /// The storage back from the text `into_text` gave.
-    pub fn from_text(text: Arc<str>) -> Self {
-        Self(text)
-    }
-
     /// The words one contract's account lists, empty when the shred lists none for it. The other contracts'
     /// words are passed over, not built.
     pub fn words(&self, contract: Address) -> Result<HashMap<U256, U256>, serde_json::Error> {
@@ -214,20 +211,20 @@ impl RawStorage {
 /// `error` set, and `two_pass` classifies it. One shape is taken here that the two passes ignored:
 /// `params` as a one-element array holding the shred (serde reads a struct from a sequence too). The
 /// node does not send it, and it is a shred.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct Frame<S> {
     #[serde(default, deserialize_with = "present")]
     pub error: bool,
     pub params: Params<S>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct Params<S> {
     pub result: S,
 }
 
 /// A [`Shred`] whose `state_changes` are passed over, not built.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShredNoState {
     #[serde(deserialize_with = "quantity")]
@@ -263,7 +260,7 @@ impl From<ShredNoState> for Shred {
 }
 
 /// A [`Shred`] whose `state_changes` are kept as the text they came in.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShredRaw<'a> {
     #[serde(deserialize_with = "quantity")]

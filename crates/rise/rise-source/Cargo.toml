@@ -1,6 +1,6 @@
 [package]
 name = "rise-source"
-description = "Sources of RISEx logs: recorded files, the archive RPC, and the shred stream"
+description = "Sources of chain logs: recorded files, the archive RPC, and the shred stream"
 edition.workspace = true
 publish.workspace = true
 version.workspace = true

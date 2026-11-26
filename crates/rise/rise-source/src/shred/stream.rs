@@ -1,6 +1,5 @@
-//! Long-lived shred stream client (spec section 7 "Gaps"): subscribes to the
-//! node's `shreds` feed, reconnects with capped exponential backoff, and tells
-//! the consumer where the sequence is no longer contiguous so it can resync.
+//! Long-lived shred stream client: subscribes to the node's `shreds` feed, reconnects with capped exponential
+//! backoff, and tells the consumer where the sequence is no longer contiguous so it can resync.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,8 +27,10 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 const BACKOFF_MIN: Duration = Duration::from_millis(250);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 
+/// How the stream connects and what it keeps of each shred.
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
+    /// The node's WebSocket endpoint.
     pub ws_url: Url,
     /// What to do with each shred's `state_changes`: see [`StateChanges`].
     pub state_changes: StateChanges,
@@ -50,7 +51,8 @@ pub enum StateChanges {
 }
 
 impl StreamConfig {
-    pub fn new(ws_url: Url) -> Self {
+    /// A config for `ws_url` that parses everything.
+    pub const fn new(ws_url: Url) -> Self {
         Self {
             ws_url,
             state_changes: StateChanges::Parsed,
@@ -58,6 +60,7 @@ impl StreamConfig {
     }
 }
 
+/// Why a [`StreamItem::Gap`] was sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GapReason {
     /// `shredIdx` repeated out of order or skipped inside a block, or a new block not starting at 0.
@@ -68,10 +71,14 @@ pub enum GapReason {
     Reconnect,
 }
 
+/// What the stream delivers, in order.
 #[derive(Debug)]
 pub enum StreamItem {
+    /// A connection was opened and subscribed.
     Connected,
+    /// One shred.
     Shred {
+        /// The shred.
         shred: Shred,
         /// Taken as the frame was read, before parsing.
         recv: Instant,
@@ -82,13 +89,18 @@ pub enum StreamItem {
     },
     /// Sent before the `Shred` that follows the discontinuity (`next`).
     Gap {
+        /// `(block, shred index)` delivered last, `None` before the first shred.
         after: Option<(u64, u32)>,
+        /// `(block, shred index)` of the shred that follows.
         next: (u64, u32),
+        /// What broke the sequence.
         reason: GapReason,
     },
     /// The connection ended, after `bytes` of text frames in `seconds`.
     Disconnected {
+        /// Text bytes received on the connection.
         bytes: u64,
+        /// How long it was open.
         seconds: u64,
         /// Why, as text: the connect, subscribe or read error, or the silence that ended it. The URL's
         /// credentials and query are not in it.
@@ -96,13 +108,14 @@ pub enum StreamItem {
     },
 }
 
+/// Counters the stream keeps for its consumer to read at any time.
 #[derive(Debug, Default)]
 pub struct StreamStats {
     /// Frames carrying a shred notification that did not parse (or no JSON at all).
     pub malformed: AtomicU64,
     /// Frames carrying a JSON-RPC `error` (for example a rejected subscribe).
     pub rpc_errors: AtomicU64,
-    /// `(block, 0)` frames that repeat the held shred or the one delivered last.
+    /// `(block, 0)` frames that repeat the shred delivered last.
     pub first_copies: AtomicU64,
     /// Of those, the ones whose content is not that of the copy they repeat.
     pub first_copies_differing: AtomicU64,
@@ -135,44 +148,28 @@ async fn reconnect_loop(cfg: &StreamConfig, out: &mpsc::Sender<StreamItem>, stat
     loop {
         let seen_before = feed.seen;
         let sessions_before = feed.sessions;
-        // What the connect said, kept as it passes: the result itself goes on unchanged.
-        let failed = std::sync::Mutex::new(None::<String>);
-        let opened = std::sync::atomic::AtomicBool::new(false);
         // A peer that accepts but stalls the TLS/HTTP upgrade is a failed connect.
-        let connect = tokio_tungstenite::connect_async(cfg.ws_url.as_str());
-        let connect = async {
-            let result = connect.await;
-            match &result {
-                Ok(_) => opened.store(true, Ordering::Relaxed),
-                Err(error) => {
-                    *failed
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(format!("connecting: {error}"));
+        let connect = tokio::time::timeout(
+            HEARTBEAT_TIMEOUT,
+            tokio_tungstenite::connect_async(cfg.ws_url.as_str()),
+        )
+        .await;
+        // Why no session began, when none did.
+        let why = match connect {
+            Ok(Ok((ws, _))) => {
+                if feed.session(ws, stats).await.is_none() {
+                    return;
                 }
+                (feed.sessions == sessions_before)
+                    .then(|| "subscribing: the subscribe message could not be sent".to_owned())
             }
-            result
+            Ok(Err(error)) => Some(format!("connecting: {error}")),
+            Err(_) => Some(format!(
+                "connecting: no answer within {} s",
+                HEARTBEAT_TIMEOUT.as_secs()
+            )),
         };
-        if let Ok(Ok((ws, _))) = tokio::time::timeout(HEARTBEAT_TIMEOUT, connect).await {
-            if feed.session(ws, stats).await.is_none() {
-                return;
-            }
-        }
-        // No session began: the connect failed, timed out, or the subscribe could not be sent.
-        if feed.sessions == sessions_before {
-            let why = failed
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .unwrap_or_else(|| {
-                    if opened.load(Ordering::Relaxed) {
-                        "subscribing: the subscribe message could not be sent".into()
-                    } else {
-                        format!(
-                            "connecting: no answer within {} s",
-                            HEARTBEAT_TIMEOUT.as_secs()
-                        )
-                    }
-                });
+        if let Some(why) = why {
             let reason = feed.hide_secrets(&why);
             if feed.send_disconnected(0, 0, reason).await.is_none() {
                 return;
@@ -207,7 +204,7 @@ struct Feed<'a> {
     ended: Option<String>,
 }
 
-fn key(s: &Shred) -> (u64, u32) {
+const fn key(s: &Shred) -> (u64, u32) {
     (s.block_number, s.shred_idx)
 }
 
@@ -355,8 +352,7 @@ impl<'a> Feed<'a> {
                     self.ended = Some(self.hide_secrets(&format!("reading: {error}")));
                     break;
                 }
-                Ok(_) => break,
-                Err(_) => break,
+                Ok(None) | Err(_) => break,
             }
         }
         self.send(StreamItem::Disconnected {

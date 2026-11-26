@@ -30,7 +30,7 @@ transaction indexes run from 0 without a hole. `FileSource` goes through the sam
 **Shreds.** One task owns the connection: connect within 5 s, subscribe, deadline moved 5 s on at each frame;
 close, error or 5 s of silence goes to backoff (250 ms doubling to 10 s, reset after a connection that delivered a
 shred). A frame is parsed in one pass straight to a `Shred`; one that is not a shred is parsed again only to
-classify it (`malformed`, `rpc_errors`, or nothing). A shred with the key delivered last is dropped; otherwise
+classify it (`malformed`, `rpc_errors`, or nothing), and a shred it finds is delivered without its state text. A shred with the key delivered last is dropped; otherwise
 `classify` gives a `GapReason` (`Reconnect`, `ShredIdx`, `SkippedBlock`) and a `Gap` is sent before the shred.
 
 ## Invariants
@@ -47,9 +47,8 @@ classify it (`malformed`, `rpc_errors`, or nothing). A shred with the key delive
 
 ## Decisions and limits
 
-- **`src/shred/{wire,stream}.rs` are a diffable copy of the risk bot's** (`riskbot/src/replica/` at `f151414`, with
-  imports changed and the hold of a first shred removed), so the workspace lints are relaxed for them and they
-  are not restyled.
+- `src/shred/{wire,stream}.rs` began as a copy of the risk bot's replica client; they have diverged and follow
+  the workspace lints.
 - **The single pass is 13.7 to 7.7 µs a frame, and 3.4 µs without `stateChanges`** (50.5 % of the bytes): the
   binary uses `StateChanges::Skip`, and `Raw` (the text kept, decoded for one contract on demand) for exact marks
   (`docs/audit/2026-11-first-shred-and-queue.md`, section 2). A block's first shred is delivered at once.

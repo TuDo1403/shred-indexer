@@ -1,4 +1,4 @@
-//! Sources of RISEx logs.
+//! Sources of chain logs.
 //!
 //! Every source yields the same shape: a [`Block`] holding the logs of each transaction in chain order.
 //! Consumers never see where a block came from.

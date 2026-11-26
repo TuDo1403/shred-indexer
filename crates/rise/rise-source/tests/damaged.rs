@@ -1,4 +1,4 @@
-//! The recorded envelope and the shred frames on arbitrary and damaged bytes (register rows 82 to 84): they
+//! The recorded envelope and the shred frames on arbitrary and damaged bytes: they
 //! never panic, never reserve more than a small multiple of their input, and what they accept is what was
 //! written. The three ways the stream reads a frame (without the state changes, with them as text, with them
 //! parsed) agree with each other.

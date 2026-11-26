@@ -350,16 +350,34 @@ impl<D: Dapp> History<D> {
     }
 
     /// The state at the end of `target`, replayed from the best start inside `range`, and the block it
-    /// started from.
-    fn reach(&self, range: StateRange, target: u64) -> Result<(End<D::State>, u64), HistoryError> {
-        let mut end = self.start_for(range, target)?;
+    /// started from. With `upto`, the state after the stored transactions of `target` up to that index: the
+    /// replay starts below `target`, goes on through it in the same pass over the log, and the state before
+    /// `target` is the one it keeps for the next query.
+    fn reach(
+        &self,
+        range: StateRange,
+        target: u64,
+        upto: Option<u32>,
+    ) -> Result<(End<D::State>, u64), HistoryError> {
+        let mut end = self.start_for(range, upto.map_or(target, |_| target - 1))?;
         let from = end.block;
         if target > from {
-            // The state is moved into the reducer for the replay and back out of it before it is kept.
+            // The state is moved into the reducer for the replay and back out of it before it is kept. Applied
+            // in part, the last block's state is not the end of a block, and is not kept.
             let mut reducer = D::new(end.state);
             for logged in self.reader.blocks(from + 1, target) {
                 let block = logged?.to_block();
-                if let Some((tx_index, error)) = apply_block(&mut reducer, &block, None) {
+                let part = upto.filter(|_| block.number == target);
+                if part.is_some() && end.block > from {
+                    self.keep(End {
+                        chain_id: end.chain_id,
+                        block: end.block,
+                        hash: end.hash,
+                        timestamp: end.timestamp,
+                        state: reducer.state().clone(),
+                    })?;
+                }
+                if let Some((tx_index, error)) = apply_block(&mut reducer, &block, part) {
                     return Err(HistoryError::Reducer {
                         block: block.number,
                         tx_index,
@@ -371,16 +389,24 @@ impl<D: Dapp> History<D> {
                 end.timestamp = block.timestamp;
             }
             end.state = reducer.into_state();
-            let mut cache = self
-                .cache
-                .lock()
-                .map_err(|_| std::io::Error::other("the cache lock is poisoned"))?;
-            if cache.len() == CACHE {
-                cache.pop_front();
+            if upto.is_none() {
+                self.keep(end.clone())?;
             }
-            cache.push_back(end.clone());
         }
         Ok((end, from))
+    }
+
+    /// Puts `end` in the cache for the next query, dropping the oldest.
+    fn keep(&self, end: End<D::State>) -> Result<(), HistoryError> {
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| std::io::Error::other("the cache lock is poisoned"))?;
+        if cache.len() == CACHE {
+            cache.pop_front();
+        }
+        cache.push_back(end);
+        Ok(())
     }
 
     /// The state after transaction `tx_index` of `block`, or after the whole block when it is `None`.
@@ -399,47 +425,20 @@ impl<D: Dapp> History<D> {
         tx_index: Option<u32>,
     ) -> Result<StateAt<D::State>, HistoryError> {
         let range = self.range_of(block)?;
-        let Some(upto) = tx_index else {
-            let (end, from) = self.reach(range, block)?;
-            return Ok(StateAt {
-                state: end.state,
-                chain_id: end.chain_id,
-                block: end.block,
-                hash: end.hash,
-                timestamp: end.timestamp,
-                tx_index: None,
-                from,
-                replayed: block - from,
-            });
-        };
-        if block == range.anchor {
+        if tx_index.is_some() && block == range.anchor {
             return Err(HistoryError::NoState {
                 block,
                 why: "it is an anchor: only the state at its end exists".to_owned(),
             });
         }
-        let (end, from) = self.reach(range, block - 1)?;
-        let logged = self
-            .reader
-            .blocks(block, block)
-            .next()
-            .ok_or(LogError::Gap { block })??;
-        let logged = logged.to_block();
-        let mut reducer = D::new(end.state);
-        if let Some((tx_index, error)) = apply_block(&mut reducer, &logged, Some(upto)) {
-            return Err(HistoryError::Reducer {
-                block,
-                tx_index,
-                error,
-            });
-        }
+        let (end, from) = self.reach(range, block, tx_index)?;
         Ok(StateAt {
-            state: reducer.into_state(),
+            state: end.state,
             chain_id: end.chain_id,
-            block,
-            hash: logged.hash,
-            timestamp: logged.timestamp,
-            tx_index: Some(upto),
+            block: end.block,
+            hash: end.hash,
+            timestamp: end.timestamp,
+            tx_index,
             from,
             replayed: block - from,
         })

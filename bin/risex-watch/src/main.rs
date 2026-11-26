@@ -88,6 +88,7 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         watcher.seed(mirror.worker().shard());
     }
     let mut lag = Lag::default();
+    let mut changes: Vec<Change> = Vec::new();
     let (mut seen, mut idle_since) = (false, None::<Instant>);
     loop {
         let step = match mirror.step() {
@@ -145,13 +146,11 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                     lag.record(lag_us);
                 }
                 (seen, idle_since) = (true, None);
-                let changes: Vec<Change> = rows
-                    .iter()
-                    .filter_map(|row| match row {
-                        RiskOut::Change { change, .. } => Some(*change),
-                        RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
-                    })
-                    .collect();
+                changes.clear();
+                changes.extend(rows.iter().filter_map(|row| match row {
+                    RiskOut::Change { change, .. } => Some(*change),
+                    RiskOut::Unit { .. } | RiskOut::Bookless { .. } => None,
+                }));
                 let lines = watcher.commit(mirror.worker().shard(), &changes, at);
                 if !lines.is_empty() {
                     for line in &lines {

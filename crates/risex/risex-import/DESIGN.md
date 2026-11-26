@@ -35,18 +35,18 @@ Uses `risex-config`, `risex-layout` (where each field lives, how a struct decode
 `SLOAD` reads the real storage: nothing is deployed or sent, and the reader has no `SSTORE`, call or `CREATE`.
 
 - **Sizing.** 50,000 slots a call, 16 in flight. A call is about 136 million gas (2,100 a cold `SLOAD`, calldata,
-  memory), so a node that caps `eth_call` at 50 million refuses it. A JSON-RPC error is asked once more after a
-  pause; a second refusal ends the pass and halves the size for the rest of the run, down to 1,000, and a refusal
-  at 1,000 turns the route to batches, with one `WARN`. A lost connection or no answer in 60 s is retried and never
-  changes the route. Under 3,200 slots a read goes by batches: one wave, one round trip, which an override call
-  and its spot check (two) cannot beat.
+  memory), so a node that caps `eth_call` at 50 million refuses it. A JSON-RPC error is asked once more after 500 ms;
+  a second refusal ends the pass and halves the size for the rest of the run, down to 1,000, and a refusal at 1,000
+  turns the route to batches, with one `WARN`. The size never grows back: a rate limit that outlasts the pause shrinks
+  the calls for good (a 1.36 M-slot read then goes as 850 calls, not 32). A lost connection or no answer in 60 s is
+  retried and never changes the route. Under 3,200 slots a read goes by batches: one wave, one round trip, which an
+  override call and its spot check (two) cannot beat.
 - **A wrong answer is not used.** The reply must be exactly 32 bytes a slot (not retried: it would come again).
   After each call the first slot, the last and the first two non-zero words are read again by `eth_getStorageAt`
   and must equal. A node that runs the reader over empty storage answers zeros, which that check cannot tell from
   a chunk that is truly zero, so the first two set words of each contract ride at the end of every later call, and
   before the first call of a contract with none its EIP-1967 implementation slot is read and kept as one.
 - **Needs of the node**: overrides at a historical block, bodies of about 1.6 MB, a gas cap above a call's cost.
-  Tests use a fake node that runs the reader in a test-written EVM and misbehaves on demand.
 
 ## Decisions and limits
 

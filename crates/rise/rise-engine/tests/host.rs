@@ -265,6 +265,35 @@ fn a_time_move_extracts_and_a_doubt_is_told_before_the_records() {
     );
 }
 
+/// A thread worker is woken only for a flush that gives it something: a commit after no frame is not sent to it.
+/// The worker of a critical plugin is called directly, where a commit costs no wake, and still gets every one.
+#[test]
+fn a_commit_after_no_frame_is_not_sent_to_a_thread() {
+    for (critical, expected) in [(false, 2), (true, 3)] {
+        let (mut host, mut dapp, log) = if critical {
+            started::<true>(1)
+        } else {
+            started::<false>(1)
+        };
+        tx(&mut dapp, &mut host, 1, 0);
+        // Noted without being applied: nothing is touched, so the extract has no record.
+        let logs = TxLogs {
+            tx_index: 1,
+            tx_hash: B256::ZERO,
+            from: Default::default(),
+            first_log_index: 0,
+            logs: Vec::new(),
+        };
+        host.note_tx(&mut dapp, &logs, false, At { block: 1, tx: 1 }, None);
+        host.finish();
+        let commits = seen(&log)
+            .iter()
+            .filter(|line| line.starts_with("commit"))
+            .count();
+        assert_eq!(commits, expected, "{:?}", seen(&log));
+    }
+}
+
 /// A doubt is one period of the run, however many plugins and workers are told of it.
 #[test]
 fn a_doubt_is_one_period_for_any_number_of_plugins() {

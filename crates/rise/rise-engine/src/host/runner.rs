@@ -66,6 +66,12 @@ struct Remote<W: Worker> {
     health: Health,
     /// The time of a move in this publish, held for the commit that ends it.
     time: Option<(u64, u64)>,
+    /// What the worker was last told that a commit alone would not repeat: whether it was sent a frame since its
+    /// last commit, the doubt that commit carried, and the consumer overflows it had seen. A commit that would
+    /// change none of these is not sent (see `send_to`).
+    sent: bool,
+    suspect: Option<At>,
+    overflows: u64,
 }
 
 /// What a worker thread ends with.
@@ -311,13 +317,30 @@ where
             return;
         }
         let message = match frame {
-            Frame::Commit(at) => ToWorker::Commit {
-                at,
-                flush: cx.flush,
-                suspect: cx.suspect,
-                time: remote.time.take(),
-            },
-            frame => ToWorker::Frame(frame),
+            Frame::Commit(at) => {
+                // A commit after no frame, no time and no change of doubt only wakes the thread to find it has
+                // nothing to say: no plugin acts on a bare commit. Unless a consumer's queue overflowed since:
+                // a worker may be behind, and the commit is what sends its full set.
+                let overflows = self.live.queue_overflows.load(Ordering::Relaxed);
+                if !remote.sent
+                    && remote.time.is_none()
+                    && cx.suspect == remote.suspect
+                    && overflows == remote.overflows
+                {
+                    return;
+                }
+                (remote.sent, remote.suspect, remote.overflows) = (false, cx.suspect, overflows);
+                ToWorker::Commit {
+                    at,
+                    flush: cx.flush,
+                    suspect: cx.suspect,
+                    time: remote.time.take(),
+                }
+            }
+            frame => {
+                remote.sent = true;
+                ToWorker::Frame(frame)
+            }
         };
         match tell(&remote.to, message, self.lossless) {
             Ok(()) => {}
@@ -399,6 +422,9 @@ where
                         continue;
                     }
                     remote.time = None;
+                    // The batch ends in a full set, which carries the doubt and answers any overflow.
+                    remote.suspect = suspect;
+                    remote.sent = false;
                     let batch = ToWorker::Batch {
                         at,
                         suspect,
@@ -523,6 +549,9 @@ where
                 handle,
                 health: Health::Live,
                 time: None,
+                sent: false,
+                suspect: None,
+                overflows: 0,
             }));
         }
         self.queue = Some(queue);
@@ -651,6 +680,8 @@ where
             };
             if remote.to.try_send(batch).is_ok() {
                 remote.health = remote.health.on(Event::Rebuilt);
+                remote.suspect = suspect;
+                remote.sent = false;
                 self.counts.shard_resets += 1;
                 self.live.shard_resets.fetch_add(1, Ordering::Relaxed);
             } else {

@@ -9,9 +9,8 @@
 #![allow(clippy::expect_used)]
 
 mod count;
-mod delist;
+mod extract;
 mod host;
-mod limits;
 
 use std::{
     any::Any,
@@ -20,34 +19,24 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use alloy::{
-    primitives::{Address, B256, Bytes, Log, LogData},
-    sol_types::SolEvent,
-};
+use alloy::primitives::Log;
 use rise_feed::{Mirror, Step, Writer, frame::Frame as Framed};
 use rise_order::Orderer;
-use rise_plugin::{At, Frame as Plugged, Keys, Plugin, TxView};
+use rise_plugin::{At, Frame as Plugged};
 use rise_source::{
-    Block, TxLogs,
+    Block,
     shred::{Frame, Shred, ShredNoState},
 };
-use risex_abi::{
-    RisexEvents::{SettleFundingRate, SnapshotPremiumIndex},
-    ValueUpdate,
-};
-use risex_dapp::Risex;
-use risex_drift::{Drift, DriftRecord};
-use risex_funding::{Funding, FundingRecord};
 use risex_risk::{Publisher, Shard, record};
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
-use risex_stale::{Stale, StaleRecord};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{sweep, unhealthy};
 
 pub use count::{Counting, counts};
-pub use delist::DelistExtract;
+pub use extract::{
+    DelistExtract, DriftExtract, Extract, FundingExtract, LimitsExtract, StaleExtract,
+};
 pub use host::HostPass;
-pub use limits::LimitsExtract;
 
 /// A gate case.
 #[derive(Debug)]
@@ -416,217 +405,6 @@ fn flush_widest() -> Flush {
         shard.apply(frame, &mut changes);
     }
     Flush { state, shard, user }
-}
-
-/// Case 13: the funding plugin noting a snapshot and a settlement of every market and extracting them, again and again over one
-/// state. `setup` runs one round, which grows the plugin's and the output's buffers: what the gate counts is a
-/// plugin in steady state, which allocates nothing.
-#[derive(Debug)]
-pub struct FundingExtract {
-    state: State,
-    funding: Funding,
-    /// One transaction that logged a snapshot and a settlement of every market of the state.
-    tx: TxLogs,
-    touched: Touched,
-    records: Vec<FundingRecord>,
-}
-
-/// Rounds in one pass of an extract case.
-const FUNDING_ROUNDS: usize = 1_000;
-
-impl FundingExtract {
-    /// The start state's plugin, started as a run starts it, with a settlement of each market to note.
-    pub fn new() -> Self {
-        let state = start_state();
-        let mut funding = Funding::default();
-        let mut records = Vec::new();
-        Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut records);
-        let contract: Address = state.contracts().funding;
-        // A premium snapshot of each market, which touches nothing (the common case: one every few seconds for each),
-        // and a settlement, which is noted.
-        let log_of = |signature: B256, market: u16| {
-            let mut word = [0u8; 32];
-            word[30..].copy_from_slice(&market.to_be_bytes());
-            Log {
-                address: contract,
-                data: LogData::new_unchecked(vec![signature, B256::from(word)], Bytes::new()),
-            }
-        };
-        let logs = state
-            .markets()
-            .flat_map(|(market, _)| {
-                [
-                    log_of(SnapshotPremiumIndex::SIGNATURE_HASH, market),
-                    log_of(SettleFundingRate::SIGNATURE_HASH, market),
-                ]
-            })
-            .collect();
-        let mut case = Self {
-            state,
-            funding,
-            tx: TxLogs {
-                tx_index: 0,
-                tx_hash: B256::ZERO,
-                from: Address::ZERO,
-                first_log_index: 0,
-                logs,
-            },
-            touched: Touched::default(),
-            records,
-        };
-        case.round();
-        case
-    }
-
-    /// One transaction noted and extracted: how many records came out.
-    pub fn round(&mut self) -> usize {
-        let view = TxView::<Risex> {
-            at: At::default(),
-            logs: &self.tx,
-            touched: &self.touched,
-            failed: false,
-        };
-        Plugin::<Risex>::note(&mut self.funding, &view);
-        self.records.clear();
-        Plugin::<Risex>::extract(&mut self.funding, &self.state, &mut self.records);
-        black_box(&self.records);
-        self.records.len()
-    }
-
-    /// One pass.
-    pub fn run(&mut self) {
-        for _ in 0..FUNDING_ROUNDS {
-            self.round();
-        }
-    }
-}
-
-impl Default for FundingExtract {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Case 14: the staleness plugin noting a `ValueUpdate` of every feed a market reads and extracting them, again and
-/// again over one state; `setup` runs one round, as for [`FundingExtract`], so that a pass is a plugin in steady state.
-#[derive(Debug)]
-pub struct StaleExtract {
-    state: State,
-    stale: Stale,
-    /// One transaction that logged a `ValueUpdate` of every feed a market of the state reads.
-    tx: TxLogs,
-    touched: Touched,
-    records: Vec<StaleRecord>,
-}
-
-impl StaleExtract {
-    /// The start state's plugin, started as a run starts it, with an update of each feed to note.
-    pub fn new() -> Self {
-        let state = start_state();
-        let mut stale = Stale::from_options(None).expect("the default option is valid");
-        let mut records = Vec::new();
-        Plugin::<Risex>::full(&mut stale, &state, &Keys::all(), &mut records);
-        let logs = records
-            .iter()
-            .filter_map(|record| match record {
-                StaleRecord::Feed { id, .. } => Some(Log {
-                    address: state.contracts().stork,
-                    data: LogData::new_unchecked(
-                        vec![ValueUpdate::SIGNATURE_HASH, *id],
-                        Bytes::new(),
-                    ),
-                }),
-                StaleRecord::Now(_) | StaleRecord::Unwatched(_) => None,
-            })
-            .collect();
-        let mut case = Self {
-            state,
-            stale,
-            tx: TxLogs {
-                tx_index: 0,
-                tx_hash: B256::ZERO,
-                from: Address::ZERO,
-                first_log_index: 0,
-                logs,
-            },
-            touched: Touched::default(),
-            records,
-        };
-        case.round();
-        case
-    }
-
-    /// One transaction noted and extracted: how many records came out.
-    pub fn round(&mut self) -> usize {
-        let view = TxView::<Risex> {
-            at: At::default(),
-            logs: &self.tx,
-            touched: &self.touched,
-            failed: false,
-        };
-        Plugin::<Risex>::note(&mut self.stale, &view);
-        self.records.clear();
-        Plugin::<Risex>::extract(&mut self.stale, &self.state, &mut self.records);
-        black_box(&self.records);
-        self.records.len()
-    }
-
-    /// One pass.
-    pub fn run(&mut self) {
-        for _ in 0..FUNDING_ROUNDS {
-            self.round();
-        }
-    }
-}
-
-impl Default for StaleExtract {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Case 15: the drift plugin at a block's time, extracting every market's prices, again and again over one state.
-/// `setup` runs one round, as for [`FundingExtract`].
-#[derive(Debug)]
-pub struct DriftExtract {
-    state: State,
-    drift: Drift,
-    records: Vec<DriftRecord>,
-}
-
-impl DriftExtract {
-    /// The start state's plugin, with the buffers grown by one round.
-    pub fn new() -> Self {
-        let mut case = Self {
-            state: start_state(),
-            drift: Drift::from_options(None).expect("the default options are valid"),
-            records: Vec::new(),
-        };
-        case.round();
-        case
-    }
-
-    /// One block's time and extract: how many records came out.
-    pub fn round(&mut self) -> usize {
-        Plugin::<Risex>::time(&mut self.drift, 1, self.state.now());
-        self.records.clear();
-        Plugin::<Risex>::extract(&mut self.drift, &self.state, &mut self.records);
-        black_box(&self.records);
-        self.records.len()
-    }
-
-    /// One pass.
-    pub fn run(&mut self) {
-        for _ in 0..FUNDING_ROUNDS {
-            self.round();
-        }
-    }
-}
-
-impl Default for DriftExtract {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 fn downcast<T: 'static>(data: &mut dyn Any) -> &mut T {

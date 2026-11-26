@@ -569,3 +569,11 @@ fn wrong_emitter_is_ignored() {
     }
     assert_eq!(s, before);
 }
+
+#[test]
+fn an_inexact_name_is_its_debug_text() {
+    use risex_state::reduce::Inexact::{IsolatedMakerCredit, RestingGap, TakerFlip};
+    for why in [TakerFlip, IsolatedMakerCredit, RestingGap] {
+        assert_eq!(why.name(), format!("{why:?}"));
+    }
+}

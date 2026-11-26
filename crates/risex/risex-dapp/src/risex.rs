@@ -254,14 +254,20 @@ impl Apply for Risex {
             .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
         self.open_gaps.extend(self.state.take_forgotten());
         for (market, user, why) in self.state.take_inexact() {
-            let reason = format!("{why:?}");
-            *self.inexact_counts.entry(reason.clone()).or_default() += 1;
+            // The key is built once per reason, not once per mark.
+            let reason = why.name();
+            match self.inexact_counts.get_mut(reason) {
+                Some(count) => *count += 1,
+                None => {
+                    self.inexact_counts.insert(reason.to_owned(), 1);
+                }
+            }
             let row = InexactRow {
                 block,
                 tx: tx.tx_hash,
                 market,
                 user,
-                reason,
+                reason: reason.to_owned(),
             };
             push_capped(&mut self.inexact, row);
             if !self.open.contains(&(market, user, why)) {

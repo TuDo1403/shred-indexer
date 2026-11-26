@@ -47,6 +47,18 @@ pub enum Inexact {
     RestingGap,
 }
 
+impl Inexact {
+    /// The variant's name, as `Debug` writes it: the key of a count and the text of a row, without building
+    /// a string for each.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::TakerFlip => "TakerFlip",
+            Self::IsolatedMakerCredit => "IsolatedMakerCredit",
+            Self::RestingGap => "RestingGap",
+        }
+    }
+}
+
 /// What [`State::apply`] did with a log.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Applied {

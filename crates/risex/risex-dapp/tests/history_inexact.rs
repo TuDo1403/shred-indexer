@@ -1,4 +1,4 @@
-//! `apply_block_reporting`: the positions the reducer could not make exact, each with its transaction.
+//! `apply_block_observed`: the positions the reducer could not make exact, each with its transaction.
 #![allow(missing_docs, clippy::unwrap_used)]
 
 use alloy::{
@@ -10,7 +10,7 @@ use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_dapp::{
     Risex,
-    history::{InexactAt, apply_block_reporting},
+    history::{InexactAt, apply_block_observed},
 };
 use risex_state::{
     book::Book,
@@ -98,7 +98,7 @@ fn block() -> Block {
 #[test]
 fn apply_block_reports_inexact_with_its_transaction() {
     let mut s = Risex::new(state());
-    let report = apply_block_reporting(&mut s, &block(), None);
+    let report = apply_block_observed(&mut s, &block(), |_, _| {});
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(
         report.inexact,
@@ -120,18 +120,10 @@ fn apply_block_reports_inexact_with_its_transaction() {
 }
 
 #[test]
-fn upto_limits_what_is_reported() {
-    let mut s = Risex::new(state());
-    let report = apply_block_reporting(&mut s, &block(), Some(5));
-    assert_eq!(report.inexact.len(), 1);
-    assert_eq!(report.inexact[0].tx_index, 3);
-}
-
-#[test]
 fn apply_block_is_unchanged() {
     let (mut plain, mut reporting) = (Risex::new(state()), Risex::new(state()));
     let errors = apply_block(&mut plain, &block(), None);
-    let report = apply_block_reporting(&mut reporting, &block(), None);
+    let report = apply_block_observed(&mut reporting, &block(), |_, _| {});
     assert_eq!(errors.as_ref(), report.errors.first());
     assert_eq!(plain.state, reporting.state);
     // The reports are not part of the state: both forms take them off it.

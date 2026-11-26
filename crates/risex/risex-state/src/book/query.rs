@@ -175,6 +175,13 @@ impl Book {
         self.projected_chunks_in(user).map(<[_]>::to_vec)
     }
 
+    ///
+    /// The view is dropped and rebuilt, not kept right by each change as the order totals are. A chunk's place
+    /// in the dispatch order depends on the whole walk (it takes steps from each segment of a level in FIFO
+    /// order, across makers), so one changed order or segment can move other makers' chunks, and keeping the
+    /// view right would be running the walk. A rebuild runs it once over the levels that have a pending
+    /// segment, and a book nobody asks pays nothing.
+    ///
     /// [`Self::projected_chunks`] borrowed from the view: no copy of the chunks, `&[]` for a user with none.
     pub fn projected_chunks_in(&self, user: u32) -> Result<&[ProjectedChunk], BookError> {
         match self.pending.get_or_build(|| {

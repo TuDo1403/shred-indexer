@@ -64,6 +64,11 @@ pub(crate) struct Limits {
     pub(crate) global: Option<Bucket>,
     /// The first `ConfigUpdated` of the transaction being reduced. The event does not name its bucket: a `sync()`
     /// emits the global bucket's first and then each token's, and `LimitsSynced` closes it. Transaction-scoped.
+    ///
+    /// A residual: an admin's `configure*RateLimit` batched (a multicall) before a `sync()` in one transaction
+    /// is the first `ConfigUpdated`, so the sync's global bucket is taken to be the admin's. `LimitsSynced`'s TVL
+    /// check does not catch it, since the TVL is the same. It has not been seen on chain; the next sync, or a
+    /// seed, replaces the bucket.
     pub(crate) pending: Option<Bucket>,
 }
 

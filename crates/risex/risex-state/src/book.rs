@@ -294,6 +294,10 @@ impl Book {
 
     /// Seeding, for the importer and tests: places the level and its orders as given. Every non-zero entry
     /// must have an order with that tick, that `seq_id` and a non-zero weight, and every order an entry.
+    ///
+    /// A limit: a `segment_offset` equal to the head segment's size is accepted, and only one past it is
+    /// refused. That leaves a head segment with no step left to walk; the seed does not check that the
+    /// contract can be in that state, so an importer that reads one has read it from storage as it is.
     pub fn seed_level(
         &mut self,
         tick: u32,

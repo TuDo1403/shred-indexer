@@ -7,7 +7,7 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use alloy::primitives::B256;
@@ -189,6 +189,17 @@ fn started_with<const C: bool, const R: bool>(batch: usize) -> (Host<Counter>, C
 }
 
 fn tx(dapp: &mut Counter, host: &mut Host<Counter>, block: u64, index: u32) {
+    tx_received(dapp, host, block, index, None);
+}
+
+/// A transaction of a shred that arrived at `received`.
+fn tx_received(
+    dapp: &mut Counter,
+    host: &mut Host<Counter>,
+    block: u64,
+    index: u32,
+    received: Option<Instant>,
+) {
     let logs = TxLogs {
         tx_index: index,
         tx_hash: B256::ZERO,
@@ -198,7 +209,7 @@ fn tx(dapp: &mut Counter, host: &mut Host<Counter>, block: u64, index: u32) {
     };
     host.before_tx(dapp, block);
     dapp.apply(block, 0, &logs, None);
-    host.note_tx(dapp, &logs, false, At { block, tx: index }, None);
+    host.note_tx(dapp, &logs, false, At { block, tx: index }, received);
 }
 
 fn seen(seen: &Seen) -> Vec<String> {
@@ -485,6 +496,56 @@ fn a_dead_worker_is_reported_and_ends_the_run_only_for_a_critical_plugin() {
         assert_eq!(report.panicked, 1);
         assert!(!report.healthy());
     }
+}
+
+/// A worker far behind a fast one still gives its flushes their verdict: the ring that keeps them is as deep as the
+/// deepest worker queue, so a flush is not taken before the slowest worker could end it. Worker 1 is held while the
+/// loop numbers three times 1,024 flushes, half of them for it alone; none is measured short or missed.
+#[test]
+fn a_worker_far_behind_does_not_shorten_or_lose_a_verdict() {
+    const FLUSHES: u32 = 3 * 1024;
+    let hold = Arc::new(Mutex::new(()));
+    let held = hold.lock().unwrap();
+    let plugin = Toy::<false> {
+        touched: false,
+        seen: Seen::default(),
+    };
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(
+        plugin,
+        SlotOptions {
+            worker_queue: 4 * FLUSHES as usize,
+            worker_hold: Some((Arc::clone(&hold), Some(1))),
+            ..options(2)
+        },
+    );
+    let mut host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: false,
+            partition: Partition::default(),
+        },
+        &mut dapp,
+    )
+    .unwrap();
+    for index in 0..FLUSHES {
+        tx_received(&mut dapp, &mut host, 1, index, Some(Instant::now()));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    let report = host.finish();
+    assert_eq!(report.shard_overflows, 0, "the queue held every frame");
+    assert_eq!(report.shred_to_verdict.count, u64::from(FLUSHES));
+    assert_eq!(report.late_verdicts, 0);
+    // Half the flushes were for the held worker alone: they ended after the wait.
+    assert!(
+        report.shred_to_verdict.p99_us >= 200_000,
+        "{:?}",
+        report.shred_to_verdict
+    );
 }
 
 /// Every plugin has its counters of drops filed from the start, the critical one too, at 0: the metrics have a series

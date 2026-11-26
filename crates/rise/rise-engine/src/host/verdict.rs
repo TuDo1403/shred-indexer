@@ -4,8 +4,14 @@
 //! The loop gives a flush a number and files its shred's arrival under it ([`Verdicts::begin`]); each worker
 //! that checks something for the flush files the end of its delivery ([`Verdicts::end`]); the flush's verdict
 //! is the latest end minus the arrival, and it is taken into a [`Histogram`] when the loop reuses the cell, or
-//! at the end of the run. A worker more than `CELLS` flushes behind finds its cell refiled and adds nothing: its
-//! flush is not measured, which only a worker that far behind (and so about to be rebuilt) would cause.
+//! at the end of the run.
+//!
+//! The ring is as deep as the deepest worker queue (two more): a worker's queue holds that many commits, so a
+//! worker that has not dropped a message (and been rebuilt) ends a flush before the loop numbers one that reuses
+//! its cell. Were the ring shallower, the slowest worker's end would find its cell refiled and the flush would be
+//! measured at the end of a fast worker instead: the verdict would read low exactly when a worker is slow. An end
+//! that does find its cell refiled is counted ([`Verdicts::late`]): a worker rebuilt after it fell behind still
+//! has old commits queued, and the count says how many verdicts may have been left out.
 
 use std::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -13,8 +19,6 @@ use std::{
 };
 
 use crate::latency::Histogram;
-
-const CELLS: usize = 1024;
 
 /// One flush: its number (0 is no flush), its shred's arrival and the latest end of a delivery, both in
 /// nanoseconds since [`Verdicts`]' origin (an end of 0 is none yet).
@@ -30,24 +34,38 @@ struct Cell {
 pub struct Verdicts {
     origin: Instant,
     cells: Box<[Cell]>,
+    /// Ends that found their flush's cell refiled.
+    late: AtomicU64,
 }
 
+/// One cell: what a `Live` has until the host sizes the ring.
 impl Default for Verdicts {
     fn default() -> Self {
-        Self {
-            origin: Instant::now(),
-            cells: (0..CELLS).map(|_| Cell::default()).collect(),
-        }
+        Self::new(1)
     }
 }
 
 impl Verdicts {
+    /// A ring for workers whose queues hold `queue` messages at most.
+    pub fn new(queue: usize) -> Self {
+        Self {
+            origin: Instant::now(),
+            cells: (0..queue + 2).map(|_| Cell::default()).collect(),
+            late: AtomicU64::new(0),
+        }
+    }
+
+    /// How many ends found their flush's cell refiled.
+    pub fn late(&self) -> u64 {
+        self.late.load(Relaxed)
+    }
+
     fn nanos(&self, at: Instant) -> u64 {
         at.saturating_duration_since(self.origin).as_nanos() as u64
     }
 
     fn cell(&self, flush: u64) -> &Cell {
-        &self.cells[flush as usize % CELLS]
+        &self.cells[flush as usize % self.cells.len()]
     }
 
     /// Flush number `flush` (from 1, counting up) had a shred that arrived at `received`. Takes into `into` the
@@ -65,6 +83,8 @@ impl Verdicts {
         let cell = self.cell(flush);
         if cell.flush.load(Relaxed) == flush {
             cell.end.fetch_max(self.nanos(at), Relaxed);
+        } else {
+            self.late.fetch_add(1, Relaxed);
         }
     }
 
@@ -91,12 +111,13 @@ fn take(cell: &Cell, into: &mut Histogram) {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{CELLS, Verdicts};
+    use super::Verdicts;
     use crate::latency::Histogram;
 
     #[test]
     fn a_flush_is_the_latest_end_and_a_reused_cell_is_taken_once() {
-        let verdicts = Verdicts::default();
+        let verdicts = Verdicts::new(2);
+        let cells = verdicts.cells.len() as u64;
         let mut taken = Histogram::default();
         let t = Instant::now();
         let ms = |n| t + Duration::from_millis(n);
@@ -107,9 +128,10 @@ mod tests {
         verdicts.begin(2, ms(1), &mut taken);
         assert_eq!(taken.summary().count, 0);
         // The cell of flush 1 is reused: its verdict is taken, and a worker late for it adds nothing.
-        verdicts.begin(1 + CELLS as u64, ms(40), &mut taken);
+        verdicts.begin(1 + cells, ms(40), &mut taken);
         verdicts.end(1, ms(900));
-        verdicts.end(1 + CELLS as u64, ms(45));
+        assert_eq!(verdicts.late(), 1);
+        verdicts.end(1 + cells, ms(45));
         verdicts.drain(&mut taken);
         let summary = taken.summary();
         assert_eq!(summary.count, 2);

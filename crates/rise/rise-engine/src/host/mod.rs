@@ -163,6 +163,8 @@ impl ConsumerReport {
 pub trait Hosted<D: Dapp>: Send + 'static {
     /// Whether the run must stop rather than go on without the plugin's workers.
     fn critical(&self) -> bool;
+    /// How many messages a worker's queue holds.
+    fn worker_queue(&self) -> usize;
     /// The file of the plugin's feed and the run its writer began, when it has one.
     fn feed(&self) -> Option<(PathBuf, u64)>;
     /// The same with the full set written beside it, when the plugin has one.
@@ -272,6 +274,10 @@ pub struct HostReport {
     /// shred: the end to end time. Only the workers the flush gave updates are waited for. Not taken for a
     /// worker that is rebuilt.
     pub shred_to_verdict: Summary,
+    /// Ends of a delivery that came after the ring had taken the flush's verdict (a worker rebuilt after it fell
+    /// behind still had commits queued): so many verdicts may read short. Absent when none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub late_verdicts: u64,
     /// Frames written to the feed, and their words: absent from the report when there is no feed.
     #[serde(skip_serializing_if = "is_zero")]
     pub feed_frames: u64,
@@ -336,8 +342,11 @@ impl<D: Dapp> Host<D> {
         options: &HostOptions,
         d: &mut D,
     ) -> eyre::Result<Self> {
+        // The verdict ring, once: as deep as the deepest worker queue (see `verdict`).
+        let deepest = plugins.iter().map(|p| p.worker_queue()).max().unwrap_or(0);
         let live = Arc::new(Live {
             feed: plugins.iter().any(|plugin| plugin.feed().is_some()),
+            verdicts: Verdicts::new(deepest),
             ..Live::default()
         });
         let effects = Arc::new(Dispatch::new(
@@ -688,6 +697,7 @@ impl<D: Dapp> Host<D> {
         report.check = check.summary();
         self.live.verdicts.drain(&mut self.verdict);
         report.shred_to_verdict = self.verdict.summary();
+        report.late_verdicts = self.live.verdicts.late();
         (report, failed)
     }
 }

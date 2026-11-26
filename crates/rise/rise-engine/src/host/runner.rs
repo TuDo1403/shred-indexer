@@ -380,6 +380,10 @@ where
         P::CRITICAL
     }
 
+    fn worker_queue(&self) -> usize {
+        self.options.worker_queue
+    }
+
     fn feed(&self) -> Option<(PathBuf, u64)> {
         let (path, run) = self.tap.as_ref()?.file()?;
         Some((path.to_path_buf(), run))

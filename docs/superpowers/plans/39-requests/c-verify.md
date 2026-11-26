@@ -1,0 +1,36 @@
+# Requests from c-verify (`bin/risex-audit`, `risex-gate`, `risex-testkit`, `scripts/`), round 1
+
+1. **`crates/rise/rise-source` (c-ingest): delete `Shred::state_changes`, `AccountChange` (make it private) and
+   `ShredNoState`.** `risex-audit shreds check` no longer reads either: it reads the frame as `Frame<ShredRaw>` and the
+   words through `RawStorage::words` and `risex_dapp::shred_words` (f463cd4). The remaining users are in the crate
+   itself and in literals: `rise-source/tests/damaged.rs` and `tests/shred_wire.rs` (they compare the two decoders),
+   `benches/shred_parse.rs`, `rise-order/tests/common/mod.rs`, `bin/risex-indexer/tests/trust_model.rs` and
+   `risex-testkit/src/lib.rs:144` (`state_changes: Default::default()`, which the testkit's owner then drops). When
+   `ShredNoState` goes the stream's Skip path reads `ShredRaw` and drops the slice, which changes
+   `parse_frames`' counts: `crates/dev/risex-gate/src/lib.rs` (`Frame<ShredNoState>`, one line) follows in the same
+   change, and the gate's table shows the move. Not done here: it changes the live stream's parse and the equivalence
+   tests of the group that owns them. Finding I4 of c-verify, c-ingest's request 1.
+2. **`crates/rise/rise-engine` (c-engine): name `BATCH = 32` and `one_worker()` once.** `bin/risex-indexer/src/plugins.rs:27,67` and
+   `crates/dev/risex-gate/src/host.rs:17-30` each have them; the gate cannot depend on the binary. Put them in
+   `rise_engine::host` (the default batch and the one-worker `SlotOptions`) and both use them. From c-engine's request 3.
+3. **`crates/rise/rise-engine/src/replay.rs:110-148` (c-engine): a function for one block of the replay loop that the gate's
+   `host_shred` can call.** `crates/dev/risex-gate/src/host.rs:110-136` copies the loop, so the case can drift from what it
+   claims to measure. Finding M10.
+4. **`crates/risex/risex-state` (c-reducer): `State::isolated_unknown()` (a public read of the set) and a listing of the
+   oracle's market ids.** `diff-snapshots` (`bin/risex-audit/src/statediff.rs:441-451`) compares the oracle only up to the highest
+   perps market id and does not compare `isolated_unknown`; both need to be read from outside the crate. Finding M6.
+5. **`scripts/check-file-length.sh` (c-verify, after c-reducer's split): drop `reduce.rs` from `ALLOW`.** Left in place:
+   `reduce.rs` is still 1,367 lines. The ledger's request from c-reducer's review.
+6. **`crates/risex/risex-import` and `crates/risex/risex-layout` (c-bootstrap): take the tests that `bin/risex-audit/tests`
+   holds for them** (`import.rs`, `bootstrap.rs`'s `import_state`, most of `layout.rs` and `locate.rs`), and the namespace
+   constants of `risex-layout::fields` (`:13-15`) and `risex-import::ns` become one. Then the audit's re-exports
+   (`lib.rs:6,13`, `resolve.rs:4-7`) become private `use` items. `risex-layout/src/fields.rs:4` says the paths are those
+   `verify` reads; `verify/seed.rs` still builds its own for most fields (position: `Slots::position` is used by `replay`
+   now). Findings I8, R2, R3.
+7. **`.github/workflows` (CI):** `ci.yml:95` says the gate has "ten cases" and it has 18; `gungraun-runner 0.20.0` is
+   hard-coded in `ci.yml:113` and `gate-calibrate.yml:22` and `gate-local.sh` reads it from `Cargo.lock` (do the same);
+   `scripts/check-metrics.sh` and `scripts/check-file-length.sh --self-test` (both have self-tests since this round) are
+   run nowhere. Finding R1.
+8. **`host_shred`'s thresholds (`gate-thresholds.json`) need one `gate-calibrate` run on the CI runner.** The local gate runs
+   arm64 under Valgrind 3.24 and its counts are not comparable with CI's x86_64 (`gate-local.sh`), so the provisional entries
+   (`feed_write`, `feed_read`, `host_shred`, the five extract cases) stay as they are. Findings M1 and the ledger's carried item.

@@ -66,3 +66,10 @@
    first, and then three call sites change (`replay.rs:66` and two in `rise-history`).
 9. **Done** (86a8aa8): the backfill lists with `Reader::open_lenient`, warns each damaged path and what to do if a pass leaves it listed.
    Test: `a_segment_with_a_ruined_head_is_a_gap_and_is_filled_again` (it failed before).
+
+# c-verify round 1: what was done with the entries addressed to `risex-audit`
+
+1. **Done for `history anchor` and `history snapshots`** (the audit's writers of history files; the command is `snapshots`, not
+   `fill`): both take `LOG/LOCK` and are refused with a message while it is held (0201144). Test: `history_writers_are_refused_while_the_live_run_holds_the_directory`.
+- **Reproducible samples (from c-storage's review 2): done** (b0c45d8): `users()` sorts `all`
+  as it sorts `held`, so `--seed` gives the same samples.

@@ -71,3 +71,9 @@
 9. **Done** (f59378d): one `warn!` when `Writer::prefaulted()` is false.
 A. **Done** (e12a70f): a full set with no row is the line `{"block","full":true,"shard","tx"}`, in the keys of a full set's first row;
    documented in `docs/operations.md`. B. **Done** (e12a70f): `monitor.rs` counts the trailing full lines that carry a verdict.
+
+# c-verify round 1: what was done with the entries addressed to `risex-gate`, the testkit and the audit
+
+3. **Done for `crates/dev/risex-gate`** (e1fb640): `lib.rs` and `extract.rs` take `At` from `rise-plugin`. The indexer's tests
+   and benches are c-engine's (done); `benches/state-update` is outside the workspace (not done).
+5. **Nothing to do in the group**: no copy of `Shape`, `shape_of` or `active_users` is left in `risex-testkit` or `risex-gate` (searched).

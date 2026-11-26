@@ -15,3 +15,8 @@
    flush because no `Touched` bit says a manager balance moved (`crates/plugins/risex-limits/src/extract.rs`,
    `record`). If the gate's `limits_extract` shows up against case 18 in a later round, a `Touched` flag for
    collateral-manager balance writes would let it skip. From the c-engine review's requests.
+
+# c-verify round 1: what was done with the entries addressed to `risex-gate`
+
+3. **Not done**: `one_worker()` and `BATCH = 32` are the binary's and the gate's own; the gate cannot depend on the binary, so they are named once in `rise_engine::host`
+   (request 2 of `c-verify.md`).

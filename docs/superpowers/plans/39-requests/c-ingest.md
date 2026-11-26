@@ -32,3 +32,14 @@ is private (N4); one `use` line, no behaviour.
 No entry is addressed to `bin/risex-indexer`, `rise-engine`, `rise-plugin` or the plugins: requests 1 to 4 are for `risex-audit`,
 `risex-dapp`, `risex-gate` and `docs/benchmarking.md`; request 5 is conditional on M11, which c-ingest did not take. The edit to
 `bin/risex-indexer/tests/trust_model.rs` that c-ingest made to compile is in the tree and is not undone.
+
+# c-verify round 1: what was done with the entries addressed to `risex-audit`, `risex-gate` and `docs/benchmarking.md`
+
+1. **Done for `risex-audit`** (f463cd4): `shreds check` reads the frames as `Frame<ShredRaw>`, the words with `RawStorage::words` and
+   the patch's words with `shred_words`. **Not done**: deleting `Shred::state_changes`, `ShredNoState` and the privacy of
+   `AccountChange` is c-ingest's, with the literals in the crate's tests and bench and in three other crates; filed as request 1
+   of `c-verify.md`.
+3. **Not done**: `parse_frames` still reads `Frame<ShredNoState>`; `ShredNoState` exists until request 1 of `c-verify.md` lands, and the case's
+   counts move with it (the stream's Skip path then reads `ShredRaw`).
+4. **Done** (ab99bb5): `shred_parse` is four ways, the `orderer` bench row is gone, `rise-source envelope` is in the table with its
+   figures.

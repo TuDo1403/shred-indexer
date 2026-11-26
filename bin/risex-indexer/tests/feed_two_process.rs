@@ -15,9 +15,9 @@
 mod common;
 
 use common::{after_tx, env, monitor_options, start_monitor};
+use rise_plugin::At;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
-use risex_views::At;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},

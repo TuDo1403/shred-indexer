@@ -14,12 +14,12 @@ use std::{
 use alloy::primitives::B256;
 use criterion::{Criterion, criterion_group, criterion_main};
 use rise_engine::host::Host;
+use rise_plugin::At;
 use rise_source::TxLogs;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_risk::{Risk, RiskWorker, Unit};
 use risex_testkit::{multiplied, replay_state, scale_mark};
-use risex_views::At;
 
 /// The units that are not healthy, over all shards; waits for the shard threads to take what was sent.
 fn units(host: &mut Host<Risex>) -> Vec<Unit> {

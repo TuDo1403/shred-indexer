@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use risex_views::At;
+use rise_plugin::At;
 
 #[test]
 #[ignore = "needs RISEX_MONITOR_LOG, a recorded event log"]

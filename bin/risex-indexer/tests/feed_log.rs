@@ -16,11 +16,11 @@ use rise_feed::{
     Mirror, Reader, Step,
     frame::{Frame, MAX_FRAME, encode},
 };
+use rise_plugin::At;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_risk::{RING_ID, RiskItem, RiskWorker, mirror_worker};
 use risex_testkit::scale_mark;
-use risex_views::At;
 use std::{path::PathBuf, time::Instant};
 
 /// What the ring carried, from a reader of its own.

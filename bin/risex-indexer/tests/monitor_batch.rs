@@ -5,10 +5,10 @@
 mod common;
 
 use common::{monitor_options, start_monitor, units};
+use rise_plugin::At;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_testkit::reference_units;
-use risex_views::At;
 
 fn fixture() -> (Risex, Vec<rise_source::Block>) {
     let (state, blocks) = risex_testkit::replay_fixture(100);

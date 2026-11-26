@@ -12,6 +12,7 @@ use std::{
 
 use common::{after_tx, monitor_options, start_monitor, units};
 use rise_engine::host::{Host, HostReport};
+use rise_plugin::At;
 use rise_plugin::{Keys, Plugin, Route};
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
@@ -19,7 +20,6 @@ use risex_risk::Risk;
 use risex_risk::Unit;
 use risex_state::state::State;
 use risex_testkit::{reference_units, scale_mark};
-use risex_views::At;
 
 /// The replay fixture's state before its first block, and its first `blocks` blocks.
 fn fixture(blocks: usize) -> (Risex, Vec<rise_source::Block>) {

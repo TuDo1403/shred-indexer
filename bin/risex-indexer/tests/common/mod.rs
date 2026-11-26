@@ -472,7 +472,7 @@ pub fn after_tx(
     host: &mut Host<Risex>,
     d: &mut Risex,
     failed: bool,
-    at: risex_views::At,
+    at: rise_plugin::At,
     received: Option<Instant>,
 ) {
     host.note_tx(d, &no_logs(at.tx), failed, at, received);

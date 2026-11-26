@@ -9,11 +9,11 @@ mod common;
 use common::start_monitor;
 use rise_engine::host::Host;
 use rise_feed::{Entry, Reader, frame::Frame};
+use rise_plugin::At;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
 use risex_risk::{RING_ID, RiskItem};
 use risex_testkit::replay_fixture;
-use risex_views::At;
 use std::path::Path;
 
 fn options(path: &Path) -> MonitorOptions {

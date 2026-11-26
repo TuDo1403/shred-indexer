@@ -45,11 +45,15 @@ summarise_round() {
         def bucket($v): if $v < 8 then 1 else pow(2; ($v | log2 | floor) - 3) end;
         def of($label): map(select(.label | startswith($label)));
         . as $runs
-        | ([$runs[] | select(.exit != 0) | "\(.label) exited \(.exit)"]
+        | if ($runs | length) == 0 then "INVALID: no runs (a round left by an aborted bootstrap)" else
+          ([$runs[] | select(.exit != 0) | "\(.label) exited \(.exit)"]
            + [$runs[] | select(report.states_equal != true) | "\(.label) states_equal is not true"]
            + [$runs[] | . as $r | [report.monitor.queue_overflows, report.monitor.shard_overflows, report.reducer_errors,
                                    report.pending_errors, report.fetch_errors, report.snapshot_failures]
                 | map(. // 0) | select(any(. > 0)) | "\($r.label) has an overflow or error counter above 0"]
+           # A metric a build does not report would read as 0 us and look like a gain: the round is not one.
+           + [$runs[] | select(.report != null) | . as $r | $metrics | split(" ")[] | . as $m
+              | select(($r | (stat($m).count // 0)) == 0) | "\($r.label) reports no \($m)"]
            + ([$runs[] | stat("shred_to_verdict").count // stat("shred_to_applied").count // 0] as $n
               | if ($n | min) == 0 or (($n | max) - ($n | min)) / ($n | min) > 0.05
                 then ["sample counts differ by more than 5 %: \($n)"] else [] end)) as $why
@@ -66,6 +70,7 @@ summarise_round() {
            | (($b | add) / ($b | length)) as $mean
            | "verdict \($m) \($p | rtrimstr("_us")) " + (if ($delta | fabs) > 2 * $control and ($delta | fabs) >= bucket($mean)
                                                      then (if $delta < 0 then "lower" else "higher" end) else "none" end))
+        end
     '
 }
 
@@ -181,6 +186,19 @@ self_test() {
     : >"$dir/empty/round-1/head2/report.json"
     expect "$dir/empty" 'INVALID: head2 exited 1' "an empty report"
 
+    # A build whose report lacks a metric reads 0 us at every percentile: the round is invalid, not a gain.
+    for label in base1 base2 head1 head2; do mk "$dir/missing/round-1" $label 0 true 100 200 400 1000; done
+    jq 'del(.monitor.publish)' "$dir/missing/round-1/head1/report.json" >"$dir/missing/x" && mv "$dir/missing/x" "$dir/missing/round-1/head1/report.json"
+    jq 'del(.monitor.publish)' "$dir/missing/round-1/head2/report.json" >"$dir/missing/x" && mv "$dir/missing/x" "$dir/missing/round-1/head2/report.json"
+    expect "$dir/missing" 'INVALID: head1 reports no publish' "a metric missing from the head's report"
+    expect "$dir/missing" 'no valid round' "the missing metric is not a verdict"
+
+    # A round with no runs (an aborted bootstrap) is invalid and does not hide the other rounds.
+    mkdir -p "$dir/norun/round-1"
+    for label in base1 base2 head1 head2; do mk "$dir/norun/round-2" $label 0 true 100 200 400 1000; done
+    expect "$dir/norun" '^INVALID: no runs' "a round with no runs"
+    expect "$dir/norun" 'verdict over 1 valid round' "the other round is still summarised"
+
     # A difference in two valid rounds and none in a third is not shown.
     cp -r "$dir/lower/round-1" "$dir/lower/round-2"
     mk "$dir/lower/round-3" base1 0 true 100 200 400 1000
@@ -275,9 +293,10 @@ run_rounds() {
         # while, so the later rounds wait for it to fall, for up to 30 minutes.
         local limit=0
         ((round > 1)) && limit=1800
-        if ! settle quiet_check "$limit" 30 > >(tee -a "$dir/wait.txt"); then
+        # A pipe, not a process substitution: the script may exit 3 below, and the log must be complete by then.
+        if ! settle quiet_check "$limit" 30 | tee -a "$dir/wait.txt"; then
             if [[ $force == 1 ]]; then
-                echo "FORCED: round ${round} not quiet after ${limit} s" >>"$out/forced.txt"
+                echo "FORCED: round ${round} not quiet after ${limit} s; last check: $(grep '^load' "$dir/wait.txt" | tail -n 1)" >>"$out/forced.txt"
             else
                 echo "refusing to start: the machine or the link is not quiet (use --force to run anyway; it is recorded)" >&2
                 exit 3

@@ -1,7 +1,7 @@
 //! The pending-thread half: the manager's TVL, and the TVL its global bucket was derived from.
 
 use alloy::primitives::{Address, U256};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::LimitsWorker;
@@ -52,27 +52,17 @@ impl Limits {
 }
 
 /// `move_bps=<n>`: the value of the option, and the message that refuses anything else.
-fn move_bps(options: &str) -> Result<u32, String> {
-    let mut found = None;
-    for pair in options.split(',') {
-        let Some((key, value)) = pair.split_once('=') else {
-            return Err(format!("{pair:?} is not move_bps=<basis points>"));
-        };
-        if key != "move_bps" {
-            return Err(format!("unknown option {key:?}: limits takes move_bps"));
-        }
-        let bps = value
-            .parse::<u32>()
-            .ok()
-            .filter(|bps| *bps >= 1)
-            .ok_or_else(|| {
-                format!("move_bps={value:?} is not a whole number of basis points, 1 or more")
-            })?;
-        if found.replace(bps).is_some() {
-            return Err("move_bps is given twice".to_owned());
-        }
-    }
-    found.ok_or_else(|| "move_bps is not given".to_owned())
+fn move_bps(text: &str) -> Result<u32, String> {
+    let value = options(text, "limits", &["move_bps"])?
+        .first()
+        .map_or("", |pair| pair.1);
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|bps| *bps >= 1)
+        .ok_or_else(|| {
+            format!("move_bps={value:?} is not a whole number of basis points, 1 or more")
+        })
 }
 
 /// The record of the state; `None` when the TVL cannot be summed.

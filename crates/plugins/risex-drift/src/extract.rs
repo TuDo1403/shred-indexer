@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use alloy::primitives::U256;
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::DriftWorker;
@@ -46,26 +46,20 @@ pub struct Drift {
 }
 
 impl Drift {
-    /// The plugin for `--plugin drift[:raise_bps=<n>,clear_bps=<m>,blocks=<k>]`: `options` is what followed
+    /// The plugin for `--plugin drift[:raise_bps=<n>,clear_bps=<m>,blocks=<k>]`: `text` is what followed
     /// `drift:`, as typed, each key optional. The message that refuses them names the option.
-    pub fn from_options(options: Option<&str>) -> Result<Self, String> {
+    pub fn from_options(text: Option<&str>) -> Result<Self, String> {
         let (mut raise, mut clear, mut blocks) = (None, None, None);
-        for pair in options.into_iter().flat_map(|options| options.split(',')) {
-            let Some((key, value)) = pair.split_once('=') else {
-                return Err(format!(
-                    "{pair:?} is not key=value: drift takes raise_bps, clear_bps and blocks"
-                ));
-            };
-            let given = match key {
-                "raise_bps" => number(key, value).map(|n| raise.replace(n)),
-                "clear_bps" => number(key, value).map(|n| clear.replace(n)),
-                "blocks" => number(key, value).map(|n| blocks.replace(n)),
-                _ => Err(format!(
-                    "unknown option {key:?}: drift takes raise_bps, clear_bps and blocks"
-                )),
-            }?;
-            if given.is_some() {
-                return Err(format!("{key} is given twice"));
+        let pairs = match text {
+            Some(text) => options(text, "drift", &["raise_bps", "clear_bps", "blocks"])?,
+            None => Vec::new(),
+        };
+        for (key, value) in pairs {
+            let n = number(key, value)?;
+            match key {
+                "raise_bps" => raise = Some(n),
+                "clear_bps" => clear = Some(n),
+                _ => blocks = Some(n),
             }
         }
         let raise_bps = raise.unwrap_or(DEFAULT_RAISE_BPS);

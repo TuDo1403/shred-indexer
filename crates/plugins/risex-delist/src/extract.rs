@@ -1,7 +1,7 @@
 //! The pending-thread half: which markets a lock or a settlement named, and who still holds a position in them.
 
 use alloy::{primitives::Address, sol_types::SolEvent};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
 use risex_abi::RisexEvents::{DelistedPositionSettled, SetMarketLock, Takeover};
 use risex_state::{
     position::{MarginMode, Position},
@@ -59,25 +59,15 @@ impl Delist {
 }
 
 /// `batch=<n>`: the value of the option, and the message that refuses anything else.
-fn batch(options: &str) -> Result<usize, String> {
-    let mut found = None;
-    for pair in options.split(',') {
-        let Some((key, value)) = pair.split_once('=') else {
-            return Err(format!("{pair:?} is not batch=<users>"));
-        };
-        if key != "batch" {
-            return Err(format!("unknown option {key:?}: delist takes batch"));
-        }
-        let users = value
-            .parse::<usize>()
-            .ok()
-            .filter(|users| *users >= 1)
-            .ok_or_else(|| format!("batch={value:?} is not a whole number of users, 1 or more"))?;
-        if found.replace(users).is_some() {
-            return Err("batch is given twice".to_owned());
-        }
-    }
-    found.ok_or_else(|| "batch is not given".to_owned())
+fn batch(text: &str) -> Result<usize, String> {
+    let value = options(text, "delist", &["batch"])?
+        .first()
+        .map_or("", |pair| pair.1);
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|users| *users >= 1)
+        .ok_or_else(|| format!("batch={value:?} is not a whole number of users, 1 or more"))
 }
 
 /// The position `settleDelisted` would close for `user`: the stored one after the maker chunks still pending for him,

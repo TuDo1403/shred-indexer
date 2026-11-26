@@ -1,7 +1,7 @@
 //! The pending-thread half: the balance of one token of each user a transaction touched.
 
 use alloy::primitives::{Address, U256};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
 use risex_state::{state::State, touched::Touched};
 
 use crate::consume::AirdropWorker;
@@ -44,23 +44,13 @@ impl Airdrop {
 }
 
 /// `token=<address>`: the value of the option, and the message that refuses anything else.
-fn token(options: &str) -> Result<Address, String> {
-    let mut found = None;
-    for pair in options.split(',') {
-        let Some((key, value)) = pair.split_once('=') else {
-            return Err(format!("{pair:?} is not token=<address>"));
-        };
-        if key != "token" {
-            return Err(format!("unknown option {key:?}: airdrop takes token"));
-        }
-        let address = value
-            .parse::<Address>()
-            .map_err(|_| format!("token={value:?} is not an address"))?;
-        if found.replace(address).is_some() {
-            return Err("token is given twice".to_owned());
-        }
-    }
-    found.ok_or_else(|| "token is not given".to_owned())
+fn token(text: &str) -> Result<Address, String> {
+    let value = options(text, "airdrop", &["token"])?
+        .first()
+        .map_or("", |pair| pair.1);
+    value
+        .parse::<Address>()
+        .map_err(|_| format!("token={value:?} is not an address"))
 }
 
 /// The record of `user`.

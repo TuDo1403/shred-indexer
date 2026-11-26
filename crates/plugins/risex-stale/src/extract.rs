@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use alloy::{primitives::B256, sol_types::SolEvent};
-use rise_plugin::{Dapp, Keys, Plugin, Route, TxView};
+use rise_plugin::{Dapp, Keys, Plugin, Route, TxView, options};
 use risex_abi::{
     RisexEvents::{PerpsFeedsConfigured, SetMarketLock},
     ValueUpdate,
@@ -91,23 +91,13 @@ impl Stale {
 }
 
 /// `max_age_s=<seconds>`, the only option.
-fn max_age_s(options: &str) -> Result<u64, String> {
-    let mut found = None;
-    for pair in options.split(',') {
-        let Some((key, value)) = pair.split_once('=') else {
-            return Err(format!("{pair:?} is not max_age_s=<seconds>"));
-        };
-        if key != "max_age_s" {
-            return Err(format!("unknown option {key:?}: stale takes max_age_s"));
-        }
-        let seconds = value
-            .parse()
-            .map_err(|_| format!("max_age_s={value:?} is not a whole number of seconds"))?;
-        if found.replace(seconds).is_some() {
-            return Err("max_age_s is given twice".to_owned());
-        }
-    }
-    found.ok_or_else(|| "max_age_s is not given".to_owned())
+fn max_age_s(text: &str) -> Result<u64, String> {
+    let value = options(text, "stale", &["max_age_s"])?
+        .first()
+        .map_or("", |pair| pair.1);
+    value
+        .parse()
+        .map_err(|_| format!("max_age_s={value:?} is not a whole number of seconds"))
 }
 
 /// The record of a feed that a market reads; `None` for any other. A feed no market reads stalls nothing, and Stork

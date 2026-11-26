@@ -11,7 +11,7 @@ use rise_engine::{
     glue::Plugins,
     host::{HostOptions, Hosted, Slot, SlotOptions},
 };
-use rise_plugin::Partition;
+use rise_plugin::{Partition, Plugin};
 use risex_airdrop::Airdrop;
 use risex_dapp::Risex;
 use risex_delist::Delist;
@@ -75,16 +75,24 @@ const fn one_worker() -> SlotOptions {
     }
 }
 
+/// The slot of a plugin that `made` says how it was refused, if it was, named `name`: one worker, the options every
+/// plugin here runs with.
+fn slot<P: Plugin<Risex>>(
+    made: Result<P, String>,
+    name: &str,
+) -> eyre::Result<Box<dyn Hosted<Risex>>>
+where
+    P::Record: Clone,
+{
+    let plugin = made.map_err(|why| eyre::eyre!("{name}: {why}"))?;
+    Ok(Box::new(Slot::<Risex, P>::new(plugin, one_worker())))
+}
+
 /// The funding keeper: one worker, which raises a few intents an hour and writes no rows.
 pub const FUNDING: Entry = Entry {
     name: "funding",
     options: |options| Err(format!("funding takes no options ({options:?})")),
-    build: |_, _| {
-        Ok(Box::new(Slot::<Risex, Funding>::new(
-            Funding::new(),
-            one_worker(),
-        )))
-    },
+    build: |_, _| slot(Ok(Funding::new()), "funding"),
     replay_only: false,
 };
 
@@ -93,10 +101,7 @@ pub const FUNDING: Entry = Entry {
 pub const LIMITS: Entry = Entry {
     name: "limits",
     options: |options| Limits::from_options(Some(options)).map(drop),
-    build: |options, _| {
-        let limits = Limits::from_options(options).map_err(|why| eyre::eyre!("limits: {why}"))?;
-        Ok(Box::new(Slot::<Risex, Limits>::new(limits, one_worker())))
-    },
+    build: |options, _| slot(Limits::from_options(options), "limits"),
     replay_only: false,
 };
 
@@ -104,10 +109,7 @@ pub const LIMITS: Entry = Entry {
 pub const STALE: Entry = Entry {
     name: "stale",
     options: |options| Stale::from_options(Some(options)).map(drop),
-    build: |options, _| {
-        let stale = Stale::from_options(options).map_err(|why| eyre::eyre!("stale: {why}"))?;
-        Ok(Box::new(Slot::<Risex, Stale>::new(stale, one_worker())))
-    },
+    build: |options, _| slot(Stale::from_options(options), "stale"),
     replay_only: false,
 };
 
@@ -115,10 +117,7 @@ pub const STALE: Entry = Entry {
 pub const DRIFT: Entry = Entry {
     name: "drift",
     options: |options| Drift::from_options(Some(options)).map(drop),
-    build: |options, _| {
-        let drift = Drift::from_options(options).map_err(|why| eyre::eyre!("drift: {why}"))?;
-        Ok(Box::new(Slot::<Risex, Drift>::new(drift, one_worker())))
-    },
+    build: |options, _| slot(Drift::from_options(options), "drift"),
     replay_only: false,
 };
 
@@ -126,10 +125,7 @@ pub const DRIFT: Entry = Entry {
 pub const DELIST: Entry = Entry {
     name: "delist",
     options: |options| Delist::from_options(Some(options)).map(drop),
-    build: |options, _| {
-        let delist = Delist::from_options(options).map_err(|why| eyre::eyre!("delist: {why}"))?;
-        Ok(Box::new(Slot::<Risex, Delist>::new(delist, one_worker())))
-    },
+    build: |options, _| slot(Delist::from_options(options), "delist"),
     replay_only: false,
 };
 
@@ -138,11 +134,7 @@ pub const DELIST: Entry = Entry {
 pub const AIRDROP: Entry = Entry {
     name: "airdrop",
     options: |options| Airdrop::from_options(Some(options)).map(drop),
-    build: |options, _| {
-        let airdrop =
-            Airdrop::from_options(options).map_err(|why| eyre::eyre!("airdrop: {why}"))?;
-        Ok(Box::new(Slot::<Risex, Airdrop>::new(airdrop, one_worker())))
-    },
+    build: |options, _| slot(Airdrop::from_options(options), "airdrop"),
     replay_only: true,
 };
 

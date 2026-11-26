@@ -43,29 +43,29 @@ use_self = "warn"
 
 [workspace.dependencies]
 # internal
-risex-abi = { path = "crates/risex/risex-abi" }
-risex-api = { path = "crates/risex/risex-api" }
-risex-config = { path = "crates/risex/risex-config" }
-risex-dapp = { path = "crates/risex/risex-dapp" }
-rise-feed = { path = "crates/rise/rise-feed" }
 rise-engine = { path = "crates/rise/rise-engine" }
+rise-feed = { path = "crates/rise/rise-feed" }
 rise-history = { path = "crates/rise/rise-history" }
-risex-import = { path = "crates/risex/risex-import" }
-risex-index = { path = "crates/risex/risex-index" }
-risex-layout = { path = "crates/risex/risex-layout" }
 rise-log = { path = "crates/rise/rise-log" }
 rise-order = { path = "crates/rise/rise-order" }
 rise-plugin = { path = "crates/rise/rise-plugin" }
 rise-source = { path = "crates/rise/rise-source", default-features = false }
+rise-store = { path = "crates/rise/rise-store" }
+risex-abi = { path = "crates/risex/risex-abi" }
 risex-airdrop = { path = "crates/plugins/risex-airdrop" }
+risex-api = { path = "crates/risex/risex-api" }
+risex-config = { path = "crates/risex/risex-config" }
+risex-dapp = { path = "crates/risex/risex-dapp" }
 risex-delist = { path = "crates/plugins/risex-delist" }
 risex-drift = { path = "crates/plugins/risex-drift" }
 risex-funding = { path = "crates/plugins/risex-funding" }
+risex-import = { path = "crates/risex/risex-import" }
+risex-index = { path = "crates/risex/risex-index" }
+risex-layout = { path = "crates/risex/risex-layout" }
 risex-limits = { path = "crates/plugins/risex-limits" }
 risex-risk = { path = "crates/plugins/risex-risk" }
 risex-stale = { path = "crates/plugins/risex-stale" }
 risex-state = { path = "crates/risex/risex-state" }
-rise-store = { path = "crates/rise/rise-store" }
 risex-testkit = { path = "crates/dev/risex-testkit" }
 risex-views = { path = "crates/risex/risex-views" }
 

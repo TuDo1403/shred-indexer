@@ -420,11 +420,10 @@ impl Book {
             return Err(BookError::Inconsistent("rested order id is already held"));
         }
         let live = |level: &Level| level.entries.iter().filter(|id| **id != 0).count();
-        // A level full of live orders reverts the placement, so no event can ask for it. Live orders are at most
-        // the entries, so a short level skips the count.
+        // A level full of live orders reverts the placement, so no event can ask for it.
         if self
             .level(tick)
-            .is_some_and(|level| level.entries.len() >= MAX_SEQ_ID && live(level) >= MAX_SEQ_ID)
+            .is_some_and(|level| live(level) >= MAX_SEQ_ID)
         {
             return Err(BookError::Inconsistent("rest on a full level"));
         }
@@ -491,12 +490,8 @@ impl Book {
             let (step_size, step_price) = (self.step_size, self.step_price);
             let mut prefix = 0;
             for id in &level.entries {
-                // `prefix` never falls, so no later entry lies below `to`.
-                if prefix >= to {
-                    break;
-                }
                 let end = prefix + weight(&self.orders, *id);
-                if end > prefix && end > from {
+                if end > prefix && end > from && prefix < to {
                     let maker = RestingOrderId(*id);
                     if self.noted.on {
                         self.noted.lists.push(maker.owner());
@@ -709,7 +704,7 @@ impl Book {
     /// segment cursors with it.
     fn reset_if_empty(&mut self, tick: u32) {
         if self.level(tick).is_some_and(|level| {
-            level.entries.iter().all(|id| *id == 0) && weight_sum(&self.orders, level) == 0
+            weight_sum(&self.orders, level) == 0 && level.entries.iter().all(|id| *id == 0)
         }) {
             self.levels.remove(&tick);
         }

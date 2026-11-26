@@ -6,7 +6,8 @@
 #
 # <ref> is checked out in a throwaway git worktree and mounted read-only at /work, always at the same path so
 # cargo's fingerprints hold between runs. The cargo home (registry, git, `gungraun-runner`) and the Linux target
-# dir are named Docker volumes, so a repeat run builds only what changed. The only file written in the repo's
+# dir are named Docker volumes, so a repeat run reuses the registry dependencies; a fresh worktree gives every file a new
+# mtime, so every workspace crate is built again. The only file written in the repo's
 # tree is <out.json>. Needs Docker (OrbStack) and, on the first run, the network. Compare two outputs with
 # `scripts/check-gate.sh <base.json> <head.json> <base>..<head>`.
 set -euo pipefail

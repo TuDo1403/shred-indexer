@@ -68,6 +68,7 @@ JSON
     expect ok "a dev edge" crates/rise rise-a dapp-c '"dev"'
     expect bad "a plugin on the engine" crates/plugins plug-d rise-engine null
     expect ok "a plugin on the dapp" crates/plugins plug-d dapp-c null
+    expect bad "an engine package on a plugin" crates/rise rise-a plug-d null
     expect ok "the dapp on the engine" crates/risex dapp-b rise-engine null
     expect ok "an engine package on an engine package" crates/rise rise-a rise-engine null
 

@@ -110,7 +110,7 @@ impl Publisher {
     }
 
     /// How many users the last transaction passed to [`Publisher::note_touched`] had touched, repeats included.
-    pub const fn last_touched(&self) -> usize {
+    pub(crate) const fn last_touched(&self) -> usize {
         self.last_touched
     }
 

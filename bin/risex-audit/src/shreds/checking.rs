@@ -150,6 +150,10 @@ pub struct CheckReport {
     pub fields_unknown: u64,
     /// Members the layout cannot place.
     pub fields_unlocated: u64,
+    /// Lines of the recording that are not JSON, a cut-short last line excepted: frames that were not checked.
+    pub unparsed: u64,
+    /// Logs of a tracked contract that did not decode, whoever emitted them.
+    pub undecodable: u64,
     /// Slots listed by the shreds, by contract.
     pub slots_listed: BTreeMap<String, u64>,
     /// Slots of the perps or collateral manager that no compared field reaches.
@@ -167,9 +171,16 @@ pub struct CheckReport {
 }
 
 impl CheckReport {
-    /// Whether the command exits non-zero.
+    /// Whether the command exits non-zero: a difference, or anything that left part of the recording unchecked.
     pub const fn failed(&self) -> bool {
-        self.fields_different != 0 || self.fields_unlisted_changed != 0 || self.errors != 0
+        self.fields_different != 0
+            || self.fields_unlisted_changed != 0
+            || self.errors != 0
+            || self.undecodable != 0
+            || self.unparsed != 0
+            || self.fields_unlocated != 0
+            || self.stopped.is_some()
+            || self.fields_compared == 0
     }
 }
 
@@ -500,6 +511,7 @@ impl<'a> Checker<'a> {
     /// The report and the rows so far.
     pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>, State) {
         self.report.marks = self.reducer.inexact_counts.clone();
+        self.report.undecodable = self.reducer.undecodable;
         if let Some(exact) = &self.exact {
             self.report.exact_patched = exact.patched;
             self.report.exact_unpatched = exact.unpatched;
@@ -525,7 +537,37 @@ fn words_of(shred: &Shred, contracts: &Contracts) -> HashMap<(Address, U256), U2
     words
 }
 
-/// Runs `shreds check`. `Ok(false)` when a word differs or a changed field is not listed.
+/// Applies the recorded frames of `text` from the shred `first` on. `Ok(false)` when there is no such shred.
+/// A line that is not JSON is counted, unless it is the last: a recorder stopped mid-write cuts it short. A
+/// shred that does not follow the last ends the run, which is recorded in the report.
+fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyre::Result<bool> {
+    let last_line = text.lines().count().saturating_sub(1);
+    let mut started = false;
+    for (n, line) in text.lines().enumerate() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            checker.report.unparsed += u64::from(n != last_line);
+            continue;
+        };
+        let Some(result) = value.pointer("/params/result") else {
+            continue;
+        };
+        let shred = Shred::deserialize(result)?;
+        if !started {
+            // The first shred applied is the first of the block after the snapshot's.
+            if (shred.block_number, shred.shred_idx) != first {
+                continue;
+            }
+            started = true;
+        }
+        if let Err(error) = checker.shred(&shred) {
+            checker.report.stopped = Some(error.to_string());
+            break;
+        }
+    }
+    Ok(started)
+}
+
+/// Runs `shreds check`: the report says what was found; see [`CheckReport::failed`].
 pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     let emitters = Emitters::load(&args.config)?;
     let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
@@ -541,29 +583,8 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     if args.patch {
         checker = checker.with_exact(Exact::load(&args.roots, &args.layout, contracts)?);
     }
-    let mut started = false;
-    for line in text.lines() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let Some(result) = value.pointer("/params/result") else {
-            continue;
-        };
-        let shred = Shred::deserialize(result)?;
-        if !started {
-            // The first shred applied is the first of the block after the snapshot's.
-            if (shred.block_number, shred.shred_idx) != (header.block + 1, 0) {
-                continue;
-            }
-            started = true;
-        }
-        if let Err(error) = checker.shred(&shred) {
-            checker.report.stopped = Some(error.to_string());
-            break;
-        }
-    }
     ensure!(
-        started,
+        apply_frames(&mut checker, &text, (header.block + 1, 0))?,
         "no shred 0 of block {} in the frames",
         header.block + 1
     );
@@ -605,7 +626,7 @@ mod tests {
     use serde::Deserialize;
     use serde_json::json;
 
-    use super::{Checker, Field, Shred, key};
+    use super::{Checker, Field, Shred, apply_frames, key};
     use crate::{
         ctx::TOKEN,
         layout::Layout,
@@ -684,6 +705,51 @@ mod tests {
             },
         });
         Shred::deserialize(value).unwrap()
+    }
+
+    /// The frame line `record` writes for a shred as `shred` builds it, at `block` and index `idx`.
+    fn frame(words: &[(U256, U256)], block: u64, idx: u32) -> String {
+        let s = shred(words);
+        let mut result = json!({
+            "blockNumber": block, "blockTimestamp": 1_000, "shredIdx": idx, "transactions": [],
+        });
+        if block == 101 && idx == 0 {
+            result["transactions"] = json!([{
+                "transaction": {"hash": format!("0x{}", "11".repeat(32))},
+                "receipt": {"status": "0x1", "logs": s.transactions[0].receipt.logs.iter().map(|l| json!({
+                    "address": l.address, "topics": l.topics, "data": l.data,
+                })).collect::<Vec<_>>()},
+            }]);
+            result["stateChanges"] = json!({
+                format!("{:#x}", contracts().collateral_manager): {"storage": words.iter()
+                    .map(|(slot, word)| (format!("{slot:#x}"), json!(format!("{word:#x}")))).collect::<serde_json::Map<_, _>>()},
+            });
+        }
+        json!({"params": {"result": result}}).to_string()
+    }
+
+    /// A broken recording is not a pass: a frame that is not JSON before the last line, or a shred that does not
+    /// follow, leaves part of it unchecked.
+    #[test]
+    fn a_broken_recording_fails() {
+        let i = inputs();
+        let (slot, word) = alice_balance(&i.0, &i.1);
+        let good = frame(&[(slot, word)], 101, 0);
+        let run = |text: &str| {
+            let mut c = checker(&i);
+            assert!(apply_frames(&mut c, text, (101, 0)).unwrap());
+            c.finish().0
+        };
+        assert!(!run(&format!("{good}\n")).failed());
+        // The recorder was stopped in the middle of its last line.
+        assert!(!run(&format!("{good}\n{{\"params\":{{\"res")).failed());
+        // A garbled line with a frame after it.
+        let report = run(&format!("{good}\nnot json\n{}\n", frame(&[], 101, 1)));
+        assert_eq!(report.unparsed, 1);
+        assert!(report.failed());
+        // A gap in the shred indexes ends the run.
+        let report = run(&format!("{good}\n{}\n", frame(&[], 101, 5)));
+        assert!(report.stopped.is_some() && report.failed());
     }
 
     /// The slot of Alice's balance and the word the reducer holds after the deposit.

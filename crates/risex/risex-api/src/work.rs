@@ -35,7 +35,9 @@ impl Drop for Permit<'_> {
 /// One of the permits for heavy work, held until dropped: what a request that decompresses a segment or
 /// replays state holds while it runs.
 #[derive(Debug)]
-pub struct HeavyGuard<'a>(#[allow(dead_code)] Permit<'a>);
+pub struct HeavyGuard<'a>(
+    #[expect(dead_code, reason = "held for its drop, which gives the permit back")] Permit<'a>,
+);
 
 impl<'a> HeavyGuard<'a> {
     pub(crate) const fn new(permit: Permit<'a>) -> Self {

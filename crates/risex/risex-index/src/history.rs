@@ -216,9 +216,7 @@ impl Index {
     }
 }
 
-/// A write waiting until its block is known to be good. A leg is the large variant; boxing it would cost an
-/// allocation per write for a buffer that is emptied every block.
-#[allow(clippy::large_enum_variant)]
+/// A write waiting until its block is known to be good.
 enum Write {
     Head(u32, Pos, AccountHead),
     Leg(u32, Pos, LegRecord),

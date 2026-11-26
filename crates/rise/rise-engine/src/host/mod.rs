@@ -8,7 +8,7 @@
 //! plugin's consumer, which writes one JSON line per row.
 //!
 //! The host owns what no plugin may decide: the batch (a flush never spans two blocks, and comes before a
-//! seal, a rollback's republish and a time move), [`Trust`] and the frames that tell the workers of a doubt,
+//! seal and a time move; a rollback drops what was noted and republishes from the restored state), [`Trust`] and the frames that tell the workers of a doubt,
 //! the seal order, the rebuild of a worker that fell behind, and the timings.
 
 mod alerts;
@@ -50,8 +50,8 @@ pub use verdict::Verdicts;
 #[derive(Debug, Clone)]
 pub struct HostOptions {
     /// How many transactions are noted before the plugins extract, once for all of them. One extracts after
-    /// every transaction. The loop also flushes when no more transactions are ready, before a seal, before a
-    /// rollback and before the block's time moves, so that a batch is never longer than that.
+    /// every transaction. The loop also flushes when no more transactions are ready, before a seal and before the
+    /// block's time moves, so that a batch is never longer than that. A rollback drops what was noted.
     pub batch: usize,
     /// The directory `intents.jsonl` and `alerts.jsonl` are written under, each when its first line is: the
     /// dry-run executor's and the alert sink's. None: they write no file.
@@ -422,7 +422,7 @@ impl<D: Dapp> Host<D> {
     }
 
     /// Publishes what was noted since the last flush. The loop calls it when no more transactions are ready,
-    /// before a seal, before a rollback and before the block's time moves.
+    /// before a seal and before the block's time moves; not before a rollback, which drops what was noted.
     pub fn flush(&mut self, d: &D) {
         if self.batch.is_empty() {
             return;
@@ -602,7 +602,8 @@ impl<D: Dapp> Host<D> {
     }
 
     /// The first worker whose thread ended, of a plugin the run cannot go on without: its output stopped, and
-    /// nothing brings it back. Of another plugin it is only reported at the end.
+    /// nothing brings it back. Of another plugin the death is counted and logged as it is found (`Live::dead`), and
+    /// the run goes on.
     pub fn dead(&self) -> Option<usize> {
         self.slots
             .iter()

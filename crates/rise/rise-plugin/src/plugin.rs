@@ -91,7 +91,9 @@ pub trait Plugin<D: Dapp>: Send + 'static {
     fn extract(&mut self, s: &D::State, out: &mut Vec<Self::Record>);
     /// Appends the records for the whole state that `keys` owns: a record whose route is `To(k)` only when
     /// `keys.owns(k)`, and every `Route::All` record. A worker that overflowed is sent a reset and this, so
-    /// building only its share keeps the pending thread's cost to that worker's size.
+    /// building only its share keeps the pending thread's cost to that worker's size. It is called for one worker's
+    /// keys while the others go on, and the host calls it straight after an extract, so a plugin may clear what it
+    /// noted since the last one (every worker's): nothing is noted then.
     fn full(&mut self, s: &D::State, keys: &Keys, out: &mut Vec<Self::Record>);
     /// The state was put back to an earlier one: appends what a reader needs to catch up.
     fn rolled_back(&mut self, s: &D::State, out: &mut Vec<Self::Record>) {

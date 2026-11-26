@@ -7,7 +7,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 ## Boundaries
 
 - **Depends on** `rise-plugin`, `rise-source` (feature `shred`), `rise-order`, `rise-log`, `rise-store`,
-  `rise-history`, `alloy` primitives, `tokio`, `serde`, `eyre`, `tracing` (`Cargo.toml`). It knows no dapp and no
+  `rise-history`, `alloy` primitives, `tokio`, `futures-util`, `serde`, `serde_json`, `eyre`, `tracing` (`Cargo.toml`). It knows no dapp and no
   plugin; `scripts/check-layers.sh` enforces it.
 - **The dapp's side** is `Glue<D>` (`src/glue.rs`): the sealed side's checks and reads, which may do I/O, the
   status `figures` and `begin`, which says which plugins the host runs on the pending state.
@@ -40,7 +40,8 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
   side ends it on a cause, the run finishes it. The loop's drain and the health verdict read it; nothing per shred
   or per transaction touches it (`src/phase.rs` tests: every transition as a literal row, the cell against the
   fold; `bin/risex-indexer/tests/status.rs`, `serve.rs`).
-- The host extracts once per batch, never across a block, and before a seal, a rollback's republish and a time move;
+- The host extracts once per batch, never across a block, and before a seal and a time move; a rollback drops what was
+  noted and republishes from the restored state;
   `Health::on` rebuilds a worker that fell behind, a rollback those of a plugin with the default `rolled_back`
   (`RESETS_ON_ROLLBACK`); a condemned run's doubt lasts through rollbacks; only a critical plugin's dead worker ends the
   run; an in-flight intent waits for its deadline; an alert is a line on a transition only (`tests/host.rs`, `monitor_*.rs`).

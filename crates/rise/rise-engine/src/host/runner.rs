@@ -550,7 +550,7 @@ where
             let mut outbox = Outbox::new(P::NAME, index, queue.clone(), Arc::clone(live));
             outbox.lossless = lossless;
             let worker = self.plugin.worker();
-            // The hand-off to a thread costs 10 to 25 us a verdict (`docs/audit/2026-11-liquidatable-monitor.md`),
+            // The hand-off to a thread costs 10 to 25 us a verdict (measured when the monitor was the one plugin),
             // more than the check of the one plugin whose verdict is the product. A critical worker's death ends
             // the run on a thread as it does here, so calling it direct loses no failure semantics.
             if P::CRITICAL && options.workers == 1 {

@@ -177,7 +177,8 @@ impl Stages {
 }
 
 /// Lead times in whole milliseconds, counted per value: a process that runs for weeks keeps the same
-/// 16 KiB. The last bucket also holds everything longer.
+/// 16 KiB. A lead time is read to the millisecond, which `latency::Histogram`'s buckets (up to 12.5 % wide) do not
+/// give. The last bucket also holds everything longer.
 pub(super) struct LeadTimes {
     counts: [u32; Self::BUCKETS],
     total: u64,

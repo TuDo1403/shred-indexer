@@ -141,7 +141,7 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "FEED__SIZE_MB", value_name = "FEED__SIZE_MB", default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
     pub(crate) feed_size_mb: u64,
     /// Keep the index store under `log/index` current on a thread of this process. Off by default: it was not
-    /// shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so the builder runs as a
+    /// shown to leave the live loop alone, so the builder runs as a
     /// second container (`shred-indexer index --log <DATA__DIR>/log`) unless this is turned on.
     #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED", default_value_t = false, action = ArgAction::Set)]
     pub(crate) index_enabled: bool,

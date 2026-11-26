@@ -48,7 +48,7 @@ impl FullSet<Risex> for RiskFull {
 /// How the monitor runs.
 #[derive(Debug, Clone)]
 pub struct MonitorOptions {
-    /// How many shards the accounts are split into, each a thread.
+    /// How many shards the accounts are split into, each a thread; one shard is a direct call on the pending thread.
     pub shards: usize,
     /// Whether a shard re-checks only the accounts a mark move can have changed (the wake filter) and not every holder
     /// of the market that moved (the exact recheck). The units are the same.

@@ -111,7 +111,7 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
 /// so that the loop need not know the monitor. The digest fields of the report are left for the caller.
 #[expect(
     clippy::too_many_lines,
-    reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
+    reason = "long before the limit was set; splitting it is left for a later change"
 )]
 // Eight because where the fetch runs is the caller's choice; a struct for them would only move the same fields.
 #[allow(clippy::too_many_arguments)]

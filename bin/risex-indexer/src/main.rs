@@ -1,7 +1,7 @@
 //! RISEx perps local-state indexer.
 
 /// Parsing blocks and frames allocates heavily; mimalloc is faster at it than the system allocator and
-/// uses less memory (`docs/audit/2026-11-build-and-profile.md`). Set here and not in a library crate, so
+/// uses less memory. Set here and not in a library crate, so
 /// a consumer of the libraries keeps its own.
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -222,9 +222,10 @@ struct RunArgs {
     /// With `--monitor`, where the consumer writes the changes, one JSON line each.
     #[arg(long)]
     monitor_out: Option<PathBuf>,
-    /// With `--monitor`, how many transactions are noted before the accounts they touched are folded, once
-    /// each. One folds after every transaction. The loop also folds when no more transactions are ready,
-    /// before a seal, before a rollback and before the block's time moves.
+    /// How many transactions are noted before the plugins extract what they touched, once for all of them: risk's
+    /// setting, and the batch of every plugin the run has. One extracts after every transaction. The loop also
+    /// extracts when no more transactions are ready, before a seal and before the block's time moves. Taken
+    /// only with risk (`--monitor` or `--plugin risk`): the keepers alone run at 32.
     #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     monitor_batch: u64,
     /// With `--monitor` or `--plugin risk`, also write every update the monitor's publisher emits into a ring in

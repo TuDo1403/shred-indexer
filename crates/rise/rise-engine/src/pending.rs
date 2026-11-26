@@ -15,7 +15,7 @@ use std::{
 };
 
 use crate::{
-    glue::{Figures, Glue},
+    glue::Glue,
     host::{Host, HostReport},
     phase::Event,
     progress::Progress,
@@ -123,18 +123,13 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                 // The only thing done for a reader, and only at the tick: nothing is added per step.
                 Step::Tick(drive) => {
                     if let Some(readers) = &readers {
-                        let Figures {
-                            markets,
-                            markets_without_mark,
-                        } = glue.figures(reducer.state());
                         readers.tick(Ticked {
                             at: Instant::now(),
                             drive: *drive,
                             sealed_backlog: to.max_capacity() - to.capacity(),
                             sealed_backlog_max,
                             pending_errors,
-                            markets,
-                            markets_without_mark,
+                            figures: glue.figures(reducer.state()),
                             monitor_dead: monitor.as_ref().and_then(Host::dead),
                         });
                     }

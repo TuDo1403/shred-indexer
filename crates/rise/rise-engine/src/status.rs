@@ -16,7 +16,7 @@ use rise_log::LogStats;
 use rise_plugin::Severity;
 use rise_source::shred::StreamStats;
 
-use crate::{glue::Audit, live::Live, phase::Phase, progress::Progress};
+use crate::{glue::Gauge, live::Live, phase::Phase, progress::Progress};
 
 use crate::drive::DriveTick;
 
@@ -71,10 +71,8 @@ pub struct Ticked {
     pub sealed_backlog_max: u64,
     /// Transactions a shred carried that pending could not apply.
     pub pending_errors: u64,
-    /// Markets the state holds, and those among them with no usable mark.
-    pub markets: u32,
-    /// Of those, markets with no usable mark.
-    pub markets_without_mark: u32,
+    /// The dapp's gauges of the pending state (`Glue::figures`).
+    pub figures: Vec<Gauge>,
     /// The monitor shard whose thread ended, if one did.
     pub monitor_dead: Option<usize>,
 }
@@ -84,11 +82,9 @@ pub struct Ticked {
 pub struct SealedCounters {
     /// Periodic snapshot writes that ended in error.
     pub snapshot_failures: AtomicU64,
-    /// Accounts whose margin balance is below zero (`below_zero`), and with a verdict that is `Unknown`, in the last state the
-    /// periodic snapshot copied; and the block that state is of, 0 until the first copy is checked.
-    pub negative_equity: AtomicU64,
-    /// Accounts whose verdict is unknown in the last checked state.
-    pub unknown: AtomicU64,
+    /// The dapp's gauges of the last state the periodic snapshot copied (`Glue::audit`), none before the first
+    /// copy is checked; and the block that state is of, 0 until then.
+    pub audit: Mutex<Vec<Gauge>>,
     /// The block they were counted at.
     pub checked_block: AtomicU64,
     /// Full sets written beside the feed's ring, writes skipped because the one before still ran, writes that
@@ -166,11 +162,9 @@ pub struct Snapshot {
     pub log: Option<LogStats>,
     /// Periodic snapshot writes that failed.
     pub snapshot_failures: u64,
-    /// Accounts whose margin balance is below zero in the last checked state.
-    pub negative_equity: u64,
-    /// Accounts whose verdict is unknown in the last checked state.
-    pub unknown: u64,
-    /// The block the two above were counted at; 0 while no state was checked yet.
+    /// The dapp's gauges of the last checked state; none while no state was checked yet.
+    pub audit: Vec<Gauge>,
+    /// The block they were counted at; 0 while no state was checked yet.
     pub checked_block: u64,
     /// Full sets written beside the feed's ring; 0 without a feed.
     pub feed_full_written: u64,
@@ -207,9 +201,10 @@ pub struct ServiceFigures {
 
 impl SealedCounters {
     /// Leaves the result of an audit of a state as of `block`.
-    pub fn checked(&self, audit: Audit, block: u64) {
-        self.negative_equity.store(audit.negative_equity, Relaxed);
-        self.unknown.store(audit.unknown, Relaxed);
+    pub fn checked(&self, audit: Vec<Gauge>, block: u64) {
+        if let Ok(mut held) = self.audit.lock() {
+            *held = audit;
+        }
         self.checked_block.store(block, Relaxed);
     }
 }
@@ -369,8 +364,12 @@ impl Status {
                 .progress
                 .get()
                 .map_or(Phase::Starting, |p| p.phase().get()),
-            negative_equity: self.sealed.negative_equity.load(Relaxed),
-            unknown: self.sealed.unknown.load(Relaxed),
+            audit: self
+                .sealed
+                .audit
+                .lock()
+                .map(|held| held.clone())
+                .unwrap_or_default(),
             checked_block: self.sealed.checked_block.load(Relaxed),
         }
     }
@@ -403,8 +402,7 @@ mod tests {
             sealed_backlog: 0,
             sealed_backlog_max: 0,
             pending_errors: 0,
-            markets: 0,
-            markets_without_mark: 0,
+            figures: Vec::new(),
             monitor_dead: None,
         }
     }

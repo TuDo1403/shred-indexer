@@ -253,6 +253,11 @@ pub trait Engine {
     /// The contracts labels of the event log's segments that carry state for the dapp.
     fn history_labels(&self) -> &'static [&'static str];
 
+    /// How the dapp's state is imported, for the message of a start with nothing to start from: ` with ...`.
+    fn import_hint(&self) -> &'static str {
+        ""
+    }
+
     /// The directory in the log directory that is derived data, not state (see [`DataDir::is_empty`]).
     fn derived_dir(&self) -> &str;
 
@@ -275,12 +280,14 @@ async fn decide<E: Engine>(
     policy: Policy,
 ) -> eyre::Result<(Option<Start<<E::Dapp as Dapp>::State>>, Begin)> {
     let (own, log) = (data.snapshot(), data.log());
-    let labels = engine.history_labels();
+    let (labels, import) = (engine.history_labels(), engine.import_hint());
     let (found, other) = {
         let (own, log) = (own.clone(), log.clone());
-        tokio::task::spawn_blocking(move || locate::<E::Dapp>(Some(&own), Some(&log), labels))
-            .await
-            .wrap_err("choosing the starting state")??
+        tokio::task::spawn_blocking(move || {
+            locate::<E::Dapp>(Some(&own), Some(&log), labels, import)
+        })
+        .await
+        .wrap_err("choosing the starting state")??
     };
     let stops = Coverage::load(&log)
         .wrap_err("reading the recorded stops")?

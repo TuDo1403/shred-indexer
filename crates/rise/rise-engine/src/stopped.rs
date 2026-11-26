@@ -12,6 +12,6 @@ pub struct Stopped {
     pub tx_index: u32,
     /// The transaction.
     pub tx_hash: B256,
-    /// The reducer error, the log that did not decode, or the grid that was not confirmed.
+    /// The reducer error, the log that did not decode, or whatever else the dapp's `Glue::causes` named.
     pub cause: String,
 }

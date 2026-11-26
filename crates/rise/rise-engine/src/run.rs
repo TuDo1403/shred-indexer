@@ -3,7 +3,7 @@
 //!
 //! A state that can no longer be trusted is not followed further and not saved: by default the run stops
 //! on the first reducer error of the sealed side, on a log of a tracked contract that does not decode (how
-//! a contract upgrade shows), and on a market opened on a grid the order book does not store. Re-seeding
+//! a contract upgrade shows), and on whatever else the dapp's `Glue::causes` names. Re-seeding
 //! is a fresh bootstrap by whoever supervises the process. [`OnError::Continue`] records and goes on,
 //! for a verification run that has to see everything that goes wrong.
 

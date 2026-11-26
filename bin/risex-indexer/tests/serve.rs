@@ -46,8 +46,7 @@ fn ticked(edit: impl FnOnce(&mut Ticked)) -> Ticked {
         sealed_backlog: 0,
         sealed_backlog_max: 0,
         pending_errors: 0,
-        markets: 1,
-        markets_without_mark: 0,
+        figures: Vec::new(),
         monitor_dead: None,
     };
     edit(&mut t);

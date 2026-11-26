@@ -218,8 +218,8 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `snapshot_failures_total` | a periodic snapshot write failed |
 | `importing`, `parked` (gauges), `reimports_total` | `serve`'s phase (section 2): importing the chain's state, parked with a cause, imports made after a stop |
 | `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`), and the highest block the index covers |
-| `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them |
-| `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at. 0 before the first snapshot |
+| `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them; the RISEx glue's gauges, absent before the first tick |
+| `accounts_negative_equity`, `accounts_unknown`, `accounts_checked_block` | **as old as the last periodic snapshot** (up to `--snapshot-every` blocks, 600): accounts whose Cross balance or an Isolated position's balance is below zero (settled collateral alone below zero is normal for an account with open positions), accounts whose risk is unknown, and the block counted at; the first two are the RISEx glue's gauges and are absent, and the block is 0, before the first snapshot |
 | `shred_to_applied_seconds` *(tick)* | a histogram, bounds 8 µs to 4 s; a bucket that straddles a bound counts above it: never lower than the truth |
 | `ticked_age_seconds`, `uptime_seconds`, `build_info` | how stale the *(tick)* figures are; the version and contracts tag |
 
@@ -261,7 +261,7 @@ snapshot, and `/healthz` says `starting`.
 | `MonitorOverflows` (5 m), `MonitorDead` (1 m) | the monitor's consumer; shard count | the catch-up does not feed the monitor |
 | `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
-| `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | 0 until the first check |
+| `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | absent until the first check |
 | `AccountCheckOld` (5 m) | periodic snapshots: `snapshot_failures_total`, `--snapshot-every` | needs 30 m of uptime |
 
 ## 11. Log lines to search for

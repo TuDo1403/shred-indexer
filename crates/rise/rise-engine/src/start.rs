@@ -111,13 +111,14 @@ fn open_history<D: Dapp>(log: &Path, labels: &[&str]) -> Result<Option<History<D
 /// Nothing replays through a stop.
 ///
 /// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another
-/// label is not replayed.
+/// label is not replayed. `import` says how the dapp's state is imported (` with ...`, or empty), for the message that says there is none.
 pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &[&str],
+    import: &str,
 ) -> eyre::Result<Option<Start<D::State>>> {
-    locate::<D>(own, log, labels).map(|(start, _)| start)
+    locate::<D>(own, log, labels, import).map(|(start, _)| start)
 }
 
 /// What [`locate`] found: the state to start from, or why there is none beyond nothing being there.
@@ -129,6 +130,7 @@ pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &[&str],
+    import: &str,
 ) -> eyre::Result<Located<D::State>> {
     let began = Instant::now();
     // What refused a state because another reducer wrote it, apart from what is damaged.
@@ -216,7 +218,7 @@ pub fn locate<D: Dapp>(
             replayed: at.replayed,
         }
     } else if let Some(why) = failed {
-        bail!(nothing_to_start_from(&format!(" (the log: {why})")))
+        bail!(nothing_to_start_from(&format!(" (the log: {why})"), import))
     } else {
         return Ok((None, other));
     };
@@ -236,21 +238,23 @@ pub fn choose_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &[&str],
+    import: &str,
 ) -> eyre::Result<Start<D::State>> {
-    match locate::<D>(own, log, labels)? {
+    match locate::<D>(own, log, labels, import)? {
         (Some(start), _) => Ok(start),
-        (None, None) => Err(eyre::eyre!(nothing_to_start_from(""))),
+        (None, None) => Err(eyre::eyre!(nothing_to_start_from("", import))),
         (None, Some(other)) => {
-            let why = nothing_to_start_from(&format!(" ({other})"));
+            let why = nothing_to_start_from(&format!(" ({other})"), import);
             Err(eyre::Report::new(other).wrap_err(why))
         }
     }
 }
 
-/// Why a run cannot start: `why` is what the log said, when it said anything.
-pub fn nothing_to_start_from(why: &str) -> String {
+/// Why a run cannot start: `why` is what the log said, when it said anything, and `import` how the dapp's state is
+/// imported (see [`find_start`]).
+pub fn nothing_to_start_from(why: &str, import: &str) -> String {
     format!(
         "nothing to start from: no snapshot of the indexer's own and no state the event log can \
-         reach{why}; import the chain's state with `risex-audit bootstrap` and give it as --snapshot"
+         reach{why}; import the chain's state{import} and give it as --snapshot"
     )
 }

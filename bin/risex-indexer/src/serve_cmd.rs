@@ -26,7 +26,7 @@ use risex_indexer::{
     companions::{spawn_builder, spawn_history},
     glue::Report,
     import::{ImportFiles, import_at_tip},
-    start::Start,
+    start::{IMPORT, Start},
 };
 use risex_state::CONTRACTS_TAG;
 use tokio::sync::watch;
@@ -299,6 +299,10 @@ impl Engine for Real {
 
     fn history_labels(&self) -> &'static [&'static str] {
         LABELS
+    }
+
+    fn import_hint(&self) -> &'static str {
+        IMPORT
     }
 
     fn derived_dir(&self) -> &str {

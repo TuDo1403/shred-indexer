@@ -298,7 +298,18 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
         "the check never ran: {}",
         read.checked_block
     );
-    assert_eq!((read.negative_equity, read.unknown), (1, 0));
+    let audit: Vec<_> = read
+        .audit
+        .iter()
+        .map(|&(name, _, value)| (name, value))
+        .collect();
+    assert_eq!(
+        audit,
+        [
+            ("shred_indexer_accounts_negative_equity", 1),
+            ("shred_indexer_accounts_unknown", 0)
+        ]
+    );
 }
 
 /// Settled collateral below zero is not a loss while the open positions' unsettled value covers it: the

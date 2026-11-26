@@ -1,6 +1,6 @@
 //! The sealed side of a run: owns the sealed state and applies every sealed block the pending side sends,
 //! in chain order, then does what the block asks for: the event log, the causes that make the state
-//! untrustworthy, the stop, the grid check of a new market, the history snapshot and the periodic
+//! untrustworthy, the stop, the dapp's `Glue::settle`, the history snapshot and the periodic
 //! snapshot. A rollback asks it for a copy of its state through the same channel, so the copy is of exactly
 //! the blocks sent before the request.
 
@@ -240,7 +240,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         };
 
         // Durable before anything else can fail, and whatever `on_error` says: a replay of the log cannot see
-        // an unconfirmed grid or a log that does not decode, so state in history must end before the cause.
+        // a cause the dapp named or a log that does not decode, so state in history must end before the cause.
         if let (Some(log_dir), Some(first), false) = (
             &self.paths.log,
             causes.iter().min_by_key(|c| c.tx_index),

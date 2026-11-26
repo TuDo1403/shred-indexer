@@ -323,27 +323,20 @@ pub fn render(snapshot: &Snapshot) -> String {
         "1 when a monitor shard's thread ended.",
         t.map_or(0, |t| u64::from(t.monitor_dead.is_some())),
     );
-    m.gauge(
-        "shred_indexer_markets",
-        "Markets the pending state holds. Up to five seconds old.",
-        t.map_or(0, |t| u64::from(t.markets)),
-    );
-    m.gauge(
-        "shred_indexer_markets_without_mark",
-        "Of those, markets whose feeds are too old to give a mark: the oracle is down for them.",
-        t.map_or(0, |t| u64::from(t.markets_without_mark)),
-    );
+    // The dapp's own gauges: up to five seconds old, and absent before the first tick.
+    for &(name, help, value) in t.map_or(&[][..], |t| &t.figures) {
+        m.gauge(name, help, value);
+    }
     m.counter(
         "shred_indexer_snapshot_failures_total",
         "Periodic snapshot writes that failed.",
         snapshot.snapshot_failures,
     );
-    m.gauge("shred_indexer_accounts_negative_equity", "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.", snapshot.negative_equity);
-    m.gauge(
-        "shred_indexer_accounts_unknown",
-        "Accounts whose risk verdict is unknown in that same state.",
-        snapshot.unknown,
-    );
+    // The dapp's own gauges of the last state the periodic snapshot copied: as old as that snapshot, and absent
+    // before the first check.
+    for &(name, help, value) in &snapshot.audit {
+        m.gauge(name, help, value);
+    }
     m.gauge(
         "shred_indexer_accounts_checked_block",
         "The block that state is of; 0 before the first check.",

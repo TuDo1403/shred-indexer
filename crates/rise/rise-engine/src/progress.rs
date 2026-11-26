@@ -30,8 +30,8 @@ impl Cause {
 /// pending side runs ahead, so a seal it sees may be of a block the sealed side has not looked at yet.
 #[derive(Debug)]
 pub struct Progress {
-    /// The last block whose causes passed: a reducer error, a log that does not decode, a grid the order
-    /// book did not confirm. Starts at the snapshot's block.
+    /// The last block whose causes passed: a reducer error, a log that does not decode, or a cause the
+    /// dapp's `Glue::causes` named. Starts at the snapshot's block.
     cleared: AtomicU64,
     /// Where the sealed side ended the run on a cause, or could not record one.
     stopped: Cause,

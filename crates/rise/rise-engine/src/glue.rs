@@ -33,23 +33,9 @@ pub struct Since {
     pub undecodable: u64,
 }
 
-/// The dapp's figures that the pending thread copies at its status tick.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Figures {
-    /// Markets the state holds.
-    pub markets: u32,
-    /// Of those, markets with no usable mark.
-    pub markets_without_mark: u32,
-}
-
-/// What a pass over every account of a copy of the sealed state found.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Audit {
-    /// Accounts that owe more than they hold.
-    pub negative_equity: u64,
-    /// Accounts whose risk facts are unknown.
-    pub unknown: u64,
-}
+/// One gauge of the dapp's, for `/metrics`: the metric's full name, its help text and its value. The engine knows
+/// nothing of what they measure.
+pub type Gauge = (&'static str, &'static str, u64);
 
 /// The plugins a run has, and how the host runs them.
 #[allow(
@@ -81,12 +67,12 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
     /// leaves things as they are: it is not a cause.
     fn settle(&self, sealed: &mut D, block: &Block) -> impl Future<Output = ()>;
 
-    /// The figures of `state` the status page shows. Called on the pending thread at its tick: cheap.
-    fn figures(&self, state: &D::State) -> Figures;
+    /// The gauges of `state` the status page shows. Called on the pending thread at its tick: cheap.
+    fn figures(&self, state: &D::State) -> Vec<Gauge>;
 
-    /// One pass over every account of `state`. Runs where a copy of the state is already being written, never
+    /// The gauges of one pass over all of `state`. Runs where a copy of the state is already being written, never
     /// on either loop.
-    fn audit(&self, state: &D::State) -> Audit;
+    fn audit(&self, state: &D::State) -> Vec<Gauge>;
 
     /// Writes the sealed side's rows (what went wrong, with the transaction) to files under `out`.
     fn rows(&self, sealed: &D, out: &Path) -> eyre::Result<()>;

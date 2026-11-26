@@ -12,7 +12,7 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_engine::{
-    glue::{Audit, Figures, Glue, Plugins, Since, Sound},
+    glue::{Gauge, Glue, Plugins, Since, Sound},
     host::HostReport,
     stopped::Stopped,
 };
@@ -440,20 +440,36 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         state.reads_paused_until = paused_until;
     }
 
-    fn figures(&self, state: &State) -> Figures {
-        let (markets, markets_without_mark) = marks(state);
-        Figures {
-            markets,
-            markets_without_mark,
-        }
+    fn figures(&self, state: &State) -> Vec<Gauge> {
+        let (markets, without) = marks(state);
+        vec![
+            (
+                "shred_indexer_markets",
+                "Markets the pending state holds. Up to five seconds old.",
+                u64::from(markets),
+            ),
+            (
+                "shred_indexer_markets_without_mark",
+                "Of those, markets whose feeds are too old to give a mark: the oracle is down for them.",
+                u64::from(without),
+            ),
+        ]
     }
 
-    fn audit(&self, state: &State) -> Audit {
+    fn audit(&self, state: &State) -> Vec<Gauge> {
         let (negative_equity, unknown) = check_accounts(state);
-        Audit {
-            negative_equity,
-            unknown,
-        }
+        vec![
+            (
+                "shred_indexer_accounts_negative_equity",
+                "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.",
+                negative_equity,
+            ),
+            (
+                "shred_indexer_accounts_unknown",
+                "Accounts whose risk verdict is unknown in that same state.",
+                unknown,
+            ),
+        ]
     }
 
     fn rows(&self, sealed: &Risex, out: &Path) -> eyre::Result<()> {

@@ -167,8 +167,14 @@ fn ticked(applied: Histogram) -> Ticked {
         sealed_backlog: 11,
         sealed_backlog_max: 12,
         pending_errors: 13,
-        markets: 14,
-        markets_without_mark: 1,
+        figures: vec![
+            ("shred_indexer_markets", "Markets.", 14),
+            (
+                "shred_indexer_markets_without_mark",
+                "Markets without a mark.",
+                1,
+            ),
+        ],
         monitor_dead: Some(0),
     }
 }
@@ -180,6 +186,10 @@ fn every_metric_is_listed_with_its_type() {
     let snapshot = Snapshot {
         ticked: Some(Arc::new(ticked(applied))),
         ticked_age: Some(Duration::from_secs(2)),
+        audit: vec![
+            ("shred_indexer_accounts_negative_equity", "Accounts.", 1),
+            ("shred_indexer_accounts_unknown", "Accounts.", 2),
+        ],
         ..Snapshot::default()
     };
     let got = parse(&render(&snapshot)).types;
@@ -193,7 +203,9 @@ fn every_metric_is_listed_with_its_type() {
 #[test]
 fn a_snapshot_of_zeros_renders_every_metric() {
     let parsed = parse(&render(&Snapshot::default()));
-    assert_eq!(parsed.types.len(), FAMILIES.len());
+    // The dapp's gauges (two of the tick, two of the audit) come with the dapp's figures, which a snapshot of
+    // zeros has none of.
+    assert_eq!(parsed.types.len(), FAMILIES.len() - 4);
     // No tick yet: the histogram is empty, and says so.
     let count = parsed
         .samples

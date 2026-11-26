@@ -285,17 +285,16 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
     assert!(threaded.monitor.is_some());
 }
 
-/// Pending holds blocks 101 to 103 when `stop` comes at 150 ms, and the source never serves them: the drain
-/// waits, until `hurry` at 300 ms cuts it short. The signal crosses to the thread, the state written is of
-/// the last sealed block.
+/// Pending holds blocks 101 to 103 when `stop` comes, and the source never serves them: the drain waits, until
+/// `hurry` cuts it short. The signal crosses to the thread, the state written is of the last sealed block. Both
+/// signals are timed from the moment the sealed side first asked for a block the source does not have, when the run is
+/// going, and not from the call: a start slowed by load must not put them before the pending side has the shreds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hurry_reaches_the_pending_thread_and_ends_the_drain() {
     let dir = tempfile::tempdir().unwrap();
     let blocks = blocks(4);
-    let source = VecSource {
-        blocks: with_snapshot_block(blocks[..1].to_vec()),
-        latency: POLL,
-    };
+    let source = Recorded::new(&blocks[..1]);
+    let (past, also) = (Arc::clone(&source.past), Arc::clone(&source.past));
     let options = options_with(true);
     let run = run_from_logged(
         dir.path(),
@@ -303,8 +302,14 @@ async fn a_hurry_reaches_the_pending_thread_and_ends_the_drain() {
         shreds(&blocks),
         &options,
         glue(NoBook),
-        tokio::time::sleep(Duration::from_millis(150)),
-        tokio::time::sleep(Duration::from_millis(300)),
+        async move {
+            past.notified().await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        },
+        async move {
+            also.notified().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        },
         None,
     );
     let report = tokio::time::timeout(HANG, run).await.unwrap().unwrap();

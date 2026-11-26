@@ -86,6 +86,8 @@ impl BookConfigs for NoGrids {
 struct Setup {
     run: RunOptions,
     monitor: Option<MonitorOptions>,
+    /// Told when the run is told to stop: a test that holds the consumer lets it go then.
+    on_stop: Option<Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>>,
 }
 
 const fn options(monitor: Option<MonitorOptions>) -> Setup {
@@ -95,6 +97,7 @@ const fn options(monitor: Option<MonitorOptions>) -> Setup {
             ..common::options()
         },
         monitor,
+        on_stop: None,
     }
 }
 
@@ -139,7 +142,15 @@ async fn run_over(
         glue(NoGrids)
             .with_monitor(options.monitor.clone())
             .with_effects(Some(dir.to_path_buf())),
-        tokio::time::sleep(Duration::from_secs(5)),
+        {
+            let on_stop = options.on_stop.clone();
+            async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if let Some(release) = on_stop.and_then(|cell| cell.lock().unwrap().take()) {
+                    let _ = release.send(());
+                }
+            }
+        },
         pending(),
         None,
     )
@@ -199,24 +210,22 @@ async fn a_full_queue_does_not_stop_the_loop_and_the_consumer_is_owed_the_full_s
         hold: Some(hold.clone()),
         ..monitor(dir.path())
     };
-    // The consumer is released after a while of real time, so that the end of the run can hand it the
-    // full set and join it.
+    // The consumer is released when the run is told to stop, by when every block was applied and the queue
+    // has overflowed (the clock is paused: the stop comes when nothing else is left to do), so that the end of
+    // the run can hand it the full set and join it.
     let (locked, wait) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let holder = hold.clone();
     let release = std::thread::spawn(move || {
         let held = holder.lock().unwrap();
         locked.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        let _ = release_rx.recv();
         drop(held);
     });
     wait.recv().unwrap();
-    let report = run_over(
-        dir.path(),
-        blocks.clone(),
-        shreds(&blocks),
-        &options(Some(consumer)),
-    )
-    .await;
+    let mut setup = options(Some(consumer));
+    setup.on_stop = Some(Arc::new(Mutex::new(Some(release_tx))));
+    let report = run_over(dir.path(), blocks.clone(), shreds(&blocks), &setup).await;
     release.join().unwrap();
     // The loop applied every block, and pending equals sealed.
     assert_eq!(report.end_block, START + 7);

@@ -24,7 +24,7 @@ use rise_engine::{
     service::{DataDir, Engine, Service, ServicePhase, counted, serve},
 };
 use rise_history::{Stop, record_stop};
-use rise_source::Block;
+use rise_source::{Block, BlockSource, SourceError};
 use risex_dapp::{Risex, history::LABELS};
 use risex_import::state::ImportReport;
 use risex_index::INDEX_DIR;
@@ -33,6 +33,7 @@ use risex_indexer::{
     import::{ImportAt, save_and_start},
     start::Start,
 };
+use tokio::sync::Notify;
 use tokio::sync::watch;
 
 fn at(secs: u64) -> SystemTime {
@@ -181,15 +182,31 @@ impl BookConfigs for NoGrids {
     }
 }
 
+/// A source that tells `past` when it is asked for a block it does not have: by then the run has sealed every block
+/// before it.
+struct Caught {
+    inner: VecSource,
+    past: Arc<Notify>,
+}
+
+impl BlockSource for Caught {
+    async fn block(&mut self, number: u64) -> Result<rise_source::Block, SourceError> {
+        let block = self.inner.block(number).await;
+        if block.is_err() {
+            self.past.notify_one();
+        }
+        block
+    }
+}
+
 /// An engine over the run tests' fixture: the import writes a state at `import_at` as the real one writes the
 /// chain's, and the run is the real `run` over `blocks`, served after [`POLL`], until the process is told to
-/// stop `stop_after` after it starts.
+/// stop when the run has sealed all it was given (a run that ends on a cause on its own is not told).
 struct Fixture {
     data: DataDir,
     blocks: Vec<Block>,
     /// The block and hash each import in turn is at; the last one repeats.
     import_at: Vec<(u64, B256)>,
-    stop_after: Duration,
     imports: Arc<Mutex<Vec<u64>>>,
     runs: Arc<Mutex<Vec<u64>>>,
     /// What the event log's writer did in each run.
@@ -251,13 +268,17 @@ impl Engine for Fixture {
             .filter(|b| b.number > after)
             .cloned()
             .collect();
-        let source = VecSource {
-            blocks: with_snapshot_block(self.blocks.clone()),
-            latency: POLL,
+        let past = Arc::new(Notify::new());
+        let source = Caught {
+            inner: VecSource {
+                blocks: with_snapshot_block(self.blocks.clone()),
+                latency: POLL,
+            },
+            past: Arc::clone(&past),
         };
-        let (limit, signal) = (self.stop_after, self.signal.clone());
-        tokio::spawn(async move {
-            tokio::time::sleep(limit).await;
+        let signal = self.signal.clone();
+        let stopper = tokio::spawn(async move {
+            past.notified().await;
             signal.send_modify(|n| *n += 1);
         });
         let log = rise_log::spawn(common::log_config(&self.data.0)).unwrap();
@@ -272,7 +293,10 @@ impl Engine for Fixture {
             pending(),
             Some(log),
         )
-        .await?;
+        .await;
+        // A run that ended on its own, a cause, must not leave its signal to stop the next one.
+        stopper.abort();
+        let report = report?;
         self.logs.lock().unwrap().push(report.log);
         Ok(report)
     }
@@ -293,8 +317,8 @@ fn chain_with_a_cause() -> Vec<Block> {
     chain
 }
 
-/// One start of the service over `data`: `serve` until the process is told to stop, `stop_after` after the
-/// run starts, or at once when the service parks (a parked process waits for the signal: it is sent when the
+/// One start of the service over `data`: `serve` until the process is told to stop, once the
+/// run has sealed every block, or at once when the service parks (a parked process waits for the signal: it is sent when the
 /// test has looked, `look_at_park`). Returns the exit code and what happened.
 async fn start_of(
     data: &Path,
@@ -327,7 +351,6 @@ async fn start_of_many(
         data: DataDir(data.to_owned()),
         blocks: chain,
         import_at,
-        stop_after: Duration::from_millis(600),
         imports: Arc::clone(&run.imports),
         runs: Arc::clone(&run.runs),
         logs: Arc::clone(&run.logs),

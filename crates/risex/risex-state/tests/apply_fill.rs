@@ -56,7 +56,6 @@ fn check(
     assert_eq!(p, after);
     assert_eq!(out.pnl, I256::try_from(pnl).unwrap());
     assert_eq!(out.open_interest_before, before.size.unsigned_abs());
-    assert_eq!(out.open_interest_after, after.size.unsigned_abs());
 }
 
 #[test]

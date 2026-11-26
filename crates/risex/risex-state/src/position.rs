@@ -46,10 +46,9 @@ pub struct Position {
 pub struct FillOutcome {
     /// Realized on a close or flip, zero otherwise. The caller adds it to the owner's collateral.
     pub pnl: I256,
-    /// `abs(old size)`: what the market's open interest loses.
+    /// `abs(old size)`: what the market's open interest loses. What it gains is `abs` of the new size, which
+    /// the caller reads from the position it commits.
     pub open_interest_before: u128,
-    /// `abs(new size)`: what the market's open interest gains.
-    pub open_interest_after: u128,
 }
 
 fn to_i128(x: I256) -> Result<i128, MathError> {
@@ -150,7 +149,6 @@ impl Position {
         let outcome = FillOutcome {
             pnl,
             open_interest_before: self.size.unsigned_abs(),
-            open_interest_after: stored_size.unsigned_abs(),
         };
         // Step 2: the snapshot advances on every fill, also for a flat position.
         *self = Self {

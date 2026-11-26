@@ -635,6 +635,9 @@ impl View {
     /// `NotCovered` before an anchor, in a gap, at or after a stop or past the head; `NotFound` when the
     /// account is not registered at that point; `Busy` or `Internal`.
     pub fn account_state(&self, id: AccountId, at: Point) -> Result<AccountStateOut, ApiError> {
+        if id == AccountId::User(0) {
+            return Err(ApiError::BadRequest("user ids start at 1".to_owned()));
+        }
         // A point the history tables cover is read: no replay, so no heavy permit.
         // The lock is released before `inexact` takes it again.
         let stored = stored::read(&*self.index()?, &self.set.state, id, at).map_err(index_error)?;
@@ -681,9 +684,6 @@ impl View {
             pending: None,
         };
         let (user, address) = match id {
-            AccountId::User(0) => {
-                return Err(ApiError::BadRequest("user ids start at 1".to_owned()));
-            }
             AccountId::User(user) => (
                 user,
                 state.account(user).ok_or_else(|| {

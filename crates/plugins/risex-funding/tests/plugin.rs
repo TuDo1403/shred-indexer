@@ -63,7 +63,7 @@ fn extracted_touching(
 /// A plugin that has seen the start, as a run has, and two markets of the state with a cursor.
 fn started() -> (Funding, State, Address, [u16; 2]) {
     let state = risex_testkit::replay_state();
-    let mut funding = Funding::new();
+    let mut funding = Funding::default();
     let mut all = Vec::new();
     Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut all);
     assert!(all.len() > 2, "the fixture has markets with a cursor");

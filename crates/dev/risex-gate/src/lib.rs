@@ -438,7 +438,7 @@ impl FundingExtract {
     /// The start state's plugin, started as a run starts it, with a settlement of each market to note.
     pub fn new() -> Self {
         let state = start_state();
-        let mut funding = Funding::new();
+        let mut funding = Funding::default();
         let mut records = Vec::new();
         Plugin::<Risex>::full(&mut funding, &state, &Keys::all(), &mut records);
         let contract: Address = state.contracts().funding;

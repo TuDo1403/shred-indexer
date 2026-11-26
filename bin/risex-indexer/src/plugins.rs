@@ -92,7 +92,7 @@ where
 pub const FUNDING: Entry = Entry {
     name: "funding",
     options: |options| Err(format!("funding takes no options ({options:?})")),
-    build: |_, _| slot(Ok(Funding::new()), "funding"),
+    build: |_, _| slot(Ok(Funding::default()), "funding"),
     replay_only: false,
 };
 

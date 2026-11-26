@@ -64,7 +64,7 @@ impl HostPass {
                     ..one_worker()
                 },
             )),
-            Box::new(Slot::<Risex, _>::new(Funding::new(), one_worker())),
+            Box::new(Slot::<Risex, _>::new(Funding::default(), one_worker())),
             Box::new(Slot::<Risex, _>::new(
                 Stale::from_options(None).expect("the default option is valid"),
                 one_worker(),

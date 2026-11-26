@@ -23,7 +23,8 @@ pub struct FundingRecord {
     pub last_updated_at: u32,
 }
 
-/// The funding keeper's plugin. It reads the state only at `extract` and `full`.
+/// The funding keeper's plugin, which knows no contract until the state names it. It reads the state only at `extract`
+/// and `full`.
 #[derive(Debug, Default)]
 pub struct Funding {
     /// The funding contract and the perps manager, as the state last named them: the first `full` of a run,
@@ -32,17 +33,6 @@ pub struct Funding {
     perps_manager: Address,
     /// The markets whose cursor an event may have moved, noted since the last extract, repeats included.
     noted: Vec<u16>,
-}
-
-impl Funding {
-    /// A plugin that knows no contract until the state names it.
-    pub const fn new() -> Self {
-        Self {
-            funding: Address::ZERO,
-            perps_manager: Address::ZERO,
-            noted: Vec::new(),
-        }
-    }
 }
 
 /// A market's record; `None` for a market the state does not hold.

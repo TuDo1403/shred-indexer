@@ -93,7 +93,10 @@ fn a_list_kept_through_the_replay_holds_every_market_in_use_after_every_transact
             for user in state.take_touched().users {
                 let list = state.user_markets(user);
                 for market in legs_of(&state, user) {
-                    assert!(list.contains(&market), "{user} {market} after a transaction");
+                    assert!(
+                        list.contains(&market),
+                        "{user} {market} after a transaction"
+                    );
                     checked += 1;
                 }
             }

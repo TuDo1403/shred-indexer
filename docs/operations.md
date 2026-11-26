@@ -462,7 +462,7 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
 - **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
   are configuration, and a deposit in a token with no decimals stops the run with `UnknownTokenDecimals`.
 
-**After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them.** A history snapshot
+**After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`LOG/LOCK`).** A history snapshot
 belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).
 `backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It takes the live run's lock on the log directory (`LOG/LOCK`) as the history files are the live run's too, and is refused while a run holds it; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer.
 

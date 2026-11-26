@@ -309,6 +309,8 @@ pub struct Host<D: Dapp> {
     /// The end to end verdicts taken from `live.verdicts`, and how many flushes were numbered for it.
     verdict: Histogram,
     flushes: u64,
+    /// The highest block the slots were told started.
+    highest: Option<u64>,
     rollbacks: u64,
     /// Times the state became suspect: one count for the run, not one for each plugin's workers.
     suspect_periods: u64,
@@ -350,6 +352,7 @@ impl<D: Dapp> Host<D> {
             detect: Histogram::default(),
             verdict: Histogram::default(),
             flushes: 0,
+            highest: None,
             rollbacks: 0,
             suspect_periods: 0,
         })
@@ -547,6 +550,11 @@ impl<D: Dapp> Host<D> {
     }
 
     fn block_starts(&mut self, block: u64) {
+        // The taps ignore a block that is not above the last, so a call for it is only the cost of the calls.
+        if self.highest.is_some_and(|highest| block <= highest) {
+            return;
+        }
+        self.highest = Some(block);
         let doubt = self.trust.suspect();
         for slot in &mut self.slots {
             slot.block_starts(block, doubt);

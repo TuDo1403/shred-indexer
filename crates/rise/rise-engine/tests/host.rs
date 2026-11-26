@@ -457,6 +457,53 @@ impl Tap<u64> for Log {
     }
 }
 
+/// Records the blocks it is told start, and nothing else.
+struct Starts(Seen);
+
+impl Tap<u64> for Starts {
+    fn frame(&mut self, _frame: &Frame<u64>) {}
+    fn block_starts(&mut self, block: u64, _doubt: Option<At>) {
+        self.0.lock().unwrap().push(format!("block {block}"));
+    }
+    fn written(&self) -> Written {
+        Written::default()
+    }
+    fn file(&self) -> Option<(&std::path::Path, u64)> {
+        None
+    }
+}
+
+/// A tap is told of a block once, when it is above every one so far: not for each transaction, and not for a
+/// block pending sees again after a rollback.
+#[test]
+fn a_tap_is_told_of_a_block_only_when_it_is_above_the_last() {
+    let starts = Seen::default();
+    let plugin = Toy::<true> {
+        touched: false,
+        seen: Seen::default(),
+    };
+    let mut dapp = Counter::new(0);
+    let slot =
+        Slot::<Counter, _>::new(plugin, options(1)).with_tap(Box::new(Starts(Arc::clone(&starts))));
+    let mut host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: false,
+            partition: Partition::default(),
+        },
+        &mut dapp,
+    )
+    .unwrap();
+    for (block, index) in [(1, 0), (1, 1), (2, 0), (2, 1), (1, 0), (3, 0)] {
+        tx(&mut dapp, &mut host, block, index);
+    }
+    host.finish();
+    assert_eq!(seen(&starts), ["block 1", "block 2", "block 3"]);
+}
+
 /// What a worker and a tap see of a rollback, with and without a cause the run went on past.
 fn rolled_back<const RESETS: bool>(condemned: bool) -> (Vec<String>, Vec<String>) {
     let (workers, tap) = (Seen::default(), Seen::default());

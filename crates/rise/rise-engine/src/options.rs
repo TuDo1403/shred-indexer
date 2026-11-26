@@ -97,9 +97,9 @@ pub struct RunOptions {
 }
 
 /// What a run saw: the engine's figures, the dapp's (`R`, flattened into the same JSON object and read through
-/// `Deref`, as the engine's are), and the host's (`M`).
+/// `Deref`, as the engine's are), and the host's.
 #[derive(Debug, Default, Serialize)]
-pub struct RunReport<R, M> {
+pub struct RunReport<R> {
     /// The first block applied: the snapshot's block + 1.
     pub start_block: u64,
     /// The block the written snapshot is as of: the last sealed block applied.
@@ -161,7 +161,7 @@ pub struct RunReport<R, M> {
     /// Where the time of the live path went.
     pub latency: LatencyReport,
     /// What the host of the plugins did, when the run had any.
-    pub monitor: Option<M>,
+    pub monitor: Option<HostReport>,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
     /// The most messages that waited for the sealed side when the pending side sent one more: how far
@@ -176,7 +176,7 @@ pub struct RunReport<R, M> {
     pub dapp: R,
 }
 
-impl<R, M> Deref for RunReport<R, M> {
+impl<R> Deref for RunReport<R> {
     type Target = R;
 
     fn deref(&self) -> &R {
@@ -185,9 +185,9 @@ impl<R, M> Deref for RunReport<R, M> {
 }
 
 /// The report of a run of `D` under `G`.
-pub type ReportOf<D, G> = RunReport<<G as Glue<D>>::Report, HostReport>;
+pub type ReportOf<D, G> = RunReport<<G as Glue<D>>::Report>;
 
-impl<R: Sound, M: Sound> RunReport<R, M> {
+impl<R: Sound> RunReport<R> {
     /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal
     /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, still were
     /// at the end, and were for at least half of the blocks after catch-up. A run stopped while still
@@ -201,7 +201,7 @@ impl<R: Sound, M: Sound> RunReport<R, M> {
             && self.dapp.sound()
             && self.unsealed.is_none()
             && self.states_equal
-            && self.monitor.as_ref().is_none_or(Sound::sound)
+            && self.monitor.as_ref().is_none_or(HostReport::healthy)
             && self.receipts_since_shreds < STREAM_LOST_AFTER
             && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }

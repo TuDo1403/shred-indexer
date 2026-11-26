@@ -219,7 +219,7 @@ fn write_history_snapshot<D: Dapp>(
 
 /// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
 /// the snapshot before it stays, and the next interval tries again.
-pub(super) async fn reap<R, M>(task: JoinHandle<bool>, report: &mut RunReport<R, M>) {
+pub(super) async fn reap<R>(task: JoinHandle<bool>, report: &mut RunReport<R>) {
     if task.await.unwrap_or(false) {
         report.snapshots_written += 1;
     } else {

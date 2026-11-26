@@ -13,7 +13,6 @@ use alloy::{
 };
 use rise_engine::{
     glue::{Gauge, Glue, Plugins, Since, Sound},
-    host::HostReport,
     stopped::Stopped,
 };
 use rise_plugin::Partition;
@@ -126,7 +125,7 @@ pub struct RisexReport {
 }
 
 /// What a RISEx run reports.
-pub type Report = rise_engine::options::RunReport<RisexReport, HostReport>;
+pub type Report = rise_engine::options::RunReport<RisexReport>;
 
 impl Sound for RisexReport {
     fn sound(&self) -> bool {

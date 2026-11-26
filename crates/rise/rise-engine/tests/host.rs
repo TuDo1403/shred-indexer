@@ -12,7 +12,6 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_engine::{
-    glue::Sound,
     host::{Host, HostOptions, Slot, SlotOptions, Tap, Written},
     status::{Health, Limits, Status},
 };
@@ -722,7 +721,7 @@ fn a_dead_worker_of_a_plugin_that_is_not_critical_does_not_end_the_run() {
     );
     let dying = report.plugins.iter().find(|p| p.name == "dying").unwrap();
     assert_eq!(dying.dead, 1);
-    assert!(!report.sound());
+    assert!(!report.healthy());
 }
 
 /// The death of a worker of a plugin that is not critical is reported while the run goes on: one error line naming the
@@ -816,7 +815,7 @@ fn a_one_worker_plugin_that_is_not_critical_dies_on_its_own_thread_and_the_run_g
     assert_eq!(dying.dead, 1);
     assert_eq!(report.shards_dead, 1);
     assert_eq!(report.panicked, 1);
-    assert!(!report.sound());
+    assert!(!report.healthy());
 }
 
 /// Which thread a plugin's workers take their frames on: a critical plugin's only worker is called on the pending

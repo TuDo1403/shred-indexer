@@ -33,7 +33,6 @@ use rise_source::TxLogs;
 use serde::Serialize;
 
 use crate::{
-    glue::Sound,
     latency::{Histogram, Summary},
     live::Live,
     trust::{Told, Trust},
@@ -301,12 +300,6 @@ impl HostReport {
             && !self.consumer_gone
             && self.panicked == 0
             && self.consumed.write_errors == 0
-    }
-}
-
-impl Sound for HostReport {
-    fn sound(&self) -> bool {
-        self.healthy()
     }
 }
 

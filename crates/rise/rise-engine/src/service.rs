@@ -225,7 +225,7 @@ pub trait Ended {
     fn exit_code(&self) -> u8;
 }
 
-impl<R: Sound, M: Sound> Ended for RunReport<R, M> {
+impl<R: Sound> Ended for RunReport<R> {
     fn stopped_on(&self) -> Option<&Stopped> {
         self.stopped_on.as_ref()
     }

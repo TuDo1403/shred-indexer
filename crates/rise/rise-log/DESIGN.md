@@ -16,7 +16,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 | `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names |
 | `src/open.rs` | The open segment: `scan`, `OpenSegment::{open, append, seal}`; `write_segment`; the shared `compress` |
 | `src/writer.rs` | `WriterConfig`, `LogHandle`, `LogStats`, `spawn`, and the `Appender` that skips, rolls and counts |
-| `src/reader.rs` | `Reader` (listing, coverage, labels), the `Blocks` iterator, `sealed_names` (the ranges from file names alone, cheap to call often) |
+| `src/reader.rs` | `Reader` (listing, `refresh`, coverage, labels), the `Blocks` iterator, `sealed_names` (the ranges from file names alone, cheap to call often) |
 
 ## Invariants
 
@@ -31,7 +31,8 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 - **`push` never blocks**; a block the log already holds is not written twice; overlapping sealed segments yield
   each block once; `write_segment` and `seal` write identical bytes (they share `compress`).
 - **Readers never write**: the open segment is not repaired by a reader. They list it by its frames and hash only
-  its last record (a damaged one in the middle shows when its block is read); an empty or missing file has no blocks.
+  its last record (a damaged one in the middle shows when its block is read; a torn last one ends the list).
+  `refresh` reuses the heads it has; `open_lenient` names damaged sealed heads, for the backfill alone.
 
 ## Decisions and limits
 
@@ -53,8 +54,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   (`docs/audit/2026-11-state-engine.md`, section 2). The open segment is not compressed: 132 to 177 KB a block.
 - A changed contracts label or tracked list needs its own directory or the stale `open.rxl` removed by hand
   (`LogError::Meta`); the open file's header has no checksum of its own (`docs/audit/2026-11-types-and-proofs.md`, section 4).
-- **Not proven**: a real disk stall (`finish` would hold the exit), reading while another process writes, and
-  `Reader::open` at about 19,000 segments.
+- **Not proven**: a disk stall (`finish` would hold the exit), a reader while another process writes, a cold first listing of 19,000 segments (warm `refresh`: 9 ms).
 - Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
 - Tests: `tests/*.rs` (damaged: no panic, a bounded reservation, the open file cut at every length, a seal crashed
   after every step); `docs/audit/2026-11-event-log.md`, `2026-11-backfill.md`, sections 4 and 5 (replay; backfill).

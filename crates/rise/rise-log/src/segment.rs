@@ -9,6 +9,7 @@
 use std::{
     fs::{self, File},
     io::Read,
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
@@ -119,8 +120,10 @@ pub(crate) struct Head {
 /// Reads a sealed segment's head from the start of its file. Does not verify the checksum; [`read_sealed`]
 /// does, before anything is returned from the body.
 pub(crate) fn read_head(path: &Path) -> Result<Head, LogError> {
-    let mut prefix = Vec::new();
-    File::open(path)?.take(HEAD_MAX).read_to_end(&mut prefix)?;
+    // One read of the prefix: `read_to_end` through `take` grows its buffer from 32 bytes, a read each time.
+    let file = File::open(path)?;
+    let mut prefix = vec![0; usize::try_from(file.metadata()?.len().min(HEAD_MAX)).unwrap_or(0)];
+    file.read_exact_at(&mut prefix, 0)?;
     let parse = || -> Result<Head, LogError> {
         let mut src = Src::new(&prefix);
         let meta = Meta::parse(SEALED_MAGIC, &mut src)?;

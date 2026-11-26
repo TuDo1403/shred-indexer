@@ -1,6 +1,7 @@
 //! Reading a log directory: which blocks it holds, and the blocks themselves.
 
 use std::{
+    collections::HashMap,
     fs::{self, File},
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
@@ -22,7 +23,7 @@ enum Kind {
 }
 
 /// One segment as listed: the range it holds and where.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Seg {
     first: u64,
     last: u64,
@@ -36,6 +37,7 @@ struct Seg {
 /// record and is not repaired.
 #[derive(Debug)]
 pub struct Reader {
+    dir: PathBuf,
     segs: Vec<Seg>,
 }
 
@@ -141,31 +143,71 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
     Ok(first.zip(last).map(|(first, last)| (meta, first, last)))
 }
 
+/// The sealed segment at `path`, named for the range `named`, from its head.
+fn sealed_head(path: &Path, named: (u64, u64)) -> Result<Seg, LogError> {
+    let head = read_head(path)?;
+    if (head.first, head.last) != named {
+        return Err(LogError::Damaged {
+            path: path.to_path_buf(),
+            why: format!(
+                "holds blocks {}-{}, named for {}-{}",
+                head.first, head.last, named.0, named.1
+            ),
+        });
+    }
+    Ok(Seg {
+        first: head.first,
+        last: head.last,
+        path: path.to_path_buf(),
+        kind: Kind::Sealed,
+        contracts: head.meta.contracts,
+    })
+}
+
 impl Reader {
-    /// Lists the segments of `dir`. A sealed segment whose head does not match its file name is damaged.
+    /// Lists the segments of `dir`. A sealed segment whose head is damaged, or does not match its file name, is
+    /// an error naming the file.
     pub fn open(dir: &Path) -> Result<Self, LogError> {
-        let mut segs = Vec::new();
+        Self::list(dir, &[], false).map(|(reader, _)| reader)
+    }
+
+    /// [`Self::open`], except that a sealed segment with a damaged head or the wrong name is left out of the
+    /// listing and its path returned beside it, for a backfill that fills the gap it leaves. The open file and
+    /// the disk are as strict as in `open`. Only the backfill should use it: any other reader would treat the
+    /// hole as a gap in the chain instead of damage.
+    pub fn open_lenient(dir: &Path) -> Result<(Self, Vec<PathBuf>), LogError> {
+        Self::list(dir, &[], true)
+    }
+
+    /// The listing of the same directory now. A sealed segment is never modified (a range written twice
+    /// has the same blocks), so the heads of the names this reader already lists are reused and only new
+    /// names are read: a refresh of 19,000 segments opens none of them. The open file is read again.
+    pub fn refresh(&self) -> Result<Self, LogError> {
+        Self::list(&self.dir, &self.segs, false).map(|(reader, _)| reader)
+    }
+
+    fn list(dir: &Path, known: &[Seg], lenient: bool) -> Result<(Self, Vec<PathBuf>), LogError> {
+        let known: HashMap<_, _> = known
+            .iter()
+            .filter(|s| s.kind == Kind::Sealed)
+            .map(|s| ((s.first, s.last), s))
+            .collect();
+        let (mut segs, mut skipped) = (Vec::new(), Vec::new());
         for named in sealed_names(dir)? {
+            if let Some(seg) = known.get(&named) {
+                segs.push((*seg).clone());
+                continue;
+            }
             let path = dir
                 .join(crate::SEGMENTS_DIR)
                 .join(sealed_name(named.0, named.1));
-            let head = read_head(&path)?;
-            if (head.first, head.last) != named {
-                return Err(LogError::Damaged {
-                    path,
-                    why: format!(
-                        "holds blocks {}-{}, named for {}-{}",
-                        head.first, head.last, named.0, named.1
-                    ),
-                });
+            match sealed_head(&path, named) {
+                Ok(seg) => segs.push(seg),
+                Err(LogError::Damaged { .. } | LogError::Meta { .. }) if lenient => {
+                    skipped.push(path);
+                }
+                Err(e) => return Err(e),
             }
-            segs.push(Seg {
-                first: head.first,
-                last: head.last,
-                path,
-                kind: Kind::Sealed,
-                contracts: head.meta.contracts,
-            });
         }
         let open = dir.join(crate::OPEN_FILE);
         if let Some((meta, first, last)) = list_open(&open).map_err(|e| e.at(&open))? {
@@ -178,7 +220,8 @@ impl Reader {
             });
         }
         segs.sort_by_key(|s| (s.first, s.last));
-        Ok(Self { segs })
+        let dir = dir.to_path_buf();
+        Ok((Self { dir, segs }, skipped))
     }
 
     /// Inclusive ranges the log holds, merged where they touch, ascending. The open segment counts up to

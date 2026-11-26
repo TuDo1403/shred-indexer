@@ -55,3 +55,31 @@ fn overlapping_segments_give_each_block_once() {
     let got: Vec<_> = reader.blocks(10, 24).collect::<Result<_, _>>().unwrap();
     assert_eq!(got, (10..=24).map(block).collect::<Vec<_>>());
 }
+
+/// Sealed files are never modified, so a refresh reuses the heads it has: a head ruined after the first
+/// listing is not read again (a listing of 19,000 segments opens none), while a new name is.
+#[test]
+fn a_refresh_reuses_the_heads_of_sealed_segments_it_has_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 0, 9);
+    let reader = Reader::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("segments/0-9.rxl"), b"ruined").unwrap();
+    assert!(Reader::open(dir.path()).is_err());
+    seal(dir.path(), 10, 19);
+    let again = reader.refresh().unwrap();
+    assert_eq!(again.sealed(), [(0, 9), (10, 19)]);
+}
+
+/// The backfill's listing leaves a damaged sealed segment out and names it; every other reader is an error.
+#[test]
+fn a_lenient_listing_names_the_damaged_sealed_segments_it_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 0, 9);
+    seal(dir.path(), 10, 19);
+    let bad = dir.path().join("segments/0-9.rxl");
+    std::fs::write(&bad, b"ruined").unwrap();
+    assert!(Reader::open(dir.path()).is_err());
+    let (reader, skipped) = Reader::open_lenient(dir.path()).unwrap();
+    assert_eq!(reader.sealed(), [(10, 19)]);
+    assert_eq!(skipped, [bad]);
+}

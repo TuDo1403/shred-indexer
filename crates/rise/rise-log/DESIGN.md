@@ -31,7 +31,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 - **`push` never blocks**; a block the log already holds is not written twice; overlapping sealed segments yield
   each block once; `write_segment` and `seal` write identical bytes (they share `compress`).
 - **Readers never write**: the open segment is not repaired by a reader. They list it by its frames and hash only
-  its last record (a damaged one in the middle shows when its block is read; a torn last one ends the list).
+  its last record. A damaged length or number in a middle record is an error at listing; only a torn last one is a tail.
   `refresh` reuses the heads it has; `open_lenient` names damaged sealed heads, for the backfill alone.
 
 ## Decisions and limits

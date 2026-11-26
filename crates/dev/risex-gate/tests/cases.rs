@@ -268,6 +268,9 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     names.sort_unstable();
     assert_eq!(first.keys().map(String::as_str).collect::<Vec<_>>(), names);
     assert!(first["state_clone"].0 > 0);
+    // The ring's writer allocates nothing: its pass allocates what `monitor_replay`'s does, bar the hash-seed noise.
+    let (written, replayed) = (first["feed_write"].0, first["monitor_replay"].0);
+    assert!(written.abs_diff(replayed) * 1000 <= replayed, "{written} against {replayed}");
     // A plugin's extract does not allocate in steady state, and a pass is a thousand of them.
     assert_eq!(first["funding_extract"].0, 0);
     assert_eq!(first["stale_extract"].0, 0);

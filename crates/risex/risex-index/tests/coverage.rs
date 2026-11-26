@@ -1,8 +1,6 @@
 //! The lookups a service uses answer only inside coverage: an account's transactions for a block range the
-//! `acct` table covers, and a hash with the ranges `txh` covers beside the answer, so that a miss outside them
-//! is never read as "no such transaction".
+//! `acct` table covers.
 
-use alloy::primitives::B256;
 use risex_index::{Index, IndexError, Pos, Table};
 
 const fn p(block: u32, tx: u16) -> Pos {

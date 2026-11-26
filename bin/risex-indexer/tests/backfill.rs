@@ -372,3 +372,26 @@ async fn a_segment_with_a_ruined_head_is_a_gap_and_is_filled_again() {
     );
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 129)]);
 }
+
+/// The default ceiling is the end of what the log holds. A final segment with a ruined head is not held, but its
+/// name still says where it ended: left at the end of the last healthy segment, the pass found no gap and said it
+/// had succeeded on a log that `Reader::open` still refuses.
+#[tokio::test(start_paused = true)]
+async fn a_final_segment_with_a_ruined_head_is_filled_again_under_the_default_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = config(dir.path(), versions(ONE), 100, 129);
+    run(&c, |n| async move { Ok(fake(n)) }, never())
+        .await
+        .unwrap();
+    std::fs::write(dir.path().join("segments/120-129.rxl"), b"ruined").unwrap();
+    assert!(Reader::open(dir.path()).is_err());
+    c.ceiling = None;
+    let report = run(&c, |n| async move { Ok(fake(n)) }, never())
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.segments, report.blocks, report.remaining_blocks),
+        (1, 10, 0)
+    );
+    assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(100, 129)]);
+}

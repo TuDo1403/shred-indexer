@@ -195,9 +195,17 @@ fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
         );
     }
     let coverage = reader.coverage();
-    let ceiling = match (config.ceiling, coverage.last()) {
-        (Some(ceiling), _) => ceiling,
-        (None, Some(&(_, last))) => last,
+    // A segment left out as damaged still has the range its name claims, which is where a log that ends in one ends:
+    // from the coverage alone the pass would find no gap above the last healthy segment.
+    let named = rise_log::sealed_names(&config.log)?
+        .into_iter()
+        .map(|(_, last)| last)
+        .max();
+    let ceiling = match (
+        config.ceiling,
+        coverage.last().map(|&(_, last)| last).max(named),
+    ) {
+        (Some(ceiling), _) | (None, Some(ceiling)) => ceiling,
         (None, None) => {
             bail!("the log holds nothing, so there is no block to fill below: give a ceiling")
         }

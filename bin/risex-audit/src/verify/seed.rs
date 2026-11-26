@@ -79,6 +79,31 @@ pub(super) struct Check {
 /// Reads one field of a stored struct back out of the reducer, in storage encoding.
 pub(super) type Got<T> = fn(&T) -> U256;
 
+/// A position's six storage members as the contract stores them, each as `(check label, member name, word)`.
+/// One table for the verifier's seeds and for `shreds check`: the encoding the two compare against storage.
+pub(crate) fn position_members(p: &Position) -> [(&'static str, &'static str, U256); 6] {
+    [
+        ("position.size", "size", unsigned(p.size, 16)),
+        ("position.quoteAmount", "quoteAmount", unsigned(p.quote, 16)),
+        (
+            "position.lastFundingPayment",
+            "lastFundingPayment",
+            unsigned(p.last_funding, 16),
+        ),
+        ("position.leverage", "leverage", U256::from(p.leverage)),
+        (
+            "position.marginMode",
+            "marginMode",
+            U256::from(p.margin_mode as u8),
+        ),
+        (
+            "position.isolatedUsdcBalance",
+            "isolatedUsdcBalance",
+            U256::from(p.isolated_balance),
+        ),
+    ]
+}
+
 /// Reads fields out of the pre-state, remembering each one for the comparison.
 pub(super) struct Seeder<'a> {
     pub(super) ctx: &'a VerifyCtx<'a>,
@@ -377,31 +402,16 @@ impl Seeder<'_> {
             ]
         };
         let whole = Scope::Position(market, user);
-        let fields: [(&'static str, &'static str, Scope, Got<Position>); 6] = [
-            ("position.size", "size", whole, |p| unsigned(p.size, 16)),
-            ("position.quoteAmount", "quoteAmount", whole, |p| {
-                unsigned(p.quote, 16)
-            }),
-            (
-                "position.lastFundingPayment",
-                "lastFundingPayment",
-                whole,
-                |p| unsigned(p.last_funding, 16),
-            ),
-            ("position.leverage", "leverage", whole, |p| {
-                U256::from(p.leverage)
-            }),
-            ("position.marginMode", "marginMode", whole, |p| {
-                U256::from(p.margin_mode as u8)
-            }),
-            (
-                "position.isolatedUsdcBalance",
-                "isolatedUsdcBalance",
-                Scope::Isolated(market, user),
-                |p| U256::from(p.isolated_balance),
-            ),
-        ];
-        for (field, name, scope, got) in fields {
+        for (i, (field, name, _)) in position_members(&Position::default())
+            .into_iter()
+            .enumerate()
+        {
+            // The isolated balance is only compared for an isolated position.
+            let scope = if name == "isolatedUsdcBalance" {
+                Scope::Isolated(market, user)
+            } else {
+                whole
+            };
             self.field(
                 field,
                 &key,
@@ -410,7 +420,7 @@ impl Seeder<'_> {
                 TRADING_ACCOUNT,
                 &path(name),
                 required,
-                move |s| got(&s.position(market, user)),
+                move |s| position_members(&s.position(market, user))[i].2,
             );
         }
         decode_position(

@@ -22,7 +22,7 @@ use crate::{
     layout::Layout,
     locate::{Location, Step, extract, locate},
     resolve::Roots,
-    verify::seed::{Entities, unsigned},
+    verify::seed::{Entities, position_members},
 };
 
 use super::FRAMES;
@@ -276,16 +276,8 @@ impl<'a> Checker<'a> {
                         Step::Member(member),
                     ]
                 };
-                let values = [
-                    ("size", unsigned(p.size, 16)),
-                    ("quoteAmount", unsigned(p.quote, 16)),
-                    ("lastFundingPayment", unsigned(p.last_funding, 16)),
-                    ("leverage", U256::from(p.leverage)),
-                    ("marginMode", U256::from(p.margin_mode as u8)),
-                    ("isolatedUsdcBalance", U256::from(p.isolated_balance)),
-                ];
-                for (label, value) in values {
-                    put(label, pm, at(TRADING_ACCOUNT, &path(label)), Some(value));
+                for (_, member, value) in position_members(&p) {
+                    put(member, pm, at(TRADING_ACCOUNT, &path(member)), Some(value));
                 }
             }
             Field::Gaps(market, user) => {

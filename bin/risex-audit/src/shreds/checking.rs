@@ -6,10 +6,10 @@ use std::{
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
 use rise_order::{Apply, tx_logs};
-use rise_source::shred::Shred;
+use rise_source::shred::{Frame, RawStorage, ShredRaw};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
-use risex_dapp::{Exact, Risex};
+use risex_dapp::{Exact, Risex, shred_words};
 use risex_layout::fields::Slots;
 use risex_state::{
     reduce::Inexact,
@@ -97,6 +97,9 @@ impl Field {
         })
     }
 }
+
+/// The words a shred lists, by tracked contract and slot.
+type Listed = BTreeMap<Address, HashMap<U256, U256>>;
 
 /// What the reducer held for each member before a shred.
 type Before = HashMap<(Field, &'static str), Option<U256>>;
@@ -354,7 +357,7 @@ impl<'a> Checker<'a> {
 
     /// Applies one shred and compares. `Err` when the shred does not follow the last one: the recording is
     /// not a continuous stretch of the chain from there.
-    pub fn shred(&mut self, shred: &Shred) -> eyre::Result<()> {
+    pub fn shred(&mut self, shred: &ShredRaw<'_>) -> eyre::Result<()> {
         let at = (shred.block_number, shred.shred_idx);
         let last = self.last.expect("set by new");
         if at == last {
@@ -403,37 +406,63 @@ impl<'a> Checker<'a> {
         self.report.txs += txs.len() as u64;
         // The marks still open: this shred's, and those of earlier shreds of the block that nothing settled.
         let marks = self.reducer.open.clone();
+        // The words are read from the shred's own text, as the live run reads them.
+        let storage = shred.state_changes.map(|raw| RawStorage::new(raw.get()));
         if let Some(exact) = self.exact.as_mut() {
-            exact.patch(&mut self.reducer, &words_of(shred, &self.contracts));
+            let words = storage
+                .as_ref()
+                .map(|storage| shred_words(storage, &self.contracts))
+                .transpose()?
+                .unwrap_or_default();
+            exact.patch(&mut self.reducer, &words);
         }
+        let listed = self.listed(storage.as_ref())?;
 
-        self.compare(shred, &entities, &tokens, &before, &marks);
+        self.compare(at, &listed, &entities, &tokens, &before, &marks);
         Ok(())
+    }
+
+    /// The words the shred lists, for each of the tracked contracts.
+    fn listed(&self, storage: Option<&RawStorage>) -> eyre::Result<Listed> {
+        let c = &self.contracts;
+        let mut listed = Listed::new();
+        let Some(storage) = storage else {
+            return Ok(listed);
+        };
+        for contract in [
+            c.perps_manager,
+            c.orders_manager,
+            c.collateral_manager,
+            c.collateral_limit_keeper,
+            c.fee_manager,
+            c.funding,
+            c.account_registry,
+            c.oracle,
+            c.stork,
+        ] {
+            listed.insert(contract, storage.words(contract)?);
+        }
+        Ok(listed)
     }
 
     /// The fields named, now, against the words the shred lists and the values they had before it.
     fn compare(
         &mut self,
-        shred: &Shred,
+        at: (u64, u32),
+        listed: &Listed,
         entities: &Entities,
         tokens: &BTreeSet<Address>,
         before: &Before,
         marks: &[(u16, u32, Inexact)],
     ) {
-        let at = (shred.block_number, shred.shred_idx);
         let empty = HashMap::new();
-        let words = |contract: &Address| {
-            shred
-                .state_changes
-                .get(contract)
-                .map_or(&empty, |change| &change.storage)
-        };
-        for (contract, change) in &shred.state_changes {
+        let words = |contract: &Address| listed.get(contract).unwrap_or(&empty);
+        for (contract, words) in listed.iter().filter(|(_, words)| !words.is_empty()) {
             let name = self
                 .emitters
                 .name(contract)
                 .map_or_else(|| format!("{contract:#x}"), str::to_owned);
-            *self.report.slots_listed.entry(name).or_default() += change.storage.len() as u64;
+            *self.report.slots_listed.entry(name).or_default() += words.len() as u64;
         }
         let mut reached: BTreeSet<(Address, U256)> = BTreeSet::new();
         for field in self.fields(entities, tokens) {
@@ -513,22 +542,6 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// The words a shred lists for the contracts a patch reads, as the live run reads them.
-fn words_of(shred: &Shred, contracts: &Contracts) -> HashMap<(Address, U256), U256> {
-    let mut words = HashMap::new();
-    for contract in [contracts.perps_manager, contracts.collateral_manager] {
-        if let Some(change) = shred.state_changes.get(&contract) {
-            words.extend(
-                change
-                    .storage
-                    .iter()
-                    .map(|(slot, word)| ((contract, *slot), *word)),
-            );
-        }
-    }
-    words
-}
-
 /// Applies the recorded frames of `text` from the shred `first` on. `Ok(false)` when there is no such shred.
 /// A line that is not JSON is counted, unless it is the last: a recorder stopped mid-write cuts it short. A
 /// shred that does not follow the last ends the run, which is recorded in the report.
@@ -536,14 +549,23 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
     let last_line = text.lines().count().saturating_sub(1);
     let mut started = false;
     for (n, line) in text.lines().enumerate() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            checker.report.unparsed += u64::from(n != last_line);
-            continue;
+        // The frame as the live stream reads it, so the shred and its words are read by the same decoder.
+        let shred = match serde_json::from_str::<Frame<ShredRaw<'_>>>(line) {
+            Ok(frame) if !frame.error => frame.params.result,
+            Ok(_) => continue,
+            Err(error) => match serde_json::from_str::<serde_json::Value>(line) {
+                Err(_) => {
+                    checker.report.unparsed += u64::from(n != last_line);
+                    continue;
+                }
+                // The subscription's answer and the like: JSON, and no shred.
+                Ok(value) if value.pointer("/params/result").is_none() => continue,
+                Ok(_) => {
+                    return Err(error)
+                        .wrap_err_with(|| format!("line {}: a shred that does not read", n + 1));
+                }
+            },
         };
-        let Some(result) = value.pointer("/params/result") else {
-            continue;
-        };
-        let shred = Shred::deserialize(result)?;
         if !started {
             // The first shred applied is the first of the block after the snapshot's.
             if (shred.block_number, shred.shred_idx) != first {
@@ -615,10 +637,9 @@ mod tests {
     };
     use risex_abi::RisexEvents::DepositedCollateral;
     use risex_config::Emitters;
-    use serde::Deserialize;
     use serde_json::json;
 
-    use super::{Checker, Field, Shred, apply_frames, key};
+    use super::{Checker, Field, apply_frames, key};
     use crate::{
         ctx::TOKEN,
         layout::Layout,
@@ -675,49 +696,44 @@ mod tests {
         }
     }
 
-    /// The shred holding that deposit, listing `words` of the collateral manager.
-    fn shred(words: &[(U256, U256)]) -> Shred {
-        let log = deposit();
-        let storage: serde_json::Map<_, _> = words
-            .iter()
-            .map(|(slot, word)| (format!("{slot:#x}"), json!(format!("{word:#x}"))))
-            .collect();
-        let value = json!({
-            "blockNumber": 101, "blockTimestamp": 1_000, "shredIdx": 0,
-            "transactions": [{
+    /// The shred of block `block`, index `idx`, as the node sends it: the first shred of block 101 holds the
+    /// deposit and lists `words` of the collateral manager; any other holds nothing.
+    fn shred(words: &[(U256, U256)], block: u64, idx: u32) -> serde_json::Value {
+        let mut shred = json!({
+            "blockNumber": block, "blockTimestamp": 1_000, "shredIdx": idx, "transactions": [],
+        });
+        if (block, idx) == (101, 0) {
+            let log = deposit();
+            let storage: serde_json::Map<_, _> = words
+                .iter()
+                .map(|(slot, word)| (format!("{slot:#x}"), json!(format!("{word:#x}"))))
+                .collect();
+            shred["transactions"] = json!([{
                 "transaction": {"hash": format!("0x{}", "11".repeat(32)), "input": "0x"},
                 "receipt": {"status": "0x1", "logs": [{
                     "address": log.address,
                     "topics": log.data.topics(),
                     "data": log.data.data,
                 }]},
-            }],
-            "stateChanges": {
-                format!("{:#x}", contracts().collateral_manager): {"storage": storage},
-            },
-        });
-        Shred::deserialize(value).unwrap()
-    }
-
-    /// The frame line `record` writes for a shred as `shred` builds it, at `block` and index `idx`.
-    fn frame(words: &[(U256, U256)], block: u64, idx: u32) -> String {
-        let s = shred(words);
-        let mut result = json!({
-            "blockNumber": block, "blockTimestamp": 1_000, "shredIdx": idx, "transactions": [],
-        });
-        if block == 101 && idx == 0 {
-            result["transactions"] = json!([{
-                "transaction": {"hash": format!("0x{}", "11".repeat(32))},
-                "receipt": {"status": "0x1", "logs": s.transactions[0].receipt.logs.iter().map(|l| json!({
-                    "address": l.address, "topics": l.topics, "data": l.data,
-                })).collect::<Vec<_>>()},
             }]);
-            result["stateChanges"] = json!({
-                format!("{:#x}", contracts().collateral_manager): {"storage": words.iter()
-                    .map(|(slot, word)| (format!("{slot:#x}"), json!(format!("{word:#x}")))).collect::<serde_json::Map<_, _>>()},
+            shred["stateChanges"] = json!({
+                format!("{:#x}", contracts().collateral_manager): {"storage": storage},
             });
         }
-        json!({"params": {"result": result}}).to_string()
+        shred
+    }
+
+    /// The frame line `record` writes for that shred.
+    fn frame(words: &[(U256, U256)], block: u64, idx: u32) -> String {
+        json!({"params": {"result": shred(words, block, idx)}}).to_string()
+    }
+
+    /// Applies the first shred of block 101, listing `words`.
+    fn apply(checker: &mut Checker<'_>, words: &[(U256, U256)]) {
+        let text = shred(words, 101, 0).to_string();
+        checker
+            .shred(&serde_json::from_str(&text).unwrap())
+            .unwrap();
     }
 
     /// A broken recording is not a pass: a frame that is not JSON before the last line, or a shred that does not
@@ -779,7 +795,7 @@ mod tests {
         let i = inputs();
         let (slot, word) = alice_balance(&i.0, &i.1);
         let mut c = checker(&i);
-        c.shred(&shred(&[(slot, word)])).unwrap();
+        apply(&mut c, &[(slot, word)]);
         let (report, diffs, _) = c.finish();
         assert_eq!(report.fields_compared, 1, "{report:?}");
         assert_eq!(report.fields_different, 0, "{report:?}");
@@ -792,7 +808,7 @@ mod tests {
         let i = inputs();
         let (slot, word) = alice_balance(&i.0, &i.1);
         let mut c = checker(&i);
-        c.shred(&shred(&[(slot, word + U256::from(1))])).unwrap();
+        apply(&mut c, &[(slot, word + U256::from(1))]);
         let (report, diffs, _) = c.finish();
         assert_eq!(report.fields_different, 1, "{report:?}");
         assert_eq!(diffs.len(), 1);
@@ -806,7 +822,7 @@ mod tests {
     fn a_changed_field_the_shred_does_not_list_is_found() {
         let i = inputs();
         let mut c = checker(&i);
-        c.shred(&shred(&[])).unwrap();
+        apply(&mut c, &[]);
         let (report, diffs, _) = c.finish();
         assert_eq!(report.fields_unlisted_changed, 1, "{report:?}");
         assert_eq!(diffs[0].kind, "unlisted");
@@ -818,7 +834,7 @@ mod tests {
         let (slot, word) = alice_balance(&i.0, &i.1);
         let mut c = checker(&i);
         let stray = (U256::from(0x1234_5678_u64), U256::from(1));
-        c.shred(&shred(&[(slot, word), stray])).unwrap();
+        apply(&mut c, &[(slot, word), stray]);
         let (report, _, _) = c.finish();
         assert_eq!(report.slots_not_attributed, 1, "{report:?}");
         assert_eq!(report.fields_different, 0, "{report:?}");

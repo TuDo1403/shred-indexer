@@ -180,17 +180,22 @@ pub struct MonitorReplay {
     blocks: Vec<Block>,
 }
 
-/// A publisher that has published `state` whole, and what it sent: a start, as the host's full set is.
-fn opening(state: &State) -> (Publisher, Vec<RiskItem>) {
+/// Where the start's commit is.
+const START: At = At { block: 0, tx: 0 };
+
+/// A publisher that has published `state` whole, and the frames of that start as the host's full set sends them: a
+/// reset, every row and record, a commit.
+fn opening(state: &State) -> (Publisher, Vec<Plugged<RiskItem>>) {
     let mut publisher = Publisher::new();
     publisher.prime(state);
     let mut sent = Vec::new();
     publisher.republish(state, |_| true, &mut sent);
-    (publisher, sent)
+    let frames = std::iter::once(Plugged::Reset)
+        .chain(sent.into_iter().map(Plugged::Record))
+        .chain([Plugged::Commit(START)])
+        .collect();
+    (publisher, frames)
 }
-
-/// Where the start's commit is.
-const START: At = At { block: 0, tx: 0 };
 
 impl MonitorReplay {
     /// The start state, published whole to a shard with the wake filter on.
@@ -198,14 +203,12 @@ impl MonitorReplay {
         let mut state = start_state();
         state.report_touched(true);
         state.take_touched();
-        let (publisher, sent) = opening(&state);
+        let (publisher, frames) = opening(&state);
         let mut shard = Shard::with_wake(true);
         let mut changes = Vec::new();
-        shard.apply(Plugged::Reset, &mut changes);
-        for item in sent {
-            shard.apply(Plugged::Record(item), &mut changes);
+        for frame in frames {
+            shard.apply(frame, &mut changes);
         }
-        shard.apply(Plugged::Commit(START), &mut changes);
         Self {
             state,
             shard,
@@ -314,19 +317,12 @@ impl FeedReplay {
         let mut state = start_state();
         state.report_touched(true);
         state.take_touched();
-        let (publisher, sent) = opening(&state);
+        let (publisher, frames) = opening(&state);
         let mut shard = Shard::with_wake(true);
         let mut changes = Vec::new();
-        feed(&mut writer, &mut shard, Plugged::Reset, &mut changes);
-        for item in sent {
-            feed(&mut writer, &mut shard, Plugged::Record(item), &mut changes);
+        for frame in frames {
+            feed(&mut writer, &mut shard, frame, &mut changes);
         }
-        feed(
-            &mut writer,
-            &mut shard,
-            Plugged::Commit(START),
-            &mut changes,
-        );
         Self {
             state,
             shard,
@@ -426,14 +422,12 @@ fn flush_widest() -> Flush {
         .max_by_key(|view| view.markets.len())
         .map(|view| view.user)
         .expect("the fixture's start state has accounts");
-    let (_, sent) = opening(&state);
+    let (_, frames) = opening(&state);
     let mut shard = Shard::with_wake(true);
     let mut changes = Vec::new();
-    shard.apply(Plugged::Reset, &mut changes);
-    for item in sent {
-        shard.apply(Plugged::Record(item), &mut changes);
+    for frame in frames {
+        shard.apply(frame, &mut changes);
     }
-    shard.apply(Plugged::Commit(START), &mut changes);
     Flush { state, shard, user }
 }
 

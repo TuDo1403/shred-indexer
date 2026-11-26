@@ -41,3 +41,7 @@ proptest = "1"
 [[bench]]
 name = "shred_parse"
 harness = false
+
+[[bench]]
+name = "envelope"
+harness = false

@@ -335,10 +335,9 @@ impl Blocks<'_> {
         let Some(cur) = self.cur.as_mut() else {
             return Err(LogError::Gap { block: n });
         };
-        let path = cur.path.clone();
         // Records before the first block asked for are read and dropped.
         loop {
-            let block = Self::read_one(cur).map_err(|e| e.at(&path))?;
+            let block = Self::read_one(cur).map_err(|e| e.at(&cur.path))?;
             if block.number == n {
                 return Ok(block);
             }

@@ -1,0 +1,40 @@
+# Requests from c-storage (`rise-log`, `rise-store`, `rise-history`), round 1
+
+1. **`bin/risex-indexer` (`main.rs:627`, `backfill.rs:357`) and `bin/risex-audit` (`history.rs:75`, `history fill`)**: a
+   process that writes history files (`--replay`, `history fill`, `add_anchor`) also takes the live run's lock on the
+   log directory (`LOG/LOCK`), or fails with a clear message when it is held. Why: the group now serialises the load
+   and rewrite of `coverage.json` and `checked.json` under `history.lock`, and every write has its own temporary
+   name, so no stop is lost and no file is torn; but a backfill replaying while the live run writes snapshots and
+   stops is still two writers of one directory, and the audit fill takes no lock at all. Finding I3, and M14: a stale
+   `*.tmp` can only be removed safely when one process owns the directory.
+2. **`crates/risex/risex-api/src/source.rs:89-90` and `crates/risex/risex-dapp/src/history.rs:19`**: build the
+   `History` with `History::with_reader(dir, reader, labels)` from the `Reader` the set already opened (one listing of
+   the log per refresh, not two). Finding I8.
+3. **`bin/risex-indexer/src/grid.rs` and `backfill.rs:335-353`, with `rise_history::Check`**: report "the node could not
+   be asked" apart from "the grid differs". The group's `Check` is `Result<(), String>`: every `Err` becomes a
+   permanent stop, so an RPC outage ends the history at that block until someone removes the stop. Proposed:
+   `Ok`, `Stop(cause)`, `Abort(error)`; the group changes `Check` and `fill` (an abort ends the fill and records
+   nothing) in the same round as the binaries change `grid.rs`. Finding M13.
+4. **`crates/risex/risex-dapp/src/history.rs` and its `labels` (`History::open(dir, &[&str])`)**: pass
+   `&'static [&'static str]` once the group stores it that way (deferred item: `History::open` keeps a `Vec<String>`
+   and `state_ranges` allocates a `Vec<&str>` per call). Not done: it changes the signature the dapp calls.
+5. **`rise-engine/src/replay.rs:66`, `rise-history/src/engine.rs` (three sites) and any other replay of a
+   `LoggedBlock`**: if `to_block` takes `self` (`into_block`), each site drops the `LoggedBlock` right after the call and
+   saves one `Vec` per log. Finding M9; measured first with the `codec` bench plus the conversion, not done here
+   because the callers are in c-engine's crate.
+6. **`crates/risex/risex-state/DESIGN.md`**: say that the encoding of `risex_state::fixture::sample()` is pinned to
+   `STATE_REVISION` by the keccak of its body, and that bincode is not self-describing so a changed field order
+   would still decode. `rise-store`'s design no longer carries the pin (finding M11); the line "STATE_REVISION
+   (`tests/snapshot.rs`)" already there may be enough.
+7. **Snapshots keyed on the exact reducer string (finding I6), a ruling**: the group made the cost small (a stale
+   snapshot is rejected from its header, with one warning per query) but left the policy: after a release, every
+   query below the end of a long range replays from the anchor until a fill rewrites the snapshots. To read across
+   versions as anchors are (`rise_store::read_compatible`, equal after the first `+`), snapshots would serve old state
+   after a release that changes what the reducer computes without bumping `STATE_REVISION`; that holds only if every
+   such release bumps it. Decision wanted: keep the exact key (slower after a release, always exact) or add
+   `decode_compatible` to `rise-store` and use it in `rise-history`'s `read_snapshot` (the `block` check stays).
+8. **`crates/risex/risex-dapp/tests/history_*`**: the group's own toy-reducer tests (`rise-history/tests/engine.rs`)
+   cover findings I4, M6 and a query after a release; add I7's "one segment load per transaction query" (count the
+   reader's file reads) there if wanted. One assertion was changed in `history_checked.rs`
+   (`an_unchecked_snapshot_does_not_shorten_a_checked_fill`: `written` is 6 and not 0, since a checked fill now
+   writes its own snapshot at each multiple it passes).

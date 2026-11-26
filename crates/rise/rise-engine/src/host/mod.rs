@@ -18,6 +18,7 @@ mod executor;
 mod health;
 mod outbox;
 mod runner;
+mod thread;
 mod verdict;
 
 use std::{

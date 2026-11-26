@@ -33,8 +33,8 @@ pub enum RiskOut {
     /// The markets without a book, as of this transaction. In a full set it is the first row, written only while a
     /// market has no book: every Cross unit is unknown then and none is listed, so a reader that applies full sets
     /// must not take a Cross unit it finds absent for a healthy one. Outside a full set it is a change of that
-    /// set, written when the worker's set of markets without a book goes from empty to not empty or back (empty
-    /// at the return, which ends the note a full set left).
+    /// set, written whenever the worker's set of markets without a book changes, down to empty at the return, which
+    /// ends the note a full set left.
     Bookless {
         /// The worker.
         shard: usize,
@@ -100,8 +100,8 @@ pub struct RiskWorker {
     /// A reset came and no commit has: what the next one finds is the state, not changes, and the host sends
     /// the state as a full set.
     rebuilding: bool,
-    /// Whether a market had no book at the last commit, as the output last said it.
-    bookless: bool,
+    /// The markets without a book at the last commit, as the output last said them.
+    bookless: Vec<u16>,
 }
 
 impl RiskWorker {
@@ -114,7 +114,7 @@ impl RiskWorker {
             found: 0,
             rechecks: 0,
             rebuilding: false,
-            bookless: false,
+            bookless: Vec::new(),
         }
     }
 
@@ -142,8 +142,13 @@ impl RiskWorker {
 
     fn commit(&mut self, at: At, fx: &mut Effects<RiskOut>) {
         self.shard.apply(Frame::Commit(at), &mut self.changes);
-        let bookless = self.shard.has_bookless();
-        let moved = std::mem::replace(&mut self.bookless, bookless) != bookless;
+        // Compared as a set, not as whether it is empty: a second market losing its book is news too.
+        let bookless = self.shard.table().bookless();
+        let moved = !bookless.eq(self.bookless.iter().copied());
+        if moved {
+            self.bookless.clear();
+            self.bookless.extend(self.shard.table().bookless());
+        }
         if std::mem::take(&mut self.rebuilding) {
             self.changes.clear();
             return;
@@ -151,11 +156,10 @@ impl RiskWorker {
         self.found += self.changes.len() as u64;
         let shard = self.index;
         if moved {
-            let markets = self.shard.bookless();
             fx.out.push(RiskOut::Bookless {
                 shard,
                 at,
-                markets,
+                markets: self.bookless.clone(),
                 full: false,
             });
         }

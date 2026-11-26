@@ -328,6 +328,40 @@ fn the_change_stream_says_when_a_book_drops_and_when_it_returns_after_a_full_set
 }
 
 #[test]
+fn the_change_stream_says_each_change_of_the_markets_without_a_book() {
+    let mut s = two_markets();
+    add_market_apart(&mut s, 3);
+    let mut monitor = Monitor::start(&mut s, 1);
+    let rows = |monitor: &mut Monitor| {
+        monitor
+            .take_bookless()
+            .into_iter()
+            .map(|row| match row {
+                RiskOut::Bookless { markets, .. } => markets,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    // Every step moves the set, and each is a row: a consumer that applies them holds the set as the shard does.
+    s.take_book(2);
+    monitor.after_tx(&mut s, false);
+    assert_eq!(rows(&mut monitor), [vec![2]]);
+    s.take_book(3);
+    monitor.after_tx(&mut s, false);
+    assert_eq!(rows(&mut monitor), [vec![2, 3]]);
+    s.set_book(2, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    monitor.after_tx(&mut s, false);
+    assert_eq!(rows(&mut monitor), [vec![3]]);
+    // A commit that leaves the set as it was says nothing.
+    s.set_balance(USDC, 7, i(-9 * W));
+    monitor.after_tx(&mut s, false);
+    assert!(rows(&mut monitor).is_empty());
+    s.set_book(3, Book::new(STEP_SIZE, STEP_PRICE, 0));
+    monitor.after_tx(&mut s, false);
+    assert_eq!(rows(&mut monitor), [Vec::<u16>::new()]);
+}
+
+#[test]
 fn a_rollback_inside_the_window_of_a_dropped_book_says_each_transition_once() {
     let mut sealed = two_markets();
     sealed.set_balance(USDC, 7, i(-48 * W));

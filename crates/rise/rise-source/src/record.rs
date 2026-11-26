@@ -7,7 +7,6 @@
 
 use alloy::primitives::{Address, B256, Bytes, Log, U64};
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::{Block, SourceError, TxLogs};
 
@@ -16,12 +15,15 @@ struct Envelope {
     number: u64,
     hash: B256,
     timestamp: u64,
-    receipts: Value,
+    receipts: Vec<RpcReceipt>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RpcReceipt {
+pub(crate) struct RpcReceipt {
+    /// Checked against the header's when there is one (the RPC); a recording may lack it.
+    #[serde(default)]
+    block_hash: Option<B256>,
     transaction_index: U64,
     transaction_hash: B256,
     from: Address,
@@ -37,21 +39,40 @@ struct RpcLog {
     data: Bytes,
 }
 
-fn malformed(block: u64, reason: impl ToString) -> SourceError {
+pub(crate) fn malformed(block: u64, reason: impl ToString) -> SourceError {
     SourceError::Malformed {
         block,
         reason: reason.to_string(),
     }
 }
 
-/// Builds the per-transaction logs from an `eth_getBlockReceipts` result array.
+/// Builds the per-transaction logs from an `eth_getBlockReceipts` result array. With `hash`, a receipt of
+/// another block hash (or none) is refused.
 ///
 /// The file and RPC sources both call this, so the two paths cannot drift.
-pub(crate) fn txs_from_receipts(block: u64, receipts: &Value) -> Result<Vec<TxLogs>, SourceError> {
-    let receipts = Vec::<RpcReceipt>::deserialize(receipts).map_err(|e| malformed(block, e))?;
+pub(crate) fn txs_from_receipts(
+    block: u64,
+    receipts: Vec<RpcReceipt>,
+    hash: Option<B256>,
+) -> Result<Vec<TxLogs>, SourceError> {
     let mut txs = receipts
         .into_iter()
         .map(|r| {
+            // The two results come from separate round trips. If the chain reorganised between them, the
+            // receipts belong to a different block than the header; pairing them would attach the wrong hash
+            // and timestamp.
+            if let Some(want) = hash
+                && r.block_hash != Some(want)
+            {
+                return Err(malformed(
+                    block,
+                    format!(
+                        "receipts are for block hash {}, header is {want}",
+                        r.block_hash
+                            .map_or_else(|| "none".to_owned(), |h| h.to_string())
+                    ),
+                ));
+            }
             let tx_index = u32::try_from(r.transaction_index.to::<u64>())
                 .map_err(|_| malformed(block, "transactionIndex does not fit in u32"))?;
             let first = r.logs.first().map_or(0, |l| l.log_index.to::<u64>());
@@ -114,7 +135,7 @@ pub fn parse_envelope(number: u64, json: &[u8]) -> Result<Block, SourceError> {
             format!("envelope is for block {}", env.number),
         ));
     }
-    let txs = txs_from_receipts(number, &env.receipts)?;
+    let txs = txs_from_receipts(number, env.receipts, None)?;
     Ok(Block {
         number,
         hash: env.hash,
@@ -125,7 +146,12 @@ pub fn parse_envelope(number: u64, json: &[u8]) -> Result<Block, SourceError> {
 }
 
 /// Serializes a recording envelope from a block's header fields and its raw `eth_getBlockReceipts` result.
-pub fn write_envelope(number: u64, hash: B256, timestamp: u64, receipts: &Value) -> Vec<u8> {
+pub fn write_envelope(
+    number: u64,
+    hash: B256,
+    timestamp: u64,
+    receipts: &serde_json::Value,
+) -> Vec<u8> {
     serde_json::json!({ "number": number, "hash": hash, "timestamp": timestamp, "receipts": receipts })
         .to_string()
         .into_bytes()

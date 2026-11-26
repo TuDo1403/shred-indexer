@@ -1,8 +1,17 @@
 //! The RPC source: the pure block builder against the fixture, and one opt-in network test.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use rise_source::{BlockSource, RpcSource, SourceError, block_from_rpc};
-use serde_json::{Value, json};
+use rise_source::{Block, BlockSource, RpcSource, SourceError};
+use serde_json::{Value, json, value::to_raw_value};
+
+/// `rise_source::block_from_rpc` over values, which is how these tests build and break the two results.
+fn block_from_rpc(number: u64, receipts: &Value, header: &Value) -> Result<Block, SourceError> {
+    rise_source::block_from_rpc(
+        number,
+        &to_raw_value(receipts).unwrap(),
+        &to_raw_value(header).unwrap(),
+    )
+}
 
 /// A parent hash for the headers that do not test it.
 const PARENT: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
@@ -238,6 +247,21 @@ fn the_headers_parent_hash_is_carried_and_required() {
     assert_eq!(block.parent_hash, Some(parent));
     // A node that gives no parent hash is malformed, not unchecked.
     header.as_object_mut().unwrap().remove("parentHash");
+    assert!(is_malformed(block_from_rpc(
+        26_708_390,
+        &v["receipts"],
+        &header
+    )));
+}
+
+#[test]
+fn a_receipt_without_a_block_hash_is_malformed() {
+    let mut v = fixture();
+    let header = fixture_header(&v);
+    v["receipts"][3]
+        .as_object_mut()
+        .unwrap()
+        .remove("blockHash");
     assert!(is_malformed(block_from_rpc(
         26_708_390,
         &v["receipts"],

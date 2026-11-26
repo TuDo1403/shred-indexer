@@ -8,10 +8,13 @@ use alloy::{
     providers::{Provider, RootProvider},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use url::Url;
 
-use crate::{Block, BlockSource, SourceError, record::txs_from_receipts};
+use crate::{
+    Block, BlockSource, SourceError,
+    record::{malformed, txs_from_receipts},
+};
 
 /// Reads blocks from a JSON-RPC endpoint.
 #[derive(Debug, Clone)]
@@ -39,43 +42,27 @@ struct Header {
     transactions: Vec<serde::de::IgnoredAny>,
 }
 
-fn malformed(block: u64, reason: impl ToString) -> SourceError {
-    SourceError::Malformed {
-        block,
-        reason: reason.to_string(),
-    }
-}
-
-/// Builds a block from the raw results of `eth_getBlockReceipts` and `eth_getBlockByNumber`.
+/// Builds a block from the raw results of `eth_getBlockReceipts` and `eth_getBlockByNumber`, each read once,
+/// straight from its text.
 ///
 /// A `null` for either result means the node does not have the block yet.
-pub fn block_from_rpc(number: u64, receipts: &Value, header: &Value) -> Result<Block, SourceError> {
-    if receipts.is_null() || header.is_null() {
+pub fn block_from_rpc(
+    number: u64,
+    receipts: &RawValue,
+    header: &RawValue,
+) -> Result<Block, SourceError> {
+    if receipts.get() == "null" || header.get() == "null" {
         return Err(SourceError::NotYetAvailable(number));
     }
-    let header = Header::deserialize(header).map_err(|e| malformed(number, e))?;
+    let header = serde_json::from_str::<Header>(header.get()).map_err(|e| malformed(number, e))?;
     if header.number.to::<u64>() != number {
         return Err(malformed(
             number,
             format!("header is for block {}", header.number),
         ));
     }
-    // The two results come from separate round trips. If the chain reorganised between them, the receipts
-    // belong to a different block than the header; pairing them would attach the wrong hash and timestamp.
-    for receipt in receipts.as_array().into_iter().flatten() {
-        let hash = B256::deserialize(&receipt["blockHash"])
-            .map_err(|e| malformed(number, format!("receipt blockHash: {e}")))?;
-        if hash != header.hash {
-            return Err(malformed(
-                number,
-                format!(
-                    "receipts are for block hash {hash}, header is {}",
-                    header.hash
-                ),
-            ));
-        }
-    }
-    let txs = txs_from_receipts(number, receipts)?;
+    let receipts = serde_json::from_str(receipts.get()).map_err(|e| malformed(number, e))?;
+    let txs = txs_from_receipts(number, receipts, Some(header.hash))?;
     // Contiguous indexes do not catch a response cut short at the end; the header's count does.
     if txs.len() != header.transactions.len() {
         return Err(malformed(
@@ -98,9 +85,7 @@ pub fn block_from_rpc(number: u64, receipts: &Value, header: &Value) -> Result<B
 
 impl BlockSource for RpcSource {
     async fn block(&mut self, number: u64) -> Result<Block, SourceError> {
-        self.block_and_receipts(number)
-            .await
-            .map(|(block, _)| block)
+        self.fetch(number).await.map(|(block, _)| block)
     }
 }
 
@@ -108,12 +93,22 @@ impl RpcSource {
     /// Like [`BlockSource::block`], and also returns the raw `eth_getBlockReceipts` result the block was
     /// built from, so a caller can record it with [`crate::write_envelope`].
     pub async fn block_and_receipts(&mut self, number: u64) -> Result<(Block, Value), SourceError> {
+        let (block, receipts) = self.fetch(number).await?;
+        // The recorder keeps the receipts as a value; only it pays for the tree.
+        let receipts = serde_json::from_str(receipts.get()).map_err(|e| malformed(number, e))?;
+        Ok((block, receipts))
+    }
+
+    /// The block and the text of the receipts it was built from.
+    async fn fetch(&mut self, number: u64) -> Result<(Block, Box<RawValue>), SourceError> {
         let tag = format!("0x{number:x}");
         let (receipts, header) = tokio::join!(
             self.provider
-                .raw_request::<_, Value>("eth_getBlockReceipts".into(), (tag.clone(),)),
-            self.provider
-                .raw_request::<_, Value>("eth_getBlockByNumber".into(), (tag.clone(), false)),
+                .raw_request::<_, Box<RawValue>>("eth_getBlockReceipts".into(), (tag.clone(),)),
+            self.provider.raw_request::<_, Box<RawValue>>(
+                "eth_getBlockByNumber".into(),
+                (tag.clone(), false)
+            ),
         );
         let transport =
             |e: alloy::transports::TransportError| SourceError::Transport(e.to_string());

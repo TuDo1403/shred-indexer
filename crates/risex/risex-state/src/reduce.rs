@@ -636,6 +636,8 @@ impl State {
             // relists it and restarts its funding, which emits nothing. No market was locked under v0.1.30
             // (docs/audit/2026-11-release-v0.1.31.md), so one rule holds for both labels.
             Ev::SetMarketLock(e) if *emitter == c.perps_manager => {
+                // The contract locks and unlocks only a market it holds.
+                self.market_or_err(e.marketId)?;
                 if e.unlocked {
                     let now = u32::try_from(self.now).map_err(|_| MathError::Overflow)?;
                     self.market_mut_or_err(e.marketId)?.funding.restart(now);

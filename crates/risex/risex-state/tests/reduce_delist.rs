@@ -164,6 +164,18 @@ fn set_market_lock_of_another_emitter_is_ignored() {
 }
 
 #[test]
+fn locking_or_unlocking_a_market_the_state_does_not_hold_is_an_error() {
+    for unlocked in [false, true] {
+        let mut s = seeded();
+        assert_eq!(
+            s.apply(&PM, &set_market_lock(99, unlocked)),
+            Err(ReduceError::UnknownMarket(99))
+        );
+        assert!(s.oracle().market(99).is_none());
+    }
+}
+
+#[test]
 fn delisted_round_trips_in_a_snapshot() {
     let s = delisted();
     let (_, back) =

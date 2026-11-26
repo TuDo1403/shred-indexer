@@ -202,26 +202,68 @@ fn count() -> BTreeMap<String, (u64, u64)> {
         .collect()
 }
 
-/// The cases whose counts are those of the code alone. The others run code that iterates a hash map seeded
-/// at random (the state's `foldhash::fast::RandomState`), so their counts move by a few allocations between
-/// two runs of one binary; `DESIGN.md` has the measured spread.
-const STABLE: [&str; 11] = [
-    "reduce_oracle",
-    "parse_frames",
-    "orderer",
-    "decode_block",
-    "flush_widest",
-    "state_clone",
-    "funding_extract",
-    "stale_extract",
-    "drift_extract",
-    "delist_extract",
-    "limits_extract",
-];
+/// The gate's thresholds: a case is stable (its allocations are those of the code alone) unless the file says
+/// `allocs_stable: false`, because it iterates a hash map seeded at random. Returns the stable case names and
+/// the widest slack of the others, in percent.
+fn thresholds() -> (Vec<String>, f64) {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../scripts/gate-thresholds.json"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let listed = |name: &str| {
+        json["cases"]
+            .get(name)
+            .and_then(|c| c["allocs_stable"].as_bool())
+    };
+    let stable = CASES
+        .iter()
+        .map(|case| case.name)
+        .filter(|name| listed(name) != Some(false))
+        .map(str::to_owned)
+        .collect();
+    let slack = json["cases"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|c| c["allocs_slack_pct"].as_f64())
+        .fold(0.0, f64::max);
+    (stable, slack)
+}
+
+/// The instruction bench names each case in its `#[bench::<name>(args = ("<name>"))]` line (a Linux-only file this
+/// test cannot build): every case once, with its own name as the argument, so no reordering of `CASES` moves an
+/// instruction count to another case.
+#[test]
+fn the_instruction_bench_names_every_case_once() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/benches/instructions.rs"
+    ))
+    .unwrap();
+    let mut named: Vec<&str> = source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("#[bench::"))
+        .map(|rest| {
+            let (id, args) = rest.split_once("(args = (\"").unwrap();
+            assert_eq!(
+                args.split('"').next().unwrap(),
+                id,
+                "the argument is the case's name"
+            );
+            id
+        })
+        .collect();
+    let mut cases: Vec<&str> = CASES.iter().map(|case| case.name).collect();
+    named.sort_unstable();
+    cases.sort_unstable();
+    assert_eq!(named, cases);
+}
 
 #[test]
 fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     let (first, second) = (count(), count());
+    let (stable, slack) = thresholds();
     let mut names: Vec<_> = CASES.iter().map(|case| case.name).collect();
     names.sort_unstable();
     assert_eq!(first.keys().map(String::as_str).collect::<Vec<_>>(), names);
@@ -234,15 +276,14 @@ fn the_allocation_counter_sees_the_clone_and_two_runs_agree() {
     assert_eq!(first["limits_extract"].0, 0);
     for (name, counts) in &first {
         let other = second[name];
-        if STABLE.contains(&name.as_str()) {
+        if stable.contains(name) {
             assert_eq!(*counts, other, "{name}: allocations differ between runs");
         } else {
             let (a, b) = (counts.0, other.0);
-            // 6 %: the widest `allocs_slack_pct` in `scripts/gate-thresholds.json` (`sweep`).
-            assert!(
-                a.abs_diff(b) * 100 <= a * 6,
-                "{name}: {a} against {b} allocations"
-            );
+            // The widest `allocs_slack_pct` of `scripts/gate-thresholds.json` (`sweep`).
+            #[allow(clippy::cast_precision_loss)]
+            let within = a.abs_diff(b) as f64 * 100.0 <= a as f64 * slack;
+            assert!(within, "{name}: {a} against {b} allocations");
         }
     }
 }

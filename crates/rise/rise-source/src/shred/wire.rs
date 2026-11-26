@@ -104,7 +104,11 @@ pub struct Shred {
     pub shred_idx: u32,
     /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
     /// frame does not carry it.
-    #[serde(default, deserialize_with = "quantity_present")]
+    #[serde(
+        default,
+        rename = "startingTransactionIndex",
+        deserialize_with = "quantity_present"
+    )]
     pub starting_tx_index: Option<u32>,
     /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
     /// does not carry it.
@@ -235,7 +239,11 @@ pub struct ShredNoState {
     pub shred_idx: u32,
     /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
     /// frame does not carry it.
-    #[serde(default, deserialize_with = "quantity_present")]
+    #[serde(
+        default,
+        rename = "startingTransactionIndex",
+        deserialize_with = "quantity_present"
+    )]
     pub starting_tx_index: Option<u32>,
     /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
     /// does not carry it.
@@ -271,7 +279,11 @@ pub struct ShredRaw<'a> {
     pub shred_idx: u32,
     /// The block-wide position of this shred's first transaction (`startingTransactionIndex`), `None` when the
     /// frame does not carry it.
-    #[serde(default, deserialize_with = "quantity_present")]
+    #[serde(
+        default,
+        rename = "startingTransactionIndex",
+        deserialize_with = "quantity_present"
+    )]
     pub starting_tx_index: Option<u32>,
     /// The chain's `logIndex` of the first log this shred holds (`startingLogIndex`), `None` when the frame
     /// does not carry it.

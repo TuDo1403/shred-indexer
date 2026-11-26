@@ -114,6 +114,9 @@ fn recorded() -> (String, Shred) {
     let frame = text.lines().next().unwrap().to_owned();
     let v: Value = serde_json::from_str(&frame).unwrap();
     let shred = Shred::deserialize(v.pointer("/params/result").unwrap()).unwrap();
+    // The frame's own header: a field misnamed here is read as absent, and `Skip` and `Raw` would agree.
+    assert_eq!(shred.starting_tx_index, Some(0));
+    assert_eq!(shred.starting_log_index, Some(0));
     (frame, shred)
 }
 
@@ -212,6 +215,7 @@ async fn raw_state_changes_decode_to_what_parsing_builds() {
     };
     let (shred, storage) = delivered(StateChanges::Raw).await;
     assert!(shred.state_changes.is_empty());
+    assert_eq!(shred.starting_tx_index, expected.starting_tx_index);
     let storage = storage.unwrap();
     for (contract, change) in &expected.state_changes {
         assert_eq!(storage.words(*contract).unwrap(), change.storage);

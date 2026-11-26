@@ -132,13 +132,19 @@ impl Writer {
     /// for frames that never come), removed and made again, because a file that shrinks under a mapping faults
     /// its readers. A file that is not a ring is never touched: the error says so. The capacity is `capacity_bytes`
     /// rounded up to a power of two, at least four of the largest frames. A new file is written whole with zeros
-    /// (a file system that cannot hold it fails here, not as a bus error in the run, and the pending thread
-    /// never takes the first touch of a page). Nothing in an existing ring is read except its run id, to choose
-    /// another.
+    /// (a file system that cannot hold it fails here, not as a bus error in the run). Nothing in an existing
+    /// ring is read except its magic, to know it is one, and its run id, to choose another. A capacity above
+    /// 2^63 bytes is `InvalidInput`.
     ///
     /// One writer per path: a second process creating the same ring corrupts it.
     pub fn create(path: &Path, capacity_bytes: u64, plugin: u8) -> io::Result<Self> {
-        let capacity = capacity_bytes.max(MIN_BYTES).next_power_of_two() / 8;
+        let capacity = capacity_bytes
+            .max(MIN_BYTES)
+            .checked_next_power_of_two()
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "the ring's capacity is too large")
+            })?
+            / 8;
         let len = (HEADER_WORDS as u64 + capacity) * 8;
         let (old_run, reuse) = match fs::metadata(path) {
             Ok(meta) if meta.is_file() && meta.len() == 0 => (None, false),
@@ -192,6 +198,8 @@ impl Writer {
         let words = map.words();
         // A reader that attaches while this runs must see a header that is whole or the magic missing.
         words[W_MAGIC].store(0, Ordering::Relaxed);
+        // The stores below may not be seen before the cleared magic is, on a CPU that reorders them.
+        fence(Ordering::Release);
         // A file that is begun again keeps its old index words otherwise.
         for word in &words[W_INDEX..HEADER_WORDS] {
             word.store(0, Ordering::Relaxed);

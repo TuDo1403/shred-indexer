@@ -240,6 +240,14 @@ fn a_file_of_another_size_is_replaced_and_its_readers_are_told_not_left_waiting(
 /// The ring is allocated whole at the start: a ring on a full memory file system is an error then, not a bus
 /// error in the run hours later, and the pending thread never takes the first touch of a page.
 #[test]
+fn a_capacity_that_cannot_be_a_power_of_two_is_refused_not_wrapped_to_nothing() {
+    let (_dir, path) = dir();
+    let error = Writer::create(&path, u64::MAX, PLUGIN).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(!path.exists(), "nothing was made");
+}
+
+#[test]
 fn a_ring_is_allocated_whole_at_create() {
     use std::os::unix::fs::MetadataExt;
     let (_dir, path) = dir();

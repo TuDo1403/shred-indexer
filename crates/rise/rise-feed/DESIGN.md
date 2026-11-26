@@ -9,7 +9,7 @@ bytes of a record are the plugin's `Codec` (for risk, `crates/plugins/risex-risk
 
 - **Depends on** `rise-plugin` (`Codec`, `Tap`, `Worker`, `Plugin`, `Frame`), `memmap2`, `thiserror`. No dapp, no plugin.
 - **Used by** `bin/risex-indexer` (the writer), `bin/risex-watch` (a mirror), `risex-gate`, `risex-risk`'s tests.
-- **`unsafe`** is in `src/map.rs` only: one block, a mapping as `&[AtomicU64]` (page aligned, whole words).
+- **`unsafe`** is in `src/map.rs` only: a mapping as `&[AtomicU64]` and a read-only mapping's relaxed word load.
 
 | File | Responsibility |
 |---|---|

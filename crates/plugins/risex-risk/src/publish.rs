@@ -43,6 +43,8 @@ pub struct Publisher {
     /// the marks are a function of the state's time and the oracle, so while neither has moved since, a
     /// comparison finds nothing.
     compared_at: Option<u64>,
+    /// The ids of the markets, ascending, reused.
+    ids: Vec<u16>,
     /// What was published since the last seal: a rollback publishes it again from the restored state.
     /// By the block of the transaction that published them: a seal confirms the blocks up to it, and pending
     /// is routinely ahead, so what it published for later blocks must still be published again by a rollback.
@@ -104,13 +106,21 @@ impl Publisher {
     /// Takes the row of every market as published, without sending any: a full set ([`Publisher::republish`])
     /// gives the rows last published, so the first one has to find them here.
     pub fn prime(&mut self, state: &State) {
-        let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
-        for id in ids {
-            self.sync_market(state, id);
+        self.sorted_markets(state);
+        for at in 0..self.ids.len() {
+            self.sync_market(state, self.ids[at]);
         }
         self.compared_at = Some(state.now());
         // Nothing since a seal that a rollback would have to publish again.
         self.markets_since_seal.clear();
+    }
+
+    /// `self.ids`: the markets of the state, ascending, so that what is published is in an order that does not
+    /// depend on the state's hash map.
+    fn sorted_markets(&mut self, state: &State) {
+        self.ids.clear();
+        self.ids.extend(state.markets().map(|(id, _)| id));
+        self.ids.sort_unstable();
     }
 
     /// How many users the last transaction passed to [`Publisher::note_touched`] had touched, repeats included.
@@ -217,8 +227,9 @@ impl Publisher {
     /// Compares the row of every market with the last published, and adds to `users` the holders of those whose
     /// shape changed.
     fn compare_all(&mut self, state: &State, users: &mut Vec<u32>, out: &mut Vec<RiskItem>) {
-        for (market, _) in state.markets() {
-            self.publish_checked(state, market, users, out);
+        self.sorted_markets(state);
+        for at in 0..self.ids.len() {
+            self.publish_checked(state, self.ids[at], users, out);
         }
         self.compared_at = Some(state.now());
     }

@@ -225,3 +225,31 @@ fn a_seal_after_a_transaction_of_the_block_compares_no_market_again() {
     publisher.time_moved(&next, &mut Vec::new());
     assert!(publisher.rows_compared() > before);
 }
+
+/// What a flush after an oracle write publishes does not depend on the order of the state's hash map: two runs
+/// over one input write the same bytes.
+#[test]
+fn market_rows_are_published_in_ascending_market_order() {
+    let mut s = base(100 * W);
+    for id in 2..=9 {
+        add_market_apart(&mut s, id);
+    }
+    s.report_touched(true);
+    s.take_touched();
+    let (mut publisher, _) = started(&s);
+    let ids: Vec<u16> = s.markets().map(|(id, _)| id).collect();
+    for &id in &ids {
+        scale_mark(&mut s, id, 110, 100);
+    }
+    note(&mut publisher, &mut s, 1);
+    let sent = items(|out| publisher.flush(&s, out));
+    let rows: Vec<u16> = sent
+        .iter()
+        .filter_map(|item| match item {
+            risex_risk::RiskItem::Market(row) => Some(row.market),
+            risex_risk::RiskItem::Record(_) => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 9, "every mark moved");
+    assert!(rows.is_sorted(), "{rows:?}");
+}

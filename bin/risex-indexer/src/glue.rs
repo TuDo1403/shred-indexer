@@ -30,6 +30,24 @@ use crate::{grid::confirm_grid, monitor::MonitorOptions, plugins, storage::read_
 /// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
 const READ_PAUSE_BLOCKS: u64 = 60;
 
+/// The name and help text of each of the four gauges `figures` and `audit` return.
+const MARKETS: (&str, &str) = (
+    "shred_indexer_markets",
+    "Markets the pending state holds. Up to five seconds old.",
+);
+const WITHOUT_MARK: (&str, &str) = (
+    "shred_indexer_markets_without_mark",
+    "Of those, markets whose feeds are too old to give a mark: the oracle is down for them.",
+);
+const NEGATIVE_EQUITY: (&str, &str) = (
+    "shred_indexer_accounts_negative_equity",
+    "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.",
+);
+const UNKNOWN: (&str, &str) = (
+    "shred_indexer_accounts_unknown",
+    "Accounts whose risk verdict is unknown in that same state.",
+);
+
 /// The one chain read a run makes besides blocks.
 pub trait BookConfigs {
     /// `(step size, step price)` the order book stores for the perps `market`, at the block with hash
@@ -437,35 +455,25 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         state.reads_paused_until = paused_until;
     }
 
+    fn gauges(&self) -> Vec<Gauge> {
+        [MARKETS, WITHOUT_MARK, NEGATIVE_EQUITY, UNKNOWN]
+            .map(|(name, help)| (name, help, 0))
+            .to_vec()
+    }
+
     fn figures(&self, state: &State) -> Vec<Gauge> {
         let (markets, without) = marks(state);
         vec![
-            (
-                "shred_indexer_markets",
-                "Markets the pending state holds. Up to five seconds old.",
-                u64::from(markets),
-            ),
-            (
-                "shred_indexer_markets_without_mark",
-                "Of those, markets whose feeds are too old to give a mark: the oracle is down for them.",
-                u64::from(without),
-            ),
+            (MARKETS.0, MARKETS.1, u64::from(markets)),
+            (WITHOUT_MARK.0, WITHOUT_MARK.1, u64::from(without)),
         ]
     }
 
     fn audit(&self, state: &State) -> Vec<Gauge> {
         let (negative_equity, unknown) = check_accounts(state);
         vec![
-            (
-                "shred_indexer_accounts_negative_equity",
-                "Accounts whose Cross balance or an Isolated position's balance is below zero in the last state the periodic snapshot copied: as old as that snapshot.",
-                negative_equity,
-            ),
-            (
-                "shred_indexer_accounts_unknown",
-                "Accounts whose risk verdict is unknown in that same state.",
-                unknown,
-            ),
+            (NEGATIVE_EQUITY.0, NEGATIVE_EQUITY.1, negative_equity),
+            (UNKNOWN.0, UNKNOWN.1, unknown),
         ]
     }
 

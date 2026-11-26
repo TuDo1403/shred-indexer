@@ -6,7 +6,7 @@
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 
@@ -326,6 +326,65 @@ fn a_commit_after_no_frame_is_not_sent_to_a_thread() {
     }
 }
 
+/// The commit that follows no frame is still sent once the plugin's consumer overflowed: the worker is behind, and the
+/// commit is what sends its full set. The consumer is held with room for one message, which the start's full set takes;
+/// a failed transaction's doubt is the next message and overflows; the flush after it carries nothing for the worker.
+#[test]
+fn a_commit_after_no_frame_is_sent_once_the_consumer_overflowed() {
+    let hold = Arc::new(Mutex::new(()));
+    let held = hold.lock().unwrap();
+    let seen_by_worker = Seen::default();
+    let plugin = Toy::<false> {
+        touched: false,
+        seen: Arc::clone(&seen_by_worker),
+    };
+    let mut dapp = Counter::new(0);
+    let slot = Slot::<Counter, _>::new(
+        plugin,
+        SlotOptions {
+            queue: 1,
+            hold: Some(Arc::clone(&hold)),
+            ..options(1)
+        },
+    );
+    let mut host = Host::start(
+        vec![Box::new(slot)],
+        &HostOptions {
+            batch: 1,
+            effects: None,
+            block: 0,
+            lossless: false,
+            partition: Partition::default(),
+        },
+        &mut dapp,
+    )
+    .unwrap();
+    let logs = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::ZERO,
+        from: Default::default(),
+        first_log_index: 0,
+        logs: Vec::new(),
+    };
+    dapp.apply(1, 0, &logs, None);
+    host.note_tx(&mut dapp, &logs, true, At { block: 1, tx: 0 }, None);
+    // The worker took the doubt's commit, whose message found the queue full.
+    host.probe::<Toy<false>, _>(|_| ());
+    assert_eq!(
+        host.live().to_string().split(' ').next(),
+        Some("queue_overflows=1")
+    );
+    // Nothing touched and the same doubt: only the overflow says the worker is owed a commit.
+    host.note_tx(&mut dapp, &logs, false, At { block: 1, tx: 1 }, None);
+    drop(held);
+    host.finish();
+    assert!(
+        seen(&seen_by_worker).contains(&"commit 1.1".to_string()),
+        "{:?}",
+        seen(&seen_by_worker)
+    );
+}
+
 /// A doubt is one period of the run, however many plugins and workers are told of it.
 #[test]
 fn a_doubt_is_one_period_for_any_number_of_plugins() {
@@ -426,6 +485,21 @@ fn a_dead_worker_is_reported_and_ends_the_run_only_for_a_critical_plugin() {
         assert_eq!(report.panicked, 1);
         assert!(!report.healthy());
     }
+}
+
+/// Every plugin has its counters of drops filed from the start, the critical one too, at 0: the metrics have a series
+/// for each before anything is dropped.
+#[test]
+fn every_plugin_has_its_drops_from_the_start() {
+    let (host, ..) = dying::<false>(1);
+    let live = host.live();
+    let drops = live.drops.lock().unwrap();
+    assert_eq!(drops.keys().copied().collect::<Vec<_>>(), ["dying", "toy"]);
+    assert!(
+        drops
+            .values()
+            .all(|d| d.queue_overflows.load(Ordering::Relaxed) == 0)
+    );
 }
 
 /// A plugin with `workers` workers, of which the one that owns the odd counts dies on the first record it is sent

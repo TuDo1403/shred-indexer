@@ -106,6 +106,8 @@ pub struct Status {
     stream: Arc<StreamStats>,
     progress: OnceLock<Arc<Progress>>,
     live: OnceLock<Arc<Live>>,
+    /// The dapp's gauges at 0 (`Glue::gauges`).
+    gauges: OnceLock<Vec<Gauge>>,
     contracts_label: Arc<str>,
     log: Mutex<Option<LogStats>>,
     /// Replaced at the tick. A reader holds the lock only to clone the pointer; the tick does not wait for it
@@ -113,6 +115,19 @@ pub struct Status {
     ticked: Mutex<Option<Arc<Ticked>>>,
     /// What the sealed side counts for the readers.
     pub sealed: SealedCounters,
+}
+
+/// What one plugin dropped or rebuilt.
+#[derive(Debug, Clone)]
+pub struct PluginDrops {
+    /// The plugin.
+    pub plugin: &'static str,
+    /// Messages dropped, consumer queue full.
+    pub queue_overflows: u64,
+    /// Updates dropped, worker queue full.
+    pub shard_overflows: u64,
+    /// Workers rebuilt after falling behind.
+    pub shard_resets: u64,
 }
 
 /// Everything [`Status::read`] returns, as plain values.
@@ -140,12 +155,8 @@ pub struct Snapshot {
     pub stopped: Option<(u64, u32)>,
     /// The first cause the run went on past.
     pub condemned: Option<(u64, u32)>,
-    /// Monitor messages dropped, consumer queue full.
-    pub queue_overflows: u64,
-    /// Monitor updates dropped, shard queue full.
-    pub shard_overflows: u64,
-    /// Shards rebuilt after falling behind.
-    pub shard_resets: u64,
+    /// What each plugin dropped or rebuilt, from the start of the run, one entry for each plugin.
+    pub drops: Vec<PluginDrops>,
     /// Times the monitor state became suspect.
     pub suspect_periods: u64,
     /// The alerts that are on, by name and subject, with how loud each is.
@@ -164,6 +175,8 @@ pub struct Snapshot {
     pub snapshot_failures: u64,
     /// The dapp's gauges of the last checked state; none while no state was checked yet.
     pub audit: Vec<Gauge>,
+    /// Every gauge of the dapp at 0: the ones the tick and the audit have not given yet are shown at that.
+    pub silent: Vec<Gauge>,
     /// The block they were counted at; 0 while no state was checked yet.
     pub checked_block: u64,
     /// Full sets written beside the feed's ring; 0 without a feed.
@@ -272,6 +285,7 @@ impl Status {
             stream,
             progress: OnceLock::new(),
             live: OnceLock::new(),
+            gauges: OnceLock::new(),
             contracts_label: Arc::from(contracts_label),
             log: Mutex::new(None),
             ticked: Mutex::new(None),
@@ -283,6 +297,11 @@ impl Status {
     /// first call wins.
     pub fn attach(&self, progress: Arc<Progress>) {
         let _ = self.progress.set(progress);
+    }
+
+    /// The dapp's gauges at 0, which `render` shows until the tick or the audit gives a value. The first call wins.
+    pub fn attach_gauges(&self, gauges: Vec<Gauge>) {
+        let _ = self.gauges.set(gauges);
     }
 
     /// The observer's counters, once a run has an observer. The first call wins.
@@ -329,9 +348,21 @@ impl Status {
             cleared: self.progress.get().map_or(0, |p| p.cleared()),
             stopped: cause(Progress::stopped),
             condemned: cause(Progress::condemned),
-            queue_overflows: load(live, |l| &l.queue_overflows),
-            shard_overflows: load(live, |l| &l.shard_overflows),
-            shard_resets: load(live, |l| &l.shard_resets),
+            drops: live.map_or_else(Vec::new, |live| {
+                live.drops.lock().map_or_else(
+                    |_| Vec::new(),
+                    |set| {
+                        set.iter()
+                            .map(|(&plugin, drops)| PluginDrops {
+                                plugin,
+                                queue_overflows: drops.queue_overflows.load(Relaxed),
+                                shard_overflows: drops.shard_overflows.load(Relaxed),
+                                shard_resets: drops.shard_resets.load(Relaxed),
+                            })
+                            .collect()
+                    },
+                )
+            }),
             suspect_periods: load(live, |l| &l.suspect_periods),
             alerts: live.map_or_else(Vec::new, |live| {
                 live.alerts.lock().map_or_else(
@@ -370,6 +401,7 @@ impl Status {
                 .lock()
                 .map(|held| held.clone())
                 .unwrap_or_default(),
+            silent: self.gauges.get().cloned().unwrap_or_default(),
             checked_block: self.sealed.checked_block.load(Relaxed),
         }
     }

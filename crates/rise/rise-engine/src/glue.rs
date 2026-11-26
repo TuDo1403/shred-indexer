@@ -67,6 +67,12 @@ pub trait Glue<D: Dapp>: Send + Sync + 'static {
     /// leaves things as they are: it is not a cause.
     fn settle(&self, sealed: &mut D, block: &Block) -> impl Future<Output = ()>;
 
+    /// Every gauge that `figures` and `audit` return, each at 0: what a scrape shows until the first tick or the
+    /// first audit gives the value, so that the series is there from the start. The names are fixed.
+    fn gauges(&self) -> Vec<Gauge> {
+        Vec::new()
+    }
+
     /// The gauges of `state` the status page shows. Called on the pending thread at its tick: cheap.
     fn figures(&self, state: &D::State) -> Vec<Gauge>;
 

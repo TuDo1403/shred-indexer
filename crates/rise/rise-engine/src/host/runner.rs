@@ -30,7 +30,10 @@ use super::{
     outbox::{Outbox, Rows, consume},
     thread::{Direct, Ended, Remote, Runner, ToWorker, tell, work},
 };
-use crate::{latency::Histogram, live::Live};
+use crate::{
+    latency::Histogram,
+    live::{Drops, Live},
+};
 
 /// How one plugin's workers and consumer are set up.
 #[derive(Debug, Clone)]
@@ -80,6 +83,8 @@ where
     full_set: Option<Arc<dyn FullSet<D>>>,
     figures: Option<FiguresOf<D, P>>,
     live: Arc<Live>,
+    /// What this plugin dropped or rebuilt, filed in `live` by name at the start.
+    drops: Arc<Drops>,
     /// The route keys this process follows: a record of another key goes to no worker.
     partition: Partition,
     workers: Vec<Runner<P::Worker>>,
@@ -111,6 +116,7 @@ where
             full_set: None,
             figures: None,
             live: Arc::new(Live::default()),
+            drops: Arc::default(),
             partition: Partition::default(),
             workers: Vec::new(),
             lossless: false,
@@ -236,7 +242,7 @@ where
                 // A commit after no frame, no time and no change of doubt only wakes the thread to find it has
                 // nothing to say: no plugin acts on a bare commit. Unless a consumer's queue overflowed since:
                 // a worker may be behind, and the commit is what sends its full set.
-                let overflows = self.live.queue_overflows.load(Ordering::Relaxed);
+                let overflows = self.drops.queue_overflows.load(Ordering::Relaxed);
                 if !remote.sent
                     && remote.time.is_none()
                     && cx.suspect == remote.suspect
@@ -355,7 +361,7 @@ where
 
     fn drop_one(&mut self) {
         self.counts.shard_overflows += 1;
-        self.live.shard_overflows.fetch_add(1, Ordering::Relaxed);
+        self.drops.shard_overflows.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -405,6 +411,9 @@ where
             "a worker's queue must hold a frame"
         );
         self.live = Arc::clone(live);
+        if let Ok(mut drops) = live.drops.lock() {
+            drops.insert(P::NAME, Arc::clone(&self.drops));
+        }
         if !P::CRITICAL
             && let Ok(mut dead) = live.dead.lock()
         {
@@ -435,7 +444,13 @@ where
                 .spawn(move || consume(&taken, out, hold.as_deref(), &effects))?,
         );
         for index in 0..options.workers {
-            let mut outbox = Outbox::new(P::NAME, index, queue.clone(), Arc::clone(live));
+            let mut outbox = Outbox::new(
+                P::NAME,
+                index,
+                queue.clone(),
+                Arc::clone(live),
+                Arc::clone(&self.drops),
+            );
             outbox.lossless = lossless;
             let worker = self.plugin.worker();
             // The hand-off to a thread costs 10 to 25 us a verdict (measured when the monitor was the one plugin),
@@ -601,7 +616,7 @@ where
                 remote.suspect = suspect;
                 remote.sent = false;
                 self.counts.shard_resets += 1;
-                self.live.shard_resets.fetch_add(1, Ordering::Relaxed);
+                self.drops.shard_resets.fetch_add(1, Ordering::Relaxed);
             } else {
                 remote.health = remote.health.on(Event::Refused(Instant::now()));
             }

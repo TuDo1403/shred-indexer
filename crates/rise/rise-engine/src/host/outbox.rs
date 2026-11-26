@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use tracing::error;
 
 use super::{alerts::Owner, effects::Dispatch};
-use crate::{latency::Histogram, live::Live};
+use crate::{
+    latency::Histogram,
+    live::{Drops, Live},
+};
 
 /// What the queue carries: the rows one call of a worker raised, or all it holds, with the doubt in force.
 #[derive(Debug)]
@@ -44,6 +47,8 @@ pub(super) struct Outbox<O> {
     queue: SyncSender<Rows<O>>,
     /// The counters the status line reads.
     live: Arc<Live>,
+    /// The plugin's own, which the metrics tell apart from the other plugins'.
+    drops: Arc<Drops>,
     /// The queue was full: the next message is the full set.
     behind: bool,
     /// The doubt the consumer was last told by this worker.
@@ -68,12 +73,14 @@ impl<O> Outbox<O> {
         index: usize,
         queue: SyncSender<Rows<O>>,
         live: Arc<Live>,
+        drops: Arc<Drops>,
     ) -> Self {
         Self {
             plugin,
             index,
             queue,
             live,
+            drops,
             behind: false,
             suspect: None,
             messages: 0,
@@ -171,7 +178,7 @@ impl<O> Outbox<O> {
             Ok(()) => self.messages += 1,
             Err(TrySendError::Full(_)) => {
                 self.overflows += 1;
-                self.live.queue_overflows.fetch_add(1, Ordering::Relaxed);
+                self.drops.queue_overflows.fetch_add(1, Ordering::Relaxed);
                 self.behind = true;
             }
             // The consumer ended: nothing to tell, and the run is told at its end.
@@ -296,13 +303,13 @@ fn failed(report: &mut ConsumerReport, why: &std::io::Error) {
 mod tests {
     use std::{
         io::{self, Write},
-        sync::{Arc, Mutex, mpsc::sync_channel},
+        sync::{Arc, Mutex, atomic::Ordering, mpsc::sync_channel},
     };
 
     use rise_plugin::{At, Effects, Frame, Worker};
 
     use super::{Dispatch, Outbox, Rows, consume};
-    use crate::live::Live;
+    use crate::live::{Drops, Live};
 
     /// Counts what was written and flushed, and fails every write when `fail`.
     #[derive(Clone, Default)]
@@ -341,7 +348,7 @@ mod tests {
     #[test]
     fn a_full_set_carries_the_doubt_the_shard_holds() {
         let (queue, taken) = sync_channel(4);
-        let mut outbox = Outbox::new("test", 0, queue, Arc::new(Live::default()));
+        let mut outbox = Outbox::new("test", 0, queue, Arc::new(Live::default()), Arc::default());
         let mut fx = Effects::default();
         let at = At { block: 7, tx: 1 };
         outbox.full(&Empty, &mut fx, At { block: 8, tx: 0 }, Some(at));
@@ -355,12 +362,20 @@ mod tests {
     #[test]
     fn the_full_set_owed_at_the_end_is_dated_at_the_last_commit() {
         let (queue, taken) = sync_channel(1);
-        let mut outbox = Outbox::new("test", 0, queue, Arc::new(Live::default()));
+        let drops = Arc::<Drops>::default();
+        let mut outbox = Outbox::new(
+            "test",
+            0,
+            queue,
+            Arc::new(Live::default()),
+            Arc::clone(&drops),
+        );
         let mut fx = Effects::default();
         outbox.full(&Empty, &mut fx, At { block: 7, tx: 1 }, None);
-        // The queue is full: this one is dropped, and the worker is behind.
+        // The queue is full: this one is dropped, the plugin's own counter says so, and the worker is behind.
         let last = At { block: 8, tx: 0 };
         outbox.full(&Empty, &mut fx, last, None);
+        assert_eq!(drops.queue_overflows.load(Ordering::Relaxed), 1);
         assert_eq!(taken.recv().unwrap().at, At { block: 7, tx: 1 });
         outbox.finish(&Empty, &mut fx);
         assert_eq!(taken.recv().unwrap().at, last);

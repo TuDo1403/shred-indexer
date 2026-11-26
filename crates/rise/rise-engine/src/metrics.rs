@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use crate::status::Snapshot;
+use crate::status::{PluginDrops, Snapshot};
 
 /// The `le` bounds of the latency histogram, in microseconds: powers of two from 8 µs to about 4 s.
 const BOUNDS_US: std::ops::RangeInclusive<u32> = 3..=22;
@@ -238,24 +238,38 @@ pub fn render(snapshot: &Snapshot) -> String {
         "1 when the event log writer hit an I/O error and stopped.",
         u64::from(log.failed),
     );
+    // A series of each plugin from the start, all three beside each other: an alert rule adds the three
+    // counters of one plugin, and one that lacked a series would be dropped from the sum.
+    for (name, help, field) in [
+        (
+            "shred_indexer_monitor_queue_overflows_total",
+            "Messages dropped because the plugin's consumer queue was full.",
+            (|d| d.queue_overflows) as fn(&PluginDrops) -> u64,
+        ),
+        (
+            "shred_indexer_monitor_shard_overflows_total",
+            "Updates dropped because a worker of the plugin had a full queue.",
+            |d| d.shard_overflows,
+        ),
+        (
+            "shred_indexer_monitor_shard_resets_total",
+            "Times a worker of the plugin that had fallen behind was rebuilt.",
+            |d| d.shard_resets,
+        ),
+    ] {
+        m.family(name, "counter", help);
+        for drops in &snapshot.drops {
+            let _ = writeln!(
+                m.0,
+                "{name}{{plugin=\"{}\"}} {}",
+                drops.plugin,
+                field(drops)
+            );
+        }
+    }
     m.counter(
-        "shred_indexer_host_queue_overflows_total",
-        "Messages dropped because a plugin's consumer queue was full, of every plugin.",
-        snapshot.queue_overflows,
-    );
-    m.counter(
-        "shred_indexer_host_worker_overflows_total",
-        "Frames dropped because a plugin worker's queue was full, of every plugin.",
-        snapshot.shard_overflows,
-    );
-    m.counter(
-        "shred_indexer_host_worker_resets_total",
-        "Times a plugin worker that had fallen behind was rebuilt, of every plugin.",
-        snapshot.shard_resets,
-    );
-    m.counter(
-        "shred_indexer_host_suspect_periods_total",
-        "Times the state became suspect.",
+        "shred_indexer_monitor_suspect_periods_total",
+        "Times the state became suspect, counted once whatever the number of plugins.",
         snapshot.suspect_periods,
     );
     // An alert that clears is no series: a cleared one has nothing to say, and the rules that page on the
@@ -323,8 +337,9 @@ pub fn render(snapshot: &Snapshot) -> String {
         "1 when a monitor shard's thread ended.",
         t.map_or(0, |t| u64::from(t.monitor_dead.is_some())),
     );
-    // The dapp's own gauges: up to five seconds old, and absent before the first tick.
-    for &(name, help, value) in t.map_or(&[][..], |t| &t.figures) {
+    // The dapp's own gauges: up to five seconds old.
+    let figures = t.map_or(&[][..], |t| &t.figures);
+    for &(name, help, value) in figures {
         m.gauge(name, help, value);
     }
     m.counter(
@@ -332,10 +347,15 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Periodic snapshot writes that failed.",
         snapshot.snapshot_failures,
     );
-    // The dapp's own gauges of the last state the periodic snapshot copied: as old as that snapshot, and absent
-    // before the first check.
+    // The dapp's own gauges of the last state the periodic snapshot copied: as old as that snapshot.
     for &(name, help, value) in &snapshot.audit {
         m.gauge(name, help, value);
+    }
+    // Those the tick and the audit have not given yet are 0, not absent: a series that appears late is a gap.
+    for &(name, help, _) in &snapshot.silent {
+        if !figures.iter().chain(&snapshot.audit).any(|g| g.0 == name) {
+            m.gauge(name, help, 0);
+        }
     }
     m.gauge(
         "shred_indexer_accounts_checked_block",

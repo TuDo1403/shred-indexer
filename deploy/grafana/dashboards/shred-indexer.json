@@ -820,8 +820,8 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "increase(shred_indexer_host_queue_overflows_total[10m])",
-     "legendFormat": "queue",
+     "expr": "sum by (plugin) (increase(shred_indexer_monitor_queue_overflows_total[10m]))",
+     "legendFormat": "queue {{plugin}}",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -829,8 +829,8 @@
     },
     {
      "refId": "B",
-     "expr": "increase(shred_indexer_host_worker_overflows_total[10m])",
-     "legendFormat": "shard",
+     "expr": "sum by (plugin) (increase(shred_indexer_monitor_shard_overflows_total[10m]))",
+     "legendFormat": "worker {{plugin}}",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -838,8 +838,8 @@
     },
     {
      "refId": "C",
-     "expr": "increase(shred_indexer_host_worker_resets_total[10m])",
-     "legendFormat": "resets",
+     "expr": "sum by (plugin) (increase(shred_indexer_monitor_shard_resets_total[10m]))",
+     "legendFormat": "resets {{plugin}}",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -871,7 +871,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "increase(shred_indexer_host_suspect_periods_total[1h])",
+     "expr": "increase(shred_indexer_monitor_suspect_periods_total[1h])",
      "legendFormat": "suspect",
      "datasource": {
       "type": "prometheus",

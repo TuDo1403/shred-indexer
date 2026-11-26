@@ -152,6 +152,9 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     if let (Some(status), Some(monitor)) = (&status, &monitor) {
         status.attach_live(monitor.live());
     }
+    if let Some(status) = &status {
+        status.attach_gauges(glue.gauges());
+    }
     let pending = PendingSide {
         reducer: pending_state,
         monitor,

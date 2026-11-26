@@ -11,7 +11,7 @@ use rise_engine::{
     drive::DriveTick,
     latency::Histogram,
     metrics::render,
-    status::{Snapshot, Status, Ticked},
+    status::{PluginDrops, Snapshot, Status, Ticked},
 };
 
 /// A status that no run has attached to yet already says which contracts the reducer implements.
@@ -68,10 +68,10 @@ const FAMILIES: &[(&str, &str)] = &[
     ("shred_indexer_log_segments_sealed_total", "counter"),
     ("shred_indexer_log_gaps_total", "counter"),
     ("shred_indexer_log_failed", "gauge"),
-    ("shred_indexer_host_queue_overflows_total", "counter"),
-    ("shred_indexer_host_worker_overflows_total", "counter"),
-    ("shred_indexer_host_worker_resets_total", "counter"),
-    ("shred_indexer_host_suspect_periods_total", "counter"),
+    ("shred_indexer_monitor_queue_overflows_total", "counter"),
+    ("shred_indexer_monitor_shard_overflows_total", "counter"),
+    ("shred_indexer_monitor_shard_resets_total", "counter"),
+    ("shred_indexer_monitor_suspect_periods_total", "counter"),
     ("shred_indexer_monitor_dead", "gauge"),
     ("shred_indexer_alert", "gauge"),
     ("shred_indexer_plugin_dead_total", "counter"),
@@ -200,19 +200,97 @@ fn every_metric_is_listed_with_its_type() {
     assert_eq!(got, want);
 }
 
+/// The dapp's four gauges are named by the dapp before any value of them exists: a scrape before the first tick and
+/// the first audit shows each at 0, and a value, once there is one, replaces it and is not shown twice.
 #[test]
 fn a_snapshot_of_zeros_renders_every_metric() {
-    let parsed = parse(&render(&Snapshot::default()));
-    // The dapp's gauges (two of the tick, two of the audit) come with the dapp's figures, which a snapshot of
-    // zeros has none of.
-    assert_eq!(parsed.types.len(), FAMILIES.len() - 4);
-    // No tick yet: the histogram is empty, and says so.
-    let count = parsed
+    let silent = vec![
+        ("shred_indexer_markets", "Markets.", 0),
+        ("shred_indexer_markets_without_mark", "Markets.", 0),
+        ("shred_indexer_accounts_negative_equity", "Accounts.", 0),
+        ("shred_indexer_accounts_unknown", "Accounts.", 0),
+    ];
+    let snapshot = Snapshot {
+        silent: silent.clone(),
+        ..Snapshot::default()
+    };
+    let parsed = parse(&render(&snapshot));
+    assert_eq!(parsed.types.len(), FAMILIES.len());
+    for (name, ..) in &silent {
+        let values: Vec<_> = parsed.samples.iter().filter(|s| s.0 == *name).collect();
+        assert_eq!(values.len(), 1, "{name}");
+        assert_eq!(values[0].2, 0.0, "{name}");
+    }
+    let with_tick = Snapshot {
+        ticked: Some(Arc::new(ticked(Histogram::default()))),
+        ..snapshot
+    };
+    let parsed = parse(&render(&with_tick));
+    let markets: Vec<_> = parsed
         .samples
         .iter()
+        .filter(|s| s.0 == "shred_indexer_markets")
+        .map(|s| s.2)
+        .collect();
+    assert_eq!(markets, [14.0]);
+    // No tick yet: the histogram is empty, and says so.
+    let count = parse(&render(&Snapshot::default()))
+        .samples
+        .into_iter()
         .find(|s| s.0 == "shred_indexer_shred_to_applied_seconds_count")
         .unwrap();
     assert_eq!(count.2, 0.0);
+}
+
+/// What a plugin dropped is labelled with the plugin, all three of its counters from the start, at 0: a rule that
+/// adds the three of a plugin must find each of them. The suspect periods are the run's, one series for any number
+/// of plugins.
+#[test]
+fn what_a_plugin_dropped_is_labelled_with_it() {
+    let drops = |plugin, n| PluginDrops {
+        plugin,
+        queue_overflows: n,
+        shard_overflows: 0,
+        shard_resets: 0,
+    };
+    let snapshot = Snapshot {
+        drops: vec![drops("funding", 0), drops("risk", 3)],
+        suspect_periods: 2,
+        ..Snapshot::default()
+    };
+    let parsed = parse(&render(&snapshot));
+    for name in [
+        "shred_indexer_monitor_queue_overflows_total",
+        "shred_indexer_monitor_shard_overflows_total",
+        "shred_indexer_monitor_shard_resets_total",
+    ] {
+        let series: Vec<_> = parsed
+            .samples
+            .iter()
+            .filter(|s| s.0 == name)
+            .map(|s| s.1.as_str())
+            .collect();
+        assert_eq!(
+            series,
+            [r#"plugin="funding""#, r#"plugin="risk""#],
+            "{name}"
+        );
+    }
+    let queue: Vec<_> = parsed
+        .samples
+        .iter()
+        .filter(|s| s.0 == "shred_indexer_monitor_queue_overflows_total")
+        .map(|s| s.2)
+        .collect();
+    assert_eq!(queue, [0.0, 3.0]);
+    let suspect: Vec<_> = parsed
+        .samples
+        .iter()
+        .filter(|s| s.0 == "shred_indexer_monitor_suspect_periods_total")
+        .collect();
+    assert_eq!(suspect.len(), 1);
+    assert!(suspect[0].1.is_empty());
+    assert_eq!(suspect[0].2, 2.0);
 }
 
 #[test]

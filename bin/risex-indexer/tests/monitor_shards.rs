@@ -582,9 +582,17 @@ fn the_live_counters_follow_what_the_shards_dropped_and_rebuilt() {
         apply_block(&mut state, &mut monitor, block);
     }
     drop(guard);
-    let seen = live
-        .shard_overflows
-        .load(std::sync::atomic::Ordering::Relaxed);
+    let seen: u64 = live
+        .drops
+        .lock()
+        .unwrap()
+        .values()
+        .map(|drops| {
+            drops
+                .shard_overflows
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+        .sum();
     let report = monitor.finish();
     assert!(seen > 0, "{live}");
     assert!(seen <= report.shard_overflows, "{live} against {report:?}");

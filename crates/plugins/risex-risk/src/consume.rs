@@ -86,6 +86,13 @@ impl RiskWorker {
         }
     }
 
+    /// The worker's shard keeps what each commit rechecked ([`Shard::keep_rechecked`]).
+    #[must_use]
+    pub fn keep_rechecked(mut self) -> Self {
+        self.shard = self.shard.keep_rechecked();
+        self
+    }
+
     /// The shard: the records, the rows and the verdicts the worker holds.
     pub const fn shard(&self) -> &Shard {
         &self.shard

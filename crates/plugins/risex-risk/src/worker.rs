@@ -70,6 +70,8 @@ pub struct Shard {
     /// `checked_units[from..to]`, the verdicts of each one's units.
     checked: Vec<(u32, usize, usize)>,
     checked_units: Vec<UnitVerdict>,
+    /// Whether the two lists above are kept. Only a reader of [`Shard::rechecked`] pays for them.
+    keep_rechecked: bool,
     rechecks: u64,
 }
 
@@ -83,11 +85,19 @@ impl Shard {
     pub fn with_wake(wake: bool) -> Self {
         Self {
             wake: wake.then(Wake::default),
-            // Room for the accounts of a crash, so that a commit that lists them allocates nothing.
-            checked: Vec::with_capacity(256),
-            checked_units: Vec::with_capacity(512),
             ..Self::default()
         }
+    }
+
+    /// The shard keeps, for [`Shard::rechecked`], what each commit checked: the monitor's watcher reads it, the
+    /// verdicts' output does not, and a shard that no one asks pays nothing for it.
+    #[must_use]
+    pub fn keep_rechecked(mut self) -> Self {
+        self.keep_rechecked = true;
+        // Room for the accounts of a crash, so that a commit that lists them allocates nothing.
+        self.checked.reserve(256);
+        self.checked_units.reserve(512);
+        self
     }
 
     /// Applies one frame. Records and market rows only note what changed; [`Frame::Commit`], which ends the
@@ -125,7 +135,12 @@ impl Shard {
             Frame::Settled => self.suspect = None,
             Frame::Reset => {
                 let leg_computes = self.leg_computes;
-                *self = Self::with_wake(self.wake.is_some());
+                let shard = Self::with_wake(self.wake.is_some());
+                *self = if self.keep_rechecked {
+                    shard.keep_rechecked()
+                } else {
+                    shard
+                };
                 self.leg_computes = leg_computes;
             }
             Frame::Commit(_) => self.commit(changes),
@@ -156,9 +171,10 @@ impl Shard {
         self.table.bookless().collect()
     }
 
-    /// The accounts the last commit rechecked that have a unit that is not healthy, or had one, each with the verdicts
-    /// of its units as the check found them (the Cross unit of an account that was never reported is not among them
-    /// while a market has no book), in ascending user id. An account with every unit healthy before and after has
+    /// Empty unless the shard was made with [`Shard::keep_rechecked`]. The accounts the last commit rechecked that
+    /// have a unit that is not healthy, or had one, each with the verdicts of its units as the check found them
+    /// (the Cross unit of an account that was never reported is not among them while a market has no book), in
+    /// ascending user id. An account with every unit healthy before and after has
     /// no balance below zero before or after (a healthy unit has `balance >= margin >= 0`), so a reader of balances
     /// below zero needs no more. A unit's balance changes only through an input of its account, and every account
     /// with a changed input is rechecked: its record came, or a row of a market it is in changed and the wake
@@ -349,11 +365,12 @@ impl Shard {
         };
         // Only an account with a unit that is not healthy, now or before: a balance below zero is one of those (it
         // is below the margin), and so is one that came back.
-        if !old.is_empty()
-            || self
-                .scratch
-                .iter()
-                .any(|unit| unit.verdict != Verdict::Healthy)
+        if self.keep_rechecked
+            && (!old.is_empty()
+                || self
+                    .scratch
+                    .iter()
+                    .any(|unit| unit.verdict != Verdict::Healthy))
         {
             self.checked.push((
                 user,

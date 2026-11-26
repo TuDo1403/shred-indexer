@@ -74,7 +74,7 @@ fn commit(shard: &mut Shard, frames: Vec<Frame<RiskItem>>) -> Vec<risex_risk::Ch
 fn watch(c: &mut Criterion) {
     let mut group = c.benchmark_group("watch_commit");
     for crashed in [0u32, 100, 1_000] {
-        let mut shard = Shard::with_wake(true);
+        let mut shard = Shard::with_wake(true).keep_rechecked();
         let mut watcher = Watcher::default();
         let mut frames = vec![Frame::Record(RiskItem::Market(row(1_000)))];
         // Users 1.. are the crashed ones; user 0 is the one each commit touches, healthy by a wide margin.

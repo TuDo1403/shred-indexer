@@ -41,7 +41,7 @@ fn write_joinable_ring(
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     let mut writer = Writer::create(path, bytes, RING_ID).unwrap();
     let (mut publisher, opening) = start(&state);
-    let mut shard = Shard::with_wake(true);
+    let mut shard = Shard::with_wake(true).keep_rechecked();
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
     let counted = Cell::new(0usize);

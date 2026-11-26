@@ -81,7 +81,7 @@ fn a_reset_forgets_both() {
 #[test]
 fn a_commit_with_nothing_dirty_checks_nothing_and_leaves_nothing_rechecked() {
     let at = At { block: 1, tx: 0 };
-    let mut shard = Shard::with_wake(true);
+    let mut shard = Shard::with_wake(true).keep_rechecked();
     let mut changes = Vec::new();
     shard.apply(row_frame(3), &mut changes);
     shard.apply(record_frame(record(7)), &mut changes);
@@ -109,7 +109,7 @@ fn a_commit_with_nothing_dirty_checks_nothing_and_leaves_nothing_rechecked() {
 #[test]
 fn an_account_that_is_healthy_before_and_after_is_rechecked_and_not_listed() {
     let at = At { block: 1, tx: 0 };
-    let mut shard = Shard::new();
+    let mut shard = Shard::new().keep_rechecked();
     let mut changes = Vec::new();
     let mut healthy = record(8);
     healthy.stored = Some(alloy::primitives::I256::ZERO);
@@ -125,4 +125,24 @@ fn an_account_that_is_healthy_before_and_after_is_rechecked_and_not_listed() {
     shard.apply(Frame::Commit(at), &mut changes);
     assert_eq!(shard.rechecked().count(), 1);
     assert_eq!(shard.rechecked().next().unwrap().1.len(), 1);
+}
+
+#[test]
+fn a_shard_lists_what_it_rechecked_only_when_asked_and_a_reset_keeps_the_ask() {
+    let at = At { block: 1, tx: 0 };
+    let mut changes = Vec::new();
+    let mut plain = Shard::new();
+    plain.apply(record_frame(record(8)), &mut changes);
+    plain.apply(Frame::Commit(at), &mut changes);
+    assert_eq!(
+        plain.rechecked().count(),
+        0,
+        "unknown units, and nobody asked"
+    );
+    assert_eq!(changes.len(), 1, "the verdicts are the same");
+    let mut kept = Shard::new().keep_rechecked();
+    kept.apply(Frame::Reset, &mut changes);
+    kept.apply(record_frame(record(8)), &mut changes);
+    kept.apply(Frame::Commit(at), &mut changes);
+    assert_eq!(kept.rechecked().count(), 1);
 }

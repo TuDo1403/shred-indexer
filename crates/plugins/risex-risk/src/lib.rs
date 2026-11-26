@@ -29,7 +29,7 @@ pub use worker::{Change, Shard};
 pub const RING_ID: u8 = 0;
 
 /// Makes the empty worker a mirror of the risk ring starts or joins with: a single worker, with the wake filter
-/// when `wake`.
+/// when `wake`. Its shard keeps what each commit rechecked, which is what `feed-watch` reads.
 pub fn mirror_worker(wake: bool) -> impl Fn() -> RiskWorker + Send + 'static {
-    move || RiskWorker::new(0, wake)
+    move || RiskWorker::new(0, wake).keep_rechecked()
 }

@@ -78,7 +78,7 @@ struct Run {
 impl Run {
     fn new() -> Self {
         Self {
-            shard: Shard::new(),
+            shard: Shard::new().keep_rechecked(),
             watcher: Watcher::default(),
             block: 0,
         }
@@ -375,7 +375,7 @@ fn write_ring(path: &Path, blocks: usize) -> Vec<(At, Vec<Line>)> {
     let ids: Vec<u16> = state.markets().map(|(id, _)| id).collect();
     let mut writer = Writer::create(path, 256 << 20, RING_ID).unwrap();
     let (mut publisher, opening) = common::start(&state);
-    let mut shard = Shard::with_wake(true);
+    let mut shard = Shard::with_wake(true).keep_rechecked();
     let mut watcher = Watcher::default();
     let mut commits: Vec<(At, Vec<Line>)> = Vec::new();
     let mut clock = 1_000_000_000u64;

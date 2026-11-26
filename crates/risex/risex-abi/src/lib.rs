@@ -16,10 +16,10 @@ use alloy::{
     sol_types::{SolEvent, SolEventInterface},
 };
 
-/// The hasher of the workspace's hash maps. Production seeds it at random because some maps are keyed by
-/// addresses users choose; the gate counts instructions and needs the same hashing on every run (`--cfg
-/// gate_fixed_hash`, set only by `scripts/gate-run.sh`). Defined here, once, so that the switch cannot drift
-/// between crates; `risex-state` re-exports the two aliases below.
+/// The hasher of the RISEx crates' hash maps (the `rise` crates keep std's). Production seeds it at random
+/// because some maps are keyed by addresses users choose; the gate counts instructions and needs the same
+/// hashing on every run (`--cfg gate_fixed_hash`, set only by `scripts/gate-run.sh`). Defined here, once, so that
+/// the switch cannot drift between these crates; `risex-state` re-exports the two aliases below.
 #[cfg(not(gate_fixed_hash))]
 type Seed = foldhash::fast::RandomState;
 #[cfg(gate_fixed_hash)]

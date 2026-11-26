@@ -17,16 +17,7 @@ pub use rise_plugin::At;
 pub use row::{MarketRow, MarketShape, market_row, market_shape};
 pub use sweep::{sweep, unhealthy};
 
-/// The hasher of the maps below. Production seeds it at random because some maps are keyed by addresses users
-/// choose; the gate counts instructions and needs the same hashing on every run (`--cfg gate_fixed_hash`, set
-/// only by `scripts/gate-run.sh`).
-#[cfg(not(gate_fixed_hash))]
-type Seed = foldhash::fast::RandomState;
-#[cfg(gate_fixed_hash)]
-type Seed = foldhash::fast::FixedState;
-/// A hash map of ids, for the sweep and for the shard and wake filter of `risex-risk`, so that the hasher is
-/// defined once. Its keys are looked up several times per transaction, and `foldhash` is much faster on them than
-/// the default `SipHash`; it is still seeded at random, so nothing may depend on the order of iteration.
-pub type HashMap<K, V> = std::collections::HashMap<K, V, Seed>;
-/// See [`HashMap`].
-pub type HashSet<T> = std::collections::HashSet<T, Seed>;
+/// The hash maps of ids, for the sweep and for the shard and wake filter of `risex-risk`: the aliases of
+/// `risex-abi`, which owns the hasher and the `gate_fixed_hash` switch. Seeded at random in production, so nothing
+/// may depend on the order of iteration.
+pub use risex_state::{HashMap, HashSet};

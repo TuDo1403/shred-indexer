@@ -5,7 +5,7 @@ balances and health, a market's prices, funding and depth, and every account in 
 formula of its own (the arithmetic is `risex_state::margin`) and is pure: no I/O, clock, thread or queue, and the
 state is never written. A number that depends on something the state does not know is `None` with the reason in
 `Unknown`, never a guess. It depends on `risex-state`, `rise-plugin` (`At`, re-exported for callers that have not moved
-to `rise_plugin::At`), `alloy`, `serde` and `foldhash`; `risex-risk` (the monitor), `risex-index` (history),
+to `rise_plugin::At`), `alloy` and `serde`; `risex-risk` (the monitor), `risex-index` (history),
 `risex-api` and `risex-audit` use it.
 
 ## Files
@@ -16,7 +16,7 @@ to `rise_plugin::At`), `alloy`, `serde` and `foldhash`; `risex-risk` (the monito
 | `src/market.rs` | `MarketView`, `market_view`, best prices, `size_until_price` |
 | `src/row.rs` | `MarketRow`, `market_row`: what one market adds to every holder's fold; `MarketShape`, `market_shape` |
 | `src/sweep.rs` | `sweep`: every account's view in one pass; `unhealthy`: the full pass the monitor is held to |
-| `src/lib.rs` | The surface, and `HashMap`/`HashSet`, the seeded `foldhash` maps `risex-risk` shares |
+| `src/lib.rs` | The surface, and `HashMap`/`HashSet`, `risex-state`'s hash maps, which `risex-risk` shares |
 
 ## How it works
 

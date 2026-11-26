@@ -41,7 +41,9 @@ time and interprets no event: what an event means is `risex-state`'s concern. Pu
   on the hot path to save stack on the rare Stork-only case.
 - **`decode_raw` exists beside `decode`** so a caller holding a log in another form (a shred's wire log, a
   logged record) does not copy it into a `Log` first.
-- **The topic0 tables hash with `foldhash`**, through the `HashMap` and `HashSet` aliases this crate exports (`risex-state` re-exports them, so the gate's `gate_fixed_hash` switch is in one place; `foldhash` is already in the tree through `alloy`): `decode/fixture_block`
+- **The topic0 tables hash with `foldhash`**, through the `HashMap` and `HashSet` aliases this crate exports (`risex-state`
+  re-exports them and `risex-views` takes them from there, so the gate's `gate_fixed_hash` switch is in one place for the
+  RISEx crates; `foldhash` is already in the tree through `alloy`): `decode/fixture_block`
   went from 8.2 to 6.8 µs (`docs/audit/2026-11-refactor.md`, fix 5.3a). The seed is random in production and
   fixed under `--cfg gate_fixed_hash`, so the gate counts the same instructions on every run.
 - **One ABI, one contracts commit.** An event a later version adds is `UnknownTopic` until the script is

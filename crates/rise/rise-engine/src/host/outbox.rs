@@ -243,7 +243,9 @@ pub(super) fn consume<O: Serialize, W: Write>(
     effects: &Dispatch,
 ) -> ConsumerReport {
     let mut report = ConsumerReport::default();
+    // The doubt the file last said, and the last message of each worker: where it was and the doubt it carried.
     let mut suspect = None;
+    let mut workers: Vec<Option<(At, Option<At>)>> = Vec::new();
     while let Ok(message) = taken.recv() {
         // Held by a test while it wants the queue to fill; a lock a test poisoned panics this thread.
         drop(hold.map(|lock| lock.lock().expect("a test poisoned the consumer's hold")));
@@ -253,14 +255,37 @@ pub(super) fn consume<O: Serialize, W: Write>(
         } else {
             report.rows += message.rows.len() as u64;
         }
-        // What the consumer may believe of the state is a line of its own when it changes.
-        let doubt = (message.suspect != suspect).then(|| {
-            serde_json::json!({ "suspect": message.suspect.map(|at| serde_json::json!({ "block": at.block, "tx": at.tx })) })
+        // What the consumer may believe of the state is a line of its own when it changes: the doubt of the newest
+        // message of any worker. A worker that is behind carries the doubt of its own place, which must not flip it.
+        let index = message.worker.1;
+        if workers.len() <= index {
+            workers.resize(index + 1, None);
+        }
+        workers[index] = Some((message.at, message.suspect));
+        let newest = workers
+            .iter()
+            .flatten()
+            .max_by_key(|(at, _)| *at)
+            .and_then(|&(_, doubt)| doubt);
+        let doubt = (newest != suspect).then(|| {
+            serde_json::json!({ "suspect": newest.map(|at| serde_json::json!({ "block": at.block, "tx": at.tx })) })
         });
-        suspect = message.suspect;
+        suspect = newest;
         if let Some(out) = out.as_mut() {
             if let Some(line) = doubt
                 && let Err(e) = writeln!(out, "{line}")
+            {
+                failed(&mut report, &e);
+            }
+            // A full set with no row would leave no trace, and a reader that applies full sets could not drop what it
+            // held of the worker: it says so in the keys of a full set's first row.
+            if message.full
+                && message.rows.is_empty()
+                && let Err(e) = writeln!(
+                    out,
+                    "{}",
+                    serde_json::json!({ "full": true, "shard": index, "block": message.at.block, "tx": message.at.tx })
+                )
             {
                 failed(&mut report, &e);
             }
@@ -391,6 +416,85 @@ mod tests {
             intents: Vec::new(),
             alerts: Vec::new(),
         }
+    }
+
+    /// A writer the test reads back.
+    #[derive(Clone, Default)]
+    struct Shared(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Shared {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A message of worker `index` as of block `block`, with the doubt it carries.
+    fn message(index: usize, block: u64, full: bool, suspect: Option<u64>) -> Rows<u32> {
+        Rows {
+            rows: Vec::new(),
+            full,
+            suspect: suspect.map(|block| At { block, tx: 0 }),
+            worker: ("test", index),
+            at: At { block, tx: 0 },
+            intents: Vec::new(),
+            alerts: Vec::new(),
+        }
+    }
+
+    fn lines_of(messages: Vec<Rows<u32>>) -> Vec<String> {
+        let (to, taken) = sync_channel(messages.len().max(1));
+        for message in messages {
+            to.send(message).unwrap();
+        }
+        drop(to);
+        let out = Shared::default();
+        consume(&taken, Some(out.clone()), None, &dispatch());
+        String::from_utf8(out.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// A full set of no row is a line of its own, in the keys a full set's first row has: a reader that applies full
+    /// sets drops what it held of that worker, which a set with nothing in it would otherwise leave it unable to say.
+    /// A message that is not a full set, and has no rows, writes none.
+    #[test]
+    fn a_full_set_with_no_row_is_a_line() {
+        assert_eq!(
+            lines_of(vec![message(1, 5, true, None), message(1, 6, false, None)]),
+            [r#"{"block":5,"full":true,"shard":1,"tx":0}"#]
+        );
+    }
+
+    /// The doubt line follows the newest message of any worker, not the last one to arrive: a worker that is behind
+    /// reports the doubt of its own place, which must not flip what the file says.
+    #[test]
+    fn a_worker_behind_does_not_flip_the_doubt_line() {
+        let doubt = r#"{"suspect":{"block":7,"tx":0}}"#;
+        // Worker 0 is at block 9 in doubt since 7; worker 1, behind at block 6, has none yet; then it catches up to 9.
+        assert_eq!(
+            lines_of(vec![
+                message(0, 9, false, Some(7)),
+                message(1, 6, false, None),
+                message(1, 9, false, Some(7)),
+            ]),
+            [doubt]
+        );
+        // The doubt ends when the newest worker says so, and the one behind saying it later is not another end.
+        assert_eq!(
+            lines_of(vec![
+                message(0, 9, false, Some(7)),
+                message(0, 10, false, None),
+                message(1, 8, false, Some(7)),
+            ]),
+            [doubt.to_owned(), r#"{"suspect":null}"#.to_owned()]
+        );
     }
 
     fn dispatch() -> Dispatch {

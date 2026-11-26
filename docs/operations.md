@@ -138,7 +138,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
 | `out/report.json` | the report: the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
-| `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`) | with liquidation changes |
+| `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`); a full set (a start, a rebuild, after a drop) is a line for each unit not healthy with `"full":true`, or the one line `{"block","full":true,"shard","tx"}` when its worker has none, so that a reader can drop the units it held of that shard | with liquidation changes |
 | `log/segments/*.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written | see section 12 |
 | `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
 | `log/anchors/*.snap` | the state the log can replay from; the run registers its own start snapshot | one per start |

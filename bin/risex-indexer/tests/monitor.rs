@@ -228,10 +228,13 @@ async fn a_full_queue_does_not_stop_the_loop_and_the_consumer_is_owed_the_full_s
     assert!(monitor.consumed.fulls >= 2, "{:?}", monitor.consumed);
     assert_eq!(risk.units_now, unhealthy_in(dir.path()));
     let lines = lines(dir.path());
+    // A worker with no unit left has a line of its own (`full` and no verdict), and a market with no book has one: they
+    // are not units.
     let last_full: Vec<_> = lines
         .iter()
         .rev()
         .take_while(|line| line.get("full").is_some())
+        .filter(|line| line.get("verdict").is_some())
         .collect();
     assert_eq!(last_full.len() as u64, risk.units_now);
 }

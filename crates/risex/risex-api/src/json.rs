@@ -120,9 +120,9 @@ fn value_json(value: &DynSolValue, param: &Param) -> Value {
         DynSolValue::Int(n, _) => Value::String(n.to_string()),
         DynSolValue::Address(a) => Value::String(format!("{a:#x}")),
         DynSolValue::FixedBytes(word, size) => {
-            Value::String(format!("0x{}", hex(&word[..(*size).min(32)])))
+            Value::String(alloy::hex::encode_prefixed(&word[..(*size).min(32)]))
         }
-        DynSolValue::Bytes(b) => Value::String(format!("0x{}", hex(b))),
+        DynSolValue::Bytes(b) => Value::String(alloy::hex::encode_prefixed(b)),
         DynSolValue::String(s) => Value::String(s.clone()),
         DynSolValue::Function(f) => Value::String(format!("{f:#x}")),
         DynSolValue::Array(items) | DynSolValue::FixedArray(items) => {
@@ -150,14 +150,6 @@ fn value_json(value: &DynSolValue, param: &Param) -> Value {
             Value::Object(out)
         }
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 /// An account's view as JSON: every amount a decimal string.

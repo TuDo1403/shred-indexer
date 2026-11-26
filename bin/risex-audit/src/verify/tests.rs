@@ -79,7 +79,7 @@ fn seeder_and_import_decode_a_position_identically() {
     let seeded = seeder.position(1, 1, true);
     assert!(seeder.missing.is_empty(), "{:?}", seeder.missing);
 
-    // The least an import needs around the position: one user, one market with a quote token.
+    // The least an import needs around the position: one user, and the one market the perps manager counts, with a quote token.
     let mut map = MapStorage(words.into_iter().map(|(c, s, w)| ((c, s), w)).collect());
     let mut put = |contract, namespace: &str, path: &[Step<'_>], word: U256| {
         map.0.insert((contract, slot(namespace, path)), word);
@@ -109,6 +109,12 @@ fn seeder_and_import_decode_a_position_identically() {
         Step::Member("quote"),
     ];
     put(c.perps_manager, PERPS_MARKET, &quote, U256::from(1));
+    put(
+        c.perps_manager,
+        PERPS_MARKET,
+        &[Step::Member("marketCount")],
+        U256::from(1),
+    );
     let (state, _) = import_state(
         &mut map,
         &BootstrapCtx {

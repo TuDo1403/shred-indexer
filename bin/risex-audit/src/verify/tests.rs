@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use risex_config::Emitters;
-use risex_state::position::Position;
+use risex_state::{position::Position, state::State};
 
 use super::*;
 use crate::{
@@ -145,4 +145,52 @@ fn seeder_and_import_decode_a_position_identically() {
             isolated_balance: 12,
         }
     );
+}
+
+/// The limits seeder fails the transaction when the state refuses the manager's balance of a token: a balance is
+/// worth nothing without the token's decimals, and a mirror that took none would compare a TVL of zero.
+#[test]
+fn the_limits_seeder_fails_when_the_state_refuses_a_manager_balance() {
+    let roots = Roots::load(Path::new(&format!("{MANIFEST}/../../audit/roots.toml"))).unwrap();
+    let layout = Layout::load(Path::new(&format!(
+        "{MANIFEST}/../../audit/layout/layout.json"
+    )))
+    .unwrap();
+    let emitters =
+        Emitters::load(Path::new(&format!("{MANIFEST}/../../config/mainnet.toml"))).unwrap();
+    let tokens = emitters.token_decimals();
+    let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens).unwrap();
+    let (token, mapping) = emitters.token_balance_slots()[0];
+    let slot = risex_layout::locate::token_balance_slot(ctx.contracts.collateral_manager, mapping);
+    let pre = PreState {
+        accounts: BTreeMap::from([(
+            token,
+            Account {
+                storage: [(slot, U256::from(5))].into_iter().collect(),
+            },
+        )]),
+    };
+    let limits = limits::Limits {
+        tokens: BTreeSet::from([token]),
+        ..limits::Limits::default()
+    };
+    let seed = |state: &mut State| {
+        let mut seeder = Seeder {
+            ctx: &ctx,
+            pre: &pre,
+            checks: Vec::new(),
+            missing: Vec::new(),
+        };
+        limits::seed_limits(&mut seeder, &limits, state);
+        seeder.missing
+    };
+
+    let mut state = State::new(ctx.contracts);
+    state.set_token_decimals(token, 6);
+    assert_eq!(seed(&mut state), Vec::<String>::new());
+
+    // A state that never took the token's decimals refuses its balance.
+    let missing = seed(&mut State::new(ctx.contracts));
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("not taken"), "{missing:?}");
 }

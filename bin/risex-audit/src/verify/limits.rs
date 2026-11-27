@@ -176,7 +176,12 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
     };
     for token in tokens {
         let balance = seeder.manager_balance(token);
-        state.set_manager_balance(token, balance);
+        // The state takes a balance only of a token with decimals: a refusal is an error, as the import's.
+        if !state.set_manager_balance(token, balance) {
+            seeder.missing.push(format!(
+                "the manager's balance of token {token} was not taken: no decimals"
+            ));
+        }
     }
     // The TVL a sync states is over the tokens the manager lists, and a listing event sets the flag: both start from
     // what the pre-state's set says.

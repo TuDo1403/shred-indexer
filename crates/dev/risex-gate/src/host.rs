@@ -43,6 +43,8 @@ impl HostPass {
     /// The host started on the fixture's start state, as a run starts it; the threads are up and have the start's
     /// full sets, which the pass is not charged for.
     pub fn new() -> Self {
+        // A keeper's slot is `one_worker()`: one worker with room for the whole pass in its queues, as the binary
+        // gives a keeper.
         let hosted: Vec<Box<dyn Hosted<Risex>>> = vec![
             Box::new(Slot::<Risex, _>::new(
                 Risk::new(1, true),

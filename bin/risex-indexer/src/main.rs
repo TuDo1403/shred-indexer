@@ -433,7 +433,7 @@ async fn live_run(
         .map(|dir| {
             rise_log::spawn(rise_log::WriterConfig {
                 dir,
-                meta: versions.meta(versions.newest(), ctx.emitters.chain_id()),
+                meta: versions.newest().meta(ctx.emitters.chain_id()),
                 segment_blocks: args.log_segment_blocks,
                 queue: usize::try_from(args.log_queue)?,
                 level: rise_log::DEFAULT_LEVEL,

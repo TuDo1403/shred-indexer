@@ -165,7 +165,7 @@ fn segment_is_cut_at_a_version_boundary() {
 fn the_live_meta_is_unchanged() {
     let emitters = emitters();
     let v = Versions::load(Path::new("../../../config/versions.toml"), &emitters).unwrap();
-    let meta = v.meta(v.at(u64::MAX).unwrap(), emitters.chain_id());
+    let meta = v.at(u64::MAX).unwrap().meta(emitters.chain_id());
     assert_eq!(meta.chain_id, emitters.chain_id());
     assert_eq!(meta.contracts, risex_state::CONTRACTS_TAG);
     assert_eq!(meta.tracked, emitters.addresses());

@@ -269,7 +269,7 @@ where
                     continue;
                 }
             };
-            let meta = config.versions.meta(version, config.chain_id);
+            let meta = version.meta(config.chain_id);
             let stored: Vec<_> = blocks
                 .iter()
                 .map(|block| LoggedBlock::from_block(block, &meta.tracked))

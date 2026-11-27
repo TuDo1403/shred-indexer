@@ -51,6 +51,17 @@ pub struct Version {
     pub implementations: BTreeMap<String, Vec<Address>>,
 }
 
+impl Version {
+    /// The segment header for a range of this version.
+    pub fn meta(&self, chain_id: u64) -> Meta {
+        Meta {
+            chain_id,
+            contracts: self.contracts.clone(),
+            tracked: self.tracked.clone(),
+        }
+    }
+}
+
 /// The entries of a versions file, oldest first.
 #[derive(Debug, Clone)]
 pub struct Versions(Vec<Version>);
@@ -141,14 +152,5 @@ impl Versions {
             }
         }
         out
-    }
-
-    /// The segment header for a range of `version`.
-    pub fn meta(&self, version: &Version, chain_id: u64) -> Meta {
-        Meta {
-            chain_id,
-            contracts: version.contracts.clone(),
-            tracked: version.tracked.clone(),
-        }
     }
 }

@@ -239,7 +239,7 @@ async fn a_second_run_fetches_nothing() {
 async fn open_rxl_is_not_touched() {
     let dir = tempfile::tempdir().unwrap();
     let v = versions(ONE);
-    let meta = v.meta(v.at(100).unwrap(), 4153);
+    let meta = v.at(100).unwrap().meta(4153);
     let mut open = OpenSegment::open(dir.path(), &meta).unwrap();
     for n in 120..=125 {
         open.append(&LoggedBlock::from_block(&fake(n), &[TRACKED]))
@@ -310,7 +310,7 @@ async fn an_empty_log_without_a_ceiling_is_an_error() {
 async fn a_standing_run_fills_a_new_gap_before_the_old_ones() {
     let dir = tempfile::tempdir().unwrap();
     let v = versions(ONE);
-    let meta = v.meta(v.at(100).unwrap(), 4153);
+    let meta = v.at(100).unwrap().meta(4153);
     let live = |first: u64, last: u64| {
         let blocks: Vec<_> = (first..=last)
             .map(|n| LoggedBlock::from_block(&fake(n), &[TRACKED]))

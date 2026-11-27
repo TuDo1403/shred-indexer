@@ -11,6 +11,7 @@
 2. **`bin/risex-audit/src/verify/seed.rs` (c-verify): read positions, gaps and balances through
    `risex_layout::fields::Slots`** (`position`, `position_funding`, `gaps`, `balance`, `market`), which the import
    and `risex-dapp` read by. The seeder builds its own paths for most fields. Finding I10 (b); c-verify request 6.
+   **Done** (f5fcc324, 6c282878): `Slots::account` is public and `Slots::market_member` added; the seeder takes its position, gap, balance, market config and open interest locations from `Slots`.
 3. **`bin/risex-audit` (c-verify): take the backward naming of a slot out of `risex-layout`**: `layout::{name, walk,
    land, changed_members, Named, Member}`, `roots::{Path, Hop, HopKind, PLAIN, MAX_OFFSET, Roots::containing}` and the
    `Display for Path` are used by `resolve.rs`, `collect.rs` and the audit's tests only, about 300 of the crate's

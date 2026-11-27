@@ -280,13 +280,13 @@ impl State {
                 perps.settle_maker_chunk(shared, e)
             }
             Ev::MatchOtcOrder(e) if *emitter == c.perps_manager => perps.match_otc_order(shared, e),
-            Ev::DepositedCollateral(e) if *emitter == c.collateral_manager => self
-                .shared
-                .move_collateral(&e.receiver, e.token, e.amount, false),
+            Ev::DepositedCollateral(e) if *emitter == c.collateral_manager => {
+                shared.move_collateral(&e.receiver, e.token, e.amount, false)
+            }
             // The debited account is the sender, wherever the tokens went (R§2.9).
-            Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => self
-                .shared
-                .move_collateral(&e.sender, e.token, e.amount, true),
+            Ev::WithdrawnCollateral(e) if *emitter == c.collateral_manager => {
+                shared.move_collateral(&e.sender, e.token, e.amount, true)
+            }
             // Which bucket it is, `limits_synced` says.
             Ev::ConfigUpdated(e) if *emitter == c.collateral_manager => Ok(shared
                 .bucket_configured(Bucket {

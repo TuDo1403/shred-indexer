@@ -715,3 +715,84 @@ fn a_read_that_starts_late_builds_only_the_blocks_it_returns() {
     }
     assert!(short.is_empty(), "{}", short.join("; "));
 }
+
+/// An open file of `blocks` written at once (an `append` syncs, and a thousand of them would be felt).
+fn open_written(dir: &Path, blocks: &[LoggedBlock]) -> Vec<u8> {
+    let mut file = open_file(&[]);
+    for b in blocks {
+        file.extend(frame(b));
+    }
+    fs::create_dir_all(dir.join("segments")).unwrap();
+    fs::write(dir.join("open.rxl"), &file).unwrap();
+    file
+}
+
+/// A read of the last block of an open file reads the header, the frames and that one record: it does not read
+/// the file whole, as listing does not.
+#[test]
+fn a_read_of_the_last_block_of_a_large_open_file_does_not_read_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks: Vec<_> = (0..1_000)
+        .map(|n| {
+            let mut b = block(n);
+            b.txs[0].logs[0].data = vec![n as u8; 1_000].into();
+            b
+        })
+        .collect();
+    let size = open_written(dir.path(), &blocks).len();
+    let reader = Reader::open(dir.path()).unwrap();
+    let (read, reserved) = asked(|| reader.blocks(999, 999).collect::<Result<Vec<_>, _>>());
+    assert_eq!(read.unwrap(), [blocks[999].clone()]);
+    assert!(
+        reserved < size / 10,
+        "{reserved} bytes for a read of one block of a file of {size}"
+    );
+}
+
+/// A record is hashed when it is returned, not when it is passed: a changed record is an error for the read
+/// that returns it and no more than that for the reads of the records after it.
+#[test]
+fn a_changed_record_is_an_error_where_it_is_returned_and_not_where_it_is_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks: Vec<_> = (0..10).map(block).collect();
+    let mut file = open_written(dir.path(), &blocks);
+    // The last byte of block 3's record.
+    let at = header_of_open(&file) + blocks[..4].iter().map(|b| frame(b).len()).sum::<usize>() - 1;
+    file[at] ^= 1;
+    fs::write(dir.path().join("open.rxl"), &file).unwrap();
+    let reader = Reader::open(dir.path()).unwrap();
+    assert_eq!(reader.coverage(), [(0, 9)]);
+
+    let after: Vec<_> = reader.blocks(4, 9).collect::<Result<_, _>>().unwrap();
+    assert_eq!(after, blocks[4..]);
+    let through: Vec<_> = reader.blocks(0, 9).collect();
+    assert_eq!(through.len(), 4, "three blocks, the error, and no more");
+    assert!(through[..3].iter().all(Result::is_ok));
+    assert!(through[3].is_err());
+    assert!(reader.blocks(3, 3).next().unwrap().is_err());
+}
+
+/// What a listing saw is not what a read finds if the file changed between them: a frame that runs past the
+/// end, or a record out of sequence, is damage, not a block.
+#[test]
+fn an_open_file_changed_since_it_was_listed_is_damage_where_a_read_meets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks: Vec<_> = (0..10).map(block).collect();
+    let file = open_written(dir.path(), &blocks);
+    let reader = Reader::open(dir.path()).unwrap();
+    let cut =
+        header_of_open(&file) + blocks[..6].iter().map(|b| frame(b).len()).sum::<usize>() + 20;
+    fs::write(dir.path().join("open.rxl"), &file[..cut]).unwrap();
+    let read: Vec<_> = reader.blocks(0, 9).collect();
+    assert_eq!(read.len(), 7, "six blocks, then the error");
+    assert!(read[6].is_err());
+
+    let mut changed = open_file(&blocks[..4]);
+    changed.extend(frame_numbered(7));
+    for b in &blocks[5..] {
+        changed.extend(frame(b));
+    }
+    fs::write(dir.path().join("open.rxl"), &changed).unwrap();
+    let err = reader.blocks(4, 4).next().unwrap().unwrap_err();
+    assert!(err.to_string().contains("expected 4"), "{err}");
+}

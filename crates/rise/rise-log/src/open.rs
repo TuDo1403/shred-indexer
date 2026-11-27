@@ -9,6 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     ops::Range,
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
@@ -24,6 +25,38 @@ use crate::{
 
 /// A record's length and check.
 pub(crate) const FRAME: usize = 8;
+
+/// A record's frame in an open file, read without the record.
+pub(crate) struct Frame {
+    /// Where the record ends, which is where the next frame starts.
+    pub(crate) end: u64,
+    /// The first four bytes of the keccak256 of the record.
+    pub(crate) check: [u8; 4],
+    /// The record's block number, which is its first eight bytes.
+    pub(crate) number: u64,
+}
+
+/// The frame at `pos` of `file`, which holds `size` bytes. `None` where the file holds no whole frame: it ends
+/// there, or the record's length runs past its end.
+pub(crate) fn frame_at(file: &File, size: u64, pos: u64) -> Result<Option<Frame>, LogError> {
+    if pos + (FRAME as u64) + 8 > size {
+        return Ok(None);
+    }
+    let mut frame = [0u8; FRAME + 8];
+    file.read_exact_at(&mut frame, pos)?;
+    let len = u64::from(u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]));
+    let end = pos + FRAME as u64 + len;
+    if len < 8 || end > size {
+        return Ok(None);
+    }
+    Ok(Some(Frame {
+        end,
+        check: [frame[4], frame[5], frame[6], frame[7]],
+        number: u64::from_le_bytes([
+            frame[8], frame[9], frame[10], frame[11], frame[12], frame[13], frame[14], frame[15],
+        ]),
+    }))
+}
 
 /// The whole records of an open segment's bytes.
 pub(crate) struct Scan {

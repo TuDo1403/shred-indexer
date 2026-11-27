@@ -11,7 +11,7 @@ use alloy::primitives::{Address, keccak256};
 
 use crate::{
     LogError, damaged,
-    open::{FRAME, Scan, scan, whole_record_after},
+    open::{FRAME, Frame, frame_at, whole_record_after},
     record::{LoggedBlock, Src, decode_one, skip_one},
     segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed, sealed_name},
 };
@@ -122,17 +122,7 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
     let mut pos = (head.len() - src.remaining()) as u64;
     // The first and last record's number, the one before the last, and where the last starts.
     let (mut first, mut last, mut before, mut last_at) = (None, None, None, 0);
-    let mut frame = [0u8; FRAME + 8];
-    while pos + (FRAME as u64) + 8 <= size {
-        file.read_exact_at(&mut frame, pos)?;
-        let len = u64::from(u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]));
-        let end = pos + FRAME as u64 + len;
-        if len < 8 || end > size {
-            break;
-        }
-        let number = u64::from_le_bytes([
-            frame[8], frame[9], frame[10], frame[11], frame[12], frame[13], frame[14], frame[15],
-        ]);
+    while let Some(Frame { end, number, .. }) = frame_at(&file, size, pos)? {
         let broken = match last {
             _ if number == u64::MAX => Some("a record is block u64::MAX".to_string()),
             Some(last) if number != last + 1 => {
@@ -312,17 +302,22 @@ impl Reader {
     }
 }
 
-/// A segment being read: its records, and how far along them.
+/// A segment being read: where its records are, and how far along them.
 struct Cur {
     last: u64,
-    bytes: Vec<u8>,
-    /// Records still to read: the sealed body, or the open file's whole records.
-    pos: usize,
-    spans: Option<std::vec::IntoIter<std::ops::Range<usize>>>,
-    /// The number of the record at `pos`.
+    body: Body,
+    /// The number of the record at the body's position.
     number: u64,
     tracked: Vec<Address>,
     path: PathBuf,
+}
+
+enum Body {
+    /// A sealed segment's records, decompressed whole, and where the next one starts.
+    Sealed { bytes: Vec<u8>, pos: usize },
+    /// The open file, its size when it was opened, and where the next frame starts. Records are read from it
+    /// one at a time, only those returned (see [`Blocks::read_one`]).
+    Open { file: File, size: u64, pos: u64 },
 }
 
 /// The blocks of a range, read segment by segment: only one segment's bytes are held at a time.
@@ -352,29 +347,25 @@ impl Blocks<'_> {
                 let (head, raw) = read_sealed(&seg.path)?;
                 Ok(Cur {
                     last: seg.last,
-                    bytes: raw,
-                    pos: 0,
-                    spans: None,
+                    body: Body::Sealed { bytes: raw, pos: 0 },
                     number: head.first,
                     tracked: head.meta.tracked,
                     path: seg.path.clone(),
                 })
             }
             Kind::Open => {
-                let bytes = fs::read(&seg.path)?;
-                let (meta, Scan { records, .. }) = scan(&bytes).map_err(|e| e.at(&seg.path))?;
-                let number = records.first().map_or(0, |(n, _)| *n);
+                // Only the header and the first frame: the file is up to 150 MB, and a read may want one block.
+                let file = File::open(&seg.path)?;
+                let size = file.metadata()?.len();
+                let mut head = vec![0; usize::try_from(size.min(HEAD_MAX)).unwrap_or(0)];
+                file.read_exact_at(&mut head, 0)?;
+                let mut src = Src::new(&head);
+                let meta = Meta::parse(OPEN_MAGIC, &mut src).map_err(|e| e.at(&seg.path))?;
+                let pos = (head.len() - src.remaining()) as u64;
+                let number = frame_at(&file, size, pos)?.map_or(0, |f| f.number);
                 Ok(Cur {
                     last: seg.last,
-                    bytes,
-                    pos: 0,
-                    spans: Some(
-                        records
-                            .into_iter()
-                            .map(|(_, r)| r)
-                            .collect::<Vec<_>>()
-                            .into_iter(),
-                    ),
+                    body: Body::Open { file, size, pos },
                     number,
                     tracked: meta.tracked,
                     path: seg.path.clone(),
@@ -383,21 +374,39 @@ impl Blocks<'_> {
         }
     }
 
+    /// The error of a walk that finds no whole record where the listing had one.
+    fn fewer_at(path: &Path) -> LogError {
+        LogError::Damaged {
+            path: path.to_path_buf(),
+            why: "fewer records than blocks".into(),
+        }
+    }
+
+    /// The record `cur` is at, built. An open file's record is read from the file and checked against its
+    /// frame's check here, as a sealed segment's checksum covers its records when it is read: the listing
+    /// hashed only the last one, and the records skipped on the way here are not hashed at all.
     fn read_one(cur: &mut Cur) -> Result<LoggedBlock, LogError> {
-        let block = match &mut cur.spans {
-            None => {
-                let mut src = Src::new(&cur.bytes[cur.pos..]);
+        let block = match &mut cur.body {
+            Body::Sealed { bytes, pos } => {
+                let mut src = Src::new(&bytes[*pos..]);
                 let before = src.remaining();
                 let block = decode_one(&mut src, &cur.tracked)?;
-                cur.pos += before - src.remaining();
+                *pos += before - src.remaining();
                 block
             }
-            Some(spans) => {
-                let span = spans.next().ok_or_else(|| LogError::Damaged {
-                    path: cur.path.clone(),
-                    why: "fewer records than blocks".into(),
-                })?;
-                decode_one(&mut Src::new(&cur.bytes[span]), &cur.tracked)?
+            Body::Open { file, size, pos } => {
+                let frame =
+                    frame_at(file, *size, *pos)?.ok_or_else(|| Self::fewer_at(&cur.path))?;
+                let start = *pos + FRAME as u64;
+                let mut record = vec![0; (frame.end - start) as usize];
+                file.read_exact_at(&mut record, start)?;
+                if keccak256(&record)[..4] != frame.check {
+                    return Err(crate::damaged(format!(
+                        "the record at byte {pos} does not match its check"
+                    )));
+                }
+                *pos = frame.end;
+                decode_one(&mut Src::new(&record), &cur.tracked)?
             }
         };
         Self::numbered(cur, block.number)?;
@@ -416,22 +425,22 @@ impl Blocks<'_> {
         Ok(())
     }
 
-    /// Moves `cur` past one record without building it. An open file's records were numbered by its scan.
+    /// Moves `cur` past one record without building it. An open file's record is not read, nor hashed: its
+    /// frame gives its length and number.
     fn skip_one(cur: &mut Cur) -> Result<(), LogError> {
-        let found = match &mut cur.spans {
-            None => {
-                let mut src = Src::new(&cur.bytes[cur.pos..]);
+        let found = match &mut cur.body {
+            Body::Sealed { bytes, pos } => {
+                let mut src = Src::new(&bytes[*pos..]);
                 let before = src.remaining();
                 let number = skip_one(&mut src)?;
-                cur.pos += before - src.remaining();
+                *pos += before - src.remaining();
                 number
             }
-            Some(spans) => {
-                spans.next().ok_or_else(|| LogError::Damaged {
-                    path: cur.path.clone(),
-                    why: "fewer records than blocks".into(),
-                })?;
-                cur.number
+            Body::Open { file, size, pos } => {
+                let frame =
+                    frame_at(file, *size, *pos)?.ok_or_else(|| Self::fewer_at(&cur.path))?;
+                *pos = frame.end;
+                frame.number
             }
         };
         Self::numbered(cur, found)

@@ -464,7 +464,7 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`LOG/LOCK`).** A history snapshot
 belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).
-`backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It takes the live run's lock on the log directory (`LOG/LOCK`) as the history files are the live run's too, and is refused while a run holds it; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer.
+`backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It takes the live run's lock on the log directory (`LOG/LOCK`) as the history files are the live run's too, and is refused while a run holds it; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer. If the node does not answer while `backfill --replay` confirms a market's grid, the command ends with an error naming the block (and any stop it recorded earlier) and records nothing; run it again once the node answers, and it checks from its last snapshot.
 
 **`--partition K/N` (`PARTITION`)** makes a process own the route keys with `key % N == K` (an account's registry index, a market id),
 so more processes share the work that grows with accounts; every process still follows the whole stream. Run one process for each `K`:

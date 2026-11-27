@@ -33,7 +33,9 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
   this build and block. The plain fill replays from `start_for` to the last missing one; the checked fill from the
   snapshot `checked.json` names (or the anchor) to the range's end, calling `check` after every block, writing its own
   snapshot at every multiple it passes (over one of unknown origin) and moving the marker. A reducer error or a failed
-  check records a stop and writes nothing at or past it; the fill goes on to the next range.
+  check records a stop and writes nothing at or past it; the fill goes on to the next range. A check that could not
+  be made (`Abort`) ends the fill with an error that carries the stops recorded so far, and records nothing: the next
+  checked fill checks that block again.
 
 ## Invariants
 

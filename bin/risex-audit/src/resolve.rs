@@ -4,7 +4,7 @@
 //! roots and the path types are `risex-layout`'s; they are re-exported here under their old names.
 
 use alloy::primitives::U256;
-use risex_layout::roots::{Hop, HopKind, MAX_OFFSET, PLAIN, Path, Roots};
+use risex_layout::roots::{Hop, HopKind, MAX_OFFSET, PLAIN, Path, Roots, containing};
 
 use crate::trace::{Preimage, Preimages};
 
@@ -18,7 +18,7 @@ pub fn resolve(slot: U256, pre: &Preimages, roots: &Roots) -> Option<Path> {
     let mut hops = Vec::new();
     let mut position = slot;
     loop {
-        if let Some((namespace, offset)) = roots.containing(position) {
+        if let Some((namespace, offset)) = containing(roots, position) {
             hops.reverse();
             return Some(Path {
                 namespace: namespace.to_owned(),

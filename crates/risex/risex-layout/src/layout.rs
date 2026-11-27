@@ -1,9 +1,8 @@
-//! Names a resolved slot using forge's storage layout.
+//! Forge's storage layout of the namespace harness, read for the forward walk of [`crate::locate`].
 //!
 //! `scripts/sync-layout.sh` compiles a contract with one state variable per ERC-7201 namespace struct and
 //! saves forge's `storageLayout` for it. That JSON describes every struct, mapping and array reachable from a
-//! namespace, with each member's slot and byte offset. Walking it along a [`Path`] turns "root + 0, key, key,
-//! + 2" into "`tradingAccountByMarketId[·][·].orderRisk`, members `notional`, `buyOpenSteps`, …".
+//! namespace, with each member's slot and byte offset.
 
 use std::{collections::HashMap, path::Path as FsPath};
 
@@ -11,7 +10,7 @@ use alloy::primitives::U256;
 use eyre::WrapErr;
 use serde::Deserialize;
 
-use crate::roots::{HopKind, Path};
+use crate::roots::{Hop, HopKind, Path};
 
 /// Fixed arrays up to this length keep their element index in the label; longer ones (per-feed or per-tick
 /// tables) print `[·]` so that one table is one field, not thousands.
@@ -23,35 +22,40 @@ struct RawLayout {
     types: HashMap<String, RawType>,
 }
 
+/// A member of a struct as forge lists it.
 #[derive(Debug, Clone, Deserialize)]
-struct RawMember {
-    label: String,
+pub struct RawMember {
+    /// The member's name.
+    pub label: String,
     /// Byte offset inside the slot, counted from the low-order end.
-    offset: u8,
+    pub offset: u8,
     /// Slot relative to the enclosing struct, as a decimal string.
-    slot: String,
+    pub slot: String,
+    /// The type id of the member.
     #[serde(rename = "type")]
-    ty: String,
+    pub ty: String,
 }
 
+/// A type as forge lists it.
 #[derive(Debug, Deserialize)]
-struct RawType {
+pub struct RawType {
     /// `inplace`, `mapping`, `dynamic_array` or `bytes`.
-    encoding: String,
+    pub encoding: String,
     #[serde(rename = "numberOfBytes")]
     bytes: String,
-    members: Option<Vec<RawMember>>,
+    /// The members of a struct.
+    pub members: Option<Vec<RawMember>>,
     /// Element type of an array.
-    base: Option<String>,
+    pub base: Option<String>,
     /// Value type of a mapping.
-    value: Option<String>,
+    pub value: Option<String>,
     /// Key type of a mapping.
-    key: Option<String>,
+    pub key: Option<String>,
 }
 
 impl RawType {
     /// A mapping, dynamic array, `bytes` or `string`: its contents live at a hash of its slot.
-    fn is_hashed(&self) -> bool {
+    pub fn is_hashed(&self) -> bool {
         self.encoding != "inplace"
     }
 }
@@ -101,7 +105,7 @@ impl Layout {
     }
 
     /// Type id of a namespace's struct.
-    pub(crate) fn namespace(&self, namespace: &str) -> Option<&str> {
+    pub fn namespace(&self, namespace: &str) -> Option<&str> {
         self.namespaces.get(namespace).map(String::as_str)
     }
 
@@ -154,16 +158,18 @@ impl Layout {
         Some((base, element, self.slots(ty)? / element))
     }
 
-    fn ty(&self, id: &str) -> Option<&RawType> {
+    /// The type with this id.
+    pub fn ty(&self, id: &str) -> Option<&RawType> {
         self.types.get(id)
     }
 
-    fn bytes(&self, id: &str) -> Option<u64> {
+    /// Width in bytes of the type with this id.
+    pub fn bytes(&self, id: &str) -> Option<u64> {
         self.ty(id)?.bytes.parse().ok()
     }
 
     /// Whole slots a value of this type occupies.
-    fn slots(&self, id: &str) -> Option<u64> {
+    pub fn slots(&self, id: &str) -> Option<u64> {
         Some(self.bytes(id)?.div_ceil(32))
     }
 }
@@ -312,7 +318,7 @@ enum Position {
 
 /// Names the slot at `path`. `None` when the namespace has no layout or the path does not fit its types.
 pub fn name(path: &Path, layout: &Layout) -> Option<Named> {
-    let ty = layout.namespaces.get(&path.namespace)?;
+    let ty = layout.namespace(&path.namespace)?;
     if let Some(named) = walk(layout, ty, path.namespace.clone(), path.offset, &path.hops) {
         return Some(named);
     }
@@ -341,7 +347,7 @@ pub fn name(path: &Path, layout: &Layout) -> Option<Named> {
 
 /// Whether `key` fits a mapping key of type `key_ty`. Keys are hashed left-padded to 32 bytes, so a value wider
 /// than the key type cannot have been a lookup in that mapping.
-fn key_fits(layout: &Layout, key_ty: Option<&str>, key: &alloy::primitives::B256) -> bool {
+pub fn key_fits(layout: &Layout, key_ty: Option<&str>, key: &alloy::primitives::B256) -> bool {
     match key_ty.and_then(|id| layout.bytes(id)) {
         Some(bytes) if bytes < 32 => key.0[..32 - bytes as usize].iter().all(|b| *b == 0),
         _ => true,
@@ -354,7 +360,7 @@ fn walk(
     ty: &str,
     mut label: String,
     remaining: u64,
-    hops: &[crate::roots::Hop],
+    hops: &[Hop],
 ) -> Option<Named> {
     let mut position = Position::In {
         ty: ty.to_owned(),

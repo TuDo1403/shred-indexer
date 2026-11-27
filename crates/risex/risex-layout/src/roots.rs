@@ -1,8 +1,7 @@
-//! The storage roots of the contracts' ERC-7201 namespaces, and the path a slot takes from one.
+//! The storage roots of the contracts' ERC-7201 namespaces.
 //!
 //! The contracts keep state in namespaces: each namespace's struct starts at a fixed root slot, and
-//! everything inside it is reached by adding offsets and hashing mapping keys. [`Path`] is that walk written
-//! down, outermost hash first.
+//! everything inside it is reached by adding offsets and hashing mapping keys.
 
 use std::{collections::BTreeMap, fmt, path::Path as FsPath};
 
@@ -50,12 +49,18 @@ impl Roots {
             .map(|(slot, _)| *slot)
     }
 
-    /// The namespace whose struct contains `slot`, and the slot's offset from its root.
-    pub fn containing(&self, slot: U256) -> Option<(&str, u64)> {
+    /// The greatest root at or below `slot`, and its namespace.
+    pub fn root_at_or_below(&self, slot: U256) -> Option<(U256, &str)> {
         let (&root, namespace) = self.by_slot.range(..=slot).next_back()?;
-        let offset = slot - root;
-        (offset < U256::from(MAX_OFFSET)).then(|| (namespace.as_str(), offset.to::<u64>()))
+        Some((root, namespace.as_str()))
     }
+}
+
+/// The namespace whose struct contains `slot`, and the slot's offset from its root.
+pub fn containing(roots: &Roots, slot: U256) -> Option<(&str, u64)> {
+    let (root, namespace) = roots.root_at_or_below(slot)?;
+    let offset = slot - root;
+    (offset < U256::from(MAX_OFFSET)).then(|| (namespace, offset.to::<u64>()))
 }
 
 /// How one hop was hashed.

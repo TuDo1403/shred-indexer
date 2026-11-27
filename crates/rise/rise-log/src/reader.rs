@@ -98,6 +98,19 @@ fn whole(file: &File, at: u64, end: u64) -> Result<bool, LogError> {
     Ok(keccak256(&record[FRAME..])[..4] == record[4..FRAME])
 }
 
+/// The header of the open file `file` of `size` bytes and where its first frame starts. `None` when the file is
+/// cut short inside its header, which is a file the writer has created and not written to.
+fn open_head(file: &File, size: u64) -> Result<Option<(Meta, u64)>, LogError> {
+    let mut head = vec![0; usize::try_from(size.min(HEAD_MAX)).unwrap_or(0)];
+    file.read_exact_at(&mut head, 0)?;
+    if head.len() < MIN_HEADER && OPEN_MAGIC.starts_with(&head[..head.len().min(4)]) {
+        return Ok(None);
+    }
+    let mut src = Src::new(&head);
+    let meta = Meta::parse(OPEN_MAGIC, &mut src)?;
+    Ok(Some((meta, (head.len() - src.remaining()) as u64)))
+}
+
 /// The header and the first and last block of the open file at `path`, from its frames: it reads each record's
 /// length and number, not the record, and checks only the last record, which is the only one a crash can have
 /// torn. (Listing is done on every refresh of a server and the file is up to 150 MB; [`Blocks`] hashes the
@@ -112,14 +125,9 @@ fn list_open(path: &Path) -> Result<Option<(Meta, u64, u64)>, LogError> {
         Err(e) => return Err(e.into()),
     };
     let size = file.metadata()?.len();
-    let mut head = vec![0; usize::try_from(size.min(HEAD_MAX)).unwrap_or(0)];
-    file.read_exact_at(&mut head, 0)?;
-    if head.len() < MIN_HEADER && OPEN_MAGIC.starts_with(&head[..head.len().min(4)]) {
+    let Some((meta, mut pos)) = open_head(&file, size)? else {
         return Ok(None);
-    }
-    let mut src = Src::new(&head);
-    let meta = Meta::parse(OPEN_MAGIC, &mut src)?;
-    let mut pos = (head.len() - src.remaining()) as u64;
+    };
     // The first and last record's number, the one before the last, and where the last starts.
     let (mut first, mut last, mut before, mut last_at) = (None, None, None, 0);
     while let Some(Frame { end, number, .. }) = frame_at(&file, size, pos)? {
@@ -357,11 +365,9 @@ impl Blocks<'_> {
                 // Only the header and the first frame: the file is up to 150 MB, and a read may want one block.
                 let file = File::open(&seg.path)?;
                 let size = file.metadata()?.len();
-                let mut head = vec![0; usize::try_from(size.min(HEAD_MAX)).unwrap_or(0)];
-                file.read_exact_at(&mut head, 0)?;
-                let mut src = Src::new(&head);
-                let meta = Meta::parse(OPEN_MAGIC, &mut src).map_err(|e| e.at(&seg.path))?;
-                let pos = (head.len() - src.remaining()) as u64;
+                let (meta, pos) = open_head(&file, size)
+                    .and_then(|head| head.ok_or_else(|| damaged("the header is cut short")))
+                    .map_err(|e| e.at(&seg.path))?;
                 let number = frame_at(&file, size, pos)?.map_or(0, |f| f.number);
                 Ok(Cur {
                     last: seg.last,

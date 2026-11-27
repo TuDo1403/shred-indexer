@@ -759,7 +759,6 @@ fn a_set_whose_open_segment_sealed_under_it_still_answers() {
     // opened before that must not fail on the missing file.
     let f = Fixture::new(false);
     let source = f.source();
-    std::thread::sleep(Duration::from_millis(200));
     f.seal_open();
     build_index(f.path());
 
@@ -862,7 +861,6 @@ fn a_failure_that_is_the_logs_own_is_still_internal() {
     // the error comes back as it is.
     let f = Fixture::new(false);
     let source = f.source();
-    std::thread::sleep(Duration::from_millis(200));
     let sealed = std::fs::read_dir(f.path().join("segments"))
         .unwrap()
         .map(|e| e.unwrap().path())

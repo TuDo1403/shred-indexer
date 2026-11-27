@@ -74,3 +74,25 @@ fn an_address_the_index_resolves_needs_no_open_segment_for_an_old_page() {
         .unwrap();
     assert_eq!(page.items.len(), 2);
 }
+
+/// A tail that grew by blocks written after it was read answers as one read whole: the page, and a block of the
+/// new piece found by its hash.
+#[test]
+fn a_tail_read_on_as_the_segment_grows_answers_as_one_read_whole() {
+    let f = Fixture::new(false);
+    let source = f.source();
+    let newest = || PageQuery {
+        limit: Some(6),
+        ..PageQuery::default()
+    };
+    // The first page reads the open segment; two more blocks are written, and the next page reads on from there.
+    source.account_txs(ALICE_USER, newest()).unwrap();
+    f.append(126);
+    f.append(127);
+    source.refresh().unwrap();
+    let page = source.account_txs(ALICE_USER, newest()).unwrap();
+    assert_eq!(ids(&page.items)[0], (127, 2));
+    assert_eq!(source.tx(tx_hash(126, 0)).unwrap().block, 126);
+    let whole = f.source().account_txs(ALICE_USER, newest()).unwrap();
+    assert_eq!(ids(&page.items), ids(&whole.items));
+}

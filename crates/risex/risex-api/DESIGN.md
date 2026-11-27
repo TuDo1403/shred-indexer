@@ -15,7 +15,7 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 | `src/source.rs` | `Source` (handles swapped on refresh), `View` (one set, the queries), the plan |
 | `src/set.rs` | `Set`: what one refresh opened (log listing, history, stops, sealed and open ranges, state ranges) |
 | `src/stored.rs` | An account's state read from the index's history tables instead of replayed |
-| `src/tail.rs` | `Tail`: the open segment read once into blocks, each account's transactions, hashes and unresolved addresses |
+| `src/tail.rs` | `Tail`: the open segment read, and read on as it grows, into blocks, each account's transactions, hashes and unresolved addresses |
 | `src/work.rs` | `Work`: what one request has used against its bounds; the permits for heavy work |
 | `src/cache.rs` | `SegmentCache`: decoded sealed segments, least recently used out, bounded in bytes |
 | `src/json.rs` | `TxOut`, `LogOut` and an account view as JSON; a log's fields from its ABI definition |
@@ -43,9 +43,9 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
   pieces newest (or oldest) first.
 - **The tail is read from the log with the builder's naming rule** (`risex_index::tx_accounts`, registrations first),
   because the index covers sealed segments only, and when a request needs it: a piece of the timeline in the open
-  segment, an address the index lacks, a hash it misses. It is read whole (up to 1,000 blocks, outside the cache's
-  budget) with no lock held, again when the segment grows or the index covers more, and not kept after a drop. An
-  address registered in a sealed segment not indexed yet is unresolved in it, which the gaps say.
+  segment, an address the index lacks, a hash it misses. It is read (up to 1,000 blocks, in no cache), on from where it
+  stopped as the segment grows, whole again if the index covers more or a new block registers an address older logs
+  left unresolved; not kept after a drop. One registered in a sealed segment not yet indexed is unresolved: a gap.
 - **Bounds.** A page is at most `page_max`. A request decompresses at most `cold_segments_per_request` segments
   the cache lacks, then returns its page with a cursor (`partial`). Decompressing or building the tail takes one
   of `heavy_concurrency` permits and waits for it while the request has time (`Timeout`), so a burst of cold pages

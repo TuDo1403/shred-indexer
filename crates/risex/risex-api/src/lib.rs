@@ -14,7 +14,8 @@
 //!
 //! **The tail.** The index covers sealed segments only. The newest blocks, in the open segment, are in no table,
 //! so they are read from the log with the naming rule the builder uses, and a page that goes from the tail into
-//! the index repeats nothing and skips nothing.
+//! the index repeats nothing and skips nothing. A tail kept for fewer blocks of the same open segment is read on
+//! from where it stopped, not from the segment's first block.
 //!
 //! **Bounds.** A page is at most [`Limits::page_max`] transactions; a request decompresses at most
 //! [`Limits::cold_segments_per_request`] segments that are not cached, then returns the page it has with a

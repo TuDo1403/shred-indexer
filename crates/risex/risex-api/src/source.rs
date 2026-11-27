@@ -335,7 +335,24 @@ impl View {
             }
             Ok(found)
         };
-        let tail = Arc::new(Tail::build(&self.set.reader, range, &lookup)?);
+        // The open segment only grows: a tail kept for fewer of its blocks, under the same index coverage, is
+        // read on from where it stopped. It is taken out of the slot, so that it is not shared and copied; a
+        // request that comes meanwhile builds its own, as any that missed does.
+        let kept = self
+            .shared
+            .tail
+            .lock()
+            .map_err(internal)?
+            .take_if(|((open, indexed), _)| {
+                open.0 == range.0 && open.1 < range.1 && *indexed == plan.indexed
+            });
+        let tail = match kept {
+            Some((_, kept)) => {
+                Arc::unwrap_or_clone(kept).grown(&self.set.reader, range.1, &lookup)?
+            }
+            None => Tail::build(&self.set.reader, range, &lookup)?,
+        };
+        let tail = Arc::new(tail);
         // The addresses were resolved against the index as it is now. A drop that took coverage this request
         // counted on while the segment was read leaves them unresolved: the request fails (it is asked again
         // on a new set) and the tail is not kept under the old coverage.
@@ -413,7 +430,9 @@ impl View {
     ) -> Result<Option<Option<TxOut>>, ApiError> {
         let block = u64::from(pos.block);
         let (blocks, first) = match (tail, self.set.open) {
-            (Some(t), Some((a, b))) if a <= block && block <= b => (Arc::clone(&t.blocks), t.first),
+            (Some(t), Some((a, b))) if a <= block && block <= b => {
+                t.chunk_of(block).unwrap_or((Arc::default(), t.first))
+            }
             _ => {
                 let Some(key) = segment_of(&self.set.sealed, block) else {
                     return Err(internal(format!("block {block} is in no sealed segment")));

@@ -319,58 +319,41 @@ impl Seeder<'_> {
             self.ctx.contracts.perps_manager,
             self.ctx.slots(),
         );
-        let fields: [(&'static str, &[Step<'static>], Scope, Got<Market>); 6] = [
-            (
-                "market.maxLeverage",
-                &[Step::Member("config"), Step::Member("maxLeverage")],
-                Scope::Other,
-                |m| U256::from(m.max_leverage),
-            ),
+        let config: [(&'static str, &'static str, Got<Market>); 5] = [
+            ("market.maxLeverage", "maxLeverage", |m| {
+                U256::from(m.max_leverage)
+            }),
             (
                 "market.maintenanceMarginFactor",
-                &[
-                    Step::Member("config"),
-                    Step::Member("maintenanceMarginFactor"),
-                ],
-                Scope::Other,
+                "maintenanceMarginFactor",
                 |m| m.maintenance_margin_factor,
             ),
-            (
-                "market.quote",
-                &[Step::Member("config"), Step::Member("quote")],
-                Scope::Other,
-                |m| U256::from_be_slice(m.quote_token.as_slice()),
-            ),
-            (
-                "market.stepSize",
-                &[Step::Member("config"), Step::Member("stepSize")],
-                Scope::Other,
-                |m| U256::from(m.step_size),
-            ),
-            (
-                "market.stepPrice",
-                &[Step::Member("config"), Step::Member("stepPrice")],
-                Scope::Other,
-                |m| U256::from(m.step_price),
-            ),
-            (
-                "market.openInterest",
-                &[Step::Member("openInterest")],
-                Scope::OpenInterest(id),
-                |m| U256::from(m.open_interest),
-            ),
+            ("market.quote", "quote", |m| {
+                U256::from_be_slice(m.quote_token.as_slice())
+            }),
+            ("market.stepSize", "stepSize", |m| U256::from(m.step_size)),
+            ("market.stepPrice", "stepPrice", |m| {
+                U256::from(m.step_price)
+            }),
         ];
-        for (field, member, scope, got) in fields {
-            self.field_at(
-                field,
-                &key,
-                scope,
-                pm,
-                slots.market_member(id, member),
-                true,
-                move |s| s.market(id).map_or(U256::ZERO, got),
-            );
+        for (field, name, got) in config {
+            let at = slots.market_member(id, &[Step::Member("config"), Step::Member(name)]);
+            self.field_at(field, &key, Scope::Other, pm, at, true, move |s| {
+                s.market(id).map_or(U256::ZERO, got)
+            });
         }
+        self.field_at(
+            "market.openInterest",
+            &key,
+            Scope::OpenInterest(id),
+            pm,
+            slots.open_interest(id),
+            true,
+            move |s| {
+                s.market(id)
+                    .map_or(U256::ZERO, |m| U256::from(m.open_interest))
+            },
+        );
         let [quote, step_size, open_interest] = self.words(pm, slots.market(id));
         decode_market(quote, step_size, open_interest)
     }

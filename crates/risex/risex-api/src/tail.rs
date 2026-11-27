@@ -380,12 +380,12 @@ mod tests {
         let reader = log(dir.path(), &first_blocks());
         let tail = Tail::build(&reader, (10, 11), &index).unwrap();
         assert!(tail.pending.contains_key(&addr(5)));
-        // No block registers addr(5): the index learned it, with no change of what it covers.
-        let reader = log(dir.path(), &[block(12, vec![deposit(0, addr(5))])]);
+        // No block registers or names addr(5): the index learned it, with no change of what it covers.
+        let reader = log(dir.path(), &[block(12, vec![deposit(0, addr(6))])]);
         let grown = tail.grown(&reader, 12, &index_knowing_5).unwrap();
         let rebuilt = Tail::build(&reader, (10, 12), &index_knowing_5).unwrap();
         assert_same(&grown, &rebuilt);
-        assert_eq!(grown.by_user[&5].len(), 3);
+        assert_eq!(grown.by_user[&5].len(), 2);
         assert!(grown.pending.is_empty());
     }
 }

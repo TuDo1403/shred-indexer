@@ -576,7 +576,7 @@ fn replay_inexact(
     recorder.commit(&mut batch)?;
     for logged in reader.blocks(from, to) {
         let logged = logged?;
-        let block = logged.to_block();
+        let block = logged.into_block();
         let number =
             u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
         if block

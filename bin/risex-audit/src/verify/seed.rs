@@ -20,10 +20,7 @@ use crate::ctx::{ACCOUNT_REGISTRY, FEE, FUNDING_RATE, VerifyCtx, key as key_step
 use risex_layout::decode::{
     decode_balance, decode_fee_tier, decode_funding, decode_market, decode_position,
 };
-use risex_layout::{
-    fields::Slots,
-    locate::{Location, Step, extract, locate},
-};
+use risex_layout::locate::{Location, Step, extract, locate};
 
 /// Which part of the state a compared field belongs to, so the fields a reported inexactness makes
 /// meaningless can be left out.
@@ -122,7 +119,7 @@ pub(crate) fn unsigned(value: i128, bytes: u32) -> U256 {
     U256::from((value as u128) & (u128::MAX >> (128 - 8 * bytes)))
 }
 
-impl<'a> Seeder<'a> {
+impl Seeder<'_> {
     /// Locates one field, reads it from the pre-state and registers it for comparison. A field the pre-state
     /// lacks reads as zero; when `required`, that is also recorded as an error.
     #[allow(clippy::too_many_arguments)]
@@ -173,16 +170,6 @@ impl<'a> Seeder<'a> {
             got: Box::new(got),
         });
         word.map_or(U256::ZERO, |w| extract(w, &at))
-    }
-
-    /// Where the fields of one account or one market sit, by the layout files every reader of storage shares.
-    const fn slots(&self) -> Slots<'a> {
-        Slots {
-            roots: self.ctx.roots,
-            layout: self.ctx.layout,
-            perps_manager: self.ctx.contracts.perps_manager,
-            collateral_manager: self.ctx.contracts.collateral_manager,
-        }
     }
 
     /// The pre-state words at `slots` of `contract`: zero where the pre-state lacks one, or `slots` is `None`
@@ -330,7 +317,7 @@ impl<'a> Seeder<'a> {
         let (key, pm, slots) = (
             format!("market {id}"),
             self.ctx.contracts.perps_manager,
-            self.slots(),
+            self.ctx.slots(),
         );
         let fields: [(&'static str, &[Step<'static>], Scope, Got<Market>); 6] = [
             (
@@ -428,7 +415,7 @@ impl<'a> Seeder<'a> {
         let (key, pm, slots) = (
             format!("market {market} user {user:#x}"),
             self.ctx.contracts.perps_manager,
-            self.slots(),
+            self.ctx.slots(),
         );
         let whole = Scope::Position(market, user);
         for (i, (field, name, _)) in position_members(&Position::default())
@@ -463,7 +450,7 @@ impl<'a> Seeder<'a> {
     /// contract reads it for a resting placement and for a chunk of an Isolated maker, and nothing the
     /// reducer does needs it otherwise. Only a slot the pre-state holds is compared.
     pub(super) fn gaps(&mut self, market: u16, user: u32) -> Option<Gaps> {
-        let (pm, slots) = (self.ctx.contracts.perps_manager, self.slots());
+        let (pm, slots) = (self.ctx.contracts.perps_manager, self.ctx.slots());
         let side = |side| {
             slots.account(
                 market,
@@ -502,7 +489,7 @@ impl<'a> Seeder<'a> {
     pub(super) fn balance(&mut self, token: Address, user: u32, required: bool) -> I256 {
         let contract = self.ctx.contracts.collateral_manager;
         let key = format!("token {token} user {user:#x}");
-        let at = self.slots().balance(token, user);
+        let at = self.ctx.slots().balance(token, user);
         decode_balance(self.field_at(
             "balance",
             &key,

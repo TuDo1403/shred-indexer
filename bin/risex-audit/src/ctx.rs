@@ -7,6 +7,7 @@ use alloy::primitives::Address;
 use risex_config::Emitters;
 use risex_state::state::Contracts;
 
+use risex_layout::fields::Slots;
 use risex_layout::layout::Layout;
 use risex_layout::roots::Roots;
 
@@ -43,6 +44,16 @@ impl<'a> VerifyCtx<'a> {
             contracts: emitters.contracts()?,
             tokens,
         })
+    }
+
+    /// Where the fields of one account or one market sit, by the layout files every reader of storage shares.
+    pub(crate) const fn slots(&self) -> Slots<'a> {
+        Slots {
+            roots: self.roots,
+            layout: self.layout,
+            perps_manager: self.contracts.perps_manager,
+            collateral_manager: self.contracts.collateral_manager,
+        }
     }
 }
 

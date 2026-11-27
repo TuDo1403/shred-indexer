@@ -7,7 +7,6 @@ use alloy::{
 };
 use eyre::eyre;
 use futures_util::{StreamExt, TryStreamExt, stream};
-use risex_layout::fields::Slots;
 use risex_state::{
     ids::Side,
     margin::{Facts, MarketInput, balances, health, market_facts},
@@ -57,12 +56,7 @@ pub(super) fn stored_position(
     market: u16,
     user: u32,
 ) -> eyre::Result<(Position, u8)> {
-    let slots = Slots {
-        roots: ctx.roots,
-        layout: ctx.layout,
-        perps_manager: ctx.contracts.perps_manager,
-        collateral_manager: ctx.contracts.collateral_manager,
-    };
+    let slots = ctx.slots();
     let [size, funding] = slots
         .position(market, user)
         .ok_or_else(|| eyre!("the layout has no position words"))?;

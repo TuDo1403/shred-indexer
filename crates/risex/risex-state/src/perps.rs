@@ -19,7 +19,8 @@ pub(crate) use orders::TakerFill;
 
 use crate::{
     HashMap,
-    book::{Book, derived::Derived},
+    book::Book,
+    derived::Derived,
     gaps::{GapBook, Gaps},
     ids::Side,
     position::Position,

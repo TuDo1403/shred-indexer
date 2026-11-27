@@ -6,6 +6,7 @@
 mod accounts;
 pub mod book;
 mod collateral;
+mod derived;
 #[cfg(feature = "fixture")]
 pub mod fixture;
 pub mod ids;

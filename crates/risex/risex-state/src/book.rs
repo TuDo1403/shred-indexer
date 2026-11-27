@@ -5,13 +5,12 @@
 //! steps. A taker fill writes nothing per maker: which order was filled is derived from FIFO prefix sums
 //! against the level's live frontier (Q§1.9).
 
-pub(crate) mod derived;
 mod orders;
 mod query;
 mod settle;
 mod totals;
 
-use derived::Derived;
+use crate::derived::Derived;
 use orders::Orders;
 use query::ByMaker;
 pub use query::ProjectedChunk;

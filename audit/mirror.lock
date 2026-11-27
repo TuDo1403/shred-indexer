@@ -33,14 +33,14 @@ src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:29 leverageWad 
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:39 leverageWad 4a7b08804466439f crates/risex/risex-state/src/perps/margin.rs::leverage_wad
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:101 applyFill 96a38ec00e6c1cf1 crates/risex/risex-state/src/perps/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:160 applyProjectedFill 7287b7b1f007ad89 crates/risex/risex-state/src/perps/position.rs::Position::apply_fill
-src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage b45105a24919ff75 crates/risex/risex-state/src/perps/markets.rs::State::update_leverage
+src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:212 setLeverage b45105a24919ff75 crates/risex/risex-state/src/perps/markets.rs::Perps::update_leverage
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:252 _effectiveLeverage dc20b0417b07db32 crates/risex/risex-state/src/perps/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:272 _applyStorageTransition 98a4259715812c7d crates/risex/risex-state/src/perps/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/record/LibPerpsPosition.sol:302 _applyProjectedTransition d87ec69178f49a82 crates/risex/risex-state/src/perps/position.rs::Position::apply_fill
 src/libraries/exchanges/perps/engine/risk/LibPerpsRiskResolution.sol:65 isUnhealthy a9b0fdb8efcc5175 crates/risex/risex-state/src/sol/LibPerpsRiskResolution.rs::isUnhealthy
 src/libraries/exchanges/perps/engine/risk/LibPerpsRiskResolution.sol:75 isInCloseout 324bab41fe47941c crates/risex/risex-state/src/sol/LibPerpsRiskResolution.rs::isInCloseout
-src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place 1a99c9a7f2447c65 crates/risex/risex-state/src/perps/fills.rs::State::match_otc_order
-src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:208 closeAtPrice 7ac117f8fd9f6164 crates/risex/risex-state/src/perps/fills.rs::State::settle_delisted
+src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:97 place 1a99c9a7f2447c65 crates/risex/risex-state/src/perps/fills.rs::Perps::match_otc_order
+src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:208 closeAtPrice 7ac117f8fd9f6164 crates/risex/risex-state/src/perps/fills.rs::Perps::settle_delisted
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:75 onTakeLevel 1df009c5e11c333f crates/risex/risex-state/src/perps/taker.rs::replay
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:230 _creditMakerFill ffa4b3df698ecdef crates/risex/risex-state/src/perps/gaps.rs::credit_maker_chunk
 src/libraries/exchanges/perps/engine/trade/LibPerpsTradeSettlement.sol:257 flushPlacement 1d84d921b9d7ba4c crates/risex/risex-state/src/perps/taker.rs::settle_placement
@@ -83,7 +83,7 @@ src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:550 add 73aff9
 src/libraries/order-book/price-level-queue/LibPriceLevelQueue.sol:639 getTotalSizeUntilPrice 334c28f8ead7981f crates/risex/risex-views/src/market.rs::size_until_price
 src/libraries/order-book/price-level-queue/LibTick.sol:38 toPriceUnchecked 2e05a1d2722aefdd crates/risex/risex-state/src/sol/LibTick.rs::toPriceUnchecked
 src/protocols/exchanges/perps/collateral/CollateralManager.sol:559 _storedTotalTokenBalanceInUSDCByUserId ee0aebbb757d0b8c crates/risex/risex-views/src/account.rs::stored
-src/protocols/exchanges/perps/engine/extensions/PerpsRiskManagement.sol:109 settleDelisted a33e115161847d44 crates/risex/risex-state/src/perps/fills.rs::State::settle_delisted
+src/protocols/exchanges/perps/engine/extensions/PerpsRiskManagement.sol:109 settleDelisted a33e115161847d44 crates/risex/risex-state/src/perps/fills.rs::Perps::settle_delisted
 src/protocols/exchanges/perps/funding-rate/FundingRateV2.sol:84 restartFunding be4e0129fa519485 crates/risex/risex-state/src/state.rs::Funding::restart
 src/protocols/fee/FeeManager.sol:847 _addBuilderFeeBps 444646ee3467c382 crates/risex/risex-state/src/perps/orders.rs::composite_rate
 src/protocols/oracles/extensions/OraclePerps.sol:85 getPerpsPrices 867730ef9ce9001b crates/risex/risex-state/src/oracle.rs::Oracle::prices

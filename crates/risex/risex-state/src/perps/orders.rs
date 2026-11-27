@@ -1,12 +1,16 @@
+//! The order-book events of the perps protocol: placements, cancels, reduce-only adjustments, settlement progress,
+//! taker levels and maker chunks, and the book steps they drive.
+
 use crate::{
     book::{Book, BookError, Cancelled, Chunk},
     gaps::{Gaps, credit_maker_chunk, staged_gaps},
     ids::{RestingOrderId, Side, WideOrderId},
     math::MathError,
+    perps::Perps,
     position::MarginMode,
     reduce::{Applied, Inexact, ReduceError},
+    shared::Shared,
     sol::{LibOrderBookQuote::quoteMakerFill, LibPerpsFee::tradingFee, LibTick::toPriceUnchecked},
-    state::State,
     taker::{self, TakenLevel, trigger_step},
 };
 use alloy::primitives::{I256, U256};
@@ -58,10 +62,11 @@ pub(crate) struct TakerFill {
     pub(crate) taker_fees: Vec<I256>,
 }
 
-impl State {
+impl Perps {
     /// A placement (Q§2.1): the taker fills the event closes, the resting gap, the book step and the taker fee.
     pub(crate) fn place_order(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::PlaceOrder,
     ) -> Result<Applied, ReduceError> {
         let id = WideOrderId(e.orderId.to());
@@ -76,13 +81,14 @@ impl State {
         if id.is_resting() {
             // Before the order enters the book: the rule reads the sizes it was admitted with.
             self.rest_gap(
+                shared,
                 e.marketId,
                 id.owner(),
                 id.side(),
                 e.orderParams.priceTicks.to(),
             )?;
         }
-        let booked = self.book_op(e.marketId, |book| {
+        let booked = self.book_op(shared, e.marketId, |book| {
             for (tick, match_seq) in &segments {
                 let rate = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)?;
                 book.set_taker_fee(*tick, *match_seq, rate)?;
@@ -108,7 +114,7 @@ impl State {
         let taker_fee_ppm = composite_rate(e.fee.takerFeeBps, e.fee.builderFeeBps)
             .map(i32::from)
             .map_err(|_| MathError::Overflow)?;
-        let flushed = self.flush_taker(e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
+        let flushed = self.flush_taker(shared, e.marketId, id.owner(), id.side(), taker_fee_ppm)?;
         Ok(if booked == Some(true) {
             Applied::Changed
         } else {
@@ -119,6 +125,7 @@ impl State {
     /// A cancel (Q§2.3).
     pub(crate) fn cancel_order(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::CancelOrder,
     ) -> Result<Applied, ReduceError> {
         let id = WideOrderId(e.orderId.to());
@@ -131,11 +138,13 @@ impl State {
             .adjust_removed
             .iter()
             .position(|removed| *removed == (e.marketId, order.0));
-        let cancelled = self.book_op(e.marketId, |book| match book.cancel_open(order)? {
-            (Cancelled::Unknown, _) if removed_by_adjust.is_none() => {
-                Err(BookError::UnknownCancel { id: order })
+        let cancelled = self.book_op(shared, e.marketId, |book| {
+            match book.cancel_open(order)? {
+                (Cancelled::Unknown, _) if removed_by_adjust.is_none() => {
+                    Err(BookError::UnknownCancel { id: order })
+                }
+                outcome => Ok(outcome),
             }
-            outcome => Ok(outcome),
         })?;
         if cancelled.is_some_and(|(_, open)| open != 0) {
             self.own_cancels
@@ -156,9 +165,10 @@ impl State {
     /// A reduce-only adjustment of a resting order's open steps.
     pub(crate) fn reduce_only_order_adjusted(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::ReduceOnlyOrderAdjusted,
     ) -> Result<Applied, ReduceError> {
-        let adjusted = self.book_op(e.marketId, |book| {
+        let adjusted = self.book_op(shared, e.marketId, |book| {
             book.reduce_only_adjust(
                 RestingOrderId(e.orderId.to()),
                 e.oldOpenSteps,
@@ -174,9 +184,10 @@ impl State {
     /// A settlement call's progress: the book reconciles its finalized orders and completed segments.
     pub(crate) fn settlement_progressed(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::SettlementProgressed,
     ) -> Result<Applied, ReduceError> {
-        let reconciled = self.book_op(e.marketId, |book| {
+        let reconciled = self.book_op(shared, e.marketId, |book| {
             book.settlement_progressed(e.finalizedOrders, e.completedSegments)
         })?;
         Ok(reconciled.map_or(Applied::Ignored, |()| Applied::Changed))
@@ -185,10 +196,12 @@ impl State {
     /// A taker level of the perps manager.
     pub(crate) fn on_take_level(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::OnTakeLevel_1,
     ) -> Result<Applied, ReduceError> {
         let id = WideOrderId(e.takerOrderId.to());
         self.take_level(
+            shared,
             e.marketId,
             id.owner(),
             id.side(),
@@ -205,6 +218,7 @@ impl State {
     /// A maker chunk of a settlement call.
     pub(crate) fn settle_maker_chunk(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::OnSettleMakerChunk_1,
     ) -> Result<Applied, ReduceError> {
         let id = RestingOrderId(e.makerOrderId.to());
@@ -212,7 +226,7 @@ impl State {
         let price = toPriceUnchecked(e.tickLevel.to(), self.market_or_err(market)?.step_price);
         let quote = quoteMakerFill(id.side(), size, price)?;
         // The chunk is a checkpoint: it must be the one the mirror predicted, at the order's rate.
-        let predicted = self.book_op(market, |book| {
+        let predicted = self.book_op(shared, market, |book| {
             book.settle_chunk(Chunk {
                 maker: id,
                 tick: e.tickLevel.to(),
@@ -225,7 +239,7 @@ impl State {
         if let Some(chunk) = predicted {
             let mirrored = tradingFee(quote, i32::from(chunk.fee_ppm))?;
             if mirrored != e.makerFee {
-                self.drop_book(market);
+                self.drop_book(shared, market);
                 return Err(ReduceError::ChunkFee {
                     market,
                     maker: id,
@@ -236,6 +250,7 @@ impl State {
         }
         let before = self.position(market, user).size;
         self.fill(
+            shared,
             market,
             user,
             e.accumulatedFundingPayment,
@@ -249,10 +264,10 @@ impl State {
         if position.margin_mode == MarginMode::Isolated && position.size != 0 {
             if let Some(gaps) = self.gaps(market, user) {
                 credit_maker_chunk(&mut position, before, size, id.side(), gaps)?;
-                self.write_position(market, user, position);
+                self.write_position(shared, market, user, position);
             } else {
                 self.mark_inexact(market, user, Inexact::IsolatedMakerCredit);
-                self.set_isolated_unknown(market, user, true);
+                self.set_isolated_unknown(shared, market, user, true);
             }
         }
         Ok(Applied::Changed)
@@ -265,13 +280,14 @@ impl State {
     /// or after that removal is in no log, and only there does it change the result.
     fn rest_gap(
         &mut self,
+        shared: &mut Shared,
         market: u16,
         user: u32,
         side: Side,
         tick: u32,
     ) -> Result<(), ReduceError> {
         let inputs = self.books.get(&market).and_then(|book| {
-            let mark = self.shared.prices(market)?.mark;
+            let mark = shared.prices(market)?.mark;
             let (has_buy, has_sell) = (
                 book.has_resting(user, Side::Buy),
                 book.has_resting(user, Side::Sell),
@@ -296,10 +312,10 @@ impl State {
         });
         if let Some((stored, has_buy, has_sell, price, mark)) = inputs {
             let staged = staged_gaps(stored, has_buy, has_sell, side, price, mark)?;
-            self.seed_gaps(market, user, staged);
+            self.seed_gaps(shared, market, user, staged);
         } else {
             self.mark_inexact(market, user, Inexact::RestingGap);
-            self.forget_gaps(market, user);
+            self.forget_gaps(shared, market, user);
         }
         Ok(())
     }
@@ -308,10 +324,11 @@ impl State {
     /// A failed `op` drops the book, so one error is reported once instead of compounding.
     fn book_op<T>(
         &mut self,
+        shared: &mut Shared,
         market: u16,
         op: impl FnOnce(&mut Book) -> Result<T, BookError>,
     ) -> Result<Option<T>, ReduceError> {
-        let on = self.shared.touch.on;
+        let on = shared.touch.on;
         let Some(book) = self.books.get_mut(&market) else {
             return Ok(None);
         };
@@ -319,12 +336,12 @@ impl State {
         let result = op(book);
         // What the book changed for whom: the owners of the orders it touched, however it got to them.
         if on {
-            self.shared.touch_users(book.drain_noted());
+            shared.touch_users(book.drain_noted());
         }
         match result {
             Ok(value) => Ok(Some(value)),
             Err(source) => {
-                self.drop_book(market);
+                self.drop_book(shared, market);
                 Err(ReduceError::Book { market, source })
             }
         }
@@ -336,6 +353,7 @@ impl State {
     #[allow(clippy::too_many_arguments)]
     fn take_level(
         &mut self,
+        shared: &mut Shared,
         market: u16,
         user: u32,
         side: Side,
@@ -371,7 +389,7 @@ impl State {
         } else {
             None
         };
-        let taken = self.book_op(market, |book| {
+        let taken = self.book_op(shared, market, |book| {
             let steps = whole_steps(size, book.step_size())?;
             let match_seq = book.take(tick, steps, funding)?;
             let boundary = trigger

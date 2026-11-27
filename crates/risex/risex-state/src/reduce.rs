@@ -228,57 +228,58 @@ impl State {
     )]
     pub fn apply(&mut self, emitter: &Address, event: &Event) -> Result<Applied, ReduceError> {
         let c = self.shared.contracts;
+        let (shared, perps) = (&mut self.shared, &mut self.perps);
         let event = match event {
             Event::Risex(event) => event,
             Event::Stork(e) => {
                 if *emitter != c.stork {
                     return Ok(Applied::Ignored);
                 }
-                return Ok(self.shared.stork_value_updated(e));
+                return Ok(shared.stork_value_updated(e));
             }
-            Event::Transfer(e) => return self.shared.token_transfer(emitter, e),
+            Event::Transfer(e) => return shared.token_transfer(emitter, e),
         };
         match event {
             Ev::FallbackPriceUpdated(e) if *emitter == c.oracle => {
-                Ok(self.shared.fallback_price_updated(e))
+                Ok(shared.fallback_price_updated(e))
             }
-            Ev::FeedHaltUpdated(e) if *emitter == c.oracle => Ok(self.shared.feed_halt_updated(e)),
+            Ev::FeedHaltUpdated(e) if *emitter == c.oracle => Ok(shared.feed_halt_updated(e)),
             Ev::FeedFallbackOnlyUpdated(e) if *emitter == c.oracle => {
-                Ok(self.shared.feed_fallback_only_updated(e))
+                Ok(shared.feed_fallback_only_updated(e))
             }
-            Ev::FeedConfigured(e) if *emitter == c.oracle => Ok(self.shared.feed_configured(e)),
+            Ev::FeedConfigured(e) if *emitter == c.oracle => Ok(shared.feed_configured(e)),
             Ev::PerpsFeedsConfigured(e) if *emitter == c.oracle => {
-                Ok(self.shared.perps_feeds_configured(e))
+                Ok(shared.perps_feeds_configured(e))
             }
             Ev::PerpsImpactPricesUpdated(e) if *emitter == c.oracle => {
-                Ok(self.shared.perps_impact_prices_updated(e))
+                Ok(shared.perps_impact_prices_updated(e))
             }
             Ev::PerpsPremiumEmaUpdated(e) if *emitter == c.oracle => {
-                self.shared.perps_premium_ema_updated(e)
+                shared.perps_premium_ema_updated(e)
             }
-            Ev::FeedRegistered(e) if *emitter == c.oracle => Ok(self.shared.feed_registered(e)),
-            Ev::OracleData(e) if *emitter == c.oracle => self.shared.oracle_data(e),
-            Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => self.on_take_level(e),
+            Ev::FeedRegistered(e) if *emitter == c.oracle => Ok(shared.feed_registered(e)),
+            Ev::OracleData(e) if *emitter == c.oracle => shared.oracle_data(e),
+            Ev::OnTakeLevel_1(e) if *emitter == c.perps_manager => perps.on_take_level(shared, e),
             Ev::PlaceOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
-                self.place_order(e)
+                perps.place_order(shared, e)
             }
             Ev::CancelOrder(e) if *emitter == c.orders_manager && e.protocol == c.perps_manager => {
-                self.cancel_order(e)
+                perps.cancel_order(shared, e)
             }
             Ev::ReduceOnlyOrderAdjusted(e)
                 if *emitter == c.orders_manager && e.protocol == c.perps_manager =>
             {
-                self.reduce_only_order_adjusted(e)
+                perps.reduce_only_order_adjusted(shared, e)
             }
             Ev::SettlementProgressed(e)
                 if *emitter == c.orders_manager && e.protocol == c.perps_manager =>
             {
-                self.settlement_progressed(e)
+                perps.settlement_progressed(shared, e)
             }
             Ev::OnSettleMakerChunk_1(e) if *emitter == c.perps_manager => {
-                self.settle_maker_chunk(e)
+                perps.settle_maker_chunk(shared, e)
             }
-            Ev::MatchOtcOrder(e) if *emitter == c.perps_manager => self.match_otc_order(e),
+            Ev::MatchOtcOrder(e) if *emitter == c.perps_manager => perps.match_otc_order(shared, e),
             Ev::DepositedCollateral(e) if *emitter == c.collateral_manager => self
                 .shared
                 .move_collateral(&e.receiver, e.token, e.amount, false),
@@ -287,78 +288,86 @@ impl State {
                 .shared
                 .move_collateral(&e.sender, e.token, e.amount, true),
             // Which bucket it is, `limits_synced` says.
-            Ev::ConfigUpdated(e) if *emitter == c.collateral_manager => {
-                Ok(self.shared.bucket_configured(Bucket {
+            Ev::ConfigUpdated(e) if *emitter == c.collateral_manager => Ok(shared
+                .bucket_configured(Bucket {
                     enabled: e.config.enabled,
                     capacity: e.config.capacity,
                     refill_per_block: e.config.refillPerBlock,
-                }))
-            }
+                })),
             Ev::SupportedCollateralToken(e) if *emitter == c.collateral_manager => {
-                self.shared.collateral_token_listed(e.token, e.isSupported)
+                shared.collateral_token_listed(e.token, e.isSupported)
             }
             Ev::PolicyUpdated(e) if *emitter == c.collateral_limit_keeper => {
-                Ok(self.shared.policy_updated(e))
+                Ok(shared.policy_updated(e))
             }
             Ev::LimitsSynced(e) if *emitter == c.collateral_limit_keeper => {
-                self.shared.limits_synced(e.tvl)
+                shared.limits_synced(e.tvl)
             }
             Ev::CollectedLiquidationFees(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
             {
-                self.shared.collect_liquidation_fees(e)
+                shared.collect_liquidation_fees(e)
             }
-            Ev::UpdateLeverage(e) if *emitter == c.perps_manager => self.update_leverage(e),
-            Ev::UpdateMarginMode(e) if *emitter == c.perps_manager => self.update_margin_mode(e),
+            Ev::UpdateLeverage(e) if *emitter == c.perps_manager => {
+                perps.update_leverage(shared, e)
+            }
+            Ev::UpdateMarginMode(e) if *emitter == c.perps_manager => {
+                perps.update_margin_mode(shared, e)
+            }
             Ev::UpdateIsolatedPositionMarginBalance(e) if *emitter == c.perps_manager => {
-                self.update_isolated_margin_balance(e)
+                perps.update_isolated_margin_balance(shared, e)
             }
             Ev::RestingGapsBackfilled(e) if *emitter == c.perps_manager => {
-                self.resting_gaps_backfilled(e)
+                perps.resting_gaps_backfilled(shared, e)
             }
-            Ev::SettleFundingRate(e) if *emitter == c.funding => self.settle_funding_rate(e),
-            Ev::SetDividendYield(e) if *emitter == c.funding => self.set_dividend_yield(e),
+            Ev::SettleFundingRate(e) if *emitter == c.funding => {
+                perps.settle_funding_rate(shared, e)
+            }
+            Ev::SetDividendYield(e) if *emitter == c.funding => perps.set_dividend_yield(shared, e),
             Ev::AccountRegistered(e) if *emitter == c.account_registry => {
-                self.shared.account_registered(e)
+                shared.account_registered(e)
             }
             Ev::UpdateFeeTier(e) if *emitter == c.fee_manager && e.protocol == c.perps_manager => {
-                self.update_fee_tier(e)
+                perps.update_fee_tier(shared, e)
             }
             Ev::UpdateRelayerFeeTier(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
             {
-                Ok(self.update_relayer_fee_tier(e))
+                Ok(perps.update_relayer_fee_tier(e))
             }
             Ev::UpdateMarketFeeTier(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
             {
-                Ok(self.update_market_fee_tier(e))
+                Ok(perps.update_market_fee_tier(e))
             }
             Ev::UpdateDefaultMakerFee(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
             {
-                Ok(self.update_default_maker_fee(e))
+                Ok(perps.update_default_maker_fee(e))
             }
             Ev::UpdateDefaultTakerFee(e)
                 if *emitter == c.fee_manager && e.protocol == c.perps_manager =>
             {
-                Ok(self.update_default_taker_fee(e))
+                Ok(perps.update_default_taker_fee(e))
             }
-            Ev::SnapshotPremiumIndex(e) if *emitter == c.funding => self.snapshot_premium_index(e),
+            Ev::SnapshotPremiumIndex(e) if *emitter == c.funding => {
+                perps.snapshot_premium_index(shared, e)
+            }
             // A market the state holds keeps its grid: the stored step size and step price come from the
             // book config, which emits nothing (R§5.3), so the event's are not taken over a seeded pair.
-            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => self.open_market(e),
-            Ev::SetMarketLock(e) if *emitter == c.perps_manager => self.set_market_lock(e),
+            Ev::OpenMarket_0(e) if *emitter == c.perps_manager => perps.open_market(shared, e),
+            Ev::SetMarketLock(e) if *emitter == c.perps_manager => perps.set_market_lock(shared, e),
             Ev::DelistedPositionSettled(e) if *emitter == c.perps_manager => {
-                self.settle_delisted(e)
+                perps.settle_delisted(shared, e)
             }
-            Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => self.set_market_config(
+            Ev::UpdateMarketConfig_0(e) if *emitter == c.perps_manager => perps.set_market_config(
+                shared,
                 e.marketId,
                 e.newConfig.maxLeverage,
                 e.newConfig.quote,
                 e.newConfig.maintenanceMarginFactor.to(),
             ),
-            Ev::Liquidate(e) if *emitter == c.perps_manager => Ok(self.liquidate(e)),
+            Ev::Liquidate(e) if *emitter == c.perps_manager => Ok(perps.liquidate(e)),
             // Takeover, ADL and RiskResolution are markers after the events that carry the change;
             // CollectedFees, DeductedFees, CollectedBuilderFees and CollateralTransferred touch no state held
             // here (R§2.4 to R§2.6, R§2.10). Not yet reduced:
@@ -370,17 +379,7 @@ impl State {
     /// Call after the last log of a transaction. A taker accumulator still open is `DanglingTakerFill`; it is
     /// dropped either way, so one bad transaction does not poison the next.
     pub fn end_tx(&mut self) -> Result<(), ReduceError> {
-        let dangling = self
-            .taker_fills
-            .first()
-            .map(|f| ReduceError::DanglingTakerFill {
-                market: f.market,
-                user: f.user,
-            });
-        self.taker_fills.clear();
-        self.sliced_closes.clear();
-        self.adjust_removed.clear();
-        self.own_cancels.clear();
+        let dangling = self.perps.end_tx();
         self.shared.end_limits();
         dangling.map_or(Ok(()), Err)
     }
@@ -419,6 +418,6 @@ impl State {
 
     /// Removes and returns the positions reported as not exact since the last call, with why.
     pub fn take_inexact(&mut self) -> Vec<(u16, u32, Inexact)> {
-        std::mem::take(&mut self.inexact)
+        std::mem::take(&mut self.perps.inexact)
     }
 }

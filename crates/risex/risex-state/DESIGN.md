@@ -1,21 +1,22 @@
 # risex-state: design
 
-The reducer: it takes the decoded events of the RISEx perps contracts (v0.1.30 and v0.1.31) and changes a `State` the
-way the contracts' storage changed: balances, positions, funding, the oracle inputs of the mark, a mirror of each
-market's order book with its settlement queue, the resting gaps and the collateral limit keeper's inputs. It also holds
-the contracts' pure formulas (`src/sol/`) and the margin arithmetic. Pure: no I/O, clock or floats; the one input no event
-carries is the block timestamp, passed with `State::begin_block`. It does not read the chain or fold an account
+The reducer: it takes the decoded events of the RISEx perps contracts (v0.1.30 and v0.1.31) and changes a `State` the way the contracts' storage changed. `State` is
+two parts: `Shared` (the account registry, the collateral balances, the oracle inputs of the mark, the collateral manager's limits and the touched report) and
+`Perps` (markets, positions and funding, a mirror of each market's order book with its settlement queue, the resting gaps); spot trading would be a third.
+`State::apply` is one `match`, the event table: each arm names the emitter and calls the handler of the part that owns the event, and **a part reaches shared state
+only through `&mut Shared`**, so every write to it is reported where it is made. It also holds the contracts' pure formulas (`src/sol/`) and the margin arithmetic.
+Pure: no I/O, clock or floats; the one input no event carries is the block timestamp, passed with `State::begin_block`. It does not read the chain or fold an account
 (`risex-views`), and does not guess: what it cannot derive is `Inexact` or `None`. `R§`, `Q§`, `M§` cite `docs/research/`.
 
 ## Files
 
 | File | Responsibility |
 |---|---|
-| `src/state.rs`, `wire.rs`, `touched.rs` | `State`, its getters, seeding setters and the reporting setters every write goes through; its snapshot encoding, written out in revision 6's order; `Touched` |
-| `src/reduce.rs`, `accounts.rs`, `collateral.rs`, `shared.rs`, `limits.rs` | `State::apply` (the event table: each arm names its emitter and calls the method that holds the rule), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the handlers of the registry, balances, the oracle events and the limit keeper's inputs |
-| `src/perps/` | `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs`, which keep their paths at the crate root |
+| `src/state.rs`, `reduce.rs`, `wire.rs`, `touched.rs` | `State { shared, perps }`, its getters and seeding setters (each reads or delegates to the part that holds the field); `State::apply` (the event table), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the snapshot encoding, written out in revision 6's order; `Touched` |
+| `src/shared.rs`, `accounts.rs`, `collateral.rs`, `limits.rs`, `oracle.rs` | `Shared`: the setters every write goes through, and the handlers of the oracle events, the registry, balances and the limit keeper's inputs; the mark |
+| `src/perps.rs`, `perps/` | `Perps` and its handlers: `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs` keep their paths at the crate root |
 | `src/book.rs`, `book/*` | `Book`, `Level`, `Segment`: rest, take, cancel, finalize; the walk, queries, totals, derived values |
-| `src/oracle.rs`, `sol/*.rs`, `fixture.rs` | The mark; a module per Solidity library, a function per Solidity function, each with an `@sol` line; a pinned state |
+| `src/sol/*.rs`, `fixture.rs` | A module per Solidity library, a function per Solidity function, each with an `@sol` line; a pinned state |
 
 `lib.rs`: `STATE_REVISION` (bumped by hand), `CONTRACTS_TAG`, `REDUCED_TAGS`, `reducer_version()` (what a snapshot records).
 
@@ -37,12 +38,11 @@ the user or market of every setter of a field the margin fold reads: it may over
 
 ## Errors
 
-An error means the model does not hold for that transaction: the state may hold part of it and is discarded.
-`ReduceError`: `Math`, `LeverageNotAByte`, `UnknownMarginMode`, `UnknownMarket`, `UnknownAccount`, `UnknownTokenDecimals`,
-`RegistryConflict`, `DanglingTakerFill`, `Book`, `SliceFee`, `ChunkFee`, `MarkCheckpoint`, `ManagerBalanceBelowTransfer` (a
-transfer takes more than the mirror holds), `SyncWithoutBucket` (`LimitsSynced` with no `ConfigUpdated` before it),
-`LimitsTvl` (its TVL is not the sum the mirror holds) and `DelistSettlement`. `Book`, `SliceFee` and `ChunkFee` drop the
-market's book, so one error is reported once. Not errors: an undecodable log, `Inexact`, `None` gaps or prices.
+An error means the model does not hold for that transaction: the state may hold part of it and is discarded. `ReduceError`: `Math`, `LeverageNotAByte`,
+`UnknownMarginMode`, `UnknownMarket`, `UnknownAccount`, `UnknownTokenDecimals`, `RegistryConflict`, `DanglingTakerFill`, `Book`, `SliceFee`, `ChunkFee`,
+`MarkCheckpoint`, `ManagerBalanceBelowTransfer` (a transfer takes more than the mirror holds), `SyncWithoutBucket` (`LimitsSynced` with no `ConfigUpdated` before
+it), `LimitsTvl` (its TVL is not the sum the mirror holds) and `DelistSettlement`. `Book`, `SliceFee` and `ChunkFee` drop the market's book, so one error is reported
+once. Not errors: an undecodable log, `Inexact`, `None` gaps or prices.
 
 ## Decisions and limits
 

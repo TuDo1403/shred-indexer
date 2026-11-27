@@ -1,22 +1,26 @@
+//! The fills of the perps protocol: a placement's flush and its slices, a delisted market's settlement, an OTC
+//! match, and the tail every fill shares.
+
 use crate::{
     ids::Side,
     math::MathError,
+    perps::Perps,
     perps::TakerFill,
     position::Position,
     reduce::{Applied, Inexact, ReduceError},
+    shared::Shared,
     sol::FixedPointMathLib::{mulWad, mulWadUp},
-    state::State,
     taker::{self, settle_placement},
 };
 use alloy::primitives::{I256, U256};
 use risex_abi::RisexEvents;
 
-impl State {
+impl Perps {
     /// The placement's `PlaceOrder`: its accumulated levels are settled.
     ///
     /// The contract applies a placement as one fill only while no level flips the position (R§2.1). A level
     /// that does is settled in slices split around a maker order. In a market with a book the split is known
-    /// and the placement is settled exactly: see [`State::settle_sliced`]. Without one, no event carries it:
+    /// and the placement is settled exactly: see [`Perps::settle_sliced`]. Without one, no event carries it:
     ///
     /// - The placement ends on the other side of zero. What the slices realize depends on the split, so the
     ///   placement is not applied and the position is marked [`Inexact::TakerFlip`].
@@ -24,9 +28,10 @@ impl State {
     ///   reduction or the close, quote and fees add up, and the result equals one aggregate fill whatever the
     ///   split. It is applied like any other placement (confirmed on mainnet,
     ///   `docs/audit/2026-11-reducer-verification.md`), and remembered in case it turns out to be a
-    ///   liquidation: see [`State::liquidate`].
+    ///   liquidation: see [`Perps::liquidate`].
     pub(crate) fn flush_taker(
         &mut self,
+        shared: &mut Shared,
         market: u16,
         user: u32,
         side: Side,
@@ -41,7 +46,7 @@ impl State {
         };
         let acc = self.taker_fills.swap_remove(at);
         if self.books.contains_key(&market) {
-            return self.settle_sliced(&acc, taker_fee_ppm);
+            return self.settle_sliced(shared, &acc, taker_fee_ppm);
         }
 
         let stored = I256::unchecked_from(self.position(market, user).size);
@@ -61,6 +66,7 @@ impl State {
             self.sliced_closes.push((market, user));
         }
         self.fill(
+            shared,
             market,
             user,
             acc.funding,
@@ -76,6 +82,7 @@ impl State {
     /// in the slices the book gave at its `OnTakeLevel`. The slices' trading fees must add up to the event's.
     fn settle_sliced(
         &mut self,
+        shared: &mut Shared,
         acc: &TakerFill,
         taker_fee_ppm: i32,
     ) -> Result<Applied, ReduceError> {
@@ -83,7 +90,7 @@ impl State {
         for (level, event) in acc.levels.iter().zip(&acc.taker_fees) {
             let mirrored = taker::sliced_taker_fee(level, taker_fee_ppm)?;
             if let Some(mirrored) = mirrored.filter(|mirrored| mirrored != event) {
-                self.drop_book(market_id);
+                self.drop_book(shared, market_id);
                 return Err(ReduceError::SliceFee {
                     market: market_id,
                     user,
@@ -107,7 +114,7 @@ impl State {
             taker_fee_ppm,
             max_leverage,
         )?;
-        self.commit_fill(market_id, user, position, before, pnl)?;
+        self.commit_fill(shared, market_id, user, position, before, pnl)?;
         // Remembered in case the placement turns out to be a liquidation: see `Liquidate`.
         if acc.levels.iter().any(|level| level.runs.is_some()) {
             self.sliced_closes.push((market_id, user));
@@ -124,6 +131,7 @@ impl State {
     /// @sol src/libraries/exchanges/perps/engine/trade/LibPerpsOtc.sol:208 closeAtPrice
     pub(crate) fn settle_delisted(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::DelistedPositionSettled,
     ) -> Result<Applied, ReduceError> {
         let error = |mirrored| ReduceError::DelistSettlement {
@@ -133,7 +141,7 @@ impl State {
             event: e.realizedPnl,
         };
         // While delisted both impact prices hold the settlement price, which every price read serves.
-        let price = match self.shared.oracle.market(e.marketId) {
+        let price = match shared.oracle.market(e.marketId) {
             Some(m) if m.delisted => m.impact_bid,
             _ => return Err(error(None)),
         };
@@ -159,6 +167,7 @@ impl State {
             return Err(error(Some(outcome.pnl)));
         }
         self.commit_fill(
+            shared,
             e.marketId,
             e.userId,
             position,
@@ -172,6 +181,7 @@ impl State {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill(
         &mut self,
+        shared: &mut Shared,
         market_id: u16,
         user: u32,
         funding: i128,
@@ -188,6 +198,7 @@ impl State {
             .unwrap_or_default();
         let outcome = position.apply_fill(funding, size, quote, fees, side, max_leverage)?;
         self.commit_fill(
+            shared,
             market_id,
             user,
             position,
@@ -201,6 +212,7 @@ impl State {
     /// is written. Everything is computed first, so an error writes nothing.
     fn commit_fill(
         &mut self,
+        shared: &mut Shared,
         market_id: u16,
         user: u32,
         position: Position,
@@ -217,8 +229,7 @@ impl State {
             .and_then(|oi| oi.checked_add(position.size.unsigned_abs()))
             .ok_or(MathError::Overflow)?;
         let quote_token = market.quote_token;
-        let balance = self
-            .shared
+        let balance = shared
             .balances
             .get(&(quote_token, user))
             .copied()
@@ -228,19 +239,20 @@ impl State {
 
         market.open_interest = open_interest;
         if !pnl.is_zero() {
-            self.shared.set_balance(quote_token, user, balance);
+            shared.set_balance(quote_token, user, balance);
         }
-        self.write_position(market_id, user, position);
+        self.write_position(shared, market_id, user, position);
         Ok(())
     }
 
     /// An OTC match: both parties fill at the event's price, the maker on `makerSide`, the taker opposite.
     pub(crate) fn match_otc_order(
         &mut self,
+        shared: &mut Shared,
         e: &RisexEvents::MatchOtcOrder,
     ) -> Result<Applied, ReduceError> {
-        let maker = self.shared.user_or_err(&e.maker)?;
-        let taker = self.shared.user_or_err(&e.taker)?;
+        let maker = shared.user_or_err(&e.maker)?;
+        let taker = shared.user_or_err(&e.taker)?;
         let maker_side = if e.makerSide == 0 {
             Side::Buy
         } else {
@@ -251,6 +263,7 @@ impl State {
         let quote = mulWad(e.size, e.price)?;
         let funding = e.accumulatedFundingPayment;
         self.fill(
+            shared,
             e.marketId,
             maker,
             funding,
@@ -260,6 +273,7 @@ impl State {
             maker_side,
         )?;
         self.fill(
+            shared,
             e.marketId,
             taker,
             funding,

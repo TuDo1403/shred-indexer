@@ -46,11 +46,11 @@ pub use rise_plugin::{Tap, Written};
 pub use runner::{FiguresOf, Slot, SlotOptions};
 pub use verdict::Verdicts;
 
-/// How many transactions the host notes before it flushes, when nothing sets it: risk's `--monitor-batch` default.
+/// How many transactions the host notes before it flushes, when nothing sets it.
 pub const BATCH: usize = 32;
 
 /// One worker with a thousand messages of room in each queue: what a plugin that raises a few effects an hour, or an
-/// alert a block, needs, and what a keeper gets in the binary and in the gate's case of the whole host.
+/// alert a block, needs.
 pub const fn one_worker() -> SlotOptions {
     SlotOptions {
         workers: 1,

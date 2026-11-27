@@ -124,9 +124,8 @@ pub fn run_from<D: Dapp>(
 }
 
 /// One block of a replay, as the live pending side drives the host: the transactions one by one, a flush at the end
-/// of the block, the block's time and the block sealed. Fails, after the block's transactions have run, when the
-/// reducer failed on one of them. [`run_from`] calls it for each block; the gate's `host_shred` calls it too, so
-/// that what it measures is this step.
+/// of the block, the block's time and the block sealed. `block` must directly follow the one `d` and `host` are
+/// at, with no gap. Fails, after the block's transactions have run, when the reducer failed on one of them.
 pub fn replay_block<D: Dapp>(d: &mut D, host: &mut Host<D>, block: &Block) -> eyre::Result<()> {
     let mut failed = None;
     apply_block_with(d, block, None, |d, tx| {

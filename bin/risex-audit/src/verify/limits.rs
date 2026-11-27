@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use alloy::primitives::{Address, B256, U256};
 use risex_abi::{Event, RisexEventsEvents as Ev};
-use risex_layout::locate::{address_set_contains, token_balance_slot};
+use risex_layout::locate::{address_set_values, token_balance_slot};
 use risex_state::state::{Contracts, State};
 
 use super::{Mismatch, PrestateDiff, word_after};
@@ -219,16 +219,23 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
 const NO_SET: &str = "supportedTokens has no location in the storage layout";
 
 impl Seeder<'_> {
-    /// Whether the manager's set of supported tokens holds `token`, reading its words through `word`; `None` when the
-    /// layout has no such set. A word it holds no slot of is empty: the contract stops reading a set at its first
-    /// empty slot, so the pre-state lacks the ones past it.
+    /// Whether the manager's set of supported tokens holds `token`, listing the set through `word`; `None` when the
+    /// layout has no such set or the set claims a length none has. A word it holds no slot of is empty: the contract
+    /// stops reading a set at its first empty slot, so the pre-state lacks the ones past it.
+    ///
+    /// shortcut: the values of a set past three sit in slots the transaction may not have touched, which read as
+    /// empty here; upgrade when the manager lists more than three tokens.
     fn listed(&self, token: Address, word: impl Fn(U256, &Self) -> Option<U256>) -> Option<bool> {
         let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
         let set = risex_layout::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path)?;
-        address_set_contains(set.slot, token, |slot| {
-            Ok::<_, std::convert::Infallible>(word(slot, self).unwrap_or_default())
+        let values = address_set_values(set.slot, |slots| {
+            Ok(slots
+                .iter()
+                .map(|slot| word(*slot, self).unwrap_or_default())
+                .collect())
         })
-        .ok()
+        .ok()?;
+        Some(values.contains(&token))
     }
 }
 

@@ -115,7 +115,7 @@ fn fixture(dir: &Path) -> (State, u64, Tx) {
     let reader = rise_log::Reader::open(dir).expect("log");
     let blocks = reader.blocks(header.block + 1, header.block + 100);
     for (at, block) in blocks.enumerate() {
-        let block = block.expect("block").to_block();
+        let block = block.expect("block").into_block();
         pre.begin_block(block.timestamp);
         for tx in block.txs {
             let price_only = !tx.logs.is_empty()

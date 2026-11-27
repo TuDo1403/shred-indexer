@@ -131,7 +131,7 @@ fn the_mirror_equals_the_monitor_over_the_log() {
     let began = Instant::now();
     let reader = rise_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
-        let block = block.unwrap().to_block();
+        let block = block.unwrap().into_block();
         let before = stats.bytes;
         first_ts.get_or_insert(block.timestamp);
         last_ts = block.timestamp;

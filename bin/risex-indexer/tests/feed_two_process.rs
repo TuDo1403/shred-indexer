@@ -161,7 +161,7 @@ fn two_watchers_beside_the_monitor_see_what_it_reports() {
     let (mut blocks, mut txs, mut percent, mut pushed) = (0u64, 0u64, 100u64, 0usize);
     let began = Instant::now();
     for block in reader.blocks(from + 1, from + count) {
-        let block = block.unwrap().to_block();
+        let block = block.unwrap().into_block();
         let block_start = Instant::now();
         state.state.begin_block(block.timestamp);
         let n = block.txs.len().max(1) as u64;

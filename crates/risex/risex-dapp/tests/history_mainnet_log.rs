@@ -26,7 +26,7 @@ fn a_state_after_a_transaction_plus_the_rest_of_the_block_is_the_state_after_the
             .next()
             .unwrap()
             .unwrap()
-            .to_block();
+            .into_block();
         assert!(
             block.txs.len() >= 2,
             "block {number} has one stored transaction"

@@ -37,7 +37,7 @@ fn settlements(
     let mut found = Vec::new();
     let mut times = Vec::new();
     for logged in Reader::open(dir).unwrap().blocks(from, to) {
-        let block = logged.unwrap().to_block();
+        let block = logged.unwrap().into_block();
         times.push(block.timestamp);
         for log in block.txs.iter().flat_map(|tx| &tx.logs) {
             if log.address != funding

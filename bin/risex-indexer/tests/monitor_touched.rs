@@ -50,7 +50,7 @@ fn stream(
     let mut touched = Touched::default();
     let mut users = Vec::new();
     for block in reader.blocks(from + 1, to) {
-        let block = block.unwrap().to_block();
+        let block = block.unwrap().into_block();
         state.begin_block(block.timestamp);
         for (at, tx) in block.txs.iter().enumerate() {
             state.apply_tx(&tx.logs);

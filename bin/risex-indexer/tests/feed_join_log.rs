@@ -173,7 +173,7 @@ fn joined_readers_equal_the_follower_over_the_log() {
     let began = Instant::now();
     let reader = rise_log::Reader::open(&dir).unwrap();
     for block in reader.blocks(from + 1, to) {
-        let block = block.unwrap().to_block();
+        let block = block.unwrap().into_block();
         if rollbacks.is_some_and(|every| (blocks + 1) % every == 0) && !window.is_empty() {
             // Pending is replaced by the sealed state and applies again what the sealed side has not.
             state.state.restore_from(&sealed);

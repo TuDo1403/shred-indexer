@@ -29,7 +29,7 @@ const SETTLED_USERS: usize = 35;
 fn settlements(dir: &Path, perps: Address, from: u64, to: u64) -> Vec<(u64, u16, u32)> {
     let mut found = Vec::new();
     for logged in Reader::open(dir).unwrap().blocks(from, to) {
-        let block = logged.unwrap().to_block();
+        let block = logged.unwrap().into_block();
         for log in block.txs.iter().flat_map(|tx| &tx.logs) {
             if log.address == perps
                 && log.topics().first() == Some(&DelistedPositionSettled::SIGNATURE_HASH)

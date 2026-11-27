@@ -115,7 +115,7 @@ fn the_tvl_equals_every_syncs_and_the_intents_equal_a_pass_of_the_rule_over_ever
     let mut series = Vec::new();
     let (mut syncs, mut transfers) = (Vec::new(), 0_u64);
     for logged in Reader::open(dir).unwrap().blocks(from, to) {
-        let block = logged.unwrap().to_block();
+        let block = logged.unwrap().into_block();
         let mut failed = None;
         apply_block_with(&mut risex, &block, None, |risex, tx| {
             use rise_plugin::Dapp;

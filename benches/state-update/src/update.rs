@@ -102,7 +102,7 @@ pub fn blocks(dir: &Path, first: u64, last: u64) -> Vec<Block> {
         .blocks(first, last)
         .enumerate()
         .map(|(at, block)| {
-            let block = block.expect("block").to_block();
+            let block = block.expect("block").into_block();
             let number = first + at as u64;
             let txs = block
                 .txs

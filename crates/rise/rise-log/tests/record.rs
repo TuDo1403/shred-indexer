@@ -105,8 +105,8 @@ fn a_block_with_no_tracked_log_is_a_block_with_no_transactions() {
 }
 
 #[test]
-fn to_block_gives_the_reducers_input() {
-    let b = block(9).to_block();
+fn into_block_gives_the_reducers_input() {
+    let b = block(9).into_block();
     assert_eq!(
         (b.number, b.timestamp, b.hash),
         (9, 1_009, B256::repeat_byte(9))
@@ -137,27 +137,19 @@ fn to_block_gives_the_reducers_input() {
 /// A token transfer between two tracked logs is not stored, so the stored indices skip one: the block does not
 /// claim a first index it cannot keep for the second log.
 #[test]
-fn to_block_does_not_carry_a_first_log_index_over_a_skipped_log() {
+fn into_block_does_not_carry_a_first_log_index_over_a_skipped_log() {
     let mut b = block(9);
     b.txs = vec![
         tx(0, vec![log(5, 0, 1, 0), log(7, 0, 1, 0)]),
         tx(1, vec![log(8, 0, 1, 0), log(9, 1, 0, 0)]),
     ];
-    let got: Vec<_> = b.to_block().txs.iter().map(|t| t.first_log_index).collect();
+    let got: Vec<_> = b
+        .into_block()
+        .txs
+        .iter()
+        .map(|t| t.first_log_index)
+        .collect();
     assert_eq!(got, [0, 8]);
-}
-
-/// The replay moves the record into its block; the block is the one `to_block` copies, the skipped log included.
-#[test]
-fn into_block_gives_the_block_to_block_does() {
-    let mut skipped = block(9);
-    skipped.txs = vec![
-        tx(0, vec![log(5, 0, 1, 0), log(7, 0, 1, 0)]),
-        tx(1, vec![log(8, 0, 1, 0), log(9, 1, 0, 0)]),
-    ];
-    for b in [block(9), skipped] {
-        assert_eq!(b.clone().into_block(), b.to_block());
-    }
 }
 
 #[test]

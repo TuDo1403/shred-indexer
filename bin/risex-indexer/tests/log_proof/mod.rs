@@ -36,7 +36,7 @@ pub(crate) fn blocks(dir: &Path, from: u64, to: u64) -> Vec<Block> {
     let reader = Reader::open(dir).unwrap();
     reader
         .blocks(from, to)
-        .map(|logged| logged.unwrap().to_block())
+        .map(|logged| logged.unwrap().into_block())
         .collect()
 }
 

@@ -13,6 +13,7 @@
    c-storage request 2.
 4. **`bin/risex-audit/src/statediff.rs:441-451` (c-verify): compare `State::isolated_unknowns()` between the two states, and the oracle
    up to the largest of `Oracle::market_ids()`**, not up to the highest perps market. Finding M6 of c-verify; c-verify request 4.
+   **Done** (2314126b): `diff_states` compares the oracle up to the largest market either side holds and the unknown Isolated pairs of both sides (`isolatedUnknown`, area `position`).
 5. **`scripts/check-file-length.sh` (c-verify): drop `reduce.rs` from `ALLOW`, after the split.**
    **Done** by `b48881f8`: `reduce.rs` is 423 lines, and `ALLOW` is empty.
 6. **`crates/plugins/risex-risk` (c-risk): a dropped book now reports the owners of its orders as touched** (`State::drop_book`). A

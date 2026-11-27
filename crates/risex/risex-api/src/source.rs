@@ -24,7 +24,7 @@ use crate::{
     cache::{Blocks, Key, SegmentCache, size_of},
     json::{TxOut as Tx, account_view_json, address_text},
     ranges::segment_of,
-    set::Set,
+    set::{Now, Set},
     stored::{self, tx_of},
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},
@@ -110,14 +110,15 @@ impl Source {
     }
 
     /// Opens everything again, one thread at a time and in order, so an older set never replaces a newer one.
-    /// With `seen`, only when the set in use lists the sealed segments `seen` did: a thread that waited behind
-    /// another's reopening does not open the files again, but a set listed before the files moved is not
-    /// newer than `seen` in what it lists. The files are read with no lock held; the index lock is taken for
-    /// the index's own catching up and for reading its coverage.
-    fn reopen(&self, seen: Option<&Arc<Set>>) -> Result<(), ApiError> {
+    /// With `now`, what a failing request's own listing saw, only when the set in use is still behind it: a
+    /// thread that waited behind another's reopening does not open the files again, but a set listed before
+    /// the files or the index moved is reopened, whatever replaced the set the request started with. The files
+    /// are read with no lock held; the index lock is taken for the index's own catching up and for reading
+    /// its coverage.
+    fn reopen(&self, now: Option<&Now>) -> Result<(), ApiError> {
         let _one = self.reopening.lock().map_err(internal)?;
         let previous = self.current.read().map_err(internal)?.clone();
-        if seen.is_some_and(|seen| previous.sealed != seen.sealed) {
+        if now.is_some_and(|now| !previous.behind(now)) {
             return Ok(());
         }
         self.shared
@@ -178,17 +179,21 @@ impl Source {
     }
 
     /// Runs a question on the set in use. The writer seals the open segment, and that removes its file, between
-    /// two refreshes, so a set can name a file that is gone: when the question fails with an internal error
-    /// and the files moved since the set was listed ([`Set::moved`]), whatever the set's age, the set is
-    /// opened again once, by one thread, and the question is asked again on it, once. An error on files that
-    /// did not move comes back as it is.
+    /// two refreshes, so a set can name a file that is gone; and a builder of another version drops the index's
+    /// coverage, which fails a request that planned under it. When the question fails with an internal error
+    /// and the log or the index moved that way since the set was listed ([`Set::behind`]), whatever the set's
+    /// age, the set is opened again once, by one thread, and the question is asked again on it, once. An error
+    /// that neither explains comes back as it is, with no reopening.
     fn retrying<T>(&self, run: impl Fn(&View) -> Result<T, ApiError>) -> Result<T, ApiError> {
         let view = self.view();
         match run(&view) {
-            Err(ApiError::Internal(_)) if view.set.moved(&self.shared) => {
-                self.reopen(Some(&view.set))?;
-                run(&self.view())
-            }
+            Err(e @ ApiError::Internal(_)) => match Set::now(&self.shared) {
+                Ok(now) if view.set.behind(&now) => {
+                    self.reopen(Some(&now))?;
+                    run(&self.view())
+                }
+                _ => Err(e),
+            },
             other => other,
         }
     }

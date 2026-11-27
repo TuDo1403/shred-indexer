@@ -30,7 +30,8 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 - **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up in place, then
   swaps in a new log reader, `History` and stops whole; a request keeps its `View` and takes the index lock for one
   call at a time, so it may read an index newer than its set for a refresh's length. The index only grows between
-  refreshes; after a drop, a request that planned under the old coverage is `Internal` and asked again on a new set.
+  refreshes; after a drop, a request that planned under the old coverage is `Internal` and asked again, once, on a new set
+  (as is one whose open segment a seal removed; an error neither explains is returned as it is).
 - **Absence is proven only inside coverage.** A hash the covered ranges do not hold is `NotFound { covered }`;
   an address no registration resolves is `NotFound { pending }`.
 - **A page repeats nothing and skips nothing**, also when it goes from the tail into the index and when the open

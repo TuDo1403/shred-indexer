@@ -3,12 +3,18 @@
 use rise_history::{Coverage, StateRange};
 use rise_log::Reader;
 use risex_dapp::history::History;
-use risex_index::{Table, ranges::merge};
+use risex_index::{
+    Table,
+    ranges::{merge, subtract},
+};
 
 use crate::{
     ApiError,
     source::{Shared, index_error, internal},
 };
+
+/// The sealed segments of the log and the `acct` coverage of the index at one moment ([`Set::now`]).
+pub(crate) type Now = (Vec<(u64, u64)>, Vec<(u64, u64)>);
 
 /// What one refresh opened.
 #[derive(Debug)]
@@ -29,12 +35,20 @@ pub(crate) struct Set {
 }
 
 impl Set {
-    /// Whether the log's sealed segments are no longer the ones this set listed. The writer seals the open
-    /// segment by writing the sealed file and then removing the open one, so a set that names the open file
-    /// and finds it gone is moved by a listing that has the new sealed segment. The file names say it: no file
-    /// is opened.
-    pub(crate) fn moved(&self, shared: &Shared) -> bool {
-        rise_log::sealed_names(&shared.dir).is_ok_and(|now| now != self.sealed)
+    /// The log's sealed segments, from the file names alone, and the index's `acct` coverage, as they are now.
+    pub(crate) fn now(shared: &Shared) -> Result<Now, ApiError> {
+        let sealed = rise_log::sealed_names(&shared.dir).map_err(internal)?;
+        let index = shared.index.read().map_err(internal)?;
+        Ok((sealed, index.coverage(Table::Acct).map_err(index_error)?))
+    }
+
+    /// Whether `now` shows what this set does not list, the two things a request fails on when they move under
+    /// it: other sealed segments (the writer seals by writing the sealed file and then removing the open one, so
+    /// a set that names the open file finds it gone), or index coverage this set was loaded under and the index
+    /// lost (a builder of another version drops its tables, and a request that planned under them fails its
+    /// check; `txh` drops with `acct`). A failure neither explains, a damaged file, is not behind.
+    pub(crate) fn behind(&self, (sealed, indexed): &Now) -> bool {
+        self.sealed != *sealed || !subtract(&self.pending_under, indexed).is_empty()
     }
 
     pub(crate) fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {

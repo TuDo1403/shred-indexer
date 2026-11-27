@@ -11,7 +11,7 @@ use common::{
     alice_all, amount, build_index, ids, seal_blocks, tx_hash,
 };
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Replay, Source, parse_cursor};
-use risex_index::Pos;
+use risex_index::{BUILDER_VERSION, Index, Pos};
 
 const ALICE_USER: AccountId = AccountId::User(ALICE_ID);
 
@@ -804,6 +804,56 @@ fn a_request_whose_set_was_replaced_by_one_listed_before_the_seal_still_answers(
     drop(held);
     let page = waiting.join().unwrap().unwrap();
     assert_eq!(ids(&page.items), reversed(alice_all()));
+}
+
+#[test]
+fn a_request_that_planned_under_coverage_an_index_drop_took_still_answers() {
+    // A builder of another version drops the index's tables while a request waits for a permit, and the source
+    // is refreshed under it. The request fails its coverage check on its own set, which no seal moved: it is
+    // answered from a new set, with what the index lost as gaps.
+    let f = Fixture::new(false);
+    let source = std::sync::Arc::new(f.source_with(Limits {
+        heavy_concurrency: 1,
+        request_timeout: Duration::from_secs(10),
+        ..Limits::default()
+    }));
+    let held = source.try_heavy().unwrap();
+    let waiting = {
+        let source = std::sync::Arc::clone(&source);
+        std::thread::spawn(move || source.account_txs(ALICE_USER, newest(3)))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    let newer = Index::open_versioned(&f.path().join("index"), BUILDER_VERSION + 1).unwrap();
+    assert!(newer.drop_stale().unwrap());
+    drop(newer);
+    source.refresh().unwrap();
+    drop(held);
+    let page = waiting.join().unwrap().unwrap();
+    assert!(!page.gaps.is_empty(), "{:?}", page.covered);
+}
+
+#[test]
+fn a_request_still_answers_when_the_set_in_use_lists_another_change_but_not_the_seal() {
+    // A backfill's segment lands and the source is refreshed while a request waits: the set in use lists other
+    // sealed segments than the request's own, yet still names the open file. The writer then seals it. The
+    // request must be answered from a set listed after the seal, not from the one in use.
+    let f = Fixture::new(false);
+    let source = std::sync::Arc::new(f.source_with(Limits {
+        heavy_concurrency: 1,
+        request_timeout: Duration::from_secs(10),
+        ..Limits::default()
+    }));
+    let held = source.try_heavy().unwrap();
+    let waiting = {
+        let source = std::sync::Arc::clone(&source);
+        std::thread::spawn(move || source.account_txs(ALICE_USER, newest(3)))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    seal_blocks(f.path(), 91, 100, false);
+    source.refresh().unwrap();
+    f.seal_open();
+    drop(held);
+    assert!(waiting.join().unwrap().is_ok());
 }
 
 #[test]

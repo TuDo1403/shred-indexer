@@ -1,5 +1,4 @@
-//! Collateral balances: what a deposit, a withdrawal and a liquidation fee do to an account's balance, and
-//! the limit keeper's policy.
+//! Collateral balances: what a deposit, a withdrawal and a liquidation fee do to an account's balance.
 
 use crate::{
     math::MathError,

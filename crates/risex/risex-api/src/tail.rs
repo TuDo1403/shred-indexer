@@ -80,8 +80,9 @@ impl Tail {
 
     /// Reads blocks `next..=to` and adds what they name, as [`Self::build`] names the whole segment: an address
     /// is the user the index says, else the one the segment registers. `Ok(false)`, with nothing changed, when
-    /// a new block registers an address that logs already read name and nothing resolved: those logs resolve
-    /// differently now, so the tail has to be read again from its first block.
+    /// an address that logs already read name and nothing resolved now resolves, by a new block's registration
+    /// or because the index learned it: those logs resolve differently now, so the tail has to be read again
+    /// from its first block.
     fn extend(&mut self, reader: &Reader, to: u64, lookup: Lookup<'_>) -> Result<bool, ApiError> {
         let blocks = reader
             .blocks(self.next, to)
@@ -108,23 +109,29 @@ impl Tail {
                 txs.push((pos, tx.tx_hash, logs));
             }
         }
-        if fresh.keys().any(|a| self.pending.contains_key(a)) {
-            return Ok(false);
-        }
-        for (address, user) in fresh {
-            self.registered.entry(address).or_insert(user);
-        }
-        let named: Vec<Address> = txs
+        let mut named: HashSet<Address> = txs
             .iter()
             .flat_map(|(_, _, logs)| logs.iter().flatten())
             .filter_map(|name| match *name {
                 Named::Address(a) => Some(a),
                 Named::User(_) => None,
             })
-            .collect::<HashSet<_>>()
-            .into_iter()
             .collect();
+        // The pending addresses are looked up too: the index may have learned one since the logs that name it
+        // were read, which no new block shows.
+        named.extend(self.pending.keys());
+        let named: Vec<Address> = named.into_iter().collect();
         let found = lookup(&named)?;
+        if self
+            .pending
+            .keys()
+            .any(|a| fresh.contains_key(a) || found.contains_key(a))
+        {
+            return Ok(false);
+        }
+        for (address, user) in fresh {
+            self.registered.entry(address).or_insert(user);
+        }
         let registered = &self.registered;
         let resolve = |a: Address| -> Result<Option<u32>, ApiError> {
             Ok(found.get(&a).or_else(|| registered.get(&a)).copied())
@@ -353,6 +360,29 @@ mod tests {
         let rebuilt = Tail::build(&reader, (10, 12), &index).unwrap();
         assert_same(&grown, &rebuilt);
         // The older transactions are user 5's now.
+        assert_eq!(grown.by_user[&5].len(), 3);
+        assert!(grown.pending.is_empty());
+    }
+
+    /// [`index`] once it has also learned addr(5), as user 5.
+    fn index_knowing_5(addresses: &[Address]) -> Result<HashMap<Address, u32>, ApiError> {
+        Ok(addresses
+            .iter()
+            .filter_map(|a| [(addr(5), 5), (addr(6), 6)].into_iter().find(|e| e.0 == *a))
+            .collect())
+    }
+
+    #[test]
+    fn an_address_the_index_learns_between_two_reads_makes_the_tail_be_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let reader = log(dir.path(), &first_blocks());
+        let tail = Tail::build(&reader, (10, 11), &index).unwrap();
+        assert!(tail.pending.contains_key(&addr(5)));
+        // No block registers addr(5): the index learned it, with no change of what it covers.
+        let reader = log(dir.path(), &[block(12, vec![deposit(0, addr(5))])]);
+        let grown = tail.grown(&reader, 12, &index_knowing_5).unwrap();
+        let rebuilt = Tail::build(&reader, (10, 12), &index_knowing_5).unwrap();
+        assert_same(&grown, &rebuilt);
         assert_eq!(grown.by_user[&5].len(), 3);
         assert!(grown.pending.is_empty());
     }

@@ -208,7 +208,12 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
                 continue;
             }
         };
-        state.set_token_supported(token, listed);
+        // The state takes the flag only of a token with decimals, as it takes a balance.
+        if !state.set_token_supported(token, listed) {
+            seeder.missing.push(format!(
+                "the supported flag of token {token} was not taken: no decimals"
+            ));
+        }
     }
     if limits.policy {
         seeder.policy();

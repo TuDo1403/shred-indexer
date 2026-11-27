@@ -307,3 +307,14 @@ fn the_listing_check_says_why_it_cannot_check_a_set_in_large_mode() {
         },
     );
 }
+
+/// The limits seeder fails the transaction when the state refuses a token's supported flag, as it does a manager
+/// balance: the state takes the flag only of a token it holds decimals of.
+#[test]
+fn the_limits_seeder_fails_when_the_state_refuses_a_supported_flag() {
+    let (token, _) = with_set(U256::ZERO, |_, _, token| (token, ()));
+    let (missing, flag) = list_token(held(token), false);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("not taken"), "{missing:?}");
+    assert_eq!(flag, None);
+}

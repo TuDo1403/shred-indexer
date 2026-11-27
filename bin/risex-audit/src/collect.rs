@@ -24,10 +24,10 @@ use serde_json::json;
 
 use crate::{
     ctx::ChainArgs,
-    resolve::resolve,
+    resolve::{changed_members, name, resolve},
     trace::{Preimages, Step},
 };
-use risex_layout::layout::{Layout, changed_members, name};
+use risex_layout::layout::Layout;
 use risex_layout::roots::Roots;
 
 /// The node's `prestateTracer` output in diff mode: the changed storage of each touched account, before and

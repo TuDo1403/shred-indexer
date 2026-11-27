@@ -9,10 +9,10 @@ use std::path::Path as FsPath;
 use alloy::primitives::{Address, B256, U256, address, keccak256};
 use common::{LAYOUT_JSON, ROOTS_TOML, fixture_preimages, fixture_slots};
 use risex_audit::{
-    resolve::resolve,
+    resolve::{name, resolve},
     trace::{Preimages, Step as TraceStep},
 };
-use risex_layout::layout::{Layout, name};
+use risex_layout::layout::Layout;
 use risex_layout::locate::{Location, Step, locate};
 use risex_layout::roots::Roots;
 

@@ -201,9 +201,12 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
                 .pre
                 .word(&seeder.ctx.contracts.collateral_manager, slot)
         });
-        let Some(listed) = listed else {
-            seeder.missing.push(NO_SET.to_owned());
-            continue;
+        let listed = match listed {
+            Ok(listed) => listed,
+            Err(reason) => {
+                seeder.missing.push(reason);
+                continue;
+            }
         };
         state.set_token_supported(token, listed);
     }
@@ -218,24 +221,57 @@ pub(super) fn seed_limits(seeder: &mut Seeder<'_>, limits: &Limits, state: &mut 
 /// What a missing set location is called, in the seeder's errors and in a mismatch.
 const NO_SET: &str = "supportedTokens has no location in the storage layout";
 
+/// What a set in large mode is called: the limit of the verifier's listing.
+const LARGE_SET: &str = "the manager's supportedTokens set is in large mode (it has held more than three tokens): \
+     its values past the first sit in slots a transaction's pre-state holds only if it read them, so the verifier \
+     lists only sets of up to three and cannot say what this one holds";
+
+/// The low 96 bits of a set's root word: zero while the set has never held more than three values (small mode), and
+/// twice the length plus one once it has (large mode, which it never leaves).
+///
+/// Solady `EnumerableSetLib.sol` v0.1.26: the layout at `:43-54`, the length at `:105-121`, small mode in `add` at
+/// `:249-281` and large mode at `:282-296`.
+const LENGTH_BITS: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
+
 impl Seeder<'_> {
-    /// Whether the manager's set of supported tokens holds `token`, listing the set through `word`; `None` when the
-    /// layout has no such set or the set claims a length none has. A word it holds no slot of is empty: the contract
-    /// stops reading a set at its first empty slot, so the pre-state lacks the ones past it.
+    /// Whether the manager's set of supported tokens holds `token`, listing the set through `word`; `Err` says why it
+    /// cannot: the layout has no such set, the set claims a length none has, or it is in large mode.
     ///
-    /// shortcut: the values of a set past three sit in slots the transaction may not have touched, which read as
-    /// empty here; upgrade when the manager lists more than three tokens.
-    fn listed(&self, token: Address, word: impl Fn(U256, &Self) -> Option<U256>) -> Option<bool> {
+    /// A word the pre-state holds no slot of reads as empty, which is right for a set of up to three values (the
+    /// contract stops reading at its first empty slot). A set in large mode keeps every value but the first in a slot
+    /// of its own, which a transaction that only adds a held token never reads, so the listing would be partial: the
+    /// function refuses it. `add` of a held value reads the root and the value's position slot and writes nothing
+    /// (`EnumerableSetLib.sol:282-296`), and the manager emits `SupportedCollateralToken` all the same
+    /// (`CollateralManager.sol:251-257`).
+    fn listed(
+        &self,
+        token: Address,
+        word: impl Fn(U256, &Self) -> Option<U256>,
+    ) -> Result<bool, String> {
         let path = [Step::Member("supportedTokens"), Step::Member("_spacer")];
-        let set = risex_layout::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path)?;
+        let Some(set) = risex_layout::locate::locate(self.ctx.roots, self.ctx.layout, TOKEN, &path)
+        else {
+            return Err(NO_SET.to_owned());
+        };
+        let (mut first, mut large) = (true, false);
         let values = address_set_values(set.slot, |slots| {
-            Ok(slots
+            let words: Vec<U256> = slots
                 .iter()
                 .map(|slot| word(*slot, self).unwrap_or_default())
-                .collect())
+                .collect();
+            // The first read is the root word and the two after it.
+            if std::mem::take(&mut first) {
+                large = words
+                    .first()
+                    .is_some_and(|root| *root & LENGTH_BITS != U256::ZERO);
+            }
+            Ok(words)
         })
-        .ok()?;
-        Some(values.contains(&token))
+        .map_err(|error| format!("{error:#}"))?;
+        if large {
+            return Err(LARGE_SET.to_owned());
+        }
+        Ok(values.contains(&token))
     }
 }
 
@@ -259,15 +295,18 @@ pub(super) fn check_listings(
             let before = seeder.pre.word(&manager, slot).unwrap_or_default();
             Some(word_after(&manager, slot, before, post))
         });
-        let Some(stored) = stored else {
-            found.push(Mismatch {
-                tx,
-                field: "token.supported".to_owned(),
-                key: format!("token {token}"),
-                expected: NO_SET.to_owned(),
-                got: "not checked".to_owned(),
-            });
-            continue;
+        let stored = match stored {
+            Ok(stored) => stored,
+            Err(reason) => {
+                found.push(Mismatch {
+                    tx,
+                    field: "token.supported".to_owned(),
+                    key: format!("token {token}"),
+                    expected: reason,
+                    got: "not checked".to_owned(),
+                });
+                continue;
+            }
         };
         compared += 1;
         let held = state.token_supported(token);

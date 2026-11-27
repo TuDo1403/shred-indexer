@@ -112,7 +112,7 @@ impl Blocks<'_> {
             Self::Log(blocks) => Ok(blocks
                 .next()
                 .ok_or_else(|| eyre::eyre!("the log ended before block {number}"))??
-                .to_block()),
+                .into_block()),
         }
     }
 }

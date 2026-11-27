@@ -1,7 +1,7 @@
 use std::{future::Future, time::Duration};
 
 use alloy::primitives::B256;
-use rise_history::Verdict;
+use rise_history::CheckVerdict;
 use tracing::warn;
 
 use crate::glue::BookConfigs;
@@ -57,7 +57,7 @@ pub(crate) async fn confirm_grid(
     market: u16,
     grid: (u64, u64),
     block: B256,
-) -> Verdict {
+) -> CheckVerdict {
     let started = tokio::time::Instant::now();
     let asked = retry_bounded(|| books.book_config(market, block)).await;
     let held = started.elapsed();
@@ -69,12 +69,12 @@ pub(crate) async fn confirm_grid(
         );
     }
     match asked {
-        Ok(stored) if stored == grid => Verdict::Ok,
-        Ok(stored) => Verdict::Stop(format!(
+        Ok(stored) if stored == grid => CheckVerdict::Ok,
+        Ok(stored) => CheckVerdict::Stop(format!(
             "market {market} was opened on the grid {grid:?} (step size, step price), the order \
              book stores {stored:?}"
         )),
-        Err(error) => Verdict::Abort(format!(
+        Err(error) => CheckVerdict::Abort(format!(
             "the order book's grid of market {market} could not be read: {error:#}"
         )),
     }

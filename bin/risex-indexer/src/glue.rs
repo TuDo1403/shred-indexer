@@ -15,7 +15,7 @@ use rise_engine::{
     glue::{Gauge, Glue, Plugins, Since, Sound},
     stopped::Stopped,
 };
-use rise_history::Verdict;
+use rise_history::CheckVerdict;
 use rise_plugin::Partition;
 use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
@@ -394,14 +394,14 @@ impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             };
             let grid = (grid.step_size, grid.step_price);
             match confirm_grid(&self.books, market, grid, block.hash).await {
-                Verdict::Ok => info!(
+                CheckVerdict::Ok => info!(
                     market,
                     ?grid,
                     block = block.number,
                     "new market, grid confirmed"
                 ),
                 // The live run stops on either: a grid it could not read is not confirmed.
-                Verdict::Stop(cause) | Verdict::Abort(cause) => {
+                CheckVerdict::Stop(cause) | CheckVerdict::Abort(cause) => {
                     unconfirmed_grids += 1;
                     causes.push(Stopped {
                         block: block.number,

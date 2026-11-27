@@ -17,7 +17,7 @@ use std::{
 use alloy::primitives::Address;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
-use rise_history::{Stop, Verdict};
+use rise_history::{CheckVerdict, Stop};
 use rise_log::{LoggedBlock, Reader, write_segment};
 use rise_source::{Block, SourceError};
 use risex_abi::{Event, RisexEvents::RisexEventsEvents};
@@ -355,7 +355,7 @@ where
     // The replay is blocking work that waits on the node now and then, so it runs off the async threads.
     let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
         let mut confirmed = 0u64;
-        let mut check = |state: &risex_state::state::State, block: &Block| -> Verdict {
+        let mut check = |state: &risex_state::state::State, block: &Block| -> CheckVerdict {
             for log in block.txs.iter().flat_map(|tx| &tx.logs) {
                 if log.address != perps_manager {
                     continue;
@@ -372,11 +372,11 @@ where
                 };
                 let grid = (market.step_size, market.step_price);
                 match handle.block_on(confirm_grid(&books, opened.marketId, grid, block.hash)) {
-                    Verdict::Ok => confirmed += 1,
+                    CheckVerdict::Ok => confirmed += 1,
                     other => return other,
                 }
             }
-            Verdict::Ok
+            CheckVerdict::Ok
         };
         risex_dapp::history::open(&log)
             .and_then(|history| history.fill_snapshots_with(every, &mut check))

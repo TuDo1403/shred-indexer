@@ -59,7 +59,7 @@ pub struct StateAt<S> {
 
 /// What a check of a checked fill found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Verdict {
+pub enum CheckVerdict {
     /// The block is as it should be.
     Ok,
     /// The block differs: the range stops there, and the cause is recorded.
@@ -70,7 +70,7 @@ pub enum Verdict {
 }
 
 /// The check of a checked fill: called with the state after a block and the block.
-type Check<'a, S> = dyn FnMut(&S, &Block) -> Verdict + 'a;
+type Check<'a, S> = dyn FnMut(&S, &Block) -> CheckVerdict + 'a;
 
 /// What a fill did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -502,8 +502,8 @@ impl<D: Dapp> History<D> {
 
     /// Like [`Self::fill_snapshots`], and calls `check` with the state after each block applied from the log,
     /// the whole of every range and never a block skipped because a snapshot covers it. A reducer error, or
-    /// `Verdict::Stop(cause)` from `check`, records a stop at that block, writes nothing at or past it in that
-    /// range and goes on to the next range; the stops are in the report. `Verdict::Abort` ends the fill with
+    /// `CheckVerdict::Stop(cause)` from `check`, records a stop at that block, writes nothing at or past it in that
+    /// range and goes on to the next range; the stops are in the report. `CheckVerdict::Abort` ends the fill with
     /// [`HistoryError::Aborted`] and records nothing for that block; what the fill wrote before stays.
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
@@ -573,11 +573,11 @@ impl<D: Dapp> History<D> {
                 } else {
                     match check
                         .as_mut()
-                        .map_or(Verdict::Ok, |check| check(reducer.state(), &block))
+                        .map_or(CheckVerdict::Ok, |check| check(reducer.state(), &block))
                     {
-                        Verdict::Ok => None,
-                        Verdict::Stop(cause) => Some(cause),
-                        Verdict::Abort(why) => {
+                        CheckVerdict::Ok => None,
+                        CheckVerdict::Stop(cause) => Some(cause),
+                        CheckVerdict::Abort(why) => {
                             return Err(HistoryError::Aborted {
                                 block: block.number,
                                 why,

@@ -25,7 +25,7 @@ mod files;
 
 pub use apply::{apply_block, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
-pub use engine::{FillReport, History, StateAt, Verdict};
+pub use engine::{CheckVerdict, FillReport, History, StateAt};
 pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};
 
 /// Why a state could not be given, a file could not be kept, or the history could not be read.

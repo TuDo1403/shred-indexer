@@ -457,15 +457,11 @@ pub fn diff_states(
     }
     compared("gaps", gap_keys);
 
-    // Up to the highest market either side holds in the perps or the oracle: the oracle has markets the
-    // perps do not.
-    let last = both
-        .iter()
-        .flat_map(|s| s.oracle().market_ids())
-        .chain(markets.last().copied())
-        .max()
-        .unwrap_or(0);
-    compared("oracle", usize::from(last));
+    // Every market either side's oracle holds, 0 included: the oracle has markets the perps do not. An id
+    // neither holds reads as the default on both sides, equal by definition, so it is not counted.
+    let held: BTreeSet<u16> = both.iter().flat_map(|s| s.oracle().market_ids()).collect();
+    compared("oracle", held.len());
+    let last = held.last().copied().unwrap_or(0);
     for diff in diff_oracle(left.oracle(), right.oracle(), last) {
         field(
             "oracle",

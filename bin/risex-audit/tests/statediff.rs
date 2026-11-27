@@ -358,8 +358,28 @@ fn an_oracle_market_beyond_the_highest_perps_market_is_a_difference() {
         ),
         ("oracle", "oracle", "market 7")
     );
-    assert_eq!(summary.compared["oracle"], 7);
+    // Counted: the markets either side holds, not the ids up to the largest.
+    assert_eq!(summary.compared["oracle"], 1);
     // Held only by the right side it is found the same way.
+    assert_eq!(diff_states(&state(), &left, &[]).0.len(), 1);
+}
+
+/// Market 0 is no perps market, but the mirror takes any id an oracle event names; an import holds none.
+#[test]
+fn an_oracle_market_zero_held_by_one_side_only_is_a_difference() {
+    let mut left = state();
+    left.oracle_mut().market_mut(0).impact_bid = U256::from(1);
+    let (diffs, summary) = diff_states(&left, &state(), &[]);
+    assert_eq!(diffs.len(), 1, "{diffs:?}");
+    assert_eq!(
+        (
+            diffs[0].area,
+            diffs[0].key.as_str(),
+            diffs[0].field.as_str()
+        ),
+        ("oracle", "oracle", "market 0")
+    );
+    assert_eq!(summary.compared["oracle"], 1);
     assert_eq!(diff_states(&state(), &left, &[]).0.len(), 1);
 }
 

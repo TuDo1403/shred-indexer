@@ -58,12 +58,12 @@ pub(crate) struct OracleDiff {
     pub(crate) storage: String,
 }
 
-/// Field differences between the mirrored oracle and the imported one, for markets `1..=markets` and the
-/// feeds storage binds them to.
+/// Field differences between the mirrored oracle and the imported one, for markets `0..=markets` (a mirror
+/// takes any id an event names, 0 too) and the feeds storage binds them to.
 pub(crate) fn diff_oracle(mirrored: &Oracle, imported: &Oracle, markets: u16) -> Vec<OracleDiff> {
     let mut out = Vec::new();
     let mut feeds = BTreeSet::new();
-    for market in 1..=markets {
+    for market in 0..=markets {
         let of = |oracle: &Oracle| oracle.market(market).copied().unwrap_or_default();
         let (a, b) = (of(mirrored), of(imported));
         if a != b {

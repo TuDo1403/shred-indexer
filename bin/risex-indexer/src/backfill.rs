@@ -195,11 +195,16 @@ fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
         );
     }
     let coverage = reader.coverage();
-    // A segment left out as damaged still has the range its name claims, which is where a log that ends in one ends:
-    // from the coverage alone the pass would find no gap above the last healthy segment.
-    let named = rise_log::sealed_names(&config.log)?
-        .into_iter()
-        .map(|(_, last)| last)
+    // A segment left out as damaged still has the range its name claims (`<first>-<last>.rxl`), which is where a log
+    // that ends in one ends: from the coverage alone the pass would find no gap above the last healthy segment. It is
+    // read from the paths of this listing: a second listing could see a segment the live writer sealed since, which
+    // the coverage lacks, and the pass would fetch its range again.
+    let named = damaged
+        .iter()
+        .filter_map(|path| {
+            let (_, last) = path.file_stem()?.to_str()?.split_once('-')?;
+            last.parse::<u64>().ok()
+        })
         .max();
     let ceiling = match (
         config.ceiling,

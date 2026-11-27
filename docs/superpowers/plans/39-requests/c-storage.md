@@ -21,6 +21,9 @@
 4. **`crates/risex/risex-dapp/src/history.rs` and its `labels` (`History::open(dir, &[&str])`)**: pass
    `&'static [&'static str]` once the group stores it that way (deferred item: `History::open` keeps a `Vec<String>`
    and `state_ranges` allocates a `Vec<&str>` per call). Not done: it changes the signature the dapp calls.
+   **Done** (b773195d): `History` keeps the `&'static [&'static str]` it is opened with, and `state_ranges` builds no `Vec`; the
+   six `rise-engine` signatures that forward the labels (`replay`, `run_range`, `open_history`, `find_start`, `locate`,
+   `choose_start`) take the same type.
 5. **`rise-engine/src/replay.rs:66`, `rise-history/src/engine.rs` (three sites) and any other replay of a
    `LoggedBlock`**: if `to_block` takes `self` (`into_block`), each site drops the `LoggedBlock` right after the call and
    saves one `Vec` per log. Finding M9; measured first with the `codec` bench plus the conversion, not done here
@@ -82,8 +85,8 @@
 
 2. **Done in `risex-dapp`**: `history::open_with(dir, reader)` builds the `History` from a `Reader` already listed. **Not done** in
    `risex-api` (`source.rs:89-90`): filed as request 3 of `c-reducer.md`.
-4. **Not done**: the labels stay `&[&str]` while `rise_history::History::with_reader` copies them into `Vec<String>`; the change of that
-   signature is `rise-history`'s.
+4. **Done** (b773195d): `History::open` and `with_reader` take `&'static [&'static str]` and keep it; `risex_dapp::history::LABELS` is
+   already that type.
 6. **Done** (`risex-state/DESIGN.md`): the keccak of `fixture::sample()`'s bytes is pinned to `STATE_REVISION`, and bincode is not
    self-describing.
 

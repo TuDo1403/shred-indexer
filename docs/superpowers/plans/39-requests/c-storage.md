@@ -87,4 +87,5 @@
 
 - Request 2 is **done** (`01ddbca`): `Set::load` builds the `History` from a listing it made with `Reader::refresh`, as the round-1 text of
   c-reducer request 3 says. It closes finding I8 of c-storage's review for the API (the log opened twice a refresh).
-- Filed by c-read: `rise-log`'s `Blocks` decodes every record before the first block asked for (`c-read.md`, request 4).
+- Filed by c-read: `rise-log`'s `Blocks` decodes every record before the first block asked for (`c-read.md`, request 4): **done**
+  (`a9ec1759`).

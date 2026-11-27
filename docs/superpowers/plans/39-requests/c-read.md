@@ -25,7 +25,13 @@
    (release, 1,000 blocks): `blocks(last - 1, last)` takes 75 ms and 133 ms, `blocks(first, last)` 83 ms and 135 ms; one block
    costs the segment. It is why `risex-api` does not extend the open segment's tail by the blocks written since the last
    refresh (its build is 168 and 266 ms of which decoding the blocks is half): with a cheap start, an extension would cost
-   the new blocks only, and finding I2 of c-read's review would be closed. Not done: the change is in `rise-log`.
+   the new blocks only, and finding I2 of c-read's review would be closed. **Done** (`a9ec1759`): `Blocks::step` walks the records
+   of a sealed segment before `from` by their fields (`record::skip_one`, nothing built) and steps over an open segment's;
+   `blocks(last - 1, last)` on a 1,000-block sealed segment of mainnet-r6 went from 79 and 137 ms to 46 and 86 ms. An open
+   segment still costs `load`'s read and check-scan of the whole file (160 and 292 ms for 1,000 blocks), so the extension
+   of the API's tail (`bb7d55e3`) took a refresh's first newest-first page from 369 to 232 ms, not to a few: reading only
+   the bytes of the records asked for (walking the frames as `list_open` does, hashing the records returned) is a further
+   request to `rise-log`.
 5. **`bin/risex-audit/src/index/{check,stat}.rs` (c-verify): done in this round (`c16af7e`)**, with the kind table's deletion
    (finding I9): the `kind` comparison and the row are gone. Listed so that the audit's owner finds the change in the
    round's diff.

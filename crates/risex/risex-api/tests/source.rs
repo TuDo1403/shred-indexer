@@ -770,9 +770,46 @@ fn a_set_whose_open_segment_sealed_under_it_still_answers() {
 }
 
 #[test]
+fn a_set_whose_open_segment_sealed_at_once_still_answers() {
+    // The seal comes right after the listing: the set's age does not decide whether it is opened again.
+    let f = Fixture::new(false);
+    let source = f.source();
+    f.seal_open();
+    build_index(f.path());
+
+    let page = source.account_txs(ALICE_USER, newest(3)).unwrap();
+    assert_eq!(ids(&page.items), vec![(125, 2), (125, 0), (124, 2)]);
+}
+
+#[test]
+fn a_request_whose_set_was_replaced_by_one_listed_before_the_seal_still_answers() {
+    // The request holds the set it started with and waits; a refresh replaces the set in use with another one
+    // that lists the open segment; the writer seals it. The request fails on its own set, and the set in use
+    // is as stale: it must be listed again, not asked the same question.
+    let f = Fixture::new(false);
+    let source = std::sync::Arc::new(f.source_with(Limits {
+        heavy_concurrency: 1,
+        request_timeout: Duration::from_secs(10),
+        ..Limits::default()
+    }));
+    let held = source.try_heavy().unwrap();
+    let waiting = {
+        let source = std::sync::Arc::clone(&source);
+        std::thread::spawn(move || source.account_txs(ALICE_USER, oldest(60)))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    source.refresh().unwrap();
+    f.seal_open();
+    build_index(f.path());
+    drop(held);
+    let page = waiting.join().unwrap().unwrap();
+    assert_eq!(ids(&page.items), reversed(alice_all()));
+}
+
+#[test]
 fn a_failure_that_is_the_logs_own_is_still_internal() {
-    // A segment that cannot be read is the service's failure, not a stale set's: the retry opens everything
-    // again once, finds the same file damaged and says so.
+    // A segment that cannot be read is the service's failure, not a stale set's: the files did not move, so
+    // the error comes back as it is.
     let f = Fixture::new(false);
     let source = f.source();
     std::thread::sleep(Duration::from_millis(200));

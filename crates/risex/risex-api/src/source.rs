@@ -49,9 +49,6 @@ pub struct Source {
     reopening: Mutex<()>,
 }
 
-/// A set younger than this is not opened again because a request failed on it: the failure is not the age.
-const RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
-
 #[derive(Debug)]
 pub(crate) struct Shared {
     pub(crate) dir: PathBuf,
@@ -113,13 +110,14 @@ impl Source {
     }
 
     /// Opens everything again, one thread at a time and in order, so an older set never replaces a newer one.
-    /// With `seen`, only when the set in use is still that one: a thread that waited behind another's
-    /// refresh does not open the files a third time. The files are read with no lock held; the index lock is
-    /// taken for the index's own catching up and for reading its coverage.
+    /// With `seen`, only when the set in use lists the sealed segments `seen` did: a thread that waited behind
+    /// another's reopening does not open the files again, but a set listed before the files moved is not
+    /// newer than `seen` in what it lists. The files are read with no lock held; the index lock is taken for
+    /// the index's own catching up and for reading its coverage.
     fn reopen(&self, seen: Option<&Arc<Set>>) -> Result<(), ApiError> {
         let _one = self.reopening.lock().map_err(internal)?;
         let previous = self.current.read().map_err(internal)?.clone();
-        if seen.is_some_and(|seen| !Arc::ptr_eq(seen, &previous)) {
+        if seen.is_some_and(|seen| previous.sealed != seen.sealed) {
             return Ok(());
         }
         self.shared
@@ -180,13 +178,14 @@ impl Source {
     }
 
     /// Runs a question on the set in use. The writer seals the open segment, and that removes its file, between
-    /// two refreshes, so a set can name a file that is gone: when the question fails with an internal error on
-    /// a set that is not new, the set is opened again once, by one thread, and the question is asked again
-    /// on it. An error that is the files' own comes back from the new set the same.
+    /// two refreshes, so a set can name a file that is gone: when the question fails with an internal error
+    /// and the files moved since the set was listed ([`Set::moved`]), whatever the set's age, the set is
+    /// opened again once, by one thread, and the question is asked again on it, once. An error on files that
+    /// did not move comes back as it is.
     fn retrying<T>(&self, run: impl Fn(&View) -> Result<T, ApiError>) -> Result<T, ApiError> {
         let view = self.view();
         match run(&view) {
-            Err(ApiError::Internal(_)) if view.set.opened.elapsed() > RETRY_AFTER => {
+            Err(ApiError::Internal(_)) if view.set.moved() => {
                 self.reopen(Some(&view.set))?;
                 run(&self.view())
             }

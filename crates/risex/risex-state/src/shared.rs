@@ -77,7 +77,7 @@ impl Shared {
         }
     }
 
-    pub(crate) const fn touch_oracle(&mut self) {
+    const fn touch_oracle(&mut self) {
         if self.touch.on {
             self.touch.lists.oracle = true;
         }
@@ -90,13 +90,13 @@ impl Shared {
     }
 
     /// The feed an event names, reported as touching the markets bound to it.
-    pub(crate) fn feed_event(&mut self, id: B256) -> &mut Feed {
+    fn feed_event(&mut self, id: B256) -> &mut Feed {
         self.touch_feed(&id);
         self.oracle.feed_event(id)
     }
 
     /// The feed, for seeding, reported as touching the markets bound to it.
-    pub(crate) fn seed_feed(&mut self, id: B256) -> &mut Feed {
+    fn seed_feed(&mut self, id: B256) -> &mut Feed {
         self.touch_feed(&id);
         self.oracle.feed_mut(id)
     }

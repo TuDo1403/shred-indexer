@@ -106,6 +106,32 @@ impl LoggedBlock {
     /// The reducer's input: the stored transactions in order, each with its stored logs. A transaction's
     /// `first_log_index` is the chain index of its first stored log when the stored logs are consecutive, as
     /// `TxLogs` promises, and 0 ("not carried") when an untracked log sat between them and was not kept.
+    /// A replay that drops the record after this moves its topics and data instead of copying them.
+    pub fn into_block(self) -> Block {
+        Block {
+            number: self.number,
+            hash: self.hash,
+            parent_hash: None,
+            timestamp: self.timestamp,
+            txs: self
+                .txs
+                .into_iter()
+                .map(|tx| TxLogs {
+                    tx_index: tx.tx_index,
+                    tx_hash: tx.tx_hash,
+                    from: tx.from,
+                    first_log_index: first_log_index(&tx),
+                    logs: tx
+                        .logs
+                        .into_iter()
+                        .map(|l| Log::new_unchecked(l.address, l.topics, l.data))
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    /// [`Self::into_block`] for a record that is kept: the logs are copied.
     pub fn to_block(&self) -> Block {
         Block {
             number: self.number,

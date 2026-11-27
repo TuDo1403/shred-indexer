@@ -63,7 +63,9 @@ pub fn run_range<D: Dapp>(
         state_replayed = start.replayed,
         "replay covered"
     );
-    let blocks = reader.blocks(from, to).map(|logged| Ok(logged?.to_block()));
+    let blocks = reader
+        .blocks(from, to)
+        .map(|logged| Ok(logged?.into_block()));
     run_from(start.state, start.block, blocks, plugins, out)
 }
 

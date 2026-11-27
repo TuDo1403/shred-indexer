@@ -147,6 +147,19 @@ fn to_block_does_not_carry_a_first_log_index_over_a_skipped_log() {
     assert_eq!(got, [0, 8]);
 }
 
+/// The replay moves the record into its block; the block is the one `to_block` copies, the skipped log included.
+#[test]
+fn into_block_gives_the_block_to_block_does() {
+    let mut skipped = block(9);
+    skipped.txs = vec![
+        tx(0, vec![log(5, 0, 1, 0), log(7, 0, 1, 0)]),
+        tx(1, vec![log(8, 0, 1, 0), log(9, 1, 0, 0)]),
+    ];
+    for b in [block(9), skipped] {
+        assert_eq!(b.clone().into_block(), b.to_block());
+    }
+}
+
 #[test]
 fn a_record_cut_short_is_damaged_not_a_shorter_block() {
     let mut bytes = Vec::new();

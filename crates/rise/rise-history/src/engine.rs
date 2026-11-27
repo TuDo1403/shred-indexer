@@ -394,7 +394,7 @@ impl<D: Dapp> History<D> {
             // in part, the last block's state is not the end of a block, and is not kept.
             let mut reducer = D::new(end.state);
             for logged in self.reader.blocks(from + 1, target) {
-                let block = logged?.to_block();
+                let block = logged?.into_block();
                 let part = upto.filter(|_| block.number == target);
                 if part.is_some() && end.block > from {
                     self.keep(End {
@@ -558,7 +558,7 @@ impl<D: Dapp> History<D> {
             }
             let mut reducer = D::new(end.state);
             for logged in self.reader.blocks(end.block + 1, last) {
-                let block = logged?.to_block();
+                let block = logged?.into_block();
                 report.blocks_replayed += 1;
                 let stop = if let Some((tx_index, error)) = apply_block(&mut reducer, &block, None)
                 {

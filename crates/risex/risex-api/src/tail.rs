@@ -84,6 +84,8 @@ impl Tail {
     /// or because the index learned it: those logs resolve differently now, so the tail has to be read again
     /// from its first block.
     fn extend(&mut self, reader: &Reader, to: u64, lookup: Lookup<'_>) -> Result<bool, ApiError> {
+        // A smaller `to` would push an empty piece and move `next` back; the caller grows only to a later block.
+        debug_assert!(to >= self.next, "the tail grows to a block it has read");
         let blocks = reader
             .blocks(self.next, to)
             .collect::<Result<Vec<LoggedBlock>, LogError>>()

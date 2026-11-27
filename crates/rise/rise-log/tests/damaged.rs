@@ -695,6 +695,8 @@ fn a_read_that_starts_late_builds_only_the_blocks_it_returns() {
         file.append(b).unwrap();
     }
     drop(file);
+    // Both kinds are measured before one is asserted, so that a failure shows each.
+    let mut short = Vec::new();
     for (kind, dir) in [("sealed", &sealed), ("open", &open)] {
         let reader = Reader::open(dir.path()).unwrap();
         let (last, one) = asked(|| {
@@ -705,9 +707,11 @@ fn a_read_that_starts_late_builds_only_the_blocks_it_returns() {
         assert_eq!(last.unwrap(), [heavy(BLOCKS - 1)], "{kind}");
         let (_, all) = asked(|| reader.blocks(0, BLOCKS - 1).collect::<Vec<_>>());
         let data = BLOCKS as usize * DATA;
-        assert!(
-            all >= one + data / 2,
-            "{kind}: the last block asked for {one} bytes, the whole range {all}, its data is {data}"
-        );
+        if all < one + data / 2 {
+            short.push(format!(
+                "{kind}: the last block asked for {one} bytes, the whole range {all}, its data is {data}"
+            ));
+        }
     }
+    assert!(short.is_empty(), "{}", short.join("; "));
 }

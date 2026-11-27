@@ -59,6 +59,23 @@ fn a_read_starts_at_any_block_of_a_segment() {
     }
 }
 
+/// An open file that was sealed after the reader listed it is not the file the listing named: the next open
+/// file starts at a later block, which is never returned for an earlier one.
+#[test]
+fn a_listed_open_file_sealed_since_never_gives_a_later_block_for_an_earlier_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = append(dir.path(), 10, 19);
+    let reader = Reader::open(dir.path()).unwrap();
+    open.seal(3).unwrap();
+    drop(append(dir.path(), 20, 22));
+    let first = reader.blocks(15, 19).next().unwrap();
+    assert!(
+        matches!(first, Err(LogError::Damaged { .. })),
+        "{:?}",
+        first.map(|b| b.number)
+    );
+}
+
 /// Two segments that hold the same blocks (the live writer and the backfill met).
 #[test]
 fn overlapping_segments_give_each_block_once() {

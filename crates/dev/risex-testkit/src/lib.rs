@@ -41,7 +41,7 @@ pub fn replay_blocks(blocks: usize) -> Vec<Block> {
         .unwrap()
         .blocks(FIRST, FIRST + 99)
         .take(blocks)
-        .map(|block| block.unwrap().to_block())
+        .map(|block| block.unwrap().into_block())
         .collect()
 }
 

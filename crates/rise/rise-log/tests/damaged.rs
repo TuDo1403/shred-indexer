@@ -673,3 +673,41 @@ fn an_empty_or_missing_open_file_lists_no_blocks() {
     fs::write(dir.path().join("open.rxl"), b"RXL").unwrap();
     assert!(Reader::open(dir.path()).unwrap().coverage().is_empty());
 }
+
+/// A read that starts late in a segment does not build the blocks before it: the blocks of the whole range ask
+/// the allocator for at least half of their data more than the last block alone does. A sealed segment has
+/// no record lengths in its head, so its earlier records are walked, not built; an open one's are skipped.
+#[test]
+fn a_read_that_starts_late_builds_only_the_blocks_it_returns() {
+    const BLOCKS: u64 = 20;
+    const DATA: usize = 20_000;
+    let heavy = |n: u64| {
+        let mut b = block(n);
+        b.txs[0].logs[0].data = vec![n as u8; DATA].into();
+        b
+    };
+    let sealed = tempfile::tempdir().unwrap();
+    let blocks: Vec<_> = (0..BLOCKS).map(heavy).collect();
+    write_segment(sealed.path(), &meta(), &blocks, 3).unwrap();
+    let open = tempfile::tempdir().unwrap();
+    let mut file = OpenSegment::open(open.path(), &meta()).unwrap();
+    for b in &blocks {
+        file.append(b).unwrap();
+    }
+    drop(file);
+    for (kind, dir) in [("sealed", &sealed), ("open", &open)] {
+        let reader = Reader::open(dir.path()).unwrap();
+        let (last, one) = asked(|| {
+            reader
+                .blocks(BLOCKS - 1, BLOCKS - 1)
+                .collect::<Result<Vec<_>, _>>()
+        });
+        assert_eq!(last.unwrap(), [heavy(BLOCKS - 1)], "{kind}");
+        let (_, all) = asked(|| reader.blocks(0, BLOCKS - 1).collect::<Vec<_>>());
+        let data = BLOCKS as usize * DATA;
+        assert!(
+            all >= one + data / 2,
+            "{kind}: the last block asked for {one} bytes, the whole range {all}, its data is {data}"
+        );
+    }
+}

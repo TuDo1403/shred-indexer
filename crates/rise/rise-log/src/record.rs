@@ -302,6 +302,25 @@ pub(crate) fn decode_one(src: &mut Src<'_>, tracked: &[Address]) -> Result<Logge
     })
 }
 
+/// Moves `src` past one record and returns its block number, building nothing: the walk of [`decode_one`]
+/// that keeps no field. It does not look up a log's contract: a sealed segment's records are walked only
+/// after its checksum has been verified.
+pub(crate) fn skip_one(src: &mut Src<'_>) -> Result<u64, LogError> {
+    let number = src.u64()?;
+    src.take(32 + 8)?; // hash, timestamp
+    for _ in 0..src.u32()? {
+        src.take(4 + 32 + 20)?; // tx_index, tx_hash, from
+        for _ in 0..src.u16()? {
+            src.take(4 + 1)?; // log_index, contract
+            let topics = usize::from(src.u8()?);
+            src.take(topics * 32)?;
+            let len = src.u32()? as usize;
+            src.take(len)?;
+        }
+    }
+    Ok(number)
+}
+
 /// Reads the record in `bytes`, which must hold exactly one. A record cut short, or with bytes left over,
 /// is damaged: it is never returned as a shorter block.
 pub fn decode(bytes: &[u8], tracked: &[Address]) -> Result<LoggedBlock, LogError> {

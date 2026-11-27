@@ -42,6 +42,23 @@ fn blocks_span_segments_in_order() {
     assert_eq!(got, (5..=21).map(block).collect::<Vec<_>>());
 }
 
+/// A read may start at any block of a segment, sealed or open: the blocks from there are the ones written.
+#[test]
+fn a_read_starts_at_any_block_of_a_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 0, 9);
+    drop(append(dir.path(), 10, 19));
+    let reader = Reader::open(dir.path()).unwrap();
+    for from in 0..=19 {
+        let got: Vec<_> = reader.blocks(from, 19).collect::<Result<_, _>>().unwrap();
+        assert_eq!(
+            got,
+            (from..=19).map(block).collect::<Vec<_>>(),
+            "from {from}"
+        );
+    }
+}
+
 /// Two segments that hold the same blocks (the live writer and the backfill met).
 #[test]
 fn overlapping_segments_give_each_block_once() {

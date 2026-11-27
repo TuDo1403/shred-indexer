@@ -12,7 +12,7 @@ use alloy::primitives::{Address, keccak256};
 use crate::{
     LogError, damaged,
     open::{FRAME, Scan, scan, whole_record_after},
-    record::{LoggedBlock, Src, decode_one},
+    record::{LoggedBlock, Src, decode_one, skip_one},
     segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed, sealed_name},
 };
 
@@ -400,14 +400,41 @@ impl Blocks<'_> {
                 decode_one(&mut Src::new(&cur.bytes[span]), &cur.tracked)?
             }
         };
-        if block.number != cur.number {
+        Self::numbered(cur, block.number)?;
+        Ok(block)
+    }
+
+    /// Whether the record just read or walked is the one `cur` expects, and if so, moves `cur` past it.
+    fn numbered(cur: &mut Cur, found: u64) -> Result<(), LogError> {
+        if found != cur.number {
             return Err(crate::damaged(format!(
-                "record is block {}, expected {}",
-                block.number, cur.number
+                "record is block {found}, expected {}",
+                cur.number
             )));
         }
         cur.number += 1;
-        Ok(block)
+        Ok(())
+    }
+
+    /// Moves `cur` past one record without building it. An open file's records were numbered by its scan.
+    fn skip_one(cur: &mut Cur) -> Result<(), LogError> {
+        let found = match &mut cur.spans {
+            None => {
+                let mut src = Src::new(&cur.bytes[cur.pos..]);
+                let before = src.remaining();
+                let number = skip_one(&mut src)?;
+                cur.pos += before - src.remaining();
+                number
+            }
+            Some(spans) => {
+                spans.next().ok_or_else(|| LogError::Damaged {
+                    path: cur.path.clone(),
+                    why: "fewer records than blocks".into(),
+                })?;
+                cur.number
+            }
+        };
+        Self::numbered(cur, found)
     }
 
     fn step(&mut self) -> Result<LoggedBlock, LogError> {
@@ -419,13 +446,19 @@ impl Blocks<'_> {
         let Some(cur) = self.cur.as_mut() else {
             return Err(LogError::Gap { block: n });
         };
-        // Records before the first block asked for are read and dropped.
-        loop {
-            let block = Self::read_one(cur).map_err(|e| e.at(&cur.path))?;
-            if block.number == n {
-                return Ok(block);
-            }
+        // The open file may have been sealed since it was listed, and now start after `n`.
+        if n < cur.number {
+            return Err(crate::damaged(format!(
+                "block {n} is not in the segment, which starts at block {}",
+                cur.number
+            ))
+            .at(&cur.path));
         }
+        // Records before the first block asked for are walked, not built.
+        while cur.number < n {
+            Self::skip_one(cur).map_err(|e| e.at(&cur.path))?;
+        }
+        Self::read_one(cur).map_err(|e| e.at(&cur.path))
     }
 }
 

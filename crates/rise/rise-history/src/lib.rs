@@ -25,7 +25,7 @@ mod files;
 
 pub use apply::{apply_block, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
-pub use engine::{FillReport, History, StateAt};
+pub use engine::{FillReport, History, StateAt, Verdict};
 pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};
 
 /// Why a state could not be given, a file could not be kept, or the history could not be read.
@@ -57,6 +57,14 @@ pub enum HistoryError {
         tx_index: u32,
         /// The reducer's error.
         error: String,
+    },
+    /// A checked fill's check could not be made at a block, so the fill ended and recorded no stop.
+    #[error("the check could not be made at block {block}: {why}")]
+    Aborted {
+        /// The block.
+        block: u64,
+        /// Why the check could not be made.
+        why: String,
     },
     /// An anchor that cannot be used or kept.
     #[error("{}: {why}", path.display())]

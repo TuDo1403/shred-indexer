@@ -17,7 +17,7 @@ use std::{
 use alloy::primitives::Address;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
-use rise_history::Stop;
+use rise_history::{Stop, Verdict};
 use rise_log::{LoggedBlock, Reader, write_segment};
 use rise_source::{Block, SourceError};
 use risex_abi::{Event, RisexEvents::RisexEventsEvents};
@@ -333,7 +333,8 @@ pub struct ReplayReport {
 /// (the live indexer makes the same check, `confirm_grid`). Every block of a range is checked, not those
 /// after the last snapshot only: see `History::fill_snapshots_with`.
 ///
-/// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected.
+/// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
+/// the node could not be asked for is an error, and records nothing: the next run checks it again.
 pub async fn replay<B>(
     log: &Path,
     every: u64,
@@ -349,7 +350,7 @@ where
     // The replay is blocking work that waits on the node now and then, so it runs off the async threads.
     let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
         let mut confirmed = 0u64;
-        let mut check = |state: &risex_state::state::State, block: &Block| -> Result<(), String> {
+        let mut check = |state: &risex_state::state::State, block: &Block| -> Verdict {
             for log in block.txs.iter().flat_map(|tx| &tx.logs) {
                 if log.address != perps_manager {
                     continue;
@@ -365,10 +366,12 @@ where
                     continue;
                 };
                 let grid = (market.step_size, market.step_price);
-                handle.block_on(confirm_grid(&books, opened.marketId, grid, block.hash))?;
-                confirmed += 1;
+                match handle.block_on(confirm_grid(&books, opened.marketId, grid, block.hash)) {
+                    Verdict::Ok => confirmed += 1,
+                    other => return other,
+                }
             }
-            Ok(())
+            Verdict::Ok
         };
         risex_dapp::history::open(&log)
             .and_then(|history| history.fill_snapshots_with(every, &mut check))

@@ -1,6 +1,7 @@
 use std::{future::Future, time::Duration};
 
 use alloy::primitives::B256;
+use rise_history::Verdict;
 use tracing::warn;
 
 use crate::glue::BookConfigs;
@@ -49,13 +50,14 @@ pub(crate) async fn retry_bounded<T, Fut: Future<Output = eyre::Result<T>>>(
 }
 
 /// Confirms that the order book stores `grid` for `market` at the block with hash `block`: an
-/// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3).
+/// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3). The node not
+/// answering is an `Abort`, not a `Stop`: it says nothing of the grid.
 pub(crate) async fn confirm_grid(
     books: &impl BookConfigs,
     market: u16,
     grid: (u64, u64),
     block: B256,
-) -> Result<(), String> {
+) -> Verdict {
     let started = tokio::time::Instant::now();
     let asked = retry_bounded(|| books.book_config(market, block)).await;
     let held = started.elapsed();
@@ -67,12 +69,12 @@ pub(crate) async fn confirm_grid(
         );
     }
     match asked {
-        Ok(stored) if stored == grid => Ok(()),
-        Ok(stored) => Err(format!(
+        Ok(stored) if stored == grid => Verdict::Ok,
+        Ok(stored) => Verdict::Stop(format!(
             "market {market} was opened on the grid {grid:?} (step size, step price), the order \
              book stores {stored:?}"
         )),
-        Err(error) => Err(format!(
+        Err(error) => Verdict::Abort(format!(
             "the order book's grid of market {market} could not be read: {error:#}"
         )),
     }

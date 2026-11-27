@@ -57,8 +57,20 @@ pub struct StateAt<S> {
     pub replayed: u64,
 }
 
+/// What a check of a checked fill found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// The block is as it should be.
+    Ok,
+    /// The block differs: the range stops there, and the cause is recorded.
+    Stop(String),
+    /// The check could not be made (the node did not answer): the fill ends with an error and records nothing,
+    /// since the block is not known to differ.
+    Abort(String),
+}
+
 /// The check of a checked fill: called with the state after a block and the block.
-type Check<'a, S> = dyn FnMut(&S, &Block) -> Result<(), String> + 'a;
+type Check<'a, S> = dyn FnMut(&S, &Block) -> Verdict + 'a;
 
 /// What a fill did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -488,8 +500,9 @@ impl<D: Dapp> History<D> {
 
     /// Like [`Self::fill_snapshots`], and calls `check` with the state after each block applied from the log,
     /// the whole of every range and never a block skipped because a snapshot covers it. A reducer error, or
-    /// `Err(cause)` from `check`, records a stop at that block, writes nothing at or past it in that range
-    /// and goes on to the next range; the stops are in the report.
+    /// `Verdict::Stop(cause)` from `check`, records a stop at that block, writes nothing at or past it in that
+    /// range and goes on to the next range; the stops are in the report. `Verdict::Abort` ends the fill with
+    /// [`HistoryError::Aborted`] and records nothing for that block; what the fill wrote before stays.
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been
@@ -556,9 +569,19 @@ impl<D: Dapp> History<D> {
                     });
                     Some(error)
                 } else {
-                    check
+                    match check
                         .as_mut()
-                        .and_then(|check| check(reducer.state(), &block).err())
+                        .map_or(Verdict::Ok, |check| check(reducer.state(), &block))
+                    {
+                        Verdict::Ok => None,
+                        Verdict::Stop(cause) => Some(cause),
+                        Verdict::Abort(why) => {
+                            return Err(HistoryError::Aborted {
+                                block: block.number,
+                                why,
+                            });
+                        }
+                    }
                 };
                 if let Some(cause) = stop {
                     record_stop(&self.dir, block.number, &cause)?;

@@ -101,6 +101,15 @@ impl BookConfigs for Grids {
     }
 }
 
+/// A node that does not answer: the grid cannot be compared, which says nothing of the chain.
+struct Down;
+
+impl BookConfigs for Down {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        Err(eyre::eyre!("connection refused"))
+    }
+}
+
 fn grids(answer: (u64, u64)) -> Grids {
     Grids {
         answer,
@@ -167,4 +176,24 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     );
     // Only the snapshot before the stop.
     assert_eq!(snapshot_names(dir.path()), ["100.snap.zst"]);
+}
+
+#[tokio::test]
+async fn a_node_that_cannot_be_asked_ends_the_replay_and_records_no_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    log_dir(dir.path());
+    let error = replay(dir.path(), 5, PM, Down).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("connection refused"),
+        "{error:#}"
+    );
+    // Nothing is recorded: the next run replays the range again and checks the grid once the node answers.
+    assert!(Coverage::load(dir.path()).unwrap().stops().is_empty());
+    assert_eq!(
+        risex_dapp::history::open(dir.path())
+            .unwrap()
+            .state_ranges()[0]
+            .last,
+        119
+    );
 }

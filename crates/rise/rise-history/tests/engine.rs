@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{RELEASE, anchor, history, log_dir};
-use rise_history::History;
+use rise_history::{History, Verdict};
 
 /// Anchor to the block of its marker, whichever build wrote it.
 fn checked_marks(dir: &std::path::Path) -> BTreeMap<u64, u64> {
@@ -26,13 +26,13 @@ fn a_checked_fill_over_existing_snapshots_moves_its_marker_to_the_last_multiple(
     let dir = log_dir(100, 250);
     history(dir.path()).fill_snapshots(50).unwrap();
     let report = history(dir.path())
-        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .fill_snapshots_with(50, &mut |_, _| Verdict::Ok)
         .unwrap();
     assert_eq!(report.blocks_replayed, 150);
     assert_eq!(checked_marks(dir.path()), BTreeMap::from([(100, 250)]));
     // The next one has nothing left to replay.
     let report = history(dir.path())
-        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .fill_snapshots_with(50, &mut |_, _| Verdict::Ok)
         .unwrap();
     assert_eq!(report.blocks_replayed, 0);
 }
@@ -44,18 +44,18 @@ fn a_marker_of_another_build_is_not_resumed_from() {
     let dir = log_dir(100, 250);
     history(dir.path()).fill_snapshots(50).unwrap();
     history(dir.path())
-        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .fill_snapshots_with(50, &mut |_, _| Verdict::Ok)
         .unwrap();
     RELEASE.set(2);
     anchor(dir.path(), 100);
     history(dir.path()).fill_snapshots(50).unwrap();
     let report = history(dir.path())
-        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .fill_snapshots_with(50, &mut |_, _| Verdict::Ok)
         .unwrap();
     assert_eq!(report.blocks_replayed, 150);
     // It marks its own work, and the next one resumes.
     let report = history(dir.path())
-        .fill_snapshots_with(50, &mut |_, _| Ok(()))
+        .fill_snapshots_with(50, &mut |_, _| Verdict::Ok)
         .unwrap();
     assert_eq!(report.blocks_replayed, 0);
 }

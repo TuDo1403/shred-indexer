@@ -6,7 +6,7 @@ mod history_common;
 use std::fs;
 
 use history_common::{INDEXES, block, history, log_these, snapshot, start};
-use rise_history::{Coverage, Stop, add_anchor, apply_block, snapshots_dir};
+use rise_history::{Coverage, HistoryError, Stop, Verdict, add_anchor, apply_block, snapshots_dir};
 use rise_source::Block;
 use risex_dapp::{Risex, history::open};
 use risex_state::state::State;
@@ -48,7 +48,7 @@ fn the_check_sees_every_replayed_block_in_order() {
             // The state handed over is the one after the block.
             assert_eq!(state.now(), block.timestamp);
             seen.push(block.number);
-            Ok(())
+            Verdict::Ok
         })
         .unwrap();
     assert_eq!(seen, (101..=160).collect::<Vec<_>>());
@@ -63,9 +63,9 @@ fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             if block.number == 125 {
-                Err("market 7 grid".to_owned())
+                Verdict::Stop("market 7 grid".to_owned())
             } else {
-                Ok(())
+                Verdict::Ok
             }
         })
         .unwrap();
@@ -97,6 +97,30 @@ fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
 }
 
 #[test]
+fn an_aborted_check_ends_the_fill_and_records_no_stop() {
+    let dir = two_ranges();
+    let error = open(dir.path())
+        .unwrap()
+        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+            if block.number == 125 {
+                Verdict::Abort("node down".to_owned())
+            } else {
+                Verdict::Ok
+            }
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, HistoryError::Aborted { block: 125, ref why } if why == "node down"),
+        "{error}"
+    );
+    // No stop: the range still runs to its end, and the second range was not reached. What was written before
+    // the abort stays.
+    assert!(Coverage::load(dir.path()).unwrap().stops().is_empty());
+    assert_eq!(open(dir.path()).unwrap().state_ranges()[0].last, 149);
+    assert_eq!(snapshot_names(dir.path()), ["110.snap.zst", "120.snap.zst"]);
+}
+
+#[test]
 fn a_reducer_error_does_the_same() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks: Vec<_> = (101..=140).map(|n| block(n, &INDEXES)).collect();
@@ -110,7 +134,7 @@ fn a_reducer_error_does_the_same() {
     add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     let report = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, _: &Block| Ok(()))
+        .fill_snapshots_with(10, &mut |_: &State, _: &Block| Verdict::Ok)
         .unwrap();
     assert_eq!(report.stops.len(), 1);
     assert_eq!(report.stops[0].block, 125);
@@ -124,7 +148,7 @@ fn fill_snapshots_is_unchanged() {
     assert_eq!(open(a.path()).unwrap().fill_snapshots(10).unwrap(), 6);
     open(b.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, _: &Block| Ok(()))
+        .fill_snapshots_with(10, &mut |_: &State, _: &Block| Verdict::Ok)
         .unwrap();
     // The same snapshot files either way; only the checked fill leaves its marker.
     assert_eq!(snapshot_names(a.path()), snapshot_names(b.path()));
@@ -148,7 +172,7 @@ fn an_unchecked_snapshot_does_not_shorten_a_checked_fill() {
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             seen.push(block.number);
-            Ok(())
+            Verdict::Ok
         })
         .unwrap();
     // Every block is checked, though every snapshot is there, and the checked fill writes its own over each.
@@ -163,9 +187,9 @@ fn a_checked_fill_resumes_where_it_stopped() {
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             if block.number == 137 {
-                Err("x".to_owned())
+                Verdict::Stop("x".to_owned())
             } else {
-                Ok(())
+                Verdict::Ok
             }
         })
         .unwrap();
@@ -177,7 +201,7 @@ fn a_checked_fill_resumes_where_it_stopped() {
         .unwrap()
         .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
             seen.push(block.number);
-            Ok(())
+            Verdict::Ok
         })
         .unwrap();
     assert_eq!(seen, (131..=136).collect::<Vec<_>>());

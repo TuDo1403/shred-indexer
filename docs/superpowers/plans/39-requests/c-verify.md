@@ -18,8 +18,7 @@
 3. **`crates/rise/rise-engine/src/replay.rs:110-148` (c-engine): a function for one block of the replay loop that the gate's
    `host_shred` can call.** `crates/dev/risex-gate/src/host.rs:110-136` copies the loop, so the case can drift from what it
    claims to measure. Finding M10.
-   **Done** (9aec6a48): `rise_engine::replay::replay_block`; `run_from` and the gate's `host_shred` call it, so the gate now
-   fails on a reducer error as a replay does. `host_shred` 415,242,630 to 415,406,431 instructions (+0.04 %), allocations equal.
+   **Done** (9aec6a48): `rise_engine::replay::replay_block` is the replay's step, which `run_from` and `host_shred` call (+0.04 % instructions).
 4. **`crates/risex/risex-state` (c-reducer): `State::isolated_unknown()` (a public read of the set) and a listing of the
    oracle's market ids.** `diff-snapshots` (`bin/risex-audit/src/statediff.rs:441-451`) compares the oracle only up to the highest
    perps market id and does not compare `isolated_unknown`; both need to be read from outside the crate. Finding M6.

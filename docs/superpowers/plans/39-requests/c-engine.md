@@ -19,8 +19,7 @@
 
 # c-verify round 1: what was done with the entries addressed to `risex-gate`
 
-3. **Not done**: `one_worker()` and `BATCH = 32` are the binary's and the gate's own; the gate cannot depend on the binary, so they are named once in `rise_engine::host`
-   (request 2 of `c-verify.md`). **Done** later (3cb61a4e).
+3. **Done** (3cb61a4e): `one_worker()` and `BATCH` are named once in `rise_engine::host` (request 2 of `c-verify.md`); the binary and the gate take them.
 
 # c-reducer round 1: what was done with the entry addressed to `risex-state`
 

@@ -9,8 +9,8 @@ set -euo pipefail
 readonly WARN=500
 readonly LIMIT=800
 
-# path:reason, one per line.
-readonly ALLOW="crates/risex/risex-state/src/reduce.rs: the reducer's exhaustive event match and the helpers it calls: one job, kept whole"
+# path:reason, one per line. None now.
+readonly ALLOW=""
 
 check() {
     local failed=0 files lines path
@@ -57,9 +57,12 @@ self_test() {
     git add . && git commit -qm binlong
     expect bad "a file over the limit in a binary"
     git rm -q bin/b/src/long.rs && git commit -qm drop2
-    mkdir -p crates/risex/risex-state/src
-    lines crates/risex/risex-state/src/reduce.rs 801
+    # A copy of the script that lists the long file, to exercise the list the script keeps empty.
+    lines crates/g/c/src/big.rs 801
     git add . && git commit -qm allowed
+    expect bad "a long file nobody lists"
+    sed 's|^readonly ALLOW=.*|readonly ALLOW="crates/g/c/src/big.rs: a reason"|' "$script" >"$dir/allowing.sh"
+    script=$dir/allowing.sh
     expect ok "an allow-listed file"
     if ((failed)); then exit 1; fi
     echo "self-test: ok"

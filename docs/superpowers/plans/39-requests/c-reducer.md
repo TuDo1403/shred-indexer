@@ -14,7 +14,7 @@
 4. **`bin/risex-audit/src/statediff.rs:441-451` (c-verify): compare `State::isolated_unknowns()` between the two states, and the oracle
    up to the largest of `Oracle::market_ids()`**, not up to the highest perps market. Finding M6 of c-verify; c-verify request 4.
 5. **`scripts/check-file-length.sh` (c-verify): drop `reduce.rs` from `ALLOW`, after the split.** Not yet: `reduce.rs` is 1,391 lines.
-   The split is a later round.
+   The split is a later round. **Done** by the split's last commit: `reduce.rs` is 423 lines, and `ALLOW` is empty.
 6. **`crates/plugins/risex-risk` (c-risk): a dropped book now reports the owners of its orders as touched** (`State::drop_book`). A
    publisher that re-sends a market's holders only when a book appears gets the old leg of an order-only account replaced by a
    fresh record. Nothing to change in the plugin, which reads the report; the finding is in `p2-debug-monitor-shards.md`.

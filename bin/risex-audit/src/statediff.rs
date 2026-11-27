@@ -40,7 +40,7 @@ pub struct StateDiff {
 #[derive(Debug, Default, Serialize)]
 pub struct DiffSummary {
     /// Keys compared: positions, balances, markets, accounts, fee tiers, books, gap entries, oracle
-    /// markets.
+    /// markets, unknown Isolated pairs (`isolatedUnknown`; their differences are under `position`).
     pub compared: BTreeMap<&'static str, u64>,
     /// Fields that differ. An area without a difference has no entry.
     pub different: BTreeMap<&'static str, u64>,
@@ -241,11 +241,13 @@ pub fn diff_states(
     // The Isolated balances a side does not know: the same pairs must be unknown on both sides. The reducer
     // marks a pair unknown where it reports it, and an import never does, so a reported pair is excluded.
     let unknown: BTreeSet<(u16, u32)> = both.iter().flat_map(|s| s.isolated_unknowns()).collect();
+    let mut unknown_compared = 0;
     for (market, user) in unknown {
         if excluded_isolated.contains(&(market, user)) || excluded_pairs.contains(&(market, user)) {
             excluded += 1;
             continue;
         }
+        unknown_compared += 1;
         field(
             "position",
             &format!("market {market} user {user}"),
@@ -254,6 +256,7 @@ pub fn diff_states(
             &right.isolated_unknown(market, user),
         );
     }
+    compared("isolatedUnknown", unknown_compared);
 
     let balances: BTreeSet<(Address, u32)> = both
         .iter()

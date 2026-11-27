@@ -308,6 +308,7 @@ fn an_unknown_isolated_balance_on_one_side_only_is_a_difference() {
         ("true", "false")
     );
     assert_eq!(summary.different["position"], 1);
+    assert_eq!(summary.compared["isolatedUnknown"], 1);
     // The other way round it is the same difference; the same pair on both sides is none.
     assert_eq!(diff_states(&right, &left, &[]).0.len(), 1);
     assert!(diff_states(&left, &left.clone(), &[]).0.is_empty());
@@ -329,6 +330,7 @@ fn an_unknown_isolated_balance_the_run_reported_is_excluded_and_counted() {
             "{why:?}: {diffs:?}"
         );
         assert_eq!(summary.excluded_inexact, excluded, "{why:?}");
+        assert_eq!(summary.compared["isolatedUnknown"], 0, "{why:?}");
     }
     // Another user's report excludes nothing of this pair.
     let (diffs, _) = diff_states(&left, &right, &[(1, 6, Inexact::IsolatedMakerCredit)]);

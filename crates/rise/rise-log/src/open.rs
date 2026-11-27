@@ -37,7 +37,8 @@ pub(crate) struct Frame {
 }
 
 /// The frame at `pos` of `file`, which holds `size` bytes. `None` where the file holds no whole frame: it ends
-/// there, or the record's length runs past its end.
+/// there, the record's length runs past its end, or it is under 8 bytes, too short to hold a block
+/// number.
 pub(crate) fn frame_at(file: &File, size: u64, pos: u64) -> Result<Option<Frame>, LogError> {
     if pos + (FRAME as u64) + 8 > size {
         return Ok(None);

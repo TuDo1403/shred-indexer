@@ -88,7 +88,7 @@ pub struct FillReport {
 pub struct History<D: Dapp> {
     dir: PathBuf,
     /// The labels of the segments whose blocks the reducer `D` reduces.
-    labels: Vec<String>,
+    labels: &'static [&'static str],
     reader: Reader,
     coverage: Coverage,
     /// The most recent end-of-block states the engine replayed to, oldest first.
@@ -100,7 +100,10 @@ impl<D: Dapp> History<D> {
     /// Opens the log directory `dir`: its segments, anchors and stops as they are now. A log that grows
     /// afterwards is seen by opening again. Only segments labelled with one of `labels` carry state: they name
     /// the contracts versions `D` reduces.
-    pub fn open(dir: &std::path::Path, labels: &[&str]) -> Result<Self, HistoryError> {
+    pub fn open(
+        dir: &std::path::Path,
+        labels: &'static [&'static str],
+    ) -> Result<Self, HistoryError> {
         Self::with_reader(dir, Reader::open(dir)?, labels)
     }
 
@@ -109,11 +112,11 @@ impl<D: Dapp> History<D> {
     pub fn with_reader(
         dir: &std::path::Path,
         reader: Reader,
-        labels: &[&str],
+        labels: &'static [&'static str],
     ) -> Result<Self, HistoryError> {
         Ok(Self {
             dir: dir.to_path_buf(),
-            labels: labels.iter().map(|&label| label.to_owned()).collect(),
+            labels,
             reader,
             coverage: Coverage::load(dir)?,
             cache: Mutex::new(VecDeque::new()),
@@ -148,10 +151,9 @@ impl<D: Dapp> History<D> {
     /// the block before a segment of another label, and an anchor inside one starts no range (unless the block
     /// after it is the reducer's).
     pub fn state_ranges(&self) -> Vec<StateRange> {
-        let labels: Vec<&str> = self.labels.iter().map(String::as_str).collect();
         let (ours, other) = (
-            self.reader.coverage_of(&labels),
-            self.reader.coverage_except(&labels),
+            self.reader.coverage_of(self.labels),
+            self.reader.coverage_except(self.labels),
         );
         let holds = |ranges: &[(u64, u64)], block: u64| {
             ranges.iter().any(|&(a, b)| a <= block && block <= b)

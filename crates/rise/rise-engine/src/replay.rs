@@ -32,7 +32,7 @@ use crate::{
 /// `labels` are the contracts labels of the log's segments that carry state for `D` (see [`History::open`]).
 pub fn replay<D: Dapp>(
     log: &Path,
-    labels: &[&str],
+    labels: &'static [&'static str],
     from: u64,
     to: u64,
     plugins: Plugins<D>,
@@ -45,7 +45,7 @@ pub fn replay<D: Dapp>(
 /// `to` can be read (`Host::probe`) before [`Host::finish_into`].
 pub fn run_range<D: Dapp>(
     log: &Path,
-    labels: &[&str],
+    labels: &'static [&'static str],
     from: u64,
     to: u64,
     plugins: Plugins<D>,

@@ -92,7 +92,10 @@ fn other_reducer<D: Dapp>(error: &HistoryError) -> Option<OtherReducer> {
 
 /// Opens the history of the log directory `log`: `Ok(None)` for a directory with no segments yet, a new log
 /// and not a problem; `Err` with why when the log is there and cannot be read.
-fn open_history<D: Dapp>(log: &Path, labels: &[&str]) -> Result<Option<History<D>>, HistoryError> {
+fn open_history<D: Dapp>(
+    log: &Path,
+    labels: &'static [&'static str],
+) -> Result<Option<History<D>>, HistoryError> {
     if !log.join(rise_log::SEGMENTS_DIR).exists() {
         return Ok(None);
     }
@@ -115,7 +118,7 @@ fn open_history<D: Dapp>(log: &Path, labels: &[&str]) -> Result<Option<History<D
 pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
-    labels: &[&str],
+    labels: &'static [&'static str],
     import: &str,
 ) -> eyre::Result<Option<Start<D::State>>> {
     locate::<D>(own, log, labels, import).map(|(start, _)| start)
@@ -129,7 +132,7 @@ pub type Located<S> = (Option<Start<S>>, Option<OtherReducer>);
 pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
-    labels: &[&str],
+    labels: &'static [&'static str],
     import: &str,
 ) -> eyre::Result<Located<D::State>> {
     let began = Instant::now();
@@ -237,7 +240,7 @@ pub fn locate<D: Dapp>(
 pub fn choose_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
-    labels: &[&str],
+    labels: &'static [&'static str],
     import: &str,
 ) -> eyre::Result<Start<D::State>> {
     match locate::<D>(own, log, labels, import)? {

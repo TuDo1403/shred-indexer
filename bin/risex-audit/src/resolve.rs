@@ -1,7 +1,9 @@
 //! Walks a written slot back to the storage root it hangs from.
 //!
 //! Given the hash preimages seen in a trace, a slot is unwound hop by hop until it lands on a root. The
-//! roots and the path types are `risex-layout`'s; they are re-exported here under their old names.
+//! [`Path`] that comes out is then named from forge's storage layout: "root + 0, key, key, + 2" becomes
+//! "`tradingAccountByMarketId[·][·].orderRisk`, members `notional`, `buyOpenSteps`, …". The roots and the
+//! layout are `risex-layout`'s; the forward walk from a field to its slot is there too.
 
 use std::fmt;
 

@@ -7,7 +7,7 @@
 //! how far the TVL has moved since the buckets were derived.
 
 use alloy::primitives::{Address, U256};
-use risex_abi::Transfer;
+use risex_abi::{RisexEvents, Transfer};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -201,6 +201,17 @@ impl Shared {
     /// kept, for the `LimitsSynced` that follows it; see [`Limits::pending`].
     pub(crate) fn bucket_configured(&mut self, config: Bucket) -> Applied {
         self.limits.pending.get_or_insert(config);
+        Applied::Changed
+    }
+
+    /// `PolicyUpdated` of the limit keeper.
+    pub(crate) const fn policy_updated(&mut self, e: &RisexEvents::PolicyUpdated) -> Applied {
+        self.limits.policy = Policy {
+            token_cap_bps: e.policy.tokenCapBps,
+            global_cap_bps: e.policy.globalCapBps,
+            token_window_blocks: e.policy.tokenWindowBlocks,
+            global_window_blocks: e.policy.globalWindowBlocks,
+        };
         Applied::Changed
     }
 

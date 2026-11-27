@@ -2,7 +2,6 @@
 //! the limit keeper's policy.
 
 use crate::{
-    limits::Policy,
     math::MathError,
     reduce::{Applied, ReduceError},
     shared::Shared,
@@ -81,16 +80,5 @@ impl Shared {
             self.credit(e.token, user, amount)?;
         }
         Ok(Applied::Changed)
-    }
-
-    /// `PolicyUpdated` of the limit keeper.
-    pub(crate) const fn policy_updated(&mut self, e: &RisexEvents::PolicyUpdated) -> Applied {
-        self.limits.policy = Policy {
-            token_cap_bps: e.policy.tokenCapBps,
-            global_cap_bps: e.policy.globalCapBps,
-            token_window_blocks: e.policy.tokenWindowBlocks,
-            global_window_blocks: e.policy.globalWindowBlocks,
-        };
-        Applied::Changed
     }
 }

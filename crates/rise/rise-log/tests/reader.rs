@@ -137,5 +137,5 @@ fn a_lenient_listing_names_the_damaged_sealed_segments_it_leaves_out() {
     assert!(Reader::open(dir.path()).is_err());
     let (reader, skipped) = Reader::open_lenient(dir.path()).unwrap();
     assert_eq!(reader.sealed(), [(10, 19)]);
-    assert_eq!(skipped, [bad]);
+    assert_eq!(skipped, [((0, 9), bad)]);
 }

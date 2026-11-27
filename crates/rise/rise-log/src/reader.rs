@@ -25,6 +25,9 @@ enum Kind {
 /// A sealed file's name as a range: its first and last block.
 type Named = (u64, u64);
 
+/// The sealed segments a lenient listing left out: the range each name claims, and its path.
+type Skipped = Vec<(Named, PathBuf)>;
+
 /// One segment as listed: the range it holds and where.
 #[derive(Debug, Clone)]
 struct Seg {
@@ -200,10 +203,10 @@ impl Reader {
     }
 
     /// [`Self::open`], except that a sealed segment with a damaged head or the wrong name is left out of the
-    /// listing and its path returned beside it, for a backfill that fills the gap it leaves. The open file and
-    /// the disk are as strict as in `open`. Only the backfill should use it: any other reader would treat the
-    /// hole as a gap in the chain instead of damage.
-    pub fn open_lenient(dir: &Path) -> Result<(Self, Vec<PathBuf>), LogError> {
+    /// listing and returned beside it, the range its name claims with its path, for a backfill that fills the gap
+    /// it leaves. The open file and the disk are as strict as in `open`. Only the backfill should use it: any other
+    /// reader would treat the hole as a gap in the chain instead of damage.
+    pub fn open_lenient(dir: &Path) -> Result<(Self, Skipped), LogError> {
         Self::list(dir, &[], true)
     }
 
@@ -214,7 +217,7 @@ impl Reader {
         Self::list(&self.dir, &self.segs, false).map(|(reader, _)| reader)
     }
 
-    fn list(dir: &Path, known: &[Seg], lenient: bool) -> Result<(Self, Vec<PathBuf>), LogError> {
+    fn list(dir: &Path, known: &[Seg], lenient: bool) -> Result<(Self, Skipped), LogError> {
         let known: HashMap<_, _> = known
             .iter()
             .filter(|s| s.kind == Kind::Sealed)
@@ -232,7 +235,7 @@ impl Reader {
             match sealed_head(&path, named, ino) {
                 Ok(seg) => segs.push(seg),
                 Err(LogError::Damaged { .. }) if lenient => {
-                    skipped.push(path);
+                    skipped.push((named, path));
                 }
                 Err(e) => return Err(e),
             }

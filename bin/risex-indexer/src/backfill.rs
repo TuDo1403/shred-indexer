@@ -188,24 +188,18 @@ fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
     // A sealed segment with a damaged head or the wrong name is left out of the listing, and its range is a gap here,
     // which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
     let (reader, damaged) = Reader::open_lenient(&config.log)?;
-    for path in &damaged {
+    for (_, path) in &damaged {
         warn!(
             path = %path.display(),
             "a sealed segment has a damaged head or the wrong name and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
         );
     }
     let coverage = reader.coverage();
-    // A segment left out as damaged still has the range its name claims (`<first>-<last>.rxl`), which is where a log
-    // that ends in one ends: from the coverage alone the pass would find no gap above the last healthy segment. It is
-    // read from the paths of this listing: a second listing could see a segment the live writer sealed since, which
-    // the coverage lacks, and the pass would fetch its range again.
-    let named = damaged
-        .iter()
-        .filter_map(|path| {
-            let (_, last) = path.file_stem()?.to_str()?.split_once('-')?;
-            last.parse::<u64>().ok()
-        })
-        .max();
+    // A segment left out as damaged still has the range its name claims, which is where a log that ends in one ends:
+    // from the coverage alone the pass would find no gap above the last healthy segment. It is read from this
+    // listing: a second listing could see a segment the live writer sealed since, which the coverage lacks, and the
+    // pass would fetch its range again.
+    let named = damaged.iter().map(|&((_, last), _)| last).max();
     let ceiling = match (
         config.ceiling,
         coverage.last().map(|&(_, last)| last).max(named),

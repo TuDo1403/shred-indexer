@@ -4,7 +4,7 @@ The reducer: it takes the decoded events of the RISEx perps contracts (v0.1.30 a
 two parts: `Shared` (the account registry, the collateral balances, the oracle inputs of the mark, the collateral manager's limits and the touched report) and
 `Perps` (markets, positions and funding, a mirror of each market's order book with its settlement queue, the resting gaps); spot trading would be a third.
 `State::apply` is one `match`, the event table: each arm names the emitter and calls the handler of the part that owns the event, and **a part reaches shared state
-only through `&mut Shared`**, so every write to it is reported where it is made. It also holds the contracts' pure formulas (`src/sol/`) and the margin arithmetic.
+only through `&mut Shared`**, whose setters report what the margin fold reads (`tests/touched.rs`; a direct write to a field is not reported). It also holds the contracts' pure formulas (`src/sol/`) and the margin arithmetic.
 Pure: no I/O, clock or floats; the one input no event carries is the block timestamp, passed with `State::begin_block`. It does not read the chain or fold an account
 (`risex-views`), and does not guess: what it cannot derive is `Inexact` or `None`. `R§`, `Q§`, `M§` cite `docs/research/`.
 

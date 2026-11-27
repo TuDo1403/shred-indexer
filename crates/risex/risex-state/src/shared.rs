@@ -2,8 +2,8 @@
 //!
 //! [`Shared`] holds the contracts, the block's time, the mirrored oracle, the account registry, the collateral
 //! balances and the manager's limits, and the report of what a transaction touched. A protocol's handlers get
-//! `&mut Shared` beside their own part and reach these fields only through it, so that every write is reported
-//! where it is made.
+//! `&mut Shared` beside their own part and write these fields through its setters, which report what the
+//! margin fold reads (`tests/touched.rs`); the fields are `pub(crate)`, so a direct write is not reported.
 
 use crate::{
     HashMap,

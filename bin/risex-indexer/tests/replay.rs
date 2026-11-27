@@ -178,6 +178,9 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     assert_eq!(snapshot_names(dir.path()), ["100.snap.zst"]);
 }
 
+// About 3 s of wall time: `confirm_grid` retries the refused call with its real backoff (200, 400, 800 and 1,600 ms),
+// on a blocking thread. `start_paused` does not drive it: the paused clock is advanced only when the runtime idles,
+// and the test hangs.
 #[tokio::test]
 async fn a_node_that_cannot_be_asked_ends_the_replay_and_records_no_stop() {
     let dir = tempfile::tempdir().unwrap();

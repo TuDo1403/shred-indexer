@@ -28,6 +28,18 @@ pub use coverage::{Coverage, StateRange, Stop};
 pub use engine::{CheckVerdict, FillReport, History, StateAt};
 pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};
 
+/// The stops of an aborted fill, as the end of the error's text.
+fn recorded(stops: &[Stop]) -> String {
+    if stops.is_empty() {
+        return String::new();
+    }
+    let list: Vec<_> = stops
+        .iter()
+        .map(|stop| format!("block {}: {}", stop.block, stop.cause))
+        .collect();
+    format!("; stops this fill recorded before it: {}", list.join("; "))
+}
+
 /// Why a state could not be given, a file could not be kept, or the history could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -58,13 +70,16 @@ pub enum HistoryError {
         /// The reducer's error.
         error: String,
     },
-    /// A checked fill's check could not be made at a block, so the fill ended and recorded no stop.
-    #[error("the check could not be made at block {block}: {why}")]
+    /// A checked fill's check could not be made at a block, so the fill ended and recorded no stop for it. The
+    /// stops the fill recorded in earlier ranges are on disk, and here: this is the only report of them.
+    #[error("the check could not be made at block {block}: {why}{}", recorded(.stops))]
     Aborted {
         /// The block.
         block: u64,
         /// Why the check could not be made.
         why: String,
+        /// The stops this fill recorded before it, in the order they were met.
+        stops: Vec<Stop>,
     },
     /// An anchor that cannot be used or kept.
     #[error("{}: {why}", path.display())]

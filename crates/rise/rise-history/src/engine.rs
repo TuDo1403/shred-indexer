@@ -504,7 +504,8 @@ impl<D: Dapp> History<D> {
     /// the whole of every range and never a block skipped because a snapshot covers it. A reducer error, or
     /// `CheckVerdict::Stop(cause)` from `check`, records a stop at that block, writes nothing at or past it in that
     /// range and goes on to the next range; the stops are in the report. `CheckVerdict::Abort` ends the fill with
-    /// [`HistoryError::Aborted`] and records nothing for that block; what the fill wrote before stays.
+    /// [`HistoryError::Aborted`], which carries the stops recorded so far, and records nothing for that block; what
+    /// the fill wrote before stays.
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been
@@ -581,6 +582,7 @@ impl<D: Dapp> History<D> {
                             return Err(HistoryError::Aborted {
                                 block: block.number,
                                 why,
+                                stops: report.stops,
                             });
                         }
                     }

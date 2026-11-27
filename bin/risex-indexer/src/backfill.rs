@@ -339,7 +339,8 @@ pub struct ReplayReport {
 /// after the last snapshot only: see `History::fill_snapshots_with`.
 ///
 /// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
-/// the node could not be asked for is an error, and records nothing: the next run checks it again.
+/// the node could not be asked for is an error, and records nothing: the next run checks it again. The error names
+/// the stops this run recorded before it, which no report then carries.
 pub async fn replay<B>(
     log: &Path,
     every: u64,

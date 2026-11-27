@@ -112,7 +112,7 @@ fn an_aborted_check_ends_the_fill_and_records_no_stop() {
         })
         .unwrap_err();
     assert!(
-        matches!(error, HistoryError::Aborted { block: 125, ref why } if why == "node down"),
+        matches!(error, HistoryError::Aborted { block: 125, ref why, .. } if why == "node down"),
         "{error}"
     );
     // No stop: the range still runs to its end, and the second range was not reached. What was written before
@@ -120,6 +120,36 @@ fn an_aborted_check_ends_the_fill_and_records_no_stop() {
     assert!(Coverage::load(dir.path()).unwrap().stops().is_empty());
     assert_eq!(open(dir.path()).unwrap().state_ranges()[0].last, 149);
     assert_eq!(snapshot_names(dir.path()), ["110.snap.zst", "120.snap.zst"]);
+}
+
+/// A stop recorded in range 1 is not lost when range 2 aborts: it is in the error, and in the coverage file.
+#[test]
+fn an_abort_carries_the_stops_its_fill_recorded_before_it() {
+    let dir = two_ranges();
+    let error = open(dir.path())
+        .unwrap()
+        .fill_snapshots_with(10, &mut |_: &State, block: &Block| match block.number {
+            125 => CheckVerdict::Stop("market 7 grid".to_owned()),
+            175 => CheckVerdict::Abort("node down".to_owned()),
+            _ => CheckVerdict::Ok,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, HistoryError::Aborted { block: 175, .. }),
+        "{error}"
+    );
+    let HistoryError::Aborted { stops, .. } = &error else {
+        unreachable!("{error}")
+    };
+    assert_eq!(
+        stops,
+        &[Stop {
+            block: 125,
+            cause: "market 7 grid".into()
+        }]
+    );
+    assert!(error.to_string().contains("market 7 grid"), "{error}");
+    assert_eq!(&Coverage::load(dir.path()).unwrap().stops(), stops);
 }
 
 #[test]

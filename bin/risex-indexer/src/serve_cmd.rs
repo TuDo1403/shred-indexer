@@ -11,6 +11,7 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use clap::{ArgAction, Args};
 use eyre::{WrapErr, bail};
 use rise_engine::{
+    host::BATCH,
     recovery::Policy,
     run::RunPaths,
     serve::serve_service_on_thread,
@@ -209,7 +210,7 @@ impl ServeArgs {
             monitor_no_wake: false,
             monitor_queue: 1_024,
             monitor_out: risk.then(|| data.out().join("verdicts.jsonl")),
-            monitor_batch: 32,
+            monitor_batch: BATCH as u64,
             feed: self.feed_path.clone(),
             feed_size: self.feed_size_mb << 20,
             feed_full_every: 10,

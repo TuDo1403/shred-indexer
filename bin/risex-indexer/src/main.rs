@@ -17,6 +17,7 @@ use alloy::providers::{Provider, RootProvider};
 use clap::{Args, Parser, Subcommand};
 use eyre::{WrapErr, bail};
 use rise_engine::{
+    host::BATCH,
     run::RunOptions,
     serve::{ListenerGuard, serve_on_thread},
     service::counted,
@@ -181,7 +182,7 @@ struct RunArgs {
     /// setting, and the batch of every plugin the run has. One extracts after every transaction. The loop also
     /// extracts when no more transactions are ready, before a seal and before the block's time moves. Taken
     /// only with risk (`--monitor` or `--plugin risk`): the keepers alone run at 32.
-    #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u64).range(1..=100_000))]
+    #[arg(long, default_value_t = BATCH as u64, value_parser = clap::value_parser!(u64).range(1..=100_000))]
     monitor_batch: u64,
     /// With `--monitor` or `--plugin risk`, also write every update the monitor's publisher emits into a ring in
     /// this file, for readers in other processes (`feed-watch`). The file is created (or a new run begins in
@@ -467,7 +468,7 @@ async fn live_run(
         wake: !args.monitor_no_wake,
         queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
         shard_queue: SHARD_QUEUE,
-        batch: usize::try_from(args.monitor_batch).unwrap_or(32),
+        batch: usize::try_from(args.monitor_batch).unwrap_or(BATCH),
         out: args.monitor_out.clone(),
         hold: None,
         shard_hold: None,

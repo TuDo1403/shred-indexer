@@ -120,6 +120,22 @@ fn an_aborted_check_ends_the_fill_and_records_no_stop() {
     assert!(Coverage::load(dir.path()).unwrap().stops().is_empty());
     assert_eq!(open(dir.path()).unwrap().state_ranges()[0].last, 149);
     assert_eq!(snapshot_names(dir.path()), ["110.snap.zst", "120.snap.zst"]);
+    // The next fill, with a check that answers, starts from the snapshot at 120 and checks the aborted block again.
+    let mut seen = Vec::new();
+    let report = open(dir.path())
+        .unwrap()
+        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+            seen.push(block.number);
+            CheckVerdict::Ok
+        })
+        .unwrap();
+    assert_eq!(
+        seen,
+        (121..=149).chain(151..=200).collect::<Vec<_>>(),
+        "the aborted block 125 is checked again"
+    );
+    assert_eq!(report.written, 7);
+    assert_eq!(snapshot_names(dir.path()).len(), 9);
 }
 
 /// A stop recorded in range 1 is not lost when range 2 aborts: it is in the error, and in the coverage file.

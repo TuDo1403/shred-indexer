@@ -1,12 +1,14 @@
 //! Comparing two reducer states field by field.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use alloy::primitives::{Address, I256, U256};
+use alloy::primitives::{Address, I256, U256, Uint};
+use risex_abi::{Event, RisexEvents, RisexEventsEvents};
 use risex_audit::statediff::diff_states;
 use risex_state::{
     book::Book,
     gaps::Gaps,
-    position::Position,
+    ids::Side,
+    position::{MarginMode, Position},
     reduce::Inexact,
     state::{Contracts, Funding, Market, State},
 };
@@ -249,6 +251,86 @@ fn every_other_area_reports_its_difference() {
             ("oracle", "market 1"),
         ]
     );
+}
+
+/// A state in which user 5's Isolated balance is unknown: an Isolated maker's chunk settled with no stored
+/// resting gap, which the reducer applies but cannot credit.
+fn with_an_unknown_isolated_balance() -> State {
+    let mut state = state();
+    let mut market = state.market(1).unwrap().clone();
+    market.step_size = 1_000_000_000_000_000;
+    market.step_price = 10_000_000_000_000;
+    state.set_market(1, market);
+    state.set_token_decimals(TOKEN, 6);
+    state.set_position(
+        1,
+        5,
+        Position {
+            leverage: 10,
+            margin_mode: MarginMode::Isolated,
+            ..Position::default()
+        },
+    );
+    let chunk = RisexEvents::OnSettleMakerChunk_1 {
+        marketId: 1,
+        makerOrderId: Uint::from((5u64 << 1) | Side::Buy as u64),
+        tickLevel: Uint::from(10_000_000u32),
+        claimSize: 1_000_000_000_000_000_000,
+        makerFee: I256::ZERO,
+        accumulatedFundingPayment: 0,
+        makerFullyClaimed: true,
+    };
+    let event = Event::Risex(RisexEventsEvents::OnSettleMakerChunk_1(chunk));
+    state.apply(&Address::repeat_byte(1), &event).unwrap();
+    assert!(state.isolated_unknown(1, 5));
+    state
+}
+
+#[test]
+fn an_unknown_isolated_balance_on_one_side_only_is_a_difference() {
+    let left = with_an_unknown_isolated_balance();
+    // Seeding the position makes its balance known again.
+    let mut right = left.clone();
+    right.set_position(1, 5, left.position(1, 5));
+    assert!(!right.isolated_unknown(1, 5));
+    let (diffs, summary) = diff_states(&left, &right, &[]);
+    assert_eq!(diffs.len(), 1, "{diffs:?}");
+    assert_eq!(
+        (
+            diffs[0].area,
+            diffs[0].key.as_str(),
+            diffs[0].field.as_str()
+        ),
+        ("position", "market 1 user 5", "isolatedUnknown")
+    );
+    assert_eq!(
+        (diffs[0].left.as_str(), diffs[0].right.as_str()),
+        ("true", "false")
+    );
+    assert_eq!(summary.different["position"], 1);
+    // The other way round it is the same difference; the same pair on both sides is none.
+    assert_eq!(diff_states(&right, &left, &[]).0.len(), 1);
+    assert!(diff_states(&left, &left.clone(), &[]).0.is_empty());
+}
+
+/// The oracle is compared for every market either side holds, not only up to the highest perps market.
+#[test]
+fn an_oracle_market_beyond_the_highest_perps_market_is_a_difference() {
+    let mut left = state();
+    left.oracle_mut().market_mut(7).impact_bid = U256::from(1);
+    let (diffs, summary) = diff_states(&left, &state(), &[]);
+    assert_eq!(diffs.len(), 1, "{diffs:?}");
+    assert_eq!(
+        (
+            diffs[0].area,
+            diffs[0].key.as_str(),
+            diffs[0].field.as_str()
+        ),
+        ("oracle", "oracle", "market 7")
+    );
+    assert_eq!(summary.compared["oracle"], 7);
+    // Held only by the right side it is found the same way.
+    assert_eq!(diff_states(&state(), &left, &[]).0.len(), 1);
 }
 
 #[test]

@@ -65,7 +65,8 @@ fn tier(tier: FeeTier) -> [(&'static str, String); 4] {
 /// isolated balance (only that earmark is wrong), a `RestingGap` the account's gaps in that market. A gap
 /// the left state does not know is excluded and counted the same way, reported or not. A key only one
 /// side holds is compared with the default the other side reads for it, so a position that is all zero
-/// on the side that has it is no difference.
+/// on the side that has it is no difference. The oracle is compared for every market either side holds, and
+/// the Isolated balances unknown (`State::isolated_unknowns`) must be the same pairs on both sides.
 #[expect(
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
@@ -234,6 +235,18 @@ pub fn diff_states(
                 &b.isolated_balance,
             );
         }
+    }
+
+    // The Isolated balances a side does not know: the same pairs must be unknown on both sides.
+    let unknown: BTreeSet<(u16, u32)> = both.iter().flat_map(|s| s.isolated_unknowns()).collect();
+    for (market, user) in unknown {
+        field(
+            "position",
+            &format!("market {market} user {user}"),
+            "isolatedUnknown",
+            &left.isolated_unknown(market, user),
+            &right.isolated_unknown(market, user),
+        );
     }
 
     let balances: BTreeSet<(Address, u32)> = both
@@ -438,7 +451,14 @@ pub fn diff_states(
     }
     compared("gaps", gap_keys);
 
-    let last = markets.last().copied().unwrap_or(0);
+    // Up to the highest market either side holds in the perps or the oracle: the oracle has markets the
+    // perps do not.
+    let last = both
+        .iter()
+        .flat_map(|s| s.oracle().market_ids())
+        .chain(markets.last().copied())
+        .max()
+        .unwrap_or(0);
     compared("oracle", usize::from(last));
     for diff in diff_oracle(left.oracle(), right.oracle(), last) {
         field(

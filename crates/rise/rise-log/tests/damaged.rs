@@ -22,7 +22,7 @@ use alloy::primitives::{Address, B256, Bytes, Log, keccak256};
 use common::{TRACKED, block, meta};
 use proptest::prelude::*;
 use rise_log::{
-    LoggedBlock, LoggedLog, LoggedTx, OpenSegment, Reader, decode, encode, write_segment,
+    LogError, LoggedBlock, LoggedLog, LoggedTx, OpenSegment, Reader, decode, encode, write_segment,
 };
 
 /// Counts the bytes this thread asks the allocator for, so that a test can say how much a call reserved.
@@ -769,7 +769,8 @@ fn a_changed_record_is_an_error_where_it_is_returned_and_not_where_it_is_passed(
     assert_eq!(through.len(), 4, "three blocks, the error, and no more");
     assert!(through[..3].iter().all(Result::is_ok));
     assert!(through[3].is_err());
-    assert!(reader.blocks(3, 3).next().unwrap().is_err());
+    let err = reader.blocks(3, 3).next().unwrap().unwrap_err();
+    assert!(matches!(err, LogError::Damaged { .. }), "{err}");
 }
 
 /// What a listing saw is not what a read finds if the file changed between them: a frame that runs past the
@@ -785,7 +786,14 @@ fn an_open_file_changed_since_it_was_listed_is_damage_where_a_read_meets_it() {
     fs::write(dir.path().join("open.rxl"), &file[..cut]).unwrap();
     let read: Vec<_> = reader.blocks(0, 9).collect();
     assert_eq!(read.len(), 7, "six blocks, then the error");
-    assert!(read[6].is_err());
+    assert!(
+        matches!(read[6], Err(LogError::Damaged { .. })),
+        "{:?}",
+        read[6]
+    );
+    // The same file met by the walk that passes records, not the read that returns one.
+    let err = reader.blocks(8, 8).next().unwrap().unwrap_err();
+    assert!(matches!(err, LogError::Damaged { .. }), "{err}");
 
     let mut changed = open_file(&blocks[..4]);
     changed.extend(frame_numbered(7));
@@ -794,5 +802,10 @@ fn an_open_file_changed_since_it_was_listed_is_damage_where_a_read_meets_it() {
     }
     fs::write(dir.path().join("open.rxl"), &changed).unwrap();
     let err = reader.blocks(4, 4).next().unwrap().unwrap_err();
+    assert!(matches!(err, LogError::Damaged { .. }), "{err}");
+    assert!(err.to_string().contains("expected 4"), "{err}");
+    // The renumbered frame is passed, not returned: the walk meets it.
+    let err = reader.blocks(5, 5).next().unwrap().unwrap_err();
+    assert!(matches!(err, LogError::Damaged { .. }), "{err}");
     assert!(err.to_string().contains("expected 4"), "{err}");
 }

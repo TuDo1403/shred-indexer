@@ -11,6 +11,7 @@
    move `Histogram` to a crate both can depend on. From the c-engine review's requests.
 3. **`crates/dev/risex-gate/src/host.rs:17-30` and `src/lib.rs`** (c-verify): `one_worker()` and `BATCH = 32` repeat the
    binary's `plugins.rs`; keep them in step or name the shared values once. From the c-engine review's requests.
+   **Done** (3cb61a4e): `rise_engine::host::BATCH` and `one_worker()`, taken by `plugins.rs` and the gate's `host.rs`.
 4. **`risex-limits` / `risex-state`, hypothesis** (the reducer group): the limits keeper sums the manager's TVL at every
    flush because no `Touched` bit says a manager balance moved (`crates/plugins/risex-limits/src/extract.rs`,
    `record`). If the gate's `limits_extract` shows up against case 18 in a later round, a `Touched` flag for
@@ -19,7 +20,7 @@
 # c-verify round 1: what was done with the entries addressed to `risex-gate`
 
 3. **Not done**: `one_worker()` and `BATCH = 32` are the binary's and the gate's own; the gate cannot depend on the binary, so they are named once in `rise_engine::host`
-   (request 2 of `c-verify.md`).
+   (request 2 of `c-verify.md`). **Done** later (3cb61a4e).
 
 # c-reducer round 1: what was done with the entry addressed to `risex-state`
 

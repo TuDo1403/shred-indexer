@@ -26,7 +26,7 @@
    costs the segment. It is why `risex-api` does not extend the open segment's tail by the blocks written since the last
    refresh (its build is 168 and 266 ms of which decoding the blocks is half): with a cheap start, an extension would cost
    the new blocks only, and finding I2 of c-read's review would be closed. **Done** (`a9ec1759`): `Blocks::step` walks the records of a sealed segment before `from` by their fields and steps over an open one's, and `blocks(last - 1, last)` on a 1,000-block sealed segment went from 79 and 137 ms to 46 and 86 ms.
-   Left: an open segment still costs `load`'s read and check-scan of the whole file (160 and 292 ms), so the API tail's extension (`bb7d55e3`) took a refresh's first newest-first page from 369 to 232 ms; reading only the bytes of the records asked for is a further request to `rise-log`.
+   Left: an open segment still costs `load`'s read and check-scan of the whole file (160 and 292 ms), so the API tail's extension (`bb7d55e3`) took a refresh's first newest-first page from 369 to 232 ms; reading only the bytes of the records asked for is a further request to `rise-log`. **Done** (`67da4da1`): `Blocks` reads an open file by its frames, hashing only the records it returns; with the extension, a refresh's first newest-first page went from 212 and 217 ms to 1.6 and 1.8 ms (same machine and hour, `p2-wave-b1b-report.md`).
 5. **`bin/risex-audit/src/index/{check,stat}.rs` (c-verify): done in this round (`c16af7e`)**, with the kind table's deletion
    (finding I9): the `kind` comparison and the row are gone. Listed so that the audit's owner finds the change in the
    round's diff.

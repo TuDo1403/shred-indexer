@@ -45,8 +45,8 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 - **The tail is read from the log with the builder's naming rule** (`risex_index::tx_accounts`, registrations first),
   because the index covers sealed segments only, and when a request needs it: a piece of the timeline in the open
   segment, an address the index lacks, a hash it misses. It is read (up to 1,000 blocks, in no cache), on from where it
-  stopped as the segment grows, whole again if the index covers more or a new block registers an address older logs
-  left unresolved; not kept after a drop. One registered in a sealed segment not yet indexed is unresolved: a gap.
+  stopped as the segment grows, whole again if the index covers more, or a new block registers an address older logs
+  left unresolved, or the index has learned one (a seeded registration changes no coverage); not kept after a drop. One registered in a sealed segment not yet indexed is unresolved: a gap.
 - **Bounds.** A page is at most `page_max`. A request decompresses at most `cold_segments_per_request` segments
   the cache lacks, then returns its page with a cursor (`partial`). Decompressing or building the tail takes one
   of `heavy_concurrency` permits and waits for it while the request has time (`Timeout`), so a burst of cold pages

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rise_engine::{
     glue::Plugins,
-    host::{HostOptions, Hosted, Slot, SlotOptions},
+    host::{BATCH, HostOptions, Hosted, Slot, one_worker},
 };
 use rise_plugin::{Partition, Plugin};
 use risex_airdrop::Airdrop;
@@ -21,10 +21,6 @@ use risex_limits::Limits;
 use risex_stale::Stale;
 
 use crate::monitor::MonitorOptions;
-
-/// How many transactions the host notes before it flushes, when no plugin sets it: risk's `--monitor-batch`
-/// default.
-const BATCH: usize = 32;
 
 /// Makes a plugin's slot for a run. `options` is what followed `name:` in its `--plugin`, as typed, which its
 /// `options` accepted. `risk` is the run's flags that are risk's, `None` when risk is off: only risk reads them.
@@ -61,19 +57,6 @@ pub const RISK: Entry = Entry {
     },
     replay_only: false,
 };
-
-/// One worker, a thousand messages of room: what a plugin that raises a few effects an hour, or one an alert a
-/// block, needs.
-const fn one_worker() -> SlotOptions {
-    SlotOptions {
-        workers: 1,
-        queue: 1_024,
-        worker_queue: 1_024,
-        out: None,
-        hold: None,
-        worker_hold: None,
-    }
-}
 
 /// The slot of a plugin that `made` says how it was refused, if it was, named `name`: one worker, the options every
 /// plugin here runs with.

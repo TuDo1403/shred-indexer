@@ -1,6 +1,8 @@
 use std::hint::black_box;
 
-use rise_engine::host::{Host, HostOptions, HostReport, Hosted, Slot, SlotOptions};
+use rise_engine::host::{
+    BATCH, Host, HostOptions, HostReport, Hosted, Slot, SlotOptions, one_worker,
+};
 use rise_plugin::{At, Dapp, Partition};
 use rise_source::Block;
 use risex_dapp::Risex;
@@ -13,21 +15,6 @@ use risex_stale::Stale;
 use risex_state::state::State;
 
 use super::{blocks, start_state};
-
-/// How many transactions the host notes before it flushes: the default monitor's `--monitor-batch`.
-const BATCH: usize = 32;
-
-/// A slot of one worker with room for the whole pass in its queues, as the binary gives a keeper.
-const fn one_worker() -> SlotOptions {
-    SlotOptions {
-        workers: 1,
-        queue: 1_024,
-        worker_queue: 1_024,
-        out: None,
-        hold: None,
-        worker_hold: None,
-    }
-}
 
 /// Case 18: the shred path through the [`Host`], the one the other cases measure in pieces: the reducer's
 /// transactions noted for risk at one shard and the five keepers (funding, stale, drift, delist, limits), the

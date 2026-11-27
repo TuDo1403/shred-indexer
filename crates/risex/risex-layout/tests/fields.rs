@@ -5,7 +5,7 @@ use std::path::Path;
 
 use alloy::primitives::{Address, U256};
 use risex_config::Emitters;
-use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
+use risex_layout::{fields::Slots, layout::Layout, locate::Step, roots::Roots};
 use serde_json::Value;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -87,4 +87,22 @@ fn an_empty_roots_file_reaches_no_field() {
     assert!(s.gaps(1, 1).is_none());
     assert!(s.balance(Address::ZERO, 1).is_none());
     assert!(s.open_interest(1).is_none());
+}
+
+/// The member accessors give the slots the word accessors give, and where in the word the member sits.
+#[test]
+fn a_member_is_in_the_word_the_word_accessors_name() {
+    let (roots, layout) = inputs();
+    let s = slots(&roots, &layout);
+    let member = |name| {
+        s.account(2, 8686, &[Step::Member("position"), Step::Member(name)])
+            .unwrap()
+    };
+    let (size, quote, leverage) = (member("size"), member("quoteAmount"), member("leverage"));
+    let words = s.position(2, 8686).unwrap();
+    assert_eq!((size.slot, leverage.slot), (words[0], words[1]));
+    assert_eq!(quote.slot, size.slot);
+    assert_ne!(quote.byte_offset, size.byte_offset);
+    let config = |name| s.market_member(2, &[Step::Member("config"), Step::Member(name)]);
+    assert_eq!(config("quote").unwrap().slot, s.market(2).unwrap()[0]);
 }

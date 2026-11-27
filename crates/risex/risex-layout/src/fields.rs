@@ -26,8 +26,10 @@ pub struct Slots<'a> {
 }
 
 impl Slots<'_> {
-    /// One member of an account's trading record in a market, `member` being a path below `tradingAccountByMarketId`.
-    fn account(&self, market: u16, user: u32, member: &[Step<'_>]) -> Option<Location> {
+    /// One member of an account's trading record in a market, `member` being a path below `tradingAccountByMarketId`
+    /// (`[Step::Member("position"), Step::Member("size")]`): where it lives in its word, which the word accessors below
+    /// do not say.
+    pub fn account(&self, market: u16, user: u32, member: &[Step<'_>]) -> Option<Location> {
         let mut path = vec![
             Step::Member("tradingAccountByMarketId"),
             key(market.into()),
@@ -75,14 +77,17 @@ impl Slots<'_> {
         locate(self.roots, self.layout, TOKEN, &path)
     }
 
+    /// One member of a market's record, `member` being a path below `marketById`, kept by the perps manager.
+    pub fn market_member(&self, market: u16, member: &[Step<'_>]) -> Option<Location> {
+        let mut path = vec![Step::Member("marketById"), key(market.into())];
+        path.extend_from_slice(member);
+        locate(self.roots, self.layout, PERPS_MARKET, &path)
+    }
+
     /// The three words `decode_market` reads, in its order: the market config's quote token, its step size and the
     /// open interest. All kept by the perps manager.
     pub fn market(&self, market: u16) -> Option<[U256; 3]> {
-        let base = [Step::Member("marketById"), key(market.into())];
-        let word = |tail: &[Step<'_>]| {
-            let path = [&base[..], tail].concat();
-            locate(self.roots, self.layout, PERPS_MARKET, &path).map(|at| at.slot)
-        };
+        let word = |member: &[Step<'_>]| self.market_member(market, member).map(|at| at.slot);
         Some([
             word(&[Step::Member("config"), Step::Member("quote")])?,
             word(&[Step::Member("config"), Step::Member("stepSize")])?,
@@ -92,11 +97,6 @@ impl Slots<'_> {
 
     /// The open interest of `market`, kept by the perps manager.
     pub fn open_interest(&self, market: u16) -> Option<Location> {
-        let path = [
-            Step::Member("marketById"),
-            key(market.into()),
-            Step::Member("openInterest"),
-        ];
-        locate(self.roots, self.layout, PERPS_MARKET, &path)
+        self.market_member(market, &[Step::Member("openInterest")])
     }
 }

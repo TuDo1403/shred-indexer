@@ -20,9 +20,9 @@
 4. **`crates/risex/risex-state` (c-reducer): `State::isolated_unknown()` (a public read of the set) and a listing of the
    oracle's market ids.** `diff-snapshots` (`bin/risex-audit/src/statediff.rs:441-451`) compares the oracle only up to the highest
    perps market id and does not compare `isolated_unknown`; both need to be read from outside the crate. Finding M6.
-5. **`scripts/check-file-length.sh` (c-verify, after c-reducer's split): drop `reduce.rs` from `ALLOW`.** Left in place:
-   `reduce.rs` is still 1,367 lines. The ledger's request from c-reducer's review. **Done** by c-reducer's split (its last
-   commit): `reduce.rs` is 423 lines, `ALLOW` is empty and the self-test lists a throwaway file in a copy of the script.
+5. **`scripts/check-file-length.sh` (c-verify, after c-reducer's split): drop `reduce.rs` from `ALLOW`.** The ledger's
+   request from c-reducer's review. **Done** by c-reducer's split (`b48881f8`): `reduce.rs` is 423 lines, `ALLOW` is empty and the self-test
+   lists a throwaway file in a copy of the script.
 6. **`crates/risex/risex-import` and `crates/risex/risex-layout` (c-bootstrap): take the tests that `bin/risex-audit/tests`
    holds for them** (`import.rs`, `bootstrap.rs`'s `import_state`, most of `layout.rs` and `locate.rs`), and the namespace
    constants of `risex-layout::fields` (`:13-15`) and `risex-import::ns` become one. Then the audit's re-exports

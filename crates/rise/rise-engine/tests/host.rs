@@ -12,20 +12,24 @@ use std::{
 
 use alloy::primitives::B256;
 use rise_engine::{
+    glue::Plugins,
     host::{Host, HostOptions, Slot, SlotOptions, Tap, Written},
+    replay::{replay_block, run_from},
     status::{Health, Limits, Status},
 };
 use rise_plugin::{
     Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Partition, Plugin, Route, Severity,
     TxView, Worker,
 };
-use rise_source::TxLogs;
+use rise_source::{Block, TxLogs};
 
-/// The state is the number of transactions applied; every one touches it.
+/// The state is the number of transactions applied; every one touches it. The reducer fails on a transaction whose
+/// hash is `FAILS`.
 #[derive(Clone)]
 struct Counter {
     count: u64,
     touched: bool,
+    failed: bool,
 }
 
 impl Dapp for Counter {
@@ -39,6 +43,7 @@ impl Dapp for Counter {
         Self {
             count: state,
             touched: false,
+            failed: false,
         }
     }
     fn state(&self) -> &u64 {
@@ -47,10 +52,17 @@ impl Dapp for Counter {
     fn into_state(self) -> u64 {
         self.count
     }
-    fn apply(&mut self, _block: u64, _ts: u64, _tx: &TxLogs, _words: Option<&str>) -> Applied {
+    fn apply(&mut self, _block: u64, _ts: u64, tx: &TxLogs, _words: Option<&str>) -> Applied {
         self.count += 1;
         self.touched = true;
-        Applied::default()
+        self.failed = tx.tx_hash == FAILS;
+        Applied {
+            errors: u32::from(self.failed),
+            undecodable: 0,
+        }
+    }
+    fn first_error(&self) -> Option<&str> {
+        self.failed.then_some("the toy's refusal")
     }
     fn begin_block(&mut self, _block: u64, _ts: u64) {}
     fn stand_in(&self) -> Self {
@@ -64,6 +76,9 @@ impl Dapp for Counter {
         *into = std::mem::take(&mut self.touched);
     }
 }
+
+/// The hash of the transaction the toy reducer fails on.
+const FAILS: B256 = B256::repeat_byte(0xEE);
 
 /// What a worker saw, as text, shared with the test.
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -220,6 +235,25 @@ fn tx_received(
 
 fn seen(seen: &Seen) -> Vec<String> {
     seen.lock().unwrap().clone()
+}
+
+/// A block of `txs` empty transactions.
+fn block(number: u64, txs: u32) -> Block {
+    Block {
+        number,
+        hash: B256::ZERO,
+        parent_hash: None,
+        timestamp: 1_000 + number,
+        txs: (0..txs)
+            .map(|tx_index| TxLogs {
+                tx_index,
+                tx_hash: B256::ZERO,
+                from: Default::default(),
+                first_log_index: 0,
+                logs: Vec::new(),
+            })
+            .collect(),
+    }
 }
 
 #[test]
@@ -1654,4 +1688,78 @@ fn a_plugin_is_told_its_partition_before_its_first_note() {
     tx(&mut dapp, &mut host, 1, 0);
     host.finish();
     assert_eq!(seen(&told), ["partition 1/3", "full", "note"]);
+}
+
+/// A block of `block`'s transactions where the one at `index` is the one the reducer fails on.
+fn failing_at(mut block: Block, index: usize) -> Block {
+    block.txs[index].tx_hash = FAILS;
+    block
+}
+
+/// A block the reducer fails on ends the replay's step with the reducer's error, naming the block and the first
+/// failed transaction, once the whole block has been applied: no flush and no time move follow it, so no plugin is
+/// told anything of a state the reducer knows is inexact (a seal that settles nothing writes no frame, so the log
+/// cannot show that one is missing).
+#[test]
+fn replay_block_ends_with_the_reducers_error_before_the_flush_and_the_time() {
+    let (mut host, mut dapp, log) = started::<true>(100);
+    replay_block(&mut dapp, &mut host, &block(1, 2)).unwrap();
+    // The second transaction of block 2 fails.
+    let error = replay_block(&mut dapp, &mut host, &failing_at(block(2, 3), 1)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the reducer failed at block 2, transaction 1: the toy's refusal"
+    );
+    assert_eq!(*dapp.state(), 5, "the rest of the block is applied");
+    host.finish();
+    // The start's set and block 1's flush and time; of block 2 the worker was told nothing, not even a commit.
+    assert_eq!(
+        seen(&log),
+        [
+            "reset",
+            "record 0",
+            "commit 0.0",
+            "record 2",
+            "commit 1.1",
+            "time",
+            "commit 1.0"
+        ]
+    );
+}
+
+/// A replay stops at that block: the blocks after it are never taken from its source.
+#[test]
+fn a_replay_stops_at_a_block_the_reducer_fails_on() {
+    let plugins = Plugins::<Counter> {
+        hosted: vec![Box::new(Slot::<Counter, _>::new(
+            Toy::<true> {
+                touched: false,
+                seen: Seen::default(),
+            },
+            options(1),
+        ))],
+        options: HostOptions {
+            batch: 100,
+            effects: None,
+            block: 0,
+            lossless: true,
+            partition: Partition::default(),
+        },
+    };
+    let taken = std::cell::Cell::new(0);
+    let blocks = (1..=3).map(|number| {
+        taken.set(number);
+        Ok(if number == 2 {
+            failing_at(block(number, 2), 0)
+        } else {
+            block(number, 2)
+        })
+    });
+    let out = tempfile::tempdir().unwrap();
+    let error = run_from(0, 0, blocks, plugins, out.path()).err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "the reducer failed at block 2, transaction 0: the toy's refusal"
+    );
+    assert_eq!(taken.get(), 2, "block 3 was never taken");
 }

@@ -15,6 +15,9 @@
    permanent stop, so an RPC outage ends the history at that block until someone removes the stop. Proposed:
    `Ok`, `Stop(cause)`, `Abort(error)`; the group changes `Check` and `fill` (an abort ends the fill and records
    nothing) in the same round as the binaries change `grid.rs`. Finding M13.
+   **Done** (817eda5a): `rise_history::Verdict` (`Ok`, `Stop`, `Abort`) is the check's answer; `confirm_grid` aborts when the
+   order book cannot be read, and `backfill --replay` then ends with `HistoryError::Aborted` and records no stop. The live run
+   keeps both as a cause.
 4. **`crates/risex/risex-dapp/src/history.rs` and its `labels` (`History::open(dir, &[&str])`)**: pass
    `&'static [&'static str]` once the group stores it that way (deferred item: `History::open` keeps a `Vec<String>`
    and `state_ranges` allocates a `Vec<&str>` per call). Not done: it changes the signature the dapp calls.
@@ -22,6 +25,9 @@
    `LoggedBlock`**: if `to_block` takes `self` (`into_block`), each site drops the `LoggedBlock` right after the call and
    saves one `Vec` per log. Finding M9; measured first with the `codec` bench plus the conversion, not done here
    because the callers are in c-engine's crate.
+   **Done** (d714bf82): `LoggedBlock::into_block` at `rise-engine/src/replay.rs` and the two replay loops of `rise-history`;
+   the codec bench's 100 blocks, decode then convert, 5.12 ms with `to_block` and 3.98 ms with `into_block`. `to_block`
+   stays for the callers that keep the record.
 6. **`crates/risex/risex-state/DESIGN.md`**: say that the encoding of `risex_state::fixture::sample()` is pinned to
    `STATE_REVISION` by the keccak of its body, and that bincode is not self-describing so a changed field order
    would still decode. `rise-store`'s design no longer carries the pin (finding M11); the line "STATE_REVISION
@@ -60,10 +66,8 @@
 1. **Done for `bin/risex-indexer`** (9cd9e70): `backfill --replay` takes `LOG/LOCK` and is refused, before the node is asked, while a run
    holds it; a fetch (`backfill` without `--replay`) writes segments only and runs beside the live writer as before. **Not done**:
    `bin/risex-audit` (`history fill`) is another group's.
-3. **Not done**: `rise_history::Check` is still `Result<(), String>` (`rise-history/src/engine.rs`), so the binary has nothing to return
-   for "could not ask"; the group's `Check`/`fill` change comes first, and `grid.rs` follows it in the same round.
-5. **Not done**: `rise-log` has no `into_block`; `to_block(&self)` is the only one. It needs the group's change and the `codec` bench
-   first, and then three call sites change (`replay.rs:66` and two in `rise-history`).
+3. **Done** (817eda5a): `rise_history::Verdict` is `Ok`, `Stop` or `Abort`, and `grid.rs` gives `Abort` for a node that does not answer.
+5. **Done** (d714bf82): `LoggedBlock::into_block`, used at `replay.rs:66` and in the two replay loops of `rise-history`.
 9. **Done** (86a8aa8): the backfill lists with `Reader::open_lenient`, warns each damaged path and what to do if a pass leaves it listed.
    Test: `a_segment_with_a_ruined_head_is_a_gap_and_is_filled_again` (it failed before).
 

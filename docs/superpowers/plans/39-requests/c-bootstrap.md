@@ -18,6 +18,7 @@
 4. **`bin/risex-indexer/src/backfill.rs:259`, `main.rs:436`, `bin/risex-audit/src/log.rs:74` and their tests
    (c-engine, c-verify): call `Version::meta` and not `Versions::meta`.** `Versions::meta(&self, version, chain_id)` does
    not use `self`; it belongs on `Version` (`risex-config/src/versions.rs`), which then takes `chain_id`. Nit of the review.
+   **Done** (6000293d): `Version::meta(&self, chain_id)`; the backfill, the indexer's run, `log pack` and their tests call it.
 5. **`Cargo.toml` (the workspace root): version `eyre`, `toml`, `tracing`, `url` and `futures-util` once, in
    `[workspace.dependencies]`.** `risex-import`, `risex-layout` and `risex-config` carry their own. Nit of the review.
 6. **`scripts/sync-layout.sh`: write the release tag as the first word of `audit/layout/SOURCE`.** `Layout::source()` is that

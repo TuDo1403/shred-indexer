@@ -185,7 +185,7 @@ impl Source {
     fn retrying<T>(&self, run: impl Fn(&View) -> Result<T, ApiError>) -> Result<T, ApiError> {
         let view = self.view();
         match run(&view) {
-            Err(ApiError::Internal(_)) if view.set.moved() => {
+            Err(ApiError::Internal(_)) if view.set.moved(&self.shared) => {
                 self.reopen(Some(&view.set))?;
                 run(&self.view())
             }

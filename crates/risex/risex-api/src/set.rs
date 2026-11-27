@@ -31,11 +31,10 @@ pub(crate) struct Set {
 impl Set {
     /// Whether the log's sealed segments are no longer the ones this set listed. The writer seals the open
     /// segment by writing the sealed file and then removing the open one, so a set that names the open file
-    /// and finds it gone is moved by a listing that has the new sealed segment.
-    pub(crate) fn moved(&self) -> bool {
-        self.reader
-            .refresh()
-            .is_ok_and(|now| now.sealed() != self.sealed)
+    /// and finds it gone is moved by a listing that has the new sealed segment. The file names say it: no file
+    /// is opened.
+    pub(crate) fn moved(&self, shared: &Shared) -> bool {
+        rise_log::sealed_names(&shared.dir).is_ok_and(|now| now != self.sealed)
     }
 
     pub(crate) fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {

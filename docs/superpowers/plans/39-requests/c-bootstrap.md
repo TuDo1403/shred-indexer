@@ -6,6 +6,8 @@
    it in one call, the rest of a large set in a second) and refuses a listed token the config lacks; the verifier's
    `contains` is the one remaining user. The same function at `:181` ignores the `bool` of `set_manager_balance` (the
    import now fails on it): `ensure!` it. Findings I4, M5; the phase-1 ledger's L389.
+   **Done** (993164e3, 5eb4b962): the seeder records a refused manager balance as the transaction's error; the set is listed with
+   `address_set_values`, `address_set_contains` and its tests are gone.
 2. **`bin/risex-audit/src/verify/seed.rs` (c-verify): read positions, gaps and balances through
    `risex_layout::fields::Slots`** (`position`, `position_funding`, `gaps`, `balance`, `market`), which the import
    and `risex-dapp` read by. The seeder builds its own paths for most fields. Finding I10 (b); c-verify request 6.
@@ -15,6 +17,8 @@
    source lines. Move them to `resolve.rs` with `bin/risex-audit/tests/layout.rs` (the toy layout tests of `name`), so
    that `cargo nextest -p risex-layout` runs them no more and no less than the audit does. `risex-layout` keeps the
    forward walk, the decoders, `Slots` and the namespaces. Not done here: the destination is the audit's. Finding M9, M12.
+   **Done** (d35fd2ce): moved with `Move: yes`, after d2de1b7d made the records and lookups it reads public and `containing` a
+   free function; `123cb92b` and `1d5c9f5e` tidy the `use` and the doc. `trace.rs` takes `MAX_OFFSET` from `resolve.rs`.
 4. **`bin/risex-indexer/src/backfill.rs:259`, `main.rs:436`, `bin/risex-audit/src/log.rs:74` and their tests
    (c-engine, c-verify): call `Version::meta` and not `Versions::meta`.** `Versions::meta(&self, version, chain_id)` does
    not use `self`; it belongs on `Version` (`risex-config/src/versions.rs`), which then takes `chain_id`. Nit of the review.

@@ -324,8 +324,13 @@ enum Body {
     /// A sealed segment's records, decompressed whole, and where the next one starts.
     Sealed { bytes: Vec<u8>, pos: usize },
     /// The open file, its size when it was opened, and where the next frame starts. Records are read from it
-    /// one at a time, only those returned (see [`Blocks::read_one`]).
-    Open { file: File, size: u64, pos: u64 },
+    /// one at a time, only those returned (see [`Blocks::read_one`]), into `record`, which is kept for the next.
+    Open {
+        file: File,
+        size: u64,
+        pos: u64,
+        record: Vec<u8>,
+    },
 }
 
 /// The blocks of a range, read segment by segment: only one segment's bytes are held at a time.
@@ -371,7 +376,12 @@ impl Blocks<'_> {
                 let number = frame_at(&file, size, pos)?.map_or(0, |f| f.number);
                 Ok(Cur {
                     last: seg.last,
-                    body: Body::Open { file, size, pos },
+                    body: Body::Open {
+                        file,
+                        size,
+                        pos,
+                        record: Vec::new(),
+                    },
                     number,
                     tracked: meta.tracked,
                     path: seg.path.clone(),
@@ -400,19 +410,24 @@ impl Blocks<'_> {
                 *pos += before - src.remaining();
                 block
             }
-            Body::Open { file, size, pos } => {
+            Body::Open {
+                file,
+                size,
+                pos,
+                record,
+            } => {
                 let frame =
                     frame_at(file, *size, *pos)?.ok_or_else(|| Self::fewer_at(&cur.path))?;
                 let start = *pos + FRAME as u64;
-                let mut record = vec![0; (frame.end - start) as usize];
-                file.read_exact_at(&mut record, start)?;
+                record.resize((frame.end - start) as usize, 0);
+                file.read_exact_at(record, start)?;
                 if keccak256(&record)[..4] != frame.check {
                     return Err(crate::damaged(format!(
                         "the record at byte {pos} does not match its check"
                     )));
                 }
                 *pos = frame.end;
-                decode_one(&mut Src::new(&record), &cur.tracked)?
+                decode_one(&mut Src::new(record), &cur.tracked)?
             }
         };
         Self::numbered(cur, block.number)?;
@@ -442,7 +457,9 @@ impl Blocks<'_> {
                 *pos += before - src.remaining();
                 number
             }
-            Body::Open { file, size, pos } => {
+            Body::Open {
+                file, size, pos, ..
+            } => {
                 let frame =
                     frame_at(file, *size, *pos)?.ok_or_else(|| Self::fewer_at(&cur.path))?;
                 *pos = frame.end;

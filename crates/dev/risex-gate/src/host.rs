@@ -3,7 +3,8 @@ use std::hint::black_box;
 use rise_engine::host::{
     BATCH, Host, HostOptions, HostReport, Hosted, Slot, SlotOptions, one_worker,
 };
-use rise_plugin::{At, Dapp, Partition};
+use rise_engine::replay::replay_block;
+use rise_plugin::{Dapp, Partition};
 use rise_source::Block;
 use risex_dapp::Risex;
 use risex_delist::Delist;
@@ -102,30 +103,12 @@ impl HostPass {
         self.dapp.state()
     }
 
-    /// One pass, once: what a replay does for each block (see `rise-engine`'s `replay`), then the end of the run.
+    /// One pass, once: [`replay_block`] for each block, then the end of the run.
     pub fn run(&mut self) {
         let mut host = self.host.take().expect("a pass runs once");
         for block in &self.blocks {
-            self.dapp.begin_block(block.number, block.timestamp);
-            for tx in &block.txs {
-                host.before_tx(&self.dapp, block.number);
-                let errors = self
-                    .dapp
-                    .apply(block.number, block.timestamp, tx, None)
-                    .errors;
-                let at = At {
-                    block: block.number,
-                    tx: tx.tx_index,
-                };
-                host.note_tx(&mut self.dapp, tx, errors > 0, at, None);
-            }
-            host.flush(&self.dapp);
-            let at = At {
-                block: block.number,
-                tx: 0,
-            };
-            host.time_moved(&self.dapp, at, block.timestamp);
-            host.sealed(&self.dapp, block.number);
+            replay_block(&mut self.dapp, &mut host, block)
+                .expect("the fixture's blocks apply without a reducer error");
         }
         self.report = Some(black_box(host.finish()));
     }

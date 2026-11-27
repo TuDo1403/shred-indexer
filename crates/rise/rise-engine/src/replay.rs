@@ -113,40 +113,7 @@ pub fn run_from<D: Dapp>(
     for block in blocks {
         let block = block?;
         count += 1;
-        let mut failed = None;
-        apply_block_with(&mut d, &block, None, |d, tx| {
-            host.before_tx(d, block.number);
-            let errors = d.apply(block.number, block.timestamp, tx, None).errors;
-            if errors > 0 && failed.is_none() {
-                let text = d.first_error().unwrap_or("a reducer error");
-                failed = Some((tx.tx_index, text.to_owned()));
-            }
-            let at = At {
-                block: block.number,
-                tx: tx.tx_index,
-            };
-            host.note_tx(d, tx, errors > 0, at, None);
-        });
-        // A state the reducer failed on is not exact, and nothing seals or settles it here: history refuses
-        // such a block too.
-        if let Some((tx_index, error)) = failed {
-            bail!(
-                "the reducer failed at block {}, transaction {tx_index}: {error}",
-                block.number
-            );
-        }
-        host.flush(&d);
-        host.time_moved(
-            &d,
-            At {
-                block: block.number,
-                tx: 0,
-            },
-            block.timestamp,
-        );
-        // Every block of the log is sealed. Without this a plugin keeps what it publishes for a rollback's
-        // republish, which never comes, for the whole range.
-        host.sealed(&d, block.number);
+        replay_block(&mut d, &mut host, &block)?;
     }
     info!(
         blocks = count,
@@ -154,6 +121,48 @@ pub fn run_from<D: Dapp>(
         "replay reached the end of its range"
     );
     Ok(host)
+}
+
+/// One block of a replay, as the live pending side drives the host: the transactions one by one, a flush at the end
+/// of the block, the block's time and the block sealed. Fails, after the block's transactions have run, when the
+/// reducer failed on one of them. [`run_from`] calls it for each block; the gate's `host_shred` calls it too, so
+/// that what it measures is this step.
+pub fn replay_block<D: Dapp>(d: &mut D, host: &mut Host<D>, block: &Block) -> eyre::Result<()> {
+    let mut failed = None;
+    apply_block_with(d, block, None, |d, tx| {
+        host.before_tx(d, block.number);
+        let errors = d.apply(block.number, block.timestamp, tx, None).errors;
+        if errors > 0 && failed.is_none() {
+            let text = d.first_error().unwrap_or("a reducer error");
+            failed = Some((tx.tx_index, text.to_owned()));
+        }
+        let at = At {
+            block: block.number,
+            tx: tx.tx_index,
+        };
+        host.note_tx(d, tx, errors > 0, at, None);
+    });
+    // A state the reducer failed on is not exact, and nothing seals or settles it here: history refuses
+    // such a block too.
+    if let Some((tx_index, error)) = failed {
+        bail!(
+            "the reducer failed at block {}, transaction {tx_index}: {error}",
+            block.number
+        );
+    }
+    host.flush(d);
+    host.time_moved(
+        d,
+        At {
+            block: block.number,
+            tx: 0,
+        },
+        block.timestamp,
+    );
+    // Every block of the log is sealed. Without this a plugin keeps what it publishes for a rollback's
+    // republish, which never comes, for the whole range.
+    host.sealed(d, block.number);
+    Ok(())
 }
 
 /// The state at the block before `from`, once the log and history cover `from..=to` wholly: the log holds

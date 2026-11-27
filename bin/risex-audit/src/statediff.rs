@@ -62,7 +62,8 @@ fn tier(tier: FeeTier) -> [(&'static str, String); 4] {
 ///
 /// `inexact` is what the left state's run reported. Exactly what each report spoils is excluded, and
 /// counted: a `TakerFlip` the position and its owner's balances, an `IsolatedMakerCredit` the position's
-/// isolated balance (only that earmark is wrong), a `RestingGap` the account's gaps in that market. A gap
+/// isolated balance (only that earmark is wrong), either of them the pair's unknown mark too (the reducer
+/// marks the balance unknown where it reports it), a `RestingGap` the account's gaps in that market. A gap
 /// the left state does not know is excluded and counted the same way, reported or not. A key only one
 /// side holds is compared with the default the other side reads for it, so a position that is all zero
 /// on the side that has it is no difference. The oracle is compared for every market either side holds, and
@@ -237,9 +238,14 @@ pub fn diff_states(
         }
     }
 
-    // The Isolated balances a side does not know: the same pairs must be unknown on both sides.
+    // The Isolated balances a side does not know: the same pairs must be unknown on both sides. The reducer
+    // marks a pair unknown where it reports it, and an import never does, so a reported pair is excluded.
     let unknown: BTreeSet<(u16, u32)> = both.iter().flat_map(|s| s.isolated_unknowns()).collect();
     for (market, user) in unknown {
+        if excluded_isolated.contains(&(market, user)) || excluded_pairs.contains(&(market, user)) {
+            excluded += 1;
+            continue;
+        }
         field(
             "position",
             &format!("market {market} user {user}"),

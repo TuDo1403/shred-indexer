@@ -313,6 +313,36 @@ fn an_unknown_isolated_balance_on_one_side_only_is_a_difference() {
     assert!(diff_states(&left, &left.clone(), &[]).0.is_empty());
 }
 
+/// A pair the run reported inexact is excluded from the unknown comparison and counted, as its Isolated
+/// balance is; without the report it is a difference.
+#[test]
+fn an_unknown_isolated_balance_the_run_reported_is_excluded_and_counted() {
+    let left = with_an_unknown_isolated_balance();
+    let mut right = left.clone();
+    right.set_position(1, 5, left.position(1, 5));
+    // Counted: the pair's Isolated balance and its unknown mark; or its position, the owner's one balance
+    // and the unknown mark.
+    for (why, excluded) in [(Inexact::IsolatedMakerCredit, 2), (Inexact::TakerFlip, 3)] {
+        let (diffs, summary) = diff_states(&left, &right, &[(1, 5, why)]);
+        assert!(
+            diffs.iter().all(|d| d.field != "isolatedUnknown"),
+            "{why:?}: {diffs:?}"
+        );
+        assert_eq!(summary.excluded_inexact, excluded, "{why:?}");
+    }
+    // Another user's report excludes nothing of this pair.
+    let (diffs, _) = diff_states(&left, &right, &[(1, 6, Inexact::IsolatedMakerCredit)]);
+    assert!(
+        diffs.iter().any(|d| d.field == "isolatedUnknown"),
+        "{diffs:?}"
+    );
+    let (diffs, _) = diff_states(&left, &right, &[]);
+    assert!(
+        diffs.iter().any(|d| d.field == "isolatedUnknown"),
+        "{diffs:?}"
+    );
+}
+
 /// The oracle is compared for every market either side holds, not only up to the highest perps market.
 #[test]
 fn an_oracle_market_beyond_the_highest_perps_market_is_a_difference() {

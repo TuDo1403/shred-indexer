@@ -34,7 +34,7 @@ plugin's calls (`note`, `time`, `extract`; the table says which) a thousand roun
 | `drift_extract` | `risex-drift`'s `time` and `extract`: a record of `State::prices` for every market |
 | `delist_extract` | `risex-delist`'s `note` of a transaction with no delisting in it, and `extract`: no record |
 | `limits_extract` | `risex-limits`'s `extract`: the manager's TVL summed and the derived one computed, no record |
-| `host_shred` | the fixture through `rise_engine::host::Host`: risk at one shard (a direct call) and the five keepers (a thread each), lossless, to the end of the run. Several threads: the allocations are not exact (`allocs_stable: false`) |
+| `host_shred` | the fixture through `rise_engine::host::Host`: risk at one shard (a direct call) and funding, stale, drift, delist and limits (a worker thread each, and a consumer thread for each of the six), lossless, to the end of the run. Several threads: the allocations are not exact (`allocs_stable: false`) |
 
 Files: `src/lib.rs` (`Case`, `CASES`, cases 1 to 12), `extract.rs` (`Extract<P, NOTE, TIME>`, 13 to 17), `host.rs` (18), `count.rs` and
 `bin/alloc-count.rs` (the counter), `benches/instructions.rs`.

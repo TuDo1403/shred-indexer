@@ -122,23 +122,23 @@ pub struct Cx {
 /// What a plugin's run came to, built by [`Hosted::finish`].
 #[derive(Debug, Default)]
 pub struct Totals {
-    report: HostReport,
-    check: Histogram,
-    publish: Histogram,
+    pub(super) report: HostReport,
+    pub(super) check: Histogram,
+    pub(super) publish: Histogram,
     /// Where each worker writes its end output (`Worker::finish`); none: it writes none.
-    out: Option<PathBuf>,
+    pub(super) out: Option<PathBuf>,
     /// The workers whose end output could not be written, as a line each.
-    failed: Vec<String>,
+    pub(super) failed: Vec<String>,
 }
 
 impl Totals {
-    fn figures(&mut self, value: serde_json::Value) {
+    pub(super) fn figures(&mut self, value: serde_json::Value) {
         if let serde_json::Value::Object(map) = value {
             self.report.figures.extend(map);
         }
     }
 
-    fn add_slot(
+    pub(super) fn add_slot(
         &mut self,
         name: &'static str,
         extract: &Histogram,
@@ -157,7 +157,7 @@ impl Totals {
         self.report.shards_dead += dead;
     }
 
-    fn add_outbox<O>(&mut self, outbox: Outbox<O>) {
+    pub(in crate::host) fn add_outbox<O>(&mut self, outbox: Outbox<O>) {
         self.check.merge(&outbox.check);
         self.report.messages += outbox.messages;
         self.report.queue_overflows += outbox.overflows;
@@ -166,7 +166,7 @@ impl Totals {
 }
 
 impl ConsumerReport {
-    const fn add(&mut self, other: &Self) {
+    pub(super) const fn add(&mut self, other: &Self) {
         self.messages += other.messages;
         self.rows += other.rows;
         self.fulls += other.fulls;

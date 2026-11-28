@@ -56,5 +56,5 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 - **The backfill writes whole segments from receipts, newest gap first, and relists after every segment** (a logs-based fetch
   moves more data for the same node time; a new gap waited behind the old range: `2026-11-backfill.md`, sections 7 and 9). It
   never opens `open.rxl`, and takes `backfill.lock`, so it runs beside a live run.
-- Not recorded: the values of `SEALED_QUEUE`, `SHARD_QUEUE`, `DRAIN_TIMEOUT` and `STREAM_LOST_AFTER`. Restarts, metrics,
-  alerts and failure modes are in `docs/operations.md`.
+- Not recorded: the reasons for the sizes of the queues named above, and the values and reasons of `DRAIN_TIMEOUT` and
+  `STREAM_LOST_AFTER`. Restarts, metrics, alerts and failure modes are in `docs/operations.md`.

@@ -29,13 +29,12 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
   count is one warning), else the anchor (`read_compatible`). `reach` replays to
   the end of the target block in one pass and caches it (8 states, tens of MB each; why 8 is not recorded). With a
   transaction index it applies the last block up to `upto` in that pass and caches the state of `block - 1`.
-- **Filling snapshots**: for each range, the multiples of `every` past the anchor with no snapshot whose header names
-  this build and block. The plain fill replays from `start_for` to the last missing one; the checked fill from the
-  snapshot `checked.json` names (or the anchor) to the range's end, calling `check` after every block, writing its own
-  snapshot at every multiple it passes (over one of unknown origin) and moving the marker. A reducer error or a failed
-  check records a stop and writes nothing at or past it; the fill goes on to the next range. A check that could not
-  be made (`Abort`) ends the fill with an error that carries the stops recorded so far, and records nothing: the next
-  checked fill checks that block again.
+- **Filling snapshots**: for each range, the multiples of `every` past the anchor with no snapshot whose header names this build
+  and block. The plain fill replays from `start_for` to the last missing one; the checked fill from the snapshot `checked.json`
+  names (or the anchor) to the range's end, calling `check` after every block, writing its own snapshot at every multiple it
+  passes (over one of unknown origin) and moving the marker. A reducer error or a failed check records a stop and writes nothing
+  at or past it; the fill goes on to the next range. A check that could not be made (`Abort`) ends the fill with an error that
+  carries the stops recorded so far, and records nothing: the next checked fill checks that block again.
 
 ## Invariants
 
@@ -45,10 +44,9 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
 - **A state comes only from inside a range**; a gap, a stop, a reducer error or another label is an error.
 - **A snapshot changes how long a replay is, never its result**, and is used only if this build decodes it and its
   header names its block. An offered state outside every range is never a start.
-- **Stops are in order, one per block, the first cause standing**; a `coverage.json` that does not parse is an error
-  and is left alone. They and `checked.json` load, add and rewrite under `history.lock` (a short wait), so the live
-  run, a replay and an audit fill lose none. A checked fill resumes only from its own marker; a bad one means
-  "from the anchor".
+- **Stops are in order, one per block, the first cause standing**; a `coverage.json` that does not parse is an error and is left
+  alone. They and `checked.json` load, add and rewrite under `history.lock` (a short wait), so the live run, a replay and an audit
+  fill lose none. A checked fill resumes only from its own marker; a bad one means "from the anchor".
 
 ## Decisions and limits
 

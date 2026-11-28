@@ -23,10 +23,9 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 
 ## Invariants
 
-- **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it
-  covers. A range outside them is `NotCovered` with the ranges that are; a part of the log neither the index
-  nor the open segment answers for (the builder is behind) is listed in the answer as a gap. Every answer says
-  which block it is as of.
+- **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it covers. A
+  range outside them is `NotCovered` with the ranges that are; a part of the log neither the index nor the open segment
+  answers for (the builder is behind) is listed in the answer as a gap. Every answer says which block it is as of.
 - **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up in place, then
   swaps in a new log reader, `History` and stops whole; a request keeps its `View` and takes the index lock for one
   call at a time, so it may read an index newer than its set for a refresh's length. The index only grows between

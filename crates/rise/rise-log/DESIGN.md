@@ -30,18 +30,16 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   bytes left, so a damaged count cannot reserve memory. `Blocks` ends after an error rather than skip a block.
 - **`push` never blocks**; a block the log already holds is not written twice; overlapping sealed segments yield
   each block once; `write_segment` and `seal` write identical bytes (they share `compress`).
-- **Readers never write**: the open segment is not repaired by a reader. They list it by its frames and hash only
-  its last record. A damaged length or number in a middle record is an error at listing; only a torn last one is a tail.
-  `Blocks` reads the open file the same way: a record before the first block asked for is passed by its frame, not
-  read or hashed (a changed one does not fail a read of the records after it), and a record it returns is hashed and
-  numbered.
-  `refresh` reuses the heads it has; `open_lenient` names damaged sealed heads, for the backfill alone.
+- **Readers never write**: the open segment is not repaired by a reader. They list it by its frames and hash only its last record. A
+  damaged length or number in a middle record is an error at listing; only a torn last one is a tail. `Blocks` reads the open file the
+  same way: a record before the first block asked for is passed by its frame, not read or hashed (a changed one does not fail a read of
+  the records after it), and a record it returns is hashed and numbered. `refresh` reuses the heads it has; `open_lenient` names damaged
+  sealed heads, for the backfill alone.
 
 ## Decisions and limits
 
-- **Logs are stored raw, nothing decoded**: logs today's ABI cannot decode are stored all the same
-  (`docs/audit/2026-11-backfill.md`, section 8). A block with no tracked log is stored too, so coverage has no hole
-  and its hash and timestamp are kept.
+- **Logs are stored raw, nothing decoded**: logs today's ABI cannot decode are stored all the same (`docs/audit/2026-11-backfill.md`,
+  section 8). A block with no tracked log is stored too, so coverage has no hole and its hash and timestamp are kept.
 - **The caller never waits**: a full queue or a stopped writer leaves a gap, which the backfill fills. No
   back-pressure from the log: no disk call, no compression and no blocking send on the loop. The writer is an OS
   thread, not a runtime worker, because it syncs to disk.
@@ -51,13 +49,12 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   indexer and start-up does not grow with the number of segments. Every block at or below the end is skipped, also
   one in an older gap. A block that does not continue the open file rolls it, though it continues the log (a backfill
   wrote above it). A block the format cannot hold is left out and the next one is a gap.
-- Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; 1,000
-  blocks a segment and a queue of 600.
+- Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; 1,000 blocks a segment and a
+  queue of 600. Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
 - **One zstd frame per segment**: reading any block decompresses the whole segment, 75 to 80 ms
   (`docs/audit/2026-11-state-engine.md`, section 2). The open segment is not compressed: 132 to 177 KB a block.
 - A changed contracts label or tracked list needs its own directory or the stale `open.rxl` removed by hand
   (`LogError::Meta`); the open file's header has no checksum of its own (`docs/audit/2026-11-types-and-proofs.md`, section 4).
 - **Not proven**: a disk stall (`finish` would hold the exit), a reader while another process writes, a cold first listing of 19,000 segments (warm `refresh`: 9 ms).
-- Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
 - Tests: `tests/*.rs` (damaged: no panic, a bounded reservation, the open file cut at every length, a seal crashed
   after every step); `docs/audit/2026-11-event-log.md`, `2026-11-backfill.md`, sections 4 and 5 (replay; backfill).

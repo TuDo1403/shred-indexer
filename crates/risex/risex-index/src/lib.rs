@@ -17,7 +17,7 @@ mod names;
 pub mod ranges;
 mod store;
 
-pub use history::AccountHead;
+pub use history::{AccountHead, point_keys, tx_in_block};
 pub use names::{Named, TxAccounts, decode_log, named, registers, tx_accounts};
 pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
 

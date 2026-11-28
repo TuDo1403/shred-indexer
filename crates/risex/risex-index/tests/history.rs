@@ -3,9 +3,9 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::{B256, I256, U256};
-use risex_index::{AccountHead, BUILDER_VERSION, Index, IndexError, Pos, Table};
+use risex_index::{AccountHead, BUILDER_VERSION, Index, IndexError, Pos, Table, point_keys};
 use risex_state::position::Position;
-use risex_views::{AccountRecord, LegRecord, MarketRow, Unknown};
+use risex_views::{AccountRecord, LegRecord, MarketRow, Unknown, view_of};
 
 const USER: u32 = 7;
 const MARKET: u16 = 5;
@@ -140,6 +140,50 @@ fn rows_at_reads_every_market() {
     assert_eq!(funding(p(10, 2)), [(1, 1)]);
     assert_eq!(funding(p(20, 0)), [(1, 1), (2, 4), (57, 5)]);
     assert!(funding(p(9, 0)).is_empty());
+}
+
+#[test]
+fn a_point_names_its_keys() {
+    assert_eq!(point_keys(10, Some(3), 4), Some((p(10, 3), p(4, u16::MAX))));
+    // The end of a block, and an index no position holds, are the whole block.
+    assert_eq!(point_keys(10, None, 4).unwrap().0, p(10, u16::MAX));
+    assert_eq!(point_keys(10, Some(70_000), 4).unwrap().0, p(10, u16::MAX));
+    let past = u64::from(u32::MAX) + 1;
+    assert_eq!(point_keys(past, None, 4), None);
+    assert_eq!(point_keys(10, None, past), None);
+}
+
+#[test]
+fn a_view_is_the_record_joined_with_the_rows_where_every_market_has_a_book() {
+    let (_dir, index) = open();
+    write_account(&index, p(10, 0), 1);
+    let mut batch = index.batch();
+    batch.row(p(10, 0), &row(MARKET, 1)).unwrap();
+    batch
+        .row(
+            p(12, 0),
+            &MarketRow {
+                has_book: false,
+                ..row(MARKET, 2)
+            },
+        )
+        .unwrap();
+    index.write(batch, &[]).unwrap();
+    let (at, since) = point_keys(11, None, 9).unwrap();
+    let (record, view) = index.view_at(USER, 11, None, 9).unwrap().unwrap();
+    assert_eq!(
+        Some(&record),
+        index.record_at(USER, at, since).unwrap().as_ref()
+    );
+    let rows = index.rows_at(at, since).unwrap();
+    assert_eq!(
+        view,
+        view_of(&record, |m| rows.iter().find(|r| r.market == m).copied())
+    );
+    // A market without a book, an account without a record, and a block that is no position are the replay's.
+    assert!(index.view_at(USER, 12, None, 9).unwrap().is_none());
+    assert!(index.view_at(USER + 1, 11, None, 9).unwrap().is_none());
+    assert!(index.view_at(USER, u64::MAX, None, 9).unwrap().is_none());
 }
 
 #[test]

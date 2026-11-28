@@ -23,8 +23,8 @@ use std::collections::HashMap;
 use alloy::primitives::{Address, B256, I256};
 use risex_state::{state::State, touched::Touched};
 use risex_views::{
-    AccountRecord, LegRecord, MarketRow, MarketShape, account_record, active_users, market_row,
-    market_shape,
+    AccountRecord, AccountView, LegRecord, MarketRow, MarketShape, account_record, active_users,
+    market_row, market_shape, view_of,
 };
 use rocksdb::{Direction, IteratorMode, ReadOptions};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -94,6 +94,30 @@ impl Batch<'_> {
         v[32..].copy_from_slice(&timestamp.to_be_bytes());
         self.wb.put_cf(self.index.cf(HBLK), keys::hblk(block), v);
     }
+}
+
+/// The transaction of a position for a point's `tx`: the whole block (`None`, or an index past what a position
+/// holds) is `u16::MAX`, one past the last transaction a block can have, as it is for the replay.
+#[must_use]
+pub fn tx_in_block(tx: Option<u32>) -> u16 {
+    tx.map_or(u16::MAX, |tx| u16::try_from(tx).unwrap_or(u16::MAX))
+}
+
+/// The keys the history reads take for the point after transaction `tx` of `block` (`None`: the end of the
+/// block), in the state range that starts at `anchor`: where to read (`at`) and the oldest value that is the
+/// range's own (`since`, the anchor block's end, where the replay pass writes every entity's value). `None`
+/// when a block number does not fit a position.
+#[must_use]
+pub fn point_keys(block: u64, tx: Option<u32>, anchor: u64) -> Option<(Pos, Pos)> {
+    let at = Pos {
+        block: u32::try_from(block).ok()?,
+        tx: tx_in_block(tx),
+    };
+    let since = Pos {
+        block: u32::try_from(anchor).ok()?,
+        tx: u16::MAX,
+    };
+    Some((at, since))
 }
 
 impl Index {
@@ -190,6 +214,33 @@ impl Index {
         }
         rows.reverse();
         Ok(rows)
+    }
+
+    /// The record of `user` and its view at the point [`point_keys`] names, joined with the market rows there;
+    /// `None` where the tables cannot answer: the point does not map, an account has no record, or a market has
+    /// no book, which a view lists as a leg of every account and a record does not follow.
+    pub fn view_at(
+        &self,
+        user: u32,
+        block: u64,
+        tx: Option<u32>,
+        anchor: u64,
+    ) -> Result<Option<(AccountRecord, AccountView)>, IndexError> {
+        let Some((at, since)) = point_keys(block, tx, anchor) else {
+            return Ok(None);
+        };
+        let rows = self.rows_at(at, since)?;
+        if rows.iter().any(|row| !row.has_book) {
+            return Ok(None);
+        }
+        let Some(record) = self.record_at(user, at, since)? else {
+            return Ok(None);
+        };
+        let view = view_of(&record, |market| {
+            let row = rows.binary_search_by_key(&market, |row| row.market).ok()?;
+            Some(rows[row])
+        });
+        Ok(Some((record, view)))
     }
 
     /// A block's hash and timestamp, if the replay pass has been through it.

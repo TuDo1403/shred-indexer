@@ -4,8 +4,8 @@
 
 use alloy::primitives::{Address, B256};
 use rise_history::StateRange;
-use risex_index::{Index, IndexError, Pos, Table};
-use risex_views::{AccountView, view_of};
+use risex_index::{Index, IndexError, Table, tx_in_block};
+use risex_views::AccountView;
 
 use crate::{AccountId, Point};
 
@@ -20,8 +20,7 @@ pub(crate) struct Stored {
 
 /// The transaction index a point names: one past the last is the whole block, as it is for the replay.
 pub(crate) fn tx_of(at: Point) -> u16 {
-    at.tx
-        .map_or(u16::MAX, |tx| u16::try_from(tx).unwrap_or(u16::MAX))
+    tx_in_block(at.tx)
 }
 
 /// The account's state at `at`, or `None` where the tables are not enough and the replay must answer:
@@ -46,9 +45,6 @@ pub(crate) fn read(
     else {
         return Ok(None);
     };
-    let (Ok(block), Ok(anchor)) = (u32::try_from(at.block), u32::try_from(range.anchor)) else {
-        return Ok(None);
-    };
     let covered = index
         .coverage(Table::Inex)?
         .iter()
@@ -62,25 +58,13 @@ pub(crate) fn read(
     let (true, Some(user)) = (covered, user) else {
         return Ok(None);
     };
-    let pos = Pos {
-        block,
-        tx: tx_of(at),
-    };
-    // Values older than the anchor were made by the state range before it.
-    let since = Pos {
-        block: anchor,
-        tx: u16::MAX,
-    };
     let result = (|| {
         let (hash, timestamp) = index.header(at.block)?.ok_or(IndexError::NotCovered {
             table: Table::Inex,
             block: at.block,
         })?;
-        let rows = index.rows_at(pos, since)?;
-        if rows.iter().any(|row| !row.has_book) {
-            return Ok(None);
-        }
-        let Some(record) = index.record_at(user, pos, since)? else {
+        // Values older than the anchor were made by the state range before it.
+        let Some((record, view)) = index.view_at(user, at.block, at.tx, range.anchor)? else {
             return Ok(None);
         };
         let Some(address) = record.address else {
@@ -89,10 +73,6 @@ pub(crate) fn read(
         if matches!(id, AccountId::Address(asked) if asked != address) {
             return Ok(None);
         }
-        let view = view_of(&record, |market| {
-            let at = rows.binary_search_by_key(&market, |row| row.market).ok()?;
-            Some(rows[at])
-        });
         Ok(Some(Stored {
             hash,
             timestamp,

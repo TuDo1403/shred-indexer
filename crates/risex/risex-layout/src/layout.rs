@@ -1,4 +1,5 @@
-//! Forge's storage layout of the namespace harness, read for the forward walk of [`crate::locate`].
+//! Forge's storage layout of the namespace harness: what the forward walk of [`crate::locate`] reads, and, public for
+//! the audit's backward naming of a slot, the records ([`RawType`], [`RawMember`]) and the lookups it reads too.
 //!
 //! `scripts/sync-layout.sh` compiles a contract with one state variable per ERC-7201 namespace struct and
 //! saves forge's `storageLayout` for it. That JSON describes every struct, mapping and array reachable from a

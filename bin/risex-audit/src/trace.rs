@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 use alloy::primitives::{B256, U256, keccak256};
 use serde::Deserialize;
 
-/// A slot is taken to sit inside the value at a hash when it is fewer than this many slots above it. Far above
-/// any struct or fixed array in the contracts, and far below the distance between two unrelated hashes.
+// `MAX_OFFSET`: a slot is taken to sit inside the value at a hash when it is fewer than this many slots above it.
+// Far above any struct or fixed array in the contracts, and far below the distance between two unrelated hashes.
 use crate::resolve::MAX_OFFSET;
 
 /// One opcode step of a struct-log trace. Only these fields are read.

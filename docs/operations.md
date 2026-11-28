@@ -76,7 +76,8 @@ A state written by another reducer (another state revision) is not damage: `serv
 reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a tracked
-contract, a market grid the order book does not store); it is recorded in `log/coverage.json` and a replay would
+contract, a tracked proxy upgraded to an implementation `config/versions.toml` does not list, a market grid the
+order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json` and a replay would
 meet it again. A damaged log, an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
 the start, and park with the error as the reason: an exit would only be restarted into the same thing.
 
@@ -175,7 +176,7 @@ ends the wait (exit 3). Compose waits 90 s.
 |---|---|---|---|
 | Clean stop | 0 | final snapshot at the last sealed block | start again |
 | Errors were recorded, pending differed from sealed at the end, the stream was lost, or the run stopped before a block sealed from shreds | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`); usually start again |
-| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
+| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a tracked proxy upgraded to an implementation `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a block whose parent is not the last one applied, which stops under `--on-error continue` too) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
@@ -313,7 +314,10 @@ another chain's). Copy `example.env` to `deploy/env/<name>.env` and fill it in.
 
 ## 14. A contracts upgrade
 
-A log of a tracked contract that does not decode stops the run on a cause (exit 2). To follow an upgrade:
+A log of a tracked contract that does not decode, or an `Upgraded` log of a tracked proxy to an implementation
+`config/versions.toml` does not list for that block (`contracts upgraded at block N: <name> now runs <address>, which
+config/versions.toml does not list`; an upgrade that adds no event gives only this one), stops the run on a cause
+(exit 2). To follow an upgrade:
 regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh <contracts> ["<tag> (<short hash>)"]`)
 and the roots (`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
 `config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at

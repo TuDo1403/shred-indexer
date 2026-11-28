@@ -8,7 +8,7 @@ after the shred that caused it), keepers that want transactions sent, and alerts
 from which any past state is rebuilt and over which indexes answer lookups. Three properties decide every choice:
 1. **Exact.** The state equals contract storage and the monitor a full pass over every account, checked against the chain
    (section 10). What events do not determine is `None` or `Inexact` with a reason, never a guess.
-2. **The shred path waits for nothing but a rollback.** No disk write, chain read, consumer or plugin may delay applying a shred; a rollback waits for the sealed side's copy (section 3).
+2. **The shred path waits for nothing but the sealed side.** No disk write, chain read, consumer or plugin may delay applying a shred; pending waits only for a full sealed channel and for a rollback's copy (section 3).
 3. **Everything off that path is rebuildable** from the event log, a snapshot or a `full` set.
 
 ## 1. Layers

@@ -10,19 +10,28 @@
 #
 # The first word of audit/layout/SOURCE must be the release tag: `Layout::source()` is that word, and the `layout`
 # of a `[[version]]` in config/versions.toml names it, so a commit hash there matches no entry. Without a label the
-# script writes `<tag> (<short hash>)` of the tag that points at the contracts' HEAD and fails if none does. The
-# tree does not have to be a git checkout: pass the label, `v0.1.31 (2b7ec7d84)`, when it is an extracted archive.
+# script writes `<tag> (<short hash>)` of the one tag that points at the contracts' HEAD, and fails when there are
+# none or several or when the path is not the top level of a git checkout. The tree does not have to be a checkout:
+# pass the label, `v0.1.31 (2b7ec7d84)`, when it is an extracted archive.
 set -euo pipefail
 
 contracts="$(cd "${1:?usage: sync-layout.sh <path-to-risex-contracts>}" && pwd)"
 dir="$(cd "$(dirname "$0")/.." && pwd)/audit/layout"
-# Resolved before anything is written, so a missing tag leaves the old layout and its SOURCE together.
+# Resolved before anything is written, so a refusal leaves the old layout and its SOURCE together. The tag is never
+# chosen for you: the tree must be the top level of its own git checkout (an extracted archive inside another
+# repository would read that repository's tags) and exactly one tag must point at its HEAD.
 if [ -n "${2:-}" ]; then
   source="$2"
 else
-  tag="$(git -C "$contracts" describe --tags --exact-match HEAD)" ||
-    { echo "sync-layout: no tag points at HEAD of $contracts: pass the release tag as the label" >&2; exit 1; }
-  source="$tag ($(git -C "$contracts" rev-parse --short=9 HEAD))"
+  top="$(git -C "$contracts" rev-parse --show-toplevel 2>/dev/null)" &&
+    [ "$(cd "$top" && pwd -P)" = "$(cd "$contracts" && pwd -P)" ] ||
+    { echo "sync-layout: $contracts is not the top level of a git checkout: pass the release tag as the label" >&2; exit 1; }
+  tags="$(git -C "$contracts" tag --points-at HEAD)"
+  if [ -z "$tags" ] || [ "$(wc -l <<<"$tags")" -ne 1 ]; then
+    echo "sync-layout: HEAD of $contracts has no tag or several (${tags//$'\n'/ }): pass the release tag as the label" >&2
+    exit 1
+  fi
+  source="$tags ($(git -C "$contracts" rev-parse --short=9 HEAD))"
 fi
 mkdir -p "$dir/harness"
 

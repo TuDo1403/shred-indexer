@@ -3,8 +3,6 @@
 
 use std::{future::Future, time::Duration};
 
-use rise_engine::drive::FETCH_TIMEOUT;
-
 /// Attempts of a call to the node before it counts as unanswered.
 const READ_ATTEMPTS: u32 = 5;
 
@@ -34,7 +32,7 @@ pub(crate) async fn retry_read<T, Fut: Future<Output = eyre::Result<T>>>(
         if left.is_zero() {
             break;
         }
-        let limit = FETCH_TIMEOUT.min(READ_TOTAL / 3).min(left);
+        let limit = (READ_TOTAL / 3).min(left);
         match tokio::time::timeout(limit, ask()).await {
             Ok(Ok(answer)) => return Ok(answer),
             Ok(Err(error)) => last = error,

@@ -412,20 +412,20 @@ async fn a_stop_cause_in_the_last_block_ends_a_threaded_run() {
     assert!(!dir.path().join("out.snap").exists());
 }
 
-/// A run of `blocks` with `shreds`, the order book `books`, joined or on the pending thread, stopped once the
+/// A run of `blocks` with `shreds`, the node `node`, joined or on the pending thread, stopped once the
 /// source was asked for a block past its own.
-async fn run_books(
+async fn run_node(
     dir: &Path,
     blocks: &[Block],
     shreds: Vec<Shred>,
     options: &RunOptions,
-    books: SlowBook,
+    node: SlowBook,
     monitor: Option<MonitorOptions>,
 ) -> RunReport {
     let source = Recorded::new(blocks);
     let past = Arc::clone(&source.past);
     let stop = async move { past.notified().await };
-    let glue = glue(books).with_monitor(monitor);
+    let glue = glue(node).with_monitor(monitor);
     let run = run_from_logged(dir, source, shreds, options, glue, stop, pending(), None);
     tokio::time::timeout(HANG, run).await.unwrap().unwrap()
 }
@@ -439,27 +439,27 @@ async fn a_rollback_while_the_sealed_side_lags_ends_where_a_joined_run_does() {
     blocks.extend(self::blocks(4).split_off(2));
     let mut sent = blocks.clone();
     sent[3].txs = vec![deposit(0x22, ALICE)];
-    let books = SlowBook(Duration::from_millis(300));
+    let node = SlowBook(Duration::from_millis(300));
     let (threaded_dir, joined_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let options = |thread| RunOptions {
         on_error: OnError::Stop,
         ..options_with(thread)
     };
-    let threaded = run_books(
+    let threaded = run_node(
         threaded_dir.path(),
         &blocks,
         shreds(&sent),
         &options(true),
-        books,
+        node,
         None,
     )
     .await;
-    let joined = run_books(
+    let joined = run_node(
         joined_dir.path(),
         &blocks,
         shreds(&sent),
         &options(false),
-        books,
+        node,
         None,
     )
     .await;
@@ -475,27 +475,27 @@ async fn a_rollback_while_the_sealed_side_lags_ends_where_a_joined_run_does() {
 async fn a_full_queue_makes_a_threaded_pending_side_wait_and_loses_nothing() {
     let mut blocks = blocks(20);
     blocks[0].txs = blocks_opening_a_market().remove(1).txs;
-    let books = SlowBook(Duration::from_millis(300));
+    let node = SlowBook(Duration::from_millis(300));
     let (threaded_dir, joined_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let options = |thread| RunOptions {
         sealed_queue: 1,
         ..options_with(thread)
     };
-    let threaded = run_books(
+    let threaded = run_node(
         threaded_dir.path(),
         &blocks,
         shreds(&blocks),
         &options(true),
-        books,
+        node,
         None,
     )
     .await;
-    let joined = run_books(
+    let joined = run_node(
         joined_dir.path(),
         &blocks,
         shreds(&blocks),
         &options(false),
-        books,
+        node,
         None,
     )
     .await;
@@ -562,22 +562,22 @@ async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
                 feed: None,
             })
         };
-        let books = SlowBook(Duration::ZERO);
-        let threaded = run_books(
+        let node = SlowBook(Duration::ZERO);
+        let threaded = run_node(
             threaded_dir.path(),
             &blocks,
             shreds(&blocks),
             &options_with(true),
-            books,
+            node,
             monitor(threaded_dir.path()),
         )
         .await;
-        let joined = run_books(
+        let joined = run_node(
             joined_dir.path(),
             &blocks,
             shreds(&blocks),
             &options_with(false),
-            books,
+            node,
             monitor(joined_dir.path()),
         )
         .await;

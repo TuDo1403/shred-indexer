@@ -48,7 +48,7 @@ async fn run_over(
     blocks: &[Block],
     shreds: Vec<Shred>,
     options: &RunOptions,
-    books: SlowBook,
+    node: SlowBook,
     log: Option<rise_log::LogHandle>,
 ) -> RunReport {
     let source = VecSource {
@@ -61,7 +61,7 @@ async fn run_over(
         source,
         shreds,
         options,
-        glue(books),
+        glue(node),
         stop,
         pending(),
         log,
@@ -92,8 +92,8 @@ async fn the_split_ends_where_the_follower_does() {
         on_error: OnError::Continue,
         ..options()
     };
-    let books = SlowBook(Duration::ZERO);
-    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, books, None).await;
+    let node = SlowBook(Duration::ZERO);
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, node, None).await;
     let reference = reference(&blocks, &shreds);
     assert_eq!(written(dir.path()), reference.sealed().state);
     assert!(report.states_equal);
@@ -114,8 +114,8 @@ async fn a_rollback_waits_for_the_sealed_side() {
     let mut sent = blocks.clone();
     sent[3].txs = vec![deposit(0x22, ALICE)];
     let shreds = shreds(&sent);
-    let books = SlowBook(GRID_CHECK);
-    let report = run_over(dir.path(), &blocks, shreds.clone(), &options(), books, None).await;
+    let node = SlowBook(GRID_CHECK);
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options(), node, None).await;
     let reference = reference(&blocks, &shreds);
     assert_eq!(report.stats.rollbacks, 1);
     assert_eq!(report.stopped_on, None);
@@ -136,9 +136,9 @@ async fn nothing_after_a_stop_cause_is_applied_or_logged() {
     after[1].txs = vec![deposit(0x23, Address::repeat_byte(0xbb))];
     blocks.extend(after);
     let log = rise_log::spawn(log_config(dir.path())).unwrap();
-    let books = SlowBook(GRID_CHECK);
+    let node = SlowBook(GRID_CHECK);
     let shreds = shreds(&blocks);
-    let report = run_over(dir.path(), &blocks, shreds, &options(), books, Some(log)).await;
+    let report = run_over(dir.path(), &blocks, shreds, &options(), node, Some(log)).await;
     assert_eq!(report.stopped_on.as_ref().map(|s| s.block), Some(N));
     assert_eq!(report.end_block, N);
     assert_eq!(report.blocks, 3);
@@ -162,8 +162,8 @@ async fn a_full_queue_makes_the_pending_side_wait() {
         sealed_queue: 1,
         ..options()
     };
-    let books = SlowBook(GRID_CHECK);
-    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, books, None).await;
+    let node = SlowBook(GRID_CHECK);
+    let report = run_over(dir.path(), &blocks, shreds.clone(), &options, node, None).await;
     let reference = reference(&blocks, &shreds);
     assert_eq!(report.blocks, 20);
     assert_eq!(report.end_block, START + 19);

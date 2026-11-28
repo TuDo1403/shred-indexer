@@ -127,14 +127,14 @@ async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
         .unwrap();
     }
     let run_paths = paths(dir.path());
-    let books = SlowBook(Duration::from_secs(3));
+    let node = SlowBook(Duration::from_secs(3));
     let run = Box::pin(run(
         &run_paths,
         &options.run,
         start,
         rx,
         source,
-        Arc::new(glue(books).with_monitor(Some(options.monitor.clone()))),
+        Arc::new(glue(node).with_monitor(Some(options.monitor.clone()))),
         tokio::time::sleep(Duration::from_secs(10)),
         pending(),
         None,

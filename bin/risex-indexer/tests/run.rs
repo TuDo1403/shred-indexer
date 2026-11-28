@@ -1234,7 +1234,7 @@ impl NodeReads for HangsOnce {
 async fn a_grid_call_that_hangs_once_is_asked_again() {
     let dir = tempfile::tempdir().unwrap();
     let blocks = blocks_opening_a_market();
-    let books = HangsOnce {
+    let node = HangsOnce {
         asked: std::sync::atomic::AtomicBool::new(false),
         grid: (5, 6),
     };
@@ -1247,7 +1247,7 @@ async fn a_grid_call_that_hangs_once_is_asked_again() {
         source,
         shreds(&blocks),
         &options(),
-        glue(books),
+        glue(node),
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
     )

@@ -131,8 +131,8 @@ fn snapshot_names(dir: &Path) -> Vec<String> {
 async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
     let dir = tempfile::tempdir().unwrap();
     log_dir(dir.path());
-    let books = grids((5, 6));
-    let report = replay(dir.path(), 5, PM, books.clone()).await.unwrap();
+    let node = grids((5, 6));
+    let report = replay(dir.path(), 5, PM, node.clone()).await.unwrap();
     assert!(report.stops.is_empty());
     assert_eq!(
         (
@@ -142,7 +142,7 @@ async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
         ),
         (4, 20, 1)
     );
-    assert_eq!(*books.calls.lock().unwrap(), [(2, B256::repeat_byte(105))]);
+    assert_eq!(*node.calls.lock().unwrap(), [(2, B256::repeat_byte(105))]);
     assert_eq!(
         snapshot_names(dir.path()),
         [

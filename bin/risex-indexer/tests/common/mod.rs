@@ -146,10 +146,10 @@ pub fn tracked() -> Emitters {
     .unwrap()
 }
 
-/// The glue of a run that reads the chain through `books`: [`tracked`] contracts, [`no_implementations`], no
+/// The glue of a run that reads the chain through `node`: [`tracked`] contracts, [`no_implementations`], no
 /// monitor and no exact settling.
-pub fn glue<B>(books: B) -> RisexGlue<B> {
-    RisexGlue::new(books, tracked(), no_implementations())
+pub fn glue<B>(node: B) -> RisexGlue<B> {
+    RisexGlue::new(node, tracked(), no_implementations())
 }
 
 /// A versions file of one entry from block 0 that lists no implementation: any upgrade of a tracked proxy

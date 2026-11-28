@@ -175,7 +175,7 @@ ends the wait (exit 3). Compose waits 90 s.
 |---|---|---|---|
 | Clean stop | 0 | final snapshot at the last sealed block | start again |
 | Errors were recorded, pending differed from sealed at the end, the stream was lost, or the run stopped before a block sealed from shreds | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`); usually start again |
-| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the `the sealed state cannot be trusted: stopping` line in the log and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
+| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
@@ -276,7 +276,7 @@ at `warn`), `rise_engine=debug` the monitor's host.
 
 | Line | Meaning |
 |---|---|
-| `the sealed state cannot be trusted: stopping`, and under `serve` `the run stopped on a cause` | a cause; stopped (exit 2) |
+| `the sealed state cannot be trusted: stopping`, and under `serve` `the run stopped on a cause` | a cause, or a block whose parent is not the last one applied (even under `--on-error continue`); stopped: `run` exits 2, `serve` parks after `the run stopped on a cause` |
 | `the sealed state cannot be trusted` (`warn`), then `the run goes on past a cause` | a cause under `--on-error continue`; condemned |
 | `rollback: pending did not match the sealed block` | pending was wrong for a block and was restored |
 | `a plugin worker died` | a worker of a plugin that is not critical ended (`plugin=`, `worker=`), once per death: the run goes on without it; restart |

@@ -175,7 +175,7 @@ ends the wait (exit 3). Compose waits 90 s.
 | How it ended | Exit | What is on disk | What to do |
 |---|---|---|---|
 | Clean stop | 0 | final snapshot at the last sealed block | start again |
-| Errors were recorded, pending differed from sealed at the end, the stream was lost, or the run stopped before a block sealed from shreds | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`); usually start again |
+| Errors were recorded, pending differed from sealed at the end, the stream was lost, the run stopped before a block sealed from shreds, or a plugin's output did not reach its consumer (a worker or consumer thread of a plugin ended or panicked, or a write of its output failed) | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`, and for the plugins `monitor.shards_dead`, `monitor.panicked`, `monitor.consumer_gone`, `monitor.consumed.write_errors`); usually start again |
 | **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a tracked proxy upgraded to an implementation `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a block whose parent is not the last one applied, which stops under `--on-error continue` too) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
@@ -190,8 +190,10 @@ from shreds.
 
 ## 7. Exit codes
 
-0 clean; 1 errors recorded, pending differed from the sealed state, the stream was lost, or the run failed to
-start or ended in an error; 2 stopped on a cause, no snapshot written; 3 the drain did not finish (the snapshot is
+0 clean; 1 errors recorded, pending differed from the sealed state, the stream was lost, a plugin's output did not
+reach its consumer (a plugin's worker or consumer thread ended or panicked, or a write of its output failed: the
+report's `monitor.shards_dead`, `monitor.panicked`, `monitor.consumer_gone` and `monitor.consumed.write_errors`), or
+the run failed to start or ended in an error; 2 stopped on a cause, no snapshot written; 3 the drain did not finish (the snapshot is
 of the last sealed block). `follow`, `backfill` and `index` have their own (see `--help`).
 
 ## 8. The metrics

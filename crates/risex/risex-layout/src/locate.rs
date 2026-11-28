@@ -67,8 +67,8 @@ pub struct AddressSet {
     /// Every value, in the order the library holds them.
     pub values: Vec<Address>,
     /// Whether the set is in large mode: the low 96 bits of its root word, zero while the set has never held more
-    /// than three values (small mode), are twice the length once it has, and it never leaves large mode. The one
-    /// place the mode is decided: a reader that must treat the two apart asks here.
+    /// than three values (small mode), are twice the length plus one once it has, and it never leaves large mode.
+    /// The one place the mode is decided: a reader that must treat the two apart asks here.
     ///
     /// Solady `EnumerableSetLib.sol` v0.1.26: the layout at `:43-54`, the length at `:105-121`, small mode in `add` at
     /// `:249-281` and large mode at `:282-296`.

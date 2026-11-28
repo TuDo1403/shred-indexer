@@ -384,6 +384,10 @@ where
         self.options.worker_queue
     }
 
+    fn tapped(&self) -> bool {
+        self.tap.is_some()
+    }
+
     fn feed(&self) -> Option<(PathBuf, u64)> {
         let (path, run) = self.tap.as_ref()?.file()?;
         Some((path.to_path_buf(), run))

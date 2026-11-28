@@ -741,16 +741,19 @@ impl Tap<u64> for Filed {
     }
 }
 
-/// The feed's counters are one set for the run, so a second plugin with a tap would overwrite the first's: the
-/// host refuses to start.
+/// A tap of one kind or the other.
+type MakeTap = fn() -> Box<dyn Tap<u64>>;
+
+/// The feed's counters are one set for the run, which every slot with a tap overwrites, with a file or without: a
+/// second plugin with a tap is refused, and the host starts.
 #[test]
 fn a_second_slot_with_a_tap_is_refused() {
     let toy = || Toy::<true> {
         touched: false,
         seen: Seen::default(),
     };
-    let tapped = || {
-        Box::new(Slot::<Counter, _>::new(toy(), options(1)).with_tap(Box::new(Filed)))
+    let tapped = |tap: Box<dyn Tap<u64>>| {
+        Box::new(Slot::<Counter, _>::new(toy(), options(1)).with_tap(tap))
             as Box<dyn rise_engine::host::Hosted<Counter>>
     };
     let options = HostOptions {
@@ -761,13 +764,23 @@ fn a_second_slot_with_a_tap_is_refused() {
         partition: Partition::default(),
     };
     let mut dapp = Counter::new(0);
-    Host::start(vec![tapped()], &options, &mut dapp)
+    Host::start(vec![tapped(Box::new(Filed))], &options, &mut dapp)
         .unwrap()
         .finish();
-    let error = Host::start(vec![tapped(), tapped()], &options, &mut dapp)
+    let taps: [MakeTap; 2] = [|| Box::new(Filed), || Box::new(Starts(Seen::default()))];
+    for (first, second) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let error = Host::start(
+            vec![tapped(taps[first]()), tapped(taps[second]())],
+            &options,
+            &mut dapp,
+        )
         .err()
         .unwrap();
-    assert!(error.to_string().contains("tap"), "{error}");
+        assert!(
+            error.to_string().contains("more than one plugin"),
+            "{first} {second}: {error}"
+        );
+    }
 }
 
 /// A tap is told of a block once, when it is above every one so far: not for each transaction, and not for a

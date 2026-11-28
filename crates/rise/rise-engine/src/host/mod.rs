@@ -181,6 +181,8 @@ pub trait Hosted<D: Dapp>: Send + 'static {
     fn critical(&self) -> bool;
     /// How many messages a worker's queue holds.
     fn worker_queue(&self) -> usize;
+    /// Whether the plugin has a tap, with or without a file.
+    fn tapped(&self) -> bool;
     /// The file of the plugin's feed and the run its writer began, when it has one.
     fn feed(&self) -> Option<(PathBuf, u64)>;
     /// The same with the full set written beside it, when the plugin has one.
@@ -360,11 +362,7 @@ impl<D: Dapp> Host<D> {
         d: &mut D,
     ) -> eyre::Result<Self> {
         eyre::ensure!(
-            plugins
-                .iter()
-                .filter(|plugin| plugin.feed().is_some())
-                .count()
-                <= 1,
+            plugins.iter().filter(|plugin| plugin.tapped()).count() <= 1,
             "more than one plugin has a tap: the feed's counters are one set for the run"
         );
         // The verdict ring, once: as deep as the deepest worker queue (see `verdict`).

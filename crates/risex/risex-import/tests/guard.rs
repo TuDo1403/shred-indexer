@@ -9,9 +9,10 @@ use std::path::Path;
 use alloy::primitives::{Address, U256};
 use common::{IMPLEMENTATION_SLOT, LAYOUT_JSON, MAINNET_TOML};
 use risex_config::{Emitters, Versions};
-use risex_import::{guard::check_import_block, import::MapStorage};
-use risex_layout::layout::Layout;
+use risex_import::{guard::check_import_block, import::MapStorage, state::check_and_import_state};
+use risex_layout::{layout::Layout, roots::Roots};
 
+const ROOTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../audit/roots.toml");
 const VERSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../config/versions.toml");
 /// In the v0.1.31 range, and past its first block.
 const BLOCK: u64 = 27_922_370;
@@ -128,4 +129,24 @@ fn a_proxy_that_runs_an_unlisted_implementation_is_refused() {
             Address::with_last_byte(1)
         )
     );
+}
+
+/// The one function both binaries import through runs the guard first: a block no reducer covers is refused with
+/// the guard's error before a word is read, and a covered block with listed proxies is imported (an empty chain).
+#[test]
+fn the_import_function_runs_the_guard_before_it_reads() {
+    let (emitters, versions, layout) = inputs();
+    let roots = Roots::load(Path::new(ROOTS)).unwrap();
+    let import = |storage: &mut MapStorage, block| {
+        check_and_import_state(storage, &emitters, &versions, (&roots, &layout), &[], block)
+    };
+    let error = import(&mut MapStorage::default(), 20_000_000).unwrap_err();
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("`pre-v0.1.30`") && error.contains("no reducer"),
+        "{error}"
+    );
+    let mut storage = proxies(&emitters, &versions, BLOCK);
+    let (_, report) = import(&mut storage, BLOCK).unwrap();
+    assert_eq!(report.users, 0);
 }

@@ -462,8 +462,8 @@ fn the_lists_are_not_in_a_snapshot() {
     assert!(!on.take_touched().users.is_empty());
     on.apply(&CM, &deposit(ALICE, 1)).unwrap();
     off.apply(&CM, &deposit(ALICE, 1)).unwrap();
-    // Equal as states, with a list still holding a user: the same length (the maps are written in key
-    // order, so the bytes are equal too), and the encoding of the one decodes to the other.
+    // Equal as states, with a list still holding a user: the same bytes (the maps are written in key
+    // order), and the encoding of the one decodes to the other.
     assert_eq!(on, off);
     let bytes = |s: &State| {
         rise_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, s)
@@ -471,7 +471,7 @@ fn the_lists_are_not_in_a_snapshot() {
             .1
     };
     let encoded = bytes(&on);
-    assert_eq!(encoded.len(), bytes(&off).len());
+    assert!(encoded == bytes(&off), "the encodings differ");
     let (_, decoded) =
         rise_store::decode::<risex_state::state::State>(&encoded, &risex_state::reducer_version())
             .unwrap();

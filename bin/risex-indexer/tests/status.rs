@@ -241,8 +241,8 @@ fn an_account_below_zero_is_counted() {
     assert!(state == before);
 }
 
-/// A history snapshot write that fails is in the status as soon as it ends, and in the metrics: the run's report
-/// is not written by a service. Here the directory the snapshots go in is a file, so that every write fails.
+/// A history snapshot write that fails is counted in the status and rendered in the metrics, and the run's report
+/// counts it too. Here the directory the snapshots go in is a file, so that every write fails.
 #[tokio::test(start_paused = true)]
 async fn a_failed_history_snapshot_is_a_metric_and_in_the_report() {
     let dir = tempfile::tempdir().unwrap();

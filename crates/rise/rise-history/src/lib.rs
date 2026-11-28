@@ -22,11 +22,13 @@ mod apply;
 mod coverage;
 mod engine;
 mod files;
+mod fill;
 
 pub use apply::{apply_block, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
-pub use engine::{CheckVerdict, FillReport, History, StateAt};
+pub use engine::{History, StateAt};
 pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};
+pub use fill::{CheckVerdict, FillReport};
 
 /// The stops of an aborted fill, as the end of the error's text.
 fn recorded(stops: &[Stop]) -> String {

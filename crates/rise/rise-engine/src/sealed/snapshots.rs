@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use super::SealedSide;
-use crate::{host::FullFeed, options::RunReport, status::Status};
+use crate::{host::FullFeed, status::Status};
 
 /// The full set the sealed side writes beside one feed's ring: the feed, how many sealed blocks since the last
 /// write began, and the write in flight (one at a time for a ring: they share the temporary file).
@@ -106,7 +106,12 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             // one: a service has no end at which to count them, and holds a handle per interval until then.
             for write in std::mem::take(&mut self.history_writing) {
                 if write.is_finished() {
-                    reap_history(write, &mut self.report).await;
+                    reap(
+                        write,
+                        &mut self.report.history_snapshots_written,
+                        &mut self.report.history_snapshot_failures,
+                    )
+                    .await;
                 } else {
                     self.history_writing.push(write);
                 }
@@ -136,7 +141,12 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
                 return;
             }
             if let Some(write) = self.writing.take() {
-                reap(write, &mut self.report).await;
+                reap(
+                    write,
+                    &mut self.report.snapshots_written,
+                    &mut self.report.snapshot_failures,
+                )
+                .await;
             }
             self.since_snapshot = 0;
             // The copy is the price of not holding the reducer while the file is written.
@@ -239,21 +249,12 @@ fn write_history_snapshot<D: Dapp>(
     })
 }
 
-/// [`reap`] for a history snapshot write.
-pub(super) async fn reap_history<R>(task: JoinHandle<bool>, report: &mut RunReport<R>) {
+/// Takes the result of a finished snapshot write into the report's two counts. A failed write does not end the
+/// run: the snapshot before it stays, and the next interval tries again.
+pub(super) async fn reap(task: JoinHandle<bool>, written: &mut u64, failed: &mut u64) {
     if task.await.unwrap_or(false) {
-        report.history_snapshots_written += 1;
+        *written += 1;
     } else {
-        report.history_snapshot_failures += 1;
-    }
-}
-
-/// Takes the result of a finished snapshot write into the report. A failed write does not end the run:
-/// the snapshot before it stays, and the next interval tries again.
-pub(super) async fn reap<R>(task: JoinHandle<bool>, report: &mut RunReport<R>) {
-    if task.await.unwrap_or(false) {
-        report.snapshots_written += 1;
-    } else {
-        report.snapshot_failures += 1;
+        *failed += 1;
     }
 }

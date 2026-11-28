@@ -198,7 +198,12 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         drop(from);
         // Before the last write: the two would share the temporary file.
         if let Some(write) = self.writing.take() {
-            reap(write, &mut self.report).await;
+            reap(
+                write,
+                &mut self.report.snapshots_written,
+                &mut self.report.snapshot_failures,
+            )
+            .await;
         }
         for write in self
             .feed_full
@@ -209,7 +214,12 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
             drop(write.await);
         }
         for write in self.history_writing {
-            reap_history(write, &mut self.report).await;
+            reap(
+                write,
+                &mut self.report.history_snapshots_written,
+                &mut self.report.history_snapshot_failures,
+            )
+            .await;
         }
         self.report.snapshot_copy = self.snapshot_copy.summary();
         self.report.reducer_errors = self.reported.errors;
@@ -340,4 +350,4 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
 
 mod snapshots;
 
-use snapshots::{FeedFull, reap, reap_history};
+use snapshots::{FeedFull, reap};

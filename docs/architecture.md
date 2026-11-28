@@ -127,7 +127,7 @@ these over HTTP through `risex-api`, exact or refused.
 
 | State | Lives in | Lost on a restart? |
 |---|---|---|
-| Sealed state | the sealed side; `state.snap` every 600 blocks and at the end of a run that did not stop on a cause or go on past one (exits 0, 1 and 3) | no: the snapshot or the log's history restores it |
+| Sealed state | the sealed side; `state.snap` every 600 blocks and at the end of a run that ended normally, not on a cause and not condemned (exits 0, 1 and 3; a process error writes none) | no: the snapshot or the log's history restores it |
 | Pending state, what a plugin noted; what a worker holds, the executor's in-flight keys, the alert sink | the pending thread, workers, consumers | yes: the sealed state again, then the shreds; workers rebuild from `full` and the frames |
 | Event log, anchors, history snapshots, stops; the derived index | `log/` on the data volume | no |
 | Feed ring and its full set | files on a memory volume | no; the next run replaces them |

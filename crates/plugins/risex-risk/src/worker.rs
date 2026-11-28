@@ -66,8 +66,8 @@ pub struct Shard {
     /// The thresholds of the wake filter, when it is on.
     wake: Option<Wake>,
     scratch: Vec<UnitVerdict>,
-    /// The accounts the last commit rechecked that have a unit that is not healthy, or had one, and, in
-    /// `checked_units[from..to]`, the verdicts of each one's units.
+    /// The accounts the last commit that followed a frame rechecked that have a unit that is not healthy, or had
+    /// one, and, in `checked_units[from..to]`, the verdicts of each one's units.
     checked: Vec<(u32, usize, usize)>,
     checked_units: Vec<UnitVerdict>,
     /// Whether the two lists above are kept. Only a reader of [`Shard::rechecked`] pays for them.
@@ -171,8 +171,9 @@ impl Shard {
         self.table.bookless().collect()
     }
 
-    /// Empty unless the shard was made with [`Shard::keep_rechecked`]. The accounts the last commit rechecked that
-    /// have a unit that is not healthy, or had one, each with the verdicts of its units as the check found them
+    /// Empty unless the shard was made with [`Shard::keep_rechecked`]. The accounts the last commit that followed a
+    /// frame rechecked (a commit that follows none rechecks nothing and empties the list) that have a unit that is
+    /// not healthy, or had one, each with the verdicts of its units as the check found them
     /// (the Cross unit of an account that was never reported is not among them while a market has no book), in
     /// ascending user id. An account with every unit healthy before and after has
     /// no balance below zero before or after (a healthy unit has `balance >= margin >= 0`), so a reader of balances

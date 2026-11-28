@@ -34,6 +34,7 @@ mod json;
 mod ranges;
 mod set;
 mod source;
+mod state;
 mod stored;
 mod tail;
 mod work;

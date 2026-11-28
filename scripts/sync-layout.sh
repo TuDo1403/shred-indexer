@@ -8,11 +8,22 @@
 #
 # usage: scripts/sync-layout.sh <path-to-risex-contracts> [source label]
 #
-# The tree does not have to be a git checkout: pass a label (a tag, say) when it is an extracted archive.
+# The first word of audit/layout/SOURCE must be the release tag: `Layout::source()` is that word, and the `layout`
+# of a `[[version]]` in config/versions.toml names it, so a commit hash there matches no entry. Without a label the
+# script writes `<tag> (<short hash>)` of the tag that points at the contracts' HEAD and fails if none does. The
+# tree does not have to be a git checkout: pass the label, `v0.1.31 (2b7ec7d84)`, when it is an extracted archive.
 set -euo pipefail
 
 contracts="$(cd "${1:?usage: sync-layout.sh <path-to-risex-contracts>}" && pwd)"
 dir="$(cd "$(dirname "$0")/.." && pwd)/audit/layout"
+# Resolved before anything is written, so a missing tag leaves the old layout and its SOURCE together.
+if [ -n "${2:-}" ]; then
+  source="$2"
+else
+  tag="$(git -C "$contracts" describe --tags --exact-match HEAD)" ||
+    { echo "sync-layout: no tag points at HEAD of $contracts: pass the release tag as the label" >&2; exit 1; }
+  source="$tag ($(git -C "$contracts" rev-parse --short=9 HEAD))"
+fi
 mkdir -p "$dir/harness"
 
 {
@@ -70,5 +81,5 @@ done > "$dir/namespaces.txt"
 } > "$dir/harness/Harness.sol"
 
 forge inspect --root "$dir" Harness storageLayout --json > "$dir/layout.json"
-echo "${2:-$(git -C "$contracts" rev-parse HEAD)}" > "$dir/SOURCE"
+echo "$source" > "$dir/SOURCE"
 echo "wrote layout for $(wc -l < "$dir/namespaces.txt" | tr -d ' ') namespaces, $(jq '.types | length' "$dir/layout.json") types"

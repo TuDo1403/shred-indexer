@@ -727,6 +727,49 @@ impl Tap<u64> for Starts {
     }
 }
 
+/// A tap with a file, as the feed's ring is.
+struct Filed;
+
+impl Tap<u64> for Filed {
+    fn frame(&mut self, _frame: &Frame<u64>) {}
+    fn block_starts(&mut self, _block: u64, _doubt: Option<At>) {}
+    fn written(&self) -> Written {
+        Written::default()
+    }
+    fn file(&self) -> Option<(&std::path::Path, u64)> {
+        Some((Path::new("ring"), 1))
+    }
+}
+
+/// The feed's counters are one set for the run, so a second plugin with a tap would overwrite the first's: the
+/// host refuses to start.
+#[test]
+fn a_second_slot_with_a_tap_is_refused() {
+    let toy = || Toy::<true> {
+        touched: false,
+        seen: Seen::default(),
+    };
+    let tapped = || {
+        Box::new(Slot::<Counter, _>::new(toy(), options(1)).with_tap(Box::new(Filed)))
+            as Box<dyn rise_engine::host::Hosted<Counter>>
+    };
+    let options = HostOptions {
+        batch: 1,
+        effects: None,
+        block: 0,
+        lossless: false,
+        partition: Partition::default(),
+    };
+    let mut dapp = Counter::new(0);
+    Host::start(vec![tapped()], &options, &mut dapp)
+        .unwrap()
+        .finish();
+    let error = Host::start(vec![tapped(), tapped()], &options, &mut dapp)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("tap"), "{error}");
+}
+
 /// A tap is told of a block once, when it is above every one so far: not for each transaction, and not for a
 /// block pending sees again after a rollback.
 #[test]

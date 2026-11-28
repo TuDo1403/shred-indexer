@@ -352,12 +352,21 @@ pub struct Host<D: Dapp> {
 }
 
 impl<D: Dapp> Host<D> {
-    /// Turns reporting on in `d` (the pending copy) and starts the plugins with everything it holds.
+    /// Turns reporting on in `d` (the pending copy) and starts the plugins with everything it holds. At most one
+    /// plugin may have a tap: [`Live`] keeps one set of feed counters, which every slot's `sync` overwrites.
     pub fn start(
         mut plugins: Vec<Box<dyn Hosted<D>>>,
         options: &HostOptions,
         d: &mut D,
     ) -> eyre::Result<Self> {
+        eyre::ensure!(
+            plugins
+                .iter()
+                .filter(|plugin| plugin.feed().is_some())
+                .count()
+                <= 1,
+            "more than one plugin has a tap: the feed's counters are one set for the run"
+        );
         // The verdict ring, once: as deep as the deepest worker queue (see `verdict`).
         let deepest = plugins.iter().map(|p| p.worker_queue()).max().unwrap_or(0);
         let live = Arc::new(Live {

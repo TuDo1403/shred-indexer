@@ -42,20 +42,18 @@ pub fn snapshot_path(dir: &Path, block: u64) -> PathBuf {
     snapshots_dir(dir).join(format!("{block}.snap.zst"))
 }
 
-/// The blocks that have a history snapshot file in `dir`, ascending: the files are counted by name, not read.
+/// The blocks that have a history snapshot file in `dir`, ascending: the files are counted by name, not read. Only
+/// the name [`snapshot_path`] gives a block counts: `007.snap.zst` and `+7.snap.zst` parse as 7 but are not its file.
 pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
     let Ok(entries) = fs::read_dir(snapshots_dir(dir)) else {
         return Vec::new();
     };
     let mut blocks: Vec<u64> = entries
         .filter_map(|entry| {
-            entry
-                .ok()?
-                .file_name()
-                .to_str()?
-                .strip_suffix(".snap.zst")?
-                .parse()
-                .ok()
+            let name = entry.ok()?.file_name();
+            let stem = name.to_str()?.strip_suffix(".snap.zst")?;
+            let block: u64 = stem.parse().ok()?;
+            (stem == block.to_string()).then_some(block)
         })
         .collect();
     blocks.sort_unstable();

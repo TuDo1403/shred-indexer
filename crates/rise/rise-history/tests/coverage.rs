@@ -178,3 +178,31 @@ fn two_names_for_one_anchor_are_one_anchor() {
     fs::write(dir.path().join("anchors/007.snap"), b"").unwrap();
     assert_eq!(Coverage::load(dir.path()).unwrap().anchors(), [7]);
 }
+
+/// A snapshot is listed under the one name `snapshot_path` gives it: `007.snap.zst` and `+7.snap.zst` parse as 7
+/// but are not block 7's file, so a caller that sizes or reads what is listed never looks for a file that is not there.
+#[test]
+fn a_stray_snapshot_name_that_parses_as_a_block_is_not_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("snapshots")).unwrap();
+    for name in [
+        "150.snap.zst",
+        "7.snap.zst",
+        "007.snap.zst",
+        "+7.snap.zst",
+        "x.snap.zst",
+        "150.snap.zst.tmp",
+        "checked.json",
+    ] {
+        fs::write(dir.path().join("snapshots").join(name), b"").unwrap();
+    }
+    let listed = rise_history::snapshot_blocks(dir.path());
+    assert_eq!(listed, [7, 150]);
+    for block in listed {
+        assert!(rise_history::snapshot_path(dir.path(), block).exists());
+    }
+    let only_stray = tempfile::tempdir().unwrap();
+    fs::create_dir(only_stray.path().join("snapshots")).unwrap();
+    fs::write(only_stray.path().join("snapshots/007.snap.zst"), b"").unwrap();
+    assert!(rise_history::snapshot_blocks(only_stray.path()).is_empty());
+}

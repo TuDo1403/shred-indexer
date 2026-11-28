@@ -154,10 +154,12 @@ impl Exact {
     }
 
     /// Gives up on the reducer's open marks: they stay marked in the state, are counted in `unpatched`, and the
-    /// list is emptied. For a caller that could not get the words to settle them with.
+    /// list is emptied. For a caller that could not get the words to settle them with. Their gaps go too: the
+    /// chain's word may have moved in the words lost, so they are no prior for a later mark of the account.
     pub fn give_up(&mut self, reducer: &mut Risex) {
         self.unpatched += reducer.open.len() as u64;
         reducer.open.clear();
+        reducer.open_gaps.clear();
     }
 
     /// Settles the reducer's open marks from `words`, and empties the list. A mark that could not be settled
@@ -406,6 +408,26 @@ mod tests {
         r.open_gaps.push((MARKET, USER, Gaps { bid: 5, ask: 7 }));
         exact.patch(&mut r, &std::collections::HashMap::new());
         assert_eq!(r.state.gaps(MARKET, USER), Some(Gaps { bid: 5, ask: 7 }));
+    }
+
+    /// Marks given up on are not settled, so the gaps held before them are no prior for a later mark: the chain's
+    /// word may have moved in the shred whose words were lost. The later mark of the account is left and counted.
+    #[test]
+    fn a_giving_up_does_not_leave_its_gaps_for_the_next_mark() {
+        let mut exact = exact();
+        let mut r = reducer(&[Inexact::RestingGap]);
+        r.open_gaps.push((MARKET, USER, Gaps { bid: 3, ask: 4 }));
+        exact.give_up(&mut r);
+        assert!(r.open.is_empty());
+        assert_eq!(exact.unpatched, 1);
+        // The account is marked again in the same block, and this shred does not list the gaps word.
+        r.open = vec![(MARKET, USER, Inexact::RestingGap)];
+        exact.patch(&mut r, &std::collections::HashMap::new());
+        assert_eq!(r.state.gaps(MARKET, USER), None);
+        assert_eq!(
+            (exact.patched, exact.unpatched, exact.from_prior),
+            (0, 2, 0)
+        );
     }
 
     #[test]

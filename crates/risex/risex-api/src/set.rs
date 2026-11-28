@@ -46,7 +46,8 @@ impl Set {
     /// it: other sealed segments (the writer seals by writing the sealed file and then removing the open one, so
     /// a set that names the open file finds it gone), or index coverage this set was loaded under and the index
     /// lost (a builder of another version drops its tables, and a request that planned under them fails its
-    /// check; `txh` drops with `acct`). A failure neither explains, a damaged file, is not behind.
+    /// check; `txh` drops with `acct`). A failure neither explains, a damaged file, is not behind. Nor is a drop
+    /// under a set loaded with empty `acct` coverage: it has none to lose, so that failure is returned, not retried.
     pub(crate) fn behind(&self, (sealed, indexed): &Now) -> bool {
         self.sealed != *sealed || !subtract(&self.pending_under, indexed).is_empty()
     }

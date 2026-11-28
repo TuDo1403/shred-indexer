@@ -28,7 +28,7 @@ use rise_engine::{
 use rise_log::LogHandle;
 use rise_source::{Block, BlockSource, SourceError, TxLogs, shred::Shred};
 use risex_abi::RisexEvents::WithdrawnCollateral;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
 use tokio::sync::Notify;
 
@@ -40,7 +40,7 @@ const HANG: Duration = Duration::from_secs(10);
 /// No block here opens a market: the order book is never asked.
 struct NoBook;
 
-impl BookConfigs for NoBook {
+impl NodeReads for NoBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no order book here"))
     }

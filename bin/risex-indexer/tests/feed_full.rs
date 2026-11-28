@@ -20,14 +20,14 @@ use rise_feed::{
 };
 use rise_plugin::At;
 use rise_source::Block;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
 use risex_risk::{RING_ID, RiskItem};
 
 struct NoGrids;
 
-impl BookConfigs for NoGrids {
+impl NodeReads for NoGrids {
     async fn book_config(&self, _: u16, _: alloy::primitives::B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no market was opened"))
     }

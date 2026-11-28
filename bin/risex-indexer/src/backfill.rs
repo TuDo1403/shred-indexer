@@ -26,7 +26,7 @@ use tracing::{info, warn};
 
 use risex_config::{Version, Versions};
 
-use crate::{glue::BookConfigs, grid::confirm_grid};
+use crate::{glue::NodeReads, grid::confirm_grid};
 
 /// What the fetch pass is told.
 #[derive(Debug, Clone)]
@@ -342,7 +342,7 @@ pub async fn replay<B>(
     books: B,
 ) -> eyre::Result<ReplayReport>
 where
-    B: BookConfigs + Send + 'static,
+    B: NodeReads + Send + 'static,
 {
     let began = Instant::now();
     let handle = tokio::runtime::Handle::current();

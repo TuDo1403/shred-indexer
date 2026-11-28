@@ -17,7 +17,7 @@ use rise_engine::{
     status::Status,
 };
 use rise_source::shred::StreamStats;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::{
     glue::{check_accounts, marks},
     start::choose_start,
@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 
 struct NoBook;
 
-impl BookConfigs for NoBook {
+impl NodeReads for NoBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         pending().await
     }

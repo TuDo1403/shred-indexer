@@ -3,8 +3,8 @@
 
 use alloy::providers::{Provider, RootProvider};
 use risex_config::Emitters;
-use risex_indexer::books::OrderBook;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::books::RpcNode;
+use risex_indexer::glue::NodeReads;
 
 /// Market 1's stored grid, read at a recent block's hash. Needs the network: run with `--ignored`.
 #[tokio::test]
@@ -21,7 +21,7 @@ async fn mainnet_grid_of_market_1_is_read_by_block_hash() {
         .await
         .unwrap()
         .unwrap();
-    let books = OrderBook {
+    let books = RpcNode {
         provider,
         orders_manager: emitters.address("orders_manager").unwrap(),
         perps_manager: emitters.address("perps_manager").unwrap(),

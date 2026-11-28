@@ -17,7 +17,7 @@ use rise_plugin::{At, Dapp};
 use rise_source::TxLogs;
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
-use risex_indexer::{glue::BookConfigs, monitor::MonitorOptions};
+use risex_indexer::{glue::NodeReads, monitor::MonitorOptions};
 use risex_state::state::{Contracts, State};
 
 const ALICE: Address = Address::repeat_byte(0xaa);
@@ -41,7 +41,7 @@ const fn contracts() -> Contracts {
 
 struct NoBook;
 
-impl BookConfigs for NoBook {
+impl NodeReads for NoBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no order book here"))
     }

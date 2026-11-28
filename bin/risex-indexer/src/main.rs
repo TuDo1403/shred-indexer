@@ -30,7 +30,7 @@ use rise_source::{
 };
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
-    books::OrderBook,
+    books::RpcNode,
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
     monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
@@ -414,7 +414,7 @@ async fn starting_state(
 struct Ctx {
     paths: rise_engine::run::RunPaths,
     emitters: Emitters,
-    books: OrderBook,
+    books: RpcNode,
 }
 
 /// One live run from `start`: the event log's writer, the shred stream, the run, and the stream's end. `status`
@@ -530,7 +530,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let _locks = paths.lock()?;
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let contracts = emitters.contracts()?;
-    let books = OrderBook {
+    let books = RpcNode {
         provider,
         orders_manager: contracts.orders_manager,
         perps_manager: contracts.perps_manager,

@@ -18,7 +18,7 @@ use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_indexer::backfill::replay;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
     TxLogs {
@@ -94,7 +94,7 @@ struct Grids {
     calls: Arc<Mutex<Vec<(u16, B256)>>>,
 }
 
-impl BookConfigs for Grids {
+impl NodeReads for Grids {
     async fn book_config(&self, market: u16, block: B256) -> eyre::Result<(u64, u64)> {
         self.calls.lock().unwrap().push((market, block));
         Ok(self.answer)
@@ -104,7 +104,7 @@ impl BookConfigs for Grids {
 /// A node that does not answer: the grid cannot be compared, which says nothing of the chain.
 struct Down;
 
-impl BookConfigs for Down {
+impl NodeReads for Down {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("connection refused"))
     }

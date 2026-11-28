@@ -29,7 +29,7 @@ use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
 use risex_config::{Emitters, Versions};
 use risex_dapp::Risex;
 use risex_indexer::{
-    glue::{BookConfigs, RisexGlue},
+    glue::{NodeReads, RisexGlue},
     monitor::MonitorOptions,
     start::{Start, choose_start},
 };
@@ -184,7 +184,7 @@ pub async fn run_from_logged(
     source: impl BlockSource + Send + 'static,
     shreds: Vec<Shred>,
     options: &RunOptions,
-    glue: RisexGlue<impl BookConfigs + Send + Sync + 'static>,
+    glue: RisexGlue<impl NodeReads + Send + Sync + 'static>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
@@ -224,7 +224,7 @@ pub async fn run_started(
     source: impl BlockSource + Send + 'static,
     shreds: Vec<Shred>,
     options: &RunOptions,
-    glue: RisexGlue<impl BookConfigs + Send + Sync + 'static>,
+    glue: RisexGlue<impl NodeReads + Send + Sync + 'static>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
     log: Option<LogHandle>,
@@ -395,7 +395,7 @@ pub fn written(dir: &Path) -> State {
 #[derive(Clone, Copy)]
 pub struct SlowBook(pub Duration);
 
-impl BookConfigs for SlowBook {
+impl NodeReads for SlowBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         tokio::time::sleep(self.0).await;
         Ok((5, 6))

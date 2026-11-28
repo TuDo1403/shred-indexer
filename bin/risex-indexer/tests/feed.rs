@@ -19,7 +19,7 @@ use rise_engine::run::{OnError, RunOptions};
 use rise_feed::{Mirror, Step};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
 use risex_risk::{RING_ID, mirror_worker};
@@ -73,7 +73,7 @@ fn blocks(count: u8) -> Vec<Block> {
 
 struct NoGrids;
 
-impl BookConfigs for NoGrids {
+impl NodeReads for NoGrids {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no market was opened"))
     }

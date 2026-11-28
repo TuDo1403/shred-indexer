@@ -27,7 +27,7 @@ use common::{
 use rise_engine::run::{OnError, RunOptions, run};
 use rise_source::{Block, TxLogs, shred::StreamItem};
 use risex_abi::RisexEvents::WithdrawnCollateral;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
 use risex_indexer::start::choose_start;
 use tokio::sync::mpsc;
@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 /// An order book that disagrees with the grid every market opens on.
 struct OtherGrid;
 
-impl BookConfigs for OtherGrid {
+impl NodeReads for OtherGrid {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Ok((7, 8))
     }
@@ -233,7 +233,7 @@ fn blocks_past_an_error() -> Vec<Block> {
 
 async fn continue_past(
     blocks: Vec<Block>,
-    grids: impl BookConfigs + Send + Sync + 'static,
+    grids: impl NodeReads + Send + Sync + 'static,
 ) -> (Vec<serde_json::Value>, u64) {
     let dir = tempfile::tempdir().unwrap();
     let source = common::VecSource {

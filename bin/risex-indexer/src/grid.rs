@@ -4,7 +4,7 @@ use alloy::primitives::B256;
 use rise_history::CheckVerdict;
 use tracing::warn;
 
-use crate::glue::BookConfigs;
+use crate::glue::NodeReads;
 use rise_engine::drive::FETCH_TIMEOUT;
 
 /// Attempts of a call to the node before it counts as unanswered.
@@ -53,7 +53,7 @@ pub(crate) async fn retry_bounded<T, Fut: Future<Output = eyre::Result<T>>>(
 /// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3). The node not
 /// answering is an `Abort`, not a `Stop`: it says nothing of the grid.
 pub(crate) async fn confirm_grid(
-    books: &impl BookConfigs,
+    books: &impl NodeReads,
     market: u16,
     grid: (u64, u64),
     block: B256,

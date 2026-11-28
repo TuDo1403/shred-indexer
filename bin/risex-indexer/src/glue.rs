@@ -49,8 +49,8 @@ const UNKNOWN: (&str, &str) = (
     "Accounts whose risk verdict is unknown in that same state.",
 );
 
-/// The one chain read a run makes besides blocks.
-pub trait BookConfigs {
+/// What a run reads from the node besides blocks, each at the block's hash: the order book's grid and storage words.
+pub trait NodeReads {
     /// `(step size, step price)` the order book stores for the perps `market`, at the block with hash
     /// `block` (`getBookConfig`).
     fn book_config(
@@ -301,7 +301,7 @@ impl<B> RisexGlue<B> {
     }
 }
 
-impl<B: BookConfigs + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
+impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     type Report = RisexReport;
 
     fn begin(&self, pending: &mut Risex, sealed: &Risex) -> eyre::Result<Option<Plugins<Risex>>> {

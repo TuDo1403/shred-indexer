@@ -17,7 +17,7 @@ use rise_engine::run::{OnError, RunOptions, RunPaths};
 use rise_order::{Follower, Orderer};
 use rise_source::{Block, TxLogs, shred::Shred};
 use risex_dapp::Risex;
-use risex_indexer::{glue::BookConfigs, start::choose_start};
+use risex_indexer::{glue::NodeReads, start::choose_start};
 
 /// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid
 /// check is given, so the first attempt confirms the grid.
@@ -353,7 +353,7 @@ async fn a_stop_cause_with_a_silent_chain_ends_the_run_at_once() {
 /// An order book that panics: the sealed side's grid check of a new market breaks.
 struct PanicBook;
 
-impl BookConfigs for PanicBook {
+impl NodeReads for PanicBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         panic!("the order book client broke")
     }

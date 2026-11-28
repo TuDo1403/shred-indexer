@@ -15,12 +15,12 @@ use common::{
     with_snapshot_block,
 };
 use rise_engine::run::write_report_file;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
 
 struct NoBook;
 
-impl BookConfigs for NoBook {
+impl NodeReads for NoBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         pending().await
     }

@@ -28,7 +28,7 @@ use rise_source::{Block, BlockSource, SourceError};
 use risex_dapp::{Risex, history::LABELS};
 use risex_import::state::ImportReport;
 use risex_index::INDEX_DIR;
-use risex_indexer::glue::BookConfigs;
+use risex_indexer::glue::NodeReads;
 use risex_indexer::{
     import::{ImportAt, save_and_start},
     start::Start,
@@ -176,7 +176,7 @@ fn the_budget_survives_the_process_and_a_damaged_file_is_an_error() {
 
 struct NoGrids;
 
-impl BookConfigs for NoGrids {
+impl NodeReads for NoGrids {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no market was opened"))
     }

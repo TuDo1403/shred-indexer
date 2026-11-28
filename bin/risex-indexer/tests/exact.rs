@@ -30,7 +30,7 @@ use rise_source::{
 };
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_config::Emitters;
-use risex_indexer::glue::{BookConfigs, ExactFiles, RisexGlue};
+use risex_indexer::glue::{ExactFiles, NodeReads, RisexGlue};
 use risex_indexer::start::choose_start;
 use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
 use risex_state::{
@@ -62,7 +62,7 @@ impl Chain {
     }
 }
 
-impl BookConfigs for Chain {
+impl NodeReads for Chain {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         Err(eyre::eyre!("no market is opened"))
     }

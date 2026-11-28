@@ -403,7 +403,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         () = rise_engine::service::counted(signals.clone(), 1) => return Ok(0),
     };
     let contracts = emitters.contracts()?;
-    let books = crate::OrderBook {
+    let books = crate::RpcNode {
         provider,
         orders_manager: contracts.orders_manager,
         perps_manager: contracts.perps_manager,

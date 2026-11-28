@@ -1,4 +1,4 @@
-//! The order book's stored grid, read from the node: the one chain read a run makes besides blocks.
+//! The node's answers a run reads besides blocks: the order book's stored grid and storage words, at a block's hash.
 
 use alloy::{
     primitives::{Address, B256, Bytes, U256},
@@ -8,7 +8,7 @@ use alloy::{
 use eyre::WrapErr;
 use serde_json::json;
 
-use crate::glue::BookConfigs;
+use crate::glue::NodeReads;
 
 alloy::sol! {
     struct BookConfig {
@@ -18,9 +18,9 @@ alloy::sol! {
     function getBookConfig(address protocol, uint16 marketId) external view returns (BookConfig memory);
 }
 
-/// The orders manager's `getBookConfig`, for the perps protocol.
+/// The node over RPC: the orders manager's `getBookConfig` for the perps protocol, and `eth_getStorageAt`.
 #[derive(Debug, Clone)]
-pub struct OrderBook {
+pub struct RpcNode {
     /// The node.
     pub provider: RootProvider,
     /// The contract that stores the grids.
@@ -29,7 +29,7 @@ pub struct OrderBook {
     pub perps_manager: Address,
 }
 
-impl BookConfigs for OrderBook {
+impl NodeReads for RpcNode {
     async fn book_config(&self, market: u16, block: B256) -> eyre::Result<(u64, u64)> {
         let call = getBookConfigCall {
             protocol: self.perps_manager,

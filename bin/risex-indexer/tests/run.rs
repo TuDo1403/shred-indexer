@@ -22,7 +22,7 @@ use rise_log::LogHandle;
 use rise_order::{Cause, Follower, Ordered};
 use rise_source::{Block, BlockSource, TxLogs};
 use risex_dapp::Risex;
-use risex_indexer::glue::{BookConfigs, RisexGlue};
+use risex_indexer::glue::{NodeReads, RisexGlue};
 use risex_indexer::start::{Start, choose_start};
 use risex_state::state::State;
 
@@ -184,7 +184,7 @@ impl Grids {
     }
 }
 
-impl BookConfigs for Grids {
+impl NodeReads for Grids {
     async fn book_config(&self, market: u16, block: B256) -> eyre::Result<(u64, u64)> {
         self.calls.lock().unwrap().push((market, block));
         self.answer.clone().map_err(|e| eyre::eyre!(e))
@@ -198,7 +198,7 @@ async fn run_from(
     source: impl BlockSource + Send + 'static,
     shreds: Vec<rise_source::shred::Shred>,
     options: &RunOptions,
-    glue: RisexGlue<impl BookConfigs + Send + Sync + 'static>,
+    glue: RisexGlue<impl NodeReads + Send + Sync + 'static>,
     stop: impl Future<Output = ()>,
     hurry: impl Future<Output = ()>,
 ) -> eyre::Result<RunReport> {
@@ -1177,7 +1177,7 @@ fn error_rows_are_capped() {
 /// An order book that takes the call and never answers.
 struct SilentBook;
 
-impl BookConfigs for SilentBook {
+impl NodeReads for SilentBook {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         pending().await
     }
@@ -1219,7 +1219,7 @@ struct HangsOnce {
     grid: (u64, u64),
 }
 
-impl BookConfigs for HangsOnce {
+impl NodeReads for HangsOnce {
     async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
         if self.asked.swap(true, std::sync::atomic::Ordering::Relaxed) {
             Ok(self.grid)

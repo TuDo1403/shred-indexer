@@ -7,7 +7,7 @@ use clap::Args;
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
 use risex_config::Versions;
-use risex_indexer::books::OrderBook;
+use risex_indexer::books::RpcNode;
 use url::Url;
 
 use crate::{emit_report, provider_of, signals};
@@ -76,7 +76,7 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     if args.replay {
         let contracts = emitters.contracts()?;
         let perps_manager = contracts.perps_manager;
-        let books = OrderBook {
+        let books = RpcNode {
             provider,
             orders_manager: contracts.orders_manager,
             perps_manager,

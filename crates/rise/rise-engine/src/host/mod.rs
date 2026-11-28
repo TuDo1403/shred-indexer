@@ -119,7 +119,7 @@ pub struct Cx {
     pub suspect: Option<At>,
 }
 
-/// What a plugin's run came to, built by [`Hosted::finish`].
+/// What a plugin's run came to, built by [`crate::host::Hosted::finish`].
 #[derive(Debug, Default)]
 pub struct Totals {
     pub(super) report: HostReport,
@@ -308,7 +308,7 @@ pub struct HostReport {
     pub feed_lost: u64,
     /// Each plugin's extract time.
     pub plugins: Vec<PluginReport>,
-    /// What the plugins say of themselves (see [`Slot::with_figures`]), beside the host's own.
+    /// What the plugins say of themselves (see [`crate::host::Slot::with_figures`]), beside the host's own.
     #[serde(flatten)]
     pub figures: BTreeMap<String, serde_json::Value>,
 }

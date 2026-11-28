@@ -1,3 +1,6 @@
+//! What a run of the host reports: what each plugin's extract cost, what the workers and consumers did, and
+//! the totals the plugins add into when they finish.
+
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Serialize;

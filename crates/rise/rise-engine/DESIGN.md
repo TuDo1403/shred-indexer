@@ -23,7 +23,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 | `src/phase.rs` | `Phase` and `Event` (one transition function), `PhaseCell` (the shared value), `Exit` (the 0/1/2/3 table). |
 | `src/options.rs` | `RunPaths`, `OnError`, `RunOptions`, `RunReport<R>`: the dapp's report `R` is flattened and read through `Deref`. |
 | `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the host's counters; `Trust`; `Histogram`. |
-| `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers; `effects.rs`, `executor.rs`, `alerts.rs`: the dry-run executor and the alert sink the consumers share. |
+| `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers; `effects.rs`, `executor.rs`, `alerts.rs`: the dry-run executor and the alert sink the consumers share; `report.rs`: `HostReport`, `Totals`. |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
 | `src/start.rs`, `recovery.rs`, `service.rs`, `replay.rs` | The start state (own snapshot or the log's; `locate` also says when a state was refused only for another reducer's, `OtherReducer`, which `serve` imports again on); the budget of re-imports; the service loop; `replay`: the plugins over a range of the log, which it only reads. |
 | `src/status.rs`, `metrics.rs`, `serve.rs` | The run's figures, their Prometheus text, the listener. |

@@ -262,7 +262,7 @@ snapshot, and `/healthz` says `starting`.
 | `SnapshotFailures` (1 m) | disk space | none |
 | `PluginWorkerDead` (1 m, a page) | `plugin_dead_total{plugin}` in section 8: which plugin; the log line `a plugin worker died` names the worker | none: a worker dies only while running. It stays firing until a restart, as `/healthz` stays 503 |
 | `MonitorOverflows` (5 m), `MonitorDead` (1 m) | risk's: its consumer and shard queues; shard count. Other plugins' drops are on the dashboard by `plugin`, with no alert | the catch-up does not feed the monitor |
-| `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning |
+| `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning. With `PARTITION` replicas each raise the same alert; the rules take the maximum per `name`, `subject` and `severity`, so it is one alert |
 | `MarketWithoutMark` (1 m) | the oracle publisher for that market | marks are of the snapshot's block time until the first block applies; observed 0 at start |
 | `AccountsNegativeEquity` (5 m) | `out/verdicts.jsonl`; bad debt or a state error | 0 until the first check |
 | `AccountCheckOld` (5 m) | periodic snapshots: `snapshot_failures_total`, `--snapshot-every` | needs 30 m of uptime |

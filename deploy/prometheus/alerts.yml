@@ -95,15 +95,17 @@ groups:
           severity: page
         annotations:
           summary: "A worker of plugin {{ $labels.plugin }} died and the run goes on without it: its keys are no longer followed. Restart the process (every worker is rebuilt from the state); docs/operations.md section 8, `plugin_dead_total`."
+      # One series for each replica (`PARTITION`): a plugin with only `Route::All` records runs in full on every replica
+      # and raises the same alert in each (docs/operations.md section 17), so the rules merge them by `max`.
       - alert: PluginAlertPage
-        expr: shred_indexer_alert{severity="Page"} == 1
+        expr: max by (name, subject, severity) (shred_indexer_alert{severity="Page"}) == 1
         for: 1m
         labels:
           severity: page
         annotations:
           summary: "Plugin alert {{ $labels.name }} is on for subject {{ $labels.subject }}, at page severity: the last line for it in out/alerts.jsonl has the value; docs/operations.md section 2 (`PLUGINS__ENABLED`) says what the subject is."
       - alert: PluginAlertWarn
-        expr: shred_indexer_alert{severity="Warn"} == 1
+        expr: max by (name, subject, severity) (shred_indexer_alert{severity="Warn"}) == 1
         for: 5m
         labels:
           severity: warning

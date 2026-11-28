@@ -363,6 +363,30 @@ async fn a_request_over_its_time_is_504() {
     assert_eq!(reply.json()["error"], json!("timeout"));
 }
 
+/// The caller gives up on the read, which goes on and ends in `Timeout` itself: one request, one count.
+#[tokio::test]
+async fn a_request_that_ran_out_of_time_is_counted_once() {
+    let s = Service::start(
+        Limits {
+            request_timeout: Duration::ZERO,
+            ..Limits::default()
+        },
+        ApiConfig::default(),
+    )
+    .await;
+    assert_eq!(s.get("/v1/accounts/9/txs").await.code, 504);
+    // The read counts its request when it ends, after the reply; wait for that.
+    for _ in 0..500 {
+        let counts = s.source.status().unwrap().counts;
+        if counts.contains_key("requests.account_txs") {
+            assert_eq!(counts["errors.timeout"], 1, "{counts:?}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the read never ended");
+}
+
 #[tokio::test]
 async fn a_malformed_id_cursor_range_or_query_is_400() {
     let s = Service::default().await;

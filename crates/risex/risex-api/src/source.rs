@@ -213,16 +213,22 @@ impl Source {
         .ok_or(ApiError::Busy)
     }
 
-    /// Counts a request for `endpoint` and, if it failed, its error code.
+    /// Counts a request for `endpoint` and, if it failed, its error code, but not a `Timeout`: the caller that
+    /// answers counts that ([`Self::count_error`]), and it may have given up on this question already and
+    /// counted it.
     ///
     /// # Errors
     /// Returns `result` unchanged.
     fn counted<T>(&self, endpoint: &str, result: Result<T, ApiError>) -> Result<T, ApiError> {
-        self.count(endpoint, result.as_ref().err().map(ApiError::code));
+        let failed = result
+            .as_ref()
+            .err()
+            .filter(|e| !matches!(e, ApiError::Timeout));
+        self.count(endpoint, failed.map(ApiError::code));
         result
     }
 
-    /// Counts an error that no question returned, such as a request that ran out of time in the caller.
+    /// Counts an error that is counted where the answer is made, such as a request that ran out of time.
     pub fn count_error(&self, code: &str) {
         if let Ok(mut counts) = self.shared.counts.lock() {
             *counts.entry(format!("errors.{code}")).or_default() += 1;

@@ -275,21 +275,26 @@ fn point(query: &str) -> Result<Point, ApiError> {
 }
 
 /// Runs a read on the blocking pool, and gives up on it when the request's time is over (the read checks the
-/// clock itself before each segment, so it ends soon after).
+/// clock itself before each segment, so it ends soon after). A request that ends in `Timeout`, whoever noticed,
+/// is counted here, once: the source does not count a `Timeout` itself.
 async fn read<T: Send + 'static>(
     source: &Arc<Source>,
     timeout: Duration,
     work: impl FnOnce(&Source) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     let runner = Arc::clone(source);
-    match tokio::time::timeout(timeout, tokio::task::spawn_blocking(move || work(&runner))).await {
-        Ok(Ok(result)) => result,
-        Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
-        Err(_) => {
-            source.count_error("timeout");
-            Err(ApiError::Timeout)
-        }
+    let result =
+        match tokio::time::timeout(timeout, tokio::task::spawn_blocking(move || work(&runner)))
+            .await
+        {
+            Ok(Ok(result)) => result,
+            Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
+            Err(_) => Err(ApiError::Timeout),
+        };
+    if matches!(result, Err(ApiError::Timeout)) {
+        source.count_error("timeout");
     }
+    result
 }
 
 /// The answer to one request line.

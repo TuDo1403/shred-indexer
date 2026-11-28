@@ -117,8 +117,9 @@ cargo bench --workspace --no-run     # the benchmarks compile; drop --no-run to 
 
 ## Checks
 
-`.github/workflows/ci.yml` runs the commands above but the release build (`cargo bench --no-run` compiles the
-benchmarks, not the three binaries) on every push to `main` and every pull request, and also
+`.github/workflows/ci.yml` runs the commands above on every push to `main` and every pull request, except
+`cargo build --release`: its `cargo bench --no-run` builds `shred-indexer` and `feed-watch` in the bench profile, which
+inherits the release settings, and compiles `risex-audit` only as a test harness. It also runs
 `cargo deny check` (`deny.toml`), `cargo machete`, `typos` (`typos.toml`), `scripts/check-commits.sh`,
 `scripts/check-file-length.sh`, `scripts/check-metrics.sh` (the dashboard and the alert rules name only metrics the
 service exposes) and `scripts/check-layers.sh` (the engine knows no dapp and no plugin, a plugin does not know the

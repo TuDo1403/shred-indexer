@@ -253,8 +253,8 @@ impl Publisher {
         self.compared_at = None;
         self.ids.clear();
         // The shapes follow the restored state too. A shape change the abandoned state held leaves its row equal, so
-        // the market is not republished above, and a cache that still held the change would hide it when it comes
-        // again: the holders' records, put back above, are then never folded with it.
+        // the market is not republished below, and a cache that still held the change would hide it when it comes
+        // again: the holders' records, put back below, are then never folded with it.
         self.shapes.clear();
         for (market, _) in state.markets() {
             self.take_shape(state, market);

@@ -69,9 +69,9 @@ type TailKey = ((u64, u64), Vec<(u64, u64)>);
 
 /// What a request may answer for: the indexed ranges, the open segment, and what the log holds that neither
 /// covers.
-struct Plan {
-    indexed: Vec<(u64, u64)>,
-    tail: Option<(u64, u64)>,
+pub(crate) struct Plan {
+    pub(crate) indexed: Vec<(u64, u64)>,
+    pub(crate) tail: Option<(u64, u64)>,
     covered: Vec<(u64, u64)>,
     gaps: Vec<(u64, u64)>,
 }
@@ -253,13 +253,17 @@ impl Source {
 /// One set of handles, for the requests that run on it.
 #[derive(Debug, Clone)]
 pub struct View {
-    shared: Arc<Shared>,
-    set: Arc<Set>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) set: Arc<Set>,
 }
 
 /// What of the piece `from..=to` a page asks for: its part inside the request's range, or `None` when that is
 /// empty or the piece lies wholly behind the cursor (an earlier page visited it).
-fn asked((from, to): (u64, u64), (lo, hi): (u64, u64), q: &PageQuery) -> Option<(u64, u64)> {
+pub(crate) fn asked(
+    (from, to): (u64, u64),
+    (lo, hi): (u64, u64),
+    q: &PageQuery,
+) -> Option<(u64, u64)> {
     let (from, to) = (from.max(lo), to.min(hi));
     let behind = q.cursor.is_some_and(|c| {
         let at = u64::from(c.block);
@@ -281,7 +285,7 @@ impl View {
         self.set.log.last().map_or(0, |r| r.1)
     }
 
-    fn index(&self) -> Result<std::sync::RwLockReadGuard<'_, Index>, ApiError> {
+    pub(crate) fn index(&self) -> Result<std::sync::RwLockReadGuard<'_, Index>, ApiError> {
         self.shared.index.read().map_err(internal)
     }
 
@@ -590,7 +594,7 @@ impl View {
 
     /// `want` positions of `user` after the cursor in the order asked for, walking the covered pieces from the
     /// newest (or the oldest) and the tail in its place among them.
-    fn positions(
+    pub(crate) fn positions(
         &self,
         user: u32,
         q: &PageQuery,

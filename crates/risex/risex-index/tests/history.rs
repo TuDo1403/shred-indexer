@@ -187,6 +187,35 @@ fn a_view_is_the_record_joined_with_the_rows_where_every_market_has_a_book() {
 }
 
 #[test]
+fn a_view_is_not_read_from_a_value_older_than_the_anchor() {
+    let (_dir, index) = open();
+    write_account(&index, p(10, 0), 1);
+    // The account's only value is before the end of the anchor block 15: it is another range's.
+    assert!(index.view_at(USER, 20, None, 15).unwrap().is_none());
+    // The same point in a range that anchors before it reads the value.
+    assert!(index.view_at(USER, 20, None, 5).unwrap().is_some());
+}
+
+#[test]
+fn a_view_at_a_transaction_is_the_value_after_it_and_not_after_a_later_one() {
+    let (_dir, index) = open();
+    write_account(&index, p(10, 0), 1);
+    write_account(&index, p(20, 2), 2);
+    write_account(&index, p(20, 7), 3);
+    let at = |tx| index.view_at(USER, 20, tx, 9).unwrap().unwrap();
+    let tag = |tx| tags(Some(at(tx).0));
+    assert_eq!(tag(Some(1)), Some((1, 1)));
+    assert_eq!(tag(Some(2)), Some((2, 2)));
+    assert_eq!(tag(Some(6)), Some((2, 2)));
+    assert_eq!(tag(Some(7)), Some((3, 3)));
+    // The end of the block is after its last write.
+    assert_eq!(tag(None), Some((3, 3)));
+    // The view is the one of that value.
+    assert_ne!(at(Some(6)).1, at(Some(7)).1);
+    assert_eq!(at(Some(6)).1, view_of(&at(Some(6)).0, |_| None));
+}
+
+#[test]
 fn a_listed_leg_that_is_missing_is_corrupt() {
     let (_dir, index) = open();
     let mut batch = index.batch();

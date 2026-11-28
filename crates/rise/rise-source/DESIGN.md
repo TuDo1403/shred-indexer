@@ -54,6 +54,6 @@ classify it (`malformed`, `rpc_errors`, or nothing), and a shred it finds is del
   (`cargo bench -p rise-source --bench shred_parse`, `one_pass_no_state` is `Skip`). A block's first shred is delivered at once.
 - `RpcSource` has no timeout and no retry (`SourceError::Timeout` is built by the caller); the shred stream is not
   compressed (about 3.5 MB/s inbound). With `Skip` or `Raw`, a shred whose `stateChanges` is malformed is
-  delivered, not counted. With `Raw` a frame without `stateChanges` is given the text `null`, so that its marks are given up. A shred's `TxLogs` gets its `first_log_index` from the frame's `startingLogIndex` (0 when the frame lacks it), and a zero sender when the stream gives none.
+  delivered, not counted. With `Raw` a frame without `stateChanges` is given the text `null` (counted in `missing_state_changes`), so that a consumer reading the words of each shred never takes another shred's for it. A shred's `TxLogs` gets its `first_log_index` from the frame's `startingLogIndex` (0 when the frame lacks it), and a zero sender when the stream gives none.
 - **The gap and reconnect paths were not seen on mainnet in the recorded runs**; they rest on unit tests and the
   orderer's (`docs/audit/2026-11-live-ordering.md`, section 5).

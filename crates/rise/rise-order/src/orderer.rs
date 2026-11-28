@@ -38,7 +38,8 @@ pub enum Ordered {
         /// The transaction and its logs, shared with the buffer that holds them until the block seals.
         tx: Arc<TxLogs>,
         /// The storage words of the shred this transaction ends, as the text the stream gave: `Some` only on
-        /// the last transaction of a shred that had them. Held opaquely.
+        /// the last transaction of a shred that came with a text (the stream gives one that had none the text
+        /// `null`, which holds no words). Held opaquely.
         storage: Option<Arc<str>>,
     },
     /// Pending no longer matches the chain from this block on: reset pending to sealed, which is at

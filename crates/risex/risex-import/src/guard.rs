@@ -1,9 +1,11 @@
 //! What an import is allowed to read: the block's contracts version must be one the layout files read, and every
 //! tracked proxy must run an implementation `config/versions.toml` lists for it.
 //!
-//! Every import calls [`check_import_block`] before `import_state`, through `state::check_and_import_state`: a
-//! layout generated from another release reads the wrong slots without an error, and an upgrade that happened
-//! while nothing was following leaves no `Upgraded` log to stop on.
+//! Every whole-state import calls [`check_import_block`] before `import_state`, through
+//! `state::check_and_import_state`: a layout generated from another release reads the wrong slots without an
+//! error, and an upgrade that happened while nothing was following leaves no `Upgraded` log to stop on.
+//! `import_state` itself stays unguarded, and so do the partial reads of `risex-audit replay` (books, gaps and the
+//! oracle at one block).
 
 use alloy::primitives::{Address, B256, U256, uint};
 use eyre::{bail, eyre};

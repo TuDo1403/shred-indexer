@@ -324,7 +324,8 @@ re-graded by what a user would get:
   tokens; the counters count a replayed shred twice and `patched` includes zero-field settles; the cost with the
   flags on and no mark is a copy of about 3 KB per shred, one map insert per shred and one lookup per emitted
   transaction (1.4 % of parse; the live round shows no difference); no run-level test has a rollback with the
-  layout flags on, two kinds of mark on one account in one shred, or a shred with no storage followed by one with.
+  layout flags on, or two kinds of mark on one account in one shred; a shred with no storage followed by one with is now
+  `bin/risex-indexer/tests/exact.rs::a_shred_without_state_changes_gives_up_its_marks_for_good`.
 
 After the review, for the pull request's gates: `bin/risex-audit/src/shreds.rs` (883 lines, over the 800 limit)
 was split into `shreds/mod.rs`, `recording.rs` and `checking.rs` as a pure move (`Move: yes`, `scripts/check-move.sh`

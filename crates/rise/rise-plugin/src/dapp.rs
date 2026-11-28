@@ -44,7 +44,9 @@ pub trait Dapp: Clone + Send + 'static {
     fn state(&self) -> &Self::State;
     /// Gives the state back, consuming the reducer.
     fn into_state(self) -> Self::State;
-    /// Applies one transaction. `words` is the shred's `stateChanges` text when the stream kept it.
+    /// Applies one transaction. `words` is the `stateChanges` text of the shred this transaction ends, when the
+    /// stream kept it: `None` for any other transaction, and in a run that does not read it. A shred that had none
+    /// is given the text `null`, which holds no words.
     fn apply(&mut self, block: u64, ts: u64, tx: &TxLogs, words: Option<&str>) -> Applied;
     /// The text of the first error the most recent `apply` counted; `None` when that `apply` counted none or
     /// the dapp keeps no text. What a replay says when it stops on a reducer error: without it, only the count

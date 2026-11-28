@@ -27,12 +27,12 @@ struct Stale;
 
 /// A state as of the end of a block.
 #[derive(Debug, Clone)]
-struct End<S> {
-    chain_id: u64,
-    block: u64,
+pub(crate) struct End<S> {
+    pub(crate) chain_id: u64,
+    pub(crate) block: u64,
     hash: B256,
     timestamp: u64,
-    state: S,
+    pub(crate) state: S,
 }
 
 /// The state at a point, and how it was reached.
@@ -86,10 +86,10 @@ pub struct FillReport {
 /// The state of the contracts at any block or transaction a log directory has state for.
 #[derive(Debug)]
 pub struct History<D: Dapp> {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     /// The labels of the segments whose blocks the reducer `D` reduces.
     labels: &'static [&'static str],
-    reader: Reader,
+    pub(crate) reader: Reader,
     coverage: Coverage,
     /// The most recent end-of-block states the engine replayed to, oldest first.
     /// Shared, so a query takes one under the lock and copies the state after it.
@@ -236,7 +236,7 @@ impl<D: Dapp> History<D> {
     }
 
     /// Whether the snapshot of `block` names this build and this block in its header.
-    fn snapshot_is_current(&self, block: u64) -> bool {
+    pub(crate) fn snapshot_is_current(&self, block: u64) -> bool {
         self.snapshot_header(block)
             .is_some_and(|h| h.block == block && h.reducer == D::reducer_version())
     }
@@ -284,7 +284,7 @@ impl<D: Dapp> History<D> {
     }
 
     /// The blocks that have a history snapshot file, ascending.
-    fn snapshot_blocks(&self) -> Vec<u64> {
+    pub(crate) fn snapshot_blocks(&self) -> Vec<u64> {
         let Ok(entries) = fs::read_dir(snapshots_dir(&self.dir)) else {
             return Vec::new();
         };
@@ -305,7 +305,11 @@ impl<D: Dapp> History<D> {
 
     /// The newest state at or before the end of `target` that is certain, inside `range`: a cached state, a
     /// history snapshot this build reads, or the anchor.
-    fn start_for(&self, range: StateRange, target: u64) -> Result<End<D::State>, HistoryError> {
+    pub(crate) fn start_for(
+        &self,
+        range: StateRange,
+        target: u64,
+    ) -> Result<End<D::State>, HistoryError> {
         let found = self
             .cache
             .lock()
@@ -370,7 +374,7 @@ impl<D: Dapp> History<D> {
     /// Where a checked fill of `range` starts: the snapshot a checked fill wrote last, which the marker
     /// names, or else the anchor. A snapshot written by anything else says nothing about the blocks
     /// before it having been checked.
-    fn checked_start(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
+    pub(crate) fn checked_start(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
         let marked = read_checked(&self.dir, &D::reducer_version())
             .get(&range.anchor)
             .copied()
@@ -487,7 +491,9 @@ impl<D: Dapp> History<D> {
             })?;
         self.state_at(last, None)
     }
+}
 
+impl<D: Dapp> History<D> {
     /// Writes the history snapshots each state range lacks, one at every multiple of `every` blocks that is
     /// past the range's anchor, by one replay from the newest state that is certain. A snapshot that exists
     /// and that this build reads is kept; one that does not is written again. Returns how many it wrote.

@@ -13,7 +13,6 @@ workspace = true
 alloy = { workspace = true, features = ["std", "serde"] }
 eyre.workspace = true
 risex-layout.workspace = true
-rise-order.workspace = true
 rise-plugin.workspace = true
 rise-source.workspace = true
 rise-history.workspace = true
@@ -25,6 +24,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 bincode.workspace = true
+rise-order.workspace = true
 rise-store.workspace = true
 risex-abi.workspace = true
 risex-testkit.workspace = true

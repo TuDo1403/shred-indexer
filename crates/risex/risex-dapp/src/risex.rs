@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use alloy::primitives::{Address, B256, Log};
-use rise_order::Apply;
 use rise_plugin::{Applied, Dapp};
 use rise_source::TxLogs;
 use risex_state::{
@@ -232,18 +231,9 @@ pub(crate) fn step(state: &mut State, logs: &[Log]) -> Step {
     }
 }
 
-impl Apply for Risex {
-    fn begin_block(&mut self, block: u64, timestamp: u64) {
-        // Pending may already be in a later block: its time is that block's.
-        if block > self.last_block {
-            self.state.begin_block(timestamp);
-            self.last_block = block;
-        }
-        self.open.clear();
-        self.open_gaps.clear();
-    }
-
-    fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
+impl Risex {
+    /// Applies `tx` to the state and keeps what it reports in the rows and counts.
+    fn reduce(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
         // A transaction without logs changes nothing, and the sealed side may see one that pending never
         // did: shreds need not carry it.
         if tx.logs.is_empty() {
@@ -332,7 +322,7 @@ impl Dapp for Risex {
 
     fn apply(&mut self, block: u64, ts: u64, tx: &TxLogs, words: Option<&str>) -> Applied {
         let (errors, undecodable) = (self.errors, self.undecodable);
-        Apply::apply(self, block, ts, tx);
+        self.reduce(block, ts, tx);
         // The settling is moved out for the call, which borrows the reducer too: a move of a few words.
         if let Some(words) = words
             && !self.open.is_empty()
@@ -361,8 +351,14 @@ impl Dapp for Risex {
             .map(|row| row.error.as_str())
     }
 
-    fn begin_block(&mut self, block: u64, ts: u64) {
-        Apply::begin_block(self, block, ts);
+    fn begin_block(&mut self, block: u64, timestamp: u64) {
+        // Pending may already be in a later block: its time is that block's.
+        if block > self.last_block {
+            self.state.begin_block(timestamp);
+            self.last_block = block;
+        }
+        self.open.clear();
+        self.open_gaps.clear();
     }
 
     /// Keeps the settling: it is configuration, and what it counted is the run's.

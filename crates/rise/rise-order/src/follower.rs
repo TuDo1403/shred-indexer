@@ -1,5 +1,6 @@
 //! Two copies of one state: sealed, and pending, which is sealed plus the unsealed transactions.
 
+use rise_plugin::Dapp;
 use rise_source::TxLogs;
 
 use crate::Ordered;
@@ -15,6 +16,18 @@ pub trait Apply {
     /// Pending may already be in a later block (its first shred came before the seal), so the call can name
     /// an older block than the state's: an implementor must not move its clock back for it.
     fn begin_block(&mut self, _block: u64, _timestamp: u64) {}
+}
+
+/// A dapp's reducer is a state to follow: both methods are the dapp's own, so a follower and the engine apply
+/// a transaction by one body. No shred's words are given, so no marks are settled from them.
+impl<D: Dapp> Apply for D {
+    fn apply(&mut self, block: u64, timestamp: u64, tx: &TxLogs) {
+        Dapp::apply(self, block, timestamp, tx, None);
+    }
+
+    fn begin_block(&mut self, block: u64, timestamp: u64) {
+        Dapp::begin_block(self, block, timestamp);
+    }
 }
 
 /// Keeps a sealed and a pending copy of `S` in step with an [`crate::Orderer`]'s output.

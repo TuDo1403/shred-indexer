@@ -191,6 +191,26 @@ fn first_error_past_the_cap_is_the_oldest_row_kept() {
     assert_eq!(row, risex.error_rows[0].error);
 }
 
+/// A caller that applies through `rise_order::Apply` reaches the dapp's own body: `first_error` answers for its
+/// transaction, as it does after `Dapp::apply`.
+#[test]
+fn applying_through_apply_leaves_the_error_for_first_error() {
+    let state = replay_state();
+    let contracts = state.contracts();
+    let mut risex = Risex::new(state);
+    let tx = TxLogs {
+        tx_index: 0,
+        tx_hash: B256::ZERO,
+        from: Address::ZERO,
+        first_log_index: 0,
+        logs: vec![unknown_market_take(contracts, 1_000)],
+    };
+    assert_eq!(risex.first_error(), None);
+    Apply::apply(&mut risex, 1, 1, &tx);
+    let row = risex.first_error().unwrap();
+    assert!(row.contains("1000"), "{row}");
+}
+
 /// A shred that lists both contracts and a third gives the words of the two, keyed by contract and slot, and
 /// none of the third; a text that is not a map of accounts does not decode.
 #[test]

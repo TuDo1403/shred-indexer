@@ -3971,6 +3971,7 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "proptest",
+ "rise-plugin",
  "rise-source",
  "serde",
  "serde_json",

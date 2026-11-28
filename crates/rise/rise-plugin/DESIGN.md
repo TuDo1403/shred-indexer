@@ -8,7 +8,7 @@ plugins that watch it. It holds traits and plain data only. It does no I/O, has 
 
 - **Depends on** `rise-source` for `TxLogs` (features off), `alloy` primitives (`B256`, `Address`, `Bytes`),
   `serde` and `thiserror`.
-- **Depended on by** the engine, the dapp and every plugin.
+- **Depended on by** `rise-order` (every `Dapp` is an `Apply`), the engine, the dapp and every plugin.
 - Knows no dapp and no plugin; `scripts/check-layers.sh` enforces the direction.
 
 ## The traits

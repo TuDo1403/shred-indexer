@@ -3,11 +3,16 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::{Address, B256, Log};
 use rise_order::Apply;
 use rise_plugin::{Applied, Dapp};
 use rise_source::TxLogs;
-use risex_state::{gaps::Gaps, reduce::Inexact, state::State, touched::Touched};
+use risex_state::{
+    gaps::Gaps,
+    reduce::{Inexact, TxReport},
+    state::State,
+    touched::Touched,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::Exact;
@@ -204,6 +209,29 @@ impl Clone for Risex {
     }
 }
 
+/// What applying one transaction to the state left for the reducer to read: the errors and undecodable logs, and
+/// the lists the state raised meanwhile.
+pub(crate) struct Step {
+    pub(crate) report: TxReport,
+    pub(crate) opened: Vec<u16>,
+    pub(crate) forgotten: Vec<(u16, u32, Gaps)>,
+    pub(crate) inexact: Vec<(u16, u32, Inexact)>,
+}
+
+/// Applies the logs of one transaction and drains every list the state raised, once. The live reducer
+/// ([`Risex::apply`]) and the history builder (`history::apply_block_observed`) both go through here, so a list
+/// the state encodes and the live run drains is drained in both, and a stored history is of the state the live
+/// run had.
+pub(crate) fn step(state: &mut State, logs: &[Log]) -> Step {
+    let report = state.apply_tx(logs);
+    Step {
+        report,
+        opened: state.opened_markets(),
+        forgotten: state.take_forgotten(),
+        inexact: state.take_inexact(),
+    }
+}
+
 impl Apply for Risex {
     fn begin_block(&mut self, block: u64, timestamp: u64) {
         // Pending may already be in a later block: its time is that block's.
@@ -227,8 +255,8 @@ impl Apply for Risex {
             self.open.clear();
             self.open_gaps.clear();
         }
-        let applied = self.state.apply_tx(&tx.logs);
-        for (at, error) in applied.undecodable {
+        let drained = step(&mut self.state, &tx.logs);
+        for (at, error) in drained.report.undecodable {
             self.undecodable += 1;
             push_capped(
                 &mut self.undecodable_rows,
@@ -241,7 +269,7 @@ impl Apply for Risex {
                 },
             );
         }
-        for error in applied.errors {
+        for error in drained.report.errors {
             self.errors += 1;
             let row = ErrorRow {
                 block,
@@ -251,11 +279,14 @@ impl Apply for Risex {
             };
             push_capped(&mut self.error_rows, row);
         }
-        let opened = self.state.opened_markets();
-        self.opened
-            .extend(opened.into_iter().map(|m| (m, tx.tx_index, tx.tx_hash)));
-        self.open_gaps.extend(self.state.take_forgotten());
-        for (market, user, why) in self.state.take_inexact() {
+        self.opened.extend(
+            drained
+                .opened
+                .into_iter()
+                .map(|m| (m, tx.tx_index, tx.tx_hash)),
+        );
+        self.open_gaps.extend(drained.forgotten);
+        for (market, user, why) in drained.inexact {
             // The key is built once per reason, not once per mark.
             let reason = why.name();
             match self.inexact_counts.get_mut(reason) {

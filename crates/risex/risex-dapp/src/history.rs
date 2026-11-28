@@ -8,7 +8,7 @@ use rise_log::Reader;
 use rise_source::{Block, TxLogs};
 use risex_state::{REDUCED_TAGS, reduce::Inexact, state::State};
 
-use crate::Risex;
+use crate::{Risex, risex::step};
 
 /// The history of a log of RISEx blocks.
 pub type History = rise_history::History<Risex>;
@@ -73,29 +73,27 @@ pub fn apply_block_observed(
             timed = true;
             observe(state, None);
         }
+        // The one drain the live reducer makes. Its opened markets are dropped, this builder keeping no row of
+        // them, and the forgotten gaps are not encoded (`report_forgotten` is off in a replay).
+        let drained = step(state, &tx.logs);
         report.errors.extend(
-            state
-                .apply_tx(&tx.logs)
+            drained
+                .report
                 .errors
                 .into_iter()
                 .map(|error| (tx.tx_index, error.to_string())),
         );
-        // Drained as `Risex::apply` drains them, and a list added there that the state encodes must be added
-        // here: the forgotten gaps are not encoded and `report_forgotten` is off in a replay.
-        state.opened_markets();
-        report
-            .inexact
-            .extend(
-                state
-                    .take_inexact()
-                    .into_iter()
-                    .map(|(market, user, why)| InexactAt {
-                        tx_index: tx.tx_index,
-                        market,
-                        user,
-                        why,
-                    }),
-            );
+        report.inexact.extend(
+            drained
+                .inexact
+                .into_iter()
+                .map(|(market, user, why)| InexactAt {
+                    tx_index: tx.tx_index,
+                    market,
+                    user,
+                    why,
+                }),
+        );
         observe(state, Some(tx));
     });
     if !timed {

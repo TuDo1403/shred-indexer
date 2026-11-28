@@ -6,6 +6,7 @@
    nothing, which I checked in the code; nothing reads `rechecked` of a host-run worker (`risex-watch` reads its own
    shard), but the doc says "the last commit". Finding I1 (its request to the risk group: the answer is that a bare
    commit raises nothing, so the skip applies to risk's shards too).
+   **Done** (`15bfb728`): the field's doc and `Shard::rechecked`'s say the accounts of the last commit that followed a frame, and that a commit that follows none empties the list.
 2. **`bin/risex-watch/src/watch.rs:285-337` (`Lag`)** (c-risk, or whoever owns `risex-watch`): it is
    `rise_engine::latency::Histogram` again, with the same buckets, nearest rank and cap at the maximum. Reuse it, or
    move `Histogram` to a crate both can depend on. From the c-engine review's requests.

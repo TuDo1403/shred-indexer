@@ -31,12 +31,14 @@
 6. **`scripts/sync-layout.sh`: write the release tag as the first word of `audit/layout/SOURCE`.** `Layout::source()` is that
    word and `config/versions.toml`'s `layout` names it; the script writes `git rev-parse HEAD` unless it is given a label
    (`v0.1.31 (2b7ec7d84)` today), and a hash would not match any entry. Say so in its usage text. Finding I2.
+   **Done** (`ab7ff1d1`): without a label the script writes `<tag> (<short hash>)` of the tag at the contracts' HEAD and fails before writing when none points there; the usage says SOURCE's first word is the tag.
 7. **`docs/operations.md` (the contract-release section): at a release, regenerate the layout and name its tag.** An
    import (`run --import` and `risex-audit bootstrap`) is refused unless the block's `[[version]]` entry has `reducer = true`
    and a `layout` that is the tag in `audit/layout/SOURCE`, and every tracked proxy runs an implementation the entry lists.
    So a release is a new `[[version]]` with its implementations and `layout = "<the new SOURCE tag>"`, written with the
    regenerated `layout.json`; a release the layout does not read (a storage change) must not name the old tag. Also:
    `risex-audit bootstrap` takes `--versions` (default `config/versions.toml`). Finding I2.
+   **Done** (`ffa25c43`): section 14 names the tag, the entry's fields, `--versions` and the re-label check below.
 
 ## Done in this round, in files outside the group, because the group's change needs them
 
@@ -82,8 +84,10 @@ R4. **`docs/audit/bootstrap-fields.md:30,33` (docs): market ids are `PerpsMarket
     segments come from `dirtyHeadHeap.keys`.** The file says the ids are counted from events or probed, and that a level
     with pending segments and no order is only checked by count; `risex-import/src/state.rs:1` points readers at it, and
     the import now reads the count and the heap's keys (rounds 1 and 2 of the books). Finding R2-M6 (c).
+   **Done** (`9722c121`): the two rows of "Enumeration sources" say `PerpsMarket.marketCount` and `dirtyHeadHeap.keys`.
 
 **Addition to request 7** (`docs/operations.md`): after a layout regeneration every `[[version]]` entry whose `layout` still
 names the old tag refuses imports at its blocks (the stored proofs at 26,946,952 and 27,065,178 included) until someone
 confirms that the new layout reads that range and re-labels the entry, as was done for v0.1.30. Say so, with the check to
 make (a fresh import at a block of the range against the stored one: `different {}`). Concern 4 of the review.
+   **Done** (`ffa25c43`): section 14, "Re-label the older entries".

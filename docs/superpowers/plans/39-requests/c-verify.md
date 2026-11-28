@@ -36,6 +36,7 @@
    hard-coded in `ci.yml:113` and `gate-calibrate.yml:22` and `gate-local.sh` reads it from `Cargo.lock` (do the same);
    `scripts/check-metrics.sh` and `scripts/check-file-length.sh --self-test` (both have self-tests since this round) are
    run nowhere. Finding R1.
+   **Done** (`4a8e589c`): the comment says eighteen (`risex_gate::CASES`, `tests/cases.rs:16`); the gate and `gate-calibrate` install the runner at the version `Cargo.lock` holds; `ci.yml` runs `check-file-length.sh --self-test` and `check-metrics.sh` with its self-test. Proven only by a CI run after a push.
 8. **`host_shred`'s thresholds (`gate-thresholds.json`) need one `gate-calibrate` run on the CI runner.** The local gate runs
    arm64 under Valgrind 3.24 and its counts are not comparable with CI's x86_64 (`gate-local.sh`), so the provisional entries
    (`feed_write`, `feed_read`, `host_shred`, the five extract cases) stay as they are. Findings M1 and the ledger's carried item.

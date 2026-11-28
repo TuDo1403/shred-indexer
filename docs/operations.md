@@ -308,11 +308,30 @@ another chain's). Copy `example.env` to `deploy/env/<name>.env` and fill it in.
 ## 14. A contracts upgrade
 
 A log of a tracked contract that does not decode stops the run on a cause (exit 2). To follow an upgrade:
-regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh`) and the roots
-(`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
+regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh <contracts> ["<tag> (<short hash>)"]`)
+and the roots (`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
 `config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at
 the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `build_info`).
+
+**The layout names its release.** The first word of `audit/layout/SOURCE` is the release tag (`v0.1.31 (2b7ec7d84)`
+at the last release): the script writes the tag that points at the contracts' HEAD with its short hash, or takes the
+label you pass for a tree that is not a checkout, and never a commit hash. An import (`run --import`, `serve` on an
+empty volume, `risex-audit bootstrap`) is refused unless the block's `[[version]]` entry has `reducer = true`, a
+`layout` equal to that tag, and, for every tracked proxy, the implementation it runs in `[version.implementations]`.
+So the new entry is written with `contracts = "<tag>"`, `reducer = true`, `layout = "<the new SOURCE tag>"` and the
+implementations read from the proxies' EIP-1967 slots and `Upgraded` logs; a release that changed storage must not name
+the old tag. `risex-audit bootstrap` reads that file from `--versions` (default `config/versions.toml` of the
+working directory).
+
+**Re-label the older entries.** Regenerating the layout leaves every older entry whose `layout` still names the old
+tag refusing imports at its blocks, until someone has confirmed that the new layout reads that range and has
+changed the entry's `layout` to the new tag (the `v0.1.30` entry names `v0.1.31` because the one storage change
+between them was padding). The check, per entry: before regenerating, make a fresh import at a block of the range
+with the old files (`risex-audit bootstrap --block <block> --out old.snap`); after regenerating and changing the
+entry's `layout`, import the same block again (`--out new.snap`); `risex-audit diff-snapshots old.snap new.snap
+--out diff.jsonl` must print `"different": {}`. If it does not, the new layout does not read that range: keep the
+entry's `layout` as it is and import there with the old layout files.
 
 ## 15. The feed
 

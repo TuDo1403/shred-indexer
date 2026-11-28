@@ -12,6 +12,10 @@
    shred's `&str` and the contracts and returns their words in one scan (c-ingest adds it with request 1's change);
    `RawStorage::new` there copies the text again just to call `words`, which scans the whole text once per contract.
    Finding M6 (also `StreamItem` then carries the `Arc<str>`).
+   **Done** (`45c6071a`, `b423a2c7`): `rise_source::shred::words_of(text, [contracts])` reads the text once for all of them, and
+   `shred_words` takes the borrowed `&str` (`at_shred_end` no longer copies it). Over the 200 recorded shreds of `benches/frames`, a
+   throwaway bench gave 787 to 926 µs (copy and two scans) against 509 to 536 µs (one scan) for all 200, about 2.6 µs against 3.9 µs
+   to 4.6 µs per shred (`p2-wave-b7-report.md`).
 3. **`crates/dev/risex-gate/src/lib.rs:625-628` (`parse_frames`)**: follow the frame type when `ShredNoState` goes
    (`ShredRaw`, with `Skip` dropping the borrowed slice). Finding I4.
 4. **`docs/benchmarking.md` §1**: `shred_parse` measures four ways, not three; the `rise-order orderer` row goes (the

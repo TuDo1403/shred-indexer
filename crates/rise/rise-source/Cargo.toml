@@ -23,7 +23,7 @@ shred = ["dep:futures-util", "dep:tokio", "dep:tokio-tungstenite", "dep:url", "t
 
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde"] }
-futures-util = { version = "0.3", optional = true }
+futures-util = { workspace = true, optional = true }
 # Not used directly: turns on gzip in the HTTP client alloy builds, which then asks for and decodes
 # compressed answers. A block's receipts are megabytes of JSON at peak and a fifteenth of that compressed.
 reqwest = { version = "0.13", default-features = false, features = ["gzip"], optional = true }
@@ -32,7 +32,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"], optional = true }
-url = { version = "2", optional = true }
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion = "0.7"

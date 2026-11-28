@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 alloy = { workspace = true, features = ["std", "serde"] }
-eyre = "0.6"
+eyre.workspace = true
 risex-layout.workspace = true
 rise-order.workspace = true
 rise-plugin.workspace = true
@@ -21,7 +21,7 @@ rise-log.workspace = true
 risex-state.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tracing = "0.1"
+tracing.workspace = true
 
 [dev-dependencies]
 bincode.workspace = true

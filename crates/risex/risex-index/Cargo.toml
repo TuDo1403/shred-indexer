@@ -22,7 +22,7 @@ risex-views.workspace = true
 rocksdb.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tracing = "0.1"
+tracing.workspace = true
 
 [dev-dependencies]
 rise-source.workspace = true

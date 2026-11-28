@@ -15,7 +15,7 @@ rise-source.workspace = true
 rise-store.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tracing = "0.1"
+tracing.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]

@@ -84,3 +84,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 rocksdb = { version = "0.24", default-features = false, features = ["zstd"] }
 # The event log's compression: one frame per sealed segment.
 zstd = "0.13"
+# Shared by several crates: one version, taken with `workspace = true`.
+eyre = "0.6"
+futures-util = "0.3"
+toml = "0.9"
+tracing = "0.1"
+url = "2"

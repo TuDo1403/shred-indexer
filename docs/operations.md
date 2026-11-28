@@ -175,7 +175,7 @@ ends the wait (exit 3). Compose waits 90 s.
 |---|---|---|---|
 | Clean stop | 0 | final snapshot at the last sealed block | start again |
 | Errors were recorded, pending differed from sealed at the end, the stream was lost, or the run stopped before a block sealed from shreds | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`); usually start again |
-| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the `stop` line in the log and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
+| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the `the sealed state cannot be trusted: stopping` line in the log and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 14 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
@@ -276,7 +276,8 @@ at `warn`), `rise_engine=debug` the monitor's host.
 
 | Line | Meaning |
 |---|---|
-| `stop:` / `the run goes on past a cause` | a cause; stopped (exit 2) or condemned |
+| `the sealed state cannot be trusted: stopping`, and under `serve` `the run stopped on a cause` | a cause; stopped (exit 2) |
+| `the sealed state cannot be trusted` (`warn`), then `the run goes on past a cause` | a cause under `--on-error continue`; condemned |
 | `rollback: pending did not match the sealed block` | pending was wrong for a block and was restored |
 | `a plugin worker died` | a worker of a plugin that is not critical ended (`plugin=`, `worker=`), once per death: the run goes on without it; restart |
 | `worker N of a critical plugin ended: its output stopped` | a worker thread of a critical plugin died (today only risk's, a monitor shard, is critical); the run ends with an error. Never at one shard (`MONITOR__SHARDS=1`, the default): there a dead risk worker is the pending thread's panic, and the run ends with `the pending thread panicked` |

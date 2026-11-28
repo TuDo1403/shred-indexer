@@ -1,4 +1,5 @@
 use std::{
+    io,
     path::PathBuf,
     sync::{
         Arc,
@@ -74,29 +75,8 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             let state =
                 Arc::clone(copy.get_or_insert_with(|| Arc::new(self.reducer.state().clone())));
             let status = self.status.clone();
-            full.writing = Some(spawn_write("feed full set", number, None, move || {
-                let written = set.write(&path, run, number, &state, partition);
-                if let Some(status) = &status {
-                    match &written {
-                        Ok(()) => {
-                            status
-                                .sealed
-                                .feed_full_written
-                                .fetch_add(1, Ordering::Relaxed);
-                            status
-                                .sealed
-                                .feed_full_block
-                                .store(number, Ordering::Relaxed);
-                        }
-                        Err(_) => {
-                            status
-                                .sealed
-                                .feed_full_failures
-                                .fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                }
-                written
+            full.writing = Some(write_feed_full(number, status, move || {
+                set.write(&path, run, number, &state, partition)
             }));
         }
     }
@@ -184,6 +164,10 @@ const fn history_failures(counters: &SealedCounters) -> &AtomicU64 {
     &counters.history_snapshot_failures
 }
 
+const fn feed_full_failures(counters: &SealedCounters) -> &AtomicU64 {
+    &counters.feed_full_failures
+}
+
 /// Runs `write` on a blocking thread and logs the outcome when it ends, `what` naming what is written.
 /// Whether it was written. A write that fails, by an error or by a panic, is counted in `failures`.
 fn spawn_write<E: std::fmt::Display + Send + 'static>(
@@ -209,6 +193,33 @@ fn spawn_write<E: std::fmt::Display + Send + 'static>(
         };
         if let (false, Some((status, counter))) = (written, &failures) {
             counter(&status.sealed).fetch_add(1, Ordering::Relaxed);
+        }
+        written
+    })
+}
+
+/// Runs `write`, one feed's full set of the sealed state as of `block`, on a blocking thread. Whether it was
+/// written. A written set is counted in `status` with its block; a failed write, by an error or a panic, by
+/// `spawn_write`.
+fn write_feed_full(
+    block: u64,
+    status: Option<Arc<Status>>,
+    write: impl FnOnce() -> io::Result<()> + Send + 'static,
+) -> JoinHandle<bool> {
+    let failures: Failures = status
+        .clone()
+        .map(|status| (status, feed_full_failures as _));
+    spawn_write("feed full set", block, failures, move || {
+        let written = write();
+        if let (Ok(()), Some(status)) = (&written, &status) {
+            status
+                .sealed
+                .feed_full_written
+                .fetch_add(1, Ordering::Relaxed);
+            status
+                .sealed
+                .feed_full_block
+                .store(block, Ordering::Relaxed);
         }
         written
     })
@@ -300,5 +311,50 @@ mod tests {
         assert!(!written);
         assert_eq!(status.read().history_snapshot_failures, 1);
         assert_eq!(status.read().snapshot_failures, 0);
+    }
+
+    /// What the full set's counters read after one write: `(written, block, failures)`.
+    fn feed_counts(
+        write: impl FnOnce() -> io::Result<()> + Send + 'static,
+    ) -> (bool, (u64, u64, u64)) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let status = Arc::new(Status::new(Arc::new(StreamStats::default()), "v0.0.0"));
+        let written = runtime.block_on(async {
+            write_feed_full(7, Some(Arc::clone(&status)), write)
+                .await
+                .unwrap()
+        });
+        let counts = status.read();
+        (
+            written,
+            (
+                counts.feed_full_written,
+                counts.feed_full_block,
+                counts.feed_full_failures,
+            ),
+        )
+    }
+
+    /// A full set that is written is counted with its block, and no failure.
+    #[test]
+    fn a_feed_full_set_that_is_written_is_counted() {
+        assert_eq!(feed_counts(|| Ok(())), (true, (1, 7, 0)));
+    }
+
+    /// A full set whose write fails is one failure: the closure does not count it beside `spawn_write`.
+    #[test]
+    fn a_feed_full_set_that_fails_is_counted_once() {
+        let failed = || Err(io::Error::other("the disk is full"));
+        assert_eq!(feed_counts(failed), (false, (0, 0, 1)));
+    }
+
+    /// A full set whose write panics is a failure too: the log line was all a panic left before.
+    #[test]
+    fn a_feed_full_set_that_panics_is_counted_as_failed() {
+        let panics = || -> io::Result<()> { panic!("the records broke") };
+        assert_eq!(feed_counts(panics), (false, (0, 0, 1)));
     }
 }

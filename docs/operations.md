@@ -141,7 +141,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`); a full set (a start, a rebuild, after a drop) is a line for each unit not healthy with `"full":true`, or the one line `{"block","full":true,"shard","tx"}` when its worker has none, so that a reader can drop the units it held of that shard | with liquidation changes |
 | `log/segments/*.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written | see section 12 |
 | `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
-| `log/anchors/*.snap` | the state the log can replay from; the run registers its own start snapshot | one per start |
+| `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block | one per start that registers |
 | `log/LOCK`, `log/index/` | the writer's lock; the index store, if `shred-indexer index` is run | see section 12 |
 
 ## 5. The flags that matter

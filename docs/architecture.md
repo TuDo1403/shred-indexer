@@ -116,7 +116,7 @@ replica. Each replica has its own data directory, and its feed carries only its 
 The **event log** holds every sealed block's logs of the tracked contracts as the chain gave them, nothing decoded: an open segment
 with one checksummed, synced record per block, and every 1,000 blocks a zstd segment written under a temporary name and renamed,
 never modified. **History** gives the state at any sealed block or after any transaction: an *anchor* (a state imported from the
-chain, kept for good) plus a replay, with derived snapshots rebuilt when the reducer changes and `coverage.json` recording where
+chain, or the run's own start snapshot when no state range holds its block; kept for good) plus a replay, with derived snapshots rebuilt when the reducer changes and `coverage.json` recording where
 state stopped. **Backfill** fills the log backwards from an archive node as whole sealed segments, never touching the open one. **Indexes** (RocksDB, rebuildable) answer an account's
 transactions, a transaction by hash and the positions the reducer could not make exact, and keep stored history tables so an account's state at a
 point is read, not replayed (`docs/audit/2026-11-state-changes.md`); the builder's replay pass gives way to newly sealed segments

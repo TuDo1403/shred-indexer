@@ -56,7 +56,8 @@ an error that names it; nothing falls back to a default. Each variable also has 
 defaults: they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history
 port stays `503 starting` until a process builds `log/index` (the `index` container). One flag has no variable on purpose and is hidden
 from `--help`: `serve --on-error=continue` records a cause and goes on past it with the state condemned, for
-verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment.
+verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment. A block whose
+parent is not the last one applied stops the run even then.
 
 ### What a start does
 
@@ -151,7 +152,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 |---|---|---|
 | `--snapshot`, `--out-snapshot` | | where to start from, where to write |
 | `--snapshot-every` | 600 | sealed blocks between snapshot writes; also how old the account check gets |
-| `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved): for verification only |
+| `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved), except that a block whose parent is not the last one applied still stops the run: for verification only |
 | `--log`, `--history-every` | none, 3,600 | the event log; history snapshots |
 | `--monitor`, `--shards`, `--monitor-out` | off, 1 | the liquidatable-account monitor |
 | `--plugin`, `--partition` | none, `0/1` | the plugins (`risk`, `funding`, `limits`, `stale`, `drift`, `delist`; `airdrop` only for `replay`), as `PLUGINS__ENABLED`; the share of the route keys this process follows (section 17) |
@@ -180,7 +181,7 @@ ends the wait (exit 3). Compose waits 90 s.
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
-| **Condemned** (`--on-error continue` went on past a cause) | whatever the end gives | no snapshot is written from the first cause on (`cleared` stands still) | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
+| **Condemned** (`--on-error continue` went on past a cause; not a block whose parent is not the last one applied, which stops) | whatever the end gives | no snapshot is written from the first cause on (`cleared` stands still) | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
 
 Compose sets `restart: unless-stopped` for `serve`, which is safe because a stop on a cause parks (section 2) and
 does not exit. For `run` by hand a supervisor must not restart on exit 2: a restart loop would hide the cause.

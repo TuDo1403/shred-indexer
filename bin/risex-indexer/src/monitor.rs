@@ -45,6 +45,13 @@ impl FullSet<Risex> for RiskFull {
     }
 }
 
+/// How many messages the consumer's queue holds before a shard drops one: `--monitor-queue`'s default, which `serve`
+/// and the replay run with too.
+pub const MONITOR_QUEUE: usize = 1_024;
+
+/// How many updates a shard thread's queue holds before the loop drops one and marks the shard behind.
+pub const SHARD_QUEUE: usize = 65_536;
+
 /// How the monitor runs.
 #[derive(Debug, Clone)]
 pub struct MonitorOptions {

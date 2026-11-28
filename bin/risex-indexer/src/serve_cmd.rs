@@ -27,6 +27,7 @@ use risex_indexer::{
     companions::{spawn_builder, spawn_history},
     glue::Report,
     import::{ImportFiles, import_at_tip},
+    monitor::MONITOR_QUEUE,
     start::{IMPORT, Start},
 };
 use risex_state::CONTRACTS_TAG;
@@ -208,7 +209,7 @@ impl ServeArgs {
             shards: self.monitor_shards,
             partition: self.partition,
             monitor_no_wake: false,
-            monitor_queue: 1_024,
+            monitor_queue: MONITOR_QUEUE as u64,
             monitor_out: risk.then(|| data.out().join("verdicts.jsonl")),
             monitor_batch: BATCH as u64,
             feed: self.feed_path.clone(),

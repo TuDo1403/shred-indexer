@@ -33,7 +33,7 @@ use risex_indexer::{
     books::OrderBook,
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
-    monitor::MonitorOptions,
+    monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
     scan::{ScanArgs, scan},
     start::{Start, find_start},
 };
@@ -173,7 +173,7 @@ struct RunArgs {
     #[arg(long)]
     monitor_no_wake: bool,
     /// With `--monitor`, how many messages the consumer's queue holds before the loop drops one.
-    #[arg(long, default_value_t = 1_024, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
+    #[arg(long, default_value_t = MONITOR_QUEUE as u64, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
     monitor_queue: u64,
     /// With `--monitor`, where the consumer writes the changes, one JSON line each.
     #[arg(long)]
@@ -466,7 +466,7 @@ async fn live_run(
     let monitor = risk.then(|| MonitorOptions {
         shards: usize::try_from(args.shards).unwrap_or(1),
         wake: !args.monitor_no_wake,
-        queue: usize::try_from(args.monitor_queue).unwrap_or(1_024),
+        queue: usize::try_from(args.monitor_queue).unwrap_or(MONITOR_QUEUE),
         shard_queue: SHARD_QUEUE,
         batch: usize::try_from(args.monitor_batch).unwrap_or(BATCH),
         out: args.monitor_out.clone(),
@@ -571,9 +571,6 @@ fn emit_report(report: &impl serde::Serialize, out: Option<&Path>) -> eyre::Resu
     }
     Ok(())
 }
-
-/// How many updates a shard thread's queue holds before the loop drops one and marks the shard behind.
-const SHARD_QUEUE: usize = 65_536;
 
 async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     let (provider, _) = provider_of(&args.config, &args.rpc).await?;

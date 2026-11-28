@@ -20,7 +20,7 @@ use risex_funding::Funding;
 use risex_limits::Limits;
 use risex_stale::Stale;
 
-use crate::monitor::MonitorOptions;
+use crate::monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
 
 /// Makes a plugin's slot for a run. `options` is what followed `name:` in its `--plugin`, as typed, which its
 /// `options` accepted. `risk` is the run's flags that are risk's, `None` when risk is off: only risk reads them.
@@ -267,8 +267,8 @@ pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> 
     let risk = MonitorOptions {
         shards: 1,
         wake: true,
-        queue: 1_024,
-        shard_queue: 65_536,
+        queue: MONITOR_QUEUE,
+        shard_queue: SHARD_QUEUE,
         batch: BATCH,
         out: Some(out.join("verdicts.jsonl")),
         hold: None,

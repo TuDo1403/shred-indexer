@@ -16,6 +16,7 @@ use rise_log::{LogError, LoggedBlock};
 use risex_index::{
     INDEX_DIR, Index, IndexError, Pos, Table,
     ranges::{first_outside, intersect, merge, subtract},
+    tx_in_block,
 };
 
 use crate::{
@@ -25,7 +26,7 @@ use crate::{
     json::{TxOut as Tx, account_view_json, address_text},
     ranges::segment_of,
     set::{Now, Set},
-    stored::{self, tx_of},
+    stored,
     tail::{Tail, from_tail},
     work::{HeavyGuard, Permit, Work},
 };
@@ -766,7 +767,7 @@ impl View {
         };
         let end = Pos {
             block: u32::try_from(at.block).unwrap_or(u32::MAX),
-            tx: tx_of(at),
+            tx: tx_in_block(at.tx),
         };
         let marks = match self.index()?.inexact(user, range.anchor + 1, at.block) {
             Ok(marks) => marks,

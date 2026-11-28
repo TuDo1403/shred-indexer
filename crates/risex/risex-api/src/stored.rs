@@ -4,7 +4,7 @@
 
 use alloy::primitives::{Address, B256};
 use rise_history::StateRange;
-use risex_index::{Index, IndexError, Table, tx_in_block};
+use risex_index::{Index, IndexError, Table};
 use risex_views::AccountView;
 
 use crate::{AccountId, Point};
@@ -16,11 +16,6 @@ pub(crate) struct Stored {
     pub(crate) user: u32,
     pub(crate) address: Address,
     pub(crate) view: AccountView,
-}
-
-/// The transaction index a point names: one past the last is the whole block, as it is for the replay.
-pub(crate) fn tx_of(at: Point) -> u16 {
-    tx_in_block(at.tx)
 }
 
 /// The account's state at `at`, or `None` where the tables are not enough and the replay must answer:

@@ -25,7 +25,7 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 | `src/serve_cmd.rs`, `companions.rs` | `serve`'s settings and its refusal of an unknown variable; the index builder thread and history task beside the run, which cannot end the process |
 | `src/glue.rs`, `start.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes`, the settling of marks from the node, `RisexReport`; the start functions bound to RISEx's reducer and log labels |
 | `src/plugins.rs`, `monitor.rs` | The table `--plugin` takes, one row each (its options and build; `airdrop` is `replay_only`); the monitor's settings (`MONITOR_QUEUE` 1,024, `SHARD_QUEUE` 65,536) |
-| `src/import.rs`, `storage.rs`, `books.rs`, `reads.rs`, `grid.rs` | `run --import`; the words a mark needs, read at a block's hash; the node over RPC; the bounded retry of those reads; `confirm_grid` |
+| `src/import.rs`, `storage.rs`, `node.rs`, `reads.rs`, `grid.rs` | `run --import`; the words a mark needs, read at a block's hash; the node over RPC; the bounded retry of those reads; `confirm_grid` |
 
 ## Start, import and stop
 

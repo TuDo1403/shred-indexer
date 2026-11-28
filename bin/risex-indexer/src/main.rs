@@ -30,10 +30,10 @@ use rise_source::{
 };
 use risex_config::{Emitters, Versions};
 use risex_indexer::{
-    books::RpcNode,
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
     monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
+    node::RpcNode,
     scan::{ScanArgs, scan},
     start::{Start, find_start},
 };

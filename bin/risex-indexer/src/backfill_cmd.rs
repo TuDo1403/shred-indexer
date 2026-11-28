@@ -7,7 +7,7 @@ use clap::Args;
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
 use risex_config::Versions;
-use risex_indexer::books::RpcNode;
+use risex_indexer::node::RpcNode;
 use url::Url;
 
 use crate::{emit_report, provider_of, signals};

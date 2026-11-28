@@ -217,8 +217,8 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 | `plugin_dead_total{plugin}` | workers of a plugin that is not critical (`funding`, `limits`, `stale`, `drift`, `delist`) that died: the run goes on without them, and the keys they followed are no longer followed (a dead `stale` raises no more alerts). 0 from the start for each plugin that is on, so a first death is an increase. Restart the process: every worker is rebuilt from the state at start. `/healthz` says 503 until then |
 | `feed_frames_total`, `feed_words_total`, `feed_lost_total` | the feed's ring (`--feed`): frames and words written (0 without a feed); `lost` above 0: an update did not fit a frame, and every reader stops at its marker (the run goes on) |
 | `feed_full_written_total`, `feed_full_skipped_total`, `feed_full_failures_total`, `feed_full_block` | the full set beside the ring (`--feed-full-every`): written, skipped because the write before still ran, failed; and the block of the last one. `block` far behind the sealed block: readers that start late wait (section 15) |
-| `snapshot_failures_total` | a periodic snapshot write failed |
-| `history_snapshot_failures_total` | a history snapshot write (`--history-every`, under `log/snapshots/`) failed |
+| `snapshot_failures_total` | a periodic snapshot write failed (an error or a panic of the write) |
+| `history_snapshot_failures_total` | a history snapshot write (`--history-every`, under `log/snapshots/`) failed (an error or a panic of the write) |
 | `importing`, `parked` (gauges), `reimports_total` | `serve`'s phase (section 2): importing the chain's state, parked with a cause, imports made after a stop |
 | `index_passes_total`, `index_failures_total`, `index_covered_block` | the in-process index builder: passes done and failed (it retries at the next one; a rising `failures` is in the log as `an index pass failed`), and the highest block the index covers |
 | `markets`, `markets_without_mark` *(tick)* | markets whose feeds are stale: the oracle is down for them; the RISEx glue's gauges, 0 before the first tick |

@@ -11,8 +11,8 @@ mod consume;
 mod extract;
 mod publish;
 mod risk;
+mod shard;
 mod wake;
-mod worker;
 
 pub use codec::MAX_LEGS;
 pub use consume::{RiskOut, RiskWorker, Unit};
@@ -22,7 +22,7 @@ pub use risk::{
     Leg, LegUnit, MarketTable, RiskRecord, UnitVerdict, Verdict, leg_unit, record, verdicts,
     verdicts_from,
 };
-pub use worker::{Change, Shard};
+pub use shard::{Change, Shard};
 
 /// This plugin's id in the header of a frame: the first plugin's, 0, so that its ring's bytes are what the format
 /// was before frames had one.

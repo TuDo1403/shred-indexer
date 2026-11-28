@@ -9,7 +9,7 @@ depends on `rise-plugin`, `risex-views` and `risex-state`, never on `rise-engine
 | `src/extract.rs` | `Risk: Plugin<D>` (`CRITICAL`: a dead worker ends the run), `RiskItem`, `RiskReport`, `figures` |
 | `src/consume.rs` | `RiskWorker: Worker` owning one `Shard`; `RiskOut`, one line of `--monitor-out` |
 | `src/publish.rs` | `Publisher`: what the reducer touched, as the `RiskItem`s the workers are sent |
-| `src/worker.rs`, `wake.rs` | `Shard`, `Change`: the records, the table, the unhealthy units; the wake filter |
+| `src/shard.rs`, `wake.rs` | `Shard`, `Change`: the records, the table, the unhealthy units; the wake filter |
 | `src/risk.rs`, `codec.rs` | `RiskRecord`, `MarketTable`, `verdicts`; `RiskItem: Codec`, the ring's bytes |
 
 ## How it works

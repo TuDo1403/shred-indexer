@@ -218,7 +218,7 @@ pub(crate) struct Step {
 }
 
 /// Applies the logs of one transaction and drains every list the state raised, once. The live reducer
-/// ([`Risex::apply`]) and the history builder (`history::apply_block_observed`) both go through here, so a list
+/// ([`Dapp::apply`]) and the history builder (`history::apply_block_observed`) both go through here, so a list
 /// the state encodes and the live run drains is drained in both, and a stored history is of the state the live
 /// run had.
 pub(crate) fn step(state: &mut State, logs: &[Log]) -> Step {

@@ -265,6 +265,27 @@ async fn raw_delivers_null_for_a_frame_without_state_changes() {
     }
 }
 
+/// The text a `Raw` shred without one is given is built once: the shreds share it, so none of them allocates.
+#[tokio::test]
+async fn shreds_without_state_changes_share_one_null_text() {
+    let (tx, mut rx) = mpsc::channel(4);
+    let stats = StreamStats::default();
+    let mut feed = Feed::new(&tx, StateChanges::Raw);
+    for idx in 0..2 {
+        feed.on_text(&frame(7, idx, 1), Instant::now(), &stats)
+            .await
+            .unwrap();
+    }
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let Some(StreamItem::Shred { storage, .. }) = rx.recv().await else {
+            panic!("no shred");
+        };
+        texts.push(storage.unwrap().into_text());
+    }
+    assert!(Arc::ptr_eq(&texts[0], &texts[1]));
+}
+
 #[tokio::test]
 async fn parsed_is_not_before_recv_and_bytes_are_counted() {
     let frames = [frame(7, 0, 1), frame(7, 1, 2)];

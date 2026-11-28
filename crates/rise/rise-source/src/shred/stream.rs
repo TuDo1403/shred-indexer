@@ -196,6 +196,8 @@ struct Feed<'a> {
     /// Shreds delivered so far, to tell whether a connection made progress.
     seen: u64,
     state_changes: StateChanges,
+    /// With `Raw`, the text `null`, built once for every shred that comes without one (a clone shares it).
+    no_text: Option<RawStorage>,
     /// The feed's URL, to keep its credentials out of what is reported.
     url: Option<Url>,
     /// Connections that got as far as the stream: the subscribe was sent.
@@ -265,7 +267,7 @@ fn classify(last: (u64, u32), next: (u64, u32)) -> Option<GapReason> {
 }
 
 impl<'a> Feed<'a> {
-    const fn new(out: &'a mpsc::Sender<StreamItem>, state_changes: StateChanges) -> Self {
+    fn new(out: &'a mpsc::Sender<StreamItem>, state_changes: StateChanges) -> Self {
         Self {
             out,
             last: None,
@@ -273,6 +275,7 @@ impl<'a> Feed<'a> {
             first: None,
             seen: 0,
             state_changes,
+            no_text: (state_changes == StateChanges::Raw).then(|| RawStorage::new("null")),
             url: None,
             sessions: 0,
             ended: None,
@@ -373,7 +376,7 @@ impl<'a> Feed<'a> {
                 None => return Some(()),
             },
         };
-        let storage = storage.or_else(|| keep.then(|| RawStorage::new("null")));
+        let storage = storage.or_else(|| self.no_text.clone());
         let parsed = Instant::now();
         let new = key(&shred);
         if shred.shred_idx == 0 {

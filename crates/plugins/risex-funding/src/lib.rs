@@ -7,5 +7,5 @@
 mod consume;
 mod extract;
 
-pub use consume::{DEADLINE_BLOCKS, FundingWorker, INTERVAL, interval_key};
+pub use consume::{DEADLINE_BLOCKS, FundingWorker, interval_key};
 pub use extract::{Funding, FundingRecord};

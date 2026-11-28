@@ -2,7 +2,7 @@
 //!
 //! The port faces a network, so every request is bounded: its first line is read within 4,096 bytes
 //! and [`READ_TIMEOUT`] altogether (a client that sends a byte a second is cut at the same time as one that
-//! sends nothing), at most [`MAX_CONNECTIONS`] are served at once and a connection past that is dropped at
+//! sends nothing), at most `MAX_CONNECTIONS` are served at once and a connection past that is dropped at
 //! accept, nothing a client sends is kept, and every answer is followed by a close. Each connection runs on
 //! its own task of the main runtime, never on the pending thread.
 
@@ -28,7 +28,7 @@ const MAX_REQUEST: usize = 4_096;
 pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Connections served at once.
-pub const MAX_CONNECTIONS: usize = 16;
+pub(crate) const MAX_CONNECTIONS: usize = 16;
 
 /// What a request line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub enum Target {
 
 /// Reads the first line of a request from `reader`, at most 4,096 bytes of it. Whatever follows
 /// the line is not read.
-pub async fn read_target(reader: &mut (impl AsyncRead + Unpin)) -> Target {
+pub(crate) async fn read_target(reader: &mut (impl AsyncRead + Unpin)) -> Target {
     let mut buf = [0u8; MAX_REQUEST];
     let mut len = 0;
     while !buf[..len].contains(&b'\n') {
@@ -267,7 +267,7 @@ pub async fn serve_with<H, Fut>(
 }
 
 /// The metrics endpoint: [`serve_with`] answering `GET /metrics` and `GET /healthz`, at most
-/// [`MAX_CONNECTIONS`] at once.
+/// `MAX_CONNECTIONS` at once.
 pub async fn serve(
     listener: TcpListener,
     status: Arc<Status>,
@@ -287,7 +287,7 @@ pub async fn serve(
 }
 
 /// [`serve`] for `serve`'s process: `/livez`, `/healthz` and `/metrics` through `service`, at most
-/// [`MAX_CONNECTIONS`] at once.
+/// `MAX_CONNECTIONS` at once.
 pub async fn serve_service(
     listener: TcpListener,
     service: Arc<Service>,

@@ -732,7 +732,7 @@ impl Batch<'_> {
     }
 
     /// Removes a pending entry: its address has a user now.
-    pub fn delete_pend(&mut self, address: Address, pos: Pos) {
+    pub(crate) fn delete_pend(&mut self, address: Address, pos: Pos) {
         self.wb
             .delete_cf(self.index.cf(PEND), keys::pend(&address, pos));
     }

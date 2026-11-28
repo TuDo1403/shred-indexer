@@ -16,7 +16,7 @@ alloy::sol! {
 
 /// The length of a funding interval, seconds: `LibConstant.SETTLE_FUNDING_RATE_INTERVAL` of the contracts
 /// (`src/libraries/misc/LibConstant.sol`).
-pub const INTERVAL: u64 = 3_600;
+pub(crate) const INTERVAL: u64 = 3_600;
 
 /// How many blocks after the one whose time passed an interval an intent for it is still worth sending.
 pub const DEADLINE_BLOCKS: u64 = 600;

@@ -74,7 +74,7 @@ impl Progress {
     }
 
     /// Records the first cause the run went on past.
-    pub fn condemn(&self, block: u64, tx_index: u32) {
+    pub(crate) fn condemn(&self, block: u64, tx_index: u32) {
         self.condemned.set(block, tx_index);
     }
 

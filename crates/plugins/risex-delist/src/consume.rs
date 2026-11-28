@@ -19,7 +19,7 @@ pub const DEADLINE_BLOCKS: u64 = 600;
 
 /// The key of the intent to settle `users` of `market`: keccak256 of `abi.encode(uint16 market, uint32[] users)`. The head
 /// is the market's word and the offset of the array (two words), then the array: its length and a word per user.
-pub fn batch_key(market: u16, users: &[u32]) -> B256 {
+pub(crate) fn batch_key(market: u16, users: &[u32]) -> B256 {
     let mut bytes = Vec::with_capacity(32 * (3 + users.len()));
     let mut word = |value: u64| {
         bytes.extend_from_slice(&[0; 24]);

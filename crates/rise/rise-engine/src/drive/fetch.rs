@@ -41,7 +41,7 @@ pub struct FetchStats {
 }
 
 /// `source.block(number)`, given up after [`FETCH_TIMEOUT`].
-pub async fn block_in_time<B: BlockSource>(
+pub(crate) async fn block_in_time<B: BlockSource>(
     source: &mut B,
     number: u64,
 ) -> Result<Block, SourceError> {

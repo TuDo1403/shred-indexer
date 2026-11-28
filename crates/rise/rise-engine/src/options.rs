@@ -228,7 +228,7 @@ impl<R: Sound> RunReport<R> {
 
     /// Takes what the follow loop counted. Its count of blocks is not taken: after a stop cause it holds
     /// blocks the sealed side never applied, and this report counts the sealed side's.
-    pub fn take_followed(&mut self, followed: FollowReport) {
+    pub(crate) fn take_followed(&mut self, followed: FollowReport) {
         self.stats = followed.stats;
         self.stream_gaps = followed.stream_gaps;
         self.late_shreds = followed.late_shreds;

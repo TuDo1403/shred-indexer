@@ -29,11 +29,11 @@ pub struct DriftRecord {
 }
 
 /// The default of `raise_bps`.
-pub const DEFAULT_RAISE_BPS: u64 = 100;
+pub(crate) const DEFAULT_RAISE_BPS: u64 = 100;
 /// The default of `clear_bps`.
-pub const DEFAULT_CLEAR_BPS: u64 = 50;
+pub(crate) const DEFAULT_CLEAR_BPS: u64 = 50;
 /// The default of `blocks`.
-pub const DEFAULT_BLOCKS: u32 = 5;
+pub(crate) const DEFAULT_BLOCKS: u32 = 5;
 
 /// The book-drift alert's plugin. It keeps its options, and whether the time moved since the last extract.
 #[derive(Debug)]

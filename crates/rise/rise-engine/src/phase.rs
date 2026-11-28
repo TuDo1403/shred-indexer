@@ -91,7 +91,7 @@ impl Phase {
 
     /// Whether the run is past its catch-up: live, draining or ended. The health verdict judges a run that is
     /// not by the lighter rules of a start.
-    pub const fn caught_up(self) -> bool {
+    pub(crate) const fn caught_up(self) -> bool {
         !matches!(self, Self::Starting | Self::CatchingUp)
     }
 

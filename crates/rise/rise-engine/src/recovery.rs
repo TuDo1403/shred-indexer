@@ -112,7 +112,7 @@ impl Budget {
     }
 
     /// Whether another import fits: fewer than `per_day` began in the 24 hours before `now`.
-    pub fn has_room(&self, per_day: u32, now: SystemTime) -> bool {
+    pub(crate) fn has_room(&self, per_day: u32, now: SystemTime) -> bool {
         let now = secs(now);
         let recent = self.reimports.iter().filter(|&&at| at + DAY > now).count();
         recent < per_day as usize

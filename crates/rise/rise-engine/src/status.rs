@@ -302,7 +302,7 @@ impl Status {
     }
 
     /// The dapp's gauges at 0, which `render` shows until the tick or the audit gives a value. The first call wins.
-    pub fn attach_gauges(&self, gauges: Vec<Gauge>) {
+    pub(crate) fn attach_gauges(&self, gauges: Vec<Gauge>) {
         let _ = self.gauges.set(gauges);
     }
 
@@ -312,7 +312,7 @@ impl Status {
     }
 
     /// The event log's counters as they stand.
-    pub fn set_log(&self, stats: LogStats) {
+    pub(crate) fn set_log(&self, stats: LogStats) {
         if let Ok(mut log) = self.log.lock() {
             *log = Some(stats);
         }

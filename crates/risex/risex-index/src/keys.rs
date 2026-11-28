@@ -105,12 +105,12 @@ pub fn hmkt(market: u16, pos: Pos) -> [u8; 8] {
 }
 
 /// The market of an `hmkt` key.
-pub fn hmkt_market(key: &[u8]) -> u16 {
+pub(crate) fn hmkt_market(key: &[u8]) -> u16 {
     u16::from_be_bytes([key[0], key[1]])
 }
 
 /// The position of an `hacc`, `hleg` or `hmkt` key.
-pub fn hist_pos(key: &[u8]) -> Pos {
+pub(crate) fn hist_pos(key: &[u8]) -> Pos {
     tail_pos(key)
 }
 

@@ -13,7 +13,7 @@ use risex_state::{
 use crate::consume::DelistWorker;
 
 /// How many users one `settleDelisted` names when no option says.
-pub const DEFAULT_BATCH: usize = 50;
+pub(crate) const DEFAULT_BATCH: usize = 50;
 
 /// What `extract` produces: the users left in a market to settle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub struct Delist {
 }
 
 impl Delist {
-    /// `batch=<n>`, the only option: how many users one `settleDelisted` names, 1 or more (default [`DEFAULT_BATCH`]).
+    /// `batch=<n>`, the only option: how many users one `settleDelisted` names, 1 or more (default `DEFAULT_BATCH`).
     pub fn from_options(options: Option<&str>) -> Result<Self, String> {
         Ok(Self {
             batch: options.map_or(Ok(DEFAULT_BATCH), batch)?,

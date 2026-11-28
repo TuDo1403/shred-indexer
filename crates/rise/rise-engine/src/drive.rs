@@ -26,14 +26,15 @@ use crate::{
 mod fetch;
 mod report;
 
-pub use fetch::{FETCH_TIMEOUT, FetchStats, block_in_time, fetch};
+pub(crate) use fetch::block_in_time;
+pub use fetch::{FETCH_TIMEOUT, FetchStats, fetch};
 use fetch::{Task, Timed};
 pub use report::{FollowReport, LatencyReport, SlowCall, SlowShred};
 use report::{LeadTimes, Stages, keep_slowest};
 
 /// This many blocks in a row applied from their receipts, after shreds had sealed blocks, mean the
 /// stream is lost: pending is not ahead of the chain any more.
-pub const STREAM_LOST_AFTER: u64 = 60;
+pub(crate) const STREAM_LOST_AFTER: u64 = 60;
 
 /// How often the loop makes its [`DriveTick`] when the caller wants one, and how many of those pass between two
 /// status lines: the line stays at one a minute.
@@ -440,4 +441,4 @@ pub async fn drive<B: BlockSource + Send + 'static>(
 const FAIR_AFTER: usize = 64;
 
 /// How long after the stop the blocks pending holds may take to seal before the run gives up.
-pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);

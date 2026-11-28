@@ -76,7 +76,7 @@ impl Histogram {
     }
 
     /// The sum of every duration recorded, in microseconds.
-    pub const fn sum_us(&self) -> u64 {
+    pub(crate) const fn sum_us(&self) -> u64 {
         self.sum_us
     }
 
@@ -107,7 +107,7 @@ impl Histogram {
 
     /// The value at `per_mille` thousandths by nearest rank: the upper bound of the bucket that
     /// holds it, never above the largest value recorded; 0 when empty.
-    pub fn quantile_us(&self, per_mille: u32) -> u64 {
+    pub(crate) fn quantile_us(&self, per_mille: u32) -> u64 {
         let rank = (self.count * u64::from(per_mille)).div_ceil(1000).max(1);
         let mut seen = 0;
         for (i, n) in self.counts.iter().enumerate() {

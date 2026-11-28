@@ -7,5 +7,5 @@
 mod consume;
 mod extract;
 
-pub use consume::{DEADLINE_BLOCKS, DelistWorker, batch_key};
-pub use extract::{DEFAULT_BATCH, Delist, DelistRecord};
+pub use consume::{DEADLINE_BLOCKS, DelistWorker};
+pub use extract::{Delist, DelistRecord};

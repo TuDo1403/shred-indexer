@@ -3,7 +3,7 @@
 //! here and is sent on to the sealed side (see [`crate::sealed`]); a rollback waits for the sealed side's
 //! copy of its state.
 //!
-//! In the binary it runs on a thread of its own (see [`on_thread`]), so a sealed block's work never runs
+//! In the binary it runs on a thread of its own (see `on_thread`), so a sealed block's work never runs
 //! between two shreds.
 
 use std::{
@@ -365,7 +365,7 @@ fn log_error<D: Dapp>(
 /// signal. The sealed fetch runs on `fetch_on`, never on this thread (see [`drive`](crate::drive::drive)).
 // Eight as `PendingSide::run`, whose arguments these are.
 #[allow(clippy::too_many_arguments)]
-pub fn on_thread<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
+pub(crate) fn on_thread<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'static>(
     side: PendingSide<D, G>,
     start: u64,
     shreds: mpsc::Receiver<StreamItem>,

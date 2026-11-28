@@ -62,7 +62,8 @@ Keeping chain state current, on the same 100 recorded mainnet blocks (13,023 tra
 The liquidator leaves positions and collateral to the chain (the reads are not in its figure), and the Go managers were driven
 over a partly seeded start state. The liquidator is quicker only on the price update. An earlier version of this table
 showed differences in state and a faster liquidator; they were defects of the harness ([why](docs/audit/2026-11-state-drift-of-the-other-two.md)).
-[docs/audit/2026-11-state-update-benchmark.md](docs/audit/2026-11-state-update-benchmark.md).
+[docs/audit/2026-11-state-update-benchmark.md](docs/audit/2026-11-state-update-benchmark.md). The harness, `benches/state-update`,
+is removed; the last commit whose tree matches it is `c694077c`.
 
 ![Median time to apply one transaction, by kind, for the three programs](docs/img/state-update.png)
 

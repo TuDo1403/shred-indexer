@@ -4378,7 +4378,6 @@ dependencies = [
  "alloy",
  "bincode",
  "criterion",
- "rise-plugin",
  "rise-source",
  "rise-store",
  "risex-abi",

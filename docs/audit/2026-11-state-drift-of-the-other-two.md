@@ -15,7 +15,7 @@ quickest); they are corrected.
 
 ## 2. Method
 
-`detector-bench trace <fixture> <export> <go test binary> <user> <market>` (new, `benches/state-update/src/trace.rs`) replays the
+`detector-bench trace <fixture> <export> <go test binary> <user> <market>` (new, `benches/state-update/src/trace.rs`, since removed: see `c694077c`) replays the
 100 blocks transaction by transaction in all three programs and prints, for one leg and its owner, the first transaction after
 which each value differs from this indexer's: position size and quote, resting buy and sell size, collateral, margin mode and
 isolated balance. For the liquidator a value it holds as stale (`None`) is skipped. The Go side is a `trace` command of the

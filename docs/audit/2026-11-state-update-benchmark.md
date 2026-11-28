@@ -1,7 +1,9 @@
 # State-update benchmark: this indexer, `risex-liquidator` and the Go liquidation service
 
 How each of three programs keeps its copy of chain state current, on the same recorded mainnet transactions, and
-what each holds afterwards. The harness is [`benches/state-update/`](../../benches/state-update/README.md). Liquidation
+what each holds afterwards. The harness was `benches/state-update/`, since removed: the last commit whose tree matches it is `c694077c` (it needed the
+liquidator's export, which the tree never held, so no tree builds it here); `git show c694077c:benches/state-update/README.md`
+reads it. Liquidation
 detection, measured earlier the same day on the same population, is the secondary section (§9).
 
 ## 1. What was found
@@ -80,7 +82,7 @@ program receives its input already decoded from the recorded logs: this indexer 
 
 ## 4. How the Go side is driven, and what it lacks
 
-`benches/state-update/go/state_update_bench_test.go` is a test in package `liquidation` of an export of the backend. It builds
+`benches/state-update/go/state_update_bench_test.go` (at `c694077c`) is a test in package `liquidation` of an export of the backend. It builds
 the seven managers as `service.go` does and restores them from a snapshot made from this indexer's anchor population:
 registry, market config, order book levels and orders (one order per row of the book, wide order id = resting id << 1 | 1, with its maker fee, levels as decimals scaled by 1e18, each level's queue in the order of the order's `seq`),
 portfolios (balance = stored collateral plus projected PnL, one USDC balance; and every stored position with no size that carries a margin mode or leverage), accumulated funding, gaps, marks. The perps-manager address is the real one: the managers drop an order event of any other protocol. It then
@@ -446,7 +448,7 @@ other.
 
 ## 10. Reproduce
 
-The README of [`benches/state-update/`](../../benches/state-update/README.md) has the commands: export the liquidator at the
+The README of `benches/state-update/` at `c694077c` (`git show c694077c:benches/state-update/README.md`) has the commands: export the liquidator at the
 commit to measure into `external/`, export the Go backend into a directory of your own and copy both Go files into
 `services/liquidation/`, then `cargo build --release`, `detector-bench export`, `detector-bench update` (state update,
 about three minutes at 200 rounds, with agreement) and `detector-bench run` (detection), and `detector-bench mem`

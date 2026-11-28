@@ -4,8 +4,7 @@ Computes from the reducer's state what a consumer would read from the contracts'
 balances and health, a market's prices, funding and depth, and every account in one pass (`sweep`). It holds no
 formula of its own (the arithmetic is `risex_state::margin`) and is pure: no I/O, clock, thread or queue, and the
 state is never written. A number that depends on something the state does not know is `None` with the reason in
-`Unknown`, never a guess. It depends on `risex-state`, `rise-plugin` (`At`, re-exported for callers that have not moved
-to `rise_plugin::At`), `alloy` and `serde`; `risex-risk` (the monitor), `risex-index` (history),
+`Unknown`, never a guess. It depends on `risex-state`, `alloy` and `serde`; `risex-risk` (the monitor), `risex-index` (history),
 `risex-api` and `risex-audit` use it.
 
 ## Files

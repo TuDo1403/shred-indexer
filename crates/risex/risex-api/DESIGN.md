@@ -12,9 +12,9 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 | File | Responsibility |
 |---|---|
 | `src/lib.rs` | `Limits`, `ApiError`, `AccountId`, `Point`, `PageQuery`, `Page`, `AccountStateOut`, `Status`, the cursor text |
-| `src/source.rs` | `Source` (handles swapped on refresh), `View` (one set, the queries), the plan |
+| `src/source.rs` | `Source` (handles swapped on refresh), `View` (one set, the page and hash queries), the plan |
 | `src/set.rs` | `Set`: what one refresh opened (log listing, history, stops, sealed and open ranges, state ranges) |
-| `src/stored.rs` | An account's state read from the index's history tables instead of replayed |
+| `src/state.rs`, `src/stored.rs` | `View`'s account-state query and timeline walk; an account's state read from the index's history tables instead of replayed |
 | `src/tail.rs` | `Tail`: the open segment read, and read on as it grows, into blocks, each account's transactions, hashes and unresolved addresses |
 | `src/work.rs` | `Work`: what one request has used against its bounds; the permits for heavy work |
 | `src/cache.rs` | `SegmentCache`: decoded sealed segments, least recently used out, bounded in bytes |

@@ -1,3 +1,6 @@
+//! The state queries of [`View`]: an account's state at a point (from the index's history tables, or by replay),
+//! and the walk over the covered pieces of the timeline that finds an account's transactions.
+
 use rise_history::HistoryError;
 use rise_log::LogError;
 use risex_index::{IndexError, Pos, tx_in_block};

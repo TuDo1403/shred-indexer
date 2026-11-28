@@ -207,6 +207,10 @@ async fn follow_shreds(
     storages: &[Option<RawStorage>],
     chain: &Chain,
 ) -> RunReport {
+    assert!(
+        !storages.is_empty(),
+        "the texts are cycled over the shreds: give at least one"
+    );
     let snapshot = dir.join("in.snap");
     rise_store::write(
         &snapshot,
@@ -327,6 +331,8 @@ async fn a_shred_without_state_changes_gives_up_its_marks_for_good() {
         (0, 1, 0),
         "{report:?}"
     );
+    // Neither side settled it: the pending state is not left with gaps that shred never wrote.
+    assert!(report.states_equal, "{report:?}");
 }
 
 /// A node that does not serve the block leaves the sealed mark, and does not stop the run.

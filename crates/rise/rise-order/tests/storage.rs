@@ -42,6 +42,24 @@ fn the_words_are_on_the_last_transaction_of_the_shred() {
     );
 }
 
+/// The stream gives a shred whose frame had no `stateChanges` the text `null`. It reaches that shred's own last
+/// transaction, and the next shred's words reach the next shred's: a text does not move from one shred to another.
+#[test]
+fn a_null_text_stays_with_its_shred_and_the_next_shreds_words_with_theirs() {
+    let mut o = Orderer::new(10);
+    let mut out = Vec::new();
+    o.on_shred(
+        shred_of(10, 0, vec![shred_tx(1), shred_tx(2)]),
+        text("null"),
+        &mut out,
+    );
+    o.on_shred(shred_of(10, 1, vec![shred_tx(3)]), text("words"), &mut out);
+    assert_eq!(
+        storage(&out),
+        [(10, 0, None), (10, 1, Some("null")), (10, 2, Some("words"))]
+    );
+}
+
 #[test]
 fn a_shred_buffered_behind_an_earlier_block_carries_its_words_when_drained() {
     let mut o = Orderer::new(10);

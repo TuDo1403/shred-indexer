@@ -23,8 +23,8 @@ plugin's calls (`note`, `time`, `extract`; the table says which) a thousand roun
 | `parse_frames` | the frames of `rise-source/benches/frames/frames.jsonl` parsed as the stream's `Skip` path reads them: `ShredRaw`, the state changes' text not kept |
 | `orderer` | each block's transactions as shreds, then its seal, through `Orderer` |
 | `decode_block` | `risex_abi::decode` of every log of the block with the most logs |
-| `monitor_replay` | `Publisher::note_tx` and `flush` into one `Shard` with the wake filter, a flush per transaction |
-| `flush_widest` | `record`, `Update::Record` and `Update::Commit` for the account with the most legs |
+| `monitor_replay` | `Publisher::note_touched` and `flush` into one `Shard` with the wake filter, a flush per transaction |
+| `flush_widest` | `record`, `rise_plugin::Frame::Record(RiskItem::Record)` and `Frame::Commit` for the account with the most legs |
 | `sweep` | `unhealthy(&sweep(&state))` |
 | `state_clone` | `State::clone` |
 | `feed_write` | `monitor_replay`'s pass with every emission also written to a ring (`rise_feed::Writer`, a temporary file) |

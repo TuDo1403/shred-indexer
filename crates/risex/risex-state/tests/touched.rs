@@ -520,3 +520,83 @@ fn a_rollback_copy_moved_in_keeps_the_reporting_setting() {
     assert_eq!(off, sealed);
     assert!(!off.reporting());
 }
+
+/// A market's feeds change, or the market is opened, delisted or relisted, after a feed is written and before
+/// the lists are taken. The markets reported are those bound to the feed at the write plus the market the
+/// change names: each of these writes reports its market itself, so it does not matter that the feed's markets
+/// are looked up at the take.
+#[test]
+fn a_market_changed_after_a_feed_write_is_reported_as_if_the_feed_had_found_it_then() {
+    let mut open = E::OpenMarket_0 {
+        marketId: 2,
+        ..Default::default()
+    };
+    open.perpsConfig.quote = USDC;
+    open.perpsConfig.stepSize = 500_000_000_000_000;
+    open.perpsConfig.stepPrice = 20_000_000_000_000;
+    // Markets 1, 3 and 5 are bound to `INDEX_FEED` when it is written.
+    let cases = [
+        (
+            "one market unbound",
+            ORACLE,
+            feeds_configured(3, MARK_FEED, OTHER),
+            vec![1, 3, 5],
+        ),
+        (
+            "another rebound",
+            ORACLE,
+            feeds_configured(M, OTHER, OTHER),
+            vec![1, 3, 5],
+        ),
+        (
+            "a market bound",
+            ORACLE,
+            feeds_configured(7, INDEX_FEED, INDEX_FEED),
+            vec![1, 3, 5, 7],
+        ),
+        (
+            "a market opened",
+            PM,
+            Event::Risex(Ev::OpenMarket_0(open)),
+            vec![1, 2, 3, 5],
+        ),
+        (
+            "a market delisted",
+            PM,
+            set_market_lock(M, false),
+            vec![1, 3, 5],
+        ),
+        (
+            "a market relisted",
+            PM,
+            set_market_lock(M, true),
+            vec![1, 3, 5],
+        ),
+    ];
+    for (what, emitter, event, expected) in cases {
+        let mut s = bound();
+        let _ = s.apply(&ORACLE, &feeds_configured(M, MARK_FEED, INDEX_FEED));
+        s.take_touched();
+        s.apply(&STORK, &value_update(INDEX_FEED, 10 * NS, 5 * W))
+            .unwrap();
+        s.apply(&emitter, &event).unwrap();
+        assert_eq!(sorted(&s.take_touched().markets), expected, "{what}");
+        // The feeds written are handed over with the markets: a second take has nothing.
+        assert_eq!(s.take_touched(), Touched::default(), "{what}");
+    }
+}
+
+/// The two ways to take report the markets of a feed written, and the feed is not reported again after.
+#[test]
+fn both_takes_report_the_markets_of_a_feed_written() {
+    let mut s = bound();
+    s.apply(&STORK, &value_update(INDEX_FEED, 10 * NS, 5 * W))
+        .unwrap();
+    s.apply(&STORK, &value_update(INDEX_FEED, 11 * NS, 6 * W))
+        .unwrap();
+    let mut out = Touched::default();
+    s.take_touched_into(&mut out);
+    assert_eq!(sorted(&out.markets), vec![3, 5]);
+    s.take_touched_into(&mut out);
+    assert_eq!(out, Touched::default());
+}

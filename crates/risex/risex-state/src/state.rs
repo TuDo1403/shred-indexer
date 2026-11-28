@@ -9,7 +9,7 @@ use crate::{
     position::Position,
     reduce::Inexact,
     shared::Shared,
-    touched::{Report, Touched},
+    touched::{Collected, Report, Touched},
 };
 use alloy::primitives::{Address, I256, U256};
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,7 @@ impl State {
     pub fn report_touched(&mut self, on: bool) {
         self.shared.touch = Report {
             on,
-            lists: Touched::default(),
+            lists: Collected::default(),
         };
     }
 
@@ -155,16 +155,18 @@ impl State {
 
     /// Removes and returns what was touched since the last call. Empty when reporting is off.
     pub fn take_touched(&mut self) -> Touched {
-        std::mem::take(&mut self.shared.touch.lists)
+        self.shared.resolve_feeds();
+        std::mem::take(&mut self.shared.touch.lists.touched)
     }
 
     /// [`State::take_touched`] without allocating: `out` is emptied, then swapped with what was collected, so
     /// that the two buffers go back and forth between the caller and the state.
     pub fn take_touched_into(&mut self, out: &mut Touched) {
+        self.shared.resolve_feeds();
         out.users.clear();
         out.markets.clear();
         out.oracle = false;
-        std::mem::swap(&mut self.shared.touch.lists, out);
+        std::mem::swap(&mut self.shared.touch.lists.touched, out);
     }
 
     /// Replaces this state by a copy of `other` and keeps this state's reporting setting, with nothing

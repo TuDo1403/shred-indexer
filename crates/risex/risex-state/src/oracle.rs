@@ -162,6 +162,18 @@ impl Oracle {
             .map(|(&id, _)| id)
     }
 
+    /// The markets whose index feed or mark feed is any of `feeds`, found in one pass over the markets.
+    pub(crate) fn markets_of_any<'a>(
+        &'a self,
+        feeds: &'a [B256],
+    ) -> impl Iterator<Item = u16> + 'a {
+        let bound = |feed: Option<B256>| feed.is_some_and(|feed| feeds.contains(&feed));
+        self.markets
+            .iter()
+            .filter(move |(_, m)| bound(m.index_feed) || bound(m.mark_feed))
+            .map(|(&id, _)| id)
+    }
+
     /// The market's oracle inputs, if any event or seed named it.
     pub fn market(&self, id: u16) -> Option<&MarketOracle> {
         self.markets.get(&id)

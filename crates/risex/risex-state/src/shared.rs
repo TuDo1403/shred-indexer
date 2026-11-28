@@ -12,7 +12,7 @@ use crate::{
     oracle::{Feed, MarketOracle, Oracle, Prices},
     reduce::{Applied, ReduceError},
     state::Contracts,
-    touched::{Report, Touched},
+    touched::{Collected, Report},
 };
 use alloy::primitives::{Address, B256, I256, U256};
 use risex_abi::RisexEvents;
@@ -39,7 +39,7 @@ pub(crate) struct Shared {
     pub(crate) limits: Limits,
     /// What the transactions applied since the last [`crate::state::State::take_touched`] touched, while a
     /// caller asked for it. Not state: not encoded, not compared, not cloned.
-    pub(crate) touch: Report<Touched>,
+    pub(crate) touch: Report<Collected>,
 }
 
 impl Shared {
@@ -60,32 +60,51 @@ impl Shared {
 
     pub(crate) fn touch_user(&mut self, user: u32) {
         if self.touch.on {
-            self.touch.lists.users.push(user);
+            self.touch.lists.touched.users.push(user);
         }
     }
 
     /// Reports every user of `users`, while reporting is on.
     pub(crate) fn touch_users(&mut self, users: impl IntoIterator<Item = u32>) {
         if self.touch.on {
-            self.touch.lists.users.extend(users);
+            self.touch.lists.touched.users.extend(users);
         }
     }
 
     pub(crate) fn touch_market(&mut self, market: u16) {
         if self.touch.on {
-            self.touch.lists.markets.push(market);
+            self.touch.lists.touched.markets.push(market);
         }
     }
 
     const fn touch_oracle(&mut self) {
         if self.touch.on {
-            self.touch.lists.oracle = true;
+            self.touch.lists.touched.oracle = true;
         }
     }
 
+    /// Notes that a feed was written. Its markets are named when the lists are taken ([`Shared::resolve_feeds`]).
     fn touch_feed(&mut self, id: &B256) {
         if self.touch.on {
-            self.touch.lists.markets.extend(self.oracle.markets_of(id));
+            let feeds = &mut self.touch.lists.feeds;
+            if feeds.last() != Some(id) {
+                feeds.push(*id);
+            }
+        }
+    }
+
+    /// Adds to the touched markets those bound, now, to the feeds written since the last take. The result is
+    /// the one a lookup at each write gives: a market's feeds are written only through `market_oracle_event`
+    /// and `seed_market_oracle`, which report the market itself, or through `oracle_mut`, which sets the oracle
+    /// flag, so a market bound or unbound between a feed's write and here is reported either way.
+    pub(crate) fn resolve_feeds(&mut self) {
+        let collected = &mut self.touch.lists;
+        if !collected.feeds.is_empty() {
+            collected
+                .touched
+                .markets
+                .extend(self.oracle.markets_of_any(&collected.feeds));
+            collected.feeds.clear();
         }
     }
 

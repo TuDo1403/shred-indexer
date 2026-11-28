@@ -10,7 +10,11 @@
    samples over 400 points), so a joined `Index::view_at(user, block, tx, anchor)` would read the rows again for every
    sample. Proposed, in one round with the audit's call: `risex-index` offers the keys of a point (`point_keys(block, tx,
    anchor) -> Option<(Pos, Pos)>`) and `Index::view_at` for the single-account read; the API calls `view_at`, the audit
-   calls `point_keys` and keeps its once-per-point rows. Finding I12.
+   calls `point_keys` and keeps its once-per-point rows. Finding I12. **Done** (`2ff44b23`, `be1495ed`): `risex-index` has
+   `point_keys(block, tx, anchor)`, `tx_in_block` (the transaction part, which the API's inexact marks also use) and
+   `Index::view_at(user, block, tx, anchor)`; the API's stored read calls `view_at`, `index history` takes its keys from `point_keys`
+   and keeps its once-per-point rows. 400 raw state bodies (50 accounts, 8 points) are byte-identical to the base's, and `index history`
+   gives 8,530 compared, 0 different, as before (`p2-wave-b6-report.md`).
 2. **`bin/risex-indexer/src/api.rs:279-293` (c-engine): count a timed-out request once.** `read` counts `errors.timeout` when the
    caller's `tokio::time::timeout` fires, and the blocking read, which goes on, counts it again through `Source::counted` when
    it ends in `Timeout` itself. Count where the answer is made, or have `read` count only when the read was abandoned.

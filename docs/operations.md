@@ -165,7 +165,7 @@ bytes of a request within 2 s, serves 16 connections at once and closes after ea
 
 ## 6. Restart: what to do after each way a run ends
 
-This section is `run`'s: `serve` writes no `out/report.json`, so after a `serve` that exits read its log and `/metrics`.
+The rows below that read `out/report.json` are `run`'s: `serve` writes none, so after a `serve` that has exited read its log, and the series Prometheus stored for the figures (`/metrics` is gone with the process).
 
 Stopping: SIGTERM or Ctrl-C asks for a stop; the run keeps applying the shreds of the block pending is in and
 fetches sealed blocks until what pending holds is sealed (up to 60 s), then writes the snapshot. A second signal

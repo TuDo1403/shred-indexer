@@ -1,3 +1,6 @@
+//! The snapshot fill: the history snapshots each state range lacks, written by one replay of the log, plain or
+//! with a check of every block.
+
 use rise_plugin::Dapp;
 use rise_source::Block;
 

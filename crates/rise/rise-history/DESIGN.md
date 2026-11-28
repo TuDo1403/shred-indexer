@@ -12,7 +12,7 @@ delete an anchor, or start a thread (the cache is behind a `Mutex`). `risex-dapp
 | `src/apply.rs` | `apply_block_with`, `apply_block`: the one order a block is applied in, shared by `shadow`, the engine and start-up |
 | `src/coverage.rs` | `Coverage` (anchors from `anchors/`, stops from `coverage.json`), `Stop`, `StateRange` |
 | `src/files.rs` | `add_anchor`, `write_snapshot`, `record_stop`, the `checked.json` marker, `history.lock` |
-| `src/engine.rs` | `History`: `open`, `with_reader`, `offer`, `state_ranges`, `state_at`, `latest`, `fill_snapshots`, `fill_snapshots_with` |
+| `src/engine.rs`, `src/fill.rs` | `History`: `open`, `with_reader`, `offer`, `state_ranges`, `state_at`, `latest`; `fill.rs`: `fill_snapshots`, `fill_snapshots_with`, `CheckVerdict`, `FillReport` |
 
 Beside the log: `anchors/<block>.snap` (imported from the chain, read from the file names so `coverage.json` cannot
 disagree), `snapshots/<block>.snap.zst` (derived by replay, zstd level 3), `snapshots/checked.json` (anchor block to

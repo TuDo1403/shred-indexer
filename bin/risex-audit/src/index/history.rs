@@ -5,7 +5,7 @@
 //! replay's in the API, and is counted as fallen back.
 
 use risex_dapp::history::History;
-use risex_index::{Index, Pos, Table};
+use risex_index::{Index, Pos, Table, point_keys};
 use risex_state::state::State;
 use risex_views::{MarketRow, account_record, account_view, market_row, view_of};
 use serde::Serialize;
@@ -125,16 +125,12 @@ impl Run<'_> {
     ) -> eyre::Result<()> {
         let reached = self.engine.state_at(at.block, at.tx)?;
         let state = &reached.state;
-        let pos = Pos {
-            block: u32::try_from(at.block)?,
-            tx: at
-                .tx
-                .map_or(u16::MAX, |t| u16::try_from(t).unwrap_or(u16::MAX)),
-        };
-        let since = Pos {
-            block: u32::try_from(anchor)?,
-            tx: u16::MAX,
-        };
+        let (pos, since) = point_keys(at.block, at.tx, anchor).ok_or_else(|| {
+            eyre::eyre!(
+                "block {} or anchor {anchor} does not fit a position",
+                at.block
+            )
+        })?;
         self.report.points += 1;
         let header = self.index.header(at.block)?;
         if header != Some((reached.hash, reached.timestamp)) {

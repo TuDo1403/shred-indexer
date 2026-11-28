@@ -26,6 +26,8 @@
    **Done** (6000293d): `Version::meta(&self, chain_id)`; the backfill, the indexer's run, `log pack` and their tests call it.
 5. **`Cargo.toml` (the workspace root): version `eyre`, `toml`, `tracing`, `url` and `futures-util` once, in
    `[workspace.dependencies]`.** `risex-import`, `risex-layout` and `risex-config` carry their own. Nit of the review.
+   **Done** (`d1ee3cb0`): the five are in `[workspace.dependencies]` and the eleven crates that named one take it with `workspace = true`;
+   `Cargo.lock` does not change.
 6. **`scripts/sync-layout.sh`: write the release tag as the first word of `audit/layout/SOURCE`.** `Layout::source()` is that
    word and `config/versions.toml`'s `layout` names it; the script writes `git rev-parse HEAD` unless it is given a label
    (`v0.1.31 (2b7ec7d84)` today), and a hash would not match any entry. Say so in its usage text. Finding I2.
@@ -65,6 +67,7 @@ R1. **`bin/risex-indexer/tests/import.rs:170-220`: delete
     `risex-import/tests/guard.rs` (`a_proxy_that_runs_an_unlisted_implementation_is_refused`) tests the same with the
     same fixture. Then `risex_import::guard::check_implementations` can be `pub(crate)`: that test is its only outside
     user, and `check_import_block` runs it. Finding R2-M5.
+    **Done** (`b1d9f8de`, `06c60430`): the indexer's copy, `at_v0_1_31` and its slot constant are gone; `check_implementations` is `pub(crate)`.
 R2. **`bin/risex-audit/src/bootstrap.rs:31-34` and `bin/risex-indexer/src/import.rs:128-129`: make
     `--versions` required like `--config`, or default it beside `--config`** (`config.with_file_name("versions.toml")`).
     It defaults to a path relative to the working directory while every other file argument is required, and

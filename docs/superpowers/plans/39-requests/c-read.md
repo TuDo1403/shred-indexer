@@ -18,10 +18,11 @@
 2. **`bin/risex-indexer/src/api.rs:279-293` (c-engine): count a timed-out request once.** `read` counts `errors.timeout` when the
    caller's `tokio::time::timeout` fires, and the blocking read, which goes on, counts it again through `Source::counted` when
    it ends in `Timeout` itself. Count where the answer is made, or have `read` count only when the read was abandoned.
-   Review note of c-read round 1.
+   Review note of c-read round 1. **Done** (`bdd3650a`): `read` counts a request that ends in `Timeout`, once, whether it gave up or the read
+   ended so itself; `Source::counted` no longer counts a `Timeout`. `errors.timeout` halves where it was doubled; the name stays.
 3. **`bin/risex-indexer/src/openapi.json:35` (c-engine): say that an absent `from_block` means the log's first block** and an
    absent `to_block` its head (`from_block` with `to_block` is "answered whole or refused"). A request with only `to_block` was
-   always `NotCovered` at block 0 before `ec5458c`. Finding I6.
+   always `NotCovered` at block 0 before `ec5458c`. Finding I6. **Done** (`1ffd1330`): the two parameters' descriptions say it; description text only.
 4. **`crates/rise/rise-log/src/reader.rs`, `Blocks::step` (c-storage): do not decode the records before the first block asked
    for.** `Reader::blocks(from, to)` decodes (`decode_one`) every record from the start of the segment up to `from` and
    drops it. For an open segment the records' spans are known after `scan`, so the iterator could start at the first record

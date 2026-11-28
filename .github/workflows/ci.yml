@@ -35,7 +35,13 @@ jobs:
           scripts/check-commits.sh --self-test
           scripts/check-commits.sh "$range"
       - name: File length
-        run: scripts/check-file-length.sh
+        run: |
+          scripts/check-file-length.sh --self-test
+          scripts/check-file-length.sh
+      - name: Metric names
+        run: |
+          scripts/check-metrics.sh --self-test
+          scripts/check-metrics.sh
       - name: Source lines
         if: github.event_name == 'pull_request'
         env:
@@ -92,8 +98,9 @@ jobs:
       - name: Benchmarks compile
         run: cargo bench --locked --workspace --no-run
 
-  # Instructions and allocations of ten cases, the merge base against the head, in one job (scripts/check-gate.sh,
-  # crates/dev/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared runner.
+  # Instructions and allocations of the eighteen cases of `risex_gate::CASES`, the merge base against the head, in
+  # one job (scripts/check-gate.sh, crates/dev/risex-gate/DESIGN.md). Wall-clock time cannot be gated on a shared
+  # runner.
   gate:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -110,7 +117,10 @@ jobs:
       - name: Valgrind and the runner that matches the library
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q valgrind
-          cargo install gungraun-runner --version 0.20.0 --locked
+          # The runner must be the library's version, which Cargo.lock holds (scripts/gate-local.sh reads it the same way).
+          runner=$(sed -n '/^name = "gungraun-runner"$/{n;s/^version = "\(.*\)"/\1/p;}' Cargo.lock)
+          [ -n "$runner" ] || { echo "no gungraun-runner in Cargo.lock" >&2; exit 1; }
+          cargo install gungraun-runner --version "$runner" --locked
       - name: Compare with the merge base
         env:
           BASE_REF: ${{ github.base_ref }}

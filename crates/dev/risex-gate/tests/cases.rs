@@ -171,8 +171,8 @@ fn the_limits_case_sums_a_tvl_and_extracts_nothing() {
     assert_eq!(case.round(), 0);
 }
 
-/// The host case runs the fixture through risk (a direct call) and the five keepers (a thread each) and loses
-/// nothing: it ends in the state `reduce_all` ends in, with every thread whole and every frame taken.
+/// The host case runs the fixture through risk (a direct call) and the five other plugins (a worker thread each) and
+/// loses nothing: it ends in the state `reduce_all` ends in, with every thread whole and every frame taken.
 #[test]
 fn the_host_case_ends_in_the_end_state_with_every_thread_whole() {
     let mut pass = HostPass::new();

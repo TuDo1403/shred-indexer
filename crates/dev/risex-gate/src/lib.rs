@@ -1,11 +1,11 @@
 //! The eighteen cases of the speed gate (`DESIGN.md`).
 //!
-//! Each case is a whole pass over a committed input, on the calling thread but case 18's, which starts six workers
-//! (the instruction count leaves their threads out; the allocation count has them). `setup` builds everything the pass
-//! needs, including anything whose construction depends on a random hash seed; `run` is what the gate
-//! counts, by instructions (`benches/instructions.rs`, Valgrind, Linux) and by allocations
-//! (`src/bin/alloc-count.rs`, any system). The inputs are `fixtures/replay` and the frames of
-//! `rise-source`'s parse benchmark.
+//! Each case is a whole pass over a committed input, on the calling thread but case 18's, which runs six workers
+//! (risk's a direct call, five on threads) and a consumer thread for each plugin (the instruction count leaves the
+//! threads out; the allocation count has them). `setup` builds everything the pass needs, including anything whose
+//! construction depends on a random hash seed; `run` is what the gate counts, by instructions
+//! (`benches/instructions.rs`, Valgrind, Linux) and by allocations (`src/bin/alloc-count.rs`, any system). The inputs
+//! are `fixtures/replay` and the frames of `rise-source`'s parse benchmark.
 #![allow(clippy::expect_used)]
 
 mod count;

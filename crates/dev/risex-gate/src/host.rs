@@ -18,13 +18,13 @@ use risex_state::state::State;
 use super::{blocks, start_state};
 
 /// Case 18: the shred path through the [`Host`], the one the other cases measure in pieces: the reducer's
-/// transactions noted for risk at one shard and the five keepers (funding, stale, drift, delist, limits), the
+/// transactions noted for risk at one shard and the five other plugins (funding, stale, drift, delist, limits), the
 /// extract on this thread, the routing, a direct call for risk (critical, one worker) and a channel hand-off to
-/// the thread of each keeper, and the end of the run, which waits for every thread.
+/// the worker thread of each of the five, and the end of the run, which waits for every thread.
 ///
-/// The host is lossless, as a replay's is, so that a keeper's queue that is full waits and nothing is dropped:
+/// The host is lossless, as a replay's is, so that a plugin's queue that is full waits and nothing is dropped:
 /// every thread gets the same frames in every pass, whatever the order the threads run in. The counting allocator
-/// counts the whole process, so the keepers' and the consumers' threads are in its counts, and those are not exact
+/// counts the whole process, so the workers' and the consumers' threads are in its counts, and those are not exact
 /// (see `DESIGN.md`); Valgrind counts the instructions of the bench thread only, which the threads spawned from it
 /// are not part of.
 #[allow(
@@ -43,8 +43,8 @@ impl HostPass {
     /// The host started on the fixture's start state, as a run starts it; the threads are up and have the start's
     /// full sets, which the pass is not charged for.
     pub fn new() -> Self {
-        // A keeper's slot is `one_worker()`: one worker with room for the whole pass in its queues, as the binary
-        // gives a keeper.
+        // Each of the five other plugins' slot is `one_worker()`: one worker with room for the whole pass in its
+        // queues, as the binary gives each.
         let hosted: Vec<Box<dyn Hosted<Risex>>> = vec![
             Box::new(Slot::<Risex, _>::new(
                 Risk::new(1, true),
@@ -85,7 +85,7 @@ impl HostPass {
             &mut dapp,
         )
         .expect("the plugins start on the fixture's state");
-        // A probe is answered once the keeper's thread has taken everything sent before it, the start's batch
+        // A probe is answered once the plugin's worker thread has taken everything sent before it, the start's batch
         // included: the pass starts when no thread is still at it, which the allocation count would catch.
         host.probe::<Funding, _>(|_| ());
         host.probe::<Stale, _>(|_| ());

@@ -26,7 +26,7 @@ index unclassified; if the reducer needs it, its slots are computed from the pre
 
 | Key | How to enumerate |
 |---|---|
-| User ids | `AccountRegistry.s_currentUserId` ; ids run from 1 to it |
+| User ids | `AccountRegistry.s_currentUserId` is the last id assigned; ids run from 1 |
 | Market ids | `PerpsMarket.marketCount` of the perps manager; ids run from 1 to it |
 | A user's active markets | `Portfolio.portfolioByUserId[user].crossMarkets` and `.isolatedMarkets` bitmaps |
 | A user's open orders in a market | `BOOK.orderById.openOrdersByUserId[user]` `buyBitmap` / `sellBitmap`: 128 slots per side; the order id is side + user + slot |

@@ -260,6 +260,7 @@ snapshot, and `/healthz` says `starting`.
 | `SealedFetchErrors` (5 m) | the JSON-RPC endpoint | none |
 | `EventLogDropping` (1 m), `EventLogFailed` (1 m) | disk space and speed of `/data` | none |
 | `SnapshotFailures` (1 m) | disk space | none |
+| `HistorySnapshotFailures` (1 m) | disk space of `log/snapshots/`; the log line `history snapshot write failed` | none |
 | `PluginWorkerDead` (1 m, a page) | `plugin_dead_total{plugin}` in section 8: which plugin; the log line `a plugin worker died` names the worker | none: a worker dies only while running. It stays firing until a restart, as `/healthz` stays 503 |
 | `MonitorOverflows` (5 m), `MonitorDead` (1 m) | risk's: its consumer and shard queues; shard count. Other plugins' drops are on the dashboard by `plugin`, with no alert | the catch-up does not feed the monitor |
 | `PluginAlertPage` (1 m), `PluginAlertWarn` (5 m) | the alert's `name` and `subject` in the annotation; the last line for it in `out/alerts.jsonl` | none: a plugin raises nothing until its condition holds. The first pages, the second is a warning. With `PARTITION` replicas each raise the same alert; the rules take the maximum per `name`, `subject` and `severity`, so it is one alert |

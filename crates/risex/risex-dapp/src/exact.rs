@@ -21,7 +21,7 @@
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 use alloy::primitives::{Address, I256, U256};
-use rise_source::shred::RawStorage;
+use rise_source::shred::words_of;
 use risex_layout::{
     decode::{decode_balance, decode_gaps, decode_position},
     fields::Slots,
@@ -41,17 +41,15 @@ use crate::risex::Risex;
 /// The storage words of a shred or of a block, by contract and slot.
 pub type Words = HashMap<(Address, U256), U256>;
 
-/// The words a shred lists for the perps manager and the collateral manager, decoded from its stored text.
-/// Only these two contracts hold fields a patch sets.
-pub fn shred_words(
-    storage: &RawStorage,
-    contracts: &Contracts,
-) -> Result<Words, serde_json::Error> {
+/// The words a shred lists for the perps manager and the collateral manager, decoded from the text of its
+/// `stateChanges` in one scan. Only these two contracts hold fields a patch sets.
+pub fn shred_words(text: &str, contracts: &Contracts) -> Result<Words, serde_json::Error> {
+    let (perps, collateral) = (contracts.perps_manager, contracts.collateral_manager);
+    let [perps_words, collateral_words] = words_of(text, [perps, collateral])?;
     let mut words = HashMap::new();
-    for contract in [contracts.perps_manager, contracts.collateral_manager] {
+    for (contract, listed) in [(perps, perps_words), (collateral, collateral_words)] {
         words.extend(
-            storage
-                .words(contract)?
+            listed
                 .into_iter()
                 .map(|(slot, word)| ((contract, slot), word)),
         );
@@ -146,7 +144,7 @@ impl Exact {
     /// settled together, after the last one and before the monitor reads what was touched.
     pub(crate) fn at_shred_end(&mut self, reducer: &mut Risex, storage: &str) {
         // A text that does not decode settles nothing: the marks stay and are counted.
-        match shred_words(&RawStorage::new(storage), &self.fixed.contracts) {
+        match shred_words(storage, &self.fixed.contracts) {
             Ok(words) => self.patch(reducer, &words),
             Err(error) => {
                 warn!(%error, "the storage words of a shred do not decode");

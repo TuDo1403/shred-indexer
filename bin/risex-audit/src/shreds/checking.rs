@@ -417,11 +417,11 @@ impl<'a> Checker<'a> {
         // The marks still open: this shred's, and those of earlier shreds of the block that nothing settled.
         let marks = self.reducer.open.clone();
         // The words are read from the shred's own text, as the live run reads them.
-        let storage = shred.state_changes.map(|raw| RawStorage::new(raw.get()));
+        let text = shred.state_changes.map(|raw| raw.get());
+        let storage = text.map(RawStorage::new);
         if let Some(exact) = self.exact.as_mut() {
-            let words = storage
-                .as_ref()
-                .map(|storage| shred_words(storage, &self.contracts))
+            let words = text
+                .map(|text| shred_words(text, &self.contracts))
                 .transpose()?
                 .unwrap_or_default();
             exact.patch(&mut self.reducer, &words);

@@ -8,7 +8,7 @@ use alloy::primitives::{Address, B256, Log, U256, Uint};
 use alloy::sol_types::SolEvent;
 use rise_order::Apply;
 use rise_plugin::{Applied, Dapp};
-use rise_source::{TxLogs, shred::RawStorage};
+use rise_source::TxLogs;
 use risex_abi::RisexEvents::OnTakeLevel_1;
 use risex_dapp::{Exact, ROWS_KEPT, Risex, shred_words};
 use risex_state::state::Contracts;
@@ -81,7 +81,7 @@ fn the_dapp_apply_equals_the_reducer_then_exact() {
             let words = give.then(|| text(&old_exact.wanted(&old.state, &old.open)));
             marks += old.open.len();
             if let Some(words) = &words {
-                let words = shred_words(&RawStorage::new(words), &contracts).unwrap();
+                let words = shred_words(words, &contracts).unwrap();
                 old_exact.patch(&mut old, &words);
             }
             let applied = Dapp::apply(
@@ -189,4 +189,26 @@ fn first_error_past_the_cap_is_the_oldest_row_kept() {
     let row = risex.first_error().unwrap();
     assert!(row.contains(&oldest_kept.to_string()), "{row}");
     assert_eq!(row, risex.error_rows[0].error);
+}
+
+/// A shred that lists both contracts and a third gives the words of the two, keyed by contract and slot, and
+/// none of the third; a text that is not a map of accounts does not decode.
+#[test]
+fn a_shred_with_both_contracts_gives_the_words_of_both() {
+    let contracts = replay_state().contracts();
+    let (perps, collateral) = (contracts.perps_manager, contracts.collateral_manager);
+    let other = Address::repeat_byte(0xee);
+    let text = format!(
+        r#"{{"{collateral:#x}":{{"balance":"0x1","storage":{{"0x5":"0x50"}}}},
+            "{other:#x}":{{"storage":{{"0x9":"0x90"}}}},
+            "{perps:#x}":{{"storage":{{"0x1":"0x10","0x2":"0x20"}}}}}}"#
+    );
+    let words = shred_words(&text, &contracts).unwrap();
+    let want = [
+        ((perps, U256::from(1)), U256::from(0x10)),
+        ((perps, U256::from(2)), U256::from(0x20)),
+        ((collateral, U256::from(5)), U256::from(0x50)),
+    ];
+    assert_eq!(words, want.into_iter().collect());
+    assert!(shred_words("[]", &contracts).is_err());
 }

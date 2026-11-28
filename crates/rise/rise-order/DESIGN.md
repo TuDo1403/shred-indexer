@@ -4,10 +4,9 @@ Merges two inputs that describe one chain, live shreds (early, not the truth) an
 late), into one ordered stream: apply this transaction to pending, roll pending back, apply this block to
 sealed. `Orderer` produces it; `Follower` is the simplest correct consumer. Pure: no I/O, no async, no clock, so
 the same calls always give the same output and every proof can replay recorded shreds and receipts. It does not
-fetch a missed shred, decode a log or know a state beyond the `Apply` trait. Depends on `rise-source` for the
-data types and on `rise-plugin` for `Dapp`, which has `Apply` for every implementor (`Digest` and a test's trace
-implement it by hand). The engine drives `Orderer` and uses `Ordered` and `Apply` for its pending and sealed sides;
-`Follower` (the `follow` command) is the reference they are tested against (`bin/risex-indexer/tests/split.rs`).
+fetch a missed shred or decode a log, and knows a state only as the `Apply` trait (every `rise-plugin::Dapp` is one).
+Depends on `rise-source` for the data types. The engine drives `Orderer` and uses `Ordered` and `Apply` for its pending
+and sealed sides; `Follower` (the `follow` command) is the reference they are tested against (`bin/risex-indexer/tests/split.rs`).
 
 | File | Responsibility |
 |---|---|

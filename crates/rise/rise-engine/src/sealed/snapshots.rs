@@ -1,6 +1,9 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Instant,
 };
 
@@ -12,7 +15,10 @@ use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use super::SealedSide;
-use crate::{host::FullFeed, status::Status};
+use crate::{
+    host::FullFeed,
+    status::{SealedCounters, Status},
+};
 
 /// The full set the sealed side writes beside one feed's ring: the feed, how many sealed blocks since the last
 /// write began, and the write in flight (one at a time for a ring: they share the temporary file).
@@ -68,7 +74,7 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             let state =
                 Arc::clone(copy.get_or_insert_with(|| Arc::new(self.reducer.state().clone())));
             let status = self.status.clone();
-            full.writing = Some(spawn_write("feed full set", number, move || {
+            full.writing = Some(spawn_write("feed full set", number, None, move || {
                 let written = set.write(&path, run, number, &state, partition);
                 if let Some(status) = &status {
                     match &written {
@@ -166,15 +172,28 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
     }
 }
 
+/// Where a failed write is counted for the readers: the run's status and the counter in it. `None` without a
+/// status, and for a write that keeps counters of its own.
+type Failures = Option<(Arc<Status>, fn(&SealedCounters) -> &AtomicU64)>;
+
+const fn periodic_failures(counters: &SealedCounters) -> &AtomicU64 {
+    &counters.snapshot_failures
+}
+
+const fn history_failures(counters: &SealedCounters) -> &AtomicU64 {
+    &counters.history_snapshot_failures
+}
+
 /// Runs `write` on a blocking thread and logs the outcome when it ends, `what` naming what is written.
-/// Whether it was written.
+/// Whether it was written. A write that fails, by an error or by a panic, is counted in `failures`.
 fn spawn_write<E: std::fmt::Display + Send + 'static>(
     what: &'static str,
     block: u64,
+    failures: Failures,
     write: impl FnOnce() -> Result<(), E> + Send + 'static,
 ) -> JoinHandle<bool> {
     tokio::spawn(async move {
-        match tokio::task::spawn_blocking(write).await {
+        let written = match tokio::task::spawn_blocking(write).await {
             Ok(Ok(())) => {
                 info!(block, "{what} written");
                 true
@@ -187,12 +206,16 @@ fn spawn_write<E: std::fmt::Display + Send + 'static>(
                 error!(block, %error, "{what} write failed");
                 false
             }
+        };
+        if let (false, Some((status, counter))) = (written, &failures) {
+            counter(&status.sealed).fetch_add(1, Ordering::Relaxed);
         }
+        written
     })
 }
 
 /// Writes the sealed state as of `block` to `path`. Whether it was written. With a `status`, the copy is then
-/// audited on this same blocking thread (`Glue::audit`) and a failed write is counted there: the file is written
+/// audited on this same blocking thread (`Glue::audit`) and a failed write is counted: the file is written
 /// before the audit, so the audit delays nothing but the next write.
 fn write_snapshot<D: Dapp, G: Glue<D>>(
     path: PathBuf,
@@ -201,7 +224,10 @@ fn write_snapshot<D: Dapp, G: Glue<D>>(
     state: D::State,
     status: Option<(Arc<Status>, Arc<G>)>,
 ) -> JoinHandle<bool> {
-    spawn_write("snapshot", block, move || {
+    let failures: Failures = status
+        .as_ref()
+        .map(|(status, _)| (Arc::clone(status), periodic_failures as _));
+    spawn_write("snapshot", block, failures, move || {
         let written = rise_store::write(
             &path,
             &D::reducer_version(),
@@ -212,22 +238,15 @@ fn write_snapshot<D: Dapp, G: Glue<D>>(
             &state,
         )
         .map(|_| ());
-        if let Some((status, glue)) = &status {
-            if written.is_ok() {
-                status.sealed.checked(glue.audit(&state), block);
-            } else {
-                status
-                    .sealed
-                    .snapshot_failures
-                    .fetch_add(1, Ordering::Relaxed);
-            }
+        if let (Ok(()), Some((status, glue))) = (&written, &status) {
+            status.sealed.checked(glue.audit(&state), block);
         }
         written
     })
 }
 
 /// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`. Whether it
-/// was written. A failed write is counted in `status` where it happens, as the periodic snapshot's is.
+/// was written. A failed write is counted in `status`, as the periodic snapshot's is.
 fn write_history_snapshot<D: Dapp>(
     dir: PathBuf,
     chain_id: u64,
@@ -235,17 +254,10 @@ fn write_history_snapshot<D: Dapp>(
     state: D::State,
     status: Option<Arc<Status>>,
 ) -> JoinHandle<bool> {
-    spawn_write("history snapshot", point.0, move || {
-        let written =
-            rise_history::write_snapshot(&dir, &D::reducer_version(), chain_id, point, &state)
-                .map(|_| ());
-        if let (Err(_), Some(status)) = (&written, &status) {
-            status
-                .sealed
-                .history_snapshot_failures
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        written
+    let failures: Failures = status.map(|status| (status, history_failures as _));
+    spawn_write("history snapshot", point.0, failures, move || {
+        rise_history::write_snapshot(&dir, &D::reducer_version(), chain_id, point, &state)
+            .map(|_| ())
     })
 }
 
@@ -256,5 +268,37 @@ pub(super) async fn reap(task: JoinHandle<bool>, written: &mut u64, failed: &mut
         *written += 1;
     } else {
         *failed += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Arc;
+
+    use rise_source::shred::StreamStats;
+
+    use super::*;
+
+    /// A write that panics is a failure too: counted where the counter says, and not written.
+    #[test]
+    fn a_write_that_panics_is_counted_as_failed() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let status = Arc::new(Status::new(Arc::new(StreamStats::default()), "v0.0.0"));
+        let failures: Failures = Some((Arc::clone(&status), history_failures));
+        let written = runtime.block_on(async {
+            spawn_write("test", 1, failures, || -> Result<(), String> {
+                panic!("the write broke")
+            })
+            .await
+            .unwrap()
+        });
+        assert!(!written);
+        assert_eq!(status.read().history_snapshot_failures, 1);
+        assert_eq!(status.read().snapshot_failures, 0);
     }
 }

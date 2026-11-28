@@ -18,6 +18,7 @@ use risex_delist::Delist;
 use risex_drift::Drift;
 use risex_funding::Funding;
 use risex_limits::Limits;
+use risex_risk::Risk;
 use risex_stale::Stale;
 
 use crate::monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
@@ -44,7 +45,7 @@ pub struct Entry {
 
 /// The liquidatable monitor.
 pub const RISK: Entry = Entry {
-    name: "risk",
+    name: <Risk as Plugin<Risex>>::NAME,
     options: |options| {
         Err(format!(
             "risk takes no options here ({options:?}): its settings are the flags --shards, --monitor-batch, \
@@ -58,66 +59,63 @@ pub const RISK: Entry = Entry {
     replay_only: false,
 };
 
-/// The slot of a plugin that `made` says how it was refused, if it was, named `name`: one worker, the options every
-/// plugin here runs with.
-fn slot<P: Plugin<Risex>>(
-    made: Result<P, String>,
-    name: &str,
-) -> eyre::Result<Box<dyn Hosted<Risex>>>
+/// The slot of a plugin that `made` says how it was refused, if it was, naming `P::NAME`: one worker, the options
+/// every plugin here runs with.
+fn slot<P: Plugin<Risex>>(made: Result<P, String>) -> eyre::Result<Box<dyn Hosted<Risex>>>
 where
     P::Record: Clone,
 {
-    let plugin = made.map_err(|why| eyre::eyre!("{name}: {why}"))?;
+    let plugin = made.map_err(|why| eyre::eyre!("{}: {why}", P::NAME))?;
     Ok(Box::new(Slot::<Risex, P>::new(plugin, one_worker())))
 }
 
 /// The funding keeper: one worker, which raises a few intents an hour and writes no rows.
 pub const FUNDING: Entry = Entry {
-    name: "funding",
+    name: <Funding as Plugin<Risex>>::NAME,
     options: |options| Err(format!("funding takes no options ({options:?})")),
-    build: |_, _| slot(Ok(Funding::default()), "funding"),
+    build: |_, _| slot(Ok(Funding::default())),
     replay_only: false,
 };
 
 /// The limit keeper: one worker, which raises an intent when the manager's TVL has moved past a set share and writes no
 /// rows.
 pub const LIMITS: Entry = Entry {
-    name: "limits",
+    name: <Limits as Plugin<Risex>>::NAME,
     options: |options| Limits::from_options(Some(options)).map(drop),
-    build: |options, _| slot(Limits::from_options(options), "limits"),
+    build: |options, _| slot(Limits::from_options(options)),
     replay_only: false,
 };
 
 /// The Stork staleness alert: one worker, which raises an alert per feed that has gone stale.
 pub const STALE: Entry = Entry {
-    name: "stale",
+    name: <Stale as Plugin<Risex>>::NAME,
     options: |options| Stale::from_options(Some(options)).map(drop),
-    build: |options, _| slot(Stale::from_options(options), "stale"),
+    build: |options, _| slot(Stale::from_options(options)),
     replay_only: false,
 };
 
 /// The book-drift alert: one worker, which raises an alert per market whose impact mid keeps away from its index.
 pub const DRIFT: Entry = Entry {
-    name: "drift",
+    name: <Drift as Plugin<Risex>>::NAME,
     options: |options| Drift::from_options(Some(options)).map(drop),
-    build: |options, _| slot(Drift::from_options(options), "drift"),
+    build: |options, _| slot(Drift::from_options(options)),
     replay_only: false,
 };
 
 /// The delist keeper: one worker, which raises the intents to settle what is left in a delisted market, in batches.
 pub const DELIST: Entry = Entry {
-    name: "delist",
+    name: <Delist as Plugin<Risex>>::NAME,
     options: |options| Delist::from_options(Some(options)).map(drop),
-    build: |options, _| slot(Delist::from_options(options), "delist"),
+    build: |options, _| slot(Delist::from_options(options)),
     replay_only: false,
 };
 
 /// The airdrop: one worker, which averages each user's balance of a token over the replay's range and writes the Merkle tree
 /// of the amounts when it ends. A live run has no end to average to, so only a replay takes it.
 pub const AIRDROP: Entry = Entry {
-    name: "airdrop",
+    name: <Airdrop as Plugin<Risex>>::NAME,
     options: |options| Airdrop::from_options(Some(options)).map(drop),
-    build: |options, _| slot(Airdrop::from_options(options), "airdrop"),
+    build: |options, _| slot(Airdrop::from_options(options)),
     replay_only: true,
 };
 

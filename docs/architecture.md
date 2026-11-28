@@ -108,7 +108,7 @@ range the log wholly covers, and writes intents, alerts and each worker's `finis
 The serial floor is ordering, the reducer and `note`, about 0.7 µs a transaction, so every replica follows the whole stream and
 the work that grows with accounts is the workers': more shards on more cores, and `--partition K/N` (`PARTITION` for `serve`) makes
 a process own the route keys with `key % N == K` (keys are dense ids, so no hash), a worker `(key / N) % workers` within it. A
-`Route::All` record goes to every worker, so a plugin with only those (`funding`, `limits`, the alerts) runs in full on every
+`Route::All` record goes to every worker, so a plugin with only those (`funding`, `limits`, `delist`, the alerts) runs in full on every
 replica. Each replica has its own data directory, and its feed carries only its partition.
 
 ## 8. History (`rise-log`, `rise-history`, `risex-index`, `risex-api`)

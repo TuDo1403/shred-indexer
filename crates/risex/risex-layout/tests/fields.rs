@@ -89,9 +89,11 @@ fn an_empty_roots_file_reaches_no_field() {
     assert!(s.open_interest(1).is_none());
 }
 
-/// The member accessors give the slots the word accessors give, and where in the word the member sits.
+/// Where the members sit in their words, which the seeder's member-level comparison relies on: a position's `quoteAmount`
+/// shares the first word with `size` at another offset and `leverage` shares the second with `lastFundingPayment`; a
+/// market config's `maxLeverage` is a byte after the 20-byte `quote` and `unlocked` in the same word.
 #[test]
-fn a_member_is_in_the_word_the_word_accessors_name() {
+fn a_member_is_where_the_layout_puts_it_in_its_word() {
     let (roots, layout) = inputs();
     let s = slots(&roots, &layout);
     let member = |name| {
@@ -99,10 +101,18 @@ fn a_member_is_in_the_word_the_word_accessors_name() {
             .unwrap()
     };
     let (size, quote, leverage) = (member("size"), member("quoteAmount"), member("leverage"));
-    let words = s.position(2, 8686).unwrap();
-    assert_eq!((size.slot, leverage.slot), (words[0], words[1]));
     assert_eq!(quote.slot, size.slot);
-    assert_ne!(quote.byte_offset, size.byte_offset);
-    let config = |name| s.market_member(2, &[Step::Member("config"), Step::Member(name)]);
-    assert_eq!(config("quote").unwrap().slot, s.market(2).unwrap()[0]);
+    assert_eq!((size.byte_offset, size.bytes), (0, 16));
+    assert_eq!((quote.byte_offset, quote.bytes), (16, 16));
+    assert_eq!(leverage.slot, member("lastFundingPayment").slot);
+    assert_ne!(leverage.slot, size.slot);
+
+    let config = |name| {
+        s.market_member(2, &[Step::Member("config"), Step::Member(name)])
+            .unwrap()
+    };
+    let (quote, max_leverage) = (config("quote"), config("maxLeverage"));
+    assert_eq!(max_leverage.slot, quote.slot);
+    assert_eq!((quote.byte_offset, quote.bytes), (0, 20));
+    assert_eq!((max_leverage.byte_offset, max_leverage.bytes), (21, 1));
 }

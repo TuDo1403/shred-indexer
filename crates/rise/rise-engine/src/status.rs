@@ -225,7 +225,7 @@ impl SealedCounters {
 }
 
 impl Snapshot {
-    /// The verdict. The reasons that hold at any time (stopped, condemned, a dead shard, a dead plugin worker, a
+    /// The verdict. The reasons that hold at any time (stopped, condemned, a dead critical worker, a dead plugin worker, a
     /// failed log) are checked always. The rest need a run that has left catch-up (the run's phase, moved at its first seal from
     /// shreds): until then the run is `Starting`, which is healthy, so an old snapshot is not an alarm. A stuck pending thread is
     /// judged by its copy's age only after that: the loop may not reach its tick while every block it asks for

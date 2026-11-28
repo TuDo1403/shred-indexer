@@ -327,7 +327,7 @@ pub async fn drive_steps<B: BlockSource + Send + 'static>(
                         receipts_since_shreds = report.receipts_since_shreds,
                         receipts_after_catch_up = report.receipts_after_catch_up,
                         shreds_after_rollback = report.shreds_after_rollback,
-                        monitor = %extra(),
+                        host = %extra(),
                         applied_p50_us = stages.shred_to_applied.quantile_us(500),
                         applied_p99_us = stages.shred_to_applied.quantile_us(990),
                         "following"

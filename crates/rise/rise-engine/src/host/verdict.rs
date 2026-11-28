@@ -1,5 +1,6 @@
 //! The end to end verdict of each flush that carried a shred, taken in a fixed ring so that a run of any length
-//! keeps no sample for each flush.
+//! keeps no sample for each flush. "Verdict" is the engine's word for a plugin's output for a block, and the
+//! report's `shred_to_verdict` and `late_verdicts`, which `scripts/live-compare.sh` reads, carry it.
 //!
 //! The loop gives a flush a number and files its shred's arrival under it ([`Verdicts::begin`]); each worker
 //! that checks something for the flush files the end of its delivery ([`Verdicts::end`]); the flush's verdict

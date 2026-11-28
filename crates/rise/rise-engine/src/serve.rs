@@ -18,7 +18,7 @@ use tracing::warn;
 use crate::{
     metrics::render,
     service::{Service, ServicePhase},
-    status::{Health, Limits, Snapshot, Status},
+    status::{Health, HealthLimits, Snapshot, Status},
 };
 
 /// The most bytes of a request that are read; a longer first line is refused.
@@ -129,7 +129,7 @@ fn refusal(request: &Request) -> Answer {
 }
 
 /// The status, content type and body of the answer to `request`.
-fn answer(request: &Request, status: &Status, limits: &Limits) -> Answer {
+fn answer(request: &Request, status: &Status, limits: &HealthLimits) -> Answer {
     match request {
         Request::Get(path) if path == "/metrics" => ("200 OK", PROMETHEUS, render(&status.read())),
         Request::Get(path) if path == "/healthz" => health_answer(status.read().health(limits)),
@@ -140,7 +140,7 @@ fn answer(request: &Request, status: &Status, limits: &Limits) -> Answer {
 /// [`answer`] for `serve`: `/livez` is 200 whenever the process answers at all, in every phase, so that a pod
 /// that is importing or parked is not killed; `/healthz` says the phase until a run is going, and then the
 /// run's own verdict; `/metrics` is the run's figures with the service's.
-fn answer_service(request: &Request, service: &Service, limits: &Limits) -> Answer {
+fn answer_service(request: &Request, service: &Service, limits: &HealthLimits) -> Answer {
     const NOT_READY: &str = "503 Service Unavailable";
     match request {
         Request::Get(path) if path == "/livez" => ("200 OK", TEXT, "alive\n".to_owned()),
@@ -271,7 +271,7 @@ pub async fn serve_with<H, Fut>(
 pub async fn serve(
     listener: TcpListener,
     status: Arc<Status>,
-    limits: Limits,
+    limits: HealthLimits,
     stop: impl Future<Output = ()>,
 ) {
     serve_with(listener, MAX_CONNECTIONS, stop, move |target| {
@@ -291,7 +291,7 @@ pub async fn serve(
 pub async fn serve_service(
     listener: TcpListener,
     service: Arc<Service>,
-    limits: Limits,
+    limits: HealthLimits,
     stop: impl Future<Output = ()>,
 ) {
     serve_with(listener, MAX_CONNECTIONS, stop, move |target| {
@@ -330,7 +330,7 @@ impl Drop for ListenerGuard {
 pub fn serve_on_thread(
     listener: std::net::TcpListener,
     status: Arc<Status>,
-    limits: Limits,
+    limits: HealthLimits,
 ) -> std::io::Result<ListenerGuard> {
     on_thread(listener, move |listener, stopped| {
         serve(listener, status, limits, stopped)
@@ -341,7 +341,7 @@ pub fn serve_on_thread(
 pub fn serve_service_on_thread(
     listener: std::net::TcpListener,
     service: Arc<Service>,
-    limits: Limits,
+    limits: HealthLimits,
 ) -> std::io::Result<ListenerGuard> {
     on_thread(listener, move |listener, stopped| {
         serve_service(listener, service, limits, stopped)

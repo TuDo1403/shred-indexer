@@ -21,7 +21,7 @@ use rise_engine::{
     run::RunOptions,
     serve::{ListenerGuard, serve_on_thread},
     service::counted,
-    status::{Limits, Status},
+    status::{HealthLimits, Status},
 };
 use rise_plugin::Partition;
 use rise_source::{
@@ -371,9 +371,9 @@ fn start_metrics(
         .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
     info!(%addr, "serving /metrics and /healthz");
     let status = Arc::new(Status::new(Arc::clone(stats), risex_state::CONTRACTS_TAG));
-    let limits = Limits {
+    let limits = HealthLimits {
         shred_silence: Duration::from_secs(shred_silence),
-        ..Limits::default()
+        ..HealthLimits::default()
     };
     let guard = serve_on_thread(listener, Arc::clone(&status), limits)
         .wrap_err("starting the metrics listener")?;

@@ -16,7 +16,7 @@ use rise_engine::{
     run::RunPaths,
     serve::serve_service_on_thread,
     service::{DataDir, Engine, Service},
-    status::{Limits, Status},
+    status::{HealthLimits, Status},
 };
 use rise_plugin::Partition;
 use rise_source::shred::StreamStats;
@@ -373,9 +373,9 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     let listener = std::net::TcpListener::bind(args.listen_metrics)
         .wrap_err_with(|| format!("binding LISTEN__METRICS {}", args.listen_metrics))?;
     let service = Arc::new(Service::new(CONTRACTS_TAG));
-    let limits = Limits {
+    let limits = HealthLimits {
         shred_silence: Duration::from_secs(run_args.health_shred_silence),
-        ..Limits::default()
+        ..HealthLimits::default()
     };
     let guard = serve_service_on_thread(listener, Arc::clone(&service), limits)
         .wrap_err("starting the listener")?;

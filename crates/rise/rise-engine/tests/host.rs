@@ -15,7 +15,7 @@ use rise_engine::{
     glue::Plugins,
     host::{Host, HostOptions, Slot, SlotOptions, Tap, Written},
     replay::{replay_block, run_from},
-    status::{Health, Limits, Status},
+    status::{Health, HealthLimits, Status},
 };
 use rise_plugin::{
     Alert, Applied, At, Dapp, Effects, Frame, Intent, Keys, Partition, Plugin, Route, Severity,
@@ -975,7 +975,7 @@ fn a_dead_worker_of_a_plugin_that_is_not_critical_is_reported_once() {
     }
     let snapshot = status.read();
     assert_eq!(snapshot.plugins_dead, [("dying-logged", 1)]);
-    let Health::Unhealthy(why) = snapshot.health(&Limits::default()) else {
+    let Health::Unhealthy(why) = snapshot.health(&HealthLimits::default()) else {
         panic!("a dead worker is not healthy");
     };
     assert!(

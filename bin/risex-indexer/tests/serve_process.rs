@@ -22,7 +22,7 @@ use rise_engine::{
     progress::Progress,
     serve::serve_service,
     service::{Service, ServicePhase},
-    status::{Limits as HealthLimits, Status, Ticked},
+    status::{HealthLimits, Status, Ticked},
 };
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::shred::StreamStats;

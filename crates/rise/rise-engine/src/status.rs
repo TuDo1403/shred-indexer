@@ -22,7 +22,7 @@ use crate::drive::DriveTick;
 
 /// What the verdict tolerates before it says unhealthy.
 #[derive(Debug, Clone, Copy)]
-pub struct Limits {
+pub struct HealthLimits {
     /// No shred for this long while sealed blocks arrive from their receipts.
     pub shred_silence: Duration,
     /// The pending thread has not made its copy for this long: it is stuck.
@@ -32,7 +32,7 @@ pub struct Limits {
     pub sealed_stall: Duration,
 }
 
-impl Default for Limits {
+impl Default for HealthLimits {
     fn default() -> Self {
         Self {
             shred_silence: Duration::from_secs(30),
@@ -230,7 +230,7 @@ impl Snapshot {
     /// shreds): until then the run is `Starting`, which is healthy, so an old snapshot is not an alarm. A stuck pending thread is
     /// judged by its copy's age only after that: the loop may not reach its tick while every block it asks for
     /// is ready. Silence of the stream and a standing sealed side are judged from the first tick.
-    pub fn health(&self, limits: &Limits) -> Health {
+    pub fn health(&self, limits: &HealthLimits) -> Health {
         let mut why = Vec::new();
         if self.stopped.is_some() {
             why.push("the run stopped on a cause");

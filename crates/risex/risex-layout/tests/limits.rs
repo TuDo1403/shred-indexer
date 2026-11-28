@@ -155,12 +155,14 @@ fn a_set_is_listed_whole_in_either_mode() {
     };
     let mut words = std::collections::BTreeMap::new();
     let mut asked = Vec::new();
-    assert_eq!(list(&words, &mut asked).unwrap(), Vec::<Address>::new());
+    let set = list(&words, &mut asked).unwrap();
+    assert_eq!((set.values, set.large), (Vec::new(), false));
     words.insert(root, word(1));
     words.insert(root + U256::from(1), word(2));
     // The third slot is empty, so the fourth word is not part of the set.
     words.insert(root + U256::from(3), word(9));
-    assert_eq!(list(&words, &mut asked).unwrap(), [value(1), value(2)]);
+    let set = list(&words, &mut asked).unwrap();
+    assert_eq!((set.values, set.large), (vec![value(1), value(2)], false));
     assert_eq!(asked, [3, 3], "an inline set is one read");
 
     // Five values: twice the length in the low bits of the root word, which also holds the first value.
@@ -169,15 +171,17 @@ fn a_set_is_listed_whole_in_either_mode() {
     words.insert(root + U256::from(3), word(4));
     words.insert(root + U256::from(4), word(5));
     asked.clear();
+    let set = list(&words, &mut asked).unwrap();
     assert_eq!(
-        list(&words, &mut asked).unwrap(),
+        set.values,
         [value(1), value(2), value(3), value(4), value(5)]
     );
+    assert!(set.large, "a root word with a length is large mode");
     assert_eq!(asked, [3, 2], "the rest of a larger set is one more read");
 
     // The zero address is stored as a sentinel.
     words.insert(root + U256::from(2), uint!(0xfbb67fda52d4bfb8bf_U256) << 96);
-    assert_eq!(list(&words, &mut asked).unwrap()[2], Address::ZERO);
+    assert_eq!(list(&words, &mut asked).unwrap().values[2], Address::ZERO);
 
     // A length no set has is a layout that does not match the deployment.
     words.insert(root, U256::from(u64::MAX));

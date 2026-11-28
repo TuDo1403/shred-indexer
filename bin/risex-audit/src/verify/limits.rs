@@ -231,13 +231,6 @@ const LARGE_SET: &str = "the manager's supportedTokens set is in large mode (it 
      its values past the first sit in slots a transaction's pre-state holds only if it read them, so the verifier \
      lists only sets of up to three and cannot say what this one holds";
 
-/// The low 96 bits of a set's root word: zero while the set has never held more than three values (small mode), and
-/// twice the length plus one once it has (large mode, which it never leaves).
-///
-/// Solady `EnumerableSetLib.sol` v0.1.26: the layout at `:43-54`, the length at `:105-121`, small mode in `add` at
-/// `:249-281` and large mode at `:282-296`.
-const LENGTH_BITS: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
-
 impl Seeder<'_> {
     /// Whether the manager's set of supported tokens holds `token`, listing the set through `word`; `Err` says why it
     /// cannot: the layout has no such set, the set claims a length none has, or it is in large mode.
@@ -258,25 +251,17 @@ impl Seeder<'_> {
         else {
             return Err(NO_SET.to_owned());
         };
-        let (mut first, mut large) = (true, false);
-        let values = address_set_values(set.slot, |slots| {
-            let words: Vec<U256> = slots
+        let set = address_set_values(set.slot, |slots| {
+            Ok(slots
                 .iter()
                 .map(|slot| word(*slot, self).unwrap_or_default())
-                .collect();
-            // The first read is the root word and the two after it.
-            if std::mem::take(&mut first) {
-                large = words
-                    .first()
-                    .is_some_and(|root| *root & LENGTH_BITS != U256::ZERO);
-            }
-            Ok(words)
+                .collect())
         })
         .map_err(|error| format!("{error:#}"))?;
-        if large {
+        if set.large {
             return Err(LARGE_SET.to_owned());
         }
-        Ok(values.contains(&token))
+        Ok(set.values.contains(&token))
     }
 }
 

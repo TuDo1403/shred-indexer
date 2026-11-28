@@ -395,6 +395,7 @@ impl<S: Storage> Import<'_, S> {
             words(self.storage, c.collateral_manager, slots)
         })?;
         if let Some(token) = listed
+            .values
             .iter()
             .find(|token| ctx.tokens.iter().all(|(known, _)| known != *token))
         {
@@ -436,7 +437,7 @@ impl<S: Storage> Import<'_, S> {
                 "the collateral manager's balance of token {token} was not taken: no decimals"
             );
             self.state
-                .set_token_supported(*token, listed.contains(token));
+                .set_token_supported(*token, listed.values.contains(token));
         }
         self.report.manager_tvl = self
             .state

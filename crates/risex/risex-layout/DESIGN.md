@@ -12,7 +12,7 @@ the public records of `layout.rs` and `Roots::root_at_or_below`.
 |---|---|
 | `src/roots.rs` | `Roots` (namespace root slots from `audit/roots.toml`: `root`, and `root_at_or_below` for the audit's unwinding) |
 | `src/layout.rs` | `Layout` (forge's storage layout) and the records and lookups the forward walk reads (`RawType`, `RawMember`, `ty`, `bytes`, `slots`, `key_fits`), public so that the audit's `name` can read them |
-| `src/locate.rs` | `locate`: the forward walk from a field's path to its slot, byte offset and width; `extract`; `token_balance_slot`; the address sets (`address_set_values`) |
+| `src/locate.rs` | `locate`: the forward walk from a field's path to its slot, byte offset and width; `extract`; `token_balance_slot`; the address sets (`address_set_values`: the values and whether the set is in large mode) |
 | `src/ns.rs` | The namespaces of the contracts' structs, and `key`, a mapping key as a step |
 | `src/decode.rs` | The stored structs from their words (position, gaps, market, fee tier, funding, balance, a token's balance) |
 | `src/fields.rs` | `Slots`: the slots of a position, an account's gaps, a collateral balance and a market's config and open interest; `account` and `market_member` give one member's `Location` below an account or a market |

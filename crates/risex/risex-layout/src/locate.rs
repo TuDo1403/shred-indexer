@@ -61,9 +61,23 @@ const MAX_SET: u64 = 1_024;
 /// `uint72(bytes9(keccak256("_ZERO_SENTINEL")))`: how the library stores the zero address.
 const ZERO_SENTINEL: U256 = uint!(0xfbb67fda52d4bfb8bf_U256);
 
-/// Every value of the address set whose `_spacer` slot is `set`, in the order the library holds them. `words`
-/// reads the slots it is given and answers their words in order; it is called once for the root and the two slots
-/// after it, and once more for the rest of a set larger than three.
+/// An address set as storage holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressSet {
+    /// Every value, in the order the library holds them.
+    pub values: Vec<Address>,
+    /// Whether the set is in large mode: the low 96 bits of its root word, zero while the set has never held more
+    /// than three values (small mode), are twice the length once it has, and it never leaves large mode. The one
+    /// place the mode is decided: a reader that must treat the two apart asks here.
+    ///
+    /// Solady `EnumerableSetLib.sol` v0.1.26: the layout at `:43-54`, the length at `:105-121`, small mode in `add` at
+    /// `:249-281` and large mode at `:282-296`.
+    pub large: bool,
+}
+
+/// The address set whose `_spacer` slot is `set`. `words` reads the slots it is given and answers their words in
+/// order; it is called once for the root and the two slots after it, and once more for the rest of a set larger
+/// than three.
 ///
 /// A set of up to three values keeps them in the high 160 bits of the root slot and the two after it, and a zero
 /// word ends the list; the low 96 bits of the root slot are zero. A larger set keeps twice its length there and
@@ -71,7 +85,7 @@ const ZERO_SENTINEL: U256 = uint!(0xfbb67fda52d4bfb8bf_U256);
 pub fn address_set_values(
     set: U256,
     mut words: impl FnMut(&[U256]) -> eyre::Result<Vec<U256>>,
-) -> eyre::Result<Vec<Address>> {
+) -> eyre::Result<AddressSet> {
     let root = set_root(set);
     let mut held = words(&[root, root + U256::from(1), root + U256::from(2)])?;
     eyre::ensure!(
@@ -95,7 +109,7 @@ pub fn address_set_values(
         }
         held.truncate(length as usize);
     }
-    Ok(held
+    let values = held
         .into_iter()
         .map(|word| {
             let value: U256 = word >> 96;
@@ -105,7 +119,11 @@ pub fn address_set_values(
                 Address::from_word(value.into())
             }
         })
-        .collect())
+        .collect();
+    Ok(AddressSet {
+        values,
+        large: doubled != 0,
+    })
 }
 
 /// Forward walk of the layout: namespace root, then members, mapping keys and array elements, to one value

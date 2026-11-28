@@ -8,7 +8,7 @@ after the shred that caused it), keepers that want transactions sent, and alerts
 from which any past state is rebuilt and over which indexes answer lookups. Three properties decide every choice:
 1. **Exact.** The state equals contract storage and the monitor a full pass over every account, checked against the chain
    (section 10). What events do not determine is `None` or `Inexact` with a reason, never a guess.
-2. **The shred path waits for nothing but the sealed side.** No disk write, chain read, consumer or plugin may delay applying a shred; pending waits only for a full sealed channel and for a rollback's copy (section 3).
+2. **The shred path waits for nothing but the sealed side.** No disk write, chain read, consumer or plugin may delay applying a shred; pending waits only for a full sealed channel (a second signal ends that wait) and for a rollback's copy (section 3).
 3. **Everything off that path is rebuildable** from the event log, a snapshot or a `full` set.
 
 ## 1. Layers
@@ -127,7 +127,7 @@ these over HTTP through `risex-api`, exact or refused.
 
 | State | Lives in | Lost on a restart? |
 |---|---|---|
-| Sealed state | the sealed side; `state.snap` every 600 blocks and at a clean end | no: the snapshot or the log's history restores it |
+| Sealed state | the sealed side; `state.snap` every 600 blocks and at the end of a run that did not stop on a cause or go on past one (exits 0, 1 and 3) | no: the snapshot or the log's history restores it |
 | Pending state, what a plugin noted; what a worker holds, the executor's in-flight keys, the alert sink | the pending thread, workers, consumers | yes: the sealed state again, then the shreds; workers rebuild from `full` and the frames |
 | Event log, anchors, history snapshots, stops; the derived index | `log/` on the data volume | no |
 | Feed ring and its full set | files on a memory volume | no; the next run replaces them |

@@ -15,7 +15,7 @@ use proptest::prelude::*;
 use rise_source::{
     Block, parse_envelope,
     shred::{
-        RawStorage, Shred, {Frame, ShredRaw},
+        RawStorage, Shred, words_of, {Frame, ShredRaw},
     },
     write_envelope,
 };
@@ -318,6 +318,11 @@ fn agree(text: &str) -> Result<(), TestCaseError> {
                 let want = all.get(&account).cloned().unwrap_or_default();
                 prop_assert_eq!(storage.words(account).unwrap(), want);
             }
+            // One scan for two of them (the later one first) gives the same words.
+            let (a1, a2) = (Address::repeat_byte(0xa1), Address::repeat_byte(0xa2));
+            let [second, first] = words_of(state.get(), [a2, a1]).unwrap();
+            prop_assert_eq!(first, all.get(&a1).cloned().unwrap_or_default());
+            prop_assert_eq!(second, all.get(&a2).cloned().unwrap_or_default());
         }
     }
     Ok(())

@@ -14,4 +14,4 @@ pub use stream::{
 };
 #[doc(hidden)]
 pub use wire::{Frame, ShredRaw};
-pub use wire::{Log, RawStorage, Receipt, Shred, ShredTx, Tx};
+pub use wire::{Log, RawStorage, Receipt, Shred, ShredTx, Tx, words_of};

@@ -199,28 +199,38 @@ impl RawStorage {
     /// The words one contract's account lists, empty when the shred lists none for it. The other contracts'
     /// words are passed over, not built.
     pub fn words(&self, contract: Address) -> Result<HashMap<U256, U256>, serde_json::Error> {
-        struct Pick(Address);
-        impl<'de> Visitor<'de> for Pick {
-            type Value = HashMap<U256, U256>;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a map of account changes")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut words = HashMap::new();
-                while let Some(account) = map.next_key::<Address>()? {
-                    if account == self.0 {
-                        words = map.next_value::<AccountChange>()?.storage;
-                    } else {
-                        map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(words)
-            }
-        }
-        serde_json::Deserializer::from_str(&self.0).deserialize_map(Pick(contract))
+        words_of(&self.0, [contract]).map(|[words]| words)
     }
+}
+
+/// The words each of `contracts` has in the text of a shred's `stateChanges`, in the order given: one scan of
+/// the text for all of them, empty for a contract the text does not list. The other accounts' words are passed
+/// over, not built. A contract given twice gets its words at its first place only.
+pub fn words_of<const N: usize>(
+    text: &str,
+    contracts: [Address; N],
+) -> Result<[HashMap<U256, U256>; N], serde_json::Error> {
+    struct Pick<const N: usize>([Address; N]);
+    impl<'de, const N: usize> Visitor<'de> for Pick<N> {
+        type Value = [HashMap<U256, U256>; N];
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of account changes")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut words: [HashMap<U256, U256>; N] = std::array::from_fn(|_| HashMap::new());
+            while let Some(account) = map.next_key::<Address>()? {
+                if let Some(at) = self.0.iter().position(|contract| *contract == account) {
+                    words[at] = map.next_value::<AccountChange>()?.storage;
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(words)
+        }
+    }
+    serde_json::Deserializer::from_str(text).deserialize_map(Pick(contracts))
 }
 
 // The frame types the stream reads, here so that the speed gate and the parse bench use these and not copies;

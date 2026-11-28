@@ -98,7 +98,8 @@ pub fn address_set_values(
         let used = held.iter().take_while(|word| !word.is_zero()).count();
         held.truncate(used);
     } else {
-        let length = (doubled >> 1) as u64;
+        // A length past 64 bits is as impossible as one past `MAX_SET`: it must not be cut down to a small one.
+        let length = u64::try_from(doubled >> 1).unwrap_or(u64::MAX);
         eyre::ensure!(
             length <= MAX_SET,
             "the address set at {set:#x} claims {length} values: the layout and the deployment disagree"

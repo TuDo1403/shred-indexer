@@ -188,3 +188,25 @@ fn a_set_is_listed_whole_in_either_mode() {
     let error = format!("{:#}", list(&words, &mut asked).unwrap_err());
     assert!(error.contains("disagree"), "{error}");
 }
+
+/// The length is the low 96 bits of the root word halved, not its low 64: a word with a bit above bit 64 claims a
+/// length no set has, and is refused as such rather than read as an empty set.
+#[test]
+fn a_root_word_with_a_bit_above_64_is_refused() {
+    let set = uint!(0x9225a2d8e25375b189f7676090bd6b2890860e3abde43b71ff154cb0823f4f00_U256);
+    let error = address_set_values(set, |slots| {
+        Ok(slots
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                if i == 0 {
+                    U256::from(1) << 70
+                } else {
+                    U256::ZERO
+                }
+            })
+            .collect())
+    })
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("disagree"), "{error:#}");
+}

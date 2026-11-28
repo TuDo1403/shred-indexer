@@ -320,7 +320,7 @@ agreement does not show:
 
 ### 9.5. Timings
 
-All figures from the first of two identical final runs, in `benches/state-update/README.md`'s terms: min / median
+All figures from the first of two identical final runs, in the terms of `benches/state-update/README.md` at `c694077c`: min / median
 / p99 over 200 rounds (1,000 accounts for c).
 
 The recorded transaction's 56 logs name **all 54 markets** (every oracle transaction does) and move the

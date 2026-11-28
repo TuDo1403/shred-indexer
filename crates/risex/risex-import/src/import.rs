@@ -14,7 +14,7 @@ use risex_layout::{
     ns::{ACCOUNT_REGISTRY, FEEDS, PERPS_ORACLE},
     roots::Roots,
 };
-use risex_state::{gaps::Gaps, oracle::Oracle};
+use risex_state::{gaps::Gaps, oracle::Oracle, state::Contracts};
 
 use crate::reader::{OVERRIDE_CHUNK, OVERRIDE_CONCURRENT};
 
@@ -70,6 +70,19 @@ pub struct ImportCtx<'a> {
     pub perps_manager: Address,
     /// The contract holding the user id counter.
     pub account_registry: Address,
+}
+
+impl<'a> ImportCtx<'a> {
+    /// The context of the deployment whose contracts are `contracts`: the one place the three addresses are copied.
+    pub const fn new(roots: &'a Roots, layout: &'a Layout, contracts: &Contracts) -> Self {
+        Self {
+            roots,
+            layout,
+            orders_manager: contracts.orders_manager,
+            perps_manager: contracts.perps_manager,
+            account_registry: contracts.account_registry,
+        }
+    }
 }
 
 /// `word` as the integer of type `T` the reducer keeps the field `what` in. A word too wide for it is a layout that

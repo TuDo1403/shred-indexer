@@ -132,15 +132,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;
     let c = ctx.contracts;
-    let (orders_manager, perps_manager, account_registry) =
-        (c.orders_manager, c.perps_manager, c.account_registry);
-    let import_ctx = ImportCtx {
-        roots: &roots,
-        layout: &layout,
-        orders_manager,
-        perps_manager,
-        account_registry,
-    };
+    let account_registry = c.account_registry;
+    let import_ctx = ImportCtx::new(&roots, &layout, &c);
     let slots = Slots {
         roots: &roots,
         layout: &layout,

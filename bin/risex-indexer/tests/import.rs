@@ -3,16 +3,18 @@
 
 use std::fs;
 
+use std::path::Path;
+
 use alloy::primitives::{Address, B256};
 use rise_history::Coverage;
 use risex_config::Emitters;
 use risex_import::{
     import::{ImportCtx, MapStorage},
-    state::{BootstrapCtx, ImportReport},
+    state::{BootstrapCtx, ImportReport, import_state},
 };
 use risex_indexer::{
-    import::{ImportAt, Next, import_start, refuse_failed_books, save_and_start, start_or_import},
-    start::{StartFrom, find_start},
+    import::{ImportAt, Next, refuse_failed_books, save_and_start, start_or_import},
+    start::{Start, StartFrom, find_start},
 };
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
@@ -36,13 +38,7 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
     let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
     let slots = emitters.token_balance_slots();
     let ctx = BootstrapCtx {
-        import: ImportCtx {
-            roots: &roots,
-            layout: &layout,
-            orders_manager: contracts.orders_manager,
-            perps_manager: contracts.perps_manager,
-            account_registry: contracts.account_registry,
-        },
+        import: ImportCtx::new(&roots, &layout, &contracts),
         contracts,
         tokens: &tokens,
         balance_slots: &slots,
@@ -55,6 +51,17 @@ fn with_ctx<R>(body: impl FnOnce(&BootstrapCtx<'_>, &Emitters, ImportAt) -> R) -
         timestamp: 1_700_000_000,
     };
     body(&ctx, &emitters, at)
+}
+
+/// What `import_at_tip` does after the guard: the import of an empty chain, written and started from.
+fn import_start(
+    ctx: &BootstrapCtx<'_>,
+    at: ImportAt,
+    out: &Path,
+    log: Option<&Path>,
+) -> eyre::Result<(Start, ImportReport)> {
+    let (state, report) = import_state(&mut MapStorage::default(), ctx)?;
+    save_and_start(state, report, at, out, log)
 }
 
 fn failed_book() -> ImportReport {
@@ -70,8 +77,7 @@ fn imports_writes_and_anchors() {
     // The log directory does not exist yet: a fresh disk.
     let (out, log) = (dir.path().join("out.snap"), dir.path().join("log"));
     with_ctx(|ctx, _, at| {
-        let (start, report) =
-            import_start(&mut MapStorage::default(), ctx, at, &out, Some(&log)).unwrap();
+        let (start, report) = import_start(ctx, at, &out, Some(&log)).unwrap();
         assert!(!report.failed());
         assert_eq!(
             (start.header.block, start.from, start.replayed),
@@ -102,7 +108,7 @@ fn without_a_log_it_writes_only_the_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.snap");
     with_ctx(|ctx, _, at| {
-        let (start, _) = import_start(&mut MapStorage::default(), ctx, at, &out, None).unwrap();
+        let (start, _) = import_start(ctx, at, &out, None).unwrap();
         assert_eq!(start.from, StartFrom::Import);
     });
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);

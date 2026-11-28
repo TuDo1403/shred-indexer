@@ -11,9 +11,9 @@ Uses `risex-config`, `risex-layout` (where each field lives, how a struct decode
 |---|---|
 | `src/import.rs` | `Storage` (the one trait the importer reads through), `MapStorage`, `ImportCtx`; the checked reads (`words`, `members`, `narrow`), `user_count`, `import_oracle`, `import_gaps` |
 | `src/book.rs` | `book_headers`, `import_books`: every market's order book, one read per round across the markets |
-| `src/guard.rs` | `check_import_block`: the block's version and layout, then the proxies' implementations; run before `import_state` |
+| `src/guard.rs` | `check_import_block`: the block's version and layout, then the proxies' implementations; run by `check_and_import_state` before the read |
 | `src/rpc.rs`, `src/reader.rs` | `RpcStorage` and its `Route` (the override, or batches of 100, 32 in flight), the sizing rules, `retry`; `READER_CODE` (26 bytes, assembly in the doc), the calldata codec, `read_words` |
-| `src/state.rs` | `import_state`, a method for each phase; `ImportReport`; `Patient`, which retries a failed read for up to an hour |
+| `src/state.rs` | `check_and_import_state` (the guard, then `import_state`, with the context made from the config: the one call both binaries make), `import_state`, a method for each phase; `ImportReport`; `Patient`, which retries a failed read for up to an hour |
 
 ## What an import reads, and when it refuses
 

@@ -8,17 +8,13 @@ use std::{path::Path, time::Instant};
 
 use alloy::{
     eips::BlockId,
-    primitives::{Address, B256},
+    primitives::B256,
     providers::{Provider, RootProvider},
 };
 use eyre::{WrapErr, bail, eyre};
 use rise_source::{BlockSource, RpcSource};
 use risex_config::{Emitters, Versions};
-use risex_import::{
-    guard::check_import_block,
-    import::{ImportCtx, Storage},
-    state::{BootstrapCtx, ImportReport, Patient, import_state, read_relayers},
-};
+use risex_import::state::{ImportReport, Patient, check_and_import_state, read_relayers};
 use risex_layout::{layout::Layout, roots::Roots};
 use risex_state::state::State;
 use tracing::{info, warn};
@@ -74,18 +70,6 @@ pub fn refuse_failed_books(report: &ImportReport) -> eyre::Result<()> {
     bail!("the import has no order book for {}", books.join("; "))
 }
 
-/// Imports the state at `at` through `storage` and starts from it: see [`save_and_start`].
-pub fn import_start(
-    storage: &mut impl Storage,
-    ctx: &BootstrapCtx<'_>,
-    at: ImportAt,
-    out_snapshot: &Path,
-    log: Option<&Path>,
-) -> eyre::Result<(Start, ImportReport)> {
-    let (state, report) = import_state(storage, ctx)?;
-    save_and_start(state, report, at, out_snapshot, log)
-}
-
 /// Refuses an imported state that lacks a book, writes the rest to `out_snapshot`, and starts from that file
 /// through [`find_start`], which with `log` also registers it there as an anchor. Nothing is written for a
 /// refused state.
@@ -129,7 +113,7 @@ pub struct ImportFiles<'a> {
     pub versions: &'a Path,
 }
 
-/// Imports the chain's state at the newest block of `rpc` and starts from it: see [`import_start`]. Runs on
+/// Imports the chain's state at the newest block of `rpc` and starts from it: see [`save_and_start`]. Runs on
 /// the async runtime's own thread and not on a blocking one: the storage reads wait with `block_in_place`,
 /// which needs a multi-thread runtime.
 pub async fn import_at_tip(
@@ -149,9 +133,6 @@ pub async fn import_at_tip(
         .await
         .wrap_err_with(|| format!("header of block {block}"))?;
     let (roots, layout) = (Roots::load(files.roots)?, Layout::load(files.layout)?);
-    let contracts = emitters.contracts()?;
-    let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
-    let balance_slots = emitters.token_balance_slots();
     let relayers = match files.relayers {
         Some(path) => read_relayers(path)?,
         None => {
@@ -159,30 +140,24 @@ pub async fn import_at_tip(
             Vec::new()
         }
     };
-    let ctx = BootstrapCtx {
-        import: ImportCtx {
-            roots: &roots,
-            layout: &layout,
-            orders_manager: contracts.orders_manager,
-            perps_manager: contracts.perps_manager,
-            account_registry: contracts.account_registry,
-        },
-        contracts,
-        tokens: &tokens,
-        balance_slots: &balance_slots,
-        relayers: &relayers,
-    };
     let started = Instant::now();
     let mut storage = Patient::new(rpc.clone(), BlockId::hash_canonical(header.hash));
     let versions = Versions::load(files.versions, emitters)?;
-    check_import_block(&mut storage, (emitters, &versions, &layout), block)?;
+    let (state, report) = check_and_import_state(
+        &mut storage,
+        emitters,
+        &versions,
+        (&roots, &layout),
+        &relayers,
+        block,
+    )?;
     let at = ImportAt {
         chain_id: emitters.chain_id(),
         block,
         hash: header.hash,
         timestamp: header.timestamp,
     };
-    let (start, report) = import_start(&mut storage, &ctx, at, out_snapshot, log)?;
+    let (start, report) = save_and_start(state, report, at, out_snapshot, log)?;
     info!(
         block,
         users = report.users,

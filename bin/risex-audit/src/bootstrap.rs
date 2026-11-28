@@ -3,18 +3,17 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use alloy::{eips::BlockId, primitives::Address};
+use alloy::eips::BlockId;
 use eyre::WrapErr;
 use rise_source::{BlockSource, RpcSource};
 use risex_config::Versions;
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
 use risex_import::{
-    guard::check_import_block,
-    import::{ImportCtx, Route},
-    state::{Patient, read_relayers},
+    import::Route,
+    state::{Patient, check_and_import_state, read_relayers},
 };
 
-use crate::ctx::{ChainArgs, VerifyCtx};
+use crate::ctx::ChainArgs;
 
 /// Arguments of the `bootstrap` command.
 #[derive(Debug, clap::Args)]
@@ -45,10 +44,6 @@ pub struct BootstrapArgs {
 /// [`ImportReport`] as JSON. `Ok(false)` when the report [`ImportReport::failed`].
 pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     let (emitters, roots, layout) = args.chain.load()?;
-    let token_decimals = emitters.token_decimals();
-    let contracts = VerifyCtx::new(&roots, &layout, &emitters, &token_decimals)?.contracts;
-    let tokens: Vec<(Address, u8)> = token_decimals.iter().map(|(t, d)| (*t, *d)).collect();
-    let balance_slots = emitters.token_balance_slots();
     let relayers = match &args.relayers {
         Some(path) => read_relayers(path)?,
         None => Vec::new(),
@@ -67,21 +62,14 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     };
     let mut storage =
         Patient::new(args.chain.rpc, BlockId::hash_canonical(header.hash)).with_route(route);
-    let ctx = BootstrapCtx {
-        import: ImportCtx {
-            roots: &roots,
-            layout: &layout,
-            orders_manager: contracts.orders_manager,
-            perps_manager: contracts.perps_manager,
-            account_registry: contracts.account_registry,
-        },
-        contracts,
-        tokens: &tokens,
-        balance_slots: &balance_slots,
-        relayers: &relayers,
-    };
-    check_import_block(&mut storage, (&emitters, &versions, &layout), args.block)?;
-    let (state, mut report) = import_state(&mut storage, &ctx)?;
+    let (state, mut report) = check_and_import_state(
+        &mut storage,
+        &emitters,
+        &versions,
+        (&roots, &layout),
+        &relayers,
+        args.block,
+    )?;
     report.requests = storage.requests();
     report.seconds = started.elapsed().as_secs();
     rise_store::write(

@@ -13,17 +13,20 @@ use alloy::{
     primitives::{Address, B256, U256},
 };
 use eyre::{WrapErr, ensure, eyre};
+use risex_config::{Emitters, Versions};
 use risex_layout::{
     decode::{
         decode_balance, decode_fee_tier, decode_funding, decode_gaps, decode_market,
         decode_position, decode_token_balance, signed,
     },
     fields::Slots,
+    layout::Layout,
     locate::{Step, address_set_values, locate, token_balance_slot},
     ns::{
         ACCOUNT_REGISTRY, FEE, FUNDING_RATE, GUARD, LIMIT_KEEPER, PERPS_MARKET, PORTFOLIO, TOKEN,
         key,
     },
+    roots::Roots,
 };
 use risex_state::{
     limits::{Bucket, Policy},
@@ -36,6 +39,7 @@ use url::Url;
 
 use crate::{
     book::{BookHeader, book_headers, import_books},
+    guard::check_import_block,
     import::{
         ImportCtx, Route, RpcStorage, Storage, import_oracle, members, narrow, oracle_market_count,
         user_count, words,
@@ -143,6 +147,33 @@ fn fee_tiers(
         .chunks_exact(2)
         .map(|tier| decode_fee_tier(tier[0], tier[1]))
         .collect())
+}
+
+/// Imports the state at `block` the way every import must: refuses a block the layout files or the tracked proxies
+/// cannot be read at ([`check_import_block`]), then reads the whole state ([`import_state`]). The context comes
+/// from `emitters` (its nine contracts, the tokens with their decimals and balance slots), so a caller gives only
+/// what differs between callers: the storage, the files, the relayers and the block. A step an import needs
+/// before the read is added here, once.
+pub fn check_and_import_state(
+    storage: &mut impl Storage,
+    emitters: &Emitters,
+    versions: &Versions,
+    (roots, layout): (&Roots, &Layout),
+    relayers: &[Address],
+    block: u64,
+) -> eyre::Result<(State, ImportReport)> {
+    let contracts = emitters.contracts()?;
+    let tokens: Vec<(Address, u8)> = emitters.token_decimals().into_iter().collect();
+    let balance_slots = emitters.token_balance_slots();
+    check_import_block(storage, (emitters, versions, layout), block)?;
+    let ctx = BootstrapCtx {
+        import: ImportCtx::new(roots, layout, &contracts),
+        contracts,
+        tokens: &tokens,
+        balance_slots: &balance_slots,
+        relayers,
+    };
+    import_state(storage, &ctx)
 }
 
 /// The state being read, and what each phase of the import needs of the ones before it.

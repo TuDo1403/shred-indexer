@@ -119,8 +119,8 @@ bootstrap` (15 to 25 minutes):
 A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the snapshot`,
 `shred stream connected`. `/healthz` answers `200 starting: N blocks behind` while it catches up from the
 snapshot, then `200 ok` from the first block sealed from shreds. Catch-up applies sealed blocks from their
-receipts: about 16 blocks a second over the public endpoint (measured), against a chain that makes about five, so
-a state a day old takes most of a day to catch up; a restart after a short stop is quick. The first
+receipts: about 16 blocks a second over the public endpoint (measured), against a chain that makes about one, so
+a state a day old takes about an hour and a half to catch up; a restart after a short stop is quick. The first
 figures for the two invariant gauges (below) appear after the first periodic snapshot, 600 sealed blocks in.
 
 ## 3. What must exist on disk

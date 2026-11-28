@@ -66,9 +66,9 @@ type TailKey = ((u64, u64), Vec<(u64, u64)>);
 
 /// What a request may answer for: the indexed ranges, the open segment, and what the log holds that neither
 /// covers.
-pub(crate) struct Plan {
-    pub(crate) indexed: Vec<(u64, u64)>,
-    pub(crate) tail: Option<(u64, u64)>,
+struct Plan {
+    indexed: Vec<(u64, u64)>,
+    tail: Option<(u64, u64)>,
     covered: Vec<(u64, u64)>,
     gaps: Vec<(u64, u64)>,
 }
@@ -256,11 +256,7 @@ pub struct View {
 
 /// What of the piece `from..=to` a page asks for: its part inside the request's range, or `None` when that is
 /// empty or the piece lies wholly behind the cursor (an earlier page visited it).
-pub(crate) fn asked(
-    (from, to): (u64, u64),
-    (lo, hi): (u64, u64),
-    q: &PageQuery,
-) -> Option<(u64, u64)> {
+fn asked((from, to): (u64, u64), (lo, hi): (u64, u64), q: &PageQuery) -> Option<(u64, u64)> {
     let (from, to) = (from.max(lo), to.min(hi));
     let behind = q.cursor.is_some_and(|c| {
         let at = u64::from(c.block);
@@ -591,7 +587,7 @@ impl View {
 
     /// `want` positions of `user` after the cursor in the order asked for, walking the covered pieces from the
     /// newest (or the oldest) and the tail in its place among them.
-    pub(crate) fn positions(
+    fn positions(
         &self,
         user: u32,
         q: &PageQuery,

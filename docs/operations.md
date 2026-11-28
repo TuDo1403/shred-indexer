@@ -136,7 +136,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | Path | What | Grows |
 |---|---|---|
 | `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
-| `out/report.json` | the report: the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
+| `out/report.json` | `run` only (`serve` writes none: its figures are in the log and `/metrics`): the report, the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
 | `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`); a full set (a start, a rebuild, after a drop) is a line for each unit not healthy with `"full":true`, or the one line `{"block","full":true,"shard","tx"}` when its worker has none, so that a reader can drop the units it held of that shard | with liquidation changes |
 | `log/segments/*.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written | see section 12 |
@@ -164,6 +164,8 @@ The endpoint has no authentication and no TLS: it binds `127.0.0.1` unless told 
 bytes of a request within 2 s, serves 16 connections at once and closes after each answer. Do not publish it.
 
 ## 6. Restart: what to do after each way a run ends
+
+This section is `run`'s: `serve` writes no `out/report.json`, so after a `serve` that exits read its log and `/metrics`.
 
 Stopping: SIGTERM or Ctrl-C asks for a stop; the run keeps applying the shreds of the block pending is in and
 fetches sealed blocks until what pending holds is sealed (up to 60 s), then writes the snapshot. A second signal

@@ -175,7 +175,7 @@ ends the wait (exit 3). Compose waits 90 s.
 | Errors were recorded, pending differed from sealed at the end, the stream was lost, or the run stopped before a block sealed from shreds | 1 | final snapshot written | read `out/report.json` (`stream_closed`, `reducer_errors`, `states_equal`); usually start again |
 | **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a market on a grid the order book does not store) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the `stop` line in the log and `out/errors.jsonl`. Restarting runs into the same cause: fix it first (section 11 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
-| Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead monitor shard, a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
+| Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
 | **Condemned** (`--on-error continue` went on past a cause) | whatever the end gives | no snapshot is written from the first cause on (`cleared` stands still) | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
 
@@ -230,7 +230,7 @@ is importing or parked is not killed. `/healthz` is the readiness probe. In `ser
 state`, `503 importing the chain's state`, `503 parked: <cause>`, and once a run is going:
 
 `200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
-the run stopped on a cause; the run is condemned; the event log failed; a monitor shard is dead; a plugin's worker is dead (the run goes on without it); the pending
+the run stopped on a cause; the run is condemned; the event log failed; a critical plugin's worker is dead (today a risk monitor shard); a plugin's worker is dead (the run goes on without it); the pending
 thread has not made its copy for 30 s (stuck, judged only after the first block sealed from shreds); no shred for
 `--health-shred-silence` while blocks seal from receipts (judged from the start: shreds arrive during a
 catch-up too, so a `--ws` that never delivers is unhealthy at once); the sealed side took no block for 60 s while
@@ -275,7 +275,7 @@ at `warn`), `rise_engine=debug` the monitor's host.
 | `stop:` / `the run goes on past a cause` | a cause; stopped (exit 2) or condemned |
 | `rollback: pending did not match the sealed block` | pending was wrong for a block and was restored |
 | `a plugin worker died` | a worker of a plugin that is not critical ended (`plugin=`, `worker=`), once per death: the run goes on without it; restart |
-| `monitor shard N ended: its verdicts stopped` | a monitor shard thread died; the run ends with an error |
+| `worker N of a critical plugin ended: its output stopped` | a worker thread of a critical plugin died (today only risk's, a monitor shard, is critical); the run ends with an error |
 | `the sealed queue is full: pending waits for the sealed side` | pending is held |
 | `no shred arrived while sealed blocks advance`, `pending is not ahead` | the stream is silent or lost |
 | `sealed block fetch failed`, `sealed side stalled at block N` | the JSON-RPC endpoint |

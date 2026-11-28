@@ -1,8 +1,8 @@
 //! Comparing two reducer states field by field.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use alloy::primitives::{Address, I256, U256, Uint};
-use risex_abi::{Event, RisexEvents, RisexEventsEvents};
+use alloy::primitives::{Address, B256, I256, U256, Uint, aliases::I192};
+use risex_abi::{Event, RisexEvents, RisexEventsEvents, ValueUpdate};
 use risex_audit::statediff::diff_states;
 use risex_state::{
     book::Book,
@@ -383,6 +383,58 @@ fn an_oracle_market_zero_held_by_one_side_only_is_a_difference() {
     );
     assert_eq!(summary.compared["oracle"], 1);
     assert_eq!(diff_states(&state(), &left, &[]).0.len(), 1);
+}
+
+/// Whether a market is seeded decides whether it has a mark (`Oracle::is_seeded`): a mirror market whose inputs
+/// and feeds equal the import's in every field, but that no seed or `FeedRegistered` made known, is a difference.
+#[test]
+fn a_market_equal_in_value_but_never_seeded_is_a_difference() {
+    let feed = B256::repeat_byte(0x31);
+    let mut left = state();
+    let configured = RisexEvents::PerpsFeedsConfigured {
+        marketId: 7,
+        markPriceId: feed,
+        indexPriceId: feed,
+    };
+    left.apply(
+        &Address::repeat_byte(7),
+        &Event::Risex(RisexEventsEvents::PerpsFeedsConfigured(configured)),
+    )
+    .unwrap();
+    let update = ValueUpdate {
+        id: feed,
+        timestampNs: 5,
+        quantizedValue: I192::try_from(9).unwrap(),
+    };
+    left.apply(&Address::repeat_byte(8), &Event::Stork(update))
+        .unwrap();
+    let mut right = state();
+    let oracle = right.oracle_mut();
+    let market = oracle.market_mut(7);
+    (market.mark_feed, market.index_feed) = (Some(feed), Some(feed));
+    let observed = oracle.feed_mut(feed);
+    observed.stork_value = I256::try_from(9).unwrap();
+    observed.stork_timestamp_ns = 5;
+    // The two oracles hold the same values and differ only in what is known of them.
+    assert_eq!(left.oracle().market(7), right.oracle().market(7));
+    assert_eq!(left.oracle().feed(&feed), right.oracle().feed(&feed));
+    assert!(!left.oracle().is_seeded(7) && right.oracle().is_seeded(7));
+    let (diffs, _) = diff_states(&left, &right, &[]);
+    assert_eq!(diffs.len(), 1, "{diffs:?}");
+    assert_eq!(
+        (
+            diffs[0].area,
+            diffs[0].key.as_str(),
+            diffs[0].field.as_str()
+        ),
+        ("oracle", "oracle", "market 7 seeded")
+    );
+    assert_eq!(
+        (diffs[0].left.as_str(), diffs[0].right.as_str()),
+        ("false", "true")
+    );
+    assert_eq!(diff_states(&right, &left, &[]).0.len(), 1);
+    assert!(diff_states(&right, &right.clone(), &[]).0.is_empty());
 }
 
 #[test]

@@ -153,7 +153,7 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
 }
 
 /// Where a failed write is counted for the readers: the run's status and the counter in it. `None` without a
-/// status, and for a write that keeps counters of its own.
+/// status.
 type Failures = Option<(Arc<Status>, fn(&SealedCounters) -> &AtomicU64)>;
 
 const fn periodic_failures(counters: &SealedCounters) -> &AtomicU64 {

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use alloy::primitives::{Address, B256, U256};
 use futures_util::future::try_join_all;
 
-use crate::{glue::NodeReads, grid::retry_bounded};
+use crate::{glue::NodeReads, grid::retry_read};
 
 /// The word of every slot in `wanted` at the block with hash `block`. One slot that cannot be read fails
 /// the lot, since a patch from some of the words of a field is no better than none.
@@ -19,7 +19,7 @@ pub(crate) async fn read_words(
     wanted: &[(Address, U256)],
     block: B256,
 ) -> eyre::Result<HashMap<(Address, U256), U256>> {
-    retry_bounded(|| {
+    retry_read(|| {
         try_join_all(wanted.iter().map(|&(contract, slot)| async move {
             Ok::<_, eyre::Report>((
                 (contract, slot),

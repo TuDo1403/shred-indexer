@@ -4149,7 +4149,6 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "rise-plugin",
- "rise-source",
  "risex-dapp",
  "risex-state",
  "risex-testkit",
@@ -4301,7 +4300,6 @@ version = "0.1.0"
 dependencies = [
  "alloy",
  "rise-plugin",
- "rise-source",
  "risex-dapp",
  "risex-state",
  "risex-testkit",

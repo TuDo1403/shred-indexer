@@ -102,12 +102,22 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             && !self.history_stopped
             && block.number.is_multiple_of(self.options.history_every)
         {
+            // The writes that ended since the last interval are counted now, as `reap` does for the periodic
+            // one: a service has no end at which to count them, and holds a handle per interval until then.
+            for write in std::mem::take(&mut self.history_writing) {
+                if write.is_finished() {
+                    reap_history(write, &mut self.report).await;
+                } else {
+                    self.history_writing.push(write);
+                }
+            }
             // The copy is this side's only cost of history, once per interval.
             self.history_writing.push(write_history_snapshot::<D>(
                 log_dir.clone(),
                 self.header.chain_id,
                 (block.number, block.hash, block.timestamp),
                 self.reducer.state().clone(),
+                self.status.clone(),
             ));
         }
 
@@ -207,17 +217,35 @@ fn write_snapshot<D: Dapp, G: Glue<D>>(
 }
 
 /// Writes the sealed state as the history snapshot of `block` in the event log directory `dir`. Whether it
-/// was written.
+/// was written. A failed write is counted in `status` where it happens, as the periodic snapshot's is.
 fn write_history_snapshot<D: Dapp>(
     dir: PathBuf,
     chain_id: u64,
     point: (u64, B256, u64),
     state: D::State,
+    status: Option<Arc<Status>>,
 ) -> JoinHandle<bool> {
     spawn_write("history snapshot", point.0, move || {
-        rise_history::write_snapshot(&dir, &D::reducer_version(), chain_id, point, &state)
-            .map(|_| ())
+        let written =
+            rise_history::write_snapshot(&dir, &D::reducer_version(), chain_id, point, &state)
+                .map(|_| ());
+        if let (Err(_), Some(status)) = (&written, &status) {
+            status
+                .sealed
+                .history_snapshot_failures
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        written
     })
+}
+
+/// [`reap`] for a history snapshot write.
+pub(super) async fn reap_history<R>(task: JoinHandle<bool>, report: &mut RunReport<R>) {
+    if task.await.unwrap_or(false) {
+        report.history_snapshots_written += 1;
+    } else {
+        report.history_snapshot_failures += 1;
+    }
 }
 
 /// Takes the result of a finished snapshot write into the report. A failed write does not end the run:

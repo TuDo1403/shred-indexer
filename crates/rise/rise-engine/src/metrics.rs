@@ -347,6 +347,11 @@ pub fn render(snapshot: &Snapshot) -> String {
         "Periodic snapshot writes that failed.",
         snapshot.snapshot_failures,
     );
+    m.counter(
+        "shred_indexer_history_snapshot_failures_total",
+        "History snapshot writes that failed.",
+        snapshot.history_snapshot_failures,
+    );
     // The dapp's own gauges of the last state the periodic snapshot copied: as old as that snapshot.
     for &(name, help, value) in &snapshot.audit {
         m.gauge(name, help, value);

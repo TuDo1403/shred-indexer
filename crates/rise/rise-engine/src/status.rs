@@ -82,6 +82,8 @@ pub struct Ticked {
 pub struct SealedCounters {
     /// Periodic snapshot writes that ended in error.
     pub snapshot_failures: AtomicU64,
+    /// History snapshot writes that ended in error.
+    pub history_snapshot_failures: AtomicU64,
     /// The dapp's gauges of the last state the periodic snapshot copied (`Glue::audit`), none before the first
     /// copy is checked; and the block that state is of, 0 until then.
     pub audit: Mutex<Vec<Gauge>>,
@@ -175,6 +177,8 @@ pub struct Snapshot {
     pub log: Option<LogStats>,
     /// Periodic snapshot writes that failed.
     pub snapshot_failures: u64,
+    /// History snapshot writes that failed.
+    pub history_snapshot_failures: u64,
     /// The dapp's gauges of the last checked state; none while no state was checked yet.
     pub audit: Vec<Gauge>,
     /// Every gauge of the dapp at 0: the ones the tick and the audit have not given yet are shown at that.
@@ -387,6 +391,7 @@ impl Status {
             feed_lost: load(live, |l| &l.feed_lost),
             log: self.log.lock().ok().and_then(|log| *log),
             snapshot_failures: self.sealed.snapshot_failures.load(Relaxed),
+            history_snapshot_failures: self.sealed.history_snapshot_failures.load(Relaxed),
             feed_full_written: self.sealed.feed_full_written.load(Relaxed),
             feed_full_skipped: self.sealed.feed_full_skipped.load(Relaxed),
             feed_full_failures: self.sealed.feed_full_failures.load(Relaxed),

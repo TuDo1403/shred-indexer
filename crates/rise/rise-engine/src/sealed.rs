@@ -86,7 +86,8 @@ pub(crate) struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     condemned: bool,
     /// Why the stop could not be recorded: the run ends, since history would claim state through the cause.
     stop_error: Option<eyre::Report>,
-    /// History snapshot writes in flight: they are one an hour, and each has its own temporary file.
+    /// History snapshot writes not yet counted in the report: they are one an hour, each has its own temporary
+    /// file, and the finished ones are taken out at the next interval.
     history_writing: Vec<JoinHandle<bool>>,
     /// The snapshot write in flight, and the sealed blocks since the last one started.
     writing: Option<JoinHandle<bool>>,
@@ -208,11 +209,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
             drop(write.await);
         }
         for write in self.history_writing {
-            if write.await.unwrap_or(false) {
-                self.report.history_snapshots_written += 1;
-            } else {
-                self.report.history_snapshot_failures += 1;
-            }
+            reap_history(write, &mut self.report).await;
         }
         self.report.snapshot_copy = self.snapshot_copy.summary();
         self.report.reducer_errors = self.reported.errors;
@@ -343,4 +340,4 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
 
 mod snapshots;
 
-use snapshots::{FeedFull, reap};
+use snapshots::{FeedFull, reap, reap_history};

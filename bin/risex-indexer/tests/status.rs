@@ -12,8 +12,9 @@ use common::{
 };
 use rise_engine::{
     drive::{Step, drive, drive_steps},
+    metrics::render,
     phase::{Exit, Phase, PhaseCell},
-    run::run_with_status,
+    run::{RunPaths, run_with_status},
     status::Status,
 };
 use rise_source::shred::StreamStats;
@@ -238,6 +239,64 @@ fn an_account_below_zero_is_counted() {
     let before = state.clone();
     assert_eq!(check_accounts(&state), (1, 0));
     assert!(state == before);
+}
+
+/// A history snapshot write that fails is in the status as soon as it ends, and in the metrics: the run's report
+/// is not written by a service. Here the directory the snapshots go in is a file, so that every write fails.
+#[tokio::test(start_paused = true)]
+async fn a_failed_history_snapshot_is_a_metric_and_in_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = own_snapshot(dir.path());
+    rise_store::write(
+        &snapshot,
+        &risex_state::reducer_version(),
+        4153,
+        START - 1,
+        SNAPSHOT_HASH,
+        999,
+        &state(),
+    )
+    .unwrap();
+    let start = choose_start(Some(&snapshot), None).unwrap();
+    let log = dir.path().join("log");
+    std::fs::create_dir_all(&log).unwrap();
+    std::fs::write(rise_history::snapshots_dir(&log), b"not a directory").unwrap();
+    let mut options = options();
+    options.history_every = 1;
+    let (_keep, shreds) = mpsc::channel(1);
+    let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
+    let report = Box::pin(run_with_status(
+        &RunPaths {
+            log: Some(log),
+            ..paths(dir.path())
+        },
+        &options,
+        start,
+        shreds,
+        VecSource {
+            blocks: with_snapshot_block(blocks(2)),
+            latency: Duration::ZERO,
+        },
+        Arc::new(glue(NoBook)),
+        tokio::time::sleep(Duration::from_secs(2)),
+        pending(),
+        None,
+        Some(Arc::clone(&status)),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            report.history_snapshots_written,
+            report.history_snapshot_failures
+        ),
+        (0, 2)
+    );
+    let text = render(&status.read());
+    assert!(
+        text.contains("\nshred_indexer_history_snapshot_failures_total 2\n"),
+        "{text}"
+    );
 }
 
 /// The periodic snapshot checks the copy it writes on its own thread and leaves the result in the status;

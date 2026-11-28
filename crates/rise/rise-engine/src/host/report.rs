@@ -46,7 +46,7 @@ impl Totals {
         self.report.shards_dead += dead;
     }
 
-    pub(in crate::host) fn add_outbox<O>(&mut self, outbox: Outbox<O>) {
+    pub(super) fn add_outbox<O>(&mut self, outbox: Outbox<O>) {
         self.check.merge(&outbox.check);
         self.report.messages += outbox.messages;
         self.report.queue_overflows += outbox.overflows;

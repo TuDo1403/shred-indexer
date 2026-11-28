@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use alloy::{
-    primitives::{Address, Log, U256},
+    primitives::{Address, Log, U256, Uint},
     sol_types::SolEvent,
 };
-use risex_abi::RisexEvents::DepositedCollateral;
+use risex_abi::RisexEvents::{DepositedCollateral, PlaceOrder};
 use risex_config::Emitters;
+use risex_dapp::Exact;
 use serde_json::json;
 
 use super::{Checker, Field, apply_frames, key};
@@ -15,7 +16,11 @@ use crate::ctx::TOKEN;
 use risex_layout::layout::Layout;
 use risex_layout::locate::{Step, locate};
 use risex_layout::roots::Roots;
-use risex_state::state::{Contracts, State};
+use risex_state::{
+    book::Book,
+    gaps::Gaps,
+    state::{Contracts, Funding, Market, State},
+};
 
 const ALICE: Address = Address::repeat_byte(0xaa);
 const T: Address = Address::repeat_byte(0x70);
@@ -256,4 +261,72 @@ fn a_slot_no_field_reaches_is_counted() {
     let (report, _, _) = c.finish();
     assert_eq!(report.slots_not_attributed, 1, "{report:?}");
     assert_eq!(report.fields_different, 0, "{report:?}");
+}
+
+/// A shred whose frame has no `stateChanges` gives its marks up, as the live run does (`Exact::give_up`): the gaps
+/// the state held before the mark are no prior for it, so it is left and counted, not settled from them.
+#[test]
+fn a_shred_without_state_changes_gives_up_its_marks() {
+    let i = inputs();
+    let c = contracts();
+    let mut state = start();
+    state.set_market(
+        1,
+        Market {
+            step_size: 1_000_000_000_000_000,
+            step_price: 10_000_000_000_000,
+            max_leverage: 20,
+            maintenance_margin_factor: U256::ZERO,
+            quote_token: T,
+            open_interest: 0,
+            funding: Funding::default(),
+        },
+    );
+    state.set_book(1, Book::new(1_000_000_000_000_000, 10_000_000_000_000, 0));
+    state.seed_gaps(1, 9, Gaps { bid: 3, ask: 4 });
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit");
+    let exact = Exact::load(
+        Path::new(&format!("{dir}/roots.toml")),
+        Path::new(&format!("{dir}/layout/layout.json")),
+        c,
+    )
+    .unwrap();
+    let mut checker = Checker::new(state, 100, &i.0, &i.1, &i.2).with_exact(exact);
+    // Alice's resting placement in market 1, which has a book and no oracle: it marks her gaps.
+    let mut event = PlaceOrder {
+        protocol: c.perps_manager,
+        marketId: 1,
+        orderId: Uint::from((9u64 << 2) | 1),
+        ..Default::default()
+    };
+    event.orderParams.sizeSteps = 2;
+    event.orderParams.priceTicks = Uint::from(103 * 100_000u32);
+    let log = Log {
+        address: c.orders_manager,
+        data: event.encode_log_data(),
+    };
+    let text = json!({
+        "blockNumber": 101, "blockTimestamp": 1_000, "shredIdx": 0,
+        "transactions": [{
+            "transaction": {"hash": format!("0x{}", "11".repeat(32)), "from": ALICE},
+            "receipt": {"status": "0x1", "logs": [{
+                "address": log.address, "topics": log.data.topics(), "data": log.data.data,
+            }]},
+        }],
+    })
+    .to_string();
+    checker
+        .shred(&serde_json::from_str(&text).unwrap())
+        .unwrap();
+    let report = checker.finish().0;
+    assert_eq!(report.marks.get("RestingGap"), Some(&1), "{report:?}");
+    assert_eq!(
+        (
+            report.exact_patched,
+            report.exact_unpatched,
+            report.exact_from_prior
+        ),
+        (0, 1, 0),
+        "{report:?}"
+    );
 }

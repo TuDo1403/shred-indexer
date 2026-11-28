@@ -414,17 +414,17 @@ impl<'a> Checker<'a> {
             self.report.errors += self.reducer.errors - errors;
         }
         self.report.txs += txs.len() as u64;
-        // The marks still open: this shred's, and those of earlier shreds of the block that nothing settled.
+        // The marks still open: this shred's (with `--patch` each shred settles or gives up its own at its end).
         let marks = self.reducer.open.clone();
         // The words are read from the shred's own text, as the live run reads them.
         let text = shred.state_changes.map(|raw| raw.get());
         let storage = text.map(RawStorage::new);
         if let Some(exact) = self.exact.as_mut() {
-            let words = text
-                .map(|text| shred_words(text, &self.contracts))
-                .transpose()?
-                .unwrap_or_default();
-            exact.patch(&mut self.reducer, &words);
+            match text {
+                Some(text) => exact.patch(&mut self.reducer, &shred_words(text, &self.contracts)?),
+                // No words: the marks are given up, as the live run does, not settled from an earlier prior.
+                None => exact.give_up(&mut self.reducer),
+            }
         }
         let listed = self.listed(storage.as_ref())?;
 

@@ -644,6 +644,16 @@ async fn a_cause_while_serving_is_repaired_in_the_same_process() {
     assert!(logs[1].is_some_and(|log| !log.failed), "{logs:?}");
 }
 
+/// Releases a reader blocked in opening the fifo at `self.0`, when dropped: also when the test fails, whose
+/// runtime would wait for that reader at its end for ever (`main` exits instead).
+struct ReleasesFifo(std::path::PathBuf);
+
+impl Drop for ReleasesFifo {
+    fn drop(&mut self) {
+        drop(std::fs::OpenOptions::new().write(true).open(&self.0));
+    }
+}
+
 /// A signal during the decision itself (here a snapshot that is a pipe nobody writes: reading it blocks) ends
 /// the service at once.
 #[tokio::test(flavor = "multi_thread")]
@@ -657,6 +667,7 @@ async fn a_signal_while_the_start_is_decided_ends_the_service() {
             .unwrap()
             .success()
     );
+    let _release = ReleasesFifo(data.snapshot());
     let (signal, signals) = watch::channel(0u32);
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -673,12 +684,6 @@ async fn a_signal_while_the_start_is_decided_ends_the_service() {
     .unwrap();
     assert_eq!(code, 0);
     assert!(began.elapsed() < Duration::from_secs(5));
-    // Releases the blocked reader, which the test's runtime would wait for at its end (`main` exits instead).
-    drop(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(data.snapshot()),
-    );
 }
 
 /// The revision the snapshots of the build before the manager's limits carry.

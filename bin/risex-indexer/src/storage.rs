@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use alloy::primitives::{Address, B256, U256};
 use futures_util::future::try_join_all;
 
-use crate::{glue::NodeReads, grid::retry_read};
+use crate::{glue::NodeReads, reads::retry_read};
 
 /// The word of every slot in `wanted` at the block with hash `block`. One slot that cannot be read fails
 /// the lot, since a patch from some of the words of a field is no better than none.

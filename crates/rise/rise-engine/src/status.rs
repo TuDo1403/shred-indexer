@@ -147,6 +147,8 @@ pub struct Snapshot {
     pub malformed: u64,
     /// Stream frames carrying a JSON-RPC error.
     pub rpc_errors: u64,
+    /// Shreds that came without `stateChanges` in a run that reads them.
+    pub missing_state_changes: u64,
     /// Repeated first shreds.
     pub first_copies: u64,
     /// Of those, the ones that differ from their copy.
@@ -348,6 +350,7 @@ impl Status {
             ticked,
             malformed: self.stream.malformed.load(Relaxed),
             rpc_errors: self.stream.rpc_errors.load(Relaxed),
+            missing_state_changes: self.stream.missing_state_changes.load(Relaxed),
             first_copies: self.stream.first_copies.load(Relaxed),
             first_copies_differing: self.stream.first_copies_differing.load(Relaxed),
             connection_bytes: self.stream.connection_bytes.load(Relaxed),

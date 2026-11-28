@@ -92,6 +92,11 @@ pub fn render(snapshot: &Snapshot) -> String {
         snapshot.first_copies_differing,
     );
     m.counter(
+        "shred_indexer_stream_missing_state_changes_total",
+        "Shreds that came without stateChanges in a run that reads them (their marks are given up); 0 in a run that does not.",
+        snapshot.missing_state_changes,
+    );
+    m.counter(
         "shred_indexer_stream_gaps_total",
         "Gaps in the shred stream. Up to five seconds old.",
         d.map_or(0, |d| d.stream_gaps),

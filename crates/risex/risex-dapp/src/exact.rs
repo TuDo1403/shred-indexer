@@ -147,7 +147,14 @@ impl Exact {
         match shred_words(storage, &self.fixed.contracts) {
             Ok(words) => self.patch(reducer, &words),
             Err(error) => {
-                warn!(%error, "the storage words of a shred do not decode");
+                // `null` is what the stream gives a shred whose frame had no `stateChanges`, and it counts
+                // those (`StreamStats::missing_state_changes`): that is not worth a line a shred. A text that
+                // is there and does not decode is.
+                if storage.trim() == "null" {
+                    debug!("a shred has no storage words");
+                } else {
+                    warn!(%error, "the storage words of a shred do not decode");
+                }
                 self.give_up(reducer);
             }
         }
@@ -428,6 +435,23 @@ mod tests {
             (exact.patched, exact.unpatched, exact.from_prior),
             (0, 2, 0)
         );
+    }
+
+    /// A shred with no text (the stream gives it `null`) and one whose text does not decode both give up.
+    #[test]
+    fn a_missing_text_and_an_undecodable_one_both_give_up_the_marks() {
+        for text in ["null", "[]"] {
+            let mut exact = exact();
+            let mut r = reducer(&[Inexact::RestingGap]);
+            r.open_gaps.push((MARKET, USER, Gaps { bid: 3, ask: 4 }));
+            exact.at_shred_end(&mut r, text);
+            assert!(r.open.is_empty() && r.open_gaps.is_empty(), "{text}");
+            assert_eq!(
+                (exact.patched, exact.unpatched, exact.from_prior),
+                (0, 1, 0),
+                "{text}"
+            );
+        }
     }
 
     #[test]

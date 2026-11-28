@@ -265,6 +265,26 @@ async fn raw_delivers_null_for_a_frame_without_state_changes() {
     }
 }
 
+/// The frames that come without `stateChanges` are counted, with `Raw` only: a `Skip` run does not ask for them.
+#[tokio::test]
+async fn frames_without_state_changes_are_counted_when_raw() {
+    let (frame_with, _) = recorded();
+    let frames = [frame(7, 0, 1), frame_with, frame(8, 0, 0)];
+    for (mode, counted) in [(StateChanges::Raw, 2), (StateChanges::Skip, 0)] {
+        let (tx, _rx) = mpsc::channel(16);
+        let stats = StreamStats::default();
+        let mut feed = Feed::new(&tx, mode);
+        for text in &frames {
+            feed.on_text(text, Instant::now(), &stats).await.unwrap();
+        }
+        assert_eq!(
+            stats.missing_state_changes.load(Ordering::Relaxed),
+            counted,
+            "{mode:?}"
+        );
+    }
+}
+
 /// The text a `Raw` shred without one is given is built once: the shreds share it, so none of them allocates.
 #[tokio::test]
 async fn shreds_without_state_changes_share_one_null_text() {

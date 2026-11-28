@@ -203,6 +203,7 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 |---|---|
 | `stream_malformed_total`, `stream_rpc_errors_total` | the endpoint sends frames that are not shreds, or rejects the subscription |
 | `stream_first_copies_differing_total` | the endpoint sent two different first shreds of one block |
+| `stream_missing_state_changes_total` | the endpoint sent shreds without `stateChanges` to a run that settles marks from them (the layout files are given): each such shred's marks are given up, and counted in `exact_unpatched` |
 | `stream_gaps_total` *(tick)* | the stream skipped or reconnected |
 | `stream_connection_bytes` (gauge) | bytes on this connection; resets at every connect, so a gauge |
 | `since_shred_seconds`, `since_sealed_seconds` *(tick)* | no shred for that long: the stream is silent, or the chain is; no sealed block for that long while shreds arrive: the sealed node is behind or hung |

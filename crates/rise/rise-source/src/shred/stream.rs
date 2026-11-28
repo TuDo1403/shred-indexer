@@ -115,6 +115,10 @@ pub struct StreamStats {
     pub malformed: AtomicU64,
     /// Frames carrying a JSON-RPC `error` (for example a rejected subscribe).
     pub rpc_errors: AtomicU64,
+    /// With [`StateChanges::Raw`], shreds whose frame came without `stateChanges` (or that only the two passes
+    /// could read): each was given the text `null`. Zero is what the node does; more is a node that stopped
+    /// sending them, and the marks of those shreds are given up.
+    pub missing_state_changes: AtomicU64,
     /// `(block, 0)` frames that repeat the shred delivered last.
     pub first_copies: AtomicU64,
     /// Of those, the ones whose content is not that of the copy they repeat.
@@ -376,7 +380,13 @@ impl<'a> Feed<'a> {
                 None => return Some(()),
             },
         };
-        let storage = storage.or_else(|| self.no_text.clone());
+        let storage = match (storage, &self.no_text) {
+            (None, Some(null)) => {
+                stats.missing_state_changes.fetch_add(1, Ordering::Relaxed);
+                Some(null.clone())
+            }
+            (storage, _) => storage,
+        };
         let parsed = Instant::now();
         let new = key(&shred);
         if shred.shred_idx == 0 {

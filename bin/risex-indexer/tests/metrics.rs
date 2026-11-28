@@ -34,6 +34,10 @@ const FAMILIES: &[(&str, &str)] = &[
         "shred_indexer_stream_first_copies_differing_total",
         "counter",
     ),
+    (
+        "shred_indexer_stream_missing_state_changes_total",
+        "counter",
+    ),
     ("shred_indexer_stream_gaps_total", "counter"),
     ("shred_indexer_stream_connection_bytes", "gauge"),
     ("shred_indexer_since_shred_seconds", "gauge"),

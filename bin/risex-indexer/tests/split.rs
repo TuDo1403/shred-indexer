@@ -389,4 +389,6 @@ async fn a_panic_on_the_sealed_side_is_the_run_s_error_and_the_log_is_finished()
     assert!(error.contains("sealed side"), "{error}");
     let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
     assert_eq!(reader.coverage(), [(START, START + 1)]);
+    // The state after a panic is not one to start from.
+    assert!(!dir.path().join("out.snap").exists());
 }

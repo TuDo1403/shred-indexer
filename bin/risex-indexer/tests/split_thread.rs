@@ -206,6 +206,46 @@ async fn a_panic_in_the_sealed_source_ends_a_threaded_run() {
     assert!(error.contains("the sealed fetch task failed"), "{error}");
 }
 
+/// An order book that panics: the sealed side's grid check of a new market breaks.
+struct PanicBook;
+
+impl NodeReads for PanicBook {
+    async fn book_config(&self, _: u16, _: B256) -> eyre::Result<(u64, u64)> {
+        panic!("the order book client broke")
+    }
+}
+
+/// The sealed side panics in the grid check of block START + 1, with the pending side on its thread and nothing
+/// to stop the run but the panic: the thread still ends, the event log writer is finished with the blocks the
+/// sealed side had handed it, the run's error is the sealed side's, and no snapshot is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panic_on_the_sealed_side_ends_a_threaded_run_and_finishes_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = blocks_opening_a_market();
+    let log = rise_log::spawn(log_config(dir.path())).unwrap();
+    let source = VecSource {
+        blocks: with_snapshot_block(blocks.clone()),
+        latency: POLL,
+    };
+    let options = options_with(true);
+    let run = run_from_logged(
+        dir.path(),
+        source,
+        shreds(&blocks),
+        &options,
+        glue(PanicBook),
+        pending(),
+        pending(),
+        Some(log),
+    );
+    let error = tokio::time::timeout(HANG, run).await.unwrap().unwrap_err();
+    let error = format!("{error:#}");
+    assert!(error.contains("sealed side"), "{error}");
+    let reader = rise_log::Reader::open(&dir.path().join("log")).unwrap();
+    assert_eq!(reader.coverage(), [(START, START + 1)]);
+    assert!(!dir.path().join("out.snap").exists());
+}
+
 /// The source records `std::thread::current().name()` in every `block()` call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fetches_do_not_run_on_the_pending_thread() {

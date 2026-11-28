@@ -674,6 +674,26 @@ fn an_empty_or_missing_open_file_lists_no_blocks() {
     assert!(Reader::open(dir.path()).unwrap().coverage().is_empty());
 }
 
+/// The open file is cut inside its header after the listing saw it whole (the writer started it again): the read
+/// is an error that names the header, and nothing follows it. Not a read of bytes that are no header.
+#[test]
+fn an_open_file_cut_inside_its_header_after_it_was_listed_is_an_error_when_read() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("segments")).unwrap();
+    let open = dir.path().join("open.rxl");
+    fs::write(&open, open_file(&(5..=7).map(block).collect::<Vec<_>>())).unwrap();
+    let reader = Reader::open(dir.path()).unwrap();
+    assert_eq!(reader.coverage(), [(5, 7)]);
+    fs::write(&open, b"RXL").unwrap();
+    let mut read = reader.blocks(5, 7);
+    let error = read.next().unwrap().unwrap_err();
+    assert!(
+        matches!(&error, LogError::Damaged { path, why } if path == &open && why == "the header is cut short"),
+        "{error:?}"
+    );
+    assert!(read.next().is_none());
+}
+
 /// A read that starts late in a segment does not build the blocks before it: the blocks of the whole range ask
 /// the allocator for at least half of their data more than the last block alone does. A sealed segment has
 /// no record lengths in its head, so its earlier records are walked, not built; an open one's are skipped.

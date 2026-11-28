@@ -36,7 +36,7 @@ measured its changes against are in `docs/audit/2026-11-converge-baseline.md`): 
 Perf-Accepted: reduce_all one more map lookup per transaction, for the exactness proof
 ```
 
-The trailer lifts that case only, and the table of the job shows it as accepted. The same job holds two more checks that are not about
+The trailer lifts that case only, and the table of the job shows it as accepted. The `build` job holds two more checks that are not about
 time: `scripts/check-loc.sh` (source lines may not rise without `Lines-Added: <n> <reason>`) and `scripts/check-move.sh`, run on each
 commit that says `Move: yes`, against its parent (a move is only a move). Run the gate by hand with `scripts/gate-run.sh out.json` (instructions on Linux
 only) and `scripts/check-gate.sh base.json head.json <base>..HEAD`.

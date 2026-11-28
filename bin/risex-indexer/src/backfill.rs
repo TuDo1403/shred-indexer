@@ -339,7 +339,7 @@ pub async fn replay<B>(
     log: &Path,
     every: u64,
     perps_manager: Address,
-    books: B,
+    node: B,
 ) -> eyre::Result<ReplayReport>
 where
     B: NodeReads + Send + 'static,
@@ -366,7 +366,7 @@ where
                     continue;
                 };
                 let grid = (market.step_size, market.step_price);
-                match handle.block_on(confirm_grid(&books, opened.marketId, grid, block.hash)) {
+                match handle.block_on(confirm_grid(&node, opened.marketId, grid, block.hash)) {
                     CheckVerdict::Ok => confirmed += 1,
                     other => return other,
                 }

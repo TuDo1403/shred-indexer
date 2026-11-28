@@ -15,7 +15,7 @@ use crate::{glue::NodeReads, reads::retry_read};
 /// The word of every slot in `wanted` at the block with hash `block`. One slot that cannot be read fails
 /// the lot, since a patch from some of the words of a field is no better than none.
 pub(crate) async fn read_words(
-    books: &impl NodeReads,
+    node: &impl NodeReads,
     wanted: &[(Address, U256)],
     block: B256,
 ) -> eyre::Result<HashMap<(Address, U256), U256>> {
@@ -23,7 +23,7 @@ pub(crate) async fn read_words(
         try_join_all(wanted.iter().map(|&(contract, slot)| async move {
             Ok::<_, eyre::Report>((
                 (contract, slot),
-                books.storage_word(contract, slot, block).await?,
+                node.storage_word(contract, slot, block).await?,
             ))
         }))
     })

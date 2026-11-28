@@ -13,13 +13,13 @@ const GRID_SLOW: Duration = Duration::from_secs(1);
 /// `OpenMarket` event carries the grid of one argument and the contract stores another's (R§5.3). The node not
 /// answering is an `Abort`, not a `Stop`: it says nothing of the grid.
 pub(crate) async fn confirm_grid(
-    books: &impl NodeReads,
+    node: &impl NodeReads,
     market: u16,
     grid: (u64, u64),
     block: B256,
 ) -> CheckVerdict {
     let started = tokio::time::Instant::now();
-    let asked = retry_read(|| books.book_config(market, block)).await;
+    let asked = retry_read(|| node.book_config(market, block)).await;
     let held = started.elapsed();
     if held > GRID_SLOW {
         warn!(

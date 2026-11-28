@@ -76,13 +76,13 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     if args.replay {
         let contracts = emitters.contracts()?;
         let perps_manager = contracts.perps_manager;
-        let books = RpcNode {
+        let node = RpcNode {
             provider,
             orders_manager: contracts.orders_manager,
             perps_manager,
         };
         let report =
-            risex_indexer::backfill::replay(&args.log, args.history_every, perps_manager, books)
+            risex_indexer::backfill::replay(&args.log, args.history_every, perps_manager, node)
                 .await?;
         emit_report(&report, args.out.as_deref())?;
         return Ok(if report.stops.is_empty() {

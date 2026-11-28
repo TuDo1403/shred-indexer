@@ -312,7 +312,7 @@ impl Engine for Real {
     }
 
     async fn import(&mut self) -> eyre::Result<Start> {
-        let provider = self.ctx.books.provider.clone();
+        let provider = self.ctx.node.provider.clone();
         let emitters = self.ctx.emitters.clone();
         let rpc = self.args.rpc.clone();
         let snapshot = self.args.out_snapshot.clone();
@@ -403,7 +403,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         () = rise_engine::service::counted(signals.clone(), 1) => return Ok(0),
     };
     let contracts = emitters.contracts()?;
-    let books = crate::RpcNode {
+    let node = crate::RpcNode {
         provider,
         orders_manager: contracts.orders_manager,
         perps_manager: contracts.perps_manager,
@@ -427,7 +427,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         ctx: Ctx {
             paths,
             emitters,
-            books,
+            node,
         },
         service: Arc::clone(&service),
     };

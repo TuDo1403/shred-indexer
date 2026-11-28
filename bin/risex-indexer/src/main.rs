@@ -414,7 +414,7 @@ async fn starting_state(
 struct Ctx {
     paths: rise_engine::run::RunPaths,
     emitters: Emitters,
-    books: RpcNode,
+    node: RpcNode,
 }
 
 /// One live run from `start`: the event log's writer, the shred stream, the run, and the stream's end. `status`
@@ -475,7 +475,7 @@ async fn live_run(
         feed: args.feed.clone().map(|path| (path, args.feed_size)),
     });
     let glue = Arc::new(
-        RisexGlue::new(ctx.books.clone(), ctx.emitters.clone(), versions)
+        RisexGlue::new(ctx.node.clone(), ctx.emitters.clone(), versions)
             .with_monitor(monitor)
             .with_plugins(args.plugin.clone())
             .with_partition(args.partition)
@@ -530,16 +530,16 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     let _locks = paths.lock()?;
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let contracts = emitters.contracts()?;
-    let books = RpcNode {
+    let node = RpcNode {
         provider,
         orders_manager: contracts.orders_manager,
         perps_manager: contracts.perps_manager,
     };
-    let start = starting_state(&args, &books.provider, &emitters).await?;
+    let start = starting_state(&args, &node.provider, &emitters).await?;
     let ctx = Ctx {
         paths,
         emitters,
-        books,
+        node,
     };
     let stats = Arc::new(StreamStats::default());
     let status = start_metrics(args.metrics, &stats, args.health_shred_silence)?;

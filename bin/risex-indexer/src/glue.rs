@@ -171,7 +171,7 @@ struct SealedState {
 /// settings of the monitor and the exact settling.
 #[derive(Debug)]
 pub struct RisexGlue<B> {
-    books: B,
+    node: B,
     /// The tracked contracts: a log of one of them that does not decode is an error.
     tracked: Emitters,
     /// The contract versions file: an `Upgraded` log of a tracked proxy to an implementation it does not list
@@ -195,10 +195,10 @@ pub struct RisexGlue<B> {
 }
 
 impl<B> RisexGlue<B> {
-    /// A glue that reads the chain through `books`, with no monitor and no exact settling.
-    pub fn new(books: B, tracked: Emitters, versions: Versions) -> Self {
+    /// A glue that reads the chain through `node`, with no monitor and no exact settling.
+    pub fn new(node: B, tracked: Emitters, versions: Versions) -> Self {
         Self {
-            books,
+            node,
             tracked,
             versions,
             monitor: None,
@@ -393,7 +393,7 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
                 continue;
             };
             let grid = (grid.step_size, grid.step_price);
-            match confirm_grid(&self.books, market, grid, block.hash).await {
+            match confirm_grid(&self.node, market, grid, block.hash).await {
                 CheckVerdict::Ok => info!(
                     market,
                     ?grid,
@@ -442,7 +442,7 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             sealed.open.clear();
         } else {
             let wanted = exact.wanted(&sealed.state, &sealed.open);
-            match read_words(&self.books, &wanted, block.hash).await {
+            match read_words(&self.node, &wanted, block.hash).await {
                 Ok(words) => {
                     exact.patch(sealed, &words);
                 }

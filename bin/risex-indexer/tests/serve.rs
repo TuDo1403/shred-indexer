@@ -47,7 +47,7 @@ fn ticked(edit: impl FnOnce(&mut Ticked)) -> Ticked {
         sealed_backlog_max: 0,
         pending_errors: 0,
         figures: Vec::new(),
-        monitor_dead: None,
+        critical_dead: None,
     };
     edit(&mut t);
     t
@@ -114,8 +114,8 @@ fn each_unhealthy_reason_stands_alone() {
         why(&condemned),
         ["the run went on past a cause: its state is condemned"]
     );
-    let dead = following(|t| t.monitor_dead = Some(2));
-    assert_eq!(why(&dead), ["a monitor shard is dead"]);
+    let dead = following(|t| t.critical_dead = Some(2));
+    assert_eq!(why(&dead), ["a critical plugin's worker is dead"]);
     let log = Snapshot {
         log: Some(rise_log::LogStats {
             failed: true,
@@ -189,7 +189,7 @@ fn two_reasons_list_both() {
     let both = Snapshot {
         stopped: Some((5, 0)),
         ticked_age: Some(Duration::from_secs(40)),
-        ..following(|t| t.monitor_dead = Some(0))
+        ..following(|t| t.critical_dead = Some(0))
     };
     assert_eq!(why(&both).len(), 3);
 }
@@ -255,13 +255,16 @@ async fn metrics_and_health_are_served_and_the_rest_is_refused() {
 #[tokio::test]
 async fn an_unhealthy_run_answers_503_with_its_reasons() {
     let status = Arc::new(Status::new(Arc::new(StreamStats::default()), CONTRACTS_TAG));
-    status.tick(ticked(|t| t.monitor_dead = Some(0)));
+    status.tick(ticked(|t| t.critical_dead = Some(0)));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(serve(listener, status, Limits::default(), pending()));
     let health = ask(addr, "GET /healthz HTTP/1.1\r\n\r\n").await;
     assert!(health.starts_with("HTTP/1.1 503"), "{health}");
-    assert!(health.ends_with("a monitor shard is dead\n"), "{health}");
+    assert!(
+        health.ends_with("a critical plugin's worker is dead\n"),
+        "{health}"
+    );
 }
 
 /// A client that sends nothing, or a byte at a time, is closed when the time is up.

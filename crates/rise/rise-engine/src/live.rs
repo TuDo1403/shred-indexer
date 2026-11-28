@@ -33,7 +33,7 @@ pub struct Live {
     pub drops: Mutex<BTreeMap<&'static str, Arc<Drops>>>,
     /// Times the state became suspect.
     pub suspect_periods: AtomicU64,
-    /// Whether the monitor has a feed, which the status line then reports.
+    /// Whether a plugin has a feed, which the status line then reports.
     pub feed: bool,
     /// Frames and words written to the feed, and updates it lost.
     pub feed_frames: AtomicU64,
@@ -46,9 +46,9 @@ pub struct Live {
     pub alerts: Mutex<BTreeMap<(&'static str, u64), Severity>>,
     /// For each plugin that is not critical, how many of its workers have died: a series from the start, so that a
     /// death is an increase and not a counter that first appears at 1. A critical worker's death ends the run and
-    /// is the monitor's `dead`.
+    /// is the host's `dead`.
     pub dead: Mutex<BTreeMap<&'static str, u64>>,
-    /// Where the workers file when each flush's delivery ended, for the end to end verdict.
+    /// Where the workers file when each flush's delivery ended, for the end to end latency of a flush.
     pub verdicts: Verdicts,
 }
 

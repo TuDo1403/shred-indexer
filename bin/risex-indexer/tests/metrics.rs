@@ -175,7 +175,7 @@ fn ticked(applied: Histogram) -> Ticked {
                 1,
             ),
         ],
-        monitor_dead: Some(0),
+        critical_dead: Some(0),
     }
 }
 

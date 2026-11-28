@@ -134,7 +134,7 @@ async fn a_hurry_ends_a_wait_on_a_sealed_side_that_takes_nothing() {
     let (to, _held) = tokio::sync::mpsc::channel(1);
     let side = PendingSide {
         reducer: Risex::new(State::new(contracts())),
-        monitor: None,
+        host: None,
         glue: Arc::new(glue(NoBook)),
         to,
         progress: Arc::new(Progress::new(99)),

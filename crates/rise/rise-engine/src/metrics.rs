@@ -334,8 +334,8 @@ pub fn render(snapshot: &Snapshot) -> String {
     );
     m.gauge(
         "shred_indexer_monitor_dead",
-        "1 when a monitor shard's thread ended.",
-        t.map_or(0, |t| u64::from(t.monitor_dead.is_some())),
+        "1 when a critical plugin's worker thread ended.",
+        t.map_or(0, |t| u64::from(t.critical_dead.is_some())),
     );
     // The dapp's own gauges: up to five seconds old.
     let figures = t.map_or(&[][..], |t| &t.figures);

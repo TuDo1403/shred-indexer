@@ -108,7 +108,7 @@ const STREAM_SILENT_WARN_EVERY: Duration = Duration::from_secs(60);
 /// the run is stopping. A caller with no run to share it with passes a fresh one.
 ///
 /// `extra` is read for the status line every 60 s: what the caller wants said beside the loop's own counters,
-/// so that the loop need not know the monitor. The digest fields of the report are left for the caller.
+/// so that the loop need not know the host. The digest fields of the report are left for the caller.
 #[expect(
     clippy::too_many_lines,
     reason = "long before the limit was set; splitting it is left for a later change"

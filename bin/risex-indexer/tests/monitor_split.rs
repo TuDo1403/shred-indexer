@@ -334,7 +334,7 @@ async fn a_dead_shard_ends_the_run_with_an_error() {
     )
     .await;
     let error = result.unwrap_err().to_string();
-    assert!(error.contains("monitor shard 1"), "{error}");
+    assert!(error.contains("worker 1 of a critical plugin"), "{error}");
 }
 
 /// A rollback after a cause the run went on past: pending is restored from the sealed state, which is
@@ -372,5 +372,5 @@ async fn a_rollback_does_not_settle_a_state_the_run_went_on_past_a_cause_in() {
     // The doubt outlives the rollback: it is told once, and never as settled in between.
     assert_eq!(doubts.len(), 1, "{doubts:?}");
     assert_eq!(doubts[0]["block"], START + 1);
-    assert_eq!(report.monitor.unwrap().suspect_periods, 1);
+    assert_eq!(report.host.unwrap().suspect_periods, 1);
 }

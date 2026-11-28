@@ -141,23 +141,23 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     let sealed_state = D::new(state);
     let mut pending_state = sealed_state.clone();
     let plugins = glue.begin(&mut pending_state, &sealed_state)?;
-    let monitor = plugins
+    let host = plugins
         .map(|mut plugins| {
             plugins.options.block = header.block;
             Host::start(plugins.hosted, &plugins.options, &mut pending_state)
         })
         .transpose()?;
     let (to, from) = mpsc::channel(options.sealed_queue);
-    let feeds = monitor.as_ref().map(Host::full_feeds).unwrap_or_default();
-    if let (Some(status), Some(monitor)) = (&status, &monitor) {
-        status.attach_live(monitor.live());
+    let feeds = host.as_ref().map(Host::full_feeds).unwrap_or_default();
+    if let (Some(status), Some(host)) = (&status, &host) {
+        status.attach_live(host.live());
     }
     if let Some(status) = &status {
         status.attach_gauges(glue.gauges());
     }
     let pending = PendingSide {
         reducer: pending_state,
-        monitor,
+        host,
         glue: Arc::clone(&glue),
         to,
         progress: Arc::clone(&progress),
@@ -272,7 +272,7 @@ fn fill_report<D: Dapp, G: Glue<D>>(
     report.take_followed(pending.followed);
     report.pending_errors = pending.pending_errors;
     report.dapp = glue.report(&pending.reducer, sealed);
-    report.monitor = pending.monitor;
+    report.host = pending.host;
     report.sealed_backlog_max = pending.sealed_backlog_max;
     report.states_equal = pending.reducer.state() == sealed.state();
 }

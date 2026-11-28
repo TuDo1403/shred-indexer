@@ -42,7 +42,7 @@ pub struct PendingSide<D: Dapp, G: Glue<D>> {
     /// The pending state.
     pub reducer: D,
     /// Started on `reducer`'s state, when the run has plugins.
-    pub monitor: Option<Host<D>>,
+    pub host: Option<Host<D>>,
     /// The dapp's side of the run.
     pub glue: Arc<G>,
     /// To the sealed side.
@@ -66,7 +66,7 @@ pub struct PendingEnd<D> {
     /// Reducer errors of the pending state: transactions a shred carried and pending could not apply.
     pub pending_errors: u64,
     /// What the host did.
-    pub monitor: Option<HostReport>,
+    pub host: Option<HostReport>,
     /// The most messages that waited for the sealed side when one more was sent.
     pub sealed_backlog_max: u64,
 }
@@ -90,7 +90,7 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
     ) -> eyre::Result<PendingEnd<D>> {
         let Self {
             mut reducer,
-            mut monitor,
+            mut host,
             glue,
             to,
             progress,
@@ -109,7 +109,7 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
         // The hurry is awaited by the loop and by a hand-over that waits on a full channel.
         let hurry = futures_util::FutureExt::shared(Box::pin(hurry));
         // The status line's words about the plugins and the sealed channel, read through shared counters.
-        let live = monitor.as_ref().map(Host::live);
+        let live = host.as_ref().map(Host::live);
         let status = || {
             let backlog = to.max_capacity() - to.capacity();
             live.as_ref().map_or_else(
@@ -130,7 +130,7 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                             sealed_backlog_max,
                             pending_errors,
                             figures: glue.figures(reducer.state()),
-                            monitor_dead: monitor.as_ref().and_then(Host::dead),
+                            critical_dead: host.as_ref().and_then(Host::dead),
                         });
                     }
                     return ControlFlow::Continue(());
@@ -149,8 +149,8 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                     storage,
                 } => {
                     // Notes of an earlier block are published before this block's time reaches the state.
-                    if let Some(monitor) = monitor.as_mut() {
-                        monitor.before_tx(&reducer, *block);
+                    if let Some(host) = host.as_mut() {
+                        host.before_tx(&reducer, *block);
                     }
                     // Pending applies what a rollback may take back: only the sealed side's errors are the
                     // run's.
@@ -159,16 +159,16 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                             .apply(*block, *timestamp, tx, storage.as_deref())
                             .errors,
                     );
-                    if let Some(monitor) = monitor.as_mut() {
+                    if let Some(host) = host.as_mut() {
                         let at = At {
                             block: *block,
                             tx: tx.tx_index,
                         };
-                        monitor.note_tx(&mut reducer, tx, failed != 0, at, received);
+                        host.note_tx(&mut reducer, tx, failed != 0, at, received);
                         // No more transactions are ready: whoever waits for the verdicts of what is noted
                         // does not wait for the next shred.
                         if last {
-                            monitor.flush(&reducer);
+                            host.flush(&reducer);
                         }
                     }
                     if failed != 0 {
@@ -182,17 +182,17 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                         from_shreds: *from_shreds,
                     });
                     // Published before `begin_block` moves the time, and so every mark.
-                    if let Some(monitor) = monitor.as_mut() {
-                        monitor.flush(&reducer);
+                    if let Some(host) = host.as_mut() {
+                        host.flush(&reducer);
                     }
                     // Pending is told too: a block without transactions gave it nothing to apply.
                     reducer.begin_block(block.number, block.timestamp);
-                    if let Some(monitor) = monitor.as_mut() {
+                    if let Some(host) = host.as_mut() {
                         // Before the settling: a doubt is not settled by a step that can read a cause the
                         // run went on past. The host keeps the cause: a rollback restores a state it
                         // condemned.
                         if let Some((block, tx)) = progress.condemned() {
-                            monitor.condemned(&reducer, At { block, tx });
+                            host.condemned(&reducer, At { block, tx });
                         }
                         // Pending is ahead of the sealed side: the doubt over a block is over only once the
                         // sealed side's checks passed it.
@@ -200,8 +200,8 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                             block: block.number,
                             tx: 0,
                         };
-                        monitor.time_moved(&reducer, at, block.timestamp);
-                        monitor.sealed_through(&reducer, block.number, progress.cleared());
+                        host.time_moved(&reducer, at, block.timestamp);
+                        host.sealed_through(&reducer, block.number, progress.cleared());
                     }
                     note_backlog(
                         &to,
@@ -228,15 +228,15 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                 Ordered::Rollback { block, .. } => {
                     if restore(&mut reducer, &to).await.is_break() {
                         // `reducer` is not pending's state: nothing is published from it.
-                        if let Some(monitor) = monitor.as_mut() {
-                            monitor.rollback_lost();
+                        if let Some(host) = host.as_mut() {
+                            host.rollback_lost();
                         }
                         return ControlFlow::Break(());
                     }
                     // No flush before the wait for the copy: that would publish verdicts from a state the
                     // orderer just rejected, for the whole wait. What was noted and not published is
                     // republished from the restored state by `rolled_back`.
-                    if let Some(monitor) = monitor.as_mut() {
+                    if let Some(host) = host.as_mut() {
                         let at = At {
                             block: *block,
                             tx: 0,
@@ -244,15 +244,15 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
                         // The sealed side answered after applying every block sent: a cause it went on past
                         // is readable now, and told before the copy's verdicts are.
                         if let Some((block, tx)) = progress.condemned() {
-                            monitor.condemned(&reducer, At { block, tx });
+                            host.condemned(&reducer, At { block, tx });
                         }
-                        monitor.rolled_back(&reducer, at);
+                        host.rolled_back(&reducer, at);
                     }
                 }
             }
-            if let Some(shard) = monitor.as_ref().and_then(Host::dead) {
+            if let Some(shard) = host.as_ref().and_then(Host::dead) {
                 // Logged where it is found: the run's error text only comes after the drain.
-                error!("monitor shard {shard} ended: its verdicts stopped");
+                error!("worker {shard} of a critical plugin ended: its output stopped");
                 dead_worker = Some(shard);
                 return ControlFlow::Break(());
             }
@@ -284,18 +284,18 @@ impl<D: Dapp, G: Glue<D>> PendingSide<D, G> {
         if followed.unsealed.is_none() {
             followed.unsealed = hurried.map(|number| (number, number));
         }
-        let monitor = monitor.map(|monitor| {
+        let host = host.map(|host| {
             let stopped = progress.stopped().map(|(block, tx)| At { block, tx });
-            monitor.end(&reducer, stopped)
+            host.end(&reducer, stopped)
         });
         if let Some(shard) = dead_worker {
-            eyre::bail!("monitor shard {shard} ended: its verdicts stopped");
+            eyre::bail!("worker {shard} of a critical plugin ended: its output stopped");
         }
         Ok(PendingEnd {
             followed,
             reducer,
             pending_errors,
-            monitor,
+            host,
             sealed_backlog_max,
         })
     }
@@ -393,7 +393,7 @@ fn on_own_thread<T: Send + 'static>(
     let (done, result) = oneshot::channel();
     let started = std::thread::Builder::new()
         .name("pending".into())
-        // The monitor and the reducer run here: the main thread's 8 MiB, not the 2 MiB default.
+        // The host and the reducer run here: the main thread's 8 MiB, not the 2 MiB default.
         .stack_size(8 * 1024 * 1024)
         .spawn(move || {
             // Nobody receives only when the run was dropped first: there is no one left to tell.

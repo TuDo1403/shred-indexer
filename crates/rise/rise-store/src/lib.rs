@@ -227,7 +227,7 @@ pub fn decode<S: DeserializeOwned>(bytes: &[u8], reducer: &str) -> Result<(Heade
 }
 
 /// Reads a snapshot written by any build of the same reducer but for the part of its string before the first
-/// `+` (the crate version, for RISEx; the contracts tag and the state revision follow it): that part changes
+/// `+` (the crate version; whatever tags the dapp adds follow it): that part changes
 /// with releases that leave the encoding and the meaning of the state alone. A string with no `+` has no
 /// such part and is compatible with nothing. Everything else is checked as [`read`] does, and the header is
 /// returned as written (its `reducer` names the writer).

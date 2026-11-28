@@ -1,7 +1,7 @@
 //! What a run knows about itself, readable from another task while it goes on (see [`Status`]).
 //!
 //! Nothing here runs per shred, per transaction or per seal. The counters other tasks already share
-//! (the stream's, the monitor's, the sealed side's progress) are read when someone asks. What only the
+//! (the stream's, the host's, the sealed side's progress) are read when someone asks. What only the
 //! pending thread owns is copied once, at its status tick, into a [`Ticked`] that replaces the last one.
 
 use std::{
@@ -73,8 +73,8 @@ pub struct Ticked {
     pub pending_errors: u64,
     /// The dapp's gauges of the pending state (`Glue::figures`).
     pub figures: Vec<Gauge>,
-    /// The monitor shard whose thread ended, if one did.
-    pub monitor_dead: Option<usize>,
+    /// The worker of a critical plugin whose thread ended, if one did.
+    pub critical_dead: Option<usize>,
 }
 
 /// Counters the sealed side keeps for the readers: only it writes them.
@@ -159,7 +159,7 @@ pub struct Snapshot {
     pub condemned: Option<(u64, u32)>,
     /// What each plugin dropped or rebuilt, from the start of the run, one entry for each plugin.
     pub drops: Vec<PluginDrops>,
-    /// Times the monitor state became suspect.
+    /// Times the pending state became suspect.
     pub suspect_periods: u64,
     /// The alerts that are on, by name and subject, with how loud each is.
     pub alerts: Vec<(&'static str, u64, Severity)>,
@@ -242,8 +242,8 @@ impl Snapshot {
             why.push("the event log failed");
         }
         let ticked = self.ticked.as_deref();
-        if ticked.is_some_and(|t| t.monitor_dead.is_some()) {
-            why.push("a monitor shard is dead");
+        if ticked.is_some_and(|t| t.critical_dead.is_some()) {
+            why.push("a critical plugin's worker is dead");
         }
         if self.plugins_dead.iter().any(|&(_, dead)| dead > 0) {
             why.push("a plugin's worker is dead: the run goes on without it");
@@ -437,7 +437,7 @@ mod tests {
             sealed_backlog_max: 0,
             pending_errors: 0,
             figures: Vec::new(),
-            monitor_dead: None,
+            critical_dead: None,
         }
     }
 

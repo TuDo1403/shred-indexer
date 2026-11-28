@@ -25,7 +25,7 @@ pub struct LatencyReport {
     /// One consumer call for a pending transaction.
     pub on_tx: Summary,
     /// One consumer call for a sealed block. In `run` it is the pending side's part of a seal: the block
-    /// time, the monitor's calls and the send to the sealed side, which includes waiting on a full queue.
+    /// time, the host's calls and the send to the sealed side, which includes waiting on a full queue.
     pub on_seal: Summary,
     /// One consumer call for a rollback. In `run` it is the wait for the sealed side's copy of its state
     /// and the restore of the pending state from it.

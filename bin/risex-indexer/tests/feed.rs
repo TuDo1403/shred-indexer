@@ -128,7 +128,7 @@ async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
         },
     )
     .await;
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     assert!(report.states_equal);
     assert_eq!(risk(&monitor).units_now, 1, "Bob is in closeout");
     assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
@@ -173,7 +173,7 @@ async fn without_a_feed_the_report_and_the_status_line_say_nothing_of_one() {
         },
     )
     .await;
-    let json = serde_json::to_string(&report.monitor.unwrap()).unwrap();
+    let json = serde_json::to_string(&report.host.unwrap()).unwrap();
     assert!(!json.contains("feed"), "{json}");
     assert_eq!(
         Live::default().to_string(),

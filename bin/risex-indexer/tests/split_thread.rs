@@ -282,7 +282,7 @@ async fn a_threaded_run_keeps_its_log_and_monitor() {
         (log.written, log.dropped, log.failed),
         (threaded.blocks, 0, false)
     );
-    assert!(threaded.monitor.is_some());
+    assert!(threaded.host.is_some());
 }
 
 /// Pending holds blocks 101 to 103 when `stop` comes, and the source never serves them: the drain waits, until
@@ -555,7 +555,7 @@ async fn the_monitor_tells_a_threaded_run_s_consumer_what_a_joined_run_s() {
             [(START + 1, "Closeout"), (START + 2, "Healthy")],
             "batch {batch}"
         );
-        let (threaded, joined) = (threaded.monitor.unwrap(), joined.monitor.unwrap());
+        let (threaded, joined) = (threaded.host.unwrap(), joined.host.unwrap());
         assert_eq!(risk(&threaded).units_now, risk(&joined).units_now);
         assert_eq!(threaded.consumed.rows, 2);
         assert_eq!(threaded.consumed.rows, joined.consumed.rows);

@@ -176,7 +176,9 @@ async fn changes_reach_the_consumer_with_their_position() {
         &options(Some(monitor(dir.path()))),
     )
     .await;
-    let monitor = report.monitor.unwrap();
+    // The report's JSON keeps the host's section as `monitor`, where `scripts/live-compare.sh` reads it.
+    assert!(serde_json::to_value(&report).unwrap()["monitor"]["flushes"].is_u64());
+    let monitor = report.host.unwrap();
     let risk = risk(&monitor);
     assert!(report.states_equal);
     // Bob (block 101) and Alice (block 102, after her deposit of 5 and a withdrawal of 3: healthy) ...
@@ -230,7 +232,7 @@ async fn a_full_queue_does_not_stop_the_loop_and_the_consumer_is_owed_the_full_s
     // The loop applied every block, and pending equals sealed.
     assert_eq!(report.end_block, START + 7);
     assert!(report.states_equal);
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     let risk = risk(&monitor);
     assert!(monitor.queue_overflows > 0, "the queue never filled");
     // What was dropped is made up by a full set, the last one after every change.
@@ -264,7 +266,7 @@ async fn a_rollback_is_followed_by_units_equal_to_a_fresh_start() {
     .await;
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     let risk = risk(&monitor);
     assert!(monitor.rollbacks_republished >= 1);
     assert_eq!(risk.units_now, unhealthy_in(dir.path()));
@@ -286,7 +288,7 @@ async fn a_pending_error_is_suspect_and_no_seal_clears_it_when_the_run_goes_on()
     )
     .await;
     assert!(report.pending_errors >= 1);
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     assert_eq!(monitor.suspect_periods, 1);
     let doubts: Vec<_> = lines(dir.path())
         .into_iter()
@@ -314,7 +316,7 @@ async fn without_the_flag_nothing_changes() {
         &options(Some(monitor(monitored.path()))),
     )
     .await;
-    assert!(off.monitor.is_none());
+    assert!(off.host.is_none());
     assert_eq!(off.blocks, on.blocks);
     assert_eq!(off.stats, on.stats);
     assert_eq!(off.reducer_errors, on.reducer_errors);
@@ -354,7 +356,7 @@ async fn a_batched_run_reports_what_a_run_of_one_does() {
         )
         .await;
         assert!(report.states_equal);
-        let monitor = report.monitor.unwrap();
+        let monitor = report.host.unwrap();
         let risk = risk(&monitor);
         assert_eq!(risk.units_now, unhealthy_in(dir.path()));
         units.push((risk.units_now, monitor.consumed.rows));
@@ -378,7 +380,7 @@ async fn a_rollback_with_a_batched_monitor_leaves_units_equal_to_a_fresh_start()
     .await;
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     let risk = risk(&monitor);
     assert!(monitor.rollbacks_republished >= 1);
     assert_eq!(risk.units_now, unhealthy_in(dir.path()));
@@ -398,7 +400,7 @@ async fn a_pending_error_is_suspect_and_no_seal_clears_it_when_the_run_goes_on_b
         &options(Some(batched(dir.path()))),
     )
     .await;
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     assert_eq!(monitor.suspect_periods, 1);
     let doubts: Vec<_> = lines(dir.path())
         .into_iter()
@@ -442,7 +444,7 @@ async fn the_transactions_of_one_shred_are_one_batch() {
     )
     .await;
     assert!(report.states_equal);
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     let risk = risk(&monitor);
     assert_eq!(monitor.max_batch, 3, "{monitor:?}");
     assert!(monitor.flushes < monitor.detect.count, "{monitor:?}");
@@ -465,7 +467,7 @@ async fn the_monitor_still_sees_changes_after_a_rollback() {
     .await;
     assert_eq!(report.stats.rollbacks, 1);
     assert!(report.states_equal);
-    let monitor = report.monitor.unwrap();
+    let monitor = report.host.unwrap();
     let risk = risk(&monitor);
     // Bob and, from the block after the rollback, Alice.
     assert_eq!(risk.units_now, 2);

@@ -1,4 +1,4 @@
-//! The service loop of `shred-indexer serve`: decide how to begin, import or run, and after a stop on a cause
+//! The service loop of a long-running process: decide how to begin, import or run, and after a stop on a cause
 //! decide again. It never ends the process because of a cause: it parks (stays up, says why, waits to be told to
 //! stop) or, when the setting and the budget allow, imports the chain's state again and goes on.
 //!
@@ -55,7 +55,7 @@ impl DataDir {
         self.0.join("state.snap")
     }
 
-    /// The reports: `errors.jsonl`, `inexact.jsonl` and the monitor's verdicts. `serve` writes no run report: its
+    /// The reports: `errors.jsonl`, `inexact.jsonl` and the plugins' outputs. `serve` writes no run report: its
     /// figures are in the log and `/metrics`.
     pub fn out(&self) -> PathBuf {
         self.0.join("out")
@@ -68,7 +68,7 @@ impl DataDir {
 
     /// Whether the directory is truly empty as far as a start is concerned: no snapshot and nothing in the log
     /// directory but the lock this process holds and `derived`, the directory of what a second container
-    /// (`shred-indexer index`) makes the moment it starts and which is derived from segments that are not
+    /// (an index-only process) makes the moment it starts and which is derived from segments that are not
     /// there. Anything unreadable counts as something there: an import must never be the answer to a directory
     /// that could not be looked at.
     pub fn is_empty(&self, derived: &str) -> bool {

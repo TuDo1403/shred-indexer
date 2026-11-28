@@ -39,7 +39,7 @@ impl RunPaths {
     /// snapshot's own (its temporary file is shared). Held until the result is dropped; a second run on the
     /// same files is refused, and a lock a dead process held is not one.
     pub fn lock(&self) -> eyre::Result<Vec<rise_store::FileLock>> {
-        // The monitor opens its output here before the run writes anything: a first start must not fail on it.
+        // The plugins' consumers open their output here before the run writes anything: a first start must not fail on it.
         std::fs::create_dir_all(&self.out)
             .wrap_err_with(|| format!("creating {}", self.out.display()))?;
         let mut held = Vec::new();
@@ -160,8 +160,10 @@ pub struct RunReport<R> {
     pub log: Option<LogStats>,
     /// Where the time of the live path went.
     pub latency: LatencyReport,
-    /// What the host of the plugins did, when the run had any.
-    pub monitor: Option<HostReport>,
+    /// What the host of the plugins did, when the run had any; `monitor` in the JSON,
+    /// where the report's readers look for it.
+    #[serde(rename = "monitor")]
+    pub host: Option<HostReport>,
     /// The copy of the sealed state handed to a periodic snapshot write, microseconds.
     pub snapshot_copy: Summary,
     /// The most messages that waited for the sealed side when the pending side sent one more: how far
@@ -201,7 +203,7 @@ impl<R: Sound> RunReport<R> {
             && self.dapp.sound()
             && self.unsealed.is_none()
             && self.states_equal
-            && self.monitor.as_ref().is_none_or(HostReport::healthy)
+            && self.host.as_ref().is_none_or(HostReport::healthy)
             && self.receipts_since_shreds < STREAM_LOST_AFTER
             && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
     }

@@ -92,7 +92,7 @@ fn ticked() -> Ticked {
         sealed_backlog_max: 0,
         pending_errors: 0,
         figures: Vec::new(),
-        monitor_dead: None,
+        critical_dead: None,
     }
 }
 

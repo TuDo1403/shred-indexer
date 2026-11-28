@@ -66,15 +66,15 @@ async fn a_dead_shard_is_logged_where_it_is_found() {
     let log = captured.log();
     assert!(
         log.lines().any(|l| l.contains("ERROR")
-            && l.contains("monitor shard")
-            && l.contains("ended: its verdicts stopped")),
+            && l.contains("of a critical plugin")
+            && l.contains("ended: its output stopped")),
         "{log}"
     );
     assert!(
         ended
             .unwrap_err()
             .to_string()
-            .contains("ended: its verdicts stopped")
+            .contains("ended: its output stopped")
     );
 }
 

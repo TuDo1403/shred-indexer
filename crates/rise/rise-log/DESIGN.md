@@ -40,17 +40,16 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 
 - **Logs are stored raw, nothing decoded**: logs today's ABI cannot decode are stored all the same (`docs/audit/2026-11-backfill.md`,
   section 8). A block with no tracked log is stored too, so coverage has no hole and its hash and timestamp are kept.
-- **The caller never waits**: a full queue or a stopped writer leaves a gap, which the backfill fills. No
-  back-pressure from the log: no disk call, no compression and no blocking send on the loop. The writer is an OS
-  thread, not a runtime worker, because it syncs to disk.
+- **The caller never waits**: a full queue or a stopped writer leaves a gap, which the backfill fills. No back-pressure from the log: no
+  disk call, no compression and no blocking send on the loop. The writer is an OS thread, not a runtime worker, because it syncs to disk.
 - **zstd level 9**: the highest of five measured levels whose seal of 1,000 blocks takes under 2 s on one core
   (`docs/audit/2026-11-event-log.md`, section 1); 15 and 19 were measured and not taken.
 - **The log's end is read from file names at start-up, not contents**, so one rotted old segment does not stop the
   indexer and start-up does not grow with the number of segments. Every block at or below the end is skipped, also
   one in an older gap. A block that does not continue the open file rolls it, though it continues the log (a backfill
   wrote above it). A block the format cannot hold is left out and the next one is a gap.
-- Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; 1,000 blocks a segment and a
-  queue of 600. Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
+- Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; 1,000 blocks a segment and a queue of 600.
+- Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
 - **One zstd frame per segment**: reading any block decompresses the whole segment, 75 to 80 ms
   (`docs/audit/2026-11-state-engine.md`, section 2). The open segment is not compressed: 132 to 177 KB a block.
 - A changed contracts label or tracked list needs its own directory or the stale `open.rxl` removed by hand

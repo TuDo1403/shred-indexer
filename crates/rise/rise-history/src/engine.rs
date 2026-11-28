@@ -15,7 +15,7 @@ use tracing::warn;
 
 use crate::{
     Coverage, HistoryError, StateRange, Stop, apply_block,
-    files::{anchors_dir, read_checked, snapshots_dir},
+    files::{anchor_path, read_checked, snapshot_blocks, snapshot_path},
 };
 
 /// How many end-of-block states the engine keeps for the next query. A state can be tens of MB.
@@ -193,7 +193,7 @@ impl<D: Dapp> History<D> {
     /// The header of the history snapshot of `block`, from the first bytes of its compressed file: the file
     /// is neither read whole nor decompressed whole. `None` if there is no such file or it has no header.
     fn snapshot_header(&self, block: u64) -> Option<rise_store::Header> {
-        let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
+        let path = snapshot_path(&self.dir, block);
         let mut prefix = Vec::new();
         let read = fs::File::open(&path)
             .and_then(|file| zstd::Decoder::with_buffer(io::BufReader::with_capacity(8192, file)))
@@ -218,7 +218,7 @@ impl<D: Dapp> History<D> {
     /// missing, or damaged, or its header is of another block. `Err(Stale)` when another reducer build wrote
     /// it, said from its header alone: the file is not read further, and nothing is logged (the caller counts).
     fn read_snapshot(&self, block: u64) -> Result<Option<End<D::State>>, Stale> {
-        let path = snapshots_dir(&self.dir).join(format!("{block}.snap.zst"));
+        let path = snapshot_path(&self.dir, block);
         let skipped = |why: &dyn std::fmt::Display| {
             warn!(path = %path.display(), %why, "history snapshot skipped");
         };
@@ -256,26 +256,6 @@ impl<D: Dapp> History<D> {
         }))
     }
 
-    /// The blocks that have a history snapshot file, ascending.
-    pub(crate) fn snapshot_blocks(&self) -> Vec<u64> {
-        let Ok(entries) = fs::read_dir(snapshots_dir(&self.dir)) else {
-            return Vec::new();
-        };
-        let mut blocks: Vec<u64> = entries
-            .filter_map(|entry| {
-                entry
-                    .ok()?
-                    .file_name()
-                    .to_str()?
-                    .strip_suffix(".snap.zst")?
-                    .parse()
-                    .ok()
-            })
-            .collect();
-        blocks.sort_unstable();
-        blocks
-    }
-
     /// The newest state at or before the end of `target` that is certain, inside `range`: a cached state, a
     /// history snapshot this build reads, or the anchor.
     pub(crate) fn start_for(
@@ -294,7 +274,7 @@ impl<D: Dapp> History<D> {
         // The state is copied here, with the lock let go.
         let cached = found.map(Arc::unwrap_or_clone);
         let floor = cached.as_ref().map_or(range.anchor, |e| e.block);
-        let snapshots = self.snapshot_blocks();
+        let snapshots = snapshot_blocks(&self.dir);
         let mut stale = 0;
         for &block in snapshots.iter().rev() {
             if block <= floor {
@@ -322,7 +302,7 @@ impl<D: Dapp> History<D> {
 
     /// The state of `range`'s anchor.
     fn anchor_end(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
-        let path = anchors_dir(&self.dir).join(format!("{}.snap", range.anchor));
+        let path = anchor_path(&self.dir, range.anchor);
         let (header, state) = rise_store::read_compatible::<D::State>(&path, &D::reducer_version())
             .map_err(|error| HistoryError::Anchor {
                 path: path.clone(),

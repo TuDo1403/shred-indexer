@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     HistoryError,
-    files::{anchors_dir, write_whole},
+    files::{anchor_block, anchors_dir, write_whole},
 };
 
 /// A point where state ended: the sealed state could not be carried through `block`, so state ends at
@@ -74,11 +74,7 @@ impl Coverage {
                 for entry in entries {
                     let name = entry?.file_name();
                     // Temporary files and anything else foreign are not anchors.
-                    if let Some(block) = name
-                        .to_str()
-                        .and_then(|n| n.strip_suffix(".snap"))
-                        .and_then(|n| n.parse::<u64>().ok())
-                    {
+                    if let Some(block) = name.to_str().and_then(anchor_block) {
                         anchors.push(block);
                     }
                 }

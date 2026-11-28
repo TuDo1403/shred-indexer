@@ -372,7 +372,7 @@ pub fn newest_anchor(log: &Path) -> Result<Option<u64>, IndexError> {
 /// # Errors
 /// The anchor cannot be read or does not match this build's state encoding.
 pub fn anchor_registry(log: &Path, block: u64) -> Result<Vec<(Address, u32)>, IndexError> {
-    let path = rise_history::anchors_dir(log).join(format!("{block}.snap"));
+    let path = rise_history::anchor_path(log, block);
     let (_, state) = rise_store::read_compatible::<risex_state::state::State>(
         &path,
         &risex_state::reducer_version(),

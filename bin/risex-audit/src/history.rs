@@ -8,7 +8,7 @@ use std::{
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
-use rise_history::{Coverage, Stop, snapshots_dir};
+use rise_history::{Coverage, Stop, snapshot_blocks, snapshot_path};
 use rise_log::Reader;
 use rise_store::{FileLock, LockError};
 use risex_dapp::Risex;
@@ -199,16 +199,11 @@ pub struct StatusReport {
 pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
     let log_coverage = Reader::open(&args.log)?.coverage();
     let coverage = Coverage::load(&args.log)?;
-    let (mut snapshots, mut snapshot_bytes) = (0, 0);
-    if let Ok(entries) = std::fs::read_dir(snapshots_dir(&args.log)) {
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().ends_with(".snap.zst") {
-                snapshots += 1;
-                snapshot_bytes += entry.metadata()?.len();
-            }
-        }
-    }
+    let blocks = snapshot_blocks(&args.log);
+    let snapshot_bytes = blocks
+        .iter()
+        .map(|block| Ok(std::fs::metadata(snapshot_path(&args.log, *block))?.len()))
+        .sum::<eyre::Result<u64>>()?;
     Ok(StatusReport {
         anchors: coverage.anchors().to_vec(),
         stops: coverage.stops().to_vec(),
@@ -222,7 +217,7 @@ pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
             .collect(),
         log_gaps: crate::log::gaps(&log_coverage),
         log_coverage,
-        snapshots,
+        snapshots: blocks.len() as u64,
         snapshot_bytes,
     })
 }

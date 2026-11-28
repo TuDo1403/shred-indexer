@@ -27,7 +27,10 @@ mod fill;
 pub use apply::{apply_block, apply_block_with};
 pub use coverage::{Coverage, StateRange, Stop};
 pub use engine::{History, StateAt};
-pub use files::{add_anchor, anchors_dir, record_stop, snapshots_dir, write_snapshot};
+pub use files::{
+    add_anchor, anchor_path, anchors_dir, record_stop, snapshot_blocks, snapshot_path,
+    snapshots_dir, write_snapshot,
+};
 pub use fill::{CheckVerdict, FillReport};
 
 /// The stops of an aborted fill, as the end of the error's text.

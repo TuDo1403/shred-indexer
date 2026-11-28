@@ -7,7 +7,7 @@ use rise_source::Block;
 use crate::{
     HistoryError, Stop, apply_block,
     engine::History,
-    files::{record_stop, write_checked, write_snapshot},
+    files::{record_stop, snapshot_blocks, write_checked, write_snapshot},
 };
 
 /// What a check of a checked fill found.
@@ -79,7 +79,7 @@ impl<D: Dapp> History<D> {
         if every == 0 {
             return Ok((report, errors));
         }
-        let have = self.snapshot_blocks();
+        let have = snapshot_blocks(&self.dir);
         for range in self.state_ranges() {
             let first = (range.anchor / every + 1) * every;
             let Ok(step) = usize::try_from(every) else {

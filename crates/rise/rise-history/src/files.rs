@@ -26,6 +26,42 @@ pub fn snapshots_dir(dir: &Path) -> PathBuf {
     dir.join("snapshots")
 }
 
+/// The anchor of `block` in the log directory `dir`. Every reader and writer of an anchor names the file here.
+pub fn anchor_path(dir: &Path, block: u64) -> PathBuf {
+    anchors_dir(dir).join(format!("{block}.snap"))
+}
+
+/// The block an anchor's file name is of, `None` for any other name (a temporary file, a foreign one). Whatever
+/// parses as a number is one: `007.snap` and `+7.snap` too, which [`Coverage::load`] counts once.
+pub(crate) fn anchor_block(name: &str) -> Option<u64> {
+    name.strip_suffix(".snap")?.parse().ok()
+}
+
+/// The history snapshot of `block` in the log directory `dir`. Every reader and writer of one names the file here.
+pub fn snapshot_path(dir: &Path, block: u64) -> PathBuf {
+    snapshots_dir(dir).join(format!("{block}.snap.zst"))
+}
+
+/// The blocks that have a history snapshot file in `dir`, ascending: the files are counted by name, not read.
+pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
+    let Ok(entries) = fs::read_dir(snapshots_dir(dir)) else {
+        return Vec::new();
+    };
+    let mut blocks: Vec<u64> = entries
+        .filter_map(|entry| {
+            entry
+                .ok()?
+                .file_name()
+                .to_str()?
+                .strip_suffix(".snap.zst")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    blocks.sort_unstable();
+    blocks
+}
+
 /// The lock around a load and a rewrite of `coverage.json` or `checked.json`: the live run, a replay and an
 /// audit fill may each write them, and a rewrite from a stale load would drop the other's stop or marker.
 /// Held for the rewrite only, so a writer waits for milliseconds.
@@ -52,7 +88,7 @@ pub fn add_anchor<D: Dapp>(dir: &Path, snapshot: &Path) -> Result<u64, HistoryEr
     let bytes = fs::read(snapshot)?;
     let (header, _) = rise_store::read_compatible::<D::State>(snapshot, &D::reducer_version())
         .map_err(|e| refused(e.to_string()))?;
-    let kept = anchors_dir(dir).join(format!("{}.snap", header.block));
+    let kept = anchor_path(dir, header.block);
     match fs::read(&kept) {
         Ok(existing) if existing == bytes => return Ok(header.block),
         Ok(_) => {
@@ -82,9 +118,8 @@ pub fn write_snapshot<S: Serialize>(
     (block, hash, timestamp): (u64, B256, u64),
     state: &S,
 ) -> Result<PathBuf, HistoryError> {
-    let snapshots = snapshots_dir(dir);
     let (_, bytes) = rise_store::encode(reducer, chain_id, block, hash, timestamp, state)?;
-    let path = snapshots.join(format!("{block}.snap.zst"));
+    let path = snapshot_path(dir, block);
     write_whole(&path, &zstd::encode_all(&bytes[..], SNAPSHOT_LEVEL)?)?;
     Ok(path)
 }

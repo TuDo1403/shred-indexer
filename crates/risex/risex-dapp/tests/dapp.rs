@@ -242,3 +242,34 @@ fn a_shred_with_both_contracts_gives_the_words_of_both() {
         format!(r#"{{"{perps:#x}":{{"storage":{{}}}},"{collateral:#x}":{{"storage":5}}}}"#);
     assert!(shred_words(&malformed, &contracts).is_err());
 }
+
+/// A shred's text that does not decode settles nothing: every mark its transaction raised is counted unpatched
+/// and the list is empty, however many were open.
+#[test]
+fn a_shred_text_that_does_not_decode_leaves_every_open_mark_unpatched() {
+    let (mut state, blocks) = replay_fixture(100);
+    // As in the test above: without the books, the fixture raises marks.
+    let markets: Vec<u16> = state.books().map(|(market, _)| market).collect();
+    for market in markets {
+        state.take_book(market);
+    }
+    let contracts = state.contracts();
+    // `counted` only reduces, to count what each transaction raises, and is emptied after each.
+    let mut counted = Risex::new(state.clone());
+    let mut risex = Risex::new(state).with_exact(exact(contracts));
+    let mut raised = 0;
+    for block in &blocks {
+        Apply::begin_block(&mut counted, block.number, block.timestamp);
+        Dapp::begin_block(&mut risex, block.number, block.timestamp);
+        for tx in &block.txs {
+            Apply::apply(&mut counted, block.number, block.timestamp, tx);
+            raised += u64::try_from(counted.open.len()).unwrap();
+            counted.open.clear();
+            Dapp::apply(&mut risex, block.number, block.timestamp, tx, Some("[]"));
+            assert!(risex.open.is_empty());
+        }
+    }
+    assert!(raised > 0, "no mark was raised: the test proves nothing");
+    let exact = risex.exact.as_ref().unwrap();
+    assert_eq!((exact.patched, exact.unpatched), (0, raised));
+}

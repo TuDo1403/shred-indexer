@@ -148,10 +148,16 @@ impl Exact {
             Ok(words) => self.patch(reducer, &words),
             Err(error) => {
                 warn!(%error, "the storage words of a shred do not decode");
-                self.unpatched += reducer.open.len() as u64;
-                reducer.open.clear();
+                self.give_up(reducer);
             }
         }
+    }
+
+    /// Gives up on the reducer's open marks: they stay marked in the state, are counted in `unpatched`, and the
+    /// list is emptied. For a caller that could not get the words to settle them with.
+    pub fn give_up(&mut self, reducer: &mut Risex) {
+        self.unpatched += reducer.open.len() as u64;
+        reducer.open.clear();
     }
 
     /// Settles the reducer's open marks from `words`, and empties the list. A mark that could not be settled

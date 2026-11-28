@@ -438,8 +438,7 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             return;
         };
         if block.number < paused_until {
-            exact.unpatched += sealed.open.len() as u64;
-            sealed.open.clear();
+            exact.give_up(sealed);
         } else {
             let wanted = exact.wanted(&sealed.state, &sealed.open);
             match read_words(&self.node, &wanted, block.hash).await {
@@ -448,8 +447,7 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
                 }
                 Err(error) => {
                     warn!(block = block.number, %error, "the storage a mark needs could not be read: marks stay");
-                    exact.unpatched += sealed.open.len() as u64;
-                    sealed.open.clear();
+                    exact.give_up(sealed);
                     paused_until = block.number + READ_PAUSE_BLOCKS;
                 }
             }

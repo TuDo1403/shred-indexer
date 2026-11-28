@@ -119,13 +119,7 @@ fn seeder_and_import_decode_a_position_identically() {
     let (state, _) = import_state(
         &mut map,
         &BootstrapCtx {
-            import: ImportCtx {
-                roots: &roots,
-                layout: &layout,
-                orders_manager: c.orders_manager,
-                perps_manager: c.perps_manager,
-                account_registry: c.account_registry,
-            },
+            import: ImportCtx::new(&roots, &layout, &c),
             contracts: c,
             tokens: &[],
             balance_slots: &[],

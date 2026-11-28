@@ -1,9 +1,7 @@
 //! Starting a run from the chain's state: what is taken and when, and what an import must refuse.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use std::fs;
-
-use std::path::Path;
+use std::{fs, path::Path};
 
 use alloy::primitives::{Address, B256};
 use rise_history::Coverage;

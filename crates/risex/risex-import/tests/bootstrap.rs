@@ -293,13 +293,7 @@ impl Fixture {
         import_state(
             storage,
             &BootstrapCtx {
-                import: ImportCtx {
-                    roots: &self.roots,
-                    layout: &self.layout,
-                    orders_manager: C.orders_manager,
-                    perps_manager: C.perps_manager,
-                    account_registry: C.account_registry,
-                },
+                import: ImportCtx::new(&self.roots, &self.layout, &C),
                 contracts: C,
                 tokens: &tokens,
                 balance_slots: &balance_slots,
@@ -436,13 +430,7 @@ fn a_token_with_no_balance_slot_is_refused_naming_it() {
     let error = import_state(
         &mut map,
         &BootstrapCtx {
-            import: ImportCtx {
-                roots: &f.roots,
-                layout: &f.layout,
-                orders_manager: C.orders_manager,
-                perps_manager: C.perps_manager,
-                account_registry: C.account_registry,
-            },
+            import: ImportCtx::new(&f.roots, &f.layout, &C),
             contracts: C,
             tokens: &[(TOKEN, 6)],
             balance_slots: &[],

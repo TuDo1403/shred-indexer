@@ -645,12 +645,18 @@ async fn a_cause_while_serving_is_repaired_in_the_same_process() {
 }
 
 /// Releases a reader blocked in opening the fifo at `self.0`, when dropped: also when the test fails, whose
-/// runtime would wait for that reader at its end for ever (`main` exits instead).
+/// runtime would wait for that reader at its end for ever (`main` exits instead). It opens the fifo for reading
+/// and writing, which never waits for the other end: with no reader yet it releases nothing and returns.
 struct ReleasesFifo(std::path::PathBuf);
 
 impl Drop for ReleasesFifo {
     fn drop(&mut self) {
-        drop(std::fs::OpenOptions::new().write(true).open(&self.0));
+        drop(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.0),
+        );
     }
 }
 

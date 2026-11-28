@@ -4,8 +4,7 @@
 //! that two fields changing places, or one being dropped, changes the encoding. It is not a state the
 //! reducer could reach: the values only have to differ.
 //!
-//! The hash containers hold one entry each, because their iteration order, and with it the encoding,
-//! differs from run to run with more.
+//! The hash containers hold one entry each, which is enough to give every field a value of its own.
 
 use std::collections::BTreeSet;
 

@@ -616,3 +616,57 @@ fn pinned_fixture_has_distinct_fields() {
         .unwrap();
     assert!(feed.halted && feed.fallback_only);
 }
+
+/// A state with sixty keys in every hash map and set the encoding holds, built the same way on each call.
+fn crowded() -> State {
+    use alloy::primitives::Address;
+    use risex_state::{
+        book::{Book, Level},
+        position::Position,
+        state::FeeTier,
+    };
+    let address = |n: u64| Address::left_padding_from(&n.to_be_bytes());
+    let mut s = common::state();
+    for n in 1..=60u16 {
+        let (user, id) = (100 + u32::from(n), n + 1);
+        s.register(address(1_000 + u64::from(n)), user);
+        s.set_balance(common::USDC, user, common::i(5));
+        let position = Position {
+            size: 1,
+            ..Position::default()
+        };
+        s.set_position(common::M, user, position);
+        s.set_fee_tier(user, FeeTier::default());
+        s.set_relayer_fee_tier(address(u64::from(n)), FeeTier::default());
+        s.set_market_fee_tier(id, FeeTier::default());
+        s.set_token_decimals(address(2_000 + u64::from(n)), 6);
+        s.set_market(id, s.market(common::M).unwrap().clone());
+        s.set_book(id, Book::new(1_000, 10, 0));
+        s.oracle_mut().market_mut(id);
+        s.oracle_mut().feed_mut(B256::repeat_byte(n as u8));
+    }
+    // Sixty orders of one book: its own hash map.
+    let orders: Vec<_> = (1..=60u64)
+        .map(|owner| (common::sell_id(owner), common::order(5, owner as u16)))
+        .collect();
+    let level = Level {
+        entries: orders.iter().map(|(id, _)| id.0).collect(),
+        ..Level::default()
+    };
+    let mut book = Book::new(1_000_000_000_000_000, 10_000_000_000_000, 0);
+    book.seed_level(common::TICK, level, &orders).unwrap();
+    s.set_book(common::M, book);
+    s
+}
+
+/// The maps are written in key order, so the bytes are a function of the state: two states built alike, whose
+/// hash maps were seeded differently, encode to the same bytes, and the bytes decode to the state.
+#[test]
+fn two_states_built_alike_encode_to_the_same_bytes() {
+    let (a, b) = (crowded(), crowded());
+    assert_eq!(a, b);
+    let bytes = common::encoded(&a);
+    assert!(bytes == common::encoded(&b), "the encodings differ");
+    let (_, decoded) = decode(&bytes).unwrap();
+    assert_eq!(decoded, a);
+}

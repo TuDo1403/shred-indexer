@@ -5,7 +5,7 @@
 //! and decoding builds the index.
 
 use super::Order;
-use crate::{HashMap, ids::RestingOrderId};
+use crate::{HashMap, ids::RestingOrderId, wire::ordered_map};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::ops::Deref;
 
@@ -94,7 +94,7 @@ impl Eq for Orders {}
 
 impl Serialize for Orders {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.map.serialize(serializer)
+        ordered_map(&self.map, serializer)
     }
 }
 

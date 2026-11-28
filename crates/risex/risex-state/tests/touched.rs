@@ -462,9 +462,8 @@ fn the_lists_are_not_in_a_snapshot() {
     assert!(!on.take_touched().users.is_empty());
     on.apply(&CM, &deposit(ALICE, 1)).unwrap();
     off.apply(&CM, &deposit(ALICE, 1)).unwrap();
-    // Equal as states, with a list still holding a user. The bytes of two states differ in the order of
-    // their hash maps (seeded at random), so: the same length, and the encoding of the one decodes to
-    // the other.
+    // Equal as states, with a list still holding a user: the same length (the maps are written in key
+    // order, so the bytes are equal too), and the encoding of the one decodes to the other.
     assert_eq!(on, off);
     let bytes = |s: &State| {
         rise_store::encode(&risex_state::reducer_version(), 1, 1, B256::ZERO, 0, s)

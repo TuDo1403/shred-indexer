@@ -8,6 +8,7 @@
 use crate::{
     HashMap, HashSet,
     sol::{FixedPointMathLib::avg, LibMarkPrice::median3},
+    wire::{ordered_map, ordered_set},
 };
 
 use alloy::primitives::{B256, I256, U256};
@@ -123,9 +124,13 @@ pub struct Prices {
 /// Stork observation is not part of either: see [`Oracle::is_seeded`].
 #[derive(Default, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Oracle {
+    #[serde(serialize_with = "ordered_map")]
     feeds: HashMap<B256, Feed>,
+    #[serde(serialize_with = "ordered_map")]
     markets: HashMap<u16, MarketOracle>,
+    #[serde(serialize_with = "ordered_set")]
     seeded_feeds: HashSet<B256>,
+    #[serde(serialize_with = "ordered_set")]
     seeded_markets: HashSet<u16>,
 }
 

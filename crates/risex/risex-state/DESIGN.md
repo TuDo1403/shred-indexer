@@ -12,7 +12,7 @@ Pure: no I/O, clock or floats; the one input no event carries is the block times
 
 | File | Responsibility |
 |---|---|
-| `src/state.rs`, `reduce.rs`, `wire.rs`, `touched.rs` | `State { shared, perps }`, its getters and seeding setters (each reads or delegates to the part that holds the field); `State::apply` (the event table), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the snapshot encoding, written out in revision 6's order; `Touched` |
+| `src/state.rs`, `reduce.rs`, `wire.rs`, `touched.rs` | `State { shared, perps }`, its getters and seeding setters (each reads or delegates to the part that holds the field); `State::apply` (the event table), `apply_tx`, `end_tx`, `ReduceError`, `Inexact`; the snapshot encoding, written out in revision 6's order, hash maps in key order; `Touched` |
 | `src/shared.rs`, `accounts.rs`, `collateral.rs`, `limits.rs`, `oracle.rs` | `Shared`: the setters every write goes through, and the handlers of the oracle events, the registry, balances and the limit keeper's inputs; the mark |
 | `src/perps.rs`, `perps/` | `Perps` and its handlers: `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs` keep their paths at the crate root |
 | `src/book.rs`, `book/*`, `derived.rs` | `Book`, `Level`, `Segment`: rest, take, cancel, finalize; the walk, queries, totals; `Derived`, a value built when first asked (held by `Book` and by `Perps`) |

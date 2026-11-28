@@ -42,6 +42,32 @@ fn a_second_anchor_at_the_same_block_with_other_content_is_refused() {
     );
 }
 
+/// Two imports of one block are one state written twice, with maps of other seeds: the second is the same anchor,
+/// byte for byte, and is accepted.
+#[test]
+fn a_second_import_of_the_same_block_is_the_same_anchor() {
+    let crowd = || {
+        let mut state = start();
+        for n in 1..=60u64 {
+            let account = alloy::primitives::Address::left_padding_from(&n.to_be_bytes());
+            state.register(account, 100 + n as u32);
+            state.set_token_decimals(
+                alloy::primitives::Address::left_padding_from(&(n + 1_000).to_be_bytes()),
+                6,
+            );
+        }
+        state
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (dir.path().join("a.snap"), dir.path().join("b.snap"));
+    snapshot(&first, 100, &crowd());
+    snapshot(&second, 100, &crowd());
+    let log = dir.path().join("log");
+    assert_eq!(add_anchor::<Risex>(&log, &first).unwrap(), 100);
+    assert_eq!(add_anchor::<Risex>(&log, &second).unwrap(), 100);
+    assert_eq!(fs::read_dir(anchors_dir(&log)).unwrap().count(), 1);
+}
+
 #[test]
 fn an_anchor_of_another_state_revision_is_refused_naming_the_file_and_both_revisions() {
     let dir = tempfile::tempdir().unwrap();

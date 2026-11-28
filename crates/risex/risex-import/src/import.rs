@@ -4,13 +4,13 @@
 
 use std::{collections::BTreeMap, fmt::Display};
 
-use alloy::primitives::{Address, B256, I256, U256, keccak256};
+use alloy::primitives::{Address, B256, I256, U256};
 use eyre::{ensure, eyre};
 use risex_layout::{
     decode::{decode_gaps, signed},
     fields::Slots,
     layout::Layout,
-    locate::{Step, extract, locate},
+    locate::{Step, entry_slot, extract, locate},
     ns::{ACCOUNT_REGISTRY, FEEDS, PERPS_ORACLE},
     roots::Roots,
 };
@@ -260,12 +260,7 @@ pub fn import_oracle(
     let ids: Vec<B256> = feeds.values().copied().collect();
     let stork_slots: Vec<U256> = ids
         .iter()
-        .map(|id| {
-            let mut preimage = [0u8; 64];
-            preimage[..32].copy_from_slice(&id.0);
-            preimage[63] = STORK_VALUES_SLOT;
-            U256::from_be_bytes(keccak256(preimage).0)
-        })
+        .map(|id| entry_slot(*id, U256::from(STORK_VALUES_SLOT)))
         .collect();
     let words = storage.words(stork, &stork_slots)?;
     ensure!(

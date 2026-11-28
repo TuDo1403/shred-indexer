@@ -36,15 +36,16 @@ pub struct Location {
     pub bytes: u8,
 }
 
-/// The slot of `keccak256(key ‖ base)`: a mapping entry, and also a scoped namespace's instance.
-fn hashed(key: B256, base: U256) -> U256 {
+/// The slot of `keccak256(key ‖ base)`: the entry of `key` in a mapping kept at `base`, and also a scoped
+/// namespace's instance. Solidity's rule for a mapping, for any caller that reads one.
+pub fn entry_slot(key: B256, base: U256) -> U256 {
     U256::from_be_bytes(keccak256([key.0, base.to_be_bytes::<32>()].concat()).0)
 }
 
 /// The slot of `holder`'s entry in a token's `mapping(address => uint256)` of balances, kept at `mapping_slot`.
 /// A token is not one of the contracts: its layout is not in the files, so the mapping's slot is configuration.
 pub fn token_balance_slot(holder: Address, mapping_slot: u64) -> U256 {
-    hashed(holder.into_word(), U256::from(mapping_slot))
+    entry_slot(holder.into_word(), U256::from(mapping_slot))
 }
 
 /// The root slot of the address set whose `_spacer` slot is `set`: `keccak256(set ‖ 0x978aab92)`, the library's seed.
@@ -93,13 +94,13 @@ pub fn address_set_values(
         "asked for 3 words of a set, got {}",
         held.len()
     );
-    let doubled: u128 = (held[0] & U256::from_limbs([u64::MAX, u32::MAX.into(), 0, 0])).to();
-    if doubled == 0 {
+    let length_tag: u128 = (held[0] & U256::from_limbs([u64::MAX, u32::MAX.into(), 0, 0])).to();
+    if length_tag == 0 {
         let used = held.iter().take_while(|word| !word.is_zero()).count();
         held.truncate(used);
     } else {
         // A length past 64 bits is as impossible as one past `MAX_SET`: it must not be cut down to a small one.
-        let length = u64::try_from(doubled >> 1).unwrap_or(u64::MAX);
+        let length = u64::try_from(length_tag >> 1).unwrap_or(u64::MAX);
         eyre::ensure!(
             length <= MAX_SET,
             "the address set at {set:#x} claims {length} values: the layout and the deployment disagree"
@@ -123,7 +124,7 @@ pub fn address_set_values(
         .collect();
     Ok(AddressSet {
         values,
-        large: doubled != 0,
+        large: length_tag != 0,
     })
 }
 
@@ -141,7 +142,7 @@ pub fn locate(
     let mut byte_offset = 0;
     for (i, step) in path.iter().enumerate() {
         match step {
-            Step::Scope(protocol) if i == 0 => slot = hashed(protocol.into_word(), slot),
+            Step::Scope(protocol) if i == 0 => slot = entry_slot(protocol.into_word(), slot),
             Step::Scope(_) => return None,
             Step::Member(label) => {
                 let (member_slot, offset, member_ty) = layout.member(ty, label)?;
@@ -151,7 +152,7 @@ pub fn locate(
             }
             Step::Key(key) => {
                 ty = layout.mapping_value(ty, key)?;
-                slot = hashed(*key, slot);
+                slot = entry_slot(*key, slot);
                 byte_offset = 0;
             }
             Step::Element(index) => {

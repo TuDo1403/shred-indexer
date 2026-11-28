@@ -223,7 +223,7 @@ impl From<rise_log::LogError> for InexactError {
 }
 
 /// What one transaction names, log by log, before any address is resolved.
-struct TxLogs {
+struct TxNames {
     pos: Pos,
     hash: B256,
     logs: Vec<Vec<Named>>,
@@ -238,7 +238,7 @@ fn index_range(
 ) -> Result<(), IndexError> {
     let started = Instant::now();
     let (txs_before, unattributed_before) = (report.txs, report.unattributed);
-    let mut txs: Vec<TxLogs> = Vec::new();
+    let mut txs: Vec<TxNames> = Vec::new();
     let mut registrations: Vec<(Address, u32)> = Vec::new();
     let mut blocks = 0;
     for block in reader.blocks(from, to) {
@@ -263,7 +263,7 @@ fn index_range(
                 logs.push(names);
             }
             report.logs += tx.logs.len() as u64;
-            txs.push(TxLogs {
+            txs.push(TxNames {
                 pos,
                 hash: tx.tx_hash,
                 logs,

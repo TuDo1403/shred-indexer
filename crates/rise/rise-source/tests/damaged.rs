@@ -305,6 +305,15 @@ fn agree(text: &str) -> Result<(), TestCaseError> {
                 &raw.transactions
             )
         );
+        // One scan for two accounts fails exactly when a scan for either fails, a whole decode or not.
+        if let Some(state) = raw.state_changes {
+            let (a1, a2) = (Address::repeat_byte(0xa1), Address::repeat_byte(0xa2));
+            let storage = RawStorage::new(state.get());
+            prop_assert_eq!(
+                words_of(state.get(), [a2, a1]).is_ok(),
+                storage.words(a1).is_ok() && storage.words(a2).is_ok()
+            );
+        }
         // The words of an account, read from the text kept, are the words a whole decode builds.
         if let Some(state) = raw.state_changes
             && let Some(all) = all_words(state.get())

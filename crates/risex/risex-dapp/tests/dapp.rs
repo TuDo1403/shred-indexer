@@ -211,4 +211,14 @@ fn a_shred_with_both_contracts_gives_the_words_of_both() {
     ];
     assert_eq!(words, want.into_iter().collect());
     assert!(shred_words("[]", &contracts).is_err());
+    // A text that names neither contract gives no words; one whose collateral change is malformed is an error
+    // although the perps change decodes, so `at_shred_end` leaves every open mark unpatched.
+    assert!(
+        shred_words(&format!(r#"{{"{other:#x}":{{}}}}"#), &contracts)
+            .unwrap()
+            .is_empty()
+    );
+    let malformed =
+        format!(r#"{{"{perps:#x}":{{"storage":{{}}}},"{collateral:#x}":{{"storage":5}}}}"#);
+    assert!(shred_words(&malformed, &contracts).is_err());
 }

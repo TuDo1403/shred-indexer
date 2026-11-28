@@ -315,14 +315,17 @@ the upgrade block with the new files; start from it. `docs/audit/2026-11-contrac
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `build_info`).
 
 **The layout names its release.** The first word of `audit/layout/SOURCE` is the release tag (`v0.1.31 (2b7ec7d84)`
-at the last release): the script writes the tag that points at the contracts' HEAD with its short hash, or takes the
-label you pass for a tree that is not a checkout, and never a commit hash. An import (`run --import`, `serve` on an
-empty volume, `risex-audit bootstrap`) is refused unless the block's `[[version]]` entry has `reducer = true`, a
+at the last release): the script writes the one tag that points at the contracts' HEAD with its short hash, and
+refuses (asking for the label) when there are none or several, or when the path is not the top level of a git
+checkout; pass the label for a tree that is not one. It never writes a commit hash. An import (`run --import`, `serve`
+on an empty volume, `risex-audit bootstrap`) is refused unless the block's `[[version]]` entry has `reducer = true`, a
 `layout` equal to that tag, and, for every tracked proxy, the implementation it runs in `[version.implementations]`.
 So the new entry is written with `contracts = "<tag>"`, `reducer = true`, `layout = "<the new SOURCE tag>"` and the
 implementations read from the proxies' EIP-1967 slots and `Upgraded` logs; a release that changed storage must not name
-the old tag. `risex-audit bootstrap` reads that file from `--versions` (default `config/versions.toml` of the
-working directory).
+the old tag. The entry's `contracts` tag also joins `risex_state::REDUCED_TAGS` (oldest first) and becomes
+`CONTRACTS_TAG`: `risex-config/tests/versions.rs` fails unless the reducer entries' tags equal `REDUCED_TAGS` and the
+newest entry's equals `CONTRACTS_TAG`. `risex-audit bootstrap` reads that file from `--versions` (default
+`config/versions.toml` of the working directory).
 
 **Re-label the older entries.** Regenerating the layout leaves every older entry whose `layout` still names the old
 tag refusing imports at its blocks, until someone has confirmed that the new layout reads that range and has

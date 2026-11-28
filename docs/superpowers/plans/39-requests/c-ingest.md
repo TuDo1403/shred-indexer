@@ -54,3 +54,4 @@ Round 2 of `c-verify`: requests 1 (the deletions) and 3 (`parse_frames`) are don
 
 2. **Not done**: `rise-source` has no single-scan function yet (`RawStorage::words` is still one scan per contract, and `shred_words` calls it
    for two contracts); `risex-dapp` takes it when c-ingest adds it. `RawStorage::new` is still the copy of the text.
+   **Done** by c-ingest (`45c6071a`, `b423a2c7`), see request 2 above.

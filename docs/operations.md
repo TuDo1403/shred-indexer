@@ -233,7 +233,7 @@ is importing or parked is not killed. `/healthz` is the readiness probe. In `ser
 state`, `503 importing the chain's state`, `503 parked: <cause>`, and once a run is going:
 
 `200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
-the run stopped on a cause; the run is condemned; the event log failed; a critical plugin's worker is dead (today a risk monitor shard); a plugin's worker is dead (the run goes on without it); the pending
+the run stopped on a cause; the run is condemned; the event log failed; a critical plugin's worker is dead (today a risk monitor shard; never at the default one shard, where a direct worker's death is the pending thread's panic and ends the run); a plugin's worker is dead (the run goes on without it); the pending
 thread has not made its copy for 30 s (stuck, judged only after the first block sealed from shreds); no shred for
 `--health-shred-silence` while blocks seal from receipts (judged from the start: shreds arrive during a
 catch-up too, so a `--ws` that never delivers is unhealthy at once); the sealed side took no block for 60 s while

@@ -6,11 +6,10 @@ use rise_log::LogError;
 use risex_index::{IndexError, Pos, tx_in_block};
 
 use crate::{
-    AccountId, AccountStateOut, ApiError, InexactOut, PageQuery, Point, Replay,
+    AccountId, AccountStateOut, ApiError, InexactOut, Point, Replay,
     json::{account_view_json, address_text},
-    source::{Plan, View, asked, index_error, internal},
+    source::{View, index_error, internal},
     stored,
-    tail::{Tail, from_tail},
     work::Work,
 };
 
@@ -142,47 +141,5 @@ impl View {
                 })
                 .collect(),
         ))
-    }
-
-    /// `want` positions of `user` after the cursor in the order asked for, walking the covered pieces from the
-    /// newest (or the oldest) and the tail in its place among them.
-    pub(crate) fn positions(
-        &self,
-        user: u32,
-        q: &PageQuery,
-        (lo, hi): (u64, u64),
-        plan: &Plan,
-        tail: Option<&Tail>,
-        want: usize,
-    ) -> Result<Vec<(Pos, u8)>, ApiError> {
-        let mut pieces: Vec<(u64, u64, bool)> =
-            plan.indexed.iter().map(|r| (r.0, r.1, false)).collect();
-        pieces.extend(plan.tail.map(|r| (r.0, r.1, true)));
-        pieces.sort_unstable();
-        if q.newest_first {
-            pieces.reverse();
-        }
-        let mut out: Vec<(Pos, u8)> = Vec::new();
-        for (from, to, is_tail) in pieces {
-            let Some((from, to)) = asked((from, to), (lo, hi), q) else {
-                continue;
-            };
-            if out.len() == want {
-                break;
-            }
-            let room = want - out.len();
-            if is_tail {
-                if let Some(tail) = tail {
-                    out.extend(from_tail(tail, user, (from, to), q, room));
-                }
-            } else {
-                let got = self
-                    .index()?
-                    .account_txs_in(user, from, to, q.cursor, q.newest_first, room)
-                    .map_err(index_error)?;
-                out.extend(got);
-            }
-        }
-        Ok(out)
     }
 }

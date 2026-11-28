@@ -18,7 +18,7 @@ pub(crate) const IMPLEMENTATION_SLOT: U256 =
 
 /// Refuses an import at `block` unless `versions` holds a reducer entry for it whose `layout` is the tag of the
 /// loaded `layout` files, and every tracked proxy runs an implementation that entry lists: see
-/// [`check_implementations`]. The errors name what disagrees.
+/// `check_implementations`. The errors name what disagrees.
 pub fn check_import_block(
     storage: &mut impl Storage,
     (emitters, versions, layout): (&Emitters, &Versions, &Layout),
@@ -56,7 +56,7 @@ pub fn check_import_block(
 /// Refuses an import of a chain whose tracked proxies run an implementation `versions` does not list at
 /// `block`. A run stops on the `Upgraded` log of an upgrade it follows; this is the check for one that happened
 /// while nothing was following, read once at the start.
-pub fn check_implementations(
+pub(crate) fn check_implementations(
     storage: &mut impl Storage,
     emitters: &Emitters,
     versions: &Versions,

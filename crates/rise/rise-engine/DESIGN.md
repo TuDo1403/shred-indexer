@@ -30,8 +30,8 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 
 ## Invariants
 
-- The pending side never waits for the sealed side but through a full channel, and the sealed side never runs on
-  the pending thread (`bin/risex-indexer/tests/split.rs`, `split_thread.rs`, `sides.rs`).
+- The pending side waits for the sealed side only through a full channel and for a rollback's copy (behind the blocks sent before it,
+  at most the channel's 1,024, each of which may read the node), and the sealed side never runs on the pending thread (`bin/risex-indexer/tests/split.rs`, `split_thread.rs`, `sides.rs`).
 - A rollback's copy is the sealed state after exactly the blocks sent before the request (`split.rs`).
 - After a cause the run stops and writes no state; with `--on-error continue` it goes on and is condemned, never
   settled (`OnError::stops` is the one place the flag is read; `bin/risex-indexer/tests/run.rs`).

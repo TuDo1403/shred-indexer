@@ -8,7 +8,7 @@ after the shred that caused it), keepers that want transactions sent, and alerts
 from which any past state is rebuilt and over which indexes answer lookups. Three properties decide every choice:
 1. **Exact.** The state equals contract storage and the monitor a full pass over every account, checked against the chain
    (section 10). What events do not determine is `None` or `Inexact` with a reason, never a guess.
-2. **The shred path waits for nothing.** No disk write, chain read, consumer or plugin may delay applying a shred.
+2. **The shred path waits for nothing but a rollback.** No disk write, chain read, consumer or plugin may delay applying a shred; a rollback waits for the sealed side's copy (section 3).
 3. **Everything off that path is rebuildable** from the event log, a snapshot or a `full` set.
 
 ## 1. Layers
@@ -59,9 +59,9 @@ shreds, receipts -> Orderer -> Dapp::apply -> plugins: note, extract -> frames -
   storage, and writes snapshots. A cause ends the run (exit 2) and no state is saved; `--on-error continue`, for verification
   only, goes on with the run condemned.
 - They are joined by **one bounded channel** (1,024 blocks): a full channel stops the pending side, so the sealed side can lag
-  but never be skipped. A **rollback** sends the rejected pending state down the same channel and gets back a copy of the
-  sealed state as of exactly the blocks sent before it. `Progress` tells the pending side how far the sealed checks have come,
-  so a doubt is never settled before the sealed side has passed it.
+  but never be skipped. A **rollback** sends the rejected pending state down the same channel and waits for a copy of the sealed state as of
+  exactly the blocks sent before it: the sealed side applies those first (at most the channel's 1,024, and a block's marks can be read from
+  the node), so pending applies no shred meanwhile. `Progress` tells the pending side how far the sealed checks have come, so a doubt is never settled before the sealed side has passed it.
 - The run (`Phase`, exit codes 0 to 3), `Trust`, a worker's `Health` and an intent's state each have one transition function.
   The dapp reaches the engine through `Glue` (`bin/risex-indexer/src/glue.rs` for RISEx); `serve` wraps the run (`docs/operations.md`).
 

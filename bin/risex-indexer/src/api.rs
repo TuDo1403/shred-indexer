@@ -283,14 +283,12 @@ async fn read<T: Send + 'static>(
     work: impl FnOnce(&Source) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     let runner = Arc::clone(source);
-    let result =
-        match tokio::time::timeout(timeout, tokio::task::spawn_blocking(move || work(&runner)))
-            .await
-        {
-            Ok(Ok(result)) => result,
-            Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
-            Err(_) => Err(ApiError::Timeout),
-        };
+    let task = tokio::task::spawn_blocking(move || work(&runner));
+    let result = match tokio::time::timeout(timeout, task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(joined)) => Err(ApiError::Internal(format!("a read panicked: {joined}"))),
+        Err(_) => Err(ApiError::Timeout),
+    };
     if matches!(result, Err(ApiError::Timeout)) {
         source.count_error("timeout");
     }

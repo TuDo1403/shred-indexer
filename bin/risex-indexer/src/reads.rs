@@ -1,3 +1,6 @@
+//! A read from the node at a block's hash is asked again when it fails or hangs, within a budget: the grid's
+//! confirmation (`grid.rs`) and the mark's storage words (`storage.rs`) both go through [`retry_read`].
+
 use std::{future::Future, time::Duration};
 
 use rise_engine::drive::FETCH_TIMEOUT;

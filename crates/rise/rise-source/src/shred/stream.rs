@@ -44,7 +44,7 @@ pub enum StateChanges {
     /// looked at, so a shred whose `stateChanges` is not well formed is delivered, not counted malformed.
     Skip,
     /// As `Skip`, and keep their text with the shred ([`StreamItem::Shred::storage`]), to be decoded only
-    /// when something needs it.
+    /// when something needs it. Every shred then has a text: a frame without one is given the text `null`.
     Raw,
 }
 
@@ -82,7 +82,9 @@ pub enum StreamItem {
         recv: Instant,
         /// Taken when the frame had become a `Shred`, before any hold.
         parsed: Instant,
-        /// The text of the shred's `stateChanges`, with [`StateChanges::Raw`] when the frame had it.
+        /// With [`StateChanges::Raw`], the text of the shred's `stateChanges`, or `null` when the frame had none
+        /// (or only the two passes could read it): no account lists a word in it. A consumer that settles from
+        /// a shred's words so gives up on the shred, and no later shred's words are taken for its own.
         storage: Option<RawStorage>,
     },
     /// Sent before the `Shred` that follows the discontinuity (`next`).
@@ -371,6 +373,7 @@ impl<'a> Feed<'a> {
                 None => return Some(()),
             },
         };
+        let storage = storage.or_else(|| keep.then(|| RawStorage::new("null")));
         let parsed = Instant::now();
         let new = key(&shred);
         if shred.shred_idx == 0 {

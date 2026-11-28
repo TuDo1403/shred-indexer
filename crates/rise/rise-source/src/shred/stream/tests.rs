@@ -233,6 +233,38 @@ async fn raw_state_changes_decode_to_what_the_frame_lists() {
     assert!(delivered(StateChanges::Skip).await.1.is_none());
 }
 
+/// With `Raw`, every shred comes with a text: a frame that has no `stateChanges` (missing, or `null`, in the
+/// single pass or where it falls to the two passes) gets `null`, which is no map of accounts. A shred with no
+/// text at all could not be told from a transaction that is not the last of its shred, and a later shred's words
+/// would settle the marks it raised.
+#[tokio::test]
+async fn raw_delivers_null_for_a_frame_without_state_changes() {
+    let plain = frame(7, 0, 1);
+    let null = plain.replace(r#""shredIdx":0,"#, r#""shredIdx":0,"stateChanges":null,"#);
+    // A repeated member fails the single pass and not the two: the value is read last-wins.
+    let two_pass = plain.replace(
+        r#""blockTimestamp":1,"#,
+        r#""blockTimestamp":1,"blockTimestamp":1,"#,
+    );
+    assert!(null.contains("stateChanges") && one_pass(&null, true).is_some());
+    assert!(one_pass(&two_pass, true).is_none());
+    for text in [plain, null, two_pass] {
+        for (mode, kept) in [(StateChanges::Raw, true), (StateChanges::Skip, false)] {
+            let (tx, mut rx) = mpsc::channel(4);
+            let stats = StreamStats::default();
+            let mut feed = Feed::new(&tx, mode);
+            feed.on_text(&text, Instant::now(), &stats).await.unwrap();
+            let Some(StreamItem::Shred { storage, .. }) = rx.recv().await else {
+                panic!("no shred: {text}");
+            };
+            assert_eq!(storage.is_some(), kept, "{mode:?}: {text}");
+            if let Some(storage) = storage {
+                assert!(storage.words(Address::repeat_byte(1)).is_err(), "{text}");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn parsed_is_not_before_recv_and_bytes_are_counted() {
     let frames = [frame(7, 0, 1), frame(7, 1, 2)];

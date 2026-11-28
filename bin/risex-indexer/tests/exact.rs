@@ -196,6 +196,17 @@ async fn follow_blocks(
     storage: RawStorage,
     chain: &Chain,
 ) -> RunReport {
+    follow_shreds(dir, start, blocks, &[Some(storage)], chain).await
+}
+
+/// As `follow_blocks`, the shreds' texts taken in turn from `storages` (`None`: no text).
+async fn follow_shreds(
+    dir: &Path,
+    start: State,
+    blocks: Vec<Block>,
+    storages: &[Option<RawStorage>],
+    chain: &Chain,
+) -> RunReport {
     let snapshot = dir.join("in.snap");
     rise_store::write(
         &snapshot,
@@ -209,13 +220,13 @@ async fn follow_blocks(
     .unwrap();
     let start = choose_start(Some(&snapshot), None).unwrap();
     let (tx, rx) = mpsc::channel(8);
-    for shred in shreds(&blocks) {
+    for (shred, storage) in shreds(&blocks).into_iter().zip(storages.iter().cycle()) {
         let now = std::time::Instant::now();
         tx.send(StreamItem::Shred {
             shred,
             recv: now,
             parsed: now,
-            storage: Some(storage.clone()),
+            storage: storage.clone(),
         })
         .await
         .unwrap();
@@ -282,6 +293,40 @@ async fn the_sealed_state_is_settled_from_the_node_and_equals_the_pending_state(
     );
     assert!(report.states_equal, "{report:?}");
     assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+}
+
+/// Alice's resting placement in a shred of its own, and then a deposit of hers in the next: the second shred
+/// marks nothing and carries words.
+fn placement_then_deposit() -> Block {
+    let mut block = placement();
+    let mut deposit = common::deposit(0x41, ALICE);
+    deposit.tx_index = 1;
+    block.txs.push(deposit);
+    block
+}
+
+/// A shred whose frame had no `stateChanges` reaches the engine as the text `null`, which is what the stream
+/// delivers for it with `StateChanges::Raw`. Its marks are given up with it: the words of the next shred, which
+/// list nothing of the account, must not settle them from the gaps the state held before the mark.
+#[tokio::test]
+async fn a_shred_without_state_changes_gives_up_its_marks_for_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut start = state();
+    start.seed_gaps(MARKET, USER, Gaps { bid: 3, ask: 4 });
+    let chain = Chain::new(HashMap::new(), true);
+    let texts = [Some(RawStorage::new("null")), Some(storage(false))];
+    let blocks = vec![placement_then_deposit()];
+    let report = follow_shreds(dir.path(), start, blocks, &texts, &chain).await;
+    assert_eq!(report.inexact.get("RestingGap"), Some(&1), "{report:?}");
+    assert_eq!(
+        (
+            report.exact_patched,
+            report.exact_unpatched,
+            report.exact_from_prior
+        ),
+        (0, 1, 0),
+        "{report:?}"
+    );
 }
 
 /// A node that does not serve the block leaves the sealed mark, and does not stop the run.

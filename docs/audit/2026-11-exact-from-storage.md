@@ -316,7 +316,8 @@ re-graded by what a user would get:
   attempts with words only, and did not say how much of A was the fallback; corrected above, with
   `exact_from_prior` to count it.
 - **Deferred minors.** The prior is the value before the mark, not before the shred, so a shred that arrives
-  without `stateChanges` leaves marks that the next shred with words can settle with a stale prior, and a leftover
+  without `stateChanges` left marks that the next shred with words settled with a stale prior (fixed: with `Raw`
+  the stream gives such a frame the text `null`, and its marks are given up), and a leftover
   can cross a block through a transaction without logs; a node that lists net changes only could restore an
   intermediate value (Task 1 proves only that a changed field is listed); a sealed `TakerFlip` sets an explicit
   zero balance for every token the user never held, which makes `states_equal` false with two or more collateral

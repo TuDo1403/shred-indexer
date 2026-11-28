@@ -248,7 +248,7 @@ fn a_shred_with_both_contracts_gives_the_words_of_both() {
 #[test]
 fn a_shred_text_that_does_not_decode_leaves_every_open_mark_unpatched() {
     let (mut state, blocks) = replay_fixture(100);
-    // As in the test above: without the books, the fixture raises marks.
+    // As in `the_dapp_apply_equals_the_reducer_then_exact`: without the books, the fixture raises marks.
     let markets: Vec<u16> = state.books().map(|(market, _)| market).collect();
     for market in markets {
         state.take_book(market);

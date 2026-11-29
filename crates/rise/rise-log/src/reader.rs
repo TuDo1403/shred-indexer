@@ -299,7 +299,11 @@ impl Reader {
             });
         }
         segs.sort_by_key(|s| (s.first, s.last));
-        let misnamed = misnamed_files(strays, &merged(segs.iter()));
+        let misnamed = if strays.is_empty() {
+            Vec::new()
+        } else {
+            misnamed_files(strays, &merged(segs.iter()))
+        };
         // Said here, whoever lists: the process says each file once, so a refresh every pass does not repeat it.
         crate::warn_misnamed(crate::SEGMENTS_DIR, &misnamed);
         let dir = dir.to_path_buf();

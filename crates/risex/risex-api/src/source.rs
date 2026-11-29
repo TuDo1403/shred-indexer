@@ -265,14 +265,6 @@ fn asked((from, to): (u64, u64), (lo, hi): (u64, u64), q: &PageQuery) -> Option<
     (from <= to && !behind).then_some((from, to))
 }
 
-const fn table_name(table: Table) -> &'static str {
-    match table {
-        Table::Acct => "acct",
-        Table::Txh => "txh",
-        Table::Inex => "inex",
-    }
-}
-
 impl View {
     fn head(&self) -> u64 {
         self.set.log.last().map_or(0, |r| r.1)
@@ -370,9 +362,9 @@ impl View {
     pub fn status(&self) -> Result<Status, ApiError> {
         let index = self.index()?;
         let mut tables = Vec::new();
-        for table in [Table::Acct, Table::Txh, Table::Inex] {
+        for table in Table::ALL {
             tables.push(TableStatus {
-                table: table_name(table),
+                table: table.name(),
                 ranges: index.coverage(table).map_err(index_error)?,
                 version: index.stored_version(table).map_err(index_error)?,
             });

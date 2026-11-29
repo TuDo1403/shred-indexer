@@ -1,7 +1,7 @@
 //! The store: coverage, paging by a cursor, and candidates by hash prefix.
 
 use alloy::primitives::{Address, B256};
-use risex_index::{Index, IndexError, Pos, Table};
+use risex_index::{Index, IndexError, Pos, TABLES, Table};
 
 const fn p(block: u32, tx: u16) -> Pos {
     Pos { block, tx }
@@ -344,4 +344,24 @@ fn a_reader_whose_reopen_fails_keeps_only_the_directory_it_has() {
     }
     assert_eq!(readers(dir.path()), 1);
     drop(writer);
+}
+
+/// A directory is a store a reader can open once its writer has created one, and not before.
+#[test]
+fn a_directory_is_an_index_once_a_writer_has_created_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert!(!Index::exists(dir.path()));
+    Index::open_read_only(dir.path()).expect_err("no store yet");
+    let _writer = Index::open(dir.path()).expect("open");
+    assert!(Index::exists(dir.path()));
+    Index::open_read_only(dir.path()).expect("a reader opens it");
+}
+
+/// The tables that have a coverage are named as their column families, which `TABLES` lists: the names the
+/// service's status and `index stat` print, and are on disk.
+#[test]
+fn the_tables_with_a_coverage_have_the_names_they_always_had() {
+    let names: Vec<_> = Table::ALL.iter().map(|table| table.name()).collect();
+    assert_eq!(names, ["acct", "txh", "inex"]);
+    assert!(names.iter().all(|name| TABLES.contains(name)));
 }

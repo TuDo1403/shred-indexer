@@ -245,12 +245,11 @@ async fn open_when_ready(
 }
 
 /// Whether the log is worth opening now, by two stats and nothing listed or read (it runs every half second until it
-/// says yes). The index must be a store: the `index` container makes the directory at once and the builder fills it
-/// later, and `Index::open_read_only`, the first thing `Source::open` does, fails without the `IDENTITY` file that
-/// `RocksDB` writes as it creates one. The log must have its segments directory, as the builder waits for it too: an
+/// says yes). The index must be a store ([`Index::exists`]), which `Index::open_read_only`, the first thing
+/// `Source::open` does, needs: a look while the builder is creating it finds a directory that is not one yet. The log must have its segments directory, as the builder waits for it too: an
 /// import takes minutes to write the first segment, and a service opened before it would answer from an empty log.
 fn ready(log: &Path) -> bool {
-    log.join(INDEX_DIR).join("IDENTITY").is_file() && log.join(SEGMENTS_DIR).is_dir()
+    Index::exists(&log.join(INDEX_DIR)) && log.join(SEGMENTS_DIR).is_dir()
 }
 
 /// The wait after a failed open starts at this and doubles up to [`LONGEST_WAIT`]; the wait for a log that is not
@@ -339,7 +338,7 @@ mod tests {
         std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
         assert!(!ready(log), "an index directory that is not a store");
         std::fs::remove_dir(log.join(SEGMENTS_DIR)).unwrap();
-        std::fs::write(log.join(INDEX_DIR).join("IDENTITY"), b"a store").unwrap();
+        drop(Index::open(&log.join(INDEX_DIR)).unwrap());
         assert!(!ready(log), "a store and no segments directory");
         std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
         assert!(ready(log));

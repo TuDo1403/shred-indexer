@@ -5,12 +5,6 @@ use serde::Serialize;
 
 use super::{StatArgs, open};
 
-const COVERED: [(&str, Table); 3] = [
-    ("acct", Table::Acct),
-    ("txh", Table::Txh),
-    ("inex", Table::Inex),
-];
-
 /// A table's coverage.
 #[derive(Debug, Serialize)]
 pub struct CoverageRow {
@@ -52,9 +46,9 @@ pub struct StatReport {
 pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
     let index = open(&args.log)?;
     let mut coverage = Vec::new();
-    for (table, t) in COVERED {
+    for t in Table::ALL {
         coverage.push(CoverageRow {
-            table,
+            table: t.name(),
             ranges: index.coverage(t)?,
             version: index.stored_version(t)?,
         });

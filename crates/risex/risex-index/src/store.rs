@@ -35,6 +35,18 @@ pub enum Table {
 }
 
 impl Table {
+    /// Every table that has a coverage, in the order the service's status and `index stat` list them.
+    pub const ALL: [Self; 3] = [Self::Acct, Self::Txh, Self::Inex];
+
+    /// The table's name: that of its column family, and the one [`TABLES`] lists.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Acct => ACCT,
+            Self::Txh => TXH,
+            Self::Inex => INEX,
+        }
+    }
+
     /// The byte under which the table's coverage is kept.
     const fn id(self) -> u8 {
         match self {
@@ -105,9 +117,7 @@ pub struct InexactMark {
 
 /// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `inex`, `pend`, the history
 /// tables `hacc`, `hleg`, `hmkt` and `hblk`, and the coverage, `cov`.
-pub const TABLES: [&str; 10] = [
-    "acct", "addr", "txh", "inex", "pend", "hacc", "hleg", "hmkt", "hblk", "cov",
-];
+pub const TABLES: [&str; 10] = [ACCT, ADDR, TXH, INEX, PEND, HACC, HLEG, HMKT, HBLK, COV];
 
 const ACCT: &str = "acct";
 const ADDR: &str = "addr";
@@ -151,6 +161,10 @@ struct Follower {
     /// `RocksDB`'s `IDENTITY` of the store as of the last open: a store deleted and built again has another.
     identity: Vec<u8>,
 }
+
+/// The file `RocksDB` writes first as it creates a store: a directory that has it is a store, and a reader needs it
+/// before it can open one.
+const IDENTITY: &str = "IDENTITY";
 
 /// A directory of its own for a reader's bookkeeping, inside the writer's.
 fn secondary_dir(primary: &Path) -> PathBuf {
@@ -271,11 +285,17 @@ impl Index {
         })
     }
 
+    /// Whether `dir` is a store that [`Self::open_read_only`] can start to open, by one stat and nothing opened or
+    /// read: the store of a writer that is still creating it is not, and what is not damaged in it may yet fail.
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(IDENTITY).is_file()
+    }
+
     /// Opens the store in `dir` for reading only, beside a writer in this or another process. The store must
-    /// exist. Call [`Self::refresh`] to see what the writer has written since.
+    /// exist ([`Self::exists`]). Call [`Self::refresh`] to see what the writer has written since.
     pub fn open_read_only(dir: &Path) -> Result<Self, IndexError> {
         let own = secondary_dir(dir);
-        let (files, identity) = (table_files(dir)?, std::fs::read(dir.join("IDENTITY"))?);
+        let (files, identity) = (table_files(dir)?, std::fs::read(dir.join(IDENTITY))?);
         let db = open_secondary(dir, &own)?;
         Ok(Self {
             db,
@@ -301,7 +321,7 @@ impl Index {
             return Ok(());
         };
         let files = table_files(&follower.primary)?;
-        let identity = std::fs::read(follower.primary.join("IDENTITY"))?;
+        let identity = std::fs::read(follower.primary.join(IDENTITY))?;
         if files == follower.files && identity == follower.identity {
             self.db.try_catch_up_with_primary()?;
             return Ok(());

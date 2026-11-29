@@ -117,6 +117,8 @@ pub struct StatReport {
     pub gaps: Vec<(u64, u64)>,
     /// Sealed segments.
     pub segments: u64,
+    /// The files of `segments/` that read as a range but are not named for it: not segments, so not counted.
+    pub misnamed: Vec<PathBuf>,
     /// Whether an open segment is there.
     pub open_segment: bool,
     /// Bytes of the sealed segments listed and of the open file.
@@ -144,8 +146,14 @@ pub(crate) fn gaps(coverage: &[(u64, u64)]) -> Vec<(u64, u64)> {
 /// Runs `log stat`.
 pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
     let reader = Reader::open(&args.log)?;
+    rise_log::warn_misnamed(reader.misnamed());
     let mut report = StatReport {
         coverage: reader.coverage(),
+        misnamed: reader
+            .misnamed()
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect(),
         ..StatReport::default()
     };
     report.gaps = gaps(&report.coverage);

@@ -103,6 +103,7 @@ fn log_stat_does_not_count_a_name_the_writer_does_not_give() {
     .unwrap();
     assert_eq!(report.coverage, [(26_946_853, 26_946_952)]);
     assert_eq!((report.segments, report.blocks), (1, 100));
+    assert_eq!(report.misnamed, [segments.join("026946853-26946952.rxl")]);
     let size = std::fs::metadata(kept).unwrap().len();
     assert_eq!((report.bytes, report.bytes_per_block), (size, size / 100));
 }
@@ -128,6 +129,7 @@ fn log_stat_of_a_stray_name_alone_counts_nothing() {
         ),
         (0, 0, 0, 0)
     );
+    assert_eq!(report.misnamed, [segments.join("026946853-26946952.rxl")]);
 }
 
 /// A log with an open file and no `segments` directory has no sealed segment, as `Reader::open` reads it.
@@ -166,4 +168,5 @@ fn log_stat_of_a_log_without_a_segments_directory_counts_the_open_file() {
         ),
         (0, true, 1, size)
     );
+    assert!(report.misnamed.is_empty());
 }

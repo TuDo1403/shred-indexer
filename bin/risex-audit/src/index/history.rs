@@ -209,6 +209,7 @@ impl Run<'_> {
 pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     let index = open(&args.log)?;
     let engine = risex_dapp::history::open(&args.log)?;
+    rise_log::warn_misnamed(engine.misnamed());
     let ranges = engine.state_ranges();
     let covered = index.coverage(Table::Inex)?;
     let total: u64 = covered.iter().map(|&(a, b)| b - a + 1).sum();

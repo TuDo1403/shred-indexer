@@ -90,7 +90,9 @@ fn read_txs(log: &Path, positions: &[Pos]) -> eyre::Result<HashMap<Pos, (B256, A
     };
     let wanted: HashSet<Pos> = positions.iter().copied().collect();
     let mut out = HashMap::new();
-    for block in Reader::open(log)?.blocks(u64::from(first), u64::from(last)) {
+    let reader = Reader::open(log)?;
+    rise_log::warn_misnamed(reader.misnamed());
+    for block in reader.blocks(u64::from(first), u64::from(last)) {
         let block = block?;
         for tx in &block.txs {
             let pos = Pos {

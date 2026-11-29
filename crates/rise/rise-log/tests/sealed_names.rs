@@ -65,6 +65,37 @@ fn a_name_the_writer_does_not_give_is_not_a_sealed_segment() {
     assert!(skipped.is_empty());
 }
 
+/// What each of [`STRAYS`] should be called.
+const RIGHT: [&str; 5] = ["7-10.rxl", "7-10.rxl", "1-5.rxl", "1-5.rxl", "1-5.rxl"];
+
+/// A name that reads as a range but is not its name is reported with the name it should have, by `open` and by
+/// `open_lenient`, for the caller that opens the log to warn about; other files in `segments/` are not.
+#[test]
+fn a_misnamed_segment_file_is_reported_and_a_foreign_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 1, 5);
+    write_strays(dir.path());
+    for foreign in ["notes.txt", "x-y.rxl", "1-5.rxl.tmp", "1-5", "-5.rxl"] {
+        fs::write(dir.path().join("segments").join(foreign), b"x").unwrap();
+    }
+    let mut want: Vec<_> = STRAYS
+        .iter()
+        .zip(RIGHT)
+        .map(|(stray, right)| (dir.path().join("segments").join(stray), right.to_string()))
+        .collect();
+    want.sort();
+    assert_eq!(Reader::open(dir.path()).unwrap().misnamed(), want);
+    assert_eq!(Reader::open_lenient(dir.path()).unwrap().0.misnamed(), want);
+}
+
+/// A log whose files are all named as the writer names them reports none.
+#[test]
+fn a_log_without_misnamed_files_reports_none() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 1, 5);
+    assert!(Reader::open(dir.path()).unwrap().misnamed().is_empty());
+}
+
 /// A directory with only such names holds no segment: a gap for the backfill, not an error that stops every reader.
 #[test]
 fn a_directory_of_only_such_names_lists_nothing() {

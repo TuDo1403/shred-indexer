@@ -13,7 +13,10 @@ use crate::{
     LogError, damaged,
     open::{FRAME, Frame, frame_at, whole_record_after},
     record::{LoggedBlock, Src, decode_one, skip_one},
-    segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed, sealed_name},
+    segment::{
+        HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, read_sealed, right_name,
+        sealed_name,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +30,13 @@ type Named = (u64, u64);
 
 /// The sealed segments a lenient listing left out: the range each name claims, and its path.
 type Skipped = Vec<(Named, PathBuf)>;
+
+/// A file of `segments/` that reads as a range but is not named for it, and the name it should have.
+type Misnamed = (PathBuf, String);
+
+/// The sealed files of a directory as [`sealed_entries`] lists them: each name's range with its inode, and the
+/// misnamed files.
+type Entries = (Vec<(Named, u64)>, Vec<Misnamed>);
 
 /// One segment as listed: the range it holds and where.
 #[derive(Debug, Clone)]
@@ -47,6 +57,7 @@ struct Seg {
 pub struct Reader {
     dir: PathBuf,
     segs: Vec<Seg>,
+    misnamed: Vec<Misnamed>,
 }
 
 /// Inclusive ranges of `segs`, merged where they touch, ascending.
@@ -68,28 +79,37 @@ fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
 /// A log without a `segments` directory has none.
 pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
     Ok(sealed_entries(dir)?
+        .0
         .into_iter()
         .map(|(named, _)| named)
         .collect())
 }
 
 /// [`sealed_names`] with each file's inode, which the directory entry carries: a name rewritten by a rename
-/// has another one, so a reader can tell a replaced file from the one it listed, at no syscall.
-fn sealed_entries(dir: &Path) -> Result<Vec<(Named, u64)>, LogError> {
+/// has another one, so a reader can tell a replaced file from the one it listed, at no syscall. Beside them,
+/// the files that read as a range but are not named for it, by path.
+fn sealed_entries(dir: &Path) -> Result<Entries, LogError> {
     let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(e.into()),
     };
-    let mut names = Vec::new();
+    let (mut names, mut misnamed) = (Vec::new(), Vec::new());
     for entry in entries {
         let entry = entry?;
-        if let Some(named) = entry.file_name().to_str().and_then(parse_sealed_name) {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if let Some(named) = parse_sealed_name(name) {
             names.push((named, entry.ino()));
+        } else if let Some(right) = right_name(name) {
+            misnamed.push((entry.path(), right));
         }
     }
     names.sort_unstable();
-    Ok(names)
+    misnamed.sort_unstable();
+    Ok((names, misnamed))
 }
 
 /// The shortest header: the magic, format, chain, an empty label and no tracked contract.
@@ -203,9 +223,10 @@ impl Reader {
         Self::list(dir, &[], false).map(|(reader, _)| reader)
     }
 
-    /// [`Self::open`], except that a sealed segment with a damaged head or the wrong name is left out of the
-    /// listing and returned beside it, the range its name claims with its path, for a backfill that fills the gap
-    /// it leaves. The open file and the disk are as strict as in `open`. Only the backfill should use it: any other
+    /// [`Self::open`], except that a sealed segment with a damaged head or a head that names another range is left
+    /// out of the listing and returned beside it, the range its name claims with its path, for a backfill that
+    /// fills the gap it leaves. A name that [`sealed_name`](crate::sealed_name) does not give is not a segment:
+    /// neither listed nor returned here (see [`Self::misnamed`]). The open file and the disk are as strict as in `open`. Only the backfill should use it: any other
     /// reader would treat the hole as a gap in the chain instead of damage.
     pub fn open_lenient(dir: &Path) -> Result<(Self, Skipped), LogError> {
         Self::list(dir, &[], true)
@@ -225,7 +246,8 @@ impl Reader {
             .map(|s| ((s.first, s.last), s))
             .collect();
         let (mut segs, mut skipped) = (Vec::new(), Vec::new());
-        for (named, ino) in sealed_entries(dir)? {
+        let (entries, misnamed) = sealed_entries(dir)?;
+        for (named, ino) in entries {
             if let Some(seg) = known.get(&named).filter(|s| s.ino == ino) {
                 segs.push((*seg).clone());
                 continue;
@@ -254,7 +276,22 @@ impl Reader {
         }
         segs.sort_by_key(|s| (s.first, s.last));
         let dir = dir.to_path_buf();
-        Ok((Self { dir, segs }, skipped))
+        Ok((
+            Self {
+                dir,
+                segs,
+                misnamed,
+            },
+            skipped,
+        ))
+    }
+
+    /// The files of `segments/` that read as a range (`007-010.rxl`) but are not named for it, each with the name
+    /// it should have, by path. They are not segments: no listing holds them, and their blocks are missing from
+    /// the log. For the caller that opens the log to say so once; a name that is not a range (`notes.txt`) is not
+    /// here.
+    pub fn misnamed(&self) -> &[(PathBuf, String)] {
+        &self.misnamed
     }
 
     /// Inclusive ranges the log holds, merged where they touch, ascending. The open segment counts up to

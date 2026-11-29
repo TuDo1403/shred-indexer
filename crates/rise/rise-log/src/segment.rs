@@ -104,13 +104,25 @@ pub fn sealed_name(first: u64, last: u64) -> String {
     format!("{first}-{last}.rxl")
 }
 
+/// The range a `.rxl` name reads as, however its numbers are written: `007-010.rxl` reads as 7-10.
+fn claimed_range(name: &str) -> Option<(u64, u64)> {
+    let (first, last) = name.strip_suffix(".rxl")?.split_once('-')?;
+    Some((first.parse().ok()?, last.parse().ok()?))
+}
+
 /// The range a sealed segment's file name claims, if it is one: only the name [`sealed_name`] gives that range.
 /// `007-010.rxl` and `+7-10.rxl` parse as 7 and 10 but are not the name of that segment's file, and the reader
 /// opens a listed range under `sealed_name`, so a listed range is always a file that is there.
 pub(crate) fn parse_sealed_name(name: &str) -> Option<(u64, u64)> {
-    let (first, last) = name.strip_suffix(".rxl")?.split_once('-')?;
-    let named = (first.parse().ok()?, last.parse().ok()?);
+    let named = claimed_range(name)?;
     (sealed_name(named.0, named.1) == name).then_some(named)
+}
+
+/// For a name that reads as a range but is not the name [`sealed_name`] gives it (`007-010.rxl`), the name it
+/// should have: someone meant the file to be a segment, and it is not one.
+pub(crate) fn right_name(name: &str) -> Option<String> {
+    let (first, last) = claimed_range(name)?;
+    Some(sealed_name(first, last)).filter(|right| right != name)
 }
 
 /// An I/O error of the file at `path`, which a bare [`LogError::Io`] does not say; its kind is kept.

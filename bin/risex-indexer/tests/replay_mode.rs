@@ -356,6 +356,8 @@ fn a_replay_with_a_full_consumer_queue_waits_and_loses_no_row() {
         still = if now == last && now > 0 { still + 1 } else { 0 };
         last = now;
     }
+    // Read again: the loop may have ended because the thread did, after the last sample.
+    let last = taken.load(Ordering::Relaxed);
     assert!(
         last < BLOCKS,
         "the replay took all {last} blocks past a consumer that was held"

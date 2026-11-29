@@ -55,6 +55,6 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
   half an hour had reported ok. `follow` checks at every seal: a rollback copies sealed over pending and hides a difference.
 - **The backfill writes whole segments from receipts, newest gap first, and relists after every segment** (a logs-based fetch moves
   more data for the same node time; a new gap waited behind the old range: `2026-11-backfill.md`, sections 7 and 9). It never writes
-  `open.rxl` (it walks its frames, so a damaged one fails each pass) and takes `backfill.lock`, so it runs beside a live run.
+  `open.rxl` (it walks its frames, so one that does not read ends the run) and takes `backfill.lock`, so it runs beside a live run.
 - Not recorded: the reasons for the sizes of the queues named above, and the values and reasons of `DRAIN_TIMEOUT` and
   `STREAM_LOST_AFTER`. Restarts, metrics, alerts and failure modes are in `docs/operations.md`.

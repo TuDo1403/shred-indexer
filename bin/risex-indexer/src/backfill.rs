@@ -3,12 +3,12 @@
 //! The fetch pass lists what the log lacks, newest first, and for each piece fetches its blocks with the
 //! routine the live catch-up uses, builds each block with [`LoggedBlock::from_block`] and writes the piece as
 //! one sealed segment. It never writes `open.rxl`, which belongs to the live writer, but every listing walks
-//! its frames, so as not to seal over the blocks it holds; an open file that does not read fails the pass. A
-//! segment is written whole (temporary file, sync, rename), so stopping or killing the process at any moment
-//! leaves no partial segment and loses at most the piece in progress. A piece with any block that could not
-//! be fetched is not written at all and stays listed as missing; the next pass tries it again. A standing run
-//! lists the log again after every segment (refreshing the listing it keeps), so that the newest gap is
-//! always the next one.
+//! its frames, so as not to seal over the blocks it holds; an open file that does not read ends the run with
+//! that error, a standing run too. A segment is written whole (temporary file, sync, rename), so stopping or
+//! killing the process at any moment leaves no partial segment and loses at most the piece in progress. A
+//! piece with any block that could not be fetched is not written at all and stays listed as missing; the next
+//! pass tries it again. A standing run lists the log again after every segment (refreshing the listing it
+//! keeps), so that the newest gap is always the next one.
 
 use std::{
     future::Future,

@@ -13,7 +13,8 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 |---|---|
 | `src/lib.rs` | The directory layout (`open.rxl`, `segments/<first>-<last>.rxl`), exports, `LogError` |
 | `src/record.rs` | `LoggedBlock`, `LoggedTx`, `LoggedLog`; `from_block` and `to_block`; `encode`, `decode` over a bounds-checked cursor |
-| `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names |
+| `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names: a sealed file is listed only under `sealed_name`'s |
+| `src/misnamed.rs` | `Misnamed` (a file that reads as a range, or an anchor's block, under another name: not read) and `warn_misnamed`, whose memo of what it said is process-wide state; every listing calls it |
 | `src/open.rs` | The open segment: `scan`, `frame_at` (a record's frame, read without the record), `OpenSegment::{open, append, seal}`; `write_segment`; the shared `compress` |
 | `src/writer.rs` | `WriterConfig`, `LogHandle`, `LogStats`, `spawn`, and the `Appender` that skips, rolls and counts |
 | `src/reader.rs`, `src/reader/blocks.rs` | `Reader` (listing, `refresh`, coverage, labels), `sealed_names` (the ranges from file names alone, cheap to call often); `blocks.rs`: the `Blocks` iterator |

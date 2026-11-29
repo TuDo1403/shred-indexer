@@ -142,9 +142,9 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `out/report.json` | `run` only (`serve` writes none: its figures are in the log and `/metrics`): the report, the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
 | `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`); a full set (a start, a rebuild, after a drop) is a line for each unit not healthy with `"full":true`, or the one line `{"block","full":true,"shard","tx"}` when its worker has none, so that a reader can drop the units it held of that shard | with liquidation changes |
-| `log/segments/<first>-<last>.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written. A segment put back by hand keeps its name, `<first>-<last>.rxl` with no padding and no sign; a mis-named one (`007-010.rxl`, `+7-10.rxl`) is warned of and skipped | see section 12 |
+| `log/segments/<first>-<last>.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written. A segment put back by hand keeps its name, `<first>-<last>.rxl` with no padding and no sign; a mis-named one (`007-010.rxl`, `+7-10.rxl`) is warned of and not read | see section 12 |
 | `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
-| `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block | one per start that registers |
+| `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block. An anchor put back by hand keeps its name, `<block>.snap` with no padding and no sign; a mis-named one (`007.snap`, `+7.snap`) is warned of and not read, and the ranges that start at that block have no start | one per start that registers |
 | `log/LOCK`, `log/index/` | the writer's lock; the index store, if `shred-indexer index` is run | see section 12 |
 
 ## 5. The flags that matter
@@ -308,8 +308,12 @@ ask for state at (`log/snapshots/*.snap.zst`: the history reader replays from th
 removing old ones only lengthens a replay, and keep the newest); anchors other than the newest one and the ones
 a segment range you keep starts from. **Never** remove segments the index or a query still needs, `open.rxl`,
 `state.snap` or `LOCK`. No pruning code exists. A segment restored from a backup must keep the name
-`<first>-<last>.rxl`, with no zero padding and no sign: a file that reads as a range under another name is not a
-segment, and a run and the backfill warn of it by path, with the right name, and treat its blocks as missing.
+`<first>-<last>.rxl`, with no zero padding and no sign, and an anchor `<block>.snap` the same: a file that reads as a
+range or a block under another name (`007-010.rxl`, `007.snap`) is not read. Every command that lists the log or its
+anchors warns of it once, by path, with the right name and the directory (`segments` or `anchors`). The advice
+depends on what is beside it: when a file of the right name is listed too, the stray is not needed (the range or
+block is covered) and is to be removed; when it is not, what the stray holds is missing, and renaming it to the
+right name brings it back. Rename a stray only when no file has that name, since a rename replaces it.
 
 ## 13. Adding an environment
 

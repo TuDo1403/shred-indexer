@@ -28,15 +28,12 @@ position, written only where it differs from the last, so its value at a point i
 The history tables share `inex`'s coverage, and each state range starts with every entity's value at its anchor
 (`tx = u16::MAX`), so a read takes a `since` position and treats an older entry as another range's.
 
-Each pass: `drop_stale` removes tables of another `BUILDER_VERSION`; `seed_from_anchor` reads the newest anchor's
-registry into `addr`, once per anchor and handle (a conflicting user id is `RegistryConflict`, never a silent choice);
-the log is listed once, by refreshing the listing the last pass kept (the first pass opens it whole: every
-segment's head), and the history is made from a copy of it; `index_sealed` writes the segments `acct` lacks, one
-atomic batch per part with its coverage, registrations first so pending entries move with them; `index_inexact`
-replays inside each state range from `History::state_at(from - 1)`, writing `inex` and
-the history tables in batches of 1,000 blocks. At each batch it refreshes the listing, compares its sealed segments with the ones it last
-indexed and indexes any sealed meanwhile first, so the event index never waits for a rebuild that can take an hour;
-then `progress` is called and `stop` looked at.
+Each pass: `drop_stale` drops tables of another `BUILDER_VERSION`; `seed_from_anchor` reads the newest anchor's registry
+into `addr`,; the log is listed once (a refresh of the kept listing; the first pass opens it whole); `index_sealed`
+writes the segments `acct` lacks, one atomic batch per part with its coverage, registrations first so pending entries
+move with them; `index_inexact` replays each state range from `History::state_at(from - 1)`, writing `inex` and the
+history tables in batches of 1,000 blocks, and at each batch refreshes the listing and indexes any segment sealed
+meanwhile first; then `progress` is called and `stop` looked at.
 
 ## Invariants
 

@@ -63,7 +63,8 @@ fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
 
 /// The inclusive `(first, last)` of every sealed segment of `dir`, ascending, as [`Reader::sealed`] lists them,
 /// from the file names alone: no file is opened, so it is cheap enough to call often, unlike [`Reader::open`],
-/// which reads every segment's head and the open file. A name that does not parse is not a sealed segment.
+/// which reads every segment's head and the open file. A name the writer does not give a range (`007-010.rxl`
+/// for 7-10) is not a sealed segment.
 /// A log without a `segments` directory has none.
 pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
     Ok(sealed_entries(dir)?

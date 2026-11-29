@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::{fs, path::Path};
+
 use common::{append, seal};
 use rise_log::{Reader, sealed_names};
 
@@ -32,4 +34,45 @@ fn sealed_names_ignores_other_files() {
     seal(dir.path(), 1, 5);
     std::fs::write(dir.path().join("segments").join("notes.txt"), b"x").unwrap();
     assert_eq!(sealed_names(dir.path()).unwrap(), vec![(1, 5)]);
+}
+
+/// Names that parse as a range but are not the name the writer gives it (`sealed_name`): `Reader::list` opens a
+/// segment under the writer's name, so listing one of these would read a file that is not there.
+const STRAYS: [&str; 5] = [
+    "007-010.rxl",
+    "+7-10.rxl",
+    "1-05.rxl",
+    "01-5.rxl",
+    "+1-5.rxl",
+];
+
+fn write_strays(dir: &Path) {
+    for name in STRAYS {
+        fs::write(dir.join("segments").join(name), b"x").unwrap();
+    }
+}
+
+/// A foreign file, like `notes.txt`: not listed by `sealed_names`, by `open` or by `open_lenient`, and no error.
+#[test]
+fn a_name_the_writer_does_not_give_is_not_a_sealed_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 1, 5);
+    write_strays(dir.path());
+    assert_eq!(sealed_names(dir.path()).unwrap(), vec![(1, 5)]);
+    assert_eq!(Reader::open(dir.path()).unwrap().sealed(), vec![(1, 5)]);
+    let (reader, skipped) = Reader::open_lenient(dir.path()).unwrap();
+    assert_eq!(reader.sealed(), vec![(1, 5)]);
+    assert!(skipped.is_empty());
+}
+
+/// A directory with only such names holds no segment: a gap for the backfill, not an error that stops every reader.
+#[test]
+fn a_directory_of_only_such_names_lists_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("segments")).unwrap();
+    write_strays(dir.path());
+    assert!(sealed_names(dir.path()).unwrap().is_empty());
+    assert!(Reader::open(dir.path()).unwrap().sealed().is_empty());
+    let (reader, skipped) = Reader::open_lenient(dir.path()).unwrap();
+    assert!(reader.sealed().is_empty() && skipped.is_empty());
 }

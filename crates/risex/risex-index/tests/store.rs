@@ -346,6 +346,26 @@ fn a_reader_whose_reopen_fails_keeps_only_the_directory_it_has() {
     drop(writer);
 }
 
+/// A reader's own `LOG` records every catch-up at the information level, the API refresher catches up every 2 s, and
+/// nothing rolls that file: the reader is told to log warnings only. `RocksDB` flushes its log at most every 5 s, so the
+/// catch-up that is read is the first one after that.
+#[test]
+fn a_reader_does_not_log_each_catch_up() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let writer = Index::open(dir.path()).expect("open");
+    let mut reader = Index::open_read_only(dir.path()).expect("reader");
+    std::thread::sleep(std::time::Duration::from_millis(5_200));
+    reader.refresh().expect("catch up");
+    let own = std::fs::read_dir(dir.path())
+        .expect("dir")
+        .filter_map(Result::ok)
+        .find(|e| e.file_name().to_string_lossy().starts_with("secondary-"))
+        .expect("the reader's directory");
+    let log = std::fs::read_to_string(own.path().join("LOG")).expect("LOG");
+    assert!(!log.contains("Last sequence is"), "{log}");
+    drop(writer);
+}
+
 /// A directory is a store a reader can open once its writer has created one, and not before.
 #[test]
 fn a_directory_is_an_index_once_a_writer_has_created_it() {

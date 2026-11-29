@@ -13,7 +13,7 @@ use alloy::primitives::{Address, B256};
 use risex_state::reduce::Inexact;
 use rocksdb::{
     BlockBasedOptions, ColumnFamilyDescriptor, DB, DBCompressionType, Direction, IteratorMode,
-    Options, ReadOptions, SliceTransform, WriteBatch,
+    LogLevel, Options, ReadOptions, SliceTransform, WriteBatch,
 };
 
 use crate::history::{HACC, HBLK, HLEG, HMKT};
@@ -180,6 +180,9 @@ fn open_secondary(primary: &Path, own: &Path) -> Result<DB, IndexError> {
     let mut o = Options::default();
     // A secondary keeps every file open: it is told nothing when the writer's compaction removes one.
     o.set_max_open_files(-1);
+    // Every catch-up logs a line at the information level, the API refresher catches up every 2 s, and nothing rolls
+    // the reader's `LOG`: it would grow for as long as the writer's files stand still. Warnings and errors still go in.
+    o.set_log_level(LogLevel::Warn);
     let db = DB::open_cf_descriptors_as_secondary(&o, primary, own, families(primary));
     if db.is_err() {
         // `RocksDB` made `own` before it failed, and no `Index` exists to remove it on drop: a process that retries an

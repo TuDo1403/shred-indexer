@@ -65,8 +65,8 @@ fn a_name_the_writer_does_not_give_is_not_a_sealed_segment() {
     assert!(skipped.is_empty());
 }
 
-/// What each of [`STRAYS`] should be called, and whether a file of that name is listed beside it: the segment
-/// `1-5.rxl` is there, `7-10.rxl` is not.
+/// What each of [`STRAYS`] should be called, and whether the listed segments already cover the range it claims: the
+/// segment `1-5.rxl` covers 1-5, nothing covers 7-10.
 const RIGHT: [(&str, bool); 5] = [
     ("7-10.rxl", false),
     ("7-10.rxl", false),
@@ -75,8 +75,8 @@ const RIGHT: [(&str, bool); 5] = [
     ("1-5.rxl", true),
 ];
 
-/// A name that reads as a range but is not its name is reported with the name it should have, and whether that
-/// name is listed beside it (then the file is to be removed; else renamed), by `open` and by `open_lenient`;
+/// A name that reads as a range but is not its name is reported with the name it should have, and whether the listed
+/// segments already cover its range (then the file is to be removed; else renamed), by `open` and by `open_lenient`;
 /// other files in `segments/` are not.
 #[test]
 fn a_misnamed_segment_file_is_reported_and_a_foreign_one_is_not() {

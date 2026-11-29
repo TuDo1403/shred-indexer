@@ -178,6 +178,7 @@ fn list<'c>(
 ) -> eyre::Result<Vec<(u64, u64, &'c Version)>> {
     // A sealed segment with a damaged head, or a head that names another range, is left out of the listing, and its
     // range is a gap here, which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
+    // A head ruined in place after it was listed stays listed until a restart: a refresh reuses the heads it has.
     let (reader, damaged) = match kept {
         Some(previous) => previous.refresh_lenient()?,
         None => Reader::open_lenient(&config.log)?,

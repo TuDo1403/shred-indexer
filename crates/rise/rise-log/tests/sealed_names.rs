@@ -138,3 +138,22 @@ fn a_segment_gone_when_read_is_an_error_naming_its_file() {
         .to_string();
     assert!(error.contains("1-5.rxl"), "{error}");
 }
+
+/// The names the writer gives are listed, however they look: a one-block segment, block 0, and blocks above 2^53
+/// (which a float cannot hold), whose file exists under that name.
+#[test]
+fn the_names_the_writer_gives_are_listed() {
+    let big = (1_u64 << 53) + 1;
+    let want = vec![(0, 0), (5, 5), (big, big + 2)];
+    let dir = tempfile::tempdir().unwrap();
+    for &(first, last) in &want {
+        seal(dir.path(), first, last);
+    }
+    assert_eq!(sealed_names(dir.path()).unwrap(), want);
+    assert_eq!(Reader::open(dir.path()).unwrap().sealed(), want);
+    assert!(Reader::open(dir.path()).unwrap().misnamed().is_empty());
+    for (first, last) in want {
+        let name = rise_log::sealed_name(first, last);
+        assert!(dir.path().join("segments").join(name).exists());
+    }
+}

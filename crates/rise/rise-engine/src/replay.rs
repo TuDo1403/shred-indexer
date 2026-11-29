@@ -54,7 +54,14 @@ pub fn run_range<D: Dapp>(
     outside(log, out)?;
     let reader =
         Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
-    let history = History::<D>::open(log, labels)?;
+    // The history takes a refresh of the listing, not a second listing of the log.
+    let history = History::<D>::with_reader(
+        log,
+        reader
+            .refresh()
+            .wrap_err_with(|| format!("opening the log {}", log.display()))?,
+        labels,
+    )?;
     let start = covered(&reader, &history, labels, from, to)?;
     info!(
         from,

@@ -337,13 +337,7 @@ impl Reader {
     /// The blocks of `from..=to` in order. A block the log lacks is [`LogError::Gap`], and the iterator
     /// ends there; so does it after any other error.
     pub const fn blocks(&self, from: u64, to: u64) -> Blocks<'_> {
-        Blocks {
-            reader: self,
-            next: from,
-            to,
-            cur: None,
-            done: false,
-        }
+        Blocks::new(self, from, to)
     }
 
     fn locate(&self, n: u64) -> Option<&Seg> {
@@ -391,6 +385,18 @@ impl std::fmt::Debug for Cur {
             .field("path", &self.path)
             .field("number", &self.number)
             .finish()
+    }
+}
+
+impl<'a> Blocks<'a> {
+    pub(super) const fn new(reader: &'a Reader, from: u64, to: u64) -> Self {
+        Self {
+            reader,
+            next: from,
+            to,
+            cur: None,
+            done: false,
+        }
     }
 }
 

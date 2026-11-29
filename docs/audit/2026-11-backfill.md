@@ -366,6 +366,11 @@ Deferred minors:
   range would be applied as ignored); only reducer errors and unconfirmed grids stop it.
 - Each list of the log reads every sealed segment's head; at 19,000 segments (the older range) and one list per segment
   written, that cost is not measured.
+
+  > **Note, 2026-11-29: measured, and gone after a standing run's first list.** A standing run keeps its listing and
+  > refreshes it (`Reader::refresh_lenient`), so it reads the head of no segment it has listed. On 19,000 one-block
+  > segments a list took 345 ms before and 19 ms after (median of three runs of 10 s each, passes timed between two calls
+  > of the fetch). The first list of a process, and so a `--once` run's, still opens the log whole (340 to 390 ms).
 - `FillReport.blocks_replayed` counts the block whose reducer error stopped a range.
 - A checked fill that stopped is not retried on its own: `coverage.json` holds the stop until it is removed by hand.
 - The fetch has no throttle against the archive node beyond `--concurrency` (section 9, the catch-up).

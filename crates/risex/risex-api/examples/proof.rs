@@ -19,7 +19,7 @@ use std::{collections::HashMap, path::Path};
 
 use alloy::primitives::Address;
 use rise_log::Reader;
-use risex_index::{INDEX_DIR, Index};
+use risex_index::{INDEX_DIR, Index, Table};
 use serde_json::json;
 
 struct Rng(u64);
@@ -37,7 +37,7 @@ fn users(log: &Path, seed: u64) {
     let index = Index::open_read_only(&log.join(INDEX_DIR)).unwrap();
     let mut counts: HashMap<u32, u64> = HashMap::new();
     index
-        .visit("acct", |k, _| {
+        .visit(Table::Acct.name(), |k, _| {
             *counts
                 .entry(u32::from_be_bytes([k[0], k[1], k[2], k[3]]))
                 .or_default() += 1;

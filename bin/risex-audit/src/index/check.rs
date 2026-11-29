@@ -264,7 +264,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         .map(|&(u, block, tx, c)| ((u, Pos { block, tx }), c))
         .collect();
     let mut found_acct = Vec::new();
-    index.visit("acct", |k, v| {
+    index.visit(Table::Acct.name(), |k, v| {
         found_acct.push((
             (
                 u32::from_be_bytes([k[0], k[1], k[2], k[3]]),
@@ -273,7 +273,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
             v[0],
         ))
     })?;
-    diffs.compare("acct", &expected_acct, &found_acct);
+    diffs.compare(Table::Acct.name(), &expected_acct, &found_acct);
 
     let mut expected_addr: Vec<(Address, u32)> = s.users.iter().map(|(a, u)| (*a, *u)).collect();
     expected_addr.sort_unstable();
@@ -303,10 +303,10 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         .map(|&(h, block, tx)| ((h, Pos { block, tx }), ()))
         .collect();
     let mut found_txh = Vec::new();
-    index.visit("txh", |k, _| {
+    index.visit(Table::Txh.name(), |k, _| {
         found_txh.push(((k[..8].try_into().unwrap_or([0; 8]), keys::txh_pos(k)), ()))
     })?;
-    diffs.compare("txh", &expected_txh, &found_txh);
+    diffs.compare(Table::Txh.name(), &expected_txh, &found_txh);
 
     // The queries, sampled.
     let mut rng = Rng(args.seed.max(1));

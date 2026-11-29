@@ -14,7 +14,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 | `src/lib.rs` | The directory layout (`open.rxl`, `segments/<first>-<last>.rxl`), exports, `LogError` |
 | `src/record.rs` | `LoggedBlock`, `LoggedTx`, `LoggedLog`; `from_block` and `to_block`; `encode`, `decode` over a bounds-checked cursor |
 | `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names: `sealed_path`, and a sealed file is listed only under its name |
-| `src/misnamed.rs` | `Misnamed` (a file that reads as a range, or an anchor's block, under another name: not read) and `warn_misnamed`, whose memo of what it said is process-wide state; every listing calls it |
+| `src/misnamed.rs` | `Misnamed` (a file of a log directory that reads as a range under another name: not read) and `warn_misnamed`, whose memo of what it said is process-wide state; every `Reader` listing calls it |
 | `src/open.rs` | The open segment: `scan`, `frame_at` (a record's frame, read without the record), `OpenSegment::{open, append, seal}`; `write_segment`; the shared `compress` |
 | `src/writer.rs` | `WriterConfig`, `LogHandle`, `LogStats`, `spawn`, and the `Appender` that skips, rolls and counts |
 | `src/reader.rs`, `src/reader/blocks.rs` | `Reader` (listing, `refresh`, coverage, labels), `sealed_names` (the ranges from file names alone, cheap to call often); `blocks.rs`: the `Blocks` iterator |
@@ -34,8 +34,8 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 - **Readers never write**: the open segment is not repaired by a reader. They list it by its frames and hash only its last record. A
   damaged length or number in a middle record is an error at listing; only a torn last one is a tail. `Blocks` reads the open file the
   same way: a record before the first block asked for is passed by its frame, not read or hashed (a changed one does not fail a read of
-  the records after it), and a record it returns is hashed and numbered. `refresh` reuses the heads it has; `open_lenient` names damaged
-  sealed heads, for the backfill alone.
+  the records after it), and a record it returns is hashed and numbered. `refresh` reuses the heads it has; `open_lenient` and
+  `refresh_lenient` name damaged sealed heads, for the backfill alone.
 
 ## Decisions and limits
 

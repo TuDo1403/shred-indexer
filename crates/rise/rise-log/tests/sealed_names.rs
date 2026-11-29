@@ -5,7 +5,7 @@ mod common;
 
 use std::{fs, path::Path};
 
-use common::{append, seal};
+use common::{append, seal, seal_to};
 use rise_log::{Misnamed, Reader, sealed_names, warn_misnamed};
 
 /// Same list, same order as the reader, though no file is opened: a backfill's newest-first segments come out
@@ -98,6 +98,38 @@ fn a_misnamed_segment_file_is_reported_and_a_foreign_one_is_not() {
     want.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(Reader::open(dir.path()).unwrap().misnamed(), want);
     assert_eq!(Reader::open_lenient(dir.path()).unwrap().0.misnamed(), want);
+}
+
+/// "Remove it" is for a stray whose claimed range the listed segments already cover, not only one whose exact right
+/// name is listed: `0101-0200.rxl` beside `1-1000.rxl` would, renamed, add an overlapping segment. A range that
+/// sticks out of the coverage is not covered, and one spanning two segments that touch is.
+#[test]
+fn a_misnamed_file_is_held_when_the_listed_segments_cover_its_range() {
+    let dir = tempfile::tempdir().unwrap();
+    seal_to(dir.path(), 1, 500);
+    seal_to(dir.path(), 501, 1000);
+    let segments = dir.path().join("segments");
+    let held = [
+        ("0101-0200.rxl", "101-200.rxl", true),
+        ("0400-0600.rxl", "400-600.rxl", true),
+        ("0900-1100.rxl", "900-1100.rxl", false),
+        ("02001-2002.rxl", "2001-2002.rxl", false),
+    ];
+    for (stray, _, _) in held {
+        fs::write(segments.join(stray), b"x").unwrap();
+    }
+    let reader = Reader::open(dir.path()).unwrap();
+    let got: Vec<_> = reader
+        .misnamed()
+        .iter()
+        .map(|m| (m.path.clone(), m.right.clone(), m.held))
+        .collect();
+    let mut want: Vec<_> = held
+        .iter()
+        .map(|&(stray, right, held)| (segments.join(stray), right.to_string(), held))
+        .collect();
+    want.sort();
+    assert_eq!(got, want);
 }
 
 /// A log whose files are all named as the writer names them reports none.

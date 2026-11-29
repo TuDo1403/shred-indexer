@@ -2,8 +2,10 @@
 //!
 //! The readers list a sealed segment or an anchor only under the exact name the writer gives it (`7-10.rxl`,
 //! `7.snap`): a reader opens a listed file under that name, so a listed range is always a file that is there. A
-//! file that reads the same by number alone (`007-010.rxl`, `+7.snap`) is not read. It is not an error either:
-//! the range it claims is a gap, which the backfill fills. [`warn_misnamed`] tells the operator, once.
+//! file that reads the same by number alone (`007-010.rxl`, `+7.snap`) is not read. It is not an error either. If
+//! the listed files already cover what it claims, it is not needed; if not, what it holds is missing from the log
+//! (a segment's range is a gap, which the backfill fills; an anchor's block has no anchor). [`warn_misnamed`]
+//! tells the operator, once.
 
 use std::{
     collections::BTreeSet,
@@ -18,14 +20,15 @@ pub struct Misnamed {
     pub path: PathBuf,
     /// The name the writer gives what the file claims to be.
     pub right: String,
-    /// Whether a file of that name is listed beside it. What this one claims is then there, and a rename would
-    /// replace it: the file is to be removed, not renamed.
+    /// Whether the listed files already cover what this one claims: the range of a segment (a rename would add a
+    /// second, overlapping segment, or replace the one of that name), the one block of an anchor (a rename would
+    /// replace it). The file is then to be removed, not renamed.
     pub held: bool,
 }
 
 /// Says of each file in `files`, found in the directory `dir` of a log directory (`segments`, `anchors`), that it is
-/// not read, and what to do: remove it when the right-named file is beside it, else rename it to that name (what it
-/// holds is missing from the log until then). Every listing calls it with what it found, so no opener has to. A
+/// not read, and what to do: remove it when the listed files already cover what it claims, else rename it to the
+/// right name (what it holds is missing from the log until then). Every listing calls it with what it found, so no opener has to. A
 /// file is said once for the life of the process, however often the log is listed (an API refresh every two
 /// seconds, an index builder's pass every minute), and again only when its advice changes. Returns how many files
 /// it said just now.
@@ -49,7 +52,7 @@ pub fn warn_misnamed(dir: &str, files: &[Misnamed]) -> usize {
                 dir,
                 %path,
                 right,
-                "a misnamed file is not read, and a file of the right name is beside it: remove this one"
+                "a misnamed file is not read, and the listed files already cover what it claims: remove this one"
             );
         } else {
             tracing::warn!(

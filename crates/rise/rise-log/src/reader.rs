@@ -60,11 +60,16 @@ pub struct Reader {
 
 /// Inclusive ranges of `segs`, merged where they touch, ascending.
 fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
+    merge_ascending(segs.map(|s| (s.first, s.last)))
+}
+
+/// `ranges`, which ascend by first block, merged where they touch or overlap.
+fn merge_ascending(ranges: impl Iterator<Item = (u64, u64)>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
-    for s in segs {
+    for (first, last) in ranges {
         match out.last_mut() {
-            Some((_, end)) if s.first <= end.saturating_add(1) => *end = (*end).max(s.last),
-            _ => out.push((s.first, s.last)),
+            Some((_, end)) if first <= end.saturating_add(1) => *end = (*end).max(last),
+            _ => out.push((first, last)),
         }
     }
     out
@@ -85,8 +90,8 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
 
 /// [`sealed_names`] with each file's inode, which the directory entry carries: a name rewritten by a rename
 /// has another one, so a reader can tell a replaced file from the one it listed, at no syscall. Beside them,
-/// the files that read as a range but are not named for it, by path, each with whether the name it should have
-/// is listed.
+/// the files that read as a range but are not named for it, by path, each with whether the listed segments already
+/// cover the range it claims.
 fn sealed_entries(dir: &Path) -> Result<Entries, LogError> {
     let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
         Ok(entries) => entries,
@@ -111,14 +116,17 @@ fn sealed_entries(dir: &Path) -> Result<Entries, LogError> {
         }
     }
     names.sort_unstable();
+    // A stray is held when the listed segments already cover the range it claims: a rename would add a second,
+    // overlapping segment (`0101-0200.rxl` beside `1-1000.rxl`), whose head every strict reader reads.
+    let covered = merge_ascending(names.iter().map(|&(named, _)| named));
     let mut misnamed: Vec<_> = strays
         .into_iter()
         .map(|(claimed, path)| Misnamed {
             path,
             right: sealed_name(claimed.0, claimed.1),
-            held: names
-                .binary_search_by_key(&claimed, |&(named, _)| named)
-                .is_ok(),
+            held: covered
+                .iter()
+                .any(|&(first, last)| first <= claimed.0 && claimed.1 <= last),
         })
         .collect();
     misnamed.sort_unstable_by(|a, b| a.path.cmp(&b.path));
@@ -302,7 +310,7 @@ impl Reader {
     }
 
     /// The files of `segments/` that read as a range (`007-010.rxl`) but are not named for it, by path, each with
-    /// the name it should have and whether a file of that name is listed beside it. They are not segments: no
+    /// the name it should have and whether the listed segments already cover its range. They are not segments: no
     /// listing holds them and none reads them. The listing has said them already ([`crate::warn_misnamed`]); this
     /// is for a report that lists them (`log stat`). A name that is not a range (`notes.txt`) is not here.
     pub fn misnamed(&self) -> &[Misnamed] {

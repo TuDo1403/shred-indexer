@@ -1,6 +1,6 @@
 //! [`Set`]: what one refresh opened.
 
-use rise_history::{Coverage, StateRange};
+use rise_history::StateRange;
 use rise_log::Reader;
 use risex_dapp::history::History;
 use risex_index::{
@@ -53,16 +53,17 @@ impl Set {
     }
 
     pub(crate) fn load(shared: &Shared, previous: Option<&Self>) -> Result<Self, ApiError> {
-        // A listing again opens no sealed file the previous one opened; the history takes a listing of its own.
+        // A listing again opens no sealed file the previous one opened. The history takes a copy of this listing,
+        // and its stops are the ones it loaded, so the set is of one moment: not a second listing, which a segment
+        // sealed or a stop recorded since could make differ from the first.
         let reader = match previous {
             Some(p) => p.reader.refresh(),
             None => Reader::open(&shared.dir),
         }
         .map_err(internal)?;
-        let own = reader.refresh().map_err(internal)?;
-        let history = risex_dapp::history::open_with(&shared.dir, own).map_err(internal)?;
-        let stops = Coverage::load(&shared.dir)
-            .map_err(internal)?
+        let history =
+            risex_dapp::history::open_with(&shared.dir, reader.clone()).map_err(internal)?;
+        let stops = history
             .stops()
             .iter()
             .map(|s| (s.block, s.cause.clone()))

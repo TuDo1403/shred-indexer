@@ -144,6 +144,49 @@ fn a_segment_sealed_and_not_indexed_is_a_stated_gap_not_a_hole() {
     assert_eq!(ids(&page.items), vec![(125, 2), (125, 0)]);
 }
 
+/// What a set says of the log: the log, the open segment, the state ranges and the stops.
+type Held = (
+    Vec<(u64, u64)>,
+    Option<(u64, u64)>,
+    Vec<(u64, u64)>,
+    Vec<(u64, String)>,
+);
+
+fn held(source: &Source) -> Held {
+    let s = source.status().unwrap();
+    (s.log, s.open, s.state, s.stops)
+}
+
+#[test]
+fn a_refreshed_set_holds_what_a_fresh_open_holds_after_a_seal_and_a_stop() {
+    // A set's history takes a copy of the listing the set holds, and its stops are the ones the history loaded:
+    // what a segment sealed, and a stop recorded, between two refreshes show is what a fresh open shows.
+    let f = Fixture::new(false);
+    let source = f.source();
+    assert_eq!(held(&source).1, Some(OPEN));
+
+    f.seal_open();
+    source.refresh().unwrap();
+    assert_eq!(held(&source), held(&f.source()));
+    assert_eq!(
+        held(&source),
+        (vec![(S1.0, OPEN.1)], None, vec![(ANCHOR, OPEN.1)], vec![])
+    );
+
+    rise_history::record_stop(f.path(), 123, "a reducer error").unwrap();
+    source.refresh().unwrap();
+    assert_eq!(held(&source), held(&f.source()));
+    assert_eq!(
+        held(&source),
+        (
+            vec![(S1.0, OPEN.1)],
+            None,
+            vec![(ANCHOR, 122)],
+            vec![(123, "a reducer error".to_owned())]
+        )
+    );
+}
+
 #[test]
 fn the_next_page_starts_strictly_after_the_cursor_both_orders() {
     let f = Fixture::new(false);

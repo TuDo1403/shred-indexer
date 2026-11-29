@@ -21,8 +21,8 @@ pub fn open(dir: &Path) -> Result<History, HistoryError> {
     History::open(dir, LABELS)
 }
 
-/// [`open`] with the log listed already: a server that opened a `Reader` of `dir` for its own use does not list the
-/// log twice. `reader` must be of `dir`.
+/// [`open`] with the log listed already: a server that has listed `dir` for its own use passes a copy of its
+/// `Reader` (`Reader` is `Clone`, and a copy lists nothing), so the log is listed once. `reader` must be of `dir`.
 pub fn open_with(dir: &Path, reader: Reader) -> Result<History, HistoryError> {
     History::with_reader(dir, reader, LABELS)
 }

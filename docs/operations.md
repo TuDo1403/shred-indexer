@@ -447,7 +447,7 @@ stops on SIGTERM or Ctrl-C and exits 0.
 | `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
 | `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
 | `--timeout-secs` | 10 | a request over it is `504` |
-| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (a refresh lists the open segment twice, once for the service's reader and once for the history's own, each time by its record frames: it reads 16 bytes of each record and hashes only the last record, and decodes nothing) |
+| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (a refresh lists the log once, the history taking a copy of that listing, and reads the open segment by its record frames: it reads 16 bytes of each record and hashes only the last record, and decodes nothing) |
 
 Resident memory is about the cache, plus `--heavy` times one segment's decompression and decoding (several hundred
 MB each), plus the open segment's blocks, decoded when a request first needs them (a page that reaches into the open

@@ -80,8 +80,9 @@ impl<D: Dapp> History<D> {
         Self::with_reader(dir, Reader::open(dir)?, labels)
     }
 
-    /// [`Self::open`] with the log listed already: a server that has opened a [`Reader`] of `dir` for its own
-    /// use does not list the log twice. `reader` must be of `dir`.
+    /// [`Self::open`] with the log listed already: a server that has listed `dir` for its own use passes a copy of
+    /// its [`Reader`] (it is `Clone`, and a copy lists nothing), so the log is listed once. `reader` must be of
+    /// `dir`.
     pub fn with_reader(
         dir: &std::path::Path,
         reader: Reader,

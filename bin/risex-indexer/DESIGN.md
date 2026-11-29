@@ -53,9 +53,8 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
   `OpenMarket` does not carry the stored grid (`docs/audit/2026-11-hardening.md`).
 - **`RunReport::ok` needs at least half of the blocks after catch-up sealed from shreds**: a run whose stream was starved for
   half an hour had reported ok. `follow` checks at every seal: a rollback copies sealed over pending and hides a difference.
-- **The backfill writes whole segments from receipts, newest gap first, and relists after every segment** (a logs-based fetch
-  moves more data for the same node time; a new gap waited behind the old range: `2026-11-backfill.md`, sections 7 and 9). It
-  never writes `open.rxl`, and takes `backfill.lock`, so it runs beside a live run. It reads the open file's records, so as not to
-  seal over them: a damaged open file fails each pass.
+- **The backfill writes whole segments from receipts, newest gap first, and relists after every segment** (a logs-based fetch moves
+  more data for the same node time; a new gap waited behind the old range: `2026-11-backfill.md`, sections 7 and 9). It never writes
+  `open.rxl` (it walks its frames, so a damaged one fails each pass) and takes `backfill.lock`, so it runs beside a live run.
 - Not recorded: the reasons for the sizes of the queues named above, and the values and reasons of `DRAIN_TIMEOUT` and
   `STREAM_LOST_AFTER`. Restarts, metrics, alerts and failure modes are in `docs/operations.md`.

@@ -1,9 +1,10 @@
 //! The files beside the log: anchors, history snapshots and the stops in `coverage.json`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 use alloy::primitives::B256;
@@ -60,15 +61,24 @@ pub fn snapshot_path(dir: &Path, block: u64) -> PathBuf {
     snapshots_dir(dir).join(format!("{block}.snap.zst"))
 }
 
+/// Whether `path` has not been said of yet in this process. `snapshot_blocks` runs in every `state_at`, so a
+/// directory that stays unreadable is said once, not once per query.
+fn first_say(path: &Path) -> bool {
+    static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    said.insert(path.to_path_buf())
+}
+
 /// The blocks that have a history snapshot file in `dir`, ascending: the files are counted by name, not read. Only
 /// the name [`snapshot_path`] gives a block counts. A snapshot only shortens a replay, so a directory or an entry that
-/// cannot be read is said and the rest listed, not an error; no directory is no snapshot, and not said.
+/// cannot be read is said (once per directory for the life of the process) and the rest listed, not an error; no
+/// directory is no snapshot, and not said.
 pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
     let path = snapshots_dir(dir);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
         Err(error) => {
-            if error.kind() != std::io::ErrorKind::NotFound {
+            if error.kind() != std::io::ErrorKind::NotFound && first_say(&path) {
                 warn!(path = %path.display(), %error, "the history snapshots cannot be listed");
             }
             return Vec::new();
@@ -84,9 +94,10 @@ pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
                     .and_then(|name| name.strip_suffix(".snap.zst"))
                     .and_then(canonical_block),
             ),
-            Err(error) => {
+            Err(error) if first_say(&path) => {
                 warn!(path = %path.display(), %error, "a history snapshot entry cannot be read");
             }
+            Err(_) => {}
         }
     }
     blocks.sort_unstable();
@@ -228,4 +239,28 @@ pub(crate) fn write_checked(
         why: error.to_string(),
     })?;
     write_whole(&snapshots_dir(dir).join("checked.json"), &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory that cannot be listed is said by the first `snapshot_blocks` and by no later one: after a call,
+    /// `first_say` of it is false, and of a directory no call has met true once and then false.
+    #[test]
+    fn an_unreadable_snapshots_directory_is_said_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A file where the directory should be: `read_dir` fails with something other than not-found.
+        fs::write(snapshots_dir(dir.path()), b"x").expect("write");
+        assert!(snapshot_blocks(dir.path()).is_empty());
+        assert!(snapshot_blocks(dir.path()).is_empty());
+        assert!(!first_say(&snapshots_dir(dir.path())), "the call said it");
+        let other = tempfile::tempdir().expect("tempdir");
+        assert!(first_say(&snapshots_dir(other.path())));
+        assert!(!first_say(&snapshots_dir(other.path())));
+        // No directory at all is no snapshot and is not said: the first `first_say` of it is still true.
+        let none = tempfile::tempdir().expect("tempdir");
+        assert!(snapshot_blocks(none.path()).is_empty());
+        assert!(first_say(&snapshots_dir(none.path())));
+    }
 }

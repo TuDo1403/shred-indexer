@@ -139,3 +139,30 @@ fn a_lenient_listing_names_the_damaged_sealed_segments_it_leaves_out() {
     assert_eq!(reader.sealed(), [(10, 19)]);
     assert_eq!(skipped, [((0, 9), bad)]);
 }
+
+/// An I/O error of the open file names it, once: a directory in its place stands for a file that cannot be read
+/// (a permission error would need a user that is not root).
+#[test]
+fn an_open_file_that_cannot_be_read_is_an_error_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("open.rxl")).unwrap();
+    let error = Reader::open(dir.path()).err().unwrap().to_string();
+    assert_eq!(error.matches("open.rxl").count(), 1, "{error}");
+}
+
+/// The same for an open file that was listed and is gone when its blocks are read.
+#[test]
+fn an_open_file_gone_when_read_is_an_error_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(append(dir.path(), 1, 3));
+    let reader = Reader::open(dir.path()).unwrap();
+    std::fs::remove_file(dir.path().join("open.rxl")).unwrap();
+    let error = reader
+        .blocks(1, 3)
+        .next()
+        .unwrap()
+        .err()
+        .unwrap()
+        .to_string();
+    assert_eq!(error.matches("open.rxl").count(), 1, "{error}");
+}

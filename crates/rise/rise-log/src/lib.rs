@@ -85,13 +85,18 @@ pub enum LogError {
 }
 
 impl LogError {
-    /// Names the file a bare [`LogError::Damaged`] came from.
+    /// Names the file a bare [`LogError::Damaged`] or [`LogError::Io`] came from, once: apply it where the file
+    /// is known and the error has not been named yet.
     fn at(self, file: &std::path::Path) -> Self {
         match self {
             Self::Damaged { path, why } if path.as_os_str().is_empty() => Self::Damaged {
                 path: file.to_path_buf(),
                 why,
             },
+            Self::Io(e) => Self::Io(std::io::Error::new(
+                e.kind(),
+                format!("{}: {e}", file.display()),
+            )),
             other => other,
         }
     }

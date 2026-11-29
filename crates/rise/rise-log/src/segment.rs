@@ -125,16 +125,6 @@ pub(crate) fn right_name(name: &str) -> Option<String> {
     Some(sealed_name(first, last)).filter(|right| right != name)
 }
 
-/// An I/O error of the file at `path`, which a bare [`LogError::Io`] does not say; its kind is kept.
-fn io_at(path: &Path) -> impl Fn(std::io::Error) -> LogError + '_ {
-    move |e| {
-        LogError::Io(std::io::Error::new(
-            e.kind(),
-            format!("{}: {e}", path.display()),
-        ))
-    }
-}
-
 /// A sealed segment's head: what is known without reading its body.
 pub(crate) struct Head {
     pub(crate) meta: Meta,
@@ -145,12 +135,12 @@ pub(crate) struct Head {
 /// Reads a sealed segment's head from the start of its file. Does not verify the checksum; [`read_sealed`]
 /// does, before anything is returned from the body.
 pub(crate) fn read_head(path: &Path) -> Result<Head, LogError> {
-    // One read of the prefix: `read_to_end` through `take` grows its buffer from 32 bytes, a read each time.
-    let file = File::open(path).map_err(io_at(path))?;
-    let len = file.metadata().map_err(io_at(path))?.len();
-    let mut prefix = vec![0; usize::try_from(len.min(HEAD_MAX)).unwrap_or(0)];
-    file.read_exact_at(&mut prefix, 0).map_err(io_at(path))?;
     let parse = || -> Result<Head, LogError> {
+        // One read of the prefix: `read_to_end` through `take` grows its buffer from 32 bytes, a read each time.
+        let file = File::open(path)?;
+        let mut prefix =
+            vec![0; usize::try_from(file.metadata()?.len().min(HEAD_MAX)).unwrap_or(0)];
+        file.read_exact_at(&mut prefix, 0)?;
         let mut src = Src::new(&prefix);
         let meta = Meta::parse(SEALED_MAGIC, &mut src)?;
         let (first, last) = (src.u64()?, src.u64()?);
@@ -184,8 +174,8 @@ pub(crate) fn write_sealed(
 /// Reads a whole sealed segment, verifies it, and returns its head and its decompressed records. Any
 /// damage is an error naming the file.
 pub(crate) fn read_sealed(path: &Path) -> Result<(Head, Vec<u8>), LogError> {
-    let bytes = fs::read(path).map_err(io_at(path))?;
     let parse = || -> Result<(Head, Vec<u8>), LogError> {
+        let bytes = fs::read(path)?;
         let split = bytes
             .len()
             .checked_sub(32)

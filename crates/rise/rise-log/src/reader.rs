@@ -407,28 +407,30 @@ impl Blocks<'_> {
                     path: seg.path.clone(),
                 })
             }
-            Kind::Open => {
-                // Only the header and the first frame: the file is up to 150 MB, and a read may want one block.
-                let file = File::open(&seg.path)?;
-                let size = file.metadata()?.len();
-                let (meta, pos) = open_head(&file, size)
-                    .and_then(|head| head.ok_or_else(|| damaged("the header is cut short")))
-                    .map_err(|e| e.at(&seg.path))?;
-                let number = frame_at(&file, size, pos)?.map_or(0, |f| f.number);
-                Ok(Cur {
-                    last: seg.last,
-                    body: Body::Open {
-                        file,
-                        size,
-                        pos,
-                        record: Vec::new(),
-                    },
-                    number,
-                    tracked: meta.tracked,
-                    path: seg.path.clone(),
-                })
-            }
+            Kind::Open => Self::load_open(seg).map_err(|e| e.at(&seg.path)),
         }
+    }
+
+    /// The open file `seg` from its header and first frame. Its errors are not named yet.
+    fn load_open(seg: &Seg) -> Result<Cur, LogError> {
+        // Only the header and the first frame: the file is up to 150 MB, and a read may want one block.
+        let file = File::open(&seg.path)?;
+        let size = file.metadata()?.len();
+        let (meta, pos) = open_head(&file, size)
+            .and_then(|head| head.ok_or_else(|| damaged("the header is cut short")))?;
+        let number = frame_at(&file, size, pos)?.map_or(0, |f| f.number);
+        Ok(Cur {
+            last: seg.last,
+            body: Body::Open {
+                file,
+                size,
+                pos,
+                record: Vec::new(),
+            },
+            number,
+            tracked: meta.tracked,
+            path: seg.path.clone(),
+        })
     }
 
     /// The error of a walk that finds no whole record where the listing had one.

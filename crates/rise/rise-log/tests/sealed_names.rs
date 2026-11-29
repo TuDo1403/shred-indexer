@@ -76,3 +76,34 @@ fn a_directory_of_only_such_names_lists_nothing() {
     let (reader, skipped) = Reader::open_lenient(dir.path()).unwrap();
     assert!(reader.sealed().is_empty() && skipped.is_empty());
 }
+
+/// A segment file that cannot be read says which one (a dangling link stands for a file that cannot be opened).
+#[test]
+fn an_unreadable_segment_is_an_error_naming_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("segments")).unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join("nowhere"),
+        dir.path().join("segments/1-5.rxl"),
+    )
+    .unwrap();
+    let error = Reader::open(dir.path()).err().unwrap().to_string();
+    assert!(error.contains("1-5.rxl"), "{error}");
+}
+
+/// The same for a segment that was listed and is gone when its blocks are read.
+#[test]
+fn a_segment_gone_when_read_is_an_error_naming_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 1, 5);
+    let reader = Reader::open(dir.path()).unwrap();
+    fs::remove_file(dir.path().join("segments/1-5.rxl")).unwrap();
+    let error = reader
+        .blocks(1, 5)
+        .next()
+        .unwrap()
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("1-5.rxl"), "{error}");
+}

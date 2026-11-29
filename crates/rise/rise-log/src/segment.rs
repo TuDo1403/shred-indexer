@@ -113,6 +113,16 @@ pub(crate) fn parse_sealed_name(name: &str) -> Option<(u64, u64)> {
     (sealed_name(named.0, named.1) == name).then_some(named)
 }
 
+/// An I/O error of the file at `path`, which a bare [`LogError::Io`] does not say; its kind is kept.
+fn io_at(path: &Path) -> impl Fn(std::io::Error) -> LogError + '_ {
+    move |e| {
+        LogError::Io(std::io::Error::new(
+            e.kind(),
+            format!("{}: {e}", path.display()),
+        ))
+    }
+}
+
 /// A sealed segment's head: what is known without reading its body.
 pub(crate) struct Head {
     pub(crate) meta: Meta,
@@ -124,9 +134,10 @@ pub(crate) struct Head {
 /// does, before anything is returned from the body.
 pub(crate) fn read_head(path: &Path) -> Result<Head, LogError> {
     // One read of the prefix: `read_to_end` through `take` grows its buffer from 32 bytes, a read each time.
-    let file = File::open(path)?;
-    let mut prefix = vec![0; usize::try_from(file.metadata()?.len().min(HEAD_MAX)).unwrap_or(0)];
-    file.read_exact_at(&mut prefix, 0)?;
+    let file = File::open(path).map_err(io_at(path))?;
+    let len = file.metadata().map_err(io_at(path))?.len();
+    let mut prefix = vec![0; usize::try_from(len.min(HEAD_MAX)).unwrap_or(0)];
+    file.read_exact_at(&mut prefix, 0).map_err(io_at(path))?;
     let parse = || -> Result<Head, LogError> {
         let mut src = Src::new(&prefix);
         let meta = Meta::parse(SEALED_MAGIC, &mut src)?;
@@ -161,7 +172,7 @@ pub(crate) fn write_sealed(
 /// Reads a whole sealed segment, verifies it, and returns its head and its decompressed records. Any
 /// damage is an error naming the file.
 pub(crate) fn read_sealed(path: &Path) -> Result<(Head, Vec<u8>), LogError> {
-    let bytes = fs::read(path)?;
+    let bytes = fs::read(path).map_err(io_at(path))?;
     let parse = || -> Result<(Head, Vec<u8>), LogError> {
         let split = bytes
             .len()

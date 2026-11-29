@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     HistoryError,
-    files::{anchor_block, anchor_name, anchors_dir, claimed_anchor, write_whole},
+    files::{ANCHORS, anchor_file, anchor_name, anchors_dir, write_whole},
 };
 
 /// A point where state ended: the sealed state could not be carried through `block`, so state ends at
@@ -80,12 +80,12 @@ impl Coverage {
                     let Some(name) = name.to_str() else {
                         continue;
                     };
-                    if let Some(block) = anchor_block(name) {
-                        anchors.push(block);
-                    } else if let Some(block) = claimed_anchor(name) {
-                        strays.push((block, entry.path()));
+                    match anchor_file(name) {
+                        Some((block, true)) => anchors.push(block),
+                        Some((block, false)) => strays.push((block, entry.path())),
+                        // Temporary files and anything else foreign are not anchors, and not said.
+                        None => {}
                     }
-                    // Temporary files and anything else foreign are not anchors, and not said.
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -103,7 +103,7 @@ impl Coverage {
                 held: anchors.binary_search(&block).is_ok(),
             })
             .collect();
-        rise_log::warn_misnamed("anchors", &misnamed);
+        rise_log::warn_misnamed(ANCHORS, &misnamed);
         let path = coverage_path(dir);
         let mut stops = match fs::read(&path) {
             Ok(bytes) => {

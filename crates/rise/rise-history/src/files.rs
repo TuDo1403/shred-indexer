@@ -16,9 +16,12 @@ use crate::{
     coverage::{Coverage, Stop, write_stops},
 };
 
+/// The directory of anchors in a log directory.
+pub(crate) const ANCHORS: &str = "anchors";
+
 /// Where the anchors of the log in `dir` are kept.
 pub fn anchors_dir(dir: &Path) -> PathBuf {
-    dir.join("anchors")
+    dir.join(ANCHORS)
 }
 
 /// Where the history snapshots of the log in `dir` are kept.
@@ -36,24 +39,20 @@ pub fn anchor_path(dir: &Path, block: u64) -> PathBuf {
     anchors_dir(dir).join(anchor_name(block))
 }
 
-/// The block a file name is of, given the name without its suffix: only the number [`anchor_path`] and
-/// [`snapshot_path`] write. `007` and `+7` parse as 7 but are not the name of block 7's file, so a caller that
-/// sizes or reads what is listed never looks for a file that is not there.
+/// The block a snapshot's file name is of, given the name without its suffix: only the number [`snapshot_path`]
+/// writes. `007` and `+7` parse as 7 but are not the name of block 7's file, so a caller that sizes or reads what is
+/// listed never looks for a file that is not there.
 fn canonical_block(stem: &str) -> Option<u64> {
     let block: u64 = stem.parse().ok()?;
     (stem == block.to_string()).then_some(block)
 }
 
-/// The block an anchor's file name is of, `None` for any other name (a temporary file, a foreign one, a
-/// number written another way than [`anchor_path`] does).
-pub(crate) fn anchor_block(name: &str) -> Option<u64> {
-    canonical_block(name.strip_suffix(".snap")?)
-}
-
-/// The block a `.snap` name reads as however its number is written (`007.snap` reads as 7): a file someone meant
-/// as that block's anchor, which is not one unless the name is [`anchor_name`]'s.
-pub(crate) fn claimed_anchor(name: &str) -> Option<u64> {
-    name.strip_suffix(".snap")?.parse().ok()
+/// The block a `.snap` name reads as however its number is written (`007.snap` reads as 7), and whether the name is
+/// the one [`anchor_name`] gives: only then is it that block's anchor. `None` for any other name (a temporary file, a
+/// foreign one).
+pub(crate) fn anchor_file(name: &str) -> Option<(u64, bool)> {
+    let block: u64 = name.strip_suffix(".snap")?.parse().ok()?;
+    Some((block, anchor_name(block) == name))
 }
 
 /// The history snapshot of `block` in the log directory `dir`. Every reader and writer of one names the file here.

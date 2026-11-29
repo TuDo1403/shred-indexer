@@ -211,7 +211,8 @@ pub fn spawn_history(
     HistoryService { stop, task }
 }
 
-/// Waits for the log to be [`ready`], opens the source into `slot` and starts its refresher; `None` if told to stop first.
+/// Waits for the log to be [`ready`], opens the source into `slot` and starts its refresher; `None` if told to stop
+/// first.
 async fn open_when_ready(
     log: &Path,
     limits: Limits,
@@ -256,10 +257,11 @@ fn ready(log: &Path) -> bool {
 /// ready is this too.
 const FIRST_WAIT: Duration = Duration::from_millis(500);
 
-/// An open of a ready log that fails has read every segment head first (406 to 429 ms at 19,000 segments), and the
-/// failure can stand for as long as the process runs (a damaged sealed head), so the wait stops growing here: one try
-/// per 60 s is about 0.7 % of a core. The start does not pay for it: a log that is not ready is looked at every
-/// [`FIRST_WAIT`] and not opened, so the wait grows only after an open that was tried and failed.
+/// An open of a ready log that fails has read the segment heads up to the damaged one: at most 406 to 429 ms at 19,000
+/// segments (a healthy open reads them all). The failure can stand for as long as the process runs (a damaged sealed
+/// head), so the wait stops growing here: one try per 60 s is at most about 0.7 % of a core. The start does not pay for
+/// it: a log that is not ready is looked at every [`FIRST_WAIT`] and not opened, so the wait grows only after an open
+/// that was tried and failed.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 /// Calls `open` on a blocking thread every time `ready` says it may, until it succeeds; `None` if told to stop first.

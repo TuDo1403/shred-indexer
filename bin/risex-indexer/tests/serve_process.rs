@@ -1,6 +1,6 @@
 //! The process around the run: one listener that answers `/livez`, `/healthz` and `/metrics` in every phase, the
 //! index builder on a thread of its own that a failure cannot end, and the history service whose port answers
-//! `503 starting` until the index it reads exists.
+//! `503 starting` until it has opened the log.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::{

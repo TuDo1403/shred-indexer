@@ -446,7 +446,7 @@ fn the_wake_filter_equals_the_recheck_and_the_verdicts_on_random_populations() {
 }
 
 #[test]
-#[ignore = "20,000 cases: run with `cargo test --release -p risex-views --test wake -- --ignored`"]
+#[ignore = "20,000 cases: run with `cargo test --release -p risex-risk --test wake -- --ignored`"]
 fn the_wake_filter_equals_the_recheck_and_the_verdicts_on_20000_random_populations() {
     for seed in 0..20_000u64 {
         property_case(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 60);

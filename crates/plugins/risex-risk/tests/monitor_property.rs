@@ -376,7 +376,7 @@ fn the_monitor_equals_the_full_pass_under_resets_rollbacks_and_doubt() {
 }
 
 #[test]
-#[ignore = "20,000 cases: run with `cargo test --release -p risex-views --test monitor_property -- --ignored`"]
+#[ignore = "20,000 cases: run with `cargo test --release -p risex-risk --test monitor_property -- --ignored`"]
 fn the_monitor_equals_the_full_pass_on_20000_random_histories() {
     runner(20_000);
 }

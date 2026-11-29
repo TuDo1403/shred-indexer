@@ -106,7 +106,7 @@ fn the_units_equal_the_full_pass_on_the_start_of_the_replay_with_thresholds() {
     replay(1, 2_500, 30, 5, true);
 }
 
-/// After every transaction. Slow: run with `cargo test --release -p risex-views --test monitor_replay -- --ignored`.
+/// After every transaction. Slow: run with `cargo test --release -p risex-risk --test monitor_replay -- --ignored`.
 #[test]
 #[ignore = "a full pass after every transaction of the fixture"]
 fn the_units_equal_the_full_pass_after_every_transaction() {

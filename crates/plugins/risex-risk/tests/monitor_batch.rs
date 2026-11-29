@@ -157,7 +157,7 @@ fn at_every_flush_the_shard_equals_the_full_pass_with_batches_of_1_8_and_32() {
 }
 
 #[test]
-#[ignore = "a full pass at every flush of the fixture: cargo test --release -p risex-views --test monitor_batch -- --ignored"]
+#[ignore = "a full pass at every flush of the fixture: cargo test --release -p risex-risk --test monitor_batch -- --ignored"]
 fn at_every_flush_of_the_whole_fixture_the_shard_equals_the_full_pass() {
     for batch in [1, 8, 32] {
         assert!(replay(batch, usize::MAX, 1) > 100);

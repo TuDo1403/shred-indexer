@@ -347,23 +347,41 @@ fn a_reader_whose_reopen_fails_keeps_only_the_directory_it_has() {
 }
 
 /// A reader's own `LOG` records every catch-up at the information level, the API refresher catches up every 2 s, and
-/// nothing rolls that file: the reader is told to log warnings only. `RocksDB` flushes its log at most every 5 s, so the
-/// catch-up that is read is the first one after that.
+/// nothing rolls that file: the reader is told to log warnings only. `RocksDB` flushes its log at most every 5 s, so
+/// the catch-up is made after that, and a control proves the log was flushed: a reader of the same store at `RocksDB`'s
+/// own level, caught up at the same moment, must show its line. Without the control an unflushed log would pass.
 #[test]
 fn a_reader_does_not_log_each_catch_up() {
+    let log_of = |dir: &std::path::Path| {
+        let own = std::fs::read_dir(dir)
+            .expect("dir")
+            .filter_map(Result::ok)
+            .find(|e| e.file_name().to_string_lossy().starts_with("secondary-"))
+            .map_or_else(|| dir.to_path_buf(), |e| e.path());
+        std::fs::read_to_string(own.join("LOG")).expect("LOG")
+    };
     let dir = tempfile::tempdir().expect("tempdir");
     let writer = Index::open(dir.path()).expect("open");
     let mut reader = Index::open_read_only(dir.path()).expect("reader");
+    let control_dir = tempfile::tempdir().expect("tempdir");
+    let mut options = rocksdb::Options::default();
+    options.set_max_open_files(-1);
+    let control =
+        rocksdb::DB::open_cf_as_secondary(&options, dir.path(), control_dir.path(), TABLES)
+            .expect("control");
     std::thread::sleep(std::time::Duration::from_millis(5_200));
     reader.refresh().expect("catch up");
-    let own = std::fs::read_dir(dir.path())
-        .expect("dir")
-        .filter_map(Result::ok)
-        .find(|e| e.file_name().to_string_lossy().starts_with("secondary-"))
-        .expect("the reader's directory");
-    let log = std::fs::read_to_string(own.path().join("LOG")).expect("LOG");
-    assert!(!log.contains("Last sequence is"), "{log}");
-    drop(writer);
+    control
+        .try_catch_up_with_primary()
+        .expect("control catch up");
+    let line = "Last sequence is";
+    assert!(
+        log_of(control_dir.path()).contains(line),
+        "the control's log was not flushed or does not say it: the test proves nothing"
+    );
+    let held = log_of(dir.path());
+    assert!(!held.contains(line), "{held}");
+    drop((writer, control));
 }
 
 /// A directory is a store a reader can open once its writer has created one, and not before.

@@ -160,17 +160,24 @@ fn held(source: &Source) -> Held {
 #[test]
 fn a_refreshed_set_holds_what_a_fresh_open_holds_after_a_seal_and_a_stop() {
     // A set's history takes a copy of the listing the set holds, and its stops are the ones the history loaded:
-    // what a segment sealed, and a stop recorded, between two refreshes show is what a fresh open shows.
+    // what a block appended and sealed, and a stop recorded, between two refreshes show is what a fresh open shows.
+    // The block is what a history over the previous listing would lack (a seal alone moves no range).
     let f = Fixture::new(false);
     let source = f.source();
     assert_eq!(held(&source).1, Some(OPEN));
 
+    f.append(OPEN.1 + 1);
     f.seal_open();
     source.refresh().unwrap();
     assert_eq!(held(&source), held(&f.source()));
     assert_eq!(
         held(&source),
-        (vec![(S1.0, OPEN.1)], None, vec![(ANCHOR, OPEN.1)], vec![])
+        (
+            vec![(S1.0, OPEN.1 + 1)],
+            None,
+            vec![(ANCHOR, OPEN.1 + 1)],
+            vec![]
+        )
     );
 
     rise_history::record_stop(f.path(), 123, "a reducer error").unwrap();
@@ -179,7 +186,7 @@ fn a_refreshed_set_holds_what_a_fresh_open_holds_after_a_seal_and_a_stop() {
     assert_eq!(
         held(&source),
         (
-            vec![(S1.0, OPEN.1)],
+            vec![(S1.0, OPEN.1 + 1)],
             None,
             vec![(ANCHOR, 122)],
             vec![(123, "a reducer error".to_owned())]

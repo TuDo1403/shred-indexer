@@ -169,11 +169,19 @@ where
     Ok(blocks)
 }
 
-/// The blocks the log lacks in the configured span, as listed now.
-fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
+/// The blocks the log lacks in the configured span, as listed now. `kept` is the listing of the pass before, or
+/// `None` at the first: a refresh of it reads the head of no segment it lists already, where a full open reads
+/// every one (a standing run lists after each segment it writes, and every `idle` when it has none to write).
+fn list<'c>(
+    config: &'c BackfillConfig,
+    kept: &mut Option<Reader>,
+) -> eyre::Result<Vec<(u64, u64, &'c Version)>> {
     // A sealed segment with a damaged head, or a head that names another range, is left out of the listing, and its
     // range is a gap here, which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
-    let (reader, damaged) = Reader::open_lenient(&config.log)?;
+    let (reader, damaged) = match kept {
+        Some(previous) => previous.refresh_lenient()?,
+        None => Reader::open_lenient(&config.log)?,
+    };
     for (_, path) in &damaged {
         warn!(
             path = %path.display(),
@@ -181,6 +189,7 @@ fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
         );
     }
     let coverage = reader.coverage();
+    *kept = Some(reader);
     // A segment left out as damaged still has the range its name claims, which is where a log that ends in one ends:
     // from the coverage alone the pass would find no gap above the last healthy segment. It is read from this
     // listing: a second listing could see a segment the live writer sealed since, which the coverage lacks, and the
@@ -231,8 +240,9 @@ where
     std::fs::create_dir_all(config.log.join(rise_log::SEGMENTS_DIR))
         .wrap_err_with(|| format!("creating {}", config.log.display()))?;
     let mut report = BackfillReport::default();
+    let mut kept = None;
     'passes: loop {
-        let pieces = list(config)?;
+        let pieces = list(config, &mut kept)?;
         let mut left = count(&pieces);
         let written = report.segments;
         for &(first, last, version) in &pieces {
@@ -292,7 +302,7 @@ where
             }
         }
     }
-    report.remaining_blocks = count(&list(config)?);
+    report.remaining_blocks = count(&list(config, &mut kept)?);
     report.seconds = began.elapsed().as_secs();
     Ok(report)
 }

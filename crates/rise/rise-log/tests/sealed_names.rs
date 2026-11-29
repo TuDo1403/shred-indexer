@@ -3,10 +3,7 @@
 
 mod common;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use common::{append, seal};
 use rise_log::{Misnamed, Reader, sealed_names, warn_misnamed};
@@ -172,10 +169,11 @@ fn the_names_the_writer_gives_are_listed() {
     }
 }
 
-/// A stray that no listing has met.
-fn nowhere(held: bool) -> Misnamed {
+/// A stray in `dir` that no listing has met. The memo is process-wide, and `cargo test` runs the tests of a binary
+/// in one process: each test passes a directory of its own, so no other test has said its path.
+fn nowhere(dir: &Path, held: bool) -> Misnamed {
     Misnamed {
-        path: PathBuf::from("/nowhere/segments/007-010.rxl"),
+        path: dir.join("segments/007-010.rxl"),
         right: "7-10.rxl".to_string(),
         held,
     }
@@ -184,17 +182,19 @@ fn nowhere(held: bool) -> Misnamed {
 /// `warn_misnamed` says each file once for the life of the process, and returns how many it said just now.
 #[test]
 fn a_file_is_said_once() {
-    assert_eq!(warn_misnamed("segments", &[nowhere(false)]), 1);
-    assert_eq!(warn_misnamed("segments", &[nowhere(false)]), 0);
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(warn_misnamed("segments", &[nowhere(dir.path(), false)]), 1);
+    assert_eq!(warn_misnamed("segments", &[nowhere(dir.path(), false)]), 0);
 }
 
 /// "Rename it" is right while the right name is not there. Once it is (a backfill wrote it), renaming the stray
 /// would replace that segment, and the advice is to remove the stray: said again, once.
 #[test]
 fn a_file_is_said_again_when_its_advice_changes() {
-    assert_eq!(warn_misnamed("segments", &[nowhere(false)]), 1);
-    assert_eq!(warn_misnamed("segments", &[nowhere(true)]), 1);
-    assert_eq!(warn_misnamed("segments", &[nowhere(true)]), 0);
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(warn_misnamed("segments", &[nowhere(dir.path(), false)]), 1);
+    assert_eq!(warn_misnamed("segments", &[nowhere(dir.path(), true)]), 1);
+    assert_eq!(warn_misnamed("segments", &[nowhere(dir.path(), true)]), 0);
 }
 
 /// The listing itself says what is misnamed, whoever lists the log: `open`, `refresh` (the API's every two

@@ -58,18 +58,13 @@ pub struct Reader {
     misnamed: Vec<Misnamed>,
 }
 
-/// Inclusive ranges of `segs`, merged where they touch, ascending.
+/// Inclusive ranges of `segs`, which ascend by first block, merged where they touch or overlap, ascending.
 fn merged<'a>(segs: impl Iterator<Item = &'a Seg>) -> Vec<(u64, u64)> {
-    merge_ascending(segs.map(|s| (s.first, s.last)))
-}
-
-/// `ranges`, which ascend by first block, merged where they touch or overlap.
-fn merge_ascending(ranges: impl Iterator<Item = (u64, u64)>) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
-    for (first, last) in ranges {
+    for s in segs {
         match out.last_mut() {
-            Some((_, end)) if first <= end.saturating_add(1) => *end = (*end).max(last),
-            _ => out.push((first, last)),
+            Some((_, end)) if s.first <= end.saturating_add(1) => *end = (*end).max(s.last),
+            _ => out.push((s.first, s.last)),
         }
     }
     out

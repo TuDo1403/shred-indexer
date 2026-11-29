@@ -440,10 +440,12 @@ stops on SIGTERM or Ctrl-C and exits 0.
 | `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
 | `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
 | `--timeout-secs` | 10 | a request over it is `504` |
-| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (the open segment is read in full each time) |
+| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (a refresh lists the open segment by its record frames: it reads 16 bytes of each record and hashes only the last record, and decodes nothing) |
 
 Resident memory is about the cache, plus `--heavy` times one segment's decompression and decoding (several hundred
-MB each), plus the open segment decoded once per refresh that changes it: size `--heavy` and `--cache-mb` to the host
+MB each), plus the open segment's blocks, decoded when a request first needs them (a page that reaches into the open
+segment, an address no sealed segment registers, or a hash the sealed segments do not hold) and kept, then read on from
+where they stopped when the segment has grown: size `--heavy` and `--cache-mb` to the host
 (`docs/audit/2026-11-account-history.md` has the measured figures).
 
 One request per endpoint (ids are a user id or an address; amounts above 2^53 are decimal strings):
@@ -460,9 +462,11 @@ curl -s 'localhost:8080/v1/state/accounts/1109?block=27060000&tx=40'            
 curl -s localhost:8080/openapi.json
 ```
 
-Every answer carries `as_of.block`, the newest block the log holds. A page also lists `covered` (the block ranges it is
-exact for) and `gaps` (blocks the log holds that neither the index nor the open segment answers for: the index builder
-is catching up, and transactions in them are missing from the timeline until it has).
+A page of an account's transactions carries `as_of.block`, the newest block the log holds (the open segment included),
+and lists `covered` (the block ranges it is exact for) and `gaps` (blocks the log holds that neither the index nor the
+open segment answers for: the index builder is catching up, and transactions in them are missing from the timeline
+until it has). A state answer's `as_of` is the point it is of, `{"block", "tx"}`, with `tx` null for the end of a block:
+not the head. A transaction answer (`/v1/txs/<hash>`) has no `as_of`. `/v1/status` gives the head as `head`.
 
 What each refusal means (every body is `{"error", "message", …}`):
 

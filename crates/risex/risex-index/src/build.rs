@@ -158,7 +158,7 @@ struct Pass<'a> {
     /// The sealed segments the event pass last listed.
     seen: Vec<(u64, u64)>,
     /// The listing the pass began with: the replays read the sealed segments it holds, and the history is
-    /// made from a refresh of it.
+    /// made from a copy of it.
     reader: &'a Reader,
     progress: &'a mut dyn FnMut(&Index),
 }
@@ -524,9 +524,9 @@ fn index_inexact(
     if pass.seen.is_empty() || !rise_history::anchors_dir(log).is_dir() {
         return Ok(());
     }
-    // The history takes a listing of its own, as the API's does (`Set::load`): a refresh of the pass's, which
-    // reads no head. Its anchors and stops are read from the directory now, as they are at every pass.
-    let history = risex_dapp::history::open_with(log, pass.reader.refresh()?)?;
+    // The history takes a copy of the pass's listing: no second look at the directory, and no head read. Its
+    // anchors and stops are read from the directory now, as they are at every pass.
+    let history = risex_dapp::history::open_with(log, pass.reader.clone())?;
     // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
     let sealed = merge(pass.seen.clone());
     let stop = pass.stop;

@@ -51,7 +51,7 @@ struct Seg {
 
 /// The segments of a log directory. Readers never write: the open segment is read up to its last whole
 /// record and is not repaired.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Reader {
     dir: PathBuf,
     segs: Vec<Seg>,

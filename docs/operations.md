@@ -78,8 +78,8 @@ reducers. Anchors in `log/` are read by any build of the same contracts tag and 
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a tracked
 contract, a tracked proxy upgraded to an implementation `config/versions.toml` does not list, a market grid the
-order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and the
-next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
+order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
+state's (the normal case), the next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
 nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log, an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
 the start, and park with the error as the reason: an exit would only be restarted into the same thing.
 
@@ -144,7 +144,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`); a full set (a start, a rebuild, after a drop) is a line for each unit not healthy with `"full":true`, or the one line `{"block","full":true,"shard","tx"}` when its worker has none, so that a reader can drop the units it held of that shard | with liquidation changes |
 | `log/segments/<first>-<last>.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written. A segment put back by hand keeps its name, `<first>-<last>.rxl` with no padding and no sign; a mis-named one (`007-010.rxl`, `+7-10.rxl`) is warned of and not read | see section 12 |
 | `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
-| `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block. An anchor put back by hand keeps its name, `<block>.snap` with no padding and no sign; a mis-named one (`007.snap`, `+7.snap`) is warned of and not read, and the ranges that start at that block have no start | one per start that registers |
+| `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block. An anchor put back by hand keeps its name, `<block>.snap` with no padding and no sign; a mis-named one (`007.snap`, `+7.snap`) is warned of and not read (when the anchor of that block is not listed too, the ranges that start at it have no start) | one per start that registers |
 | `log/LOCK`, `log/index/` | the writer's lock; the index store, if `shred-indexer index` is run | see section 12 |
 
 ## 5. The flags that matter
@@ -311,9 +311,10 @@ a segment range you keep starts from. **Never** remove segments the index or a q
 `<first>-<last>.rxl`, with no zero padding and no sign, and an anchor `<block>.snap` the same: a file that reads as a
 range or a block under another name (`007-010.rxl`, `007.snap`) is not read. Every command that lists the log or its
 anchors warns of it once, by path, with the right name and the directory (`segments` or `anchors`). The advice
-depends on what is beside it: when a file of the right name is listed too, the stray is not needed (the range or
-block is covered) and is to be removed; when it is not, what the stray holds is missing, and renaming it to the
-right name brings it back. Rename a stray only when no file has that name, since a rename replaces it.
+depends on what is beside it: when the listed segments already cover the range the stray claims (or the anchor of
+its block is listed), the stray is not needed and is to be removed; when they do not, what the stray holds is
+missing, and renaming it to the right name brings it back. A rename replaces a file of that name, so rename only
+after the warning says to.
 
 ## 13. Adding an environment
 

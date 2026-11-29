@@ -92,8 +92,9 @@ impl Coverage {
             Err(error) => return Err(error.into()),
         }
         anchors.sort_unstable();
-        // A file named for a block another way than the writer does is no anchor: every range that starts at that
-        // block loses its start. Said by the process once, however often the anchors are loaded.
+        // A file named for a block another way than the writer does is no anchor and is not read. If the anchor of
+        // that block is listed too, the stray is not needed; if not, the ranges that start at that block have no
+        // start. Said by the process once, however often the anchors are loaded.
         let misnamed: Vec<_> = strays
             .into_iter()
             .map(|(block, path)| Misnamed {

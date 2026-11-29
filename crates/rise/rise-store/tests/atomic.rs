@@ -39,3 +39,22 @@ fn a_write_makes_its_missing_directories() {
     write_atomic(&path, b"bytes").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"bytes");
 }
+
+/// A write that fails after it made its temporary file removes it: a writer that tries again at every interval
+/// (the periodic snapshots) would otherwise leave one file a try, and a full disk would fill the more. A directory
+/// already at the path makes the rename fail.
+#[test]
+fn a_failed_write_leaves_no_temporary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.snap");
+    std::fs::create_dir(&path).unwrap();
+    for _ in 0..3 {
+        write_atomic(&path, b"bytes").unwrap_err();
+    }
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.snap"]);
+}

@@ -132,7 +132,7 @@ static TMP_COUNT: AtomicU64 = AtomicU64::new(0);
 fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) -> io::Result<()> {
     let dir = parent_of(path);
     create_dir_all(dir)?;
-    let (mut file, tmp) = loop {
+    let (file, tmp) = loop {
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(format!(
             ".{}-{}.tmp",
@@ -146,14 +146,31 @@ fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) ->
         }
     };
     step("create");
+    if let Err(e) = fill(file, Path::new(&tmp), path, bytes, step) {
+        // Nothing else removes it, and the writers that retry at every interval would leave one a try on a disk that
+        // is the one failing.
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_dir(dir)?;
+    step("sync_dir");
+    Ok(())
+}
+
+/// What [`write_steps`] does to the temporary file `tmp` it made: the bytes, synced, renamed to `path`.
+fn fill(
+    mut file: File,
+    tmp: &Path,
+    path: &Path,
+    bytes: &[u8],
+    step: &mut dyn FnMut(&'static str),
+) -> io::Result<()> {
     file.write_all(bytes)?;
     step("write");
     file.sync_all()?;
     step("sync_file");
-    fs::rename(&tmp, path)?;
+    fs::rename(tmp, path)?;
     step("rename");
-    sync_dir(dir)?;
-    step("sync_dir");
     Ok(())
 }
 

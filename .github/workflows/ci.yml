@@ -7,6 +7,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The slowest of the last five runs took 46 minutes (jobs of runs 45583166360, 45579765493, 45544915368, 45542723214
+    # and 45423622385: 44, 45, 46, 34 and 35). The default is 360: a hang would hold the runner for six hours.
+    timeout-minutes: 90
     env:
       # Debug symbols buy nothing in CI and slow the build and the cache.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -104,6 +107,8 @@ jobs:
   gate:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # The same runs took 15 and 11 minutes.
+    timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:

@@ -26,9 +26,14 @@ pub fn snapshots_dir(dir: &Path) -> PathBuf {
     dir.join("snapshots")
 }
 
+/// The file name of the anchor of `block`.
+pub(crate) fn anchor_name(block: u64) -> String {
+    format!("{block}.snap")
+}
+
 /// The anchor of `block` in the log directory `dir`. Every reader and writer of an anchor names the file here.
 pub fn anchor_path(dir: &Path, block: u64) -> PathBuf {
-    anchors_dir(dir).join(format!("{block}.snap"))
+    anchors_dir(dir).join(anchor_name(block))
 }
 
 /// The block a file name is of, given the name without its suffix: only the number [`anchor_path`] and
@@ -43,6 +48,12 @@ fn canonical_block(stem: &str) -> Option<u64> {
 /// number written another way than [`anchor_path`] does).
 pub(crate) fn anchor_block(name: &str) -> Option<u64> {
     canonical_block(name.strip_suffix(".snap")?)
+}
+
+/// The block a `.snap` name reads as however its number is written (`007.snap` reads as 7): a file someone meant
+/// as that block's anchor, which is not one unless the name is [`anchor_name`]'s.
+pub(crate) fn claimed_anchor(name: &str) -> Option<u64> {
+    name.strip_suffix(".snap")?.parse().ok()
 }
 
 /// The history snapshot of `block` in the log directory `dir`. Every reader and writer of one names the file here.

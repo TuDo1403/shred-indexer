@@ -4,6 +4,7 @@
 use std::{fs, path::Path};
 
 use rise_history::{Coverage, StateRange, record_stop};
+use rise_log::{Misnamed, warn_misnamed};
 
 /// A log directory with empty files standing for the anchors: only their names are read.
 fn dir_with_anchors(anchors: &[u64]) -> tempfile::TempDir {
@@ -204,6 +205,37 @@ fn a_stray_anchor_name_that_parses_as_a_block_is_not_listed() {
             .state_ranges(&[(27_065_179, 27_065_200)])
             .is_empty()
     );
+}
+
+/// An anchor under a padded name is said, as a misnamed segment is, by the one place that lists the anchors, once
+/// per process (`Coverage::load` runs on every API refresh and every history opening). A said file is said already,
+/// so `warn_misnamed` of it returns 0; the advice is part of what was said: `007.snap` has block 7's anchor beside
+/// it, `+9.snap` has none.
+#[test]
+fn a_padded_anchor_is_said_by_the_load() {
+    let dir = dir_with_anchors(&[7]);
+    let said = |name: &str, right: &str, held: bool| Misnamed {
+        path: dir.path().join("anchors").join(name),
+        right: right.to_string(),
+        held,
+    };
+    for name in ["007.snap", "+9.snap"] {
+        fs::write(dir.path().join("anchors").join(name), b"").unwrap();
+    }
+    Coverage::load(dir.path()).unwrap();
+    let both = [
+        said("007.snap", "7.snap", true),
+        said("+9.snap", "9.snap", false),
+    ];
+    assert_eq!(warn_misnamed("anchors", &both), 0);
+    // The other advice was not said.
+    assert_eq!(
+        warn_misnamed("anchors", &[said("007.snap", "7.snap", false)]),
+        1
+    );
+    // Said once however often it is loaded: nothing new for a second load.
+    Coverage::load(dir.path()).unwrap();
+    assert_eq!(warn_misnamed("anchors", &both), 0);
 }
 
 /// The snapshot half of the rule above.

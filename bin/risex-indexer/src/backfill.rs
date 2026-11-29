@@ -6,7 +6,7 @@
 //! whole (temporary file, sync, rename), so stopping or killing the process at any moment leaves no partial
 //! segment and loses at most the piece in progress. A piece with any block that could not be fetched is not
 //! written at all and stays listed as missing; the next pass tries it again. A standing run lists the log
-//! again after every segment, so that the newest gap is always the next one.
+//! again after every segment (refreshing the listing it keeps), so that the newest gap is always the next one.
 
 use std::{
     future::Future,

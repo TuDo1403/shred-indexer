@@ -1,3 +1,8 @@
+//! Reading the blocks of a range from a [`Reader`]'s listing, one segment at a time.
+//!
+//! A sealed segment is read and decompressed whole, after its checksum. The open file is read a record at a time,
+//! each checked against its frame, since it can be 150 MB and a read may want one block.
+
 use std::{
     fs::File,
     os::unix::fs::FileExt,

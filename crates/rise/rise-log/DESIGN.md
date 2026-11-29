@@ -16,7 +16,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 | `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names |
 | `src/open.rs` | The open segment: `scan`, `frame_at` (a record's frame, read without the record), `OpenSegment::{open, append, seal}`; `write_segment`; the shared `compress` |
 | `src/writer.rs` | `WriterConfig`, `LogHandle`, `LogStats`, `spawn`, and the `Appender` that skips, rolls and counts |
-| `src/reader.rs` | `Reader` (listing, `refresh`, coverage, labels), the `Blocks` iterator, `sealed_names` (the ranges from file names alone, cheap to call often) |
+| `src/reader.rs`, `src/reader/blocks.rs` | `Reader` (listing, `refresh`, coverage, labels), `sealed_names` (the ranges from file names alone, cheap to call often); `blocks.rs`: the `Blocks` iterator |
 
 ## Invariants
 

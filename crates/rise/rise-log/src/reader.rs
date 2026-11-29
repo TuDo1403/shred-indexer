@@ -1,4 +1,4 @@
-//! Reading a log directory: which blocks it holds, and the blocks themselves.
+//! Reading a log directory: which blocks it holds. The blocks themselves are read in `blocks.rs`.
 
 use std::{
     collections::HashMap,

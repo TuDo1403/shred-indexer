@@ -132,6 +132,31 @@ fn a_misnamed_file_is_held_when_the_listed_segments_cover_its_range() {
     assert_eq!(got, want);
 }
 
+/// The open file's blocks are held too: a stray whose range lies inside them is to be removed, not renamed, and one
+/// that reaches past the open file's last block is not covered.
+#[test]
+fn a_misnamed_file_is_held_when_the_open_file_covers_its_range() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(append(dir.path(), 1, 10));
+    let segments = dir.path().join("segments");
+    for stray in ["01-05.rxl", "05-12.rxl"] {
+        fs::write(segments.join(stray), b"x").unwrap();
+    }
+    let reader = Reader::open(dir.path()).unwrap();
+    let got: Vec<_> = reader
+        .misnamed()
+        .iter()
+        .map(|m| (m.right.clone(), m.held))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("1-5.rxl".to_string(), true),
+            ("5-12.rxl".to_string(), false)
+        ]
+    );
+}
+
 /// A log whose files are all named as the writer names them reports none.
 #[test]
 fn a_log_without_misnamed_files_reports_none() {

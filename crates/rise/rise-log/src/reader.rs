@@ -33,8 +33,8 @@ type Named = (u64, u64);
 type Skipped = Vec<(Named, PathBuf)>;
 
 /// The sealed files of a directory as [`sealed_entries`] lists them: each name's range with its inode, and the
-/// misnamed files.
-type Entries = (Vec<(Named, u64)>, Vec<Misnamed>);
+/// range and path of each misnamed file.
+type Entries = (Vec<(Named, u64)>, Vec<(Named, PathBuf)>);
 
 /// One segment as listed: the range it holds and where.
 #[derive(Debug, Clone)]
@@ -90,8 +90,7 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
 
 /// [`sealed_names`] with each file's inode, which the directory entry carries: a name rewritten by a rename
 /// has another one, so a reader can tell a replaced file from the one it listed, at no syscall. Beside them,
-/// the files that read as a range but are not named for it, by path, each with whether the listed segments already
-/// cover the range it claims.
+/// the files that read as a range but are not named for it, each with the range it claims and its path.
 fn sealed_entries(dir: &Path) -> Result<Entries, LogError> {
     let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
         Ok(entries) => entries,
@@ -116,21 +115,22 @@ fn sealed_entries(dir: &Path) -> Result<Entries, LogError> {
         }
     }
     names.sort_unstable();
-    // A stray is held when the listed segments already cover the range it claims: a rename would add a second,
-    // overlapping segment (`0101-0200.rxl` beside `1-1000.rxl`), whose head every strict reader reads.
-    let covered = merge_ascending(names.iter().map(|&(named, _)| named));
-    let mut misnamed: Vec<_> = strays
+    strays.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+    Ok((names, strays))
+}
+
+/// The misnamed files of a listing, from the range and path of each and the ranges the listing `covered` (the open
+/// file's blocks too). A stray is held when they already cover the range it claims: a rename would add a second,
+/// overlapping segment (`0101-0200.rxl` beside `1-1000.rxl`), whose head every strict reader reads.
+fn misnamed_files(strays: Vec<(Named, PathBuf)>, covered: &[(u64, u64)]) -> Vec<Misnamed> {
+    strays
         .into_iter()
-        .map(|(claimed, path)| Misnamed {
+        .map(|((first, last), path)| Misnamed {
             path,
-            right: sealed_name(claimed.0, claimed.1),
-            held: covered
-                .iter()
-                .any(|&(first, last)| first <= claimed.0 && claimed.1 <= last),
+            right: sealed_name(first, last),
+            held: covered.iter().any(|&(a, b)| a <= first && last <= b),
         })
-        .collect();
-    misnamed.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    Ok((names, misnamed))
+        .collect()
 }
 
 /// The shortest header: the magic, format, chain, an empty label and no tracked contract.
@@ -269,9 +269,7 @@ impl Reader {
             .map(|s| ((s.first, s.last), s))
             .collect();
         let (mut segs, mut skipped) = (Vec::new(), Vec::new());
-        let (entries, misnamed) = sealed_entries(dir)?;
-        // Said here, whoever lists: the process says each file once, so a refresh every pass does not repeat it.
-        crate::warn_misnamed(crate::SEGMENTS_DIR, &misnamed);
+        let (entries, strays) = sealed_entries(dir)?;
         for (named, ino) in entries {
             if let Some(seg) = known.get(&named).filter(|s| s.ino == ino) {
                 segs.push((*seg).clone());
@@ -298,6 +296,9 @@ impl Reader {
             });
         }
         segs.sort_by_key(|s| (s.first, s.last));
+        let misnamed = misnamed_files(strays, &merged(segs.iter()));
+        // Said here, whoever lists: the process says each file once, so a refresh every pass does not repeat it.
+        crate::warn_misnamed(crate::SEGMENTS_DIR, &misnamed);
         let dir = dir.to_path_buf();
         Ok((
             Self {

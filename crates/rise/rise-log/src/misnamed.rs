@@ -20,9 +20,9 @@ pub struct Misnamed {
     pub path: PathBuf,
     /// The name the writer gives what the file claims to be.
     pub right: String,
-    /// Whether the listed files already cover what this one claims: the range of a segment (a rename would add a
-    /// second, overlapping segment, or replace the one of that name), the one block of an anchor (a rename would
-    /// replace it). The file is then to be removed, not renamed.
+    /// Whether the listed files already cover what this one claims: the range of a segment, in the sealed segments
+    /// and the open file's blocks (a rename would add a second, overlapping segment, or replace the one of that
+    /// name), the one block of an anchor (a rename would replace it). The file is then to be removed, not renamed.
     pub held: bool,
 }
 

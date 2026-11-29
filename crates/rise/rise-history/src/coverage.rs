@@ -82,9 +82,7 @@ impl Coverage {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        // `007.snap` and `+7.snap` both parse as 7: one anchor, not an inverted range.
         anchors.sort_unstable();
-        anchors.dedup();
         let path = coverage_path(dir);
         let mut stops = match fs::read(&path) {
             Ok(bytes) => {

@@ -171,16 +171,40 @@ fn concurrent_stops_are_all_kept() {
     assert_eq!(Coverage::load(dir.path()).unwrap().stops().len(), 100);
 }
 
-/// Two file names that parse as one block are one anchor.
+/// One rule for both kinds of file: an anchor or a snapshot is listed under the one name `anchor_path` or
+/// `snapshot_path` gives it. `007.snap` and `+7.snap` parse as 7 but are not block 7's anchor, so a caller that
+/// sizes or reads what is listed never looks for a file that is not there. (This case once asserted that
+/// `007.snap` beside `7.snap` was merged into one anchor; it now asserts that it is ignored.)
 #[test]
-fn two_names_for_one_anchor_are_one_anchor() {
-    let dir = dir_with_anchors(&[7]);
-    fs::write(dir.path().join("anchors/007.snap"), b"").unwrap();
-    assert_eq!(Coverage::load(dir.path()).unwrap().anchors(), [7]);
+fn a_stray_anchor_name_that_parses_as_a_block_is_not_listed() {
+    let dir = dir_with_anchors(&[7, 150]);
+    for name in [
+        "007.snap",
+        "+7.snap",
+        "x.snap",
+        "150.snap.tmp",
+        "150.snap.zst",
+    ] {
+        fs::write(dir.path().join("anchors").join(name), b"").unwrap();
+    }
+    let listed = Coverage::load(dir.path()).unwrap().anchors().to_vec();
+    assert_eq!(listed, [7, 150]);
+    for block in listed {
+        assert!(rise_history::anchor_path(dir.path(), block).exists());
+    }
+    let only_stray = tempfile::tempdir().unwrap();
+    fs::create_dir(only_stray.path().join("anchors")).unwrap();
+    fs::write(only_stray.path().join("anchors/0027065178.snap"), b"").unwrap();
+    let coverage = Coverage::load(only_stray.path()).unwrap();
+    assert!(coverage.anchors().is_empty());
+    assert!(
+        coverage
+            .state_ranges(&[(27_065_179, 27_065_200)])
+            .is_empty()
+    );
 }
 
-/// A snapshot is listed under the one name `snapshot_path` gives it: `007.snap.zst` and `+7.snap.zst` parse as 7
-/// but are not block 7's file, so a caller that sizes or reads what is listed never looks for a file that is not there.
+/// The snapshot half of the rule above.
 #[test]
 fn a_stray_snapshot_name_that_parses_as_a_block_is_not_listed() {
     let dir = tempfile::tempdir().unwrap();

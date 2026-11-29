@@ -31,10 +31,18 @@ pub fn anchor_path(dir: &Path, block: u64) -> PathBuf {
     anchors_dir(dir).join(format!("{block}.snap"))
 }
 
-/// The block an anchor's file name is of, `None` for any other name (a temporary file, a foreign one). Whatever
-/// parses as a number is one: `007.snap` and `+7.snap` too, which [`Coverage::load`] counts once.
+/// The block a file name is of, given the name without its suffix: only the number [`anchor_path`] and
+/// [`snapshot_path`] write. `007` and `+7` parse as 7 but are not the name of block 7's file, so a caller that
+/// sizes or reads what is listed never looks for a file that is not there.
+fn canonical_block(stem: &str) -> Option<u64> {
+    let block: u64 = stem.parse().ok()?;
+    (stem == block.to_string()).then_some(block)
+}
+
+/// The block an anchor's file name is of, `None` for any other name (a temporary file, a foreign one, a
+/// number written another way than [`anchor_path`] does).
 pub(crate) fn anchor_block(name: &str) -> Option<u64> {
-    name.strip_suffix(".snap")?.parse().ok()
+    canonical_block(name.strip_suffix(".snap")?)
 }
 
 /// The history snapshot of `block` in the log directory `dir`. Every reader and writer of one names the file here.
@@ -43,7 +51,7 @@ pub fn snapshot_path(dir: &Path, block: u64) -> PathBuf {
 }
 
 /// The blocks that have a history snapshot file in `dir`, ascending: the files are counted by name, not read. Only
-/// the name [`snapshot_path`] gives a block counts: `007.snap.zst` and `+7.snap.zst` parse as 7 but are not its file.
+/// the name [`snapshot_path`] gives a block counts.
 pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
     let Ok(entries) = fs::read_dir(snapshots_dir(dir)) else {
         return Vec::new();
@@ -51,9 +59,7 @@ pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
     let mut blocks: Vec<u64> = entries
         .filter_map(|entry| {
             let name = entry.ok()?.file_name();
-            let stem = name.to_str()?.strip_suffix(".snap.zst")?;
-            let block: u64 = stem.parse().ok()?;
-            (stem == block.to_string()).then_some(block)
+            canonical_block(name.to_str()?.strip_suffix(".snap.zst")?)
         })
         .collect();
     blocks.sort_unstable();

@@ -62,17 +62,34 @@ pub fn snapshot_path(dir: &Path, block: u64) -> PathBuf {
 }
 
 /// The blocks that have a history snapshot file in `dir`, ascending: the files are counted by name, not read. Only
-/// the name [`snapshot_path`] gives a block counts.
+/// the name [`snapshot_path`] gives a block counts. A snapshot only shortens a replay, so a directory or an entry that
+/// cannot be read is said and the rest listed, not an error; no directory is no snapshot, and not said.
 pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
-    let Ok(entries) = fs::read_dir(snapshots_dir(dir)) else {
-        return Vec::new();
+    let path = snapshots_dir(dir);
+    let entries = match fs::read_dir(&path) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                warn!(path = %path.display(), %error, "the history snapshots cannot be listed");
+            }
+            return Vec::new();
+        }
     };
-    let mut blocks: Vec<u64> = entries
-        .filter_map(|entry| {
-            let name = entry.ok()?.file_name();
-            canonical_block(name.to_str()?.strip_suffix(".snap.zst")?)
-        })
-        .collect();
+    let mut blocks = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => blocks.extend(
+                entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".snap.zst"))
+                    .and_then(canonical_block),
+            ),
+            Err(error) => {
+                warn!(path = %path.display(), %error, "a history snapshot entry cannot be read");
+            }
+        }
+    }
     blocks.sort_unstable();
     blocks
 }

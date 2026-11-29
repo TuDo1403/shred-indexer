@@ -1,12 +1,11 @@
 # risex-index: design
 
-A RocksDB store of lookups over the event log: an account's transactions, the candidate positions of a
-transaction hash, the positions the reducer could not make exact, and each account's and
-market's margin inputs after each transaction (so an account's state at a point is read, not replayed). A builder
-fills it from the sealed segments; everything in it is derived and can be rebuilt. It stores no events (a position
-points into the log), indexes no open segment, writes no segment, anchor or snapshot, and answers no range outside a
-table's coverage. One process writes (`Index::open`); any number read through `Index::open_read_only`, a RocksDB
-secondary in `<log>/index/secondary-<pid>-<n>`.
+A RocksDB store of lookups over the event log: an account's transactions, the candidate positions of a transaction hash,
+the positions the reducer could not make exact, and each account's and market's margin inputs after each transaction (so
+an account's state at a point is read, not replayed). A builder fills it from the sealed segments; everything in it is
+derived and can be rebuilt. It stores no events (a position points into the log), indexes no open segment, writes no
+segment, anchor or snapshot, and answers no range outside a table's coverage. One process writes (`Index::open`); any
+number read through `Index::open_read_only`, a RocksDB secondary in `<log>/index/secondary-<pid>-<n>`.
 
 ## Files
 
@@ -20,20 +19,21 @@ secondary in `<log>/index/secondary-<pid>-<n>`.
 
 ## Tables and the build
 
-Ten column families (`TABLES`): `acct` (user, block, tx: the account's log count, capped at 255), `addr`, `txh` (8
-bytes of the hash, block, tx), `pend` (an address with no user id yet waits here),
-`inex` (the reason, 1 `TakerFlip`, 2 `IsolatedMakerCredit`, 3 `RestingGap`, is in the key), `cov` (per table, the builder
-version and the covered ranges), and the history tables `hacc`, `hleg`, `hmkt`, `hblk`: an entity's value after a
-position, written only where it differs from the last, so its value at a point is the newest entry at or before it.
-The history tables share `inex`'s coverage, and each state range starts with every entity's value at its anchor
-(`tx = u16::MAX`), so a read takes a `since` position and treats an older entry as another range's.
+Ten column families (`TABLES`): `acct` (user, block, tx: the account's log count, capped at 255), `addr`, `txh` (8 bytes
+of the hash, block, tx), `pend` (an address with no user id yet waits here), `inex` (the reason, 1 `TakerFlip`, 2
+`IsolatedMakerCredit`, 3 `RestingGap`, is in the key), `cov` (per table, the builder version and the covered ranges),
+and the history tables `hacc`, `hleg`, `hmkt`, `hblk`: an entity's value after a position, written only where it differs
+from the last, so its value at a point is the newest entry at or before it. The history tables share `inex`'s coverage,
+and each state range starts with every entity's value at its anchor (`tx = u16::MAX`), so a read takes a `since`
+position and treats an older entry as another range's.
 
 Each pass: `drop_stale` drops tables of another `BUILDER_VERSION`; `seed_from_anchor` reads the newest anchor's registry
-into `addr`,; the log is listed once (a refresh of the kept listing; the first pass opens it whole); `index_sealed`
-writes the segments `acct` lacks, one atomic batch per part with its coverage, registrations first so pending entries
-move with them; `index_inexact` replays each state range from `History::state_at(from - 1)`, writing `inex` and the
-history tables in batches of 1,000 blocks, and at each batch refreshes the listing and indexes any segment sealed
-meanwhile first; then `progress` is called and `stop` looked at.
+into `addr`, once per anchor and handle (a conflicting user id is `RegistryConflict`, never a silent choice); the log is
+listed once (the first pass opens it whole, then it is refreshed); `index_sealed` writes the segments `acct` lacks, one
+atomic batch per part with its coverage, registrations first so pending entries move with them; `index_inexact` replays
+each state range from `History::state_at(from - 1)`, writing `inex` and the history tables in batches of 1,000 blocks.
+At each batch it refreshes the listing, compares its sealed segments with the last indexed and indexes any sealed
+meanwhile first, so the event index never waits for a long rebuild; then `progress` is called, `stop` looked at.
 
 ## Invariants
 

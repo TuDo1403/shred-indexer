@@ -21,7 +21,7 @@ use alloy::primitives::{Address, B256};
 use rise_log::Reader;
 use risex_dapp::{
     Risex,
-    history::{History, apply_block_observed},
+    history::{History, InexactAt, apply_block_observed},
 };
 use serde::Serialize;
 
@@ -579,6 +579,18 @@ fn index_inexact(
     Ok(())
 }
 
+/// The mark that the reducer's report `at` makes in block `number`.
+fn mark_of(at: &InexactAt, number: u32) -> Result<InexactMark, IndexError> {
+    let tx =
+        u16::try_from(at.tx_index).map_err(|_| IndexError::Overflow("transactions in a block"))?;
+    Ok(InexactMark {
+        user: at.user,
+        pos: Pos { block: number, tx },
+        market: at.market,
+        reason: at.why,
+    })
+}
+
 /// Blocks of `inex` coverage written at once.
 const INEX_BATCH: u64 = 1_000;
 
@@ -657,14 +669,7 @@ fn replay_inexact(
         recorder.commit(&mut batch)?;
         batch.header(number, &block.hash, block.timestamp);
         for at in &reported.inexact {
-            let tx = u16::try_from(at.tx_index)
-                .map_err(|_| IndexError::Overflow("transactions in a block"))?;
-            batch.inex(InexactMark {
-                user: at.user,
-                pos: Pos { block: number, tx },
-                market: at.market,
-                reason: at.why,
-            });
+            batch.inex(mark_of(at, number)?);
             marks += 1;
         }
         report.inexact_blocks += 1;
@@ -713,4 +718,43 @@ fn finish_replay(
         millis = started.elapsed().as_millis() as u64,
         "indexed inexact positions"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use risex_state::reduce::Inexact;
+
+    use super::*;
+
+    /// Whatever reason the replay reports is the one stored for the position and read back: the reducer's tests
+    /// produce each reason, and this follows a report of each through the write the replay makes.
+    #[test]
+    fn every_reason_the_replay_reports_is_stored_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Index::open(dir.path()).unwrap();
+        let reasons = [
+            Inexact::TakerFlip,
+            Inexact::IsolatedMakerCredit,
+            Inexact::RestingGap,
+        ];
+        let mut batch = index.batch();
+        for (tx_index, why) in (0..).zip(reasons) {
+            let at = InexactAt {
+                tx_index,
+                market: 1,
+                user: 7,
+                why,
+            };
+            batch.inex(mark_of(&at, 5).unwrap());
+        }
+        index.write(batch, &[(Table::Inex, 5, 5)]).unwrap();
+        let read: Vec<_> = index
+            .inexact(7, 5, 5)
+            .unwrap()
+            .iter()
+            .map(|m| (m.pos.tx, m.reason))
+            .collect();
+        assert_eq!(read, [(0, reasons[0]), (1, reasons[1]), (2, reasons[2])]);
+    }
 }

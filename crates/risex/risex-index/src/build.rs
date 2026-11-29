@@ -129,6 +129,7 @@ pub fn build_index_with(
             stop,
             seen: sealed,
             reader,
+            latest: None,
             progress: &mut *progress,
         };
         // A failure here (an unreadable anchor, a reducer error on the way to a block) must not stop the other
@@ -160,7 +161,33 @@ struct Pass<'a> {
     /// The listing the pass began with: the replays read the sealed segments it holds, and the history is
     /// made from a copy of it.
     reader: &'a Reader,
+    /// The listing the replay's last catch-up made, which the next one refreshes in the place of `reader`.
+    latest: Option<Reader>,
     progress: &'a mut dyn FnMut(&Index),
+}
+
+impl Pass<'_> {
+    /// The event index of the segments sealed since the pass began, between two batches of a replay: refreshes the
+    /// latest listing, and when its sealed segments are not the ones last indexed, indexes them. Returns the blocks
+    /// it indexed then. `seen` is the list it read itself.
+    fn catch_up(
+        &mut self,
+        index: &Index,
+        report: &mut BuildReport,
+    ) -> Result<Option<u64>, InexactError> {
+        let last = self.latest.as_ref().unwrap_or(self.reader);
+        let now = last
+            .refresh()
+            .map_err(|e| InexactError::EventPass(e.into()))?;
+        let new = now.sealed() != self.seen;
+        let before = report.blocks;
+        if new {
+            self.seen =
+                index_sealed(index, &now, self.stop, report).map_err(InexactError::EventPass)?;
+        }
+        self.latest = Some(now);
+        Ok(new.then(|| report.blocks - before))
+    }
 }
 
 /// The log as it is now, for one pass. The first pass opens it whole, which reads the head of every sealed
@@ -658,17 +685,11 @@ fn replay_inexact(
             // wait for a rebuild that can take an hour. A segment sealed while this catch-up runs is caught
             // at the next batch: `seen` is the list the catch-up itself read. The order is fixed, so that
             // a stop is always followed by the return, never by another batch.
-            let now = reader
-                .refresh()
-                .map_err(|e| InexactError::EventPass(e.into()))?;
-            if now.sealed() != pass.seen {
-                let before = report.blocks;
-                pass.seen = index_sealed(index, &now, pass.stop, report)
-                    .map_err(InexactError::EventPass)?;
+            if let Some(indexed) = pass.catch_up(index, report)? {
                 tracing::info!(
                     from,
                     through = block.number,
-                    indexed = report.blocks - before,
+                    indexed,
                     "the replay pass gave way to newly sealed segments"
                 );
             }

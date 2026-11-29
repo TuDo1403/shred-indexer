@@ -248,6 +248,8 @@ impl Reader {
             .collect();
         let (mut segs, mut skipped) = (Vec::new(), Vec::new());
         let (entries, misnamed) = sealed_entries(dir)?;
+        // Said here, whoever lists: the process says each file once, so a refresh every pass does not repeat it.
+        crate::warn_misnamed(&misnamed);
         for (named, ino) in entries {
             if let Some(seg) = known.get(&named).filter(|s| s.ino == ino) {
                 segs.push((*seg).clone());

@@ -146,7 +146,6 @@ pub(crate) fn gaps(coverage: &[(u64, u64)]) -> Vec<(u64, u64)> {
 /// Runs `log stat`.
 pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
     let reader = Reader::open(&args.log)?;
-    rise_log::warn_misnamed(reader.misnamed());
     let mut report = StatReport {
         coverage: reader.coverage(),
         misnamed: reader

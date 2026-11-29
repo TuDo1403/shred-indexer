@@ -96,13 +96,6 @@ impl<D: Dapp> History<D> {
         })
     }
 
-    /// The files of `segments/` that read as a range but are not named for it, as the log was listed when this was
-    /// opened (see [`Reader::misnamed`]): the caller that opens the log once passes them to
-    /// [`rise_log::warn_misnamed`].
-    pub fn misnamed(&self) -> &[(PathBuf, String)] {
-        self.reader.misnamed()
-    }
-
     /// The stops recorded for the log directory as it was opened, ascending by block.
     pub fn stops(&self) -> &[Stop] {
         self.coverage.stops()

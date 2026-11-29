@@ -20,11 +20,13 @@ pub const SEGMENTS_DIR: &str = "segments";
 pub const OPEN_FILE: &str = "open.rxl";
 
 /// Says of each file in `files` (what [`Reader::misnamed`] returns) that it reads as a range but is not named for
-/// it, so it is not a segment and its blocks are missing. Each file is said once for the life of the process,
-/// whoever lists the log and however often, so a loop that lists it again (the index builder every pass, a
-/// backfill's passes) says it on its first pass and a start that said it already is not echoed. Returns how many
-/// files it said just now.
+/// it, so it is not a segment and its blocks are missing. Every listing of the log calls it with what it found, so
+/// no opener has to; each file is said once for the life of the process, however often the log is listed (an API
+/// refresh every two seconds, an index builder's pass every minute). Returns how many files it said just now.
 pub fn warn_misnamed(files: &[(PathBuf, String)]) -> usize {
+    if files.is_empty() {
+        return 0;
+    }
     static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
     let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
     let mut new = 0;

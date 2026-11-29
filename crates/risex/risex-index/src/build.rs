@@ -170,10 +170,7 @@ fn index_sealed(
                 return Ok(sealed);
             }
             if reader.is_none() {
-                let opened = Reader::open(log)?;
-                // Said on the first pass only: `warn_misnamed` says each file once for the process.
-                rise_log::warn_misnamed(opened.misnamed());
-                reader = Some(opened);
+                reader = Some(Reader::open(log)?);
             }
             if let Some(reader) = &reader {
                 index_range(index, reader, from, to, report)?;
@@ -511,7 +508,6 @@ fn index_inexact(
         return Ok(());
     }
     let history = risex_dapp::history::open(log)?;
-    rise_log::warn_misnamed(history.misnamed());
     // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
     let sealed = merge(pass.seen.clone());
     let stop = pass.stop;

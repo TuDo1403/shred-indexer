@@ -167,7 +167,6 @@ fn registry(
 
 fn scan(log: &Path, ranges: &[(u64, u64)]) -> eyre::Result<Scan> {
     let reader = Reader::open(log)?;
-    rise_log::warn_misnamed(reader.misnamed());
     let (users, conflicts) = registry(log, &reader, ranges)?;
     let mut s = Scan {
         users,
@@ -381,7 +380,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         want_hash.insert(Pos { block, tx }, ());
     }
     let reader = Reader::open(&args.log)?;
-    rise_log::warn_misnamed(reader.misnamed());
     for &(from, to) in &ranges {
         for block in reader.blocks(from, to) {
             let block = block?;

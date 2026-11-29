@@ -3,7 +3,10 @@
 
 mod common;
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use common::{append, seal};
 use rise_log::{Reader, sealed_names};
@@ -158,28 +161,37 @@ fn the_names_the_writer_gives_are_listed() {
     }
 }
 
-/// `warn_misnamed` says each misnamed file once for the life of the process, whoever lists the log and however
-/// often (an index builder lists it again every pass): the files it said just now are its return value.
+/// `warn_misnamed` says each file once for the life of the process, and returns how many it said just now.
 #[test]
-fn a_misnamed_file_is_warned_of_once_however_often_the_log_is_opened() {
+fn a_file_is_said_once() {
+    let nowhere = [(
+        PathBuf::from("/nowhere/segments/007-010.rxl"),
+        "7-10.rxl".to_string(),
+    )];
+    assert_eq!(rise_log::warn_misnamed(&nowhere), 1);
+    assert_eq!(rise_log::warn_misnamed(&nowhere), 0);
+}
+
+/// The listing itself says what is misnamed, whoever lists the log: `open`, `refresh` (the API's every two
+/// seconds, the index builder's every pass) and `open_lenient`. A file the listing said is said already, so
+/// `warn_misnamed` of it returns 0.
+#[test]
+fn the_listing_says_each_misnamed_file() {
     let dir = tempfile::tempdir().unwrap();
     seal(dir.path(), 1, 5);
     write_strays(dir.path());
     let reader = Reader::open(dir.path()).unwrap();
-    assert_eq!(rise_log::warn_misnamed(reader.misnamed()), STRAYS.len());
-    assert_eq!(rise_log::warn_misnamed(reader.misnamed()), 0);
-    assert_eq!(
-        rise_log::warn_misnamed(reader.refresh().unwrap().misnamed()),
-        0
-    );
-    assert_eq!(
-        rise_log::warn_misnamed(Reader::open_lenient(dir.path()).unwrap().0.misnamed()),
-        0
-    );
-    // A file that was not there at the first pass is new.
+    assert_eq!(rise_log::warn_misnamed(reader.misnamed()), 0, "open");
+    // A file that was not there at the first listing is said by the listing that finds it.
     fs::write(dir.path().join("segments/02-03.rxl"), b"x").unwrap();
+    let refreshed = reader.refresh().unwrap();
+    assert_eq!(refreshed.misnamed().len(), STRAYS.len() + 1);
+    assert_eq!(rise_log::warn_misnamed(refreshed.misnamed()), 0, "refresh");
+    fs::write(dir.path().join("segments/04-05.rxl"), b"x").unwrap();
+    let (lenient, _) = Reader::open_lenient(dir.path()).unwrap();
     assert_eq!(
-        rise_log::warn_misnamed(Reader::open(dir.path()).unwrap().misnamed()),
-        1
+        rise_log::warn_misnamed(lenient.misnamed()),
+        0,
+        "open_lenient"
     );
 }

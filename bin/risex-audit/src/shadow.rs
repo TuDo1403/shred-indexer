@@ -117,15 +117,6 @@ impl Blocks<'_> {
     }
 }
 
-/// The reader of the log `log`, saying once of each file of `segments/` that is not a segment though its name
-/// reads as a range.
-fn open_log(log: &std::path::Path) -> eyre::Result<Reader> {
-    let reader =
-        Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
-    rise_log::warn_misnamed(reader.misnamed());
-    Ok(reader)
-}
-
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (header, state) = rise_store::read::<risex_state::state::State>(
@@ -148,7 +139,8 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let mut blocks = match (&args.dir, &args.log) {
         (Some(dir), None) => Blocks::Files(FileSource::new(dir)),
         (None, Some(log)) => {
-            reader = open_log(log)?;
+            reader =
+                Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
             Blocks::Log(reader.blocks(args.from, args.to))
         }
         _ => bail!("give --dir or --log, not both"),

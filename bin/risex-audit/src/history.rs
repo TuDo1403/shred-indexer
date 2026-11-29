@@ -92,9 +92,7 @@ pub struct SnapshotsReport {
 pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
     let _live = live_lock(&args.log)?;
     let began = Instant::now();
-    let history = risex_dapp::history::open(&args.log)?;
-    rise_log::warn_misnamed(history.misnamed());
-    let written = history.fill_snapshots(args.every)?;
+    let written = risex_dapp::history::open(&args.log)?.fill_snapshots(args.every)?;
     Ok(SnapshotsReport {
         written,
         millis: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -138,7 +136,6 @@ pub struct StateAtReport {
 /// Runs `history state-at`.
 pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
     let history = risex_dapp::history::open(&args.log)?;
-    rise_log::warn_misnamed(history.misnamed());
     let began = Instant::now();
     let at = history.state_at(args.block, args.tx)?;
     let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -200,9 +197,7 @@ pub struct StatusReport {
 
 /// Runs `history status`.
 pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
-    let reader = Reader::open(&args.log)?;
-    rise_log::warn_misnamed(reader.misnamed());
-    let log_coverage = reader.coverage();
+    let log_coverage = Reader::open(&args.log)?.coverage();
     let coverage = Coverage::load(&args.log)?;
     let blocks = snapshot_blocks(&args.log);
     let snapshot_bytes = blocks

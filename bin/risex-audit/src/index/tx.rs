@@ -38,7 +38,6 @@ pub fn tx(args: &TxArgs) -> eyre::Result<TxReport> {
     let index = open(&args.log)?;
     let candidates = index.tx_candidates(args.hash)?;
     let reader = Reader::open(&args.log)?;
-    rise_log::warn_misnamed(reader.misnamed());
     let mut found = None;
     for pos in &candidates {
         let block = u64::from(pos.block);

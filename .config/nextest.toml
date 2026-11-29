@@ -1,0 +1,6 @@
+# A test that waits for ever ends no run and gives no result, so every test has a limit: nextest reports a test
+# slow after 60 s and ends it, as a failure, after five periods (300 s). The slowest test of the suite takes about
+# 100 s on a loaded laptop (stored_view_equals_replayed_view, a_batch_of_one_publishes_every_transaction), so no
+# test that passes needs an override.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }

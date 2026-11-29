@@ -103,4 +103,67 @@ fn log_stat_does_not_count_a_name_the_writer_does_not_give() {
     .unwrap();
     assert_eq!(report.coverage, [(26_946_853, 26_946_952)]);
     assert_eq!((report.segments, report.blocks), (1, 100));
+    let size = std::fs::metadata(kept).unwrap().len();
+    assert_eq!((report.bytes, report.bytes_per_block), (size, size / 100));
+}
+
+/// A padded copy alone is no segment: `segments`, `blocks` and `bytes` are all 0, not the copy's size.
+#[test]
+fn log_stat_of_a_stray_name_alone_counts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let segments = dir.path().join("segments");
+    std::fs::create_dir(&segments).unwrap();
+    let kept = "../../fixtures/replay/segments/26946853-26946952.rxl";
+    std::fs::copy(kept, segments.join("026946853-26946952.rxl")).unwrap();
+    let report = stat(&StatArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    assert_eq!(
+        (
+            report.segments,
+            report.blocks,
+            report.bytes,
+            report.bytes_per_block
+        ),
+        (0, 0, 0, 0)
+    );
+}
+
+/// A log with an open file and no `segments` directory has no sealed segment, as `Reader::open` reads it.
+#[test]
+fn log_stat_of_a_log_without_a_segments_directory_counts_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = rise_log::Meta {
+        chain_id: 1,
+        contracts: "v".into(),
+        tracked: Vec::new(),
+    };
+    let mut open = rise_log::OpenSegment::open(dir.path(), &meta).unwrap();
+    open.append(&rise_log::LoggedBlock {
+        number: 7,
+        hash: B256::ZERO,
+        timestamp: 0,
+        txs: Vec::new(),
+    })
+    .unwrap();
+    drop(open);
+    // `OpenSegment::open` makes the directory; a log copied without it has none.
+    let _ = std::fs::remove_dir(dir.path().join("segments"));
+    let report = stat(&StatArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    let size = std::fs::metadata(dir.path().join("open.rxl"))
+        .unwrap()
+        .len();
+    assert_eq!(
+        (
+            report.segments,
+            report.open_segment,
+            report.blocks,
+            report.bytes
+        ),
+        (0, true, 1, size)
+    );
 }

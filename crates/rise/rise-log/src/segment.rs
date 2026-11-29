@@ -99,8 +99,8 @@ fn no_block_after_the_last(last: u64) -> Result<(), LogError> {
     Ok(())
 }
 
-/// `<first>-<last>.rxl`
-pub(crate) fn sealed_name(first: u64, last: u64) -> String {
+/// `<first>-<last>.rxl`: the one name a sealed segment of that range is kept under, and the only one the readers list.
+pub fn sealed_name(first: u64, last: u64) -> String {
     format!("{first}-{last}.rxl")
 }
 

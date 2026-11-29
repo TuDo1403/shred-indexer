@@ -24,7 +24,7 @@ mod writer;
 pub use open::{OpenSegment, write_segment};
 pub use reader::{Blocks, Reader, sealed_names};
 pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
-pub use segment::Meta;
+pub use segment::{Meta, sealed_name};
 #[doc(hidden)]
 pub use writer::spawn_with;
 pub use writer::{DEFAULT_LEVEL, LogHandle, LogStats, WriterConfig, spawn};

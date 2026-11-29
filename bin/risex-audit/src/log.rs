@@ -1,12 +1,9 @@
 //! The `log` commands: pack recorded blocks into an event log, and report what a log holds.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
 use eyre::WrapErr;
-use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode};
+use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode, sealed_name};
 use rise_source::{BlockSource, FileSource};
 use risex_config::{Emitters, Versions};
 use serde::Serialize;
@@ -122,7 +119,7 @@ pub struct StatReport {
     pub segments: u64,
     /// Whether an open segment is there.
     pub open_segment: bool,
-    /// Bytes of segment files on disk.
+    /// Bytes of the sealed segments listed and of the open file.
     pub bytes: u64,
     /// Blocks held.
     pub blocks: u64,
@@ -134,18 +131,6 @@ pub struct StatReport {
     pub logs: u64,
     /// Time to read and decode every block, milliseconds.
     pub read_millis: u64,
-}
-
-/// The bytes of every file in `dir` whose name ends in `.rxl`, whatever the rest of the name.
-fn rxl_bytes(dir: &Path) -> eyre::Result<u64> {
-    let mut bytes = 0;
-    for entry in std::fs::read_dir(dir).wrap_err_with(|| format!("reading {}", dir.display()))? {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().ends_with(".rxl") {
-            bytes += entry.metadata()?.len();
-        }
-    }
-    Ok(bytes)
 }
 
 /// The blocks missing between the ranges of `coverage`, ascending, as `(first, last)`.
@@ -164,8 +149,19 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
         ..StatReport::default()
     };
     report.gaps = gaps(&report.coverage);
-    report.segments = reader.sealed().len() as u64;
-    report.bytes = rxl_bytes(&args.log.join(rise_log::SEGMENTS_DIR))?;
+    // The sealed segments are the ones the reader lists, `segments` and `bytes` alike: another file in the
+    // directory, whatever its name, is not counted.
+    let sealed = reader.sealed();
+    report.segments = sealed.len() as u64;
+    for &(first, last) in &sealed {
+        let path = args
+            .log
+            .join(rise_log::SEGMENTS_DIR)
+            .join(sealed_name(first, last));
+        report.bytes += std::fs::metadata(&path)
+            .wrap_err_with(|| format!("reading {}", path.display()))?
+            .len();
+    }
     if let Ok(open) = std::fs::metadata(args.log.join(rise_log::OPEN_FILE)) {
         report.open_segment = true;
         report.bytes += open.len();

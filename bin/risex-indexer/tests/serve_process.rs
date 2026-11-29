@@ -9,8 +9,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod common;
-
 use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
@@ -24,7 +22,7 @@ use rise_engine::{
     service::{Service, ServicePhase},
     status::{HealthLimits, Status, Ticked},
 };
-use rise_log::{LoggedBlock, Meta, OpenSegment};
+use rise_log::{LoggedBlock, Meta, OpenSegment, SEGMENTS_DIR};
 use rise_source::shred::StreamStats;
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
@@ -370,15 +368,17 @@ async fn the_history_port_says_starting_until_the_index_exists() {
     history.stop(Duration::from_secs(10)).await;
 }
 
-/// While the index directory exists and the log has no segment yet (the `index` container makes the first at once,
-/// and an import takes minutes), the history service waits quietly: it does not try to open a log that is not
-/// there twice a second.
+/// While the index is a directory and not yet a store (the `index` container makes it at once, and the builder fills it
+/// later), the history service looks every half second and opens nothing: the log is open within half a second of the
+/// store appearing. A service that had tried to open the log in the meantime would be in a wait that doubled (the
+/// opens at 0, 0.5, 1.5 and 3.5 s, and the next at 7.5 s), and would answer `503 starting` for seconds more.
 #[tokio::test(flavor = "current_thread")]
-async fn the_history_service_waits_quietly_for_a_segment() {
+async fn the_history_service_waits_for_the_index_to_be_a_store() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(INDEX_DIR)).unwrap();
-    let (captured, _guard) = common::capture();
+    std::fs::create_dir_all(dir.path().join(SEGMENTS_DIR)).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
     let history = spawn_history(
         listener,
         dir.path().to_owned(),
@@ -386,11 +386,18 @@ async fn the_history_service_waits_quietly_for_a_segment() {
         ApiConfig::default(),
         Duration::from_millis(50),
     );
-    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    tokio::time::sleep(Duration::from_millis(3_600)).await;
+    let (_, body) = get(addr, "/v1/status").await;
+    assert!(body.starts_with("starting"), "{body}");
+    let _index = Index::open(&dir.path().join(INDEX_DIR)).unwrap();
+    let until = Instant::now() + Duration::from_millis(2_500);
+    loop {
+        let (status, body) = get(addr, "/v1/status").await;
+        if !body.starts_with("starting") {
+            break;
+        }
+        assert!(Instant::now() < until, "still {status}: {body}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     history.stop(Duration::from_secs(5)).await;
-    assert!(
-        !captured.log().contains("cannot open"),
-        "{}",
-        captured.log()
-    );
 }

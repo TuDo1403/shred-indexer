@@ -1,6 +1,6 @@
 //! What `serve` runs beside the run: the index builder on a thread of its own and the account history service on
 //! a task. Neither can end the process: a builder pass that fails (or panics) is logged and counted and tried
-//! again at the next pass, and the history service answers `503 starting` until the index it reads exists.
+//! again at the next pass, and the history service answers `503 starting` until it has opened the log.
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -155,7 +155,7 @@ pub struct HistoryService {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// What the history port answers until its index exists.
+/// What the history port answers until the log is open.
 fn starting() -> Reply {
     Reply {
         code: "503 Service Unavailable",
@@ -166,8 +166,9 @@ fn starting() -> Reply {
 }
 
 /// Starts the history service on `listener`, bound by the caller so that the port is taken at the start of the
-/// process: until `<log>/index` exists every request is `503 starting`; then the service opens the log, its
-/// index and its state engine read-only, as `shred-indexer api` does, and answers.
+/// process: until the service has opened the log, its index and its state engine read-only, as `shred-indexer api`
+/// does, every request is `503 starting`. It looks every half second for an index that is a store and a log with its
+/// segments, and opens only then (a failed open waits longer each time).
 pub fn spawn_history(
     listener: TcpListener,
     log: PathBuf,
@@ -210,7 +211,7 @@ pub fn spawn_history(
     HistoryService { stop, task }
 }
 
-/// Waits for `<log>/index`, opens the source into `slot` and starts its refresher; `None` if told to stop first.
+/// Waits for the log to be [`ready`], opens the source into `slot` and starts its refresher; `None` if told to stop first.
 async fn open_when_ready(
     log: &Path,
     limits: Limits,
@@ -220,9 +221,7 @@ async fn open_when_ready(
 ) -> Option<(Arc<AtomicBool>, JoinHandle<()>)> {
     let dir = log.to_owned();
     let source = retry_open(
-        // The index directory can exist long before the log does (the `index` container makes it at once, an import
-        // takes minutes): opening a log with no segment fails, so wait for the first as the builder does.
-        || log.join(INDEX_DIR).is_dir() && log.join(SEGMENTS_DIR).is_dir(),
+        || ready(log),
         move || Source::open(&dir, limits.clone()).map_err(|error| error.to_string()),
         |error| {
             warn!(%error, "the history service cannot open the log yet; retrying, up to {} s apart", LONGEST_WAIT.as_secs());
@@ -242,6 +241,15 @@ async fn open_when_ready(
     let _ = slot.set(source);
     info!(log = %log.display(), "the account history service is serving");
     Some((done, thread))
+}
+
+/// Whether the log is worth opening now, by two stats and nothing listed or read (it runs every half second until it
+/// says yes). The index must be a store: the `index` container makes the directory at once and the builder fills it
+/// later, and `Index::open_read_only`, the first thing `Source::open` does, fails without the `IDENTITY` file that
+/// `RocksDB` writes as it creates one. The log must have its segments directory, as the builder waits for it too: an
+/// import takes minutes to write the first segment, and a service opened before it would answer from an empty log.
+fn ready(log: &Path) -> bool {
+    log.join(INDEX_DIR).join("IDENTITY").is_file() && log.join(SEGMENTS_DIR).is_dir()
 }
 
 /// The wait after a failed open starts at this and doubles up to [`LONGEST_WAIT`]; the wait for a log that is not
@@ -317,6 +325,23 @@ mod tests {
         }
     }
 
+    /// The check is made on two paths: a log is not ready while its index is a directory and not yet a store, and a
+    /// store is not enough without the segments directory.
+    #[test]
+    fn a_log_is_ready_when_its_index_is_a_store_and_it_has_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path();
+        assert!(!ready(log));
+        std::fs::create_dir_all(log.join(INDEX_DIR)).unwrap();
+        std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
+        assert!(!ready(log), "an index directory that is not a store");
+        std::fs::remove_dir(log.join(SEGMENTS_DIR)).unwrap();
+        std::fs::write(log.join(INDEX_DIR).join("IDENTITY"), b"a store").unwrap();
+        assert!(!ready(log), "a store and no segments directory");
+        std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
+        assert!(ready(log));
+    }
+
     /// What `retry_open` reports, as the test reads it.
     type Said = Arc<Mutex<Vec<String>>>;
 
@@ -358,6 +383,29 @@ mod tests {
             *reported.lock().unwrap(),
             ["damaged head", "damaged open file"]
         );
+    }
+
+    /// A log that is not ready is looked at every half second, for as long as it is not, and never opened: the
+    /// wait does not grow, so an index that becomes readable is opened within half a second.
+    #[tokio::test(start_paused = true)]
+    async fn a_log_that_is_not_ready_is_looked_at_every_half_second_and_never_opened() {
+        let (looks, opens) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+        let (stop, mut stopped) = watch::channel(false);
+        let (seen, tried) = (Arc::clone(&looks), failing(&opens));
+        let task = tokio::spawn(async move {
+            let ready = || seen.fetch_add(1, Ordering::Relaxed) >= 240;
+            retry_open(ready, tried, |_| {}, &mut stopped).await
+        });
+        // Looks at 0, 0.5, ... 119 s are 239, and no open among them.
+        tokio::time::sleep(Duration::from_millis(119_100)).await;
+        assert_eq!(looks.load(Ordering::Relaxed), 239);
+        assert_eq!(opens.load(Ordering::Relaxed), 0);
+        // The log is ready at the look at 120 s: opened at once, not up to a minute later.
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+        assert_eq!(looks.load(Ordering::Relaxed), 241);
+        assert_eq!(opens.load(Ordering::Relaxed), 1);
+        let _ = stop.send(true);
+        assert!(task.await.unwrap().is_none());
     }
 
     /// While the log is not ready nothing is opened, and the wait and the last error start again: a log that

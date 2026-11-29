@@ -9,7 +9,7 @@ use std::{
 };
 
 use common::{append, seal};
-use rise_log::{Reader, sealed_names};
+use rise_log::{Misnamed, Reader, sealed_names, warn_misnamed};
 
 /// Same list, same order as the reader, though no file is opened: a backfill's newest-first segments come out
 /// ascending.
@@ -68,11 +68,19 @@ fn a_name_the_writer_does_not_give_is_not_a_sealed_segment() {
     assert!(skipped.is_empty());
 }
 
-/// What each of [`STRAYS`] should be called.
-const RIGHT: [&str; 5] = ["7-10.rxl", "7-10.rxl", "1-5.rxl", "1-5.rxl", "1-5.rxl"];
+/// What each of [`STRAYS`] should be called, and whether a file of that name is listed beside it: the segment
+/// `1-5.rxl` is there, `7-10.rxl` is not.
+const RIGHT: [(&str, bool); 5] = [
+    ("7-10.rxl", false),
+    ("7-10.rxl", false),
+    ("1-5.rxl", true),
+    ("1-5.rxl", true),
+    ("1-5.rxl", true),
+];
 
-/// A name that reads as a range but is not its name is reported with the name it should have, by `open` and by
-/// `open_lenient`, for the caller that opens the log to warn about; other files in `segments/` are not.
+/// A name that reads as a range but is not its name is reported with the name it should have, and whether that
+/// name is listed beside it (then the file is to be removed; else renamed), by `open` and by `open_lenient`;
+/// other files in `segments/` are not.
 #[test]
 fn a_misnamed_segment_file_is_reported_and_a_foreign_one_is_not() {
     let dir = tempfile::tempdir().unwrap();
@@ -84,9 +92,13 @@ fn a_misnamed_segment_file_is_reported_and_a_foreign_one_is_not() {
     let mut want: Vec<_> = STRAYS
         .iter()
         .zip(RIGHT)
-        .map(|(stray, right)| (dir.path().join("segments").join(stray), right.to_string()))
+        .map(|(stray, (right, held))| Misnamed {
+            path: dir.path().join("segments").join(stray),
+            right: right.to_string(),
+            held,
+        })
         .collect();
-    want.sort();
+    want.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(Reader::open(dir.path()).unwrap().misnamed(), want);
     assert_eq!(Reader::open_lenient(dir.path()).unwrap().0.misnamed(), want);
 }
@@ -161,15 +173,29 @@ fn the_names_the_writer_gives_are_listed() {
     }
 }
 
+/// A stray that no listing has met.
+fn nowhere(held: bool) -> Misnamed {
+    Misnamed {
+        path: PathBuf::from("/nowhere/segments/007-010.rxl"),
+        right: "7-10.rxl".to_string(),
+        held,
+    }
+}
+
 /// `warn_misnamed` says each file once for the life of the process, and returns how many it said just now.
 #[test]
 fn a_file_is_said_once() {
-    let nowhere = [(
-        PathBuf::from("/nowhere/segments/007-010.rxl"),
-        "7-10.rxl".to_string(),
-    )];
-    assert_eq!(rise_log::warn_misnamed(&nowhere), 1);
-    assert_eq!(rise_log::warn_misnamed(&nowhere), 0);
+    assert_eq!(warn_misnamed("segments", &[nowhere(false)]), 1);
+    assert_eq!(warn_misnamed("segments", &[nowhere(false)]), 0);
+}
+
+/// "Rename it" is right while the right name is not there. Once it is (a backfill wrote it), renaming the stray
+/// would replace that segment, and the advice is to remove the stray: said again, once.
+#[test]
+fn a_file_is_said_again_when_its_advice_changes() {
+    assert_eq!(warn_misnamed("segments", &[nowhere(false)]), 1);
+    assert_eq!(warn_misnamed("segments", &[nowhere(true)]), 1);
+    assert_eq!(warn_misnamed("segments", &[nowhere(true)]), 0);
 }
 
 /// The listing itself says what is misnamed, whoever lists the log: `open`, `refresh` (the API's every two
@@ -181,16 +207,20 @@ fn the_listing_says_each_misnamed_file() {
     seal(dir.path(), 1, 5);
     write_strays(dir.path());
     let reader = Reader::open(dir.path()).unwrap();
-    assert_eq!(rise_log::warn_misnamed(reader.misnamed()), 0, "open");
+    assert_eq!(warn_misnamed("segments", reader.misnamed()), 0, "open");
     // A file that was not there at the first listing is said by the listing that finds it.
     fs::write(dir.path().join("segments/02-03.rxl"), b"x").unwrap();
     let refreshed = reader.refresh().unwrap();
     assert_eq!(refreshed.misnamed().len(), STRAYS.len() + 1);
-    assert_eq!(rise_log::warn_misnamed(refreshed.misnamed()), 0, "refresh");
+    assert_eq!(
+        warn_misnamed("segments", refreshed.misnamed()),
+        0,
+        "refresh"
+    );
     fs::write(dir.path().join("segments/04-05.rxl"), b"x").unwrap();
     let (lenient, _) = Reader::open_lenient(dir.path()).unwrap();
     assert_eq!(
-        rise_log::warn_misnamed(lenient.misnamed()),
+        warn_misnamed("segments", lenient.misnamed()),
         0,
         "open_lenient"
     );

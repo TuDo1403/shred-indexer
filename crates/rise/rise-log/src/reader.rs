@@ -10,10 +10,10 @@ use std::{
 use alloy::primitives::keccak256;
 
 use crate::{
-    LogError, damaged,
+    LogError, Misnamed, damaged,
     open::{FRAME, Frame, frame_at, whole_record_after},
     record::Src,
-    segment::{HEAD_MAX, Meta, OPEN_MAGIC, parse_sealed_name, read_head, right_name, sealed_name},
+    segment::{HEAD_MAX, Meta, OPEN_MAGIC, claimed_range, read_head, sealed_name},
 };
 
 mod blocks;
@@ -31,9 +31,6 @@ type Named = (u64, u64);
 
 /// The sealed segments a lenient listing left out: the range each name claims, and its path.
 type Skipped = Vec<(Named, PathBuf)>;
-
-/// A file of `segments/` that reads as a range but is not named for it, and the name it should have.
-type Misnamed = (PathBuf, String);
 
 /// The sealed files of a directory as [`sealed_entries`] lists them: each name's range with its inode, and the
 /// misnamed files.
@@ -88,28 +85,43 @@ pub fn sealed_names(dir: &Path) -> Result<Vec<(u64, u64)>, LogError> {
 
 /// [`sealed_names`] with each file's inode, which the directory entry carries: a name rewritten by a rename
 /// has another one, so a reader can tell a replaced file from the one it listed, at no syscall. Beside them,
-/// the files that read as a range but are not named for it, by path.
+/// the files that read as a range but are not named for it, by path, each with whether the name it should have
+/// is listed.
 fn sealed_entries(dir: &Path) -> Result<Entries, LogError> {
     let entries = match fs::read_dir(dir.join(crate::SEGMENTS_DIR)) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(e.into()),
     };
-    let (mut names, mut misnamed) = (Vec::new(), Vec::new());
+    let (mut names, mut strays) = (Vec::new(), Vec::new());
     for entry in entries {
         let entry = entry?;
         let file_name = entry.file_name();
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if let Some(named) = parse_sealed_name(name) {
-            names.push((named, entry.ino()));
-        } else if let Some(right) = right_name(name) {
-            misnamed.push((entry.path(), right));
+        let Some(claimed) = claimed_range(name) else {
+            continue;
+        };
+        // A segment only under the name the writer gives its range.
+        if sealed_name(claimed.0, claimed.1) == name {
+            names.push((claimed, entry.ino()));
+        } else {
+            strays.push((claimed, entry.path()));
         }
     }
     names.sort_unstable();
-    misnamed.sort_unstable();
+    let mut misnamed: Vec<_> = strays
+        .into_iter()
+        .map(|(claimed, path)| Misnamed {
+            path,
+            right: sealed_name(claimed.0, claimed.1),
+            held: names
+                .binary_search_by_key(&claimed, |&(named, _)| named)
+                .is_ok(),
+        })
+        .collect();
+    misnamed.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Ok((names, misnamed))
 }
 
@@ -227,15 +239,17 @@ impl Reader {
     /// [`Self::open`], except that a sealed segment with a damaged head or a head that names another range is left
     /// out of the listing and returned beside it, the range its name claims with its path, for a backfill that
     /// fills the gap it leaves. A name that [`sealed_name`](crate::sealed_name) does not give is not a segment:
-    /// neither listed nor returned here (see [`Self::misnamed`]). The open file and the disk are as strict as in `open`. Only the backfill should use it: any other
-    /// reader would treat the hole as a gap in the chain instead of damage.
+    /// neither listed nor returned here (see [`Self::misnamed`]). The open file and the disk are as strict as in
+    /// `open`. Only the backfill should use it: any other reader would treat the hole as a gap in the chain
+    /// instead of damage.
     pub fn open_lenient(dir: &Path) -> Result<(Self, Skipped), LogError> {
         Self::list(dir, &[], true)
     }
 
     /// The listing of the same directory now. A sealed file is never modified in place, only replaced by
     /// a rename (which gives it a new inode, and the new head, label included, is read), so the heads of the
-    /// files this reader already lists are reused and only new or replaced ones are read: a refresh of 19,000 segments opens none of them. The open file is read again.
+    /// files this reader already lists are reused and only new or replaced ones are read: a refresh of 19,000
+    /// segments opens none of them. The open file is read again.
     pub fn refresh(&self) -> Result<Self, LogError> {
         Self::list(&self.dir, &self.segs, false).map(|(reader, _)| reader)
     }
@@ -249,7 +263,7 @@ impl Reader {
         let (mut segs, mut skipped) = (Vec::new(), Vec::new());
         let (entries, misnamed) = sealed_entries(dir)?;
         // Said here, whoever lists: the process says each file once, so a refresh every pass does not repeat it.
-        crate::warn_misnamed(&misnamed);
+        crate::warn_misnamed(crate::SEGMENTS_DIR, &misnamed);
         for (named, ino) in entries {
             if let Some(seg) = known.get(&named).filter(|s| s.ino == ino) {
                 segs.push((*seg).clone());
@@ -289,11 +303,11 @@ impl Reader {
         ))
     }
 
-    /// The files of `segments/` that read as a range (`007-010.rxl`) but are not named for it, each with the name
-    /// it should have, by path. They are not segments: no listing holds them, and their blocks are missing from
-    /// the log. For the caller that opens the log to say so once; a name that is not a range (`notes.txt`) is not
-    /// here.
-    pub fn misnamed(&self) -> &[(PathBuf, String)] {
+    /// The files of `segments/` that read as a range (`007-010.rxl`) but are not named for it, by path, each with
+    /// the name it should have and whether a file of that name is listed beside it. They are not segments: no
+    /// listing holds them and none reads them. The listing has said them already ([`crate::warn_misnamed`]); this
+    /// is for a report that lists them (`log stat`). A name that is not a range (`notes.txt`) is not here.
+    pub fn misnamed(&self) -> &[Misnamed] {
         &self.misnamed
     }
 

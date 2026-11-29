@@ -4,51 +4,26 @@
 //!
 //! - `open.rxl` — the open segment. The writer appends one checksummed record per block and syncs it.
 //! - `segments/<first>-<last>.rxl` — sealed segments: the same records as one zstd frame with a checksum of
-//!   the whole file. Written under a temporary name and renamed into place, never modified afterwards.
+//!   the whole file. Written under a temporary name and renamed into place, never modified afterwards. Only that
+//!   exact name is a segment: a file that reads as a range under another (`007-010.rxl`) is not read ([`Misnamed`]).
 //!
 //! Logs are stored as the chain gave them. Nothing here decodes an event.
 
-use std::{
-    collections::BTreeSet,
-    path::PathBuf,
-    sync::{Mutex, PoisonError},
-};
+use std::path::PathBuf;
 
 /// The directory of sealed segments in a log directory.
 pub const SEGMENTS_DIR: &str = "segments";
 /// The file of the open segment in a log directory.
 pub const OPEN_FILE: &str = "open.rxl";
 
-/// Says of each file in `files` (what [`Reader::misnamed`] returns) that it reads as a range but is not named for
-/// it, so it is not a segment and its blocks are missing. Every listing of the log calls it with what it found, so
-/// no opener has to; each file is said once for the life of the process, however often the log is listed (an API
-/// refresh every two seconds, an index builder's pass every minute). Returns how many files it said just now.
-pub fn warn_misnamed(files: &[(PathBuf, String)]) -> usize {
-    if files.is_empty() {
-        return 0;
-    }
-    static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut new = 0;
-    for (path, right) in files {
-        if said.insert(path.clone()) {
-            new += 1;
-            tracing::warn!(
-                path = %path.display(),
-                right,
-                "a file of segments/ reads as a range but is not named for it, so it is not a segment and its blocks are missing; rename it to the name shown, or remove it"
-            );
-        }
-    }
-    new
-}
-
+mod misnamed;
 mod open;
 mod reader;
 mod record;
 mod segment;
 mod writer;
 
+pub use misnamed::{Misnamed, warn_misnamed};
 pub use open::{OpenSegment, write_segment};
 pub use reader::{Blocks, Reader, sealed_names};
 pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};

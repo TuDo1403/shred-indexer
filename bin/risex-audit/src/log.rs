@@ -148,11 +148,7 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
     let reader = Reader::open(&args.log)?;
     let mut report = StatReport {
         coverage: reader.coverage(),
-        misnamed: reader
-            .misnamed()
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect(),
+        misnamed: reader.misnamed().iter().map(|m| m.path.clone()).collect(),
         ..StatReport::default()
     };
     report.gaps = gaps(&report.coverage);

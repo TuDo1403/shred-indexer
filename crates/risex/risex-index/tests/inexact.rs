@@ -600,21 +600,28 @@ fn live_log(dir: &Path) {
 
 /// A pass over a log the index already covers lists it again and does nothing else: `serve` runs one every
 /// minute, and opening the log whole reads the head of every sealed segment (280 to 390 ms for 19,000 of them).
+/// The proof is a head the pass must not read: a sealed segment's first bytes are overwritten in place (the same
+/// inode, so a refresh reuses the head it has), and a fresh open of the log fails on it. A pass that opened the
+/// log whole would fail with it.
 #[test]
 fn an_idle_pass_refreshes_the_listing_it_kept_and_opens_nothing() {
+    use std::{fs::OpenOptions, io::Write};
     let dir = tempfile::tempdir().expect("tempdir");
     live_log(dir.path());
     let index = open_index(dir.path());
     let mut kept = None;
     let first = try_pass(&index, dir.path(), &mut kept).expect("first pass");
     assert_eq!((first.blocks, first.inexact_blocks), (10, 10));
-    let idle = try_pass(&index, dir.path(), &mut kept).expect("idle pass");
-    assert_eq!((idle.blocks, idle.inexact_blocks), (0, 0));
-    assert_eq!(idle.opens, 0, "the idle pass opened the log");
-    assert_eq!(
-        first.opens, 1,
-        "the first pass opens it once, for all its work"
+    let head = dir.path().join("segments/101-105.rxl");
+    let mut file = OpenOptions::new().write(true).open(&head).expect("segment");
+    file.write_all(b"ruined").expect("overwrite");
+    drop(file);
+    assert!(
+        Reader::open(dir.path()).is_err(),
+        "a fresh open reads the head"
     );
+    let idle = try_pass(&index, dir.path(), &mut kept).expect("the idle pass opened the log");
+    assert_eq!((idle.blocks, idle.inexact_blocks), (0, 0));
 }
 
 /// What a pass leaves that a listing can change: the coverage of both tables and what it did.
@@ -623,7 +630,7 @@ type Left = (Vec<(u64, u64)>, Vec<(u64, u64)>, Result<[u64; 3], String>);
 /// A pass that sees `change` after a first one gives the same store when it refreshes the listing the first
 /// kept as when it opens the log afresh: a refresh lists the directory again (a sealed segment is a new name,
 /// a removed one is gone, an open file is read again), and the history takes its anchors from the directory
-/// at each pass. The refreshing pass opens nothing. Returns what the pass left, once for each way.
+/// at each pass. Returns what the pass left, once for each way.
 fn same_as_a_fresh_open(change: impl Fn(&Path)) -> Left {
     let mut left: Vec<Left> = Vec::new();
     for refresh in [true, false] {
@@ -637,9 +644,6 @@ fn same_as_a_fresh_open(change: impl Fn(&Path)) -> Left {
             kept = None;
         }
         let report = try_pass(&index, dir.path(), &mut kept);
-        if refresh {
-            assert_eq!(report.as_ref().map(|r| r.opens).ok(), Some(0), "{report:?}");
-        }
         left.push((
             index.coverage(Table::Acct).expect("acct"),
             index.coverage(Table::Inex).expect("inex"),

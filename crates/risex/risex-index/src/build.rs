@@ -62,9 +62,6 @@ pub struct BuildReport {
     pub changes: u64,
     /// The encoded bytes of those values.
     pub change_bytes: u64,
-    /// Times the log was opened whole, which reads the head of every sealed segment. A build starts from none
-    /// and keeps its listing, so a pass after the first only refreshes it.
-    pub opens: u64,
     /// Seconds the build took.
     pub seconds: u64,
     /// Blocks of sealed segments that the index still lacks when the build returns.
@@ -123,7 +120,7 @@ pub fn build_index_with(
     let mut unreadable = None;
     loop {
         seed_from_anchor(index, log, &mut report, &mut unreadable)?;
-        let reader = listed(log, kept, &mut report)?;
+        let reader = listed(log, kept)?;
         let sealed = index_sealed(index, reader, stop, &mut report)?;
         if stop.load(Ordering::Relaxed) {
             return Ok(finish(index, &sealed, report, started));
@@ -169,19 +166,13 @@ struct Pass<'a> {
 /// The log as it is now, for one pass. The first pass opens it whole, which reads the head of every sealed
 /// segment: 280 to 390 ms for 19,000 of them, warm. A later pass refreshes the listing `kept` holds, which reads
 /// the head of a segment only when it is new or replaced (9 ms for the same 19,000). Both list the directory
-/// again, so what a pass sees is what a fresh open would see: a segment sealed since is a new name, one removed
-/// by hand is gone, and the open file is read again.
-fn listed<'a>(
-    log: &Path,
-    kept: &'a mut Option<Reader>,
-    report: &mut BuildReport,
-) -> Result<&'a Reader, IndexError> {
+/// again, so a segment sealed since (a new name), one renamed into place and one removed by hand are seen as a fresh
+/// open sees them, and the open file is read again. A file overwritten in place under its own name keeps its inode,
+/// and so its old head, for as long as the listing is kept: sealed files are never modified, only replaced.
+fn listed<'a>(log: &Path, kept: &'a mut Option<Reader>) -> Result<&'a Reader, IndexError> {
     let reader = match kept.as_ref() {
         Some(last) => last.refresh()?,
-        None => {
-            report.opens += 1;
-            Reader::open(log)?
-        }
+        None => Reader::open(log)?,
     };
     Ok(kept.insert(reader))
 }

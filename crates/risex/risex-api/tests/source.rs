@@ -11,7 +11,7 @@ use common::{
     alice_all, amount, build_index, ids, seal_blocks, tx_hash,
 };
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Replay, Source, parse_cursor};
-use risex_index::{BUILDER_VERSION, Index, Pos};
+use risex_index::{BUILDER_VERSION, Index, Pos, Table};
 use risex_state::reduce::Inexact;
 
 const ALICE_USER: AccountId = AccountId::User(ALICE_ID);
@@ -1002,6 +1002,30 @@ fn the_inexact_list_names_each_reason() {
         names,
         ["taker_flip", "isolated_maker_credit", "resting_gap"]
     );
+}
+
+/// A reason code that no builder wrote is damage: the state answer is the service's own failure (a 500), not a
+/// mark answered as another reason.
+#[test]
+fn an_inexact_mark_with_a_reason_no_builder_wrote_is_an_internal_error() {
+    let f = Fixture::new(false);
+    {
+        let mut options = rocksdb::Options::default();
+        options.create_missing_column_families(true);
+        let db =
+            rocksdb::DB::open_cf(&options, f.path().join("index"), risex_index::TABLES).unwrap();
+        let key = risex_index::keys::inex(ALICE_ID, Pos { block: 105, tx: 2 }, 1, 4);
+        db.put_cf(db.cf_handle(Table::Inex.name()).unwrap(), key, [])
+            .unwrap();
+    }
+    let state = f.source().account_state(
+        ALICE_USER,
+        Point {
+            block: 105,
+            tx: None,
+        },
+    );
+    assert!(matches!(state, Err(ApiError::Internal(_))), "{state:?}");
 }
 
 #[test]

@@ -4057,6 +4057,7 @@ dependencies = [
  "risex-index",
  "risex-state",
  "risex-views",
+ "rocksdb",
  "serde",
  "serde_json",
  "tempfile",

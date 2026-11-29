@@ -26,4 +26,5 @@ thiserror.workspace = true
 alloy = { workspace = true, features = ["std", "sol-types"] }
 rise-source.workspace = true
 rise-store.workspace = true
+rocksdb.workspace = true
 tempfile.workspace = true

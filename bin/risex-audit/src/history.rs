@@ -9,7 +9,7 @@ use std::{
 use alloy::primitives::B256;
 use eyre::WrapErr;
 use rise_history::{Coverage, Stop, snapshot_blocks, snapshot_path};
-use rise_log::Reader;
+use rise_log::{LOCK, Reader};
 use rise_store::{FileLock, LockError};
 use risex_dapp::Risex;
 use serde::Serialize;
@@ -49,7 +49,7 @@ pub struct AnchorReport {
 /// The live run's lock on the log directory. `anchor` and `snapshots` write the history files the live run
 /// writes too, so they are refused while it is held rather than being a second writer of one directory.
 fn live_lock(log: &Path) -> eyre::Result<FileLock> {
-    FileLock::acquire(&log.join("LOCK")).map_err(|error| {
+    FileLock::acquire(&log.join(LOCK)).map_err(|error| {
         let held = matches!(error, LockError::Held(_));
         let report = eyre::Report::new(error);
         if held {

@@ -235,17 +235,17 @@ async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
 #[test]
 fn history_writers_are_refused_while_the_live_run_holds_the_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let _live = rise_store::FileLock::acquire(&dir.path().join("LOCK")).unwrap();
+    let _live = rise_store::FileLock::acquire(&dir.path().join(rise_log::LOCK)).unwrap();
     let error = snapshots(&SnapshotsArgs {
         log: dir.path().to_path_buf(),
         every: 10,
     })
     .unwrap_err();
-    assert!(format!("{error:#}").contains("LOCK"), "{error:#}");
+    assert!(format!("{error:#}").contains(rise_log::LOCK), "{error:#}");
     let error = anchor(&AnchorArgs {
         log: dir.path().to_path_buf(),
         snapshot: dir.path().join("none.snap"),
     })
     .unwrap_err();
-    assert!(format!("{error:#}").contains("LOCK"), "{error:#}");
+    assert!(format!("{error:#}").contains(rise_log::LOCK), "{error:#}");
 }

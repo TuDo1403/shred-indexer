@@ -77,7 +77,7 @@ impl DataDir {
         }
         match std::fs::read_dir(self.log()) {
             Ok(mut entries) => entries.all(|entry| {
-                entry.is_ok_and(|e| e.file_name() == "LOCK" || e.file_name() == derived)
+                entry.is_ok_and(|e| e.file_name() == rise_log::LOCK || e.file_name() == derived)
             }),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         }

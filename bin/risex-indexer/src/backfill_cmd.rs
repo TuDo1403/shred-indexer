@@ -69,7 +69,7 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     // run writes too: it takes the live run's lock, and is refused while that is held. A fetch writes segments only.
     let _live = args
         .replay
-        .then(|| rise_store::FileLock::acquire(&args.log.join("LOCK")))
+        .then(|| rise_store::FileLock::acquire(&args.log.join(rise_log::LOCK)))
         .transpose()?;
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;

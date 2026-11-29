@@ -617,7 +617,7 @@ fn only_the_lock_and_an_empty_index_make_an_empty_data_directory() {
     let data = DataDir(dir.path().to_owned());
     assert!(data.is_empty(INDEX_DIR));
     std::fs::create_dir_all(data.log().join("index")).unwrap();
-    std::fs::write(data.log().join("LOCK"), "").unwrap();
+    std::fs::write(data.log().join(rise_log::LOCK), "").unwrap();
     std::fs::write(data.log().join("index").join("CURRENT"), "x").unwrap();
     assert!(data.is_empty(INDEX_DIR));
     for something in ["coverage.json", "open.rxl"] {

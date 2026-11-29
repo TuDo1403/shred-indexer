@@ -15,6 +15,9 @@ use std::path::PathBuf;
 pub const SEGMENTS_DIR: &str = "segments";
 /// The file of the open segment in a log directory.
 pub const OPEN_FILE: &str = "open.rxl";
+/// The file whose lock (`rise_store::FileLock`) the log directory's writer holds. A lock excludes only the
+/// processes that name the same file, so every one that writes beside the live run names this.
+pub const LOCK: &str = "LOCK";
 
 mod misnamed;
 mod open;

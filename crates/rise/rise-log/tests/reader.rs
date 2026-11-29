@@ -140,6 +140,36 @@ fn a_lenient_listing_names_the_damaged_sealed_segments_it_leaves_out() {
     assert_eq!(skipped, [((0, 9), bad)]);
 }
 
+/// A lenient refresh lists as a lenient open does (a damaged segment left out and named, again at each refresh until
+/// it is replaced, a new segment listed) and reads no head it has: a head ruined in place, which a fresh open fails
+/// on, stays listed. A strict refresh fails on the damaged segment.
+#[test]
+fn a_lenient_refresh_lists_as_a_lenient_open_and_reads_no_head_it_has() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 0, 9);
+    seal(dir.path(), 10, 19);
+    let bad = dir.path().join("segments/0-9.rxl");
+    std::fs::write(&bad, b"ruined").unwrap();
+    let (reader, skipped) = Reader::open_lenient(dir.path()).unwrap();
+    assert_eq!((reader.sealed(), skipped.len()), (vec![(10, 19)], 1));
+
+    std::fs::write(dir.path().join("segments/10-19.rxl"), b"ruined").unwrap();
+    seal(dir.path(), 20, 29);
+    assert_eq!(
+        Reader::open_lenient(dir.path()).unwrap().0.sealed(),
+        [(20, 29)]
+    );
+    assert!(reader.refresh().is_err());
+    let (again, skipped) = reader.refresh_lenient().unwrap();
+    assert_eq!(again.sealed(), [(10, 19), (20, 29)]);
+    assert_eq!(skipped, [((0, 9), bad)]);
+
+    seal(dir.path(), 0, 9);
+    let (repaired, skipped) = again.refresh_lenient().unwrap();
+    assert_eq!(repaired.sealed(), [(0, 9), (10, 19), (20, 29)]);
+    assert!(skipped.is_empty());
+}
+
 /// An I/O error of the open file names it, once: a directory in its place stands for a file that cannot be read
 /// (a permission error would need a user that is not root).
 #[test]

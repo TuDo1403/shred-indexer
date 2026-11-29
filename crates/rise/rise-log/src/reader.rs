@@ -262,6 +262,14 @@ impl Reader {
         Self::list(&self.dir, &self.segs, false).map(|(reader, _)| reader)
     }
 
+    /// [`Self::refresh`] as [`Self::open_lenient`] lists: a sealed segment with a damaged head, or a head that names
+    /// another range, is left out and returned beside the listing. Such a segment is not in the listing, so each
+    /// refresh reads it again and leaves it out again; the others reuse their heads. For a backfill that keeps its
+    /// listing across passes.
+    pub fn refresh_lenient(&self) -> Result<(Self, Skipped), LogError> {
+        Self::list(&self.dir, &self.segs, true)
+    }
+
     fn list(dir: &Path, known: &[Seg], lenient: bool) -> Result<(Self, Skipped), LogError> {
         let known: HashMap<_, _> = known
             .iter()

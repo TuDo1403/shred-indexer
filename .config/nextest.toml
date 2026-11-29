@@ -21,3 +21,17 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 [[profile.default.overrides]]
 filter = 'package(risex-indexer) & binary(monitor_batch) & test(=a_batch_of_one_publishes_every_transaction)'
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The proofs that are ignored (`--run-ignored`, or `cargo test -- --ignored`, which this file does not bound) and
+# take minutes: `monitor_log` 356 s with one shard and the wake off, `feed_log` 444 s (task-17b-report.md, proofs 3b
+# and 4b), `monitor_replay`, `monitor_batch` and `monitor_property` 386 s together (3c), `feed_two_process` "and minutes".
+# The 20,000-case and larger-bound proofs are release builds of the same kind. 1,800 s is 4 times the slowest read.
+# An ignored proof that needs a log or a network and takes less than 300 s has no entry: it ends there if it hangs.
+[[profile.default.overrides]]
+filter = '''
+(package(risex-indexer) & (binary(monitor_log) | binary(feed_log) | binary(feed_join_log) | binary(feed_two_process) | binary(monitor_touched) | test(=the_larger_bounds_of_two_blocks_of_two_shreds_and_three_blocks_of_one)))
+| (package(risex-risk) & (test(=the_units_equal_the_full_pass_after_every_transaction) | test(=the_units_equal_the_full_pass_after_every_transaction_with_thresholds) | test(=at_every_flush_of_the_whole_fixture_the_shard_equals_the_full_pass) | test(=the_monitor_equals_the_full_pass_on_20000_random_histories)))
+| (package(rise-order) & test(=every_interleaving_of_three_blocks_of_two_shreds_holds))
+| (package(risex-state) & test(=the_lazy_book_equals_an_eager_reference_on_20000_random_sequences))
+'''
+slow-timeout = { period = "60s", terminate-after = 30 }

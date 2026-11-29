@@ -652,13 +652,24 @@ async fn a_cause_while_serving_is_repaired_in_the_same_process() {
 /// none ever comes. A `#[tokio::test]` runtime waits for that thread at its end with no limit, and no release
 /// of the pipe is race-free (one made before the thread's `open` releases nothing, and the thread then waits for
 /// ever). So the runtime is ended with `shutdown_background`, which does not wait: the thread is left behind,
-/// and ends with the test process.
+/// and ends with the test process. `Background` does it in `drop`, so a panic (the signal not seen, or one in
+/// `serve`) unwinds through it too: a runtime dropped by the unwinding would wait, and turn the failure into a hang.
+struct Background(Option<tokio::runtime::Runtime>);
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        self.0.take().unwrap().shutdown_background();
+    }
+}
+
 #[test]
 fn a_signal_while_the_start_is_decided_ends_the_service() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
+    let runtime = Background(Some(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    ));
     let dir = tempfile::tempdir().unwrap();
     let data = DataDir(dir.path().to_owned());
     assert!(
@@ -671,8 +682,7 @@ fn a_signal_while_the_start_is_decided_ends_the_service() {
     let (signal, signals) = watch::channel(0u32);
     let service = Service::default();
     let began = std::time::Instant::now();
-    // Nothing in `block_on` may panic: the runtime would then be dropped, and wait, while unwinding.
-    let ended = runtime.block_on(async {
+    let ended = runtime.0.as_ref().unwrap().block_on(async {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
             signal.send_modify(|n| *n += 1);
@@ -683,7 +693,6 @@ fn a_signal_while_the_start_is_decided_ends_the_service() {
         )
         .await
     });
-    runtime.shutdown_background();
     let code = ended.expect("the signal was not seen").unwrap();
     assert_eq!(code, 0);
     assert!(began.elapsed() < Duration::from_secs(5));

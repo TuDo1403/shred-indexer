@@ -23,7 +23,6 @@ use risex_dapp::{
     Risex,
     history::{History, apply_block_observed},
 };
-use risex_state::reduce::Inexact;
 use serde::Serialize;
 
 use crate::{
@@ -529,15 +528,6 @@ fn records(mut value: &[u8]) -> Result<Vec<Vec<u32>>, IndexError> {
     Ok(out)
 }
 
-/// The reducer's reason as the code `inex` stores: 1 `TakerFlip`, 2 `IsolatedMakerCredit`, 3 `RestingGap`.
-const fn reason_code(why: Inexact) -> u8 {
-    match why {
-        Inexact::TakerFlip => 1,
-        Inexact::IsolatedMakerCredit => 2,
-        Inexact::RestingGap => 3,
-    }
-}
-
 /// Replays the log inside its state ranges, the sealed part of them, and indexes what the reducer could not
 /// make exact. It starts from the state at the block before what `inex` lacks (a history snapshot or the
 /// anchor, then a replay: the state engine's own), makes no chain call, and covers only blocks a checked
@@ -673,7 +663,7 @@ fn replay_inexact(
                 user: at.user,
                 pos: Pos { block: number, tx },
                 market: at.market,
-                reason: reason_code(at.why),
+                reason: at.why,
             });
             marks += 1;
         }

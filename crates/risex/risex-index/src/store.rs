@@ -10,6 +10,7 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256};
+use risex_state::reduce::Inexact;
 use rocksdb::{
     BlockBasedOptions, ColumnFamilyDescriptor, DB, DBCompressionType, Direction, IteratorMode,
     Options, ReadOptions, SliceTransform, WriteBatch,
@@ -98,8 +99,8 @@ pub struct InexactMark {
     pub pos: Pos,
     /// The market.
     pub market: u16,
-    /// The reason, as the builder codes the reducer's `Inexact`.
-    pub reason: u8,
+    /// The reason the reducer gave.
+    pub reason: Inexact,
 }
 
 /// The names of the tables, for [`Index::visit`]: `acct`, `addr`, `txh`, `inex`, `pend`, the history
@@ -679,7 +680,7 @@ impl Index {
                 user,
                 pos,
                 market: u16::from_be_bytes([k[10], k[11]]),
-                reason: k[12],
+                reason: keys::reason_of(k[12]).ok_or(IndexError::Corrupt("inex reason"))?,
             });
         }
         Ok(out)
@@ -720,7 +721,12 @@ impl Batch<'_> {
     pub fn inex(&mut self, mark: InexactMark) {
         self.wb.put_cf(
             self.index.cf(INEX),
-            keys::inex(mark.user, mark.pos, mark.market, mark.reason),
+            keys::inex(
+                mark.user,
+                mark.pos,
+                mark.market,
+                keys::reason_code(mark.reason),
+            ),
             [],
         );
     }

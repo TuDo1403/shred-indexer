@@ -21,6 +21,7 @@ use risex_index::{
 };
 use risex_state::{
     book::Book,
+    reduce::Inexact,
     state::{Contracts, Funding, Market, State},
 };
 
@@ -28,8 +29,6 @@ const PM: Address = address!("00000000000000000000000000000000000000a1");
 const OM: Address = address!("00000000000000000000000000000000000000a2");
 const USDC: Address = address!("00000000000000000000000000000000000000c0");
 const M: u16 = 1;
-/// The reducer's code for a resting placement whose gaps are unknown.
-const RESTING_GAP: u8 = 3;
 
 fn meta() -> Meta {
     Meta {
@@ -148,7 +147,7 @@ const fn mark(user: u32, block: u32) -> InexactMark {
         user,
         pos: Pos { block, tx: 4 },
         market: M,
-        reason: RESTING_GAP,
+        reason: Inexact::RestingGap,
     }
 }
 
@@ -183,6 +182,38 @@ fn inex_is_written_only_inside_state_ranges() {
             block: 90
         })
     ));
+}
+
+/// Each reason is stored under the byte a store written before this test already holds, and reads back as it was
+/// written.
+#[test]
+fn every_reason_keeps_its_byte_and_reads_back_as_written() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let index = Index::open(dir.path()).expect("index");
+    let reasons = [
+        Inexact::TakerFlip,
+        Inexact::IsolatedMakerCredit,
+        Inexact::RestingGap,
+    ];
+    let marks: Vec<_> = reasons
+        .iter()
+        .zip(1..)
+        .map(|(&reason, block)| InexactMark {
+            reason,
+            ..mark(7, block)
+        })
+        .collect();
+    let mut batch = index.batch();
+    for &m in &marks {
+        batch.inex(m);
+    }
+    index.write(batch, &[(Table::Inex, 1, 3)]).expect("write");
+    let mut bytes = Vec::new();
+    index
+        .visit("inex", |k, _| bytes.push(k[12]))
+        .expect("visit");
+    assert_eq!(bytes, [1, 2, 3]);
+    assert_eq!(index.inexact(7, 1, 3).expect("read"), marks);
 }
 
 #[test]

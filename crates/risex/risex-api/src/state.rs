@@ -3,6 +3,7 @@
 use rise_history::HistoryError;
 use rise_log::LogError;
 use risex_index::{IndexError, Pos, tx_in_block};
+use risex_state::reduce::Inexact;
 
 use crate::{
     AccountId, AccountStateOut, ApiError, InexactOut, Point, Replay,
@@ -133,9 +134,9 @@ impl View {
                     tx: m.pos.tx,
                     market: m.market,
                     reason: match m.reason {
-                        1 => "taker_flip",
-                        2 => "isolated_maker_credit",
-                        _ => "resting_gap",
+                        Inexact::TakerFlip => "taker_flip",
+                        Inexact::IsolatedMakerCredit => "isolated_maker_credit",
+                        Inexact::RestingGap => "resting_gap",
                     },
                 })
                 .collect(),

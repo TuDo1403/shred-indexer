@@ -130,6 +130,27 @@ fn a_coverage_that_is_not_whole_ranges_is_corrupt() {
     ));
 }
 
+/// A reason code that no builder wrote is damage, not a reason: reading it as one would answer a position's state
+/// wrongly with nothing to tell the reader.
+#[test]
+fn an_inexact_reason_the_index_does_not_know_is_corrupt() {
+    for code in [0u8, 4, 255] {
+        let (dir, index) = open();
+        index
+            .write(index.batch(), &[(Table::Inex, 0, 1_000)])
+            .unwrap();
+        drop(index);
+        let index = plant(dir.path(), "inex", &keys::inex(5, p(1, 1), 1, code), &[]);
+        assert!(
+            matches!(
+                index.inexact(5, 0, 1_000),
+                Err(IndexError::Corrupt("inex reason"))
+            ),
+            "code {code}"
+        );
+    }
+}
+
 // ---- keys of a length the tables do not have
 
 /// Every read that walks a table's keys, on a store that holds one key of the wrong length under the prefix

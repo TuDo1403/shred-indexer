@@ -12,6 +12,7 @@ use common::{
 };
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Replay, Source, parse_cursor};
 use risex_index::{BUILDER_VERSION, Index, Pos};
+use risex_state::reduce::Inexact;
 
 const ALICE_USER: AccountId = AccountId::User(ALICE_ID);
 
@@ -936,7 +937,7 @@ fn the_inexact_list_stops_at_the_point() {
             user: ALICE_ID,
             pos: Pos { block: 105, tx: 2 },
             market: 1,
-            reason: 1,
+            reason: Inexact::TakerFlip,
         });
         writer.write(batch, &[]).unwrap();
     }
@@ -957,6 +958,50 @@ fn the_inexact_list_stops_at_the_point() {
     );
     assert_eq!(marks(Some(2)), vec![(105, 2)]);
     assert_eq!(marks(None), vec![(105, 2)]);
+}
+
+/// Each reason the reducer gives is listed under its own name: a mark is never answered as another reason.
+#[test]
+fn the_inexact_list_names_each_reason() {
+    let f = Fixture::new(false);
+    {
+        let writer = risex_index::Index::open(&f.path().join("index")).unwrap();
+        let mut batch = writer.batch();
+        for (tx, reason) in [
+            Inexact::TakerFlip,
+            Inexact::IsolatedMakerCredit,
+            Inexact::RestingGap,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            batch.inex(risex_index::InexactMark {
+                user: ALICE_ID,
+                pos: Pos {
+                    block: 105,
+                    tx: tx as u16,
+                },
+                market: 1,
+                reason,
+            });
+        }
+        writer.write(batch, &[]).unwrap();
+    }
+    let state = f
+        .source()
+        .account_state(
+            ALICE_USER,
+            Point {
+                block: 105,
+                tx: None,
+            },
+        )
+        .unwrap();
+    let names: Vec<_> = state.inexact.unwrap().iter().map(|m| m.reason).collect();
+    assert_eq!(
+        names,
+        ["taker_flip", "isolated_maker_credit", "resting_gap"]
+    );
 }
 
 #[test]

@@ -40,8 +40,8 @@ pub struct InexactRow {
     pub market: u16,
     /// Owner of the position.
     pub user: u32,
-    /// The `Inexact` variant, by name.
-    pub reason: String,
+    /// Why the position is not exact; written as the variant's name.
+    pub reason: Inexact,
 }
 
 /// One log of a tracked contract that did not decode.
@@ -290,7 +290,7 @@ impl Risex {
                 tx: tx.tx_hash,
                 market,
                 user,
-                reason: reason.to_owned(),
+                reason: why,
             };
             push_capped(&mut self.inexact, row);
             if !self.open.contains(&(market, user, why)) {

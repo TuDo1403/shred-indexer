@@ -10,7 +10,7 @@ use std::{
 };
 
 use alloy::primitives::Address;
-use eyre::{WrapErr, bail, ensure};
+use eyre::{WrapErr, ensure};
 use risex_dapp::{InexactRow, write_jsonl};
 use risex_state::{
     gaps::Gaps,
@@ -527,21 +527,13 @@ pub fn run(args: &DiffArgs) -> eyre::Result<bool> {
             rows.push(serde_json::from_str(line).wrap_err("parsing an inexact row")?);
         }
     }
-    let pairs = rows
+    let pairs: Vec<_> = rows
         .iter()
-        .map(|row| {
-            let why = match row.reason.as_str() {
-                "TakerFlip" => Inexact::TakerFlip,
-                "IsolatedMakerCredit" => Inexact::IsolatedMakerCredit,
-                "RestingGap" => Inexact::RestingGap,
-                other => bail!("unknown inexact reason `{other}`"),
-            };
-            Ok((row.market, row.user, why))
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
+        .map(|row| (row.market, row.user, row.reason))
+        .collect();
     let mut by_reason: BTreeMap<&str, u64> = BTreeMap::new();
     for row in &rows {
-        *by_reason.entry(&row.reason).or_default() += 1;
+        *by_reason.entry(row.reason.name()).or_default() += 1;
     }
     let (diffs, summary) = diff_states(&left, &right, &pairs);
     write_jsonl(&args.out, &diffs)?;

@@ -15,6 +15,7 @@
 //! first 8 bytes are simply two entries under one prefix.
 
 use alloy::primitives::{Address, B256};
+use risex_state::reduce::Inexact;
 
 use crate::Pos;
 
@@ -80,6 +81,26 @@ pub fn inex(user: u32, pos: Pos, market: u16, reason: u8) -> [u8; 13] {
     k[10..12].copy_from_slice(&market.to_be_bytes());
     k[12] = reason;
     k
+}
+
+/// The reason byte of an `inex` key: 1 `TakerFlip`, 2 `IsolatedMakerCredit`, 3 `RestingGap`. A store keeps these
+/// bytes, so they never change and a new reason takes the next one.
+pub(crate) const fn reason_code(why: Inexact) -> u8 {
+    match why {
+        Inexact::TakerFlip => 1,
+        Inexact::IsolatedMakerCredit => 2,
+        Inexact::RestingGap => 3,
+    }
+}
+
+/// The reason a byte of an `inex` key codes; `None` for a byte [`reason_code`] never gives.
+pub(crate) const fn reason_of(code: u8) -> Option<Inexact> {
+    match code {
+        1 => Some(Inexact::TakerFlip),
+        2 => Some(Inexact::IsolatedMakerCredit),
+        3 => Some(Inexact::RestingGap),
+        _ => None,
+    }
 }
 
 /// Key in `hacc`: an account's record as it was after the transaction.

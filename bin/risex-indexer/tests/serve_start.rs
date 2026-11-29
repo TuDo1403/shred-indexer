@@ -654,16 +654,9 @@ async fn a_cause_while_serving_is_repaired_in_the_same_process() {
     assert!(logs[1].is_some_and(|log| !log.failed), "{logs:?}");
 }
 
-/// A signal during the decision itself (here a snapshot that is a pipe nobody writes: reading it blocks) ends
-/// the service at once.
-///
-/// The start reads the snapshot on a blocking thread that nothing can interrupt, and which may reach the pipe's
-/// `open` at any time (under load, after the test has ended): a pipe opened for reading waits for a writer, and
-/// none ever comes. A `#[tokio::test]` runtime waits for that thread at its end with no limit, and no release
-/// of the pipe is race-free (one made before the thread's `open` releases nothing, and the thread then waits for
-/// ever). So the runtime is ended with `shutdown_background`, which does not wait: the thread is left behind,
-/// and ends with the test process. `Background` does it in `drop`, so a panic (the signal not seen, or one in
-/// `serve`) unwinds through it too: a runtime dropped by the unwinding would wait, and turn the failure into a hang.
+/// Ends a runtime with `shutdown_background`, which does not wait, in `drop`: so a panic (the signal not seen, or
+/// one in `serve`) unwinds through it too. A runtime dropped by the unwinding would wait for the thread that
+/// [`a_signal_while_the_start_is_decided_ends_the_service`] leaves blocked, and turn the failure into a hang.
 struct Background(Option<tokio::runtime::Runtime>);
 
 impl Drop for Background {
@@ -672,6 +665,14 @@ impl Drop for Background {
     }
 }
 
+/// A signal during the decision itself (here a snapshot that is a pipe nobody writes: reading it blocks) ends
+/// the service at once.
+///
+/// The start reads the snapshot on a blocking thread that nothing can interrupt, and which may reach the pipe's
+/// `open` at any time (under load, after the test has ended): a pipe opened for reading waits for a writer, and
+/// none ever comes. A `#[tokio::test]` runtime waits for that thread at its end with no limit, and no release
+/// of the pipe is race-free (one made before the thread's `open` releases nothing, and the thread then waits for
+/// ever). So the runtime is ended by [`Background`], and the thread is left behind, to end with the test process.
 #[test]
 fn a_signal_while_the_start_is_decided_ends_the_service() {
     let runtime = Background(Some(

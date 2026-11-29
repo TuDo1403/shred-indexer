@@ -171,13 +171,15 @@ fn concurrent_stops_are_all_kept() {
     assert_eq!(Coverage::load(dir.path()).unwrap().stops().len(), 100);
 }
 
+/// A block above 2^53, which an `f64` cannot hold: its name must still round-trip as an integer.
+const BEYOND_2_53: u64 = 9_007_199_254_740_993;
+
 /// One rule for both kinds of file: an anchor or a snapshot is listed under the one name `anchor_path` or
 /// `snapshot_path` gives it. `007.snap` and `+7.snap` parse as 7 but are not block 7's anchor, so a caller that
-/// sizes or reads what is listed never looks for a file that is not there. (This case once asserted that
-/// `007.snap` beside `7.snap` was merged into one anchor; it now asserts that it is ignored.)
+/// sizes or reads what is listed never looks for a file that is not there.
 #[test]
 fn a_stray_anchor_name_that_parses_as_a_block_is_not_listed() {
-    let dir = dir_with_anchors(&[7, 150]);
+    let dir = dir_with_anchors(&[0, 7, 150, BEYOND_2_53]);
     for name in [
         "007.snap",
         "+7.snap",
@@ -188,7 +190,7 @@ fn a_stray_anchor_name_that_parses_as_a_block_is_not_listed() {
         fs::write(dir.path().join("anchors").join(name), b"").unwrap();
     }
     let listed = Coverage::load(dir.path()).unwrap().anchors().to_vec();
-    assert_eq!(listed, [7, 150]);
+    assert_eq!(listed, [0, 7, 150, BEYOND_2_53]);
     for block in listed {
         assert!(rise_history::anchor_path(dir.path(), block).exists());
     }

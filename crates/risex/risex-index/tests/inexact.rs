@@ -11,7 +11,7 @@ use alloy::{
     sol_types::SolEvent,
 };
 use rise_history::{add_anchor, record_stop};
-use rise_log::{LoggedBlock, Meta, OpenSegment, write_segment};
+use rise_log::{LoggedBlock, Meta, OpenSegment, Reader, write_segment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_dapp::Risex;
@@ -403,7 +403,7 @@ fn run_with(
     stop: &AtomicBool,
     progress: &mut dyn FnMut(&Index),
 ) -> BuildReport {
-    build_index_with(index, dir, true, Duration::ZERO, stop, progress).expect("build")
+    build_index_with(index, dir, true, Duration::ZERO, stop, &mut None, progress).expect("build")
 }
 
 fn open_index(dir: &Path) -> Index {
@@ -558,6 +558,7 @@ fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
         true,
         Duration::ZERO,
         &AtomicBool::new(false),
+        &mut None,
         &mut progress,
     );
     assert!(
@@ -573,4 +574,109 @@ fn a_damaged_segment_sealed_mid_replay_fails_the_build_and_keeps_its_batches() {
         index.coverage(Table::Acct).expect("coverage"),
         [(101, 2600)]
     );
+}
+
+/// One pass of the builder as `serve` runs it: the listing kept from the pass before is refreshed.
+fn try_pass(
+    index: &Index,
+    dir: &Path,
+    kept: &mut Option<Reader>,
+) -> Result<BuildReport, IndexError> {
+    let stop = AtomicBool::new(false);
+    build_index_with(index, dir, true, Duration::ZERO, &stop, kept, &mut |_| {})
+}
+
+/// Two sealed segments (101-105 with a placement, 106-110), the anchor at 100, and an open segment of 111-113.
+fn live_log(dir: &Path) {
+    segment(dir, 101, 105, &[(103, 7)]);
+    segment(dir, 106, 110, &[]);
+    anchor(dir, 100);
+    let mut open = OpenSegment::open(dir, &meta()).expect("open segment");
+    for n in 111..=113 {
+        let block = LoggedBlock::from_block(&block(n, None), &meta().tracked);
+        open.append(&block).expect("append");
+    }
+}
+
+/// A pass over a log the index already covers lists it again and does nothing else: `serve` runs one every
+/// minute, and opening the log whole reads the head of every sealed segment (280 to 390 ms for 19,000 of them).
+#[test]
+fn an_idle_pass_refreshes_the_listing_it_kept_and_opens_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    live_log(dir.path());
+    let index = open_index(dir.path());
+    let mut kept = None;
+    let first = try_pass(&index, dir.path(), &mut kept).expect("first pass");
+    assert_eq!((first.blocks, first.inexact_blocks), (10, 10));
+    let idle = try_pass(&index, dir.path(), &mut kept).expect("idle pass");
+    assert_eq!((idle.blocks, idle.inexact_blocks), (0, 0));
+    assert_eq!(idle.opens, 0, "the idle pass opened the log");
+    assert_eq!(
+        first.opens, 1,
+        "the first pass opens it once, for all its work"
+    );
+}
+
+/// What a pass leaves that a listing can change: the coverage of both tables and what it did.
+type Left = (Vec<(u64, u64)>, Vec<(u64, u64)>, Result<[u64; 3], String>);
+
+/// A pass that sees `change` after a first one gives the same store when it refreshes the listing the first
+/// kept as when it opens the log afresh: a refresh lists the directory again (a sealed segment is a new name,
+/// a removed one is gone, an open file is read again), and the history takes its anchors from the directory
+/// at each pass. The refreshing pass opens nothing. Returns what the pass left, once for each way.
+fn same_as_a_fresh_open(change: impl Fn(&Path)) -> Left {
+    let mut left: Vec<Left> = Vec::new();
+    for refresh in [true, false] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        live_log(dir.path());
+        let index = open_index(dir.path());
+        let mut kept = None;
+        try_pass(&index, dir.path(), &mut kept).expect("first pass");
+        change(dir.path());
+        if !refresh {
+            kept = None;
+        }
+        let report = try_pass(&index, dir.path(), &mut kept);
+        if refresh {
+            assert_eq!(report.as_ref().map(|r| r.opens).ok(), Some(0), "{report:?}");
+        }
+        left.push((
+            index.coverage(Table::Acct).expect("acct"),
+            index.coverage(Table::Inex).expect("inex"),
+            report
+                .map(|r| [r.blocks, r.inexact_blocks, r.remaining_blocks])
+                .map_err(|e| e.to_string()),
+        ));
+    }
+    assert_eq!(left[0], left[1]);
+    left.swap_remove(0)
+}
+
+/// The open file sealed between passes is a sealed segment now: the refresh finds the new name and reads its head.
+#[test]
+fn a_segment_sealed_between_passes_is_indexed_as_after_a_fresh_open() {
+    let left = same_as_a_fresh_open(|dir| {
+        let open = OpenSegment::open(dir, &meta()).expect("open segment");
+        open.seal(3).expect("seal");
+    });
+    assert_eq!(left, (vec![(101, 113)], vec![(101, 113)], Ok([3, 3, 0])));
+}
+
+/// A segment removed by hand between passes is gone from the listing: the state range ends before it, and the
+/// inexact index, which was built through it, is built again.
+#[test]
+fn a_segment_removed_between_passes_is_left_out_as_after_a_fresh_open() {
+    let left = same_as_a_fresh_open(|dir| {
+        std::fs::remove_file(dir.join("segments/106-110.rxl")).expect("remove");
+    });
+    assert_eq!(left, (vec![(101, 110)], vec![(101, 105)], Ok([0, 5, 0])));
+}
+
+/// An anchor added between passes is in the history of the next one, which finds the inexact index built from
+/// the anchors that stood before and builds it again: not block 103, which holds the imported state.
+#[test]
+fn an_anchor_added_between_passes_is_seen_as_after_a_fresh_open() {
+    let left = same_as_a_fresh_open(|dir| anchor(dir, 103));
+    let inex = vec![(101, 102), (104, 110)];
+    assert_eq!(left, (vec![(101, 110)], inex, Ok([0, 9, 0])));
 }

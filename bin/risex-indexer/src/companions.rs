@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rise_log::SEGMENTS_DIR;
+use rise_log::{Reader, SEGMENTS_DIR};
 use risex_api::{Limits, Source};
 use risex_index::{INDEX_DIR, Index, IndexError, Table, build::build_index_with};
 use tokio::{net::TcpListener, sync::watch};
@@ -45,10 +45,12 @@ pub fn spawn_builder(
     let thread = std::thread::Builder::new()
         .name("index-builder".into())
         .spawn(move || {
-            let mut index = None;
+            // What the passes keep: the store, and the listing of the log, which a pass refreshes and does not open
+            // whole again.
+            let (mut index, mut listing) = (None, None);
             while !flag.load(Ordering::Relaxed) {
                 if log.join(SEGMENTS_DIR).is_dir() {
-                    pass(&log, &mut index, idle, &flag, &service);
+                    pass(&log, &mut index, &mut listing, idle, &flag, &service);
                 }
                 wait(idle, &flag);
             }
@@ -59,11 +61,12 @@ pub fn spawn_builder(
     })
 }
 
-/// One pass, whatever it does: counted, never propagated. A panic is a failed pass too, and the store is
-/// opened afresh at the next one.
+/// One pass, whatever it does: counted, never propagated. A panic is a failed pass too, and the store and the
+/// listing are opened afresh at the next one.
 fn pass(
     log: &Path,
     index: &mut Option<Index>,
+    listing: &mut Option<Reader>,
     idle: Duration,
     stop: &AtomicBool,
     service: &Service,
@@ -85,7 +88,7 @@ fn pass(
                 service.index_progressed(last);
             }
         };
-        build_index_with(index, log, true, idle, stop, &mut progress)?;
+        build_index_with(index, log, true, idle, stop, listing, &mut progress)?;
         Ok(index
             .coverage(Table::Txh)?
             .last()
@@ -100,6 +103,7 @@ fn pass(
         Err(_) => {
             error!("the index builder panicked; opening the index afresh at the next pass");
             *index = None;
+            *listing = None;
             service.index_failed();
         }
     }

@@ -29,9 +29,9 @@ The history tables share `inex`'s coverage, and each state range starts with eve
 (`tx = u16::MAX`), so a read takes a `since` position and treats an older entry as another range's.
 
 Each pass: `drop_stale` removes tables of another `BUILDER_VERSION`; `seed_from_anchor` reads the newest anchor's
-registry into `addr`, once per anchor and handle (a conflicting user id is `RegistryConflict`, never a silent choice); `index_sealed` writes the
+registry into `addr`, once per anchor and handle (a conflicting user id is `RegistryConflict`, never a silent choice); the log is listed once, by refreshing the listing the last pass kept (the first pass opens it whole: every segment's head), and the history is made from a refresh of it; `index_sealed` writes the
 segments `acct` lacks, one atomic batch per part with its coverage, registrations first so pending entries move with them; `index_inexact` replays inside each state range from `History::state_at(from - 1)`, writing `inex` and
-the history tables in batches of 1,000 blocks. At each batch it compares `sealed_names` with the segments it last
+the history tables in batches of 1,000 blocks. At each batch it refreshes the listing, compares its sealed segments with the ones it last
 indexed and indexes any sealed meanwhile first, so the event index never waits for a rebuild that can take an hour;
 then `progress` is called and `stop` looked at.
 

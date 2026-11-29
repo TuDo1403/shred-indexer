@@ -46,18 +46,20 @@ Nothing has to be in the volume. An empty `/data` imports the chain's state at i
 | `PLUGINS__ENABLED` | unset | plugins to run by name, comma-separated (`run --plugin`); a plugin's options follow its name after a `:` and keep their own commas (`drift:raise_bps=100,clear_bps=50,blocks=5,stale` is two plugins); a name that is not known is an error at start. `risk` is what `MONITOR__ENABLED` turns on. `funding`, `limits` and `delist` are keepers, dry-run: they write intents to `out/intents.jsonl` (`funding`: settle a market's funding once its hour has passed; `limits:move_bps=500`: sync the collateral manager's withdrawal limits once its TVL has moved that many basis points from the one they were derived from; `delist:batch=50`: settle the positions left in a delisted market, that many users at a time). `stale` (an alert `stork_stale`, a page, while a Stork feed is older than `max_age_s` seconds, default 60) and `drift` (an alert `book_drift`, a warning, while a market's impact mid has been more than `raise_bps` (100) basis points from its index for `blocks` (5) blocks, until it is under `clear_bps` (50)) write `out/alerts.jsonl`, and `shred_indexer_alert{name,subject,severity}` is 1 while an alert is on (`severity` is `Page` or `Warn`). `book_drift`'s subject is the market id; `stork_stale`'s is the first six bytes of the Stork price id read as a number, so `printf '%012x' <subject>` gives the id's first twelve hex digits (the feed ids are the `indexPriceId` and `markPriceId` of the oracle's `PerpsFeedsConfigured` events). Two watched feeds that share those six bytes end the start with an error naming both. `airdrop` is for `replay` only: `run` and `serve` refuse it by name. Each file is made at its first line |
 | `FEED__PATH`, `FEED__SIZE_MB` | unset (no feed), `64` | the monitor's feed ring (section 15); put it on a memory volume |
 | `INDEX__ENABLED` | `false` | the account index builder on a thread of this process, one pass a minute. **Off**: it was not shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so `shred-indexer index --log /data/log` runs as a second container instead. Never both: one writer of the store. Its metrics (`index_*`) are 0 while it is off |
-| `API__LISTEN` | unset (no service) | the account history service (section 16), for example `0.0.0.0:8080`; its port answers `503 starting` until the index exists, and up to 10 s after an open of the log that fails |
+| `API__LISTEN` | unset (no service) | the account history service (section 16), for example `0.0.0.0:8080`; its port answers `503 starting` until the index is a store and the log has its segments directory (looked at every 500 ms, so it ends within 500 ms of the index becoming readable), and while an open of the log fails (retried after 0.5 s, then twice as long each time up to 60 s) |
 | `RECOVERY__REIMPORT`, `RECOVERY__REIMPORTS_PER_DAY` | `false`, `3` | what a stop on a cause does (below) |
 | `RUST_LOG` | `info` | the log filter; one that does not parse is an error at start |
 
-A variable that is set but invalid (`MONITOR__SHARDS=0`, `FEED__SIZE_MB=abc`, `APP_ENV=testnet`) ends the start with
-an error that names it; nothing falls back to a default. Each variable also has a flag of the same name in kebab case
-(`--monitor-shards`), which wins over it. The snapshot interval, queue sizes and the health limits are `run`'s
-defaults: they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history
-port stays `503 starting` until a process builds `log/index` (the `index` container), and up to 10 s after an open that fails. One flag has no variable on purpose and is hidden
-from `--help`: `serve --on-error=continue` records a cause and goes on past it with the state condemned, for
-verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment. A block whose
-parent is not the last one applied stops the run even then.
+A variable that is set but invalid (`MONITOR__SHARDS=0`, `FEED__SIZE_MB=abc`, `APP_ENV=testnet`) ends the start with an
+error that names it; nothing falls back to a default. Each variable also has a flag of the same name in kebab case
+(`--monitor-shards`), which wins over it. The snapshot interval, queue sizes and the health limits are `run`'s defaults:
+they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history port stays `503
+starting` until a process builds `log/index` (the `index` container). A damaged sealed head or open file keeps it there
+until repaired: each failed open reads every head (406 to 429 ms at 19,000 segments), so the retries double to 60 s
+apart, about 0.7 % of a core at the cap, and the service starts up to 60 s after the repair. One flag has no variable on
+purpose and is hidden from `--help`: `serve --on-error=continue` records a cause and goes on past it with the state
+condemned, for verifying a build against a chain whose state it cannot yet carry (section 6); never for a deployment. A
+block whose parent is not the last one applied stops the run even then.
 
 ### What a start does
 

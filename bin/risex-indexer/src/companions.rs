@@ -256,10 +256,11 @@ fn ready(log: &Path) -> bool {
 /// ready is this too.
 const FIRST_WAIT: Duration = Duration::from_millis(500);
 
-/// A failed open is a full listing of the log, and a failure can stay for as long as the process runs (a damaged sealed
-/// head), so the wait stops growing here. It is also how long the service can take to start after the log becomes
-/// readable, so it is short: a listing every 10 s is about 0.4 % of a core at 19,000 segments.
-const LONGEST_WAIT: Duration = Duration::from_secs(10);
+/// An open of a ready log that fails has read every segment head first (406 to 429 ms at 19,000 segments), and the
+/// failure can stand for as long as the process runs (a damaged sealed head), so the wait stops growing here: one try
+/// per 60 s is about 0.7 % of a core. The start does not pay for it: a log that is not ready is looked at every
+/// [`FIRST_WAIT`] and not opened, so the wait grows only after an open that was tried and failed.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 /// Calls `open` on a blocking thread every time `ready` says it may, until it succeeds; `None` if told to stop first.
 /// After a failure the wait doubles up to [`LONGEST_WAIT`]. `report` gets the error when it is a different one than the
@@ -350,17 +351,17 @@ mod tests {
         move |error| reported.lock().unwrap().push(error.to_owned())
     }
 
-    /// After a failed open the wait doubles from half a second to 10 s, and the error is reported once per kind.
+    /// After a failed open the wait doubles from half a second to a minute, and the error is reported once per kind.
     #[tokio::test(start_paused = true)]
-    async fn a_failed_open_waits_twice_as_long_each_time_up_to_the_longest_wait() {
+    async fn a_failed_open_waits_twice_as_long_each_time_up_to_a_minute() {
         let calls = Arc::new(AtomicU32::new(0));
         let reported = Said::default();
         let (stop, mut stopped) = watch::channel(false);
         let (open, report) = (failing(&calls), recorder(&reported));
         let task =
             tokio::spawn(async move { retry_open(|| true, open, report, &mut stopped).await });
-        // The opens are at 0, 0.5, 1.5, 3.5, 7.5, 15.5, 25.5 and 35.5 s: the waits are 0.5, 1, 2, 4, 8 and then 10 s
-        // (not 16 and 32).
+        // The opens are at 0, 0.5, 1.5, 3.5, 7.5, 15.5, 31.5, 63.5, 123.5 and 183.5 s: the waits are 0.5, 1, 2, 4, 8,
+        // 16, 32 and then 60 s (not 64 and 128).
         let mut now = Duration::ZERO;
         for (at, opens) in [
             (0.1, 1),
@@ -369,8 +370,10 @@ mod tests {
             (3.6, 4),
             (7.6, 5),
             (15.6, 6),
-            (25.6, 7),
-            (35.6, 8),
+            (31.6, 7),
+            (63.6, 8),
+            (123.6, 9),
+            (183.6, 10),
         ] {
             let at = Duration::from_secs_f64(at);
             tokio::time::sleep(at - now).await;

@@ -22,7 +22,7 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 | File | Responsibility |
 |---|---|
 | `src/main.rs` | The clap surface, the constant `SEALED_QUEUE` 1,024, signals, the shred stream, `on_error.rs` (`--on-error`'s argument); `backfill.rs` (and `backfill_cmd.rs`), `scan.rs`, `api.rs`, `replay_cmd.rs`, `index_cmd.rs` are one command each; `lib.rs` is the modules the tests and the benches use |
-| `src/serve_cmd.rs`, `companions.rs` | `serve`'s settings and its refusal of an unknown variable; the index builder thread and history task beside the run, which cannot end the process |
+| `src/serve_cmd.rs`, `companions.rs` | `serve`'s settings and its refusal of an unknown variable; the index builder thread and history task beside the run, which cannot end the process. The task looks every 500 ms, by two stats that list nothing, for an index that is a store, so `503 starting` ends within 500 ms of it; a failed open of the log reads every head (406 to 429 ms at 19,000 segments) and waits 0.5 s, doubling to 60 s: about 0.7 % of a core while the damage stands |
 | `src/glue.rs`, `start.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes`, the settling of marks from the node, `RisexReport`; the start functions bound to RISEx's reducer and log labels |
 | `src/plugins.rs`, `monitor.rs` | The table `--plugin` takes, one row each (its options and build; `airdrop` is `replay_only`); the monitor's settings (`MONITOR_QUEUE` 1,024, `SHARD_QUEUE` 65,536) |
 | `src/import.rs`, `storage.rs`, `node.rs`, `reads.rs`, `grid.rs` | `run --import`; the words a mark needs, read at a block's hash; the node over RPC; the bounded retry of those reads; `confirm_grid` |

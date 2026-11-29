@@ -644,26 +644,21 @@ async fn a_cause_while_serving_is_repaired_in_the_same_process() {
     assert!(logs[1].is_some_and(|log| !log.failed), "{logs:?}");
 }
 
-/// Releases a reader blocked in opening the fifo at `self.0`, when dropped: also when the test fails, whose
-/// runtime would wait for that reader at its end for ever (`main` exits instead). It opens the fifo for reading
-/// and writing, which never waits for the other end: with no reader yet it releases nothing and returns.
-struct ReleasesFifo(std::path::PathBuf);
-
-impl Drop for ReleasesFifo {
-    fn drop(&mut self) {
-        drop(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&self.0),
-        );
-    }
-}
-
 /// A signal during the decision itself (here a snapshot that is a pipe nobody writes: reading it blocks) ends
 /// the service at once.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_signal_while_the_start_is_decided_ends_the_service() {
+///
+/// The start reads the snapshot on a blocking thread that nothing can interrupt, and which may reach the pipe's
+/// `open` at any time (under load, after the test has ended): a pipe opened for reading waits for a writer, and
+/// none ever comes. A `#[tokio::test]` runtime waits for that thread at its end with no limit, and no release
+/// of the pipe is race-free (one made before the thread's `open` releases nothing, and the thread then waits for
+/// ever). So the runtime is ended with `shutdown_background`, which does not wait: the thread is left behind,
+/// and ends with the test process.
+#[test]
+fn a_signal_while_the_start_is_decided_ends_the_service() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let data = DataDir(dir.path().to_owned());
     assert!(
@@ -673,21 +668,23 @@ async fn a_signal_while_the_start_is_decided_ends_the_service() {
             .unwrap()
             .success()
     );
-    let _release = ReleasesFifo(data.snapshot());
     let (signal, signals) = watch::channel(0u32);
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        signal.send_modify(|n| *n += 1);
-    });
     let service = Service::default();
     let began = std::time::Instant::now();
-    let code = tokio::time::timeout(
-        Duration::from_secs(5),
-        serve(&mut Never, &data, OFF, &service, signals),
-    )
-    .await
-    .expect("the signal was not seen")
-    .unwrap();
+    // Nothing in `block_on` may panic: the runtime would then be dropped, and wait, while unwinding.
+    let ended = runtime.block_on(async {
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            signal.send_modify(|n| *n += 1);
+        });
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            serve(&mut Never, &data, OFF, &service, signals),
+        )
+        .await
+    });
+    runtime.shutdown_background();
+    let code = ended.expect("the signal was not seen").unwrap();
     assert_eq!(code, 0);
     assert!(began.elapsed() < Duration::from_secs(5));
 }

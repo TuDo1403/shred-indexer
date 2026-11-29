@@ -323,6 +323,9 @@ fn chain_with_a_cause() -> Vec<Block> {
     chain
 }
 
+/// How long a start of the service may take before a test calls it hung. The longest takes a few seconds.
+const START_LIMIT: Duration = Duration::from_secs(60);
+
 /// One start of the service over `data`: `serve` until the process is told to stop, once the
 /// run has sealed every block, or at once when the service parks (a parked process waits for the signal: it is sent when the
 /// test has looked, `look_at_park`). Returns the exit code and what happened.
@@ -379,9 +382,14 @@ async fn start_of_many(
             }
         })
     };
-    let code = serve(&mut engine, &run.data, policy, &service, signals)
-        .await
-        .unwrap();
+    // A run that never ends, or a signal the service does not see, would wait for ever: the test fails instead.
+    let code = tokio::time::timeout(
+        START_LIMIT,
+        serve(&mut engine, &run.data, policy, &service, signals),
+    )
+    .await
+    .expect("the service did not end: the run never ended, or a signal was not seen")
+    .unwrap();
     looker.abort();
     (code, run)
 }
@@ -589,12 +597,14 @@ async fn a_signal_during_an_import_ends_the_service_at_once() {
         }
         signal.send_modify(|n| *n += 1);
     });
-    let began = std::time::Instant::now();
-    let code = serve(&mut Never, &data, OFF, &service, signals)
-        .await
-        .unwrap();
+    let code = tokio::time::timeout(
+        Duration::from_secs(5),
+        serve(&mut Never, &data, OFF, &service, signals),
+    )
+    .await
+    .expect("the signal during the import was not seen")
+    .unwrap();
     assert_eq!(code, 0);
-    assert!(began.elapsed() < Duration::from_secs(5));
     assert!(!data.snapshot().exists());
 }
 

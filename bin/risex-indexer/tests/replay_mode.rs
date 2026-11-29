@@ -342,9 +342,15 @@ fn a_replay_with_a_full_consumer_queue_waits_and_loses_no_row() {
         let host = run_from::<Risex>(stripped_start(), FIRST - 1, blocks, plugins, out.path());
         host.unwrap().finish_into(out.path()).unwrap()
     });
-    // Until it has stood still for half a second: blocked on the consumer, or past its last block.
-    let (mut last, mut still) = (usize::MAX, 0);
-    while still < 5 {
+    // Until it has stood still for half a second: blocked on the consumer, or past its last block. A replay that
+    // took no block, or took blocks for ever, or failed before its first (the thread has ended), is not that.
+    let (mut last, mut still) = (0, 0);
+    let began = std::time::Instant::now();
+    while still < 5 && !replay.is_finished() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(60),
+            "the replay never stood still: it took {last} blocks"
+        );
         std::thread::sleep(std::time::Duration::from_millis(100));
         let now = taken.load(Ordering::Relaxed);
         still = if now == last && now > 0 { still + 1 } else { 0 };

@@ -39,7 +39,7 @@ fn sealed_names_ignores_other_files() {
     assert_eq!(sealed_names(dir.path()).unwrap(), vec![(1, 5)]);
 }
 
-/// Names that parse as a range but are not the name the writer gives it (`sealed_name`): `Reader::list` opens a
+/// Names that parse as a range but are not the name the writer gives it (`sealed_path`): `Reader::list` opens a
 /// segment under the writer's name, so listing one of these would read a file that is not there.
 const STRAYS: [&str; 5] = [
     "007-010.rxl",
@@ -168,8 +168,7 @@ fn the_names_the_writer_gives_are_listed() {
     assert_eq!(Reader::open(dir.path()).unwrap().sealed(), want);
     assert!(Reader::open(dir.path()).unwrap().misnamed().is_empty());
     for (first, last) in want {
-        let name = rise_log::sealed_name(first, last);
-        assert!(dir.path().join("segments").join(name).exists());
+        assert!(rise_log::sealed_path(dir.path(), first, last).exists());
     }
 }
 

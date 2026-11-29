@@ -13,7 +13,7 @@ use crate::{
     LogError, Misnamed, damaged,
     open::{FRAME, Frame, frame_at, whole_record_after},
     record::Src,
-    segment::{HEAD_MAX, Meta, OPEN_MAGIC, claimed_range, read_head, sealed_name},
+    segment::{HEAD_MAX, Meta, OPEN_MAGIC, claimed_range, read_head, sealed_name, sealed_path},
 };
 
 mod blocks;
@@ -238,7 +238,7 @@ impl Reader {
 
     /// [`Self::open`], except that a sealed segment with a damaged head or a head that names another range is left
     /// out of the listing and returned beside it, the range its name claims with its path, for a backfill that
-    /// fills the gap it leaves. A name that [`sealed_name`](crate::sealed_name) does not give is not a segment:
+    /// fills the gap it leaves. A name that [`sealed_path`](crate::sealed_path) does not give is not a segment:
     /// neither listed nor returned here (see [`Self::misnamed`]). The open file and the disk are as strict as in
     /// `open`. Only the backfill should use it: any other reader would treat the hole as a gap in the chain
     /// instead of damage.
@@ -269,9 +269,7 @@ impl Reader {
                 segs.push((*seg).clone());
                 continue;
             }
-            let path = dir
-                .join(crate::SEGMENTS_DIR)
-                .join(sealed_name(named.0, named.1));
+            let path = sealed_path(dir, named.0, named.1);
             match sealed_head(&path, named, ino) {
                 Ok(seg) => segs.push(seg),
                 Err(LogError::Damaged { .. }) if lenient => {

@@ -100,8 +100,14 @@ fn no_block_after_the_last(last: u64) -> Result<(), LogError> {
 }
 
 /// `<first>-<last>.rxl`: the one name a sealed segment of that range is kept under, and the only one the readers list.
-pub fn sealed_name(first: u64, last: u64) -> String {
+pub(crate) fn sealed_name(first: u64, last: u64) -> String {
     format!("{first}-{last}.rxl")
+}
+
+/// Where the sealed segment of `first..=last` is kept in the log directory `dir`: every reader and writer of one
+/// builds its path here.
+pub fn sealed_path(dir: &Path, first: u64, last: u64) -> PathBuf {
+    dir.join(crate::SEGMENTS_DIR).join(sealed_name(first, last))
 }
 
 /// The range a `.rxl` name reads as, however its numbers are written: `007-010.rxl` reads as 7-10. A segment only
@@ -153,7 +159,7 @@ pub(crate) fn write_sealed(
     let check = keccak256(&bytes);
     bytes.extend_from_slice(check.as_slice());
 
-    let path = dir.join(crate::SEGMENTS_DIR).join(sealed_name(first, last));
+    let path = sealed_path(dir, first, last);
     rise_store::write_atomic(&path, &bytes)?;
     Ok(path)
 }

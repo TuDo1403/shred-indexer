@@ -27,7 +27,7 @@ pub use misnamed::{Misnamed, warn_misnamed};
 pub use open::{OpenSegment, write_segment};
 pub use reader::{Blocks, Reader, sealed_names};
 pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
-pub use segment::{Meta, sealed_name};
+pub use segment::{Meta, sealed_path};
 #[doc(hidden)]
 pub use writer::spawn_with;
 pub use writer::{DEFAULT_LEVEL, LogHandle, LogStats, WriterConfig, spawn};

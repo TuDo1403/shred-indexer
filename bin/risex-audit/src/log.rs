@@ -3,7 +3,7 @@
 use std::{path::PathBuf, time::Instant};
 
 use eyre::WrapErr;
-use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode, sealed_name};
+use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode, sealed_path};
 use rise_source::{BlockSource, FileSource};
 use risex_config::{Emitters, Versions};
 use serde::Serialize;
@@ -157,10 +157,7 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
     let sealed = reader.sealed();
     report.segments = sealed.len() as u64;
     for &(first, last) in &sealed {
-        let path = args
-            .log
-            .join(rise_log::SEGMENTS_DIR)
-            .join(sealed_name(first, last));
+        let path = sealed_path(&args.log, first, last);
         report.bytes += std::fs::metadata(&path)
             .wrap_err_with(|| format!("reading {}", path.display()))?
             .len();

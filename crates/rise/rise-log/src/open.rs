@@ -20,7 +20,7 @@ use tracing::warn;
 use crate::{
     LogError, damaged,
     record::{LoggedBlock, Src, encode},
-    segment::{Meta, OPEN_MAGIC, sealed_name, write_sealed},
+    segment::{Meta, OPEN_MAGIC, sealed_path, write_sealed},
 };
 
 /// A record's length and check.
@@ -192,10 +192,7 @@ impl OpenSegment {
             // A seal that crashed after the rename and before the removal left both: the sealed segment
             // holds exactly these records, so the open file is stale and starting over loses nothing.
             if let Some((first, last)) = range
-                && dir
-                    .join(crate::SEGMENTS_DIR)
-                    .join(sealed_name(first, last))
-                    .exists()
+                && sealed_path(dir, first, last).exists()
             {
                 drop(file);
                 fs::remove_file(&path)?;

@@ -10,8 +10,8 @@ use rise_order::Apply;
 use rise_plugin::{Applied, Dapp};
 use rise_source::TxLogs;
 use risex_abi::RisexEvents::OnTakeLevel_1;
-use risex_dapp::{Exact, ROWS_KEPT, Risex, shred_words};
-use risex_state::state::Contracts;
+use risex_dapp::{Exact, InexactRow, ROWS_KEPT, Risex, shred_words};
+use risex_state::{reduce::Inexact, state::Contracts};
 use risex_testkit::{replay_fixture, replay_state};
 
 fn exact(contracts: Contracts) -> Exact {
@@ -272,4 +272,33 @@ fn a_shred_text_that_does_not_decode_leaves_every_open_mark_unpatched() {
     assert!(raised > 0, "no mark was raised: the test proves nothing");
     let exact = risex.exact.as_ref().unwrap();
     assert_eq!((exact.patched, exact.unpatched), (0, raised));
+}
+
+/// A row of `inexact.jsonl` names its reason by the variant's name, as it did when the reason was a string, and
+/// reads back as the reason: files written before are read, and `statediff --inexact` takes the type's own parse.
+#[test]
+fn an_inexact_row_writes_the_name_of_its_reason_and_reads_it_back() {
+    for why in [
+        Inexact::TakerFlip,
+        Inexact::IsolatedMakerCredit,
+        Inexact::RestingGap,
+    ] {
+        let row = InexactRow {
+            block: 7,
+            tx: B256::repeat_byte(1),
+            market: 2,
+            user: 3,
+            reason: why,
+        };
+        let text = serde_json::to_string(&row).unwrap();
+        let tx = format!("{:#x}", B256::repeat_byte(1));
+        let name = why.name();
+        assert_eq!(
+            text,
+            format!(r#"{{"block":7,"tx":"{tx}","market":2,"user":3,"reason":"{name}"}}"#)
+        );
+        assert_eq!(serde_json::from_str::<InexactRow>(&text).unwrap(), row);
+    }
+    let unknown = r#"{"block":7,"tx":"0x01","market":2,"user":3,"reason":"Other"}"#;
+    serde_json::from_str::<InexactRow>(unknown).unwrap_err();
 }

@@ -165,12 +165,13 @@ fn open_secondary(primary: &Path, own: &Path) -> Result<DB, IndexError> {
     let mut o = Options::default();
     // A secondary keeps every file open: it is told nothing when the writer's compaction removes one.
     o.set_max_open_files(-1);
-    Ok(DB::open_cf_descriptors_as_secondary(
-        &o,
-        primary,
-        own,
-        families(primary),
-    )?)
+    let db = DB::open_cf_descriptors_as_secondary(&o, primary, own, families(primary));
+    if db.is_err() {
+        // `RocksDB` made `own` before it failed, and no `Index` exists to remove it on drop: a service that retries an
+        // open (the history service, up to every minute) would collect one directory per try.
+        let _ = std::fs::remove_dir_all(own);
+    }
+    Ok(db?)
 }
 
 /// The names of the writer's table files, sorted.

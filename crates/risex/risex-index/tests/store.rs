@@ -298,3 +298,50 @@ fn dropping_the_tables_of_an_old_version_drops_the_old_kind_coverage_too() {
         .expect("visit");
     assert!(keys.is_empty(), "{keys:?}");
 }
+
+/// The reader directories (`secondary-*`) inside a store's directory.
+fn readers(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .expect("dir")
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.file_name().to_string_lossy().starts_with("secondary-"))
+        })
+        .count()
+}
+
+#[test]
+fn a_reader_that_fails_to_open_leaves_no_directory_of_its_own() {
+    // A store caught in its creation (`IDENTITY` written, nothing else), then one with a damaged manifest: the open
+    // fails after the reader's directory is named, and the service that retries it must not collect one per try.
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("IDENTITY"), b"a store").expect("identity");
+    for _ in 0..3 {
+        Index::open_read_only(dir.path()).expect_err("no store yet");
+    }
+    assert_eq!(readers(dir.path()), 0);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    drop(Index::open(dir.path()).expect("open"));
+    std::fs::write(dir.path().join("CURRENT"), b"MANIFEST-999999\n").expect("current");
+    for _ in 0..3 {
+        Index::open_read_only(dir.path()).expect_err("damaged");
+    }
+    assert_eq!(readers(dir.path()), 0);
+}
+
+#[test]
+fn a_reader_whose_reopen_fails_keeps_only_the_directory_it_has() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let writer = Index::open(dir.path()).expect("open");
+    let mut reader = Index::open_read_only(dir.path()).expect("reader");
+    assert_eq!(readers(dir.path()), 1);
+    // A new table file makes the reader open the store again, and the manifest it would read is gone.
+    std::fs::write(dir.path().join("000999.sst"), b"").expect("sst");
+    std::fs::write(dir.path().join("CURRENT"), b"MANIFEST-999999\n").expect("current");
+    for _ in 0..3 {
+        reader.refresh().expect_err("damaged");
+    }
+    assert_eq!(readers(dir.path()), 1);
+    drop(writer);
+}

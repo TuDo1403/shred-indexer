@@ -218,42 +218,69 @@ async fn open_when_ready(
     slot: &Arc<OnceLock<Arc<Source>>>,
     mut stopped: watch::Receiver<bool>,
 ) -> Option<(Arc<AtomicBool>, JoinHandle<()>)> {
-    // Failed attempts so far: one is said at once and then one a minute (the wait below is half a second), since a log
-    // that is not ready can stay that way for as long as an import takes.
-    let mut failures = 0u32;
-    loop {
+    let dir = log.to_owned();
+    let source = retry_open(
         // The index directory can exist long before the log does (the `index` container makes it at once, an import
         // takes minutes): opening a log with no segment fails, so wait for the first as the builder does.
-        if log.join(INDEX_DIR).is_dir() && log.join(SEGMENTS_DIR).is_dir() {
-            let (dir, limits) = (log.to_owned(), limits.clone());
-            let error = match tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await
-            {
-                Ok(Ok(source)) => {
-                    let source = Arc::new(source);
-                    let done = Arc::new(AtomicBool::new(false));
-                    let thread = match refresher(Arc::clone(&source), refresh, Arc::clone(&done)) {
-                        Ok(thread) => thread,
-                        Err(error) => {
-                            error!(%error, "the history service's refresher thread did not start: it stays down");
-                            return None;
-                        }
-                    };
-                    let _ = slot.set(source);
-                    info!(log = %log.display(), "the account history service is serving");
-                    return Some((done, thread));
-                }
-                Ok(Err(error)) => error.to_string(),
+        || log.join(INDEX_DIR).is_dir() && log.join(SEGMENTS_DIR).is_dir(),
+        move || Source::open(&dir, limits.clone()).map_err(|error| error.to_string()),
+        &mut stopped,
+    )
+    .await?;
+    let source = Arc::new(source);
+    let done = Arc::new(AtomicBool::new(false));
+    let thread = match refresher(Arc::clone(&source), refresh, Arc::clone(&done)) {
+        Ok(thread) => thread,
+        Err(error) => {
+            error!(%error, "the history service's refresher thread did not start: it stays down");
+            return None;
+        }
+    };
+    let _ = slot.set(source);
+    info!(log = %log.display(), "the account history service is serving");
+    Some((done, thread))
+}
+
+/// The wait after a failed open starts at this and doubles up to [`LONGEST_WAIT`]; the wait for a log that is not
+/// ready is this too.
+const FIRST_WAIT: Duration = Duration::from_millis(500);
+
+/// A failed open is a full listing of the log: a damaged sealed head can stay for as long as the process runs, so
+/// the wait stops at a minute, and the history service starts up to that long after the damage is repaired.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// Calls `open` on a blocking thread every time `ready` says it may, until it succeeds; `None` if told to stop first.
+/// After a failure the wait doubles up to [`LONGEST_WAIT`], and the log says the error when it is a different one
+/// than the last (an operator needs the first failure and each change, not a line every retry). A look at a log that is
+/// not ready starts both again: nothing was listed then, and what fails next is a new failure.
+async fn retry_open<T: Send + 'static>(
+    ready: impl Fn() -> bool,
+    open: impl Fn() -> Result<T, String> + Clone + Send + 'static,
+    stopped: &mut watch::Receiver<bool>,
+) -> Option<T> {
+    let (mut wait, mut said) = (FIRST_WAIT, None);
+    loop {
+        let delay = if ready() {
+            let error = match tokio::task::spawn_blocking(open.clone()).await {
+                Ok(Ok(opened)) => return Some(opened),
+                Ok(Err(error)) => error,
                 // The open panicked.
                 Err(error) => error.to_string(),
             };
-            if failures.is_multiple_of(120) {
-                warn!(%error, failures, "the history service cannot open the log yet");
+            if said.as_ref() != Some(&error) {
+                warn!(%error, "the history service cannot open the log yet; trying again with a growing wait");
+                said = Some(error);
             }
-            failures += 1;
-        }
+            let delay = wait;
+            wait = (wait * 2).min(LONGEST_WAIT);
+            delay
+        } else {
+            (wait, said) = (FIRST_WAIT, None);
+            FIRST_WAIT
+        };
         tokio::select! {
             _ = stopped.wait_for(|stop| *stop) => return None,
-            () = tokio::time::sleep(Duration::from_millis(500)) => {}
+            () = tokio::time::sleep(delay) => {}
         }
     }
 }
@@ -265,5 +292,105 @@ impl HistoryService {
         if tokio::time::timeout(limit, self.task).await.is_err() {
             warn!("the history service did not stop in time");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::sync::{Mutex, atomic::AtomicU32};
+
+    use super::*;
+
+    /// Collects what `tracing` writes.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An open that always fails, counting its calls; the error names the call's kind: `damaged head` for the
+    /// first four calls, `damaged open file` after them.
+    fn failing(calls: &Arc<AtomicU32>) -> impl Fn() -> Result<(), String> + Clone + Send + 'static {
+        let calls = Arc::clone(calls);
+        move || match calls.fetch_add(1, Ordering::Relaxed) {
+            0..4 => Err("damaged head".into()),
+            _ => Err("damaged open file".into()),
+        }
+    }
+
+    /// After a failed open the wait doubles from half a second to a minute, and the log says a failure once per kind.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_open_waits_twice_as_long_each_time_up_to_a_minute() {
+        let log = Log::default();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer({
+                    let log = log.clone();
+                    move || log.clone()
+                })
+                .finish(),
+        );
+        let calls = Arc::new(AtomicU32::new(0));
+        let (stop, mut stopped) = watch::channel(false);
+        let open = failing(&calls);
+        let task = tokio::spawn(async move { retry_open(|| true, open, &mut stopped).await });
+        // The opens are at 0, 0.5, 1.5, 3.5, 7.5, 15.5, 31.5, 63.5 and 123.5 s: the waits are 0.5, 1, 2, 4, 8, 16, 32
+        // and then 60 s (not 64).
+        let mut now = Duration::ZERO;
+        for (at, opens) in [
+            (0.1, 1),
+            (0.6, 2),
+            (1.6, 3),
+            (3.6, 4),
+            (7.6, 5),
+            (15.6, 6),
+            (31.6, 7),
+            (63.6, 8),
+            (123.6, 9),
+        ] {
+            let at = Duration::from_secs_f64(at);
+            tokio::time::sleep(at - now).await;
+            now = at;
+            assert_eq!(calls.load(Ordering::Relaxed), opens, "at {at:?}");
+        }
+        let _ = stop.send(true);
+        assert!(task.await.unwrap().is_none());
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.matches("cannot open").count(), 2, "{log}");
+    }
+
+    /// While the log is not ready nothing is opened, and the wait starts again from half a second: a log that
+    /// appears after a long failure is tried at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_log_that_is_not_ready_resets_the_wait() {
+        let calls = Arc::new(AtomicU32::new(0));
+        let ready = Arc::new(AtomicBool::new(true));
+        let (stop, mut stopped) = watch::channel(false);
+        let (open, flag) = (failing(&calls), Arc::clone(&ready));
+        let task = tokio::spawn(async move {
+            retry_open(|| flag.load(Ordering::Relaxed), open, &mut stopped).await
+        });
+        // Opens at 0, 0.5 and 1.5 s; the next would be at 3.5 s, with the log gone from 2 s.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        ready.store(false, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(1_750)).await;
+        ready.store(true, Ordering::Relaxed);
+        // The 3.5 s look finds nothing and waits half a second, so the log is opened at 4 s and again at 4.5 s.
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
+        let _ = stop.send(true);
+        assert!(task.await.unwrap().is_none());
     }
 }

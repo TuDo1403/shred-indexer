@@ -86,3 +86,21 @@ async fn a_replay_from_a_packed_log_ends_in_the_state_of_a_replay_from_the_recor
     assert_eq!(left, right);
     assert_ne!(left.balance(TOKEN, 9), Default::default());
 }
+
+/// `segments` counts the sealed segments the reader lists: a padded copy of a segment's file is not one, though
+/// its name ends in `.rxl`.
+#[test]
+fn log_stat_does_not_count_a_name_the_writer_does_not_give() {
+    let dir = tempfile::tempdir().unwrap();
+    let segments = dir.path().join("segments");
+    std::fs::create_dir(&segments).unwrap();
+    let kept = "../../fixtures/replay/segments/26946853-26946952.rxl";
+    std::fs::copy(kept, segments.join("26946853-26946952.rxl")).unwrap();
+    std::fs::copy(kept, segments.join("026946853-26946952.rxl")).unwrap();
+    let report = stat(&StatArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    assert_eq!(report.coverage, [(26_946_853, 26_946_952)]);
+    assert_eq!((report.segments, report.blocks), (1, 100));
+}

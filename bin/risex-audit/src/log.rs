@@ -136,16 +136,16 @@ pub struct StatReport {
     pub read_millis: u64,
 }
 
-/// The size of every file in `dir` whose name ends in `.rxl`.
-fn rxl_sizes(dir: &Path) -> eyre::Result<Vec<u64>> {
-    let mut sizes = Vec::new();
+/// The bytes of every file in `dir` whose name ends in `.rxl`, whatever the rest of the name.
+fn rxl_bytes(dir: &Path) -> eyre::Result<u64> {
+    let mut bytes = 0;
     for entry in std::fs::read_dir(dir).wrap_err_with(|| format!("reading {}", dir.display()))? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().ends_with(".rxl") {
-            sizes.push(entry.metadata()?.len());
+            bytes += entry.metadata()?.len();
         }
     }
-    Ok(sizes)
+    Ok(bytes)
 }
 
 /// The blocks missing between the ranges of `coverage`, ascending, as `(first, last)`.
@@ -164,9 +164,8 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
         ..StatReport::default()
     };
     report.gaps = gaps(&report.coverage);
-    let sealed = rxl_sizes(&args.log.join(rise_log::SEGMENTS_DIR))?;
-    report.segments = sealed.len() as u64;
-    report.bytes = sealed.iter().sum();
+    report.segments = reader.sealed().len() as u64;
+    report.bytes = rxl_bytes(&args.log.join(rise_log::SEGMENTS_DIR))?;
     if let Ok(open) = std::fs::metadata(args.log.join(rise_log::OPEN_FILE)) {
         report.open_segment = true;
         report.bytes += open.len();

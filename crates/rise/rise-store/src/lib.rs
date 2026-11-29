@@ -147,8 +147,8 @@ fn write_steps(path: &Path, bytes: &[u8], step: &mut dyn FnMut(&'static str)) ->
     };
     step("create");
     if let Err(e) = fill(file, Path::new(&tmp), path, bytes, step) {
-        // Nothing else removes it, and the writers that retry at every interval would leave one a try on a disk that
-        // is the one failing.
+        // Nothing else removes it, and a writer that retries at every interval would leave one file a try, on the
+        // very disk that is failing.
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }

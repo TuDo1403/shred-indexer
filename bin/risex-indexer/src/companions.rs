@@ -33,8 +33,8 @@ pub struct Builder {
 }
 
 /// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the
-/// log has its `segments` directory (the run makes it with the open segment, before any seal) it touches nothing:
-/// `Index::open` fails without the log directory, which `RocksDB` does not make.
+/// log has its `segments` directory it touches nothing. The run makes `segments` when it opens the log, before any
+/// seal, so it says that the log directory exists, which `Index::open` needs and `RocksDB` does not make.
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,
@@ -246,8 +246,9 @@ async fn open_when_ready(
 
 /// Whether the log is worth opening now, by two stats and nothing listed or read (it runs every half second until it
 /// says yes). The index must be a store ([`Index::exists`]), which `Index::open_read_only`, the first thing
-/// `Source::open` does, needs: a look while the builder is creating it finds a directory that is not one yet. The log must have its segments directory, as the builder waits for it too: an
-/// import takes minutes to write the first segment, and a service opened before it would answer from an empty log.
+/// `Source::open` does, needs: a look while the builder is creating it finds a directory that is not one yet. The log
+/// must have its segments directory, as the builder waits for it too: an import takes minutes to write the first
+/// segment, and a service opened before it would answer from an empty log.
 fn ready(log: &Path) -> bool {
     Index::exists(&log.join(INDEX_DIR)) && log.join(SEGMENTS_DIR).is_dir()
 }
@@ -260,9 +261,9 @@ const FIRST_WAIT: Duration = Duration::from_millis(500);
 /// 406 to 429 ms, measured on a log of 19,000 one-block segments beside an index built in a second. The open of a large
 /// index adds its own cost, which grows with the index and is not measured here (no large store exists to measure). The
 /// failure can stand for as long as the process runs (a damaged sealed head), so the wait stops growing here whatever
-/// that cost is: on the measured figures one try per 60 s is about 0.7 % of a core. The start does not pay for it: a log
-/// that is not ready is looked at every [`FIRST_WAIT`] and not opened, so the wait grows only after an open that was
-/// tried and failed.
+/// that cost is: on the measured figures one try per 60 s is about 0.7 % of a core. The start does not pay for it: a
+/// log that is not ready is looked at every [`FIRST_WAIT`] and not opened, so the wait grows only after an open that
+/// was tried and failed.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 /// Calls `open` on a blocking thread every time `ready` says it may, until it succeeds; `None` if told to stop first.

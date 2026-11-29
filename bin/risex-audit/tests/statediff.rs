@@ -3,7 +3,7 @@
 
 use alloy::primitives::{Address, B256, I256, U256, Uint, aliases::I192};
 use risex_abi::{Event, RisexEvents, RisexEventsEvents, ValueUpdate};
-use risex_audit::statediff::diff_states;
+use risex_audit::statediff::{DiffArgs, diff_states, run};
 use risex_state::{
     book::Book,
     gaps::Gaps,
@@ -482,4 +482,48 @@ fn a_difference_in_the_managers_limits_is_found_and_names_what_differs() {
     assert!(right.set_token_supported(TOKEN, false));
     let (diffs, _) = diff_states(&left, &right, &[]);
     assert!(diffs.iter().any(|d| d.field == "supported"), "{diffs:?}");
+}
+
+/// `diff-snapshots --inexact` reads the rows `inexact.jsonl` has: a reason that is none of the reducer's is refused,
+/// naming it, and the same file with the known ones is read.
+#[test]
+fn an_inexact_row_with_an_unknown_reason_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = |name: &str| {
+        let path = dir.path().join(name);
+        let hash = B256::repeat_byte(9);
+        rise_store::write(
+            &path,
+            &risex_state::reducer_version(),
+            4153,
+            9,
+            hash,
+            1_009,
+            &state(),
+        )
+        .unwrap();
+        path
+    };
+    let tx = format!("{:#x}", B256::repeat_byte(1));
+    let row = |reason: &str| {
+        format!(r#"{{"block":9,"tx":"{tx}","market":1,"user":5,"reason":"{reason}"}}"#)
+    };
+    let args = |reasons: &[&str]| {
+        let rows = dir.path().join("inexact.jsonl");
+        let lines: Vec<_> = reasons.iter().map(|reason| row(reason)).collect();
+        std::fs::write(&rows, lines.join("\n")).unwrap();
+        DiffArgs {
+            left: snapshot("left.snap"),
+            right: snapshot("right.snap"),
+            inexact: Some(rows),
+            out: dir.path().join("out.jsonl"),
+        }
+    };
+    assert!(run(&args(&["TakerFlip", "RestingGap"])).unwrap());
+    let error = run(&args(&["TakerFlip", "Other"])).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(
+        text.contains("parsing an inexact row") && text.contains("unknown variant `Other`"),
+        "{text}"
+    );
 }

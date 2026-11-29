@@ -105,6 +105,85 @@ fn missing_lists_newest_first_and_splits() {
     );
 }
 
+/// The gaps of `coverage` inside `floor..=ceiling`, ascending, by the walk `missing` made by hand before it used
+/// `ranges::subtract`: the reference the two are compared with.
+fn walked(coverage: &[(u64, u64)], floor: u64, ceiling: u64) -> Vec<(u64, u64)> {
+    let mut gaps = Vec::new();
+    let mut next = floor;
+    for &(first, last) in coverage {
+        if last < next {
+            continue;
+        }
+        if first > ceiling {
+            break;
+        }
+        if first > next {
+            gaps.push((next, first - 1));
+        }
+        next = last + 1;
+    }
+    if next <= ceiling {
+        gaps.push((next, ceiling));
+    }
+    gaps
+}
+
+/// With one version from block 100 and pieces as large as a gap, `missing` is the gaps, newest first.
+fn gaps(coverage: &[(u64, u64)], floor: u64, ceiling: u64) -> Vec<(u64, u64)> {
+    let mut found = ranges(missing(coverage, floor, ceiling, &versions(ONE), u64::MAX));
+    found.reverse();
+    found
+}
+
+/// The gaps are those of the hand walk on the edges (nothing held, a range that touches the floor or the ceiling,
+/// ranges that touch or overlap, a floor above the ceiling) and on every coverage of ten blocks.
+#[test]
+fn the_gaps_missing_fills_are_those_of_the_hand_walk() {
+    /// Coverage, floor, ceiling and the gaps wanted.
+    type Edge<'a> = (&'a [(u64, u64)], u64, u64, &'a [(u64, u64)]);
+    let edges: [Edge<'_>; 8] = [
+        (&[], 100, 109, &[(100, 109)]),
+        (&[(100, 109)], 100, 109, &[]),
+        (&[(100, 104), (105, 109)], 100, 109, &[]),
+        (&[(100, 106), (104, 109)], 100, 109, &[]),
+        (&[(103, 105)], 100, 109, &[(100, 102), (106, 109)]),
+        (&[(90, 120)], 100, 109, &[]),
+        (&[(100, 109)], 110, 105, &[]),
+        (&[(105, 105)], 110, 105, &[]),
+    ];
+    for (coverage, floor, ceiling, want) in edges {
+        assert_eq!(gaps(coverage, floor, ceiling), want, "{coverage:?}");
+        assert_eq!(walked(coverage, floor, ceiling), want, "the reference");
+    }
+    for mask in 0_u32..1 << 10 {
+        // The runs of set bits, as a reader's merged coverage gives them.
+        let mut coverage: Vec<(u64, u64)> = Vec::new();
+        for bit in (0_u32..10).filter(|bit| (mask >> bit) & 1 == 1) {
+            let block = 100 + u64::from(bit);
+            match coverage.last_mut() {
+                Some((_, last)) if *last + 1 == block => *last = block,
+                _ => coverage.push((block, block)),
+            }
+        }
+        for floor in 100..=111 {
+            for ceiling in 99..=112 {
+                assert_eq!(
+                    gaps(&coverage, floor, ceiling),
+                    walked(&coverage, floor, ceiling),
+                    "{coverage:?} in {floor}..={ceiling}"
+                );
+            }
+        }
+    }
+}
+
+/// A log that holds blocks up to `u64::MAX` has no gap above them: the hand walk added one to it.
+#[test]
+fn coverage_to_the_top_leaves_no_gap_above_it() {
+    assert!(gaps(&[(100, u64::MAX)], 100, 200).is_empty());
+    assert_eq!(gaps(&[(150, u64::MAX)], 100, 200), [(100, 149)]);
+}
+
 #[test]
 fn missing_splits_at_a_version_boundary() {
     let v = versions(TWO);

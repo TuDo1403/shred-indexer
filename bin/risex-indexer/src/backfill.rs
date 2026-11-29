@@ -21,6 +21,7 @@ use rise_history::{CheckVerdict, Stop};
 use rise_log::{LoggedBlock, Reader, write_segment};
 use rise_source::{Block, SourceError};
 use risex_abi::{Event, RisexEvents::RisexEventsEvents};
+use risex_index::ranges::subtract;
 use serde::Serialize;
 use tracing::{info, warn};
 
@@ -80,7 +81,8 @@ pub struct BackfillReport {
 
 /// What the log lacks inside `floor..=ceiling`, newest first, split at version boundaries and into pieces of
 /// at most `segment_blocks`. A piece's ends are the gap's ends, not multiples of anything: pieces are cut from
-/// a gap's high end down. A range before the first version entry is left out.
+/// a gap's high end down. A range before the first version entry is left out. `coverage` is ascending and
+/// disjoint, as [`Reader::coverage`] gives it.
 pub fn missing<'v>(
     coverage: &[(u64, u64)],
     floor: u64,
@@ -88,23 +90,7 @@ pub fn missing<'v>(
     versions: &'v Versions,
     segment_blocks: u64,
 ) -> Vec<(u64, u64, &'v Version)> {
-    let mut gaps = Vec::new();
-    let mut next = floor;
-    for &(first, last) in coverage {
-        if last < next {
-            continue;
-        }
-        if first > ceiling {
-            break;
-        }
-        if first > next {
-            gaps.push((next, first - 1));
-        }
-        next = last + 1;
-    }
-    if next <= ceiling {
-        gaps.push((next, ceiling));
-    }
+    let gaps = subtract(&[(floor, ceiling)], coverage);
     let mut pieces = Vec::new();
     for &(from, to) in gaps.iter().rev() {
         for (low, high, version) in versions.split(from, to).into_iter().rev() {
@@ -185,13 +171,13 @@ where
 
 /// The blocks the log lacks in the configured span, as listed now.
 fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
-    // A sealed segment with a damaged head or the wrong name is left out of the listing, and its range is a gap here,
-    // which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
+    // A sealed segment with a damaged head, or a head that names another range, is left out of the listing, and its
+    // range is a gap here, which is what a backfill is for. Every other reader keeps `open`, an error naming the file.
     let (reader, damaged) = Reader::open_lenient(&config.log)?;
     for (_, path) in &damaged {
         warn!(
             path = %path.display(),
-            "a sealed segment has a damaged head or the wrong name and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
+            "a sealed segment has a damaged head, or a head that names another range, and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
         );
     }
     let coverage = reader.coverage();

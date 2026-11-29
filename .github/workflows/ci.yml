@@ -7,8 +7,12 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # The slowest of the last five runs took 46 minutes (jobs of runs 45583166360, 45579765493, 45544915368, 45542723214
-    # and 45423622385: 44, 45, 46, 34 and 35). The default is 360: a hang would hold the runner for six hours.
+    # The slowest of the last five runs took 46.5 minutes (jobs of runs 45583166360, 45579765493, 45544915368, 45542723214
+    # and 45423622385: 44, 46, 46.5, 34 and 35), with 1,362 to 1,396 tests; its `Tests` step took about 26 minutes
+    # (nextest 1,559 to 1,585 s). This branch runs 1,884 tests (no CI run of it yet): that step scaled by 1,884 / 1,396
+    # is 35 minutes, 9 more; and the slowest test (.config/nextest.toml) may take up to 30 minutes where it took 18, 12
+    # more. 46.5 + 9 + 12 is 68 minutes, so 90.
+    # The default is 360: a hang would hold the runner for six hours.
     timeout-minutes: 90
     env:
       # Debug symbols buy nothing in CI and slow the build and the cache.

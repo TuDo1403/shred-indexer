@@ -440,11 +440,11 @@ stops on SIGTERM or Ctrl-C and exits 0.
 | `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
 | `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |
 | `--timeout-secs` | 10 | a request over it is `504` |
-| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (a refresh lists the open segment by its record frames: it reads 16 bytes of each record and hashes only the last record, and decodes nothing) |
+| `--refresh-secs` | 2 | how often the log, the index and the state engine are reopened (a refresh lists the open segment twice, once for the service's reader and once for the history's own, each time by its record frames: it reads 16 bytes of each record and hashes only the last record, and decodes nothing) |
 
 Resident memory is about the cache, plus `--heavy` times one segment's decompression and decoding (several hundred
 MB each), plus the open segment's blocks, decoded when a request first needs them (a page that reaches into the open
-segment, an address no sealed segment registers, or a hash the sealed segments do not hold) and kept, then read on from
+segment, an address the index has no registration for, or a hash the sealed segments do not hold) and kept, then read on from
 where they stopped when the segment has grown: size `--heavy` and `--cache-mb` to the host
 (`docs/audit/2026-11-account-history.md` has the measured figures).
 

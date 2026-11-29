@@ -368,8 +368,8 @@ async fn the_history_port_says_starting_until_the_index_exists() {
     history.stop(Duration::from_secs(10)).await;
 }
 
-/// While the index is a directory and not yet a store (the `index` container makes it at once, and the builder fills it
-/// later), the history service looks every half second and opens nothing: the log is open within half a second of the
+/// While the index is a directory and not yet a store (what a look finds while the builder is creating one, here made by
+/// hand), the history service looks every half second and opens nothing: the log is open within half a second of the
 /// store appearing. A service that had tried to open the log in the meantime would be in a wait that doubled (the
 /// opens at 0, 0.5, 1.5 and 3.5 s, and the next at 7.5 s), and would answer `503 starting` for seconds more.
 #[tokio::test(flavor = "current_thread")]

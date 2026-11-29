@@ -32,9 +32,9 @@ pub struct Builder {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until
-/// the log has a sealed segment it touches nothing: opening the index makes a directory in the log, and a log
-/// directory with something in it is not an empty data directory to a start.
+/// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the
+/// log has its `segments` directory (the run makes it with the open segment, before any seal) it touches nothing:
+/// `Index::open` fails without the log directory, which `RocksDB` does not make.
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,

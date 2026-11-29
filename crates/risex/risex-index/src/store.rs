@@ -315,7 +315,8 @@ impl Index {
     /// A reader keeps what it replayed from the writer's log in its own memory, and a value there hides a
     /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
     /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
-    /// again, the reader opens the store again (about 40 ms), and otherwise only reads the log.
+    /// again, the reader opens the store again (38 ms on a store of 211 MB; it grows with the store), and otherwise
+    /// only reads the log.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
         let Some(follower) = &mut self.secondary else {
             return Ok(());

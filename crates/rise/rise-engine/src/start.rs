@@ -99,7 +99,9 @@ fn open_history<D: Dapp>(
     if !log.join(rise_log::SEGMENTS_DIR).exists() {
         return Ok(None);
     }
-    History::open(log, labels).map(Some)
+    let history = History::open(log, labels)?;
+    rise_log::warn_misnamed(history.misnamed());
+    Ok(Some(history))
 }
 
 /// The state on disk to start from, or `None` when there is none: `own` is the indexer's own snapshot,

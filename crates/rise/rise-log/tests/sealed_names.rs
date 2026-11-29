@@ -157,3 +157,29 @@ fn the_names_the_writer_gives_are_listed() {
         assert!(dir.path().join("segments").join(name).exists());
     }
 }
+
+/// `warn_misnamed` says each misnamed file once for the life of the process, whoever lists the log and however
+/// often (an index builder lists it again every pass): the files it said just now are its return value.
+#[test]
+fn a_misnamed_file_is_warned_of_once_however_often_the_log_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    seal(dir.path(), 1, 5);
+    write_strays(dir.path());
+    let reader = Reader::open(dir.path()).unwrap();
+    assert_eq!(rise_log::warn_misnamed(reader.misnamed()), STRAYS.len());
+    assert_eq!(rise_log::warn_misnamed(reader.misnamed()), 0);
+    assert_eq!(
+        rise_log::warn_misnamed(reader.refresh().unwrap().misnamed()),
+        0
+    );
+    assert_eq!(
+        rise_log::warn_misnamed(Reader::open_lenient(dir.path()).unwrap().0.misnamed()),
+        0
+    );
+    // A file that was not there at the first pass is new.
+    fs::write(dir.path().join("segments/02-03.rxl"), b"x").unwrap();
+    assert_eq!(
+        rise_log::warn_misnamed(Reader::open(dir.path()).unwrap().misnamed()),
+        1
+    );
+}

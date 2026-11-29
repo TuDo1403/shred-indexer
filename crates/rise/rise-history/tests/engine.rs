@@ -122,3 +122,19 @@ fn a_history_made_from_a_reader_is_the_one_open_makes() {
     assert_eq!(made.state_ranges(), history(dir.path()).state_ranges());
     assert_eq!(made.state_at(240, None).unwrap().state, 140);
 }
+
+/// The history exposes the misnamed files of the log it opened, for the caller that opens once to warn of; a
+/// standing loop that opens it every pass (the index builder) says each file once.
+#[test]
+fn the_history_exposes_the_misnamed_files_and_a_loop_that_reopens_says_each_once() {
+    let dir = log_dir(100, 250);
+    assert!(history(dir.path()).misnamed().is_empty());
+    let stray = dir.path().join("segments/0101-0200.rxl");
+    std::fs::copy(dir.path().join("segments/101-200.rxl"), &stray).unwrap();
+    let misnamed = history(dir.path()).misnamed().to_vec();
+    assert_eq!(misnamed, [(stray, "101-200.rxl".to_string())]);
+    let warned: usize = (0..3)
+        .map(|_| rise_log::warn_misnamed(history(dir.path()).misnamed()))
+        .sum();
+    assert_eq!(warned, 1);
+}

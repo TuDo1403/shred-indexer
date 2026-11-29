@@ -77,13 +77,7 @@ impl<D: Dapp> History<D> {
         dir: &std::path::Path,
         labels: &'static [&'static str],
     ) -> Result<Self, HistoryError> {
-        let reader = Reader::open(dir)?;
-        // Said here, where a run or a command opens the log, and not in `with_reader`, which a server calls on
-        // every refresh.
-        for (path, right) in reader.misnamed() {
-            warn!(path = %path.display(), right, "a file of segments/ reads as a range but is not named for it, so it is not a segment and its blocks are missing; rename it to the name shown");
-        }
-        Self::with_reader(dir, reader, labels)
+        Self::with_reader(dir, Reader::open(dir)?, labels)
     }
 
     /// [`Self::open`] with the log listed already: a server that has opened a [`Reader`] of `dir` for its own
@@ -100,6 +94,13 @@ impl<D: Dapp> History<D> {
             coverage: Coverage::load(dir)?,
             cache: Mutex::new(VecDeque::new()),
         })
+    }
+
+    /// The files of `segments/` that read as a range but are not named for it, as the log was listed when this was
+    /// opened (see [`Reader::misnamed`]): the caller that opens the log once passes them to
+    /// [`rise_log::warn_misnamed`].
+    pub fn misnamed(&self) -> &[(PathBuf, String)] {
+        self.reader.misnamed()
     }
 
     /// The stops recorded for the log directory as it was opened, ascending by block.

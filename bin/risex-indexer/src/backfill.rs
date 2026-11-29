@@ -194,13 +194,8 @@ fn list(config: &BackfillConfig) -> eyre::Result<Vec<(u64, u64, &Version)>> {
             "a sealed segment has a damaged head or the wrong name and is treated as a gap; if a pass leaves it listed (another segment overlaps it, or a version boundary splits it), remove it by hand and run the backfill again"
         );
     }
-    for (path, right) in reader.misnamed() {
-        warn!(
-            path = %path.display(),
-            right,
-            "a file of segments/ reads as a range but is not named for it, so it is not a segment and its blocks are fetched again; rename it to the name shown, or remove it"
-        );
-    }
+    // Once per process: the backfill lists again at every pass and for its final count.
+    rise_log::warn_misnamed(reader.misnamed());
     let coverage = reader.coverage();
     // A segment left out as damaged still has the range its name claims, which is where a log that ends in one ends:
     // from the coverage alone the pass would find no gap above the last healthy segment. It is read from this

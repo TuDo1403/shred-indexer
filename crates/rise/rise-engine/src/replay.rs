@@ -55,6 +55,7 @@ pub fn run_range<D: Dapp>(
     let reader =
         Reader::open(log).wrap_err_with(|| format!("opening the log {}", log.display()))?;
     let history = History::<D>::open(log, labels)?;
+    rise_log::warn_misnamed(history.misnamed());
     let start = covered(&reader, &history, labels, from, to)?;
     info!(
         from,

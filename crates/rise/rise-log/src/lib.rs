@@ -8,12 +8,38 @@
 //!
 //! Logs are stored as the chain gave them. Nothing here decodes an event.
 
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::{Mutex, PoisonError},
+};
 
 /// The directory of sealed segments in a log directory.
 pub const SEGMENTS_DIR: &str = "segments";
 /// The file of the open segment in a log directory.
 pub const OPEN_FILE: &str = "open.rxl";
+
+/// Says of each file in `files` (what [`Reader::misnamed`] returns) that it reads as a range but is not named for
+/// it, so it is not a segment and its blocks are missing. Each file is said once for the life of the process,
+/// whoever lists the log and however often, so a loop that lists it again (the index builder every pass, a
+/// backfill's passes) says it on its first pass and a start that said it already is not echoed. Returns how many
+/// files it said just now.
+pub fn warn_misnamed(files: &[(PathBuf, String)]) -> usize {
+    static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut new = 0;
+    for (path, right) in files {
+        if said.insert(path.clone()) {
+            new += 1;
+            tracing::warn!(
+                path = %path.display(),
+                right,
+                "a file of segments/ reads as a range but is not named for it, so it is not a segment and its blocks are missing; rename it to the name shown, or remove it"
+            );
+        }
+    }
+    new
+}
 
 mod open;
 mod reader;

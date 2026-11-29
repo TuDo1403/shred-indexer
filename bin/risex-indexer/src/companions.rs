@@ -148,9 +148,9 @@ impl Drop for Builder {
     }
 }
 
-/// The history service, stopped by [`History::stop`].
+/// The history service, stopped by [`HistoryService::stop`].
 #[derive(Debug)]
-pub struct History {
+pub struct HistoryService {
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -174,7 +174,7 @@ pub fn spawn_history(
     limits: Limits,
     config: ApiConfig,
     refresh: Duration,
-) -> History {
+) -> HistoryService {
     let (stop, stopped) = watch::channel(false);
     let task = tokio::spawn(async move {
         let source: Arc<OnceLock<Arc<Source>>> = Arc::default();
@@ -207,7 +207,7 @@ pub fn spawn_history(
             let _ = thread.join();
         }
     });
-    History { stop, task }
+    HistoryService { stop, task }
 }
 
 /// Waits for `<log>/index`, opens the source into `slot` and starts its refresher; `None` if told to stop first.
@@ -258,7 +258,7 @@ async fn open_when_ready(
     }
 }
 
-impl History {
+impl HistoryService {
     /// Stops serving and waits up to `limit` for the task.
     pub async fn stop(self, limit: Duration) {
         let _ = self.stop.send(true);

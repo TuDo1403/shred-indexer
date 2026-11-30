@@ -55,8 +55,8 @@ error that names it; nothing falls back to a default. Each variable also has a f
 (`--monitor-shards`), which wins over it. The snapshot interval, queue sizes and the health limits are `run`'s defaults:
 they are not settings of `serve`. `API__LISTEN` needs the index: with `INDEX__ENABLED=false` the history port stays `503
 starting` until a process builds `log/index` (the `index` container). A damaged sealed head or open file keeps it there
-until repaired: each failed open reads the heads up to the damaged one, so it takes at most what a healthy open does (406 to 429 ms for
-a log of 19,000 one-block segments, measured beside a small index; a large index's open adds its own cost, not measured here), so the retries
+until repaired: each failed open reads the heads up to the damaged one, which takes at most what a healthy open does (406 to 429 ms for
+a log of 19,000 one-block segments, measured beside a small index; a large index's open adds its own cost, not measured here); the retries
 double to 60 s apart, on those figures about 0.7 % of a core at the cap, and the service starts up to 60 s after the
 repair. One flag has no variable on purpose and is hidden from `--help`: `serve --on-error=continue` records a cause and
 goes on past it with the state condemned, for verifying a build against a chain whose state it cannot yet carry (section

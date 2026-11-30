@@ -5,7 +5,7 @@ refused: every transaction it took part in (`account_txs`), what one transaction
 a sealed block or after a transaction (`account_state`). No HTTP: `bin/risex-indexer/src/api.rs` serves its
 typed answers as JSON. It writes no log, index or snapshot and makes no chain call, so it works with the
 indexer and the index builder running, stopped or killed. The one thing written is the index reader's own
-bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and removes on drop.
+bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which the `Index` removes when it is dropped.
 
 ## Files
 
@@ -26,8 +26,8 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/` and rem
 - **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it covers. A
   range outside them is `NotCovered` with the ranges that are; a part of the log neither the index nor the open segment
   answers for (the builder is behind) is listed in the answer as a gap. Every answer says which block it is as of.
-- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up in place, then swaps in a new log reader,
-  `History` and stops whole; a request keeps its `View` and takes the index lock for one call at a time, so it may read an index newer than
+- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up (a reader that must open the store again,
+  which replays the builder's log, opens under the read lock requests share; the write lock only swaps it in), then swaps in a new log reader, `History` and stops whole; a request keeps its `View` and takes the index lock for one call at a time, so it may read an index newer than
   its set for a refresh's length. The index only grows between refreshes; after a drop, a request that planned under the old coverage is
   `Internal` and asked again, once, on a new set (as is one whose open segment a seal removed; an error neither explains is returned as it
   is, and so is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees no coverage lost).

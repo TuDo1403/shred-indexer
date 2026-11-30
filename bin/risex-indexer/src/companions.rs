@@ -246,9 +246,10 @@ async fn open_when_ready(
 
 /// Whether the log is worth opening now, by two stats and nothing listed or read (it runs every half second until it
 /// says yes). The index must be a store ([`Index::exists`]), which `Index::open_read_only`, the first thing
-/// `Source::open` does, needs: a look while the builder is creating it finds a directory that is not one yet. The log
-/// must have its segments directory, as the builder waits for it too: an import takes minutes to write the first
-/// segment, and a service opened before it would answer from an empty log.
+/// `Source::open` does, needs: a look before `RocksDB` has written `IDENTITY` finds a directory that is not one yet,
+/// and one later in the creation says yes and the open fails once, which the retry handles. The log must have its
+/// segments directory, as the builder waits for it too: the run makes it when it opens the log, after an import that
+/// takes minutes, and a service opened before it would find no log (the log it holds may still have no block).
 fn ready(log: &Path) -> bool {
     Index::exists(&log.join(INDEX_DIR)) && log.join(SEGMENTS_DIR).is_dir()
 }

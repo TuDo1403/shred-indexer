@@ -19,8 +19,8 @@ use rocksdb::{DB, LogLevel, Options};
 use super::{Follower, Index, IndexError, families};
 use crate::BUILDER_VERSION;
 
-/// The file `RocksDB` writes first as it creates a store: a directory that has it is a store, and a reader needs it
-/// before it can open one.
+/// The file `RocksDB` writes at the start of creating a store, after its `LOG` and `LOCK` and before its manifest and
+/// tables: a directory that has it holds a store or one being created, and a reader needs it before it can open one.
 const IDENTITY: &str = "IDENTITY";
 
 /// A directory of its own for a reader's bookkeeping, inside the writer's.
@@ -60,8 +60,9 @@ fn table_files(dir: &Path) -> Result<Vec<std::ffi::OsString>, IndexError> {
 }
 
 impl Index {
-    /// Whether `dir` is a store that [`Self::open_read_only`] can start to open, by one stat and nothing opened or
-    /// read: the store of a writer that is still creating it is not, and what is not damaged in it may yet fail.
+    /// Whether `dir` holds what `RocksDB` writes at the start of creating a store, by one stat and nothing opened or
+    /// read. It is true from then on, so [`Self::open_read_only`] can still fail while the writer finishes creating
+    /// the store (its manifest and its tables), or when the store is damaged: a caller that waits for one retries it.
     pub fn exists(dir: &Path) -> bool {
         dir.join(IDENTITY).is_file()
     }

@@ -51,7 +51,8 @@ pub struct Source {
 pub(crate) struct Shared {
     pub(crate) dir: PathBuf,
     pub(crate) limits: Limits,
-    /// Behind a lock because a reader catching up needs `&mut`; requests hold it for one call at a time.
+    /// Behind a lock because a reader catching up or replaced needs `&mut`; a request holds a read guard for one call, or
+    /// for several that must see one state of the reader: no catch-up and no swap happens while it is held.
     pub(crate) index: RwLock<Index>,
     pub(crate) cache: SegmentCache,
     pub(crate) heavy: AtomicUsize,
@@ -119,7 +120,7 @@ impl Source {
         if now.is_some_and(|now| !previous.behind(now)) {
             return Ok(());
         }
-        catch_up(&self.shared.index, Index::follow)?;
+        catch_up(&self.shared.index, Index::reopened)?;
         let set = Set::load(&self.shared, Some(&previous))?;
         *self.current.write().map_err(internal)? = Arc::new(set);
         Ok(())
@@ -242,23 +243,31 @@ impl Source {
     }
 }
 
-/// Catches the index up with its builder, by `follow` (`Index::follow`). A reader that must open the store again
-/// replays the builder's write-ahead log, which takes as long as that log is long, so the open is made under the read
-/// lock that requests share, and the write lock is taken to put the new reader in place and for no longer. The
-/// caller is the only thread that replaces the reader (`Source::reopening`), so nothing changes it between the two.
+/// Catches the index up with its builder. A reader that must open the store again replays the builder's write-ahead
+/// log, which takes as long as that log is long, so `reopened` (`Index::reopened`) makes the new reader under the read
+/// lock that requests share. What a held guard guarantees is that the reader does not change under it: the write lock,
+/// taken for the swap and for the in-place catch-up (which replays what the builder wrote since, as a drop of a table
+/// would be), waits for every guard, and no guard is taken meanwhile. The caller is the only thread that replaces the
+/// reader (`Source::reopening`), so nothing changes it between the open and the swap.
 fn catch_up(
     index: &RwLock<Index>,
-    follow: impl FnOnce(&Index) -> Result<Option<Index>, IndexError>,
+    reopened: impl FnOnce(&Index) -> Result<Option<Index>, IndexError>,
 ) -> Result<(), ApiError> {
     let next = {
         let held = index.read().map_err(internal)?;
-        follow(&held).map_err(index_error)?
+        reopened(&held).map_err(index_error)?
     };
-    if let Some(next) = next {
+    let mut held = index.write().map_err(internal)?;
+    match next {
         // The old reader is dropped after the lock is released: closing it frees what its open replayed.
-        let _old = std::mem::replace(&mut *index.write().map_err(internal)?, next);
+        Some(next) => {
+            let old = std::mem::replace(&mut *held, next);
+            drop(held);
+            drop(old);
+            Ok(())
+        }
+        None => held.catch_up().map_err(index_error),
     }
-    Ok(())
 }
 
 /// One set of handles, for the requests that run on it.
@@ -703,5 +712,32 @@ mod tests {
             assert_eq!(waited, Ok(true), "the request waited for the open");
             reopen.join().expect("thread").expect("catch up");
         });
+    }
+
+    /// A request reads the index through one guard, across several reads, and what the guard sees must not change
+    /// under it: a reader is caught up in place, which replays what the builder wrote since, under the write lock.
+    #[test]
+    fn a_reader_a_request_holds_is_not_caught_up_meanwhile() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let writer = Index::open(dir.path()).expect("writer");
+        let index = RwLock::new(Index::open_read_only(dir.path()).expect("reader"));
+        writer
+            .write(writer.batch(), &[(Table::Acct, 0, 9)])
+            .expect("write");
+        let (done, finished) = mpsc::channel();
+        let held = index.read().expect("lock");
+        std::thread::scope(|scope| {
+            scope.spawn(|| done.send(catch_up(&index, Index::reopened)).expect("done"));
+            // 300 ms is time enough for a catch-up that does not wait for the guard.
+            let early = finished.recv_timeout(Duration::from_millis(300));
+            let seen = held.coverage(Table::Acct).expect("coverage");
+            drop(held);
+            let late = finished.recv_timeout(Duration::from_secs(10));
+            assert!(early.is_err(), "the catch-up ran beside the guard");
+            assert!(seen.is_empty(), "the guard saw {seen:?}");
+            assert!(late.expect("the catch-up ends with the guard").is_ok());
+        });
+        let caught_up = index.read().expect("lock").coverage(Table::Acct);
+        assert_eq!(caught_up.expect("coverage"), [(0, 9)]);
     }
 }

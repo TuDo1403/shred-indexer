@@ -6,7 +6,7 @@
 //! an open took 1.1 to 1.3 s and 1.1 to 1.3 GB (a pass over `mainnet-r6`, stopped after 20 to 45 s); with no log to
 //! replay it takes 0.03 s and 70 MB. The reader follows by reading the log's new records, until the writer's set of
 //! table files changes (a flush or a compaction) or the store is built again: then it opens again, and
-//! [`Index::follow`] does that without replacing the reader it is called on, so that a service opens the new one while
+//! [`Index::reopened`] does that without replacing the reader it is called on, so that a service opens the new one while
 //! requests use the old.
 
 use std::{
@@ -94,27 +94,36 @@ impl Index {
     /// again, the reader opens the store again (38 ms on a store of 211 MB when the writer has flushed everything; the
     /// log the writer keeps is replayed too, up to 0.3 s, see the module comment), and otherwise only reads the log.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
-        if let Some(next) = self.follow()? {
-            *self = next;
+        match self.reopened()? {
+            Some(next) => *self = next,
+            None => self.catch_up()?,
         }
         Ok(())
     }
 
-    /// [`Self::refresh`] for a caller that shares the reader and cannot hold it by `&mut` while the store is opened
-    /// again, which replays the writer's log: it hands the new reader back, and the caller puts it in this one's
-    /// place. `None` when there is nothing to replace: the writer's files stand as they were, and this reader has
-    /// been caught up in place (as it is for a writer, which does nothing). A failure leaves this reader as it was.
-    pub fn follow(&self) -> Result<Option<Self>, IndexError> {
+    /// The new reader that [`Self::refresh`] would put in this one's place, or `None` when the writer's files stand
+    /// as they were (and for a writer). It takes `&self` and changes nothing here, because opening the store again
+    /// replays the writer's log, which is what takes long: a caller that shares the reader opens the new one while
+    /// others use this one, and replaces it (and only then) under exclusion. A failure leaves this reader as it was.
+    pub fn reopened(&self) -> Result<Option<Self>, IndexError> {
         let Some(follower) = &self.secondary else {
             return Ok(None);
         };
         let files = table_files(&follower.primary)?;
         let identity = std::fs::read(follower.primary.join(IDENTITY))?;
         if files == follower.files && identity == follower.identity {
-            self.db.try_catch_up_with_primary()?;
             return Ok(None);
         }
         Self::open_read_only(&follower.primary).map(Some)
+    }
+
+    /// Reads what the writer has logged since, in place: the part of [`Self::refresh`] for files that stand. It takes
+    /// `&mut self` because it changes what every read sees, so a reader that is shared has no read in progress.
+    pub fn catch_up(&mut self) -> Result<(), IndexError> {
+        if self.secondary.is_some() {
+            self.db.try_catch_up_with_primary()?;
+        }
+        Ok(())
     }
 }
 

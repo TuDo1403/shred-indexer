@@ -193,17 +193,19 @@ fn a_reader_in_another_handle_sees_a_later_batch_after_refresh() {
 fn a_reader_that_must_open_the_store_again_hands_the_new_one_back() {
     let dir = tempfile::tempdir().expect("tempdir");
     let writer = Index::open(dir.path()).expect("open");
-    let reader = Index::open_read_only(dir.path()).expect("open read only");
-    // The writer's files are as they were: the reader catches up in place, and has nothing to replace.
-    assert!(reader.follow().expect("follow").is_none());
+    let mut reader = Index::open_read_only(dir.path()).expect("open read only");
+    // The writer's files are as they were: there is nothing to replace, and the reader reads the log in place.
+    assert!(reader.reopened().expect("reopened").is_none());
     let mut b = writer.batch();
     b.acct(1, p(1, 0), 1);
     writer.write(b, &[(Table::Acct, 0, 9)]).expect("write");
-    writer.flush().expect("flush");
-    // The flush made table files: the new reader sees the write, and the old one is as it was.
-    let next = reader.follow().expect("follow").expect("a new reader");
-    assert_eq!(next.coverage(Table::Acct).expect("coverage"), vec![(0, 9)]);
     assert!(reader.coverage(Table::Acct).expect("coverage").is_empty());
+    reader.catch_up().expect("catch up");
+    assert_eq!(reader.coverage(Table::Acct).expect("coverage"), [(0, 9)]);
+    writer.flush().expect("flush");
+    // The flush made table files: the new reader has the write, and the old one is as it was.
+    let next = reader.reopened().expect("reopened").expect("a new reader");
+    assert_eq!(next.coverage(Table::Acct).expect("coverage"), [(0, 9)]);
 }
 
 #[test]

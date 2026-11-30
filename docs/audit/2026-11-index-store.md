@@ -218,10 +218,10 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
   changed (about 40 ms, rare) and otherwise only reads the log. `a_new_builder_version_rebuilds_and_is_not_covered_meanwhile` caught it.
   The cost for plan 19: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
   The 40 ms is an open with no write-ahead log to replay. An open replays the log the writer keeps, and a builder pass kept all of it,
-  because the coverage table never fills a write buffer: 1.1 to 1.3 s and 1.1 to 1.3 GB for 514 to 575 MB of log (phase 3, round 11; a
-  pass over `mainnet-r6` stopped after 20 to 45 s). The writer now caps its log at 64 MB (an open takes 0.3 s and 550 MB at the most;
-  the pass is as fast), and `Index::follow` lets the service open the new reader under the read lock requests share and take the
-  write lock for the swap only, so no request waits for the replay.
+  because the coverage table never fills a write buffer: for a pass over `mainnet-r6` stopped after 20, 30 and 45 s (phase 3, round 11), an
+  open took 1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an
+  open takes 0.13 to 0.31 s and 292 to 675 MB; the pass is as fast), and `Index::reopened` lets the service open the new reader under the
+  read lock requests share, and take the write lock for the swap and for the in-place catch-up only, so no request waits for the replay.
 
 ## 10b. What the whole-branch review added
 

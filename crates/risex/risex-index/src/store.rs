@@ -232,8 +232,8 @@ fn block32(block: u64) -> u32 {
 /// Every batch writes `cov`, which never fills its write buffer, and a log file stays until every family with an entry
 /// in it is flushed: with the default cap (about 5.6 GB here) a pass kept every file since it began, and a reader's
 /// open replays them all (`reader.rs` has the cost). 64 MB is above a batch of the replay pass (46 MB for 1,000 blocks
-/// of `mainnet-r6`); the log kept is at most about twice that, 113 MB in a pass stopped after 20 to 45 s against
-/// 514 MB without the cap, and the pass is as fast (55.5 s and 56.1 s, medians of three).
+/// of `mainnet-r6`). The log kept is the cap and the batch being written: 68 to 128 MB in passes of that log stopped
+/// after 20 to 45 s, against 263 to 575 MB without the cap; the pass is as fast (55.5 s and 56.1 s, medians of three).
 const MAX_WAL_BYTES: u64 = 64 << 20;
 
 /// The writer's own information log (`LOG` in the store's directory) is rolled at this size, and [`LOG_FILES_KEPT`] of

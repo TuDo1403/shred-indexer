@@ -1,9 +1,9 @@
 //! The reader half of the store: a `RocksDB` secondary instance that opens beside the writer and follows it.
 //!
 //! A secondary starts from the writer's table files and replays the writer's write-ahead log into its own memory, so
-//! an open costs the log the writer still keeps. The writer caps that log (`MAX_WAL_BYTES` in `store.rs`), and with
-//! the cap an open takes 0.3 s and 550 MB at the most, where a builder pass kept 514 to 575 MB of log without it, and
-//! an open took 1.1 to 1.3 s and 1.1 to 1.3 GB (a pass over `mainnet-r6`, stopped after 20 to 45 s); with no log to
+//! an open costs the log the writer still keeps. The writer caps that log (`MAX_WAL_BYTES` in `store.rs`). In a pass
+//! over `mainnet-r6` stopped after 20, 30 and 45 s, an open took 1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB
+//! of log kept without the cap, and 0.13 to 0.31 s and 292 to 675 MB for the 68 to 128 MB kept with it; with no log to
 //! replay it takes 0.03 s and 70 MB. The reader follows by reading the log's new records, until the writer's set of
 //! table files changes (a flush or a compaction) or the store is built again: then it opens again, and
 //! [`Index::reopened`] does that without replacing the reader it is called on, so that a service opens the new one while
@@ -92,7 +92,7 @@ impl Index {
     /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
     /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
     /// again, the reader opens the store again (38 ms on a store of 211 MB when the writer has flushed everything; the
-    /// log the writer keeps is replayed too, up to 0.3 s, see the module comment), and otherwise only reads the log.
+    /// log the writer keeps is replayed too, up to 0.31 s, see the module comment), and otherwise only reads the log.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
         match self.reopened()? {
             Some(next) => *self = next,

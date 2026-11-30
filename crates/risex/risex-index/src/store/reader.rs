@@ -82,24 +82,27 @@ impl Index {
     /// again, the reader opens the store again (38 ms on a store of 211 MB; it grows with the store), and otherwise
     /// only reads the log.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
-        let Some(follower) = &mut self.secondary else {
-            return Ok(());
+        if let Some(next) = self.follow()? {
+            *self = next;
+        }
+        Ok(())
+    }
+
+    /// [`Self::refresh`] for a caller that shares the reader and cannot hold it by `&mut` while the store is opened
+    /// again, which replays the writer's log: it hands the new reader back, and the caller puts it in this one's
+    /// place. `None` when there is nothing to replace: the writer's files stand as they were, and this reader has
+    /// been caught up in place (as it is for a writer, which does nothing). A failure leaves this reader as it was.
+    pub fn follow(&self) -> Result<Option<Self>, IndexError> {
+        let Some(follower) = &self.secondary else {
+            return Ok(None);
         };
         let files = table_files(&follower.primary)?;
         let identity = std::fs::read(follower.primary.join(IDENTITY))?;
         if files == follower.files && identity == follower.identity {
             self.db.try_catch_up_with_primary()?;
-            return Ok(());
+            return Ok(None);
         }
-        let own = secondary_dir(&follower.primary);
-        let db = open_secondary(&follower.primary, &own)?;
-        let old = std::mem::replace(&mut follower.own, own);
-        follower.files = files;
-        follower.identity = identity;
-        self.db = db;
-        // Best effort: a leftover directory is only the bookkeeping of a reader that is gone.
-        let _ = std::fs::remove_dir_all(old);
-        Ok(())
+        Self::open_read_only(&follower.primary).map(Some)
     }
 }
 

@@ -119,12 +119,7 @@ impl Source {
         if now.is_some_and(|now| !previous.behind(now)) {
             return Ok(());
         }
-        self.shared
-            .index
-            .write()
-            .map_err(internal)?
-            .refresh()
-            .map_err(index_error)?;
+        catch_up(&self.shared.index, Index::follow)?;
         let set = Set::load(&self.shared, Some(&previous))?;
         *self.current.write().map_err(internal)? = Arc::new(set);
         Ok(())
@@ -245,6 +240,25 @@ impl Source {
             }
         }
     }
+}
+
+/// Catches the index up with its builder, by `follow` (`Index::follow`). A reader that must open the store again
+/// replays the builder's write-ahead log, which takes as long as that log is long, so the open is made under the read
+/// lock that requests share, and the write lock is taken to put the new reader in place and for no longer. The
+/// caller is the only thread that replaces the reader (`Source::reopening`), so nothing changes it between the two.
+fn catch_up(
+    index: &RwLock<Index>,
+    follow: impl FnOnce(&Index) -> Result<Option<Index>, IndexError>,
+) -> Result<(), ApiError> {
+    let next = {
+        let held = index.read().map_err(internal)?;
+        follow(&held).map_err(index_error)?
+    };
+    if let Some(next) = next {
+        // The old reader is dropped after the lock is released: closing it frees what its open replayed.
+        let _old = std::mem::replace(&mut *index.write().map_err(internal)?, next);
+    }
+    Ok(())
 }
 
 /// One set of handles, for the requests that run on it.
@@ -650,5 +664,44 @@ impl View {
             covered: plan.covered,
             pending: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use super::*;
+
+    /// Opening the index again replays the writer's log, which takes as long as the log is big, and a request that
+    /// needs the index waits for a lock held meanwhile: the open is made while a request is answered, and the
+    /// lock is taken to put the new reader in place only.
+    #[test]
+    fn a_request_is_answered_while_the_index_is_opened_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _writer = Index::open(dir.path()).expect("writer");
+        let index = RwLock::new(Index::open_read_only(dir.path()).expect("reader"));
+        let (began, started) = mpsc::channel();
+        let (finish, finishing) = mpsc::channel::<()>();
+        let (answer, answered) = mpsc::channel();
+        let (index, path) = (&index, dir.path());
+        std::thread::scope(|scope| {
+            let reopen = scope.spawn(move || {
+                catch_up(index, |_| {
+                    began.send(()).expect("announce");
+                    finishing.recv().expect("finish");
+                    Ok(Some(Index::open_read_only(path)?))
+                })
+            });
+            started.recv().expect("the open began");
+            scope.spawn(move || {
+                let coverage = index.read().expect("lock").coverage(Table::Acct);
+                answer.send(coverage.is_ok()).expect("answer");
+            });
+            let waited = answered.recv_timeout(Duration::from_secs(10));
+            finish.send(()).expect("let the open end");
+            assert_eq!(waited, Ok(true), "the request waited for the open");
+            reopen.join().expect("thread").expect("catch up");
+        });
     }
 }

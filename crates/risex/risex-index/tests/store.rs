@@ -352,13 +352,16 @@ fn a_reader_whose_reopen_fails_keeps_only_the_directory_it_has() {
 /// own level, caught up at the same moment, must show its line. Without the control an unflushed log would pass.
 #[test]
 fn a_reader_does_not_log_each_catch_up() {
-    let log_of = |dir: &std::path::Path| {
+    let log_in = |dir: &std::path::Path| std::fs::read_to_string(dir.join("LOG")).expect("LOG");
+    // The reader's own directory is looked for and must be there: a test that fell back to another `LOG` would
+    // check nothing.
+    let reader_log = |dir: &std::path::Path| {
         let own = std::fs::read_dir(dir)
             .expect("dir")
             .filter_map(Result::ok)
             .find(|e| e.file_name().to_string_lossy().starts_with("secondary-"))
-            .map_or_else(|| dir.to_path_buf(), |e| e.path());
-        std::fs::read_to_string(own.join("LOG")).expect("LOG")
+            .expect("the reader's directory");
+        log_in(&own.path())
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let writer = Index::open(dir.path()).expect("open");
@@ -376,10 +379,10 @@ fn a_reader_does_not_log_each_catch_up() {
         .expect("control catch up");
     let line = "Last sequence is";
     assert!(
-        log_of(control_dir.path()).contains(line),
+        log_in(control_dir.path()).contains(line),
         "the control's log was not flushed or does not say it: the test proves nothing"
     );
-    let held = log_of(dir.path());
+    let held = reader_log(dir.path());
     assert!(!held.contains(line), "{held}");
     drop((writer, control));
 }

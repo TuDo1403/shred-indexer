@@ -1,0 +1,113 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
+};
+
+use rocksdb::{DB, LogLevel, Options};
+
+use super::{Follower, Index, IndexError, families};
+use crate::BUILDER_VERSION;
+
+/// The file `RocksDB` writes first as it creates a store: a directory that has it is a store, and a reader needs it
+/// before it can open one.
+const IDENTITY: &str = "IDENTITY";
+
+/// A directory of its own for a reader's bookkeeping, inside the writer's.
+fn secondary_dir(primary: &Path) -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    primary.join(format!(
+        "secondary-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn open_secondary(primary: &Path, own: &Path) -> Result<DB, IndexError> {
+    let mut o = Options::default();
+    // A secondary keeps every file open: it is told nothing when the writer's compaction removes one.
+    o.set_max_open_files(-1);
+    // Every catch-up logs a line at the information level, the API refresher catches up every 2 s, and nothing rolls
+    // the reader's `LOG`: it would grow for as long as the writer's files stand still. Warnings and errors still go in.
+    o.set_log_level(LogLevel::Warn);
+    let db = DB::open_cf_descriptors_as_secondary(&o, primary, own, families(primary));
+    if db.is_err() {
+        // `RocksDB` made `own` before it failed, and no `Index` exists to remove it on drop: a process that retries an
+        // open would collect one directory per try.
+        let _ = std::fs::remove_dir_all(own);
+    }
+    Ok(db?)
+}
+
+/// The names of the writer's table files, sorted.
+fn table_files(dir: &Path) -> Result<Vec<std::ffi::OsString>, IndexError> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.file_name()))
+        .filter(|n| n.to_str().is_some_and(|n| n.ends_with(".sst")))
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+impl Index {
+    /// Whether `dir` is a store that [`Self::open_read_only`] can start to open, by one stat and nothing opened or
+    /// read: the store of a writer that is still creating it is not, and what is not damaged in it may yet fail.
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(IDENTITY).is_file()
+    }
+
+    /// Opens the store in `dir` for reading only, beside a writer in this or another process. The store must
+    /// exist ([`Self::exists`]). Call [`Self::refresh`] to see what the writer has written since.
+    pub fn open_read_only(dir: &Path) -> Result<Self, IndexError> {
+        let own = secondary_dir(dir);
+        let (files, identity) = (table_files(dir)?, std::fs::read(dir.join(IDENTITY))?);
+        let db = open_secondary(dir, &own)?;
+        Ok(Self {
+            db,
+            version: BUILDER_VERSION,
+            secondary: Some(Follower {
+                primary: dir.to_path_buf(),
+                own,
+                files,
+                identity,
+            }),
+            seeded: AtomicU64::new(u64::MAX),
+        })
+    }
+
+    /// A reader catches up with the writer; for the writer it does nothing.
+    ///
+    /// A reader keeps what it replayed from the writer's log in its own memory, and a value there hides a
+    /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
+    /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
+    /// again, the reader opens the store again (38 ms on a store of 211 MB; it grows with the store), and otherwise
+    /// only reads the log.
+    pub fn refresh(&mut self) -> Result<(), IndexError> {
+        let Some(follower) = &mut self.secondary else {
+            return Ok(());
+        };
+        let files = table_files(&follower.primary)?;
+        let identity = std::fs::read(follower.primary.join(IDENTITY))?;
+        if files == follower.files && identity == follower.identity {
+            self.db.try_catch_up_with_primary()?;
+            return Ok(());
+        }
+        let own = secondary_dir(&follower.primary);
+        let db = open_secondary(&follower.primary, &own)?;
+        let old = std::mem::replace(&mut follower.own, own);
+        follower.files = files;
+        follower.identity = identity;
+        self.db = db;
+        // Best effort: a leftover directory is only the bookkeeping of a reader that is gone.
+        let _ = std::fs::remove_dir_all(old);
+        Ok(())
+    }
+}
+
+impl Drop for Index {
+    fn drop(&mut self) {
+        if let Some(follower) = &self.secondary {
+            // Best effort: a leftover directory is only bookkeeping of a reader that is gone.
+            let _ = std::fs::remove_dir_all(&follower.own);
+        }
+    }
+}

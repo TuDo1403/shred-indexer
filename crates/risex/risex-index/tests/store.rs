@@ -423,3 +423,22 @@ fn the_tables_with_a_coverage_have_the_names_they_always_had() {
     assert_eq!(names, ["acct", "txh", "inex"]);
     assert!(names.iter().all(|name| TABLES.contains(name)));
 }
+
+/// What the writer opened the store with, as `RocksDB` records it in the newest `OPTIONS` file of the directory.
+fn options_file(dir: &std::path::Path) -> String {
+    let newest = std::fs::read_dir(dir)
+        .expect("dir")
+        .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned()))
+        .filter(|name| name.starts_with("OPTIONS-"))
+        .max()
+        .expect("an options file");
+    std::fs::read_to_string(dir.join(newest)).expect("options")
+}
+
+/// Every batch writes `cov`, which never fills a write buffer, so with `RocksDB`'s own cap (about 5.6 GB for these
+/// families) a pass keeps every write-ahead log file since it began, and a reader's open replays them all.
+#[test]
+fn the_writer_caps_its_write_ahead_log() {
+    let (dir, _index) = open();
+    assert!(options_file(dir.path()).contains("max_total_wal_size=67108864"));
+}

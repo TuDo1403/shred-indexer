@@ -227,6 +227,17 @@ fn block32(block: u64) -> u32 {
     u32::try_from(block).unwrap_or(u32::MAX)
 }
 
+/// What the writer keeps of its write-ahead log before `RocksDB` flushes the families that hold the oldest of it.
+///
+/// Every batch writes `cov`, a family of a few bytes that never fills its write buffer, and a log file stays until
+/// every family holding an entry in it is flushed: with the default cap (about 5.6 GB for these families) a pass kept
+/// every file since it began. A reader's open replays all of them (`reader.rs`): 1.3 s and 1.3 GB of memory at 575 MB,
+/// measured on the log of `mainnet-r6` with the pass stopped 45 s in. This is above one batch of the replay pass (46 MB
+/// for 1,000 blocks of that log), so that a flush follows every second batch and not every one; the log kept stays at
+/// most about twice the cap (the file being written is added), and a reader's open at 0.3 s and 680 MB at most. The pass
+/// is as fast (55.4 s without the cap, 56.1 s with it, medians of three), and makes more and smaller table files.
+const MAX_WAL_BYTES: u64 = 64 << 20;
+
 impl Index {
     /// Opens the store in `dir`, creating it, as the one writer.
     pub fn open(dir: &Path) -> Result<Self, IndexError> {
@@ -238,6 +249,7 @@ impl Index {
         let mut o = Options::default();
         o.create_if_missing(true);
         o.create_missing_column_families(true);
+        o.set_max_total_wal_size(MAX_WAL_BYTES);
         let mut db = DB::open_cf_descriptors(&o, dir, families(dir))?;
         if db.cf_handle(LEGACY_KIND).is_some() {
             db.drop_cf(LEGACY_KIND)?;

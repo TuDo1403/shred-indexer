@@ -4,7 +4,7 @@
 //! an open costs the log the writer still keeps. The writer caps that log (`MAX_WAL_BYTES` in `store.rs`), and with
 //! the cap an open takes 0.3 s and 550 MB at the most, where a builder pass kept 514 to 575 MB of log without it, and
 //! an open took 1.1 to 1.3 s and 1.1 to 1.3 GB (a pass over `mainnet-r6`, stopped after 20 to 45 s); with no log to
-//! replay it takes 0.02 s and 70 MB. The reader follows by reading the log's new records, until the writer's set of
+//! replay it takes 0.03 s and 70 MB. The reader follows by reading the log's new records, until the writer's set of
 //! table files changes (a flush or a compaction) or the store is built again: then it opens again, and
 //! [`Index::follow`] does that without replacing the reader it is called on, so that a service opens the new one while
 //! requests use the old.

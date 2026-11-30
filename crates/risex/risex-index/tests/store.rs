@@ -442,3 +442,12 @@ fn the_writer_caps_its_write_ahead_log() {
     let (dir, _index) = open();
     assert!(options_file(dir.path()).contains("max_total_wal_size=67108864"));
 }
+
+/// The writer's `LOG` dumps statistics every 10 minutes at the information level and nothing rolls it.
+#[test]
+fn the_writer_rolls_its_info_log() {
+    let (dir, _index) = open();
+    let options = options_file(dir.path());
+    assert!(options.contains("max_log_file_size=4194304"), "{options}");
+    assert!(options.contains("keep_log_file_num=2"), "{options}");
+}

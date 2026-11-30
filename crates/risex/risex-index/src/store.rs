@@ -238,6 +238,13 @@ fn block32(block: u64) -> u32 {
 /// is as fast (55.4 s without the cap, 56.1 s with it, medians of three), and makes more and smaller table files.
 const MAX_WAL_BYTES: u64 = 64 << 20;
 
+/// The writer's own information log (`LOG` in the store's directory) is rolled at this size, and [`LOG_FILES_KEPT`] of
+/// the old ones are kept. It dumps the families' statistics every 10 minutes (21 KB each) for as long as the process
+/// runs, and nothing else rolls it: about 3 MB a day, for the `index` container's life. Flushes and compactions stay
+/// at the information level, as an operator explaining a stall reads them.
+const LOG_FILE_BYTES: usize = 4 << 20;
+const LOG_FILES_KEPT: usize = 2;
+
 impl Index {
     /// Opens the store in `dir`, creating it, as the one writer.
     pub fn open(dir: &Path) -> Result<Self, IndexError> {
@@ -250,6 +257,8 @@ impl Index {
         o.create_if_missing(true);
         o.create_missing_column_families(true);
         o.set_max_total_wal_size(MAX_WAL_BYTES);
+        o.set_max_log_file_size(LOG_FILE_BYTES);
+        o.set_keep_log_file_num(LOG_FILES_KEPT);
         let mut db = DB::open_cf_descriptors(&o, dir, families(dir))?;
         if db.cf_handle(LEGACY_KIND).is_some() {
             db.drop_cf(LEGACY_KIND)?;

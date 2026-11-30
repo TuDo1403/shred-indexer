@@ -229,19 +229,16 @@ fn block32(block: u64) -> u32 {
 
 /// What the writer keeps of its write-ahead log before `RocksDB` flushes the families that hold the oldest of it.
 ///
-/// Every batch writes `cov`, a family of a few bytes that never fills its write buffer, and a log file stays until
-/// every family holding an entry in it is flushed: with the default cap (about 5.6 GB for these families) a pass kept
-/// every file since it began, and a reader's open replays all of them (`reader.rs` has what that costs). This is above
-/// one batch of the replay pass (46 MB for 1,000 blocks of `mainnet-r6`), so that a flush follows every second batch
-/// and not every one. The log kept stays at most about twice the cap (the file being written is added): 113 MB at the
-/// most in a pass over `mainnet-r6` stopped after 20, 30 and 45 s, where it was 514 MB without the cap. The pass is as
-/// fast (55.5 s without the cap, 56.1 s with it, medians of three), with more and smaller table files (32, not 16).
+/// Every batch writes `cov`, which never fills its write buffer, and a log file stays until every family with an entry
+/// in it is flushed: with the default cap (about 5.6 GB here) a pass kept every file since it began, and a reader's
+/// open replays them all (`reader.rs` has the cost). 64 MB is above a batch of the replay pass (46 MB for 1,000 blocks
+/// of `mainnet-r6`); the log kept is at most about twice that, 113 MB in a pass stopped after 20 to 45 s against
+/// 514 MB without the cap, and the pass is as fast (55.5 s and 56.1 s, medians of three).
 const MAX_WAL_BYTES: u64 = 64 << 20;
 
 /// The writer's own information log (`LOG` in the store's directory) is rolled at this size, and [`LOG_FILES_KEPT`] of
-/// the old ones are kept. It dumps the families' statistics every 10 minutes (21 KB each) for as long as the process
-/// runs, and nothing else rolls it: about 3 MB a day, for the `index` container's life. Flushes and compactions stay
-/// at the information level, as an operator explaining a stall reads them.
+/// the old ones are kept: it dumps the families' statistics every 10 minutes (21 KB each), nothing else rolls it, and
+/// flushes and compactions stay at the information level, as an operator explaining a stall reads them.
 const LOG_FILE_BYTES: usize = 4 << 20;
 const LOG_FILES_KEPT: usize = 2;
 

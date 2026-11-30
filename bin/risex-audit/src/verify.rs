@@ -32,7 +32,7 @@ use risex_state::{
     reduce::{Inexact, ReduceError},
     state::Contracts,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 
 use crate::{
@@ -76,6 +76,40 @@ pub struct Mismatch {
     pub got: String,
 }
 
+/// A position the reducer could not make exact, and why. It is written as text, `TakerFlip market 2 user 0x883`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InexactAt {
+    /// The reason the reducer gave.
+    pub why: Inexact,
+    /// The market.
+    pub market: u16,
+    /// The user whose position it is.
+    pub user: u32,
+}
+
+impl Serialize for InexactAt {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!(
+            "{} market {} user {:#x}",
+            self.why.name(),
+            self.market,
+            self.user
+        ))
+    }
+}
+
+/// The transactions that left each reason, by its name, as the reports print them.
+pub type ReasonCounts = BTreeMap<&'static str, u32>;
+
+/// Adds the reasons of `verdict` to `counts`: a transaction counts once for a reason, however many positions it left
+/// inexact for it.
+pub fn count_reasons(counts: &mut ReasonCounts, verdict: &TxVerdict) {
+    let reasons: BTreeSet<_> = verdict.inexact.iter().map(|at| at.why.name()).collect();
+    for reason in reasons {
+        *counts.entry(reason).or_default() += 1;
+    }
+}
+
 /// The outcome of verifying one transaction.
 #[derive(Debug, Default, Serialize)]
 pub struct TxVerdict {
@@ -90,9 +124,9 @@ pub struct TxVerdict {
     pub changed: u32,
     /// Values that differ.
     pub mismatches: Vec<Mismatch>,
-    /// Positions the reducer reported as not exact, `TakerFlip market 2 user 0x883`. Their affected fields are
-    /// left out of the comparison.
-    pub inexact: Vec<String>,
+    /// Positions the reducer reported as not exact, written `TakerFlip market 2 user 0x883`. Their affected fields
+    /// are left out of the comparison.
+    pub inexact: Vec<InexactAt>,
     /// Taker placements the contract settled in slices, with the position size before and after:
     /// `market 2 user 0x883 size -5 -> 3`. With an order book they are settled exactly and compared.
     #[serde(default)]
@@ -439,7 +473,7 @@ pub fn verify_tx(
     verdict.inexact = state
         .inexact()
         .iter()
-        .map(|(market, user, why)| format!("{why:?} market {market} user {user:#x}"))
+        .map(|&(market, user, why)| InexactAt { why, market, user })
         .collect();
     for check in &seeder.checks {
         if state
@@ -657,7 +691,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let mut out = std::io::BufWriter::new(file);
     let (mut changed, mut totals) = (0u64, VerifyTotals::default());
-    let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
+    let mut inexact = ReasonCounts::new();
     // `buffered` keeps the verdicts in input order.
     let mut fetched = stream::iter(&txs)
         .map(|tx| async { (*tx, fetch(&provider, *tx).await) })
@@ -693,15 +727,7 @@ pub async fn run(args: VerifyArgs) -> eyre::Result<bool> {
         totals.uncovered += u32::from(!verdict.uncovered.is_empty());
         totals.mismatching += u32::from(!verdict.mismatches.is_empty());
         totals.errors += u32::from(verdict.error.is_some());
-        // One transaction counts once per reason, however many positions it left inexact.
-        let reasons: BTreeSet<&str> = verdict
-            .inexact
-            .iter()
-            .filter_map(|why| why.split(' ').next())
-            .collect();
-        for reason in reasons {
-            *inexact.entry(reason.to_owned()).or_default() += 1;
-        }
+        count_reasons(&mut inexact, &verdict);
         serde_json::to_writer(&mut out, &verdict)?;
         out.write_all(b"\n")?;
     }

@@ -9,10 +9,7 @@
 //! margin numbers with the contract's own views.
 
 use alloy::eips::BlockId;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use alloy::{primitives::U256, providers::RootProvider, sol};
 use eyre::WrapErr;
@@ -22,6 +19,7 @@ use risex_dapp::write_jsonl;
 use risex_state::{
     book::Book,
     gaps::{GapBook, Gaps},
+    reduce::Inexact,
 };
 use serde_json::json;
 
@@ -30,7 +28,10 @@ use crate::{
     collect::class_of,
     ctx::{ChainArgs, VerifyCtx},
     diff::{GapDiff, diff_books, diff_gaps, diff_oracle},
-    verify::{BookEvent, Carried, fetch_states, names_settled_state, verify_tx},
+    verify::{
+        BookEvent, Carried, ReasonCounts, count_reasons, fetch_states, names_settled_state,
+        verify_tx,
+    },
 };
 use risex_import::{
     book::{book_headers, import_books},
@@ -221,7 +222,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
     let (mut checkpoints, mut gap_writes, mut gap_writes_inexact) = (0u64, 0u64, 0u64);
     let (mut checkpoints_ignored, mut gap_writes_compared) = (0u64, 0u64);
     let (mut gap_writes_inexact_listed, mut credited_chunks, mut pinned) = (0u64, 0u64, 0u32);
-    let mut inexact: BTreeMap<String, u32> = BTreeMap::new();
+    let mut inexact = ReasonCounts::new();
+    let mut left_isolated_maker_credit = 0u64;
     // `buffered` keeps the transactions in block order: the carried state depends on it.
     let mut fetched = stream::iter(&txs)
         .map(|(number, timestamp, tx)| {
@@ -300,22 +302,19 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         gap_writes_inexact += u64::from(verdict.gap_writes_inexact);
         credited_chunks += u64::from(verdict.credited_chunks);
         pinned += u32::from(reads_oracle_after_stork(tx, &c));
-        // `RestingGap market 12 user 0x…`: the ones in a listed market had a book to compute from.
+        // The resting gaps in a listed market had a book to compute from.
         gap_writes_inexact_listed += verdict
             .inexact
             .iter()
-            .filter_map(|why| why.strip_prefix("RestingGap market "))
-            .filter_map(|rest| rest.split(' ').next()?.parse::<u16>().ok())
-            .filter(|market| args.markets.contains(market))
+            .filter(|at| at.why == Inexact::RestingGap && args.markets.contains(&at.market))
             .count() as u64;
-        let reasons: BTreeSet<&str> = verdict
-            .inexact
-            .iter()
-            .filter_map(|why| why.split(' ').next())
-            .collect();
-        for reason in reasons {
-            *inexact.entry(reason.to_owned()).or_default() += 1;
-        }
+        left_isolated_maker_credit += u64::from(
+            verdict
+                .inexact
+                .iter()
+                .any(|at| at.why == Inexact::IsolatedMakerCredit),
+        );
+        count_reasons(&mut inexact, &verdict);
         sliced.extend(verdict.sliced.iter().map(|s| format!("{} {s}", tx.tx_hash)));
         if seeded || verdict.error.is_some() || !verdict.mark_errors.is_empty() {
             verdicts.push(verdict);
@@ -490,8 +489,8 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
         gap_diffs.len()
     );
     println!(
-        "Isolated maker chunks settled with a known gap {credited_chunks}; transactions left IsolatedMakerCredit {}",
-        inexact.get("IsolatedMakerCredit").copied().unwrap_or(0)
+        "Isolated maker chunks settled with a known gap {credited_chunks}; transactions left {} {left_isolated_maker_credit}",
+        Inexact::IsolatedMakerCredit.name()
     );
     let compared_margin = || margin.iter().filter(|row| row.skipped.is_none());
     println!(

@@ -11,13 +11,16 @@ use risex_abi::{Event, RisexEventsEvents as Ev, decode};
 use risex_audit::{
     collect::{PrestateDiff, SlotRow},
     ctx::VerifyCtx,
-    verify::{Carried, PreState, TxVerdict, VerifyTotals, verify_tx},
+    verify::{
+        Carried, InexactAt, PreState, ReasonCounts, TxVerdict, VerifyTotals, count_reasons,
+        verify_tx,
+    },
 };
 use risex_config::Emitters;
 use risex_layout::layout::Layout;
 use risex_layout::locate::{Step, locate};
 use risex_layout::roots::Roots;
-use risex_state::{book::Book, ids::WideOrderId};
+use risex_state::{book::Book, ids::WideOrderId, reduce::Inexact};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -510,10 +513,9 @@ fn a_carried_gap_is_checked_against_the_pre_state() {
     assert_eq!(after, Some(stored));
 }
 
-#[test]
-fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
-    // A synthetic resting placement with an empty pre-state: the gap slot is not there to compare, and
-    // without an oracle the write is reported inexact. Neither may count as a compared write.
+/// The verdict of a synthetic resting placement of user 7 in market 1, with an empty pre-state and no oracle: the
+/// write of its gap is reported inexact.
+fn resting_placement() -> TxVerdict {
     use alloy::sol_types::SolEvent;
     let emitters = Emitters::load(FsPath::new(MAINNET_TOML)).unwrap();
     let tokens = emitters.token_decimals();
@@ -531,7 +533,7 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
         address: emitters.address("orders_manager").unwrap(),
         data: place.encode_log_data(),
     };
-    let v = verify_tx(
+    verify_tx(
         B256::ZERO,
         "synthetic",
         &[log],
@@ -541,11 +543,53 @@ fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
         &ctx,
         &mut Carried::default(),
         0,
-    );
+    )
+}
+
+#[test]
+fn a_gap_write_counts_as_compared_only_when_its_check_ran() {
+    // The gap slot is not in the empty pre-state to compare, and without an oracle the write is reported inexact.
+    // Neither may count as a compared write.
+    let v = resting_placement();
     assert!(v.error.is_none(), "{:?}", v.error);
     assert_eq!(
         (v.gap_writes, v.gap_writes_inexact, v.gap_writes_compared),
         (1, 1, 0)
+    );
+}
+
+#[test]
+fn an_inexact_position_is_written_as_text_and_counted_once_a_transaction_for_each_of_its_reasons() {
+    let placement = resting_placement();
+    assert_eq!(
+        serde_json::to_value(&placement).unwrap()["inexact"],
+        serde_json::json!(["RestingGap market 1 user 0x7"])
+    );
+    // Two positions of one reason are one count.
+    let at = |why, market, user| InexactAt { why, market, user };
+    let flips = TxVerdict {
+        inexact: vec![
+            at(Inexact::TakerFlip, 1, 5),
+            at(Inexact::TakerFlip, 2, 5),
+            at(Inexact::IsolatedMakerCredit, 1, 5),
+        ],
+        ..TxVerdict::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&flips).unwrap()["inexact"],
+        serde_json::json!([
+            "TakerFlip market 1 user 0x5",
+            "TakerFlip market 2 user 0x5",
+            "IsolatedMakerCredit market 1 user 0x5"
+        ])
+    );
+    let mut counts = ReasonCounts::new();
+    for verdict in [&placement, &flips, &placement] {
+        count_reasons(&mut counts, verdict);
+    }
+    assert_eq!(
+        format!("{counts:?}"),
+        r#"{"IsolatedMakerCredit": 1, "RestingGap": 2, "TakerFlip": 1}"#
     );
 }
 

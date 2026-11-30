@@ -288,59 +288,6 @@ impl Index {
         })
     }
 
-    /// Whether `dir` is a store that [`Self::open_read_only`] can start to open, by one stat and nothing opened or
-    /// read: the store of a writer that is still creating it is not, and what is not damaged in it may yet fail.
-    pub fn exists(dir: &Path) -> bool {
-        dir.join(IDENTITY).is_file()
-    }
-
-    /// Opens the store in `dir` for reading only, beside a writer in this or another process. The store must
-    /// exist ([`Self::exists`]). Call [`Self::refresh`] to see what the writer has written since.
-    pub fn open_read_only(dir: &Path) -> Result<Self, IndexError> {
-        let own = secondary_dir(dir);
-        let (files, identity) = (table_files(dir)?, std::fs::read(dir.join(IDENTITY))?);
-        let db = open_secondary(dir, &own)?;
-        Ok(Self {
-            db,
-            version: BUILDER_VERSION,
-            secondary: Some(Follower {
-                primary: dir.to_path_buf(),
-                own,
-                files,
-                identity,
-            }),
-            seeded: AtomicU64::new(u64::MAX),
-        })
-    }
-
-    /// A reader catches up with the writer; for the writer it does nothing.
-    ///
-    /// A reader keeps what it replayed from the writer's log in its own memory, and a value there hides a
-    /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
-    /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
-    /// again, the reader opens the store again (38 ms on a store of 211 MB; it grows with the store), and otherwise
-    /// only reads the log.
-    pub fn refresh(&mut self) -> Result<(), IndexError> {
-        let Some(follower) = &mut self.secondary else {
-            return Ok(());
-        };
-        let files = table_files(&follower.primary)?;
-        let identity = std::fs::read(follower.primary.join(IDENTITY))?;
-        if files == follower.files && identity == follower.identity {
-            self.db.try_catch_up_with_primary()?;
-            return Ok(());
-        }
-        let own = secondary_dir(&follower.primary);
-        let db = open_secondary(&follower.primary, &own)?;
-        let old = std::mem::replace(&mut follower.own, own);
-        follower.files = files;
-        follower.identity = identity;
-        self.db = db;
-        // Best effort: a leftover directory is only the bookkeeping of a reader that is gone.
-        let _ = std::fs::remove_dir_all(old);
-        Ok(())
-    }
-
     /// The anchor whose registry the builder has read into `addr` through this handle.
     pub(crate) fn seeded(&self) -> Option<u64> {
         Some(self.seeded.load(Ordering::Relaxed)).filter(|&block| block != u64::MAX)
@@ -708,6 +655,61 @@ impl Index {
             });
         }
         Ok(out)
+    }
+}
+
+impl Index {
+    /// Whether `dir` is a store that [`Self::open_read_only`] can start to open, by one stat and nothing opened or
+    /// read: the store of a writer that is still creating it is not, and what is not damaged in it may yet fail.
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(IDENTITY).is_file()
+    }
+
+    /// Opens the store in `dir` for reading only, beside a writer in this or another process. The store must
+    /// exist ([`Self::exists`]). Call [`Self::refresh`] to see what the writer has written since.
+    pub fn open_read_only(dir: &Path) -> Result<Self, IndexError> {
+        let own = secondary_dir(dir);
+        let (files, identity) = (table_files(dir)?, std::fs::read(dir.join(IDENTITY))?);
+        let db = open_secondary(dir, &own)?;
+        Ok(Self {
+            db,
+            version: BUILDER_VERSION,
+            secondary: Some(Follower {
+                primary: dir.to_path_buf(),
+                own,
+                files,
+                identity,
+            }),
+            seeded: AtomicU64::new(u64::MAX),
+        })
+    }
+
+    /// A reader catches up with the writer; for the writer it does nothing.
+    ///
+    /// A reader keeps what it replayed from the writer's log in its own memory, and a value there hides a
+    /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
+    /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
+    /// again, the reader opens the store again (38 ms on a store of 211 MB; it grows with the store), and otherwise
+    /// only reads the log.
+    pub fn refresh(&mut self) -> Result<(), IndexError> {
+        let Some(follower) = &mut self.secondary else {
+            return Ok(());
+        };
+        let files = table_files(&follower.primary)?;
+        let identity = std::fs::read(follower.primary.join(IDENTITY))?;
+        if files == follower.files && identity == follower.identity {
+            self.db.try_catch_up_with_primary()?;
+            return Ok(());
+        }
+        let own = secondary_dir(&follower.primary);
+        let db = open_secondary(&follower.primary, &own)?;
+        let old = std::mem::replace(&mut follower.own, own);
+        follower.files = files;
+        follower.identity = identity;
+        self.db = db;
+        // Best effort: a leftover directory is only the bookkeeping of a reader that is gone.
+        let _ = std::fs::remove_dir_all(old);
+        Ok(())
     }
 }
 

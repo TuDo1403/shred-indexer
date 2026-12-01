@@ -487,7 +487,7 @@ impl View {
     /// waiting under it.
     ///
     /// # Errors
-    /// [`ApiError::BadRequest`], `NotCovered`, `NotFound`, `Busy`, `Timeout` or `Internal`.
+    /// [`ApiError::BadRequest`], `NotCovered`, `NotFound`, `Timeout` or `Internal`.
     pub fn account_txs(&self, id: AccountId, q: PageQuery) -> Result<Page<TxOut>, ApiError> {
         let limits = &self.shared.limits;
         let mut work = Work::new(&self.shared, limits.cold_segments_per_request.max(1));
@@ -651,7 +651,7 @@ impl View {
     /// One transaction by its hash, all 32 bytes compared in the log.
     ///
     /// # Errors
-    /// [`ApiError::NotFound`] carrying the ranges an absence is proven for; `Busy`, `Timeout` or `Internal`.
+    /// [`ApiError::NotFound`] carrying the ranges an absence is proven for; `Timeout` or `Internal`.
     pub fn tx(&self, hash: B256) -> Result<TxOut, ApiError> {
         let mut work = Work::new(&self.shared, usize::MAX);
         let plan = self.plan(Table::Txh)?;

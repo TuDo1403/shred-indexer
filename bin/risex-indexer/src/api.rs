@@ -4,7 +4,8 @@
 //!
 //! The service reads files and nothing else: it works with the indexer and the index builder running,
 //! stopped or killed. Each read runs on the blocking pool under the request timeout; the read layer bounds
-//! what a request may decompress and replay and answers `503` with `Retry-After` when every permit is out.
+//! what a request may decompress and replay and answers a state replay `503` with `Retry-After` when every
+//! permit is out.
 
 use std::{
     collections::BTreeMap,
@@ -83,7 +84,8 @@ pub struct ApiArgs {
     /// Megabytes of decoded segments kept (an estimate that is never below the data).
     #[arg(long, default_value_t = 512)]
     pub cache_mb: u64,
-    /// Requests that may decompress a segment or replay state at once; over it the answer is `503`.
+    /// Requests that may decompress a segment or replay state at once: a state replay over it is `503`, a
+    /// decompression waits for a permit within the request's time and is `504` at its timeout.
     #[arg(long, default_value_t = default_heavy())]
     pub heavy: usize,
     /// Seconds a request may take before it is answered `504`.

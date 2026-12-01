@@ -455,7 +455,7 @@ stops on SIGTERM or Ctrl-C and exits 0.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--listen` | `127.0.0.1:8080` | where to listen |
-| `--page-default`, `--page-max` | 50, 500 | transactions on a page; a larger limit is clamped and the answer says so (`limit_clamped`) |
+| `--page-default`, `--page-max` | 50, 500 | transactions on a page; `--page-default` may not exceed `--page-max` (the start is refused); a larger limit is clamped and the answer says so (`limit_clamped`) |
 | `--cold-segments` | 4 | sealed segments one request may decompress that the cache lacks, then it answers with a cursor (`partial: true`) |
 | `--cache-mb` | 512 | megabytes of decoded segments kept. A decoded segment is about 190 MB on mainnet, so the default holds two: raise it to what the host can spare |
 | `--heavy` | 4 | requests decompressing a segment or replaying state at once; a state replay over it is `503` with `Retry-After: 1`, a decompression waits for a permit within the request's time |

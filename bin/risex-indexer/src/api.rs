@@ -77,7 +77,7 @@ pub struct ApiArgs {
     /// reverse proxy in front of it.
     #[arg(long, default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
-    /// Transactions on a page when a request names no limit; at least 1.
+    /// Transactions on a page when a request names no limit; at least 1, and at most `--page-max`.
     #[arg(long, default_value_t = Limits::default().page_default)]
     #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_default: usize,

@@ -1,18 +1,16 @@
 //! The `history` commands: keep an anchor, write the history snapshots a log directory lacks, ask for the
 //! state at a block or after a transaction, and report what the directory covers.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
 use alloy::primitives::B256;
 use eyre::WrapErr;
 use rise_history::{Coverage, Stop, snapshot_blocks, snapshot_path};
-use rise_log::{LOCK, Reader};
-use rise_store::{FileLock, LockError};
+use rise_log::Reader;
 use risex_dapp::Risex;
 use serde::Serialize;
+
+use crate::live_lock;
 
 /// The `history` subcommands.
 #[derive(Debug, clap::Subcommand)]
@@ -44,20 +42,6 @@ pub struct AnchorArgs {
 pub struct AnchorReport {
     /// The block the anchor is of.
     pub block: u64,
-}
-
-/// The live run's lock on the log directory. `anchor` and `snapshots` write the history files the live run
-/// writes too, so they are refused while it is held rather than being a second writer of one directory.
-fn live_lock(log: &Path) -> eyre::Result<FileLock> {
-    FileLock::acquire(&log.join(LOCK)).map_err(|error| {
-        let held = matches!(error, LockError::Held(_));
-        let report = eyre::Report::new(error);
-        if held {
-            report.wrap_err("another process holds the log directory: stop it, or wait for it, before writing history files")
-        } else {
-            report
-        }
-    })
 }
 
 /// Runs `history anchor`.

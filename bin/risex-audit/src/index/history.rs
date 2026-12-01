@@ -371,11 +371,31 @@ mod tests {
     /// The contract the account registry's events come from.
     const REGISTRY: Address = Address::repeat_byte(7);
 
-    /// A log directory whose anchor, at block 100 (the exchange's first block), holds no account; the meta its
-    /// segments are written with.
-    fn empty_anchor(dir: &Path) -> Meta {
+    /// A transaction that registers an account.
+    fn registration() -> LoggedTx {
+        let registered = E::AccountRegistered {
+            account: Address::repeat_byte(5),
+            userId: 5,
+        }
+        .encode_log_data();
+        let log = LoggedLog {
+            log_index: 0,
+            address: REGISTRY,
+            topics: registered.topics().to_vec(),
+            data: registered.data.clone(),
+        };
+        LoggedTx {
+            tx_index: 0,
+            tx_hash: B256::repeat_byte(1),
+            from: Address::repeat_byte(1),
+            logs: vec![log],
+        }
+    }
+
+    /// A state with no account, of the contracts these logs are about.
+    fn empty_state() -> State {
         let contract = Address::repeat_byte;
-        let state = State::new(Contracts {
+        State::new(Contracts {
             perps_manager: contract(1),
             orders_manager: contract(2),
             collateral_manager: contract(3),
@@ -385,11 +405,21 @@ mod tests {
             account_registry: REGISTRY,
             oracle: contract(8),
             stork: contract(9),
-        });
-        let anchor = rise_history::anchor_path(dir, 100);
+        })
+    }
+
+    /// Writes `state` as the anchor at `block`.
+    fn anchor(dir: &Path, block: u64, state: &State) {
+        let anchor = rise_history::anchor_path(dir, block);
         let reducer = risex_state::reducer_version();
-        let hash = B256::repeat_byte(100);
-        rise_store::write(&anchor, &reducer, 4153, 100, hash, 1_000, &state).unwrap();
+        let hash = B256::repeat_byte(block as u8);
+        rise_store::write(&anchor, &reducer, 4153, block, hash, 1_000, state).unwrap();
+    }
+
+    /// A log directory whose anchor, at block 100 (the exchange's first block), holds no account; the meta its
+    /// segments are written with.
+    fn empty_anchor(dir: &Path) -> Meta {
+        anchor(dir, 100, &empty_state());
         Meta {
             chain_id: 4153,
             contracts: risex_dapp::history::LABELS[0].into(),
@@ -425,26 +455,9 @@ mod tests {
     fn a_draw_before_the_first_account_takes_no_sample() {
         let dir = tempfile::tempdir().unwrap();
         let meta = empty_anchor(dir.path());
-        let registered = E::AccountRegistered {
-            account: Address::repeat_byte(5),
-            userId: 5,
-        }
-        .encode_log_data();
-        let log = LoggedLog {
-            log_index: 0,
-            address: REGISTRY,
-            topics: registered.topics().to_vec(),
-            data: registered.data.clone(),
-        };
-        let registration = LoggedTx {
-            tx_index: 0,
-            tx_hash: B256::repeat_byte(1),
-            from: Address::repeat_byte(1),
-            logs: vec![log],
-        };
         // Nine blocks with no account, then the registration: most draws land before it.
         let mut blocks: Vec<_> = (101..110).map(|n| block(n, Vec::new())).collect();
-        blocks.push(block(110, vec![registration]));
+        blocks.push(block(110, vec![registration()]));
         write_segment(dir.path(), &meta, &blocks, 3).unwrap();
         build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
         let report = history(&args(dir.path(), 5)).unwrap();
@@ -453,6 +466,57 @@ mod tests {
         assert!(
             report.points >= 2,
             "no draw landed before the registration: {report:?}"
+        );
+    }
+
+    /// Empty blocks `from..=to`.
+    fn empty_blocks(from: u64, to: u64) -> Vec<LoggedBlock> {
+        (from..=to).map(|n| block(n, Vec::new())).collect()
+    }
+
+    /// A covered block that lies in no state range takes no sample, and the draws go on. The index is built over two
+    /// stretches, 101 to 110 from the anchor at 100 and 201 to 210 from one at 200; then the second anchor is gone,
+    /// and the engine's one range (anchor 100, to block 110) holds half of what is covered. A run that ended at the
+    /// first draw outside it would fall short of its samples.
+    #[test]
+    fn a_draw_in_no_state_range_takes_no_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        let mut blocks = empty_blocks(101, 110);
+        blocks[0].txs.push(registration());
+        write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+        anchor(dir.path(), 200, &empty_state());
+        write_segment(dir.path(), &meta, &empty_blocks(201, 210), 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 200)).unwrap();
+        let args = HistoryArgs {
+            users_per_point: 1,
+            ..args(dir.path(), 40)
+        };
+        let report = history(&args).unwrap();
+        assert_eq!(report.samples, 40, "{report:?}");
+        assert_eq!(report.points, 40, "{report:?}");
+        assert_eq!(report.different, 0, "{:?}", report.differences);
+    }
+
+    /// The bound: every covered block lies outside the one range that has an account (the index was built over blocks
+    /// 101 to 105 of an anchor that is gone; the log now holds an anchor at 200 with an account), so no draw takes a
+    /// sample. The run ends at the limit, `samples * 1,000 + 1,000` draws, naming how many it took.
+    #[test]
+    fn the_draws_stop_at_their_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        write_segment(dir.path(), &meta, &empty_blocks(101, 105), 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
+        let mut state = empty_state();
+        state.register(Address::repeat_byte(5), 5);
+        anchor(dir.path(), 200, &state);
+        write_segment(dir.path(), &meta, &empty_blocks(201, 205), 3).unwrap();
+        let error = history(&args(dir.path(), 1)).unwrap_err().to_string();
+        assert!(
+            error.ends_with("0 of 1 samples taken in 2001 draws"),
+            "{error}"
         );
     }
 

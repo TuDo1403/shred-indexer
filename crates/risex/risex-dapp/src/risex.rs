@@ -321,7 +321,7 @@ impl Dapp for Risex {
     }
 
     fn apply(&mut self, block: u64, ts: u64, tx: &TxLogs, words: Option<&str>) -> Applied {
-        let (errors, undecodable) = (self.errors, self.undecodable);
+        let errors = self.errors;
         self.reduce(block, ts, tx);
         // The settling is moved out for the call, which borrows the reducer too: a move of a few words.
         if let Some(words) = words
@@ -331,12 +331,10 @@ impl Dapp for Risex {
             exact.at_shred_end(self, words);
             self.exact = Some(exact);
         }
-        // The counters go on past the rows' cap; a transaction cannot add more than `u32::MAX` of either.
-        let since = |now: u64, before: u64| u32::try_from(now - before).unwrap_or(u32::MAX);
-        self.last_errors = since(self.errors, errors);
+        // The counter goes on past the rows' cap; a transaction cannot add more than `u32::MAX`.
+        self.last_errors = u32::try_from(self.errors - errors).unwrap_or(u32::MAX);
         Applied {
             errors: self.last_errors,
-            undecodable: since(self.undecodable, undecodable),
         }
     }
 

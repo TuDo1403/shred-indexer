@@ -39,7 +39,6 @@ impl Dapp for Failing {
             .then(|| format!("bad log 0 of transaction {} of block {block}", tx.tx_index));
         Applied {
             errors: tx.logs.len() as u32,
-            undecodable: 0,
         }
     }
     fn first_error(&self) -> Option<&str> {

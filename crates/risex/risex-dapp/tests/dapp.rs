@@ -70,6 +70,7 @@ fn the_dapp_apply_equals_the_reducer_then_exact() {
         Dapp::begin_block(&mut new, block.number, block.timestamp);
         for tx in &block.txs {
             let (errors, undecodable) = (old.errors, old.undecodable);
+            let undecodable_before = new.undecodable;
             Apply::apply(&mut old, block.number, block.timestamp, tx);
             // Every third call with a mark open is given no words: the mark stays open past the call, and the
             // next call that has words settles it with what that one raised.
@@ -95,8 +96,12 @@ fn the_dapp_apply_equals_the_reducer_then_exact() {
                 applied,
                 Applied {
                     errors: u32::try_from(old.errors - errors).unwrap(),
-                    undecodable: u32::try_from(old.undecodable - undecodable).unwrap(),
                 }
+            );
+            // `Applied` no longer reports the undecodable logs of a transaction: the reducer's own count says it.
+            assert_eq!(
+                new.undecodable - undecodable_before,
+                old.undecodable - undecodable
             );
         }
     }

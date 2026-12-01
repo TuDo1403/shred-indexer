@@ -14,14 +14,12 @@ pub struct At {
     pub tx: u32,
 }
 
-/// What applying one transaction could not do cleanly. Both are counted, never fatal: the engine marks the
-/// state suspect on `errors` and reports `undecodable` logs, and goes on.
+/// What applying one transaction could not do cleanly. The errors are counted, never fatal: the engine marks the
+/// state suspect on `errors` and goes on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Applied {
     /// Reducer errors: an event the state could not take.
     pub errors: u32,
-    /// Logs of a known contract that did not decode.
-    pub undecodable: u32,
 }
 
 /// A dapp's reducer. The engine holds a sealed and a pending copy and moves transactions through both, so

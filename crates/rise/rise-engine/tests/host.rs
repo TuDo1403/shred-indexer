@@ -58,7 +58,6 @@ impl Dapp for Counter {
         self.failed = tx.tx_hash == FAILS;
         Applied {
             errors: u32::from(self.failed),
-            undecodable: 0,
         }
     }
     fn first_error(&self) -> Option<&str> {

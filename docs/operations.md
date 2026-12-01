@@ -432,10 +432,11 @@ transaction. It reads the log directory (segments, `index/`, anchors, snapshots)
 writes nothing of the log or the index but the index reader's own `secondary-*` directory, which RocksDB keeps inside
 `index/` for its bookkeeping and the service removes when it stops (one a killed service leaves can be removed by hand).
 It works with the indexer and the index builder (`shred-indexer index`) running, stopped or killed. The service
-cannot start beside an `index/` it may not write to, such as a read-only mount: `shred-indexer api` exits 1 at once with
-`While mkdir if missing: …/index/secondary-<pid>-0: Permission denied` and never listens, and in `serve` the history port
-stays `503 starting`, logging `cannot open the log yet; retrying` at `warn` at each try. Give it a copy of the log
-directory. Design: `crates/risex/risex-api/DESIGN.md`.
+cannot start beside an `index/` it may not write to: `shred-indexer api` exits 1 at once and never listens, printing
+`While mkdir if missing: …/index/secondary-<pid>-0` and then `Permission denied` for a directory without write permission
+(observed with `chmod a-w`) or `Read-only file system` for a read-only mount (observed on a read-only APFS volume), and in
+`serve` the history port stays `503 starting`, logging at `warn` at each try `the history service cannot open the log yet;
+retrying, up to 60 s apart` with that error. Give it a copy of the log directory. Design: `crates/risex/risex-api/DESIGN.md`.
 
 ```
 shred-indexer api --log /data --listen 127.0.0.1:8080

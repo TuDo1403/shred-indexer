@@ -227,8 +227,9 @@ struct RunArgs {
     /// exactly what it was: nothing is copied for a reader. An address that cannot be bound ends the start.
     #[arg(long)]
     metrics: Option<std::net::SocketAddr>,
-    /// With `--metrics`, seconds without a shred, while sealed blocks arrive, before `/healthz` says unhealthy.
-    #[arg(long, default_value_t = HealthLimits::default().shred_silence.as_secs())]
+    /// With `--metrics`, seconds without a shred, while sealed blocks arrive, before `/healthz` says unhealthy; at
+    /// least 1, since with 0 any second without a shred is a silence.
+    #[arg(long, default_value_t = HealthLimits::default().shred_silence.as_secs(), value_parser = clap::value_parser!(u64).range(1..))]
     health_shred_silence: u64,
 }
 
@@ -671,6 +672,19 @@ mod tests {
         assert!(tokio::time::timeout(soon, &mut hurry).await.is_err());
         sigterm_to_self();
         tokio::time::timeout(patient, &mut hurry).await.unwrap();
+    }
+
+    /// With 0 any second without a shred is a silence, and `/healthz` says unhealthy after it: the parser refuses it.
+    #[test]
+    fn a_shred_silence_of_zero_is_refused() {
+        let words = "shred-indexer run --config c --ws ws://x --rpc http://x --snapshot s --out-snapshot s --out o \
+                     --health-shred-silence";
+        let parse = |silence| Cli::try_parse_from(words.split_whitespace().chain([silence]));
+        assert_eq!(
+            parse("0").unwrap_err().kind(),
+            clap::error::ErrorKind::ValueValidation
+        );
+        assert!(parse("1").is_ok());
     }
 
     #[tokio::test]

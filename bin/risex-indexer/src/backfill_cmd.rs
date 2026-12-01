@@ -3,7 +3,8 @@
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
-use clap::Args;
+use clap::{Args, builder::RangedU64ValueParser};
+use eyre::bail;
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
 use risex_config::Versions;
@@ -36,8 +37,8 @@ pub(crate) struct BackfillArgs {
     /// The highest block fetched. Default: the last block the log holds; an empty log needs it.
     #[arg(long)]
     ceiling: Option<u64>,
-    /// Blocks fetched at once within a segment.
-    #[arg(long, default_value_t = 32)]
+    /// Blocks fetched at once within a segment; at least 1.
+    #[arg(long, default_value_t = 32, value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     concurrency: usize,
     /// The most blocks in a segment.
     #[arg(long, default_value_t = rise_log::DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]
@@ -46,8 +47,8 @@ pub(crate) struct BackfillArgs {
     /// pass that wrote nothing, until SIGTERM.
     #[arg(long)]
     once: bool,
-    /// Seconds a standing backfill waits after a pass that wrote nothing.
-    #[arg(long, default_value_t = 60)]
+    /// Seconds a standing backfill waits after a pass that wrote nothing; at least 1.
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
     idle: u64,
     /// Also write the JSON report to this file.
     #[arg(long)]
@@ -64,6 +65,11 @@ pub(crate) struct BackfillArgs {
 }
 
 pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
+    if let (Some(floor), Some(ceiling)) = (args.floor, args.ceiling)
+        && floor > ceiling
+    {
+        bail!("--floor {floor} is after --ceiling {ceiling}");
+    }
     // One backfill at a time per log directory; the live writer's own lock is another file, so a fetch runs beside it.
     let _lock = rise_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
     // A replay writes the history files of the directory (snapshots, coverage, the checked ranges), which the live
@@ -142,7 +148,9 @@ mod tests {
 
     use clap::Parser;
 
-    use crate::Cli;
+    use crate::{Cli, Command};
+
+    const WORDS: &str = "shred-indexer backfill --config c --log l --rpc http://x";
 
     /// A period of 0 replays nothing, checks no grid and exits 0: the parser refuses it.
     #[test]
@@ -155,5 +163,30 @@ mod tests {
             clap::error::ErrorKind::ValueValidation
         );
         assert!(parse("1").is_ok());
+    }
+
+    /// A concurrency of 0 runs as 1, and a standing backfill that waits 0 lists the log in a loop with no pause:
+    /// the parser refuses both.
+    #[test]
+    fn a_concurrency_or_an_idle_of_zero_is_refused() {
+        for flag in ["--concurrency", "--idle"] {
+            let parse = |value| Cli::try_parse_from(WORDS.split(' ').chain([flag, value]));
+            assert_eq!(
+                parse("0").unwrap_err().kind(),
+                clap::error::ErrorKind::ValueValidation
+            );
+            assert!(parse("1").is_ok());
+        }
+    }
+
+    /// A floor above the ceiling fetches nothing and exits 0: refused at the start, before the lock is taken.
+    #[tokio::test]
+    async fn a_floor_above_the_ceiling_is_refused_at_start() {
+        let words = format!("{WORDS} --floor 10 --ceiling 9");
+        let Command::Backfill(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
+            panic!("not a backfill")
+        };
+        let error = super::backfill(args).await.unwrap_err();
+        assert_eq!(error.to_string(), "--floor 10 is after --ceiling 9");
     }
 }

@@ -1,10 +1,11 @@
 //! `shred-indexer serve`: the service as one command, configured from environment variables.
 //!
-//! Every setting is a variable with a default, named `SECTION__KEY` as the bridge's are, and also a flag of the
-//! same name in kebab case that wins over it (clap's order). A variable that is set but does not parse ends the
-//! start with an error naming it; nothing falls back to a default. Everything the run writes is under one
-//! directory, in a fixed layout ([`DataDir`]). The settings map onto the arguments `run` would get from the
-//! matching flags ([`ServeArgs::run_args`]), so the two commands run the same code.
+//! Every setting is a variable, with a default but for the two RPC endpoints (`RPC__HTTP_URL`, `RPC__WS_URL`),
+//! named `SECTION__KEY` as the bridge's are, and also a flag of the same name in kebab case that wins over it
+//! (clap's order). A variable that is set but does not parse ends the start with an error naming it; nothing falls
+//! back to a default. Everything the run writes is under one directory, in a fixed layout ([`DataDir`]). The
+//! settings map onto the arguments `run` would get from the matching flags ([`ServeArgs::run_args`]), so the two
+//! commands run the same code.
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -90,7 +91,7 @@ pub(crate) struct ServeArgs {
     /// WebSocket endpoint serving the `shreds` subscription.
     #[arg(long, env = "RPC__WS_URL", value_name = "RPC__WS_URL")]
     pub(crate) rpc_ws_url: Url,
-    /// Everything the service writes: `log/`, `state.snap`, `out/`, `recovery.json`.
+    /// Everything the service writes: `log/`, `state.snap` and its `state.snap.lock`, `out/`, `recovery.json`.
     #[arg(
         long,
         env = "DATA__DIR",

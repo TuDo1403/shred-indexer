@@ -26,15 +26,16 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
 - **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it covers. A
   range outside them is `NotCovered` with the ranges that are; a part of the log neither the index nor the open segment
   answers for (the builder is behind) is listed in the answer as a gap. Every answer says which block it is as of.
-- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up: a reader that must open the store again
-  (it replays the builder's log) opens under the read lock requests share, and the write lock only swaps it in or catches the reader up in place; a read guard holds the reader still (no catch-up, no swap), so `account_state`'s reads see one state. It then swaps in a new log reader, `History` and stops whole; a request keeps its `View` and takes the index lock for one call at a time, so it may read an index newer than
-  its set for a refresh's length. The index only grows between refreshes; after a drop, a request that planned under the old coverage is
-  `Internal` and asked again, once, on a new set (as is one whose open segment a seal removed; an error neither explains is returned as it
-  is, and so is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees no coverage lost).
+- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up: a reader to open again opens
+  under the read lock requests share, and the write lock only swaps it in or catches it up in place, all a request waits for. A
+  read guard holds the reader still (no catch-up, no swap), so `stored::read`'s reads see one state. It then swaps in a new log
+  reader, `History` and stops whole; a request keeps its `View` and takes the lock per call, so it may read an index newer than
+  its set for a refresh's length. The index only grows between refreshes; after a drop, a request planned under the old coverage
+  is `Internal` and asked again, once, on a new set (as is one whose open segment a seal removed; an error neither explains is
+  returned as is, and so is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees no coverage lost).
 - **Absence is proven only inside coverage.** A hash the covered ranges do not hold is `NotFound { covered }`;
   an address no registration resolves is `NotFound { pending }`.
-- **A page repeats nothing and skips nothing**, also when it goes from the tail into the index and when the open
-  segment seals between two pages.
+- **A page repeats nothing and skips nothing**, also from the tail into the index and when the open segment seals between pages.
 
 ## Decisions and limits
 
@@ -50,11 +51,10 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
   the cache lacks, then returns its page with a cursor (`partial`). Decompressing or building the tail takes one
   of `heavy_concurrency` permits and waits for it while the request has time (`Timeout`), so a burst of cold pages
   queues instead of bouncing; a state replay takes a permit or is `Busy` at once.
-- **State**: `stored::read` answers from the history tables (a few lookups) where it can, else `History::state_at`
-  replays under a permit; the answer is `risex_views::account_view` of the state with the account's `inex`
-  marks from the anchor up to the point when that table covers the range, else `inexact: null`. The tables cannot say at an
-  anchor block, in the open segment, where a market has no book (a view lists every such market as a leg) or
-  where the account has no record (only a replay tells an empty account from an unknown one). A block with no
-  state is `NotCovered` listing the ranges that have state.
+- **State**: `stored::read` answers from the history tables (a few lookups) where it can, else `History::state_at` replays under a
+  permit; the answer is `risex_views::account_view` of the state with the account's `inex` marks from the anchor up to the point
+  when that table covers the range, else `inexact: null`. The tables cannot say at an anchor block, in the open segment, where a
+  market has no book (a view lists every such market as a leg) or where the account has no record (only a replay tells an empty
+  account from an unknown one). A block with no state is `NotCovered` listing the ranges that have state.
 - A transaction's logs are those the log keeps (the tracked contracts'). Tests: `tests/source.rs`, `tests/tail.rs` (when
   the open segment is read) and `tests/cache.rs`.

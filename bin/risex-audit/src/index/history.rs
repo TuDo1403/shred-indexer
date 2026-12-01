@@ -153,6 +153,10 @@ impl Run<'_> {
         }
         let bookless = rows.iter().any(|row| !row.has_book);
         let (held, all) = users(state);
+        // A state with no account has no user to draw: its header and rows were compared above.
+        if all.is_empty() {
+            return Ok(());
+        }
         for i in 0..per_point.min(usize::try_from(left).unwrap_or(usize::MAX)) {
             // Two thirds of the samples hold something: the empty accounts are all one thing.
             let user = if i % 3 == 2 || held.is_empty() {
@@ -229,7 +233,7 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         draws += 1;
         eyre::ensure!(
             draws <= args.samples.saturating_mul(1_000).saturating_add(1_000),
-            "too few covered blocks lie in a state range: {} of {} samples taken in {draws} draws",
+            "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws",
             run.report.samples,
             args.samples
         );
@@ -285,8 +289,10 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
 mod tests {
     use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
 
-    use alloy::primitives::{Address, I256};
+    use alloy::primitives::{Address, B256, I256};
+    use rise_log::{LoggedBlock, Meta, write_segment};
     use risex_index::{AccountHead, Index, Pos, build::build};
+    use risex_state::state::{Contracts, State};
 
     use super::*;
 
@@ -340,6 +346,53 @@ mod tests {
         let dir = copy_of_the_fixture();
         // Without its anchor the log has no state range, and every draw misses.
         std::fs::remove_file(dir.path().join("anchors/26946852.snap")).unwrap();
+        let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
+        assert!(error.contains("in a state range"), "{error}");
+    }
+
+    /// A state with no account at all (an anchor at the exchange's first block, then an empty block) has no user to
+    /// draw, which panicked on the draw's modulus. The point's rows are still compared, and the run ends as one
+    /// whose points take no sample.
+    #[test]
+    fn a_state_with_no_account_has_no_user_to_draw() {
+        let dir = tempfile::tempdir().unwrap();
+        let contract = Address::repeat_byte;
+        let state = State::new(Contracts {
+            perps_manager: contract(1),
+            orders_manager: contract(2),
+            collateral_manager: contract(3),
+            collateral_limit_keeper: contract(4),
+            fee_manager: contract(5),
+            funding: contract(6),
+            account_registry: contract(7),
+            oracle: contract(8),
+            stork: contract(9),
+        });
+        let anchor = rise_history::anchor_path(dir.path(), 100);
+        let reducer = risex_state::reducer_version();
+        rise_store::write(
+            &anchor,
+            &reducer,
+            4153,
+            100,
+            B256::repeat_byte(100),
+            1_000,
+            &state,
+        )
+        .unwrap();
+        let meta = Meta {
+            chain_id: 4153,
+            contracts: risex_dapp::history::LABELS[0].into(),
+            tracked: vec![contract(3)],
+        };
+        let block = LoggedBlock {
+            number: 101,
+            hash: B256::repeat_byte(101),
+            timestamp: 1_001,
+            txs: Vec::new(),
+        };
+        write_segment(dir.path(), &meta, &[block], 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
         let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
         assert!(error.contains("in a state range"), "{error}");
     }

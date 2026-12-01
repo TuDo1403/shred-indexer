@@ -212,22 +212,22 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
 
 - The builder never flushed. A planned call in its last step did not land, so a build left its tables in RocksDB's write-ahead log; the
   data was safe, a `stat` of a finished build undercounted its bytes, and a stop left work for the next open. `a_finished_build_leaves_every_table_in_files`.
-- **A long-lived reader went stale after the writer flushed.** A secondary instance keeps what it replayed from the writer's log in memory, and a
-  key written again (the coverage of a table is, every batch) hides the newer value in the flushed file until the reader opens again. The coverage
-  a reader reported was older than the store's. `refresh` now opens the reader again when the set of the writer's table files has changed (about
-  40 ms; in three builder passes 33 of 80 refreshes did) and otherwise only reads the log.
+- **A long-lived reader went stale after the writer flushed.** A secondary instance keeps what it replayed from the writer's log in memory,
+  and a key written again (the coverage of a table is, every batch) hides the newer value in the flushed file until the reader opens again.
+  The coverage a reader reported was older than the store's. `refresh` now opens the reader again when the set of the writer's table files has
+  changed (about 40 ms; in three builder passes 33 of 80 refreshes did) and otherwise only reads the log.
   `a_new_builder_version_rebuilds_and_is_not_covered_meanwhile` caught it.
   The cost for plan 19: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
-  The 40 ms is an open with no write-ahead log to replay. An open replays the log the writer keeps, and a builder pass kept all of it,
-  because the coverage table never fills a write buffer: for a pass over `mainnet-r6` stopped after 20, 30 and 45 s (phase 3, round 11), an
-  open took 1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an
-  open of a store whose writer had stopped took 0.13 to 0.31 s and 292 to 675 MB, medians of three; the 33 reopens of a reader that followed
-  three builder passes, the writer running, took 193 ms at the median and 678 ms at the longest; the cap bounds the log replayed, not the
-  time; the pass is as fast), and `Index::reopened` lets the service open the new reader under the read lock requests share, and take the
-  write lock for the swap and for the in-place catch-up only: no request waits for an open, except a retried one (`Source::retrying`), which
-  runs a reopen or waits for the refresher's, and a request waits for a catch-up 2.0 ms at the median and 157 ms at the longest (47
-  catch-ups timed in three builder passes, the reader refreshing every 2 s). In three other passes with `/v1/status` polled every 50 ms the slowest request was 102, 156 and
-  128 ms; in three more with the base binaries, which open the store under the write lock, 1,386 to 1,483 ms.
+  The 40 ms is an open with no write-ahead log to replay. An open replays the log the writer keeps, and a builder pass kept all of it, because
+  the coverage table never fills a write buffer: for a pass over `mainnet-r6` stopped after 20, 30 and 45 s (phase 3, round 11), an open took
+  1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an open of a
+  store whose writer had stopped took 0.13 to 0.31 s and 292 to 675 MB, medians of three; the 33 reopens of a reader that followed three
+  builder passes, the writer running, took 193 ms at the median and 678 ms at the longest; the cap bounds the log replayed, not the time; the
+  pass is as fast), and `Index::reopened` lets the service open the new reader under the read lock requests share, and take the write lock for
+  the swap and for the in-place catch-up only: no request waits for an open, except a retried one (`Source::retrying`), which runs a reopen or
+  waits for the refresher's, and a request waits for a catch-up 2.0 ms at the median and 157 ms at the longest (47 catch-ups timed in three
+  builder passes, the reader refreshing every 2 s). In three other passes with `/v1/status` polled every 50 ms the slowest request was 102,
+  156 and 128 ms; in three more with the base binaries, which open the store under the write lock, 1,386 to 1,483 ms.
 
 ## 10b. What the whole-branch review added
 

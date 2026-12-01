@@ -416,7 +416,7 @@ update. In the compose file the ring is `/feed/updates.ring` on a tmpfs volume (
 prints one JSON line per unit whose verdict changed and one per account whose Cross balance (or an Isolated
 position's) goes below zero or comes back, each with `lag_us`: the reader's clock minus the writer's at the commit.
 It is the fast signal the gauge `accounts_negative_equity` (up to 600 blocks old) is the backstop of. `--spin`
-uses a core for the lowest lag; `--poll-us` (default 200) sleeps between polls. In the compose file the `watch`
+uses a core for the lowest lag; `--poll-us` (default 200, at least 1) sleeps between polls. In the compose file the `watch`
 service logs the lines (`docker compose logs watch`) and restarts on failure. A watcher that starts late, or that
 the writer laps, joins from the full set and, after a lap, writes one line `{"rejoined":{"block","missed_blocks"}}`
 (and a below-zero line for each account that crossed in the gap); the below-zero set starts from the joined state, so

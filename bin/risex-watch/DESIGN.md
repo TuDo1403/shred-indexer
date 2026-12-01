@@ -38,7 +38,7 @@ The shard must keep what it rechecked (`mirror_worker`'s does), or no crossing i
 
 ## The program
 
-`feed-watch --feed <path> [--spin | --poll-us <n>, default 200] [--out <file>] [--until-idle-ms <n>] [--no-rejoin]
+`feed-watch --feed <path> [--spin | --poll-us <n>, default 200, at least 1] [--out <file>] [--until-idle-ms <n>] [--no-rejoin]
 [--join-wait-ms <n>, default 60,000]`. Each loop is `Mirror::step`; at idle it spins or sleeps; lines are flushed at
 the commit that made them.
 

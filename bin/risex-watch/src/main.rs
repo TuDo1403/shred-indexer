@@ -37,8 +37,8 @@ struct Args {
     /// Poll without sleeping: the lowest latency, one core fully used.
     #[arg(long, conflicts_with = "poll_us")]
     spin: bool,
-    /// Microseconds to sleep when the ring has nothing new.
-    #[arg(long, default_value_t = 200)]
+    /// Microseconds to sleep when the ring has nothing new; at least 1 (`--spin` is no pause).
+    #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u64).range(1..))]
     poll_us: u64,
     /// Where the lines go; standard output without it.
     #[arg(long)]
@@ -160,5 +160,24 @@ fn follow(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::Args;
+    use clap::Parser;
+
+    /// A sleep of 0 is `--spin` by another name, and the two flags conflict: the parser refuses it.
+    #[test]
+    fn a_poll_of_zero_microseconds_is_refused() {
+        let parse = |us| Args::try_parse_from(["feed-watch", "--feed", "x", "--poll-us", us]);
+        assert_eq!(
+            parse("0").unwrap_err().kind(),
+            clap::error::ErrorKind::ValueValidation
+        );
+        assert!(parse("1").is_ok());
     }
 }

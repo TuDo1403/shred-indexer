@@ -220,17 +220,17 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         total > 0,
         "the index has no history to compare: `inex` covers nothing"
     );
-    // An account is never removed from a state, so a range whose last state has none has none anywhere in it: with
-    // none in any range no draw can take a sample, and the draws below would only run out their bound.
-    let mut any_account = false;
-    for range in ranges.iter().filter(|r| r.anchor < r.last) {
-        any_account |= engine
-            .state_at(range.last, None)?
-            .state
-            .accounts()
-            .next()
-            .is_some();
-    }
+    // Only a shortcut for the draws below, and sound because an account is never removed from a state: a range whose
+    // last state has none has none anywhere in it. A range that cannot be replayed may have one, and the draws meet it
+    // as they always did.
+    let any_account =
+        ranges
+            .iter()
+            .filter(|r| r.anchor < r.last)
+            .any(|r| match engine.state_at(r.last, None) {
+                Ok(reached) => reached.state.accounts().next().is_some(),
+                Err(_) => true,
+            });
     eyre::ensure!(
         any_account,
         "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges has one",

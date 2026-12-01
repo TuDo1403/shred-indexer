@@ -115,6 +115,21 @@ async fn no_shreds_at_all_catches_up_from_receipts() {
     assert!(!report.ok());
 }
 
+/// Every sealed block arrives after the stop: the loop must still seal what pending holds, or the two
+/// digests could never be compared.
+#[tokio::test(start_paused = true)]
+async fn stop_waits_until_the_blocks_pending_holds_are_sealed() {
+    let report = follow(
+        shreds(&blocks()),
+        Duration::from_secs(10),
+        Duration::from_secs(1),
+    )
+    .await;
+    assert_eq!(report.blocks, 3);
+    assert_eq!(report.stats.seals_from_shreds, 3);
+    assert!(report.digests_equal);
+}
+
 #[test]
 fn digest_ignores_logless_transactions() {
     let mut digest = Digest::default();

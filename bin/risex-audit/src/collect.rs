@@ -157,10 +157,10 @@ pub struct CollectArgs {
     /// Directory of recorded blocks to sample from.
     #[arg(long)]
     pub dir: PathBuf,
-    /// First recorded block, inclusive.
+    /// First recorded block, inclusive; at most `--to`.
     #[arg(long)]
     pub from: u64,
-    /// Last recorded block, inclusive.
+    /// Last recorded block, inclusive; at least `--from`.
     #[arg(long)]
     pub to: u64,
     /// Transactions to take per event class, in chain order; at least 1.

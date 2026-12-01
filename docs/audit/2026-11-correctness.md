@@ -26,6 +26,7 @@ Tests changed with it, none weakened beyond the reversal: `on_error_continue_rec
 `monitor.rs` pending-error tests (the doubt is not ended; renamed), the first `monitor_split.rs` test (renamed: never settled), and
 `split.rs`/`split_thread.rs`, which read the state a run wrote and lost the incidental failing deposit in block START + 3. Lines
 added: 41. Open: the JSON report does not say the run was condemned (the log line does).
+**2026-12-01, closed by convergence phase 3, round 14 (R14-A).** `report.json` holds `condemned` (the block and transaction of the first cause gone past), and a condemned run is not proved: its exit is not 0.
 
 ## 3. One contracts commit for the ABI, the layout and the mirror: real, stopped and reported
 

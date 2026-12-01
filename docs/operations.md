@@ -156,7 +156,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 |---|---|---|
 | `--snapshot`, `--out-snapshot` | | where to start from, where to write |
 | `--snapshot-every` | 600 | sealed blocks between snapshot writes; also how old the account check gets |
-| `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved, and the exit is never 0: `report.condemned`), except that a block whose parent is not the last one applied still stops the run: for verification only |
+| `--on-error` | `stop` | `stop`: a cause ends the run (exit 2), nothing saved. `continue`: record it, go on, condemn the state (nothing more is saved, and `run`'s exit is never 0: `report.condemned`), except that a block whose parent is not the last one applied still stops the run: for verification only |
 | `--log`, `--history-every` | none, 3,600 | the event log; history snapshots |
 | `--monitor`, `--shards`, `--monitor-out` | off, 1 | the liquidatable-account monitor |
 | `--plugin`, `--partition` | none, `0/1` | the plugins (`risk`, `funding`, `limits`, `stale`, `drift`, `delist`; `airdrop` only for `replay`), as `PLUGINS__ENABLED`; the share of the route keys this process follows (section 17) |
@@ -185,7 +185,7 @@ ends the wait (exit 3). Compose waits 90 s.
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
-| **Condemned** (`--on-error continue` went on past a cause; not a block whose parent is not the last one applied, which stops) | never 0: 1, or 2 or 3 when the end gives it | no snapshot is written from the first cause on (`cleared` stands still); `report.condemned` names its block and transaction | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` |
+| **Condemned** (`--on-error continue` went on past a cause; not a block whose parent is not the last one applied, which stops) | `run`: never 0, but 1, or 2 or 3 when the end gives it; `serve` told to stop exits 0 | no snapshot is written from the first cause on (`cleared` stands still); `run`'s `report.condemned` names its block and transaction | the state is not one to start from. Start from the last snapshot before the cause. Alert `RunCondemned` (`run` and `serve` both) |
 
 Compose sets `restart: unless-stopped` for `serve`, which is safe because a stop on a cause parks (section 2) and
 does not exit. For `run` by hand a supervisor must not restart on exit 2: a restart loop would hide the cause.
@@ -195,11 +195,15 @@ from shreds.
 
 ## 7. Exit codes
 
-0 clean; 1 errors recorded, pending differed from the sealed state, the stream was lost, a plugin's output did not
-reach its consumer (a plugin's worker or consumer thread ended or panicked, or a write of its output failed: the
-report's `monitor.shards_dead`, `monitor.panicked`, `monitor.consumer_gone` and `monitor.consumed.write_errors`), or
-the run failed to start or ended in an error; 2 stopped on a cause, no snapshot written; 3 the drain did not finish (the snapshot is
-of the last sealed block). `follow`, `backfill` and `index` have their own (see `--help`).
+`run`'s: 0 clean; 1 errors recorded, the run went on past a cause (`--on-error continue`: `report.condemned`), pending
+differed from the sealed state at the end, the run stopped before a block sealed from shreds, fewer than half of the blocks
+after catch-up sealed from shreds, the stream was lost, a plugin's output did not reach its consumer (a plugin's worker or
+consumer thread ended or panicked, or a write of its output failed: the report's `monitor.shards_dead`, `monitor.panicked`,
+`monitor.consumer_gone` and `monitor.consumed.write_errors`), or the run failed to start or ended in an error; 2 stopped on a
+cause (a reducer error, an undecodable log of a tracked contract, an upgrade of a tracked proxy to an implementation
+`config/versions.toml` does not list, or a market on a grid the order book does not store or could not be read), no snapshot written; 3 the drain
+did not finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a
+cause parks it). `follow`, `backfill` and `index` have their own (see `--help`).
 
 ## 8. The metrics
 

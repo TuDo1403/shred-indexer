@@ -83,12 +83,10 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
         &report,
         &state,
         &args.out,
-        (
-            emitters.chain_id(),
-            args.block,
-            header.hash,
-            header.timestamp,
-        ),
+        emitters.chain_id(),
+        args.block,
+        header.hash,
+        header.timestamp,
     )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(!report.failed())
@@ -101,7 +99,10 @@ fn write_if_passed(
     report: &ImportReport,
     state: &State,
     out: &Path,
-    (chain_id, block, hash, timestamp): (u64, u64, B256, u64),
+    chain_id: u64,
+    block: u64,
+    hash: B256,
+    timestamp: u64,
 ) -> eyre::Result<()> {
     if report.failed() {
         return Ok(());
@@ -141,7 +142,9 @@ mod tests {
         });
         let dir = tempfile::tempdir()?;
         let out = dir.path().join("out.snap");
-        let at = (1, 2, B256::repeat_byte(3), 4);
+        let write = |report: &ImportReport| {
+            write_if_passed(report, &state, &out, 1, 2, B256::repeat_byte(3), 4)
+        };
         let failed = ImportReport {
             books_failed: vec![(7, "no grid".to_owned())],
             ..ImportReport::default()
@@ -152,9 +155,9 @@ mod tests {
                 .map(|entry| entry.map(|e| e.file_name()))
                 .collect::<Result<_, _>>()?)
         };
-        write_if_passed(&failed, &state, &out, at)?;
+        write(&failed)?;
         assert!(files()?.is_empty(), "a failed import left {:?}", files()?);
-        write_if_passed(&ImportReport::default(), &state, &out, at)?;
+        write(&ImportReport::default())?;
         assert_eq!(files()?, ["out.snap"]);
         Ok(())
     }

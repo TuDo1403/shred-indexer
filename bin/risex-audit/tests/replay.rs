@@ -14,9 +14,9 @@ use common::{LAYOUT_JSON, MAINNET_TOML, ROOTS_TOML};
 use risex_abi::{RisexEvents as E, ValueUpdate};
 use risex_audit::{
     collect::PrestateDiff,
-    ctx::VerifyCtx,
+    ctx::{ChainArgs, VerifyCtx},
     diff::{BookDiff, GapDiff, diff_books, diff_gaps},
-    replay::ReplayTotals,
+    replay::{ReplayArgs, ReplayTotals, run},
     verify::{Carried, PreState, TxVerdict, verify_tx},
 };
 use risex_config::Emitters;
@@ -407,4 +407,42 @@ fn replay_fails_when_a_listed_book_was_not_held_to_the_end() {
         ..clean_totals()
     };
     assert!(totals.failed());
+}
+
+/// A window over the real chain files and a node that is never reached: the checks of the window come first.
+fn window(from: u64, to: u64, dir: &FsPath) -> ReplayArgs {
+    ReplayArgs {
+        chain: ChainArgs {
+            config: MAINNET_TOML.into(),
+            roots: ROOTS_TOML.into(),
+            layout: LAYOUT_JSON.into(),
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        dir: dir.join("recorded"),
+        from,
+        to,
+        markets: vec![1],
+        out: dir.join("out"),
+    }
+}
+
+/// The start state is read at the block before `--from`, so `--from 0` panicked on the subtraction.
+#[tokio::test]
+async fn a_window_from_block_zero_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(window(0, 10, dir.path())).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "--from must be at least 1: the window starts from the state at the block before it"
+    );
+    assert!(!dir.path().join("out").exists());
+}
+
+/// A `--to` below `--from` replayed nothing and failed on the end comparison, after the start state was imported.
+#[tokio::test]
+async fn a_window_that_ends_before_it_starts_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(window(10, 9, dir.path())).await.unwrap_err();
+    assert_eq!(error.to_string(), "--from 10 is after --to 9");
+    assert!(!dir.path().join("out").exists());
 }

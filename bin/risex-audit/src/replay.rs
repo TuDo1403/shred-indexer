@@ -12,7 +12,7 @@ use alloy::eips::BlockId;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use alloy::{primitives::U256, providers::RootProvider, sol};
-use eyre::WrapErr;
+use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use rise_source::{BlockSource, FileSource};
 use risex_dapp::write_jsonl;
@@ -129,6 +129,13 @@ pub struct ReplayArgs {
     reason = "long before the limit was set; splitting it is left for a later change (docs/audit/2026-11-refactor.md)"
 )]
 pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
+    // The start state is read at the block before the window.
+    if args.from == 0 {
+        bail!("--from must be at least 1: the window starts from the state at the block before it");
+    }
+    if args.from > args.to {
+        bail!("--from {} is after --to {}", args.from, args.to);
+    }
     let (emitters, roots, layout) = args.chain.load()?;
     let tokens = emitters.token_decimals();
     let ctx = VerifyCtx::new(&roots, &layout, &emitters, &tokens)?;

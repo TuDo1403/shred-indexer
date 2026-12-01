@@ -82,6 +82,11 @@ fn position(frame: &str) -> Option<(u64, u32)> {
 
 /// Runs `shreds record`.
 pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
+    record_until(args, SILENCE).await
+}
+
+/// `record` with the silence that ends a recording given, for a test that cannot wait [`SILENCE`].
+async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<RecordReport> {
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     let path = args.out.join(FRAMES);
@@ -106,7 +111,7 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
     let end = start + Duration::from_secs(args.seconds);
     while Instant::now() < end {
         // A wait does not run past `end`: a stream that is quiet at the very end has recorded what was asked.
-        let wait = (end - Instant::now()).min(SILENCE);
+        let wait = (end - Instant::now()).min(silence);
         let msg = match tokio::time::timeout(wait, ws.next()).await {
             Ok(Some(Ok(msg))) => msg,
             Ok(Some(Err(error))) => {
@@ -120,9 +125,9 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
                 break;
             }
             Err(_) => {
-                if wait == SILENCE {
+                if wait == silence {
                     report.ended = Ended::Silent;
-                    early = Some(format!("nothing for {} s", SILENCE.as_secs()));
+                    early = Some(format!("nothing for {silence:?}"));
                 }
                 break;
             }
@@ -147,4 +152,37 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
         );
     }
     Ok(report)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::{net::TcpListener, thread};
+
+    use super::*;
+
+    /// A connection that sends nothing for the silence ends the recording as silent, long before `--seconds`. The
+    /// process-level test cannot wait the 10 s of `SILENCE`; this one gives the recording a silence of 200 ms.
+    #[tokio::test]
+    async fn a_silent_stream_ends_the_recording_as_silent() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ws = format!("ws://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut ws =
+                tokio_tungstenite::tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            while ws.read().is_ok() {}
+        });
+        let out = tempfile::tempdir().unwrap();
+        let args = RecordArgs {
+            ws: ws.parse().unwrap(),
+            seconds: 60,
+            out: out.path().to_path_buf(),
+        };
+        let report = record_until(args, Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert_eq!(report.ended, Ended::Silent, "{report:?}");
+        assert!(report.failed() && report.seconds < 5, "{report:?}");
+        server.join().unwrap();
+    }
 }

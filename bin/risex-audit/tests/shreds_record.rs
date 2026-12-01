@@ -151,14 +151,3 @@ fn a_stream_quiet_for_less_than_the_silence_exits_0() {
     assert_eq!(run.report["ended"], "seconds");
     assert_took_about(&run, 1);
 }
-
-/// A connection that stays open and sends nothing for ten seconds (the recorder's `SILENCE`) ended the recording
-/// early too.
-#[test]
-fn a_silent_stream_exits_1() {
-    let run = record(60, |mut ws| while ws.read().is_ok() {});
-    assert_eq!(run.code, Some(1), "{}", run.report);
-    assert_eq!(run.report["ended"], "silent");
-    assert_took_about(&run, 10);
-    assert!(run.stderr.contains("nothing for 10 s"), "{}", run.stderr);
-}

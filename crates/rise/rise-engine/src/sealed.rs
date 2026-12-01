@@ -332,7 +332,6 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         for tx in &block.txs {
             let applied = self.reducer.apply(block.number, block.timestamp, tx, None);
             self.reported.errors += u64::from(applied.errors);
-            self.reported.undecodable += u64::from(applied.undecodable);
         }
         self.report.blocks += 1;
         // First, so that nothing below can keep a sealed block out of the log; a refusal is a gap the

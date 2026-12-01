@@ -29,8 +29,6 @@ pub trait Sound {
 pub struct Since {
     /// Reducer errors.
     pub errors: u64,
-    /// Logs of a known contract that did not decode.
-    pub undecodable: u64,
 }
 
 /// One gauge of the dapp's, for `/metrics`: the metric's full name, its help text and its value. The engine knows

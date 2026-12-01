@@ -81,9 +81,9 @@ enum Command {
     /// `open.rxl`. Prints a JSON report. Exits 1 if a segment could not be fetched.
     Backfill(BackfillArgs),
     /// Keep the index store under `<log>/index` up to date with the log's sealed segments: an account's
-    /// transactions, transactions by hash, the positions the reducer could not make exact and each account's
-    /// and market's stored history. Never writes the log. Prints a JSON report. Exits 1 if it could not read
-    /// the log or write the store.
+    /// transactions, transactions by hash, the address registry and what waits for an address not in it, the
+    /// positions the reducer could not make exact and each account's and market's stored history. Never writes
+    /// the log. Prints a JSON report. Exits 1 if it could not read the log or write the store.
     Index(IndexArgs),
     /// Serve the account history over HTTP, read-only: an account's transactions, a transaction by hash and an
     /// account's state at a sealed block or after a transaction, from the log directory, its index and its

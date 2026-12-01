@@ -25,7 +25,8 @@ pub(crate) struct IndexArgs {
     #[arg(long)]
     once: bool,
     /// Seconds a standing builder waits between passes; at least 1.
-    #[arg(long, default_value_t = risex_index::build::IDLE.as_secs(), value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = risex_index::build::IDLE.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     idle: u64,
     /// Also write the JSON report to this file.
     #[arg(long)]

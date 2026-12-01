@@ -123,7 +123,8 @@ pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     apply(args).await
 }
 
-/// The command under the lock on its `--out-snapshot`.
+/// The command under the lock on its `--out-snapshot`. Apart from `run` only to keep each under clippy's
+/// `too_many_lines`: nothing else calls it.
 async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (header, state) = rise_store::read::<risex_state::state::State>(
         &args.snapshot,

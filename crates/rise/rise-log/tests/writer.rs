@@ -10,7 +10,9 @@ use std::{
 
 use alloy::primitives::{Address, B256, Bytes, Log};
 use common::{TRACKED, meta};
-use rise_log::{LogError, LoggedBlock, Reader, WriterConfig, spawn, spawn_with};
+use rise_log::{
+    DEFAULT_LEVEL, LogError, LoggedBlock, Reader, WriterConfig, level_range, spawn, spawn_with,
+};
 use rise_source::{Block, TxLogs};
 
 fn config(dir: &std::path::Path, segment_blocks: u64, queue: usize) -> WriterConfig {
@@ -208,4 +210,13 @@ fn a_block_the_format_cannot_hold_is_left_out_and_the_writer_goes_on() {
         Reader::open(dir.path()).unwrap().coverage(),
         [(0, 1), (3, 4)]
     );
+}
+
+/// The default is a level zstd takes, and the range is wider than the default: a flag that refuses a level outside
+/// it still takes every sensible one.
+#[test]
+fn the_default_level_is_one_zstd_takes() {
+    let range = level_range();
+    assert!(range.contains(&DEFAULT_LEVEL));
+    assert!(range.contains(&1) && range.contains(&19), "{range:?}");
 }

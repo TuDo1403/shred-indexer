@@ -45,7 +45,9 @@ pub use record::{LoggedBlock, LoggedLog, LoggedTx, decode, encode};
 pub use segment::{Meta, sealed_path};
 #[doc(hidden)]
 pub use writer::spawn_with;
-pub use writer::{DEFAULT_LEVEL, DEFAULT_SEGMENT_BLOCKS, LogHandle, LogStats, WriterConfig, spawn};
+pub use writer::{
+    DEFAULT_LEVEL, DEFAULT_SEGMENT_BLOCKS, LogHandle, LogStats, WriterConfig, level_range, spawn,
+};
 
 /// Why the log could not be read or written.
 #[derive(Debug, thiserror::Error)]

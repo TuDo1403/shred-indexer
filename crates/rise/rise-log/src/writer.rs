@@ -28,6 +28,12 @@ use crate::{LogError, LoggedBlock, Meta, OpenSegment, sealed_names};
 /// seconds on one core (`docs/audit/2026-11-event-log.md`, section 1).
 pub const DEFAULT_LEVEL: i32 = 9;
 
+/// The zstd levels a segment can be sealed at: zstd's own range, outside which it uses the nearest level without a
+/// word. A flag that takes a level refuses the rest with it.
+pub fn level_range() -> std::ops::RangeInclusive<i32> {
+    zstd::compression_level_range()
+}
+
 /// Blocks in a sealed segment unless told otherwise: what the live writer, `backfill` and `log pack` all cut.
 pub const DEFAULT_SEGMENT_BLOCKS: u64 = 1_000;
 

@@ -308,6 +308,7 @@ pub async fn run(args: ReplayArgs) -> eyre::Result<bool> {
             .iter()
             .filter(|at| at.why == Inexact::RestingGap && args.markets.contains(&at.market))
             .count() as u64;
+        // `count_reasons` counts this reason too; this counter is its own, so that the summary line reads no key.
         left_isolated_maker_credit += u64::from(
             verdict
                 .inexact

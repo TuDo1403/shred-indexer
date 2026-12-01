@@ -73,7 +73,7 @@ fn record(seconds: u64, serve: impl FnOnce(WebSocket<TcpStream>) + Send + 'stati
     server.join().unwrap();
     Run {
         code: out.status.code(),
-        report: serde_json::from_slice(&out.stdout).unwrap(),
+        report: serde_json::from_slice(&out.stdout).unwrap_or_default(),
         stderr: String::from_utf8(out.stderr).unwrap(),
         frames: std::fs::read_to_string(dir.path().join("frames.jsonl")).unwrap(),
     }
@@ -101,7 +101,22 @@ fn a_stream_that_closes_at_once_exits_1() {
         run.report
     );
     assert!(
-        run.stderr.contains("closed after") && run.stderr.contains("of 60 s"),
+        run.stderr.contains("ended after") && run.stderr.contains("of 60 s: the stream closed"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.frames.is_empty());
+}
+
+/// A peer that is gone without a close frame (a node restarted, a proxy timed out) is an early end like a close: the
+/// report is printed and the file written, and the line names the error.
+#[test]
+fn a_stream_that_drops_exits_1() {
+    let run = record(60, drop);
+    assert_eq!(run.code, Some(1), "{}", run.report);
+    assert_eq!(run.report["ended"], "dropped");
+    assert!(
+        run.stderr.contains("ended after") && run.stderr.contains("the connection failed: "),
         "{}",
         run.stderr
     );
@@ -145,5 +160,5 @@ fn a_silent_stream_exits_1() {
     assert_eq!(run.code, Some(1), "{}", run.report);
     assert_eq!(run.report["ended"], "silent");
     assert_took_about(&run, 10);
-    assert!(run.stderr.contains("silent for 10 s"), "{}", run.stderr);
+    assert!(run.stderr.contains("nothing for 10 s"), "{}", run.stderr);
 }

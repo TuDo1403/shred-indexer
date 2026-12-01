@@ -28,7 +28,7 @@ const FRAMES: &str = "frames.jsonl";
 #[derive(Debug, clap::Subcommand)]
 pub enum ShredsCommand {
     /// Record the stream's frames in arrival order; exits with 1, after writing what it recorded, when the stream
-    /// closes or sends nothing for 10 s before `--seconds` is up.
+    /// closes, fails or sends nothing for 10 s before `--seconds` is up.
     Record(RecordArgs),
     /// Apply recorded shreds to a snapshot and compare their storage words with the reducer's fields; exits
     /// with 1 when a word differs or a changed field is not listed, and when part of the recording was left

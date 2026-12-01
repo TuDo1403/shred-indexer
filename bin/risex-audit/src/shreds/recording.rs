@@ -23,6 +23,8 @@ pub enum Ended {
     Seconds,
     /// The stream closed first.
     Closed,
+    /// The connection failed first: a peer gone without a close, which the line on stderr names.
+    Dropped,
     /// No frame arrived for `SILENCE`, first.
     Silent,
 }
@@ -98,25 +100,34 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
         first_whole_block: None,
         last: None,
     };
+    // Why it ended before `--seconds`, for the line on stderr.
+    let mut early = None;
     let start = Instant::now();
     let end = start + Duration::from_secs(args.seconds);
     while Instant::now() < end {
         // A wait does not run past `end`: a stream that is quiet at the very end has recorded what was asked.
         let wait = (end - Instant::now()).min(SILENCE);
         let msg = match tokio::time::timeout(wait, ws.next()).await {
-            Ok(Some(msg)) => msg,
+            Ok(Some(Ok(msg))) => msg,
+            Ok(Some(Err(error))) => {
+                report.ended = Ended::Dropped;
+                early = Some(format!("the connection failed: {error}"));
+                break;
+            }
             Ok(None) => {
                 report.ended = Ended::Closed;
+                early = Some("the stream closed".to_owned());
                 break;
             }
             Err(_) => {
                 if wait == SILENCE {
                     report.ended = Ended::Silent;
+                    early = Some(format!("nothing for {} s", SILENCE.as_secs()));
                 }
                 break;
             }
         };
-        let Message::Text(text) = msg? else { continue };
+        let Message::Text(text) = msg else { continue };
         if let Some(at) = position(&text) {
             if at.1 == 0 && report.first_whole_block.is_none() {
                 report.first_whole_block = Some(at.0);
@@ -129,18 +140,11 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
     }
     file.flush()?;
     report.seconds = start.elapsed().as_secs();
-    match report.ended {
-        Ended::Seconds => {}
-        Ended::Closed => eprintln!(
-            "shreds record: the stream closed after {} s of {} s",
+    if let Some(why) = early {
+        eprintln!(
+            "shreds record: ended after {} s of {} s: {why}",
             report.seconds, args.seconds
-        ),
-        Ended::Silent => eprintln!(
-            "shreds record: the stream was silent for {} s after {} s of {} s",
-            SILENCE.as_secs(),
-            report.seconds,
-            args.seconds
-        ),
+        );
     }
     Ok(report)
 }

@@ -375,9 +375,9 @@ async fn a_block_with_two_causes_records_the_one_of_the_earlier_transaction() {
     }
 }
 
-/// A block whose own undecodable logs fill the reducer's rows (it keeps the most recent `ROWS_KEPT`, whoever emitted them)
-/// is read again from its logs: the rows then hold no log of a tracked contract, and the replay still stops. The log
-/// stores [`STRANGER`], which the replay's tracked list does not name, so that the block carries logs of both kinds.
+/// A block whose own undecodable logs fill the reducer's rows (it keeps the most recent `ROWS_KEPT`, whoever emitted
+/// them) is read again from its logs: the rows then hold no log of a tracked contract, and the replay still stops.
+/// The log stores [`STRANGER`], which the replay's tracked list does not name, so the block carries both kinds.
 #[tokio::test]
 async fn a_block_that_fills_the_reducers_rows_with_undecodable_logs_still_stops_the_replay() {
     let dir = tempfile::tempdir().unwrap();

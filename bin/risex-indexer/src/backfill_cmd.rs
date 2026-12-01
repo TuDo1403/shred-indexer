@@ -66,7 +66,8 @@ pub(crate) struct BackfillArgs {
 }
 
 pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
-    if let (Some(floor), Some(ceiling)) = (args.floor, args.ceiling)
+    if !args.replay
+        && let (Some(floor), Some(ceiling)) = (args.floor, args.ceiling)
         && floor > ceiling
     {
         bail!("--floor {floor} is after --ceiling {ceiling}");
@@ -189,5 +190,21 @@ mod tests {
         };
         let error = super::backfill(args).await.unwrap_err();
         assert_eq!(error.to_string(), "--floor 10 is after --ceiling 9");
+    }
+
+    /// `--replay` never reads the floor or the ceiling, so an inverted pair is no reason to refuse it: the replay goes
+    /// on (here, to the config it cannot read).
+    #[tokio::test]
+    async fn a_replay_does_not_check_the_floor_against_the_ceiling() {
+        let log = tempfile::tempdir().unwrap();
+        let words = format!(
+            "shred-indexer backfill --config c --log {} --rpc http://x --replay --floor 10 --ceiling 9",
+            log.path().display()
+        );
+        let Command::Backfill(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
+            panic!("not a backfill")
+        };
+        let error = super::backfill(args).await.unwrap_err();
+        assert!(!error.to_string().contains("--floor"), "{error}");
     }
 }

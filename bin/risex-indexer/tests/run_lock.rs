@@ -37,7 +37,10 @@ fn a_held_lock_refuses_the_run_before_the_node_is_asked() {
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("held by another process"), "{stderr}");
+    assert!(
+        stderr.contains("held by a live run or another writer"),
+        "{stderr}"
+    );
     assert!(!stderr.contains("eth_chainId"), "{stderr}");
 }
 
@@ -72,8 +75,11 @@ fn a_held_lock_refuses_a_backfill_replay_but_not_a_backfill() {
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
     let replay = backfill(true);
-    assert!(replay.contains("held by another process"), "{replay}");
+    assert!(
+        replay.contains("held by a live run or another writer"),
+        "{replay}"
+    );
     assert!(!replay.contains("eth_chainId"), "{replay}");
     // The other asks the node (nothing listens on port 1) and is not refused by the lock.
-    assert!(!backfill(false).contains("held by another process"));
+    assert!(!backfill(false).contains("is held by"));
 }

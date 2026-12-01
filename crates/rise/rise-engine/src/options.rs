@@ -44,7 +44,7 @@ impl RunPaths {
             .wrap_err_with(|| format!("creating {}", self.out.display()))?;
         let mut held = Vec::new();
         if let Some(log) = &self.log {
-            held.push(rise_store::FileLock::acquire(&log.join(rise_log::LOCK))?);
+            held.push(rise_log::lock(log)?);
         }
         let mut snapshot = self.out_snapshot.as_os_str().to_owned();
         snapshot.push(".lock");

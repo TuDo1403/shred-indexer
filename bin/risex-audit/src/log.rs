@@ -10,8 +10,6 @@ use rise_source::{BlockSource, FileSource};
 use risex_config::{Emitters, Versions};
 use serde::Serialize;
 
-use crate::live_lock;
-
 /// The `log` subcommands.
 #[derive(Debug, clap::Subcommand)]
 pub enum LogCommand {
@@ -78,7 +76,7 @@ pub async fn pack(args: PackArgs) -> eyre::Result<PackReport> {
     let versions = Versions::load(&args.versions, &emitters)?;
     let meta = versions.newest().meta(emitters.chain_id());
     let mut source = FileSource::new(&args.dir);
-    let _live = live_lock(&args.log)?;
+    let _live = rise_log::lock(&args.log)?;
     let mut open = OpenSegment::open(&args.log, &meta)?;
     let mut report = PackReport::default();
     let mut scratch = Vec::new();

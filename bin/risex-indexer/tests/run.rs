@@ -432,6 +432,26 @@ fn a_second_run_on_the_same_files_is_refused() {
     paths.lock().unwrap();
 }
 
+/// A log directory held by another writer is refused in the words of `rise_log::lock`, the one way its `LOCK` is
+/// taken: it names the directory and says a live run or another writer holds it.
+#[test]
+fn a_held_log_directory_is_refused_in_the_words_of_the_log_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let paths = RunPaths {
+        out_snapshot: dir.path().join("out.snap"),
+        out: dir.path().join("run"),
+        log: Some(log.clone()),
+    };
+    let _held = rise_log::lock(&log).unwrap();
+    let error = paths.lock().unwrap_err().to_string();
+    assert_eq!(error, rise_log::lock(&log).unwrap_err().to_string());
+    assert!(
+        error.contains("held by a live run or another writer"),
+        "{error}"
+    );
+}
+
 /// `blocks` with each block's parent hash the hash of the block before it; the first's is the snapshot's.
 fn chained(mut blocks: Vec<Block>) -> Vec<Block> {
     let mut parent = SNAPSHOT_HASH;

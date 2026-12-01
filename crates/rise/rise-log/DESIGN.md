@@ -11,7 +11,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
 
 | File | Responsibility |
 |---|---|
-| `src/lib.rs` | The directory layout (`open.rxl`, `segments/<first>-<last>.rxl`), exports, `LogError` |
+| `src/lib.rs` | The directory layout (`open.rxl`, `segments/<first>-<last>.rxl`), exports, `LogError`, `lock` (the directory's `LOCK`, the one way every writer takes it) |
 | `src/record.rs` | `LoggedBlock`, `LoggedTx`, `LoggedLog`; `from_block` and `to_block`; `encode`, `decode` over a bounds-checked cursor |
 | `src/segment.rs` | `Meta` and the header; the sealed file (`write_sealed`, `read_head`, `read_sealed`); names: `sealed_path`, and a sealed file is listed only under its name |
 | `src/misnamed.rs` | `Misnamed` (a file of a log directory that reads as a range under another name: not read) and `warn_misnamed`, whose memo of what it said is process-wide state; every `Reader` listing calls it |

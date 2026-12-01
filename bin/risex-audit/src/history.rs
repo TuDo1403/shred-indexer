@@ -10,8 +10,6 @@ use rise_log::Reader;
 use risex_dapp::Risex;
 use serde::Serialize;
 
-use crate::live_lock;
-
 /// The `history` subcommands.
 #[derive(Debug, clap::Subcommand)]
 pub enum HistoryCommand {
@@ -46,7 +44,7 @@ pub struct AnchorReport {
 
 /// Runs `history anchor`.
 pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
-    let _live = live_lock(&args.log)?;
+    let _live = rise_log::lock(&args.log)?;
     Ok(AnchorReport {
         block: rise_history::add_anchor::<Risex>(&args.log, &args.snapshot)?,
     })
@@ -75,7 +73,7 @@ pub struct SnapshotsReport {
 
 /// Runs `history snapshots`.
 pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
-    let _live = live_lock(&args.log)?;
+    let _live = rise_log::lock(&args.log)?;
     let began = Instant::now();
     let written = risex_dapp::history::open(&args.log)?.fill_snapshots(args.every)?;
     Ok(SnapshotsReport {

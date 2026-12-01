@@ -9,15 +9,27 @@
 //!
 //! Logs are stored as the chain gave them. Nothing here decodes an event.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use rise_store::{FileLock, LockError};
 
 /// The directory of sealed segments in a log directory.
 pub const SEGMENTS_DIR: &str = "segments";
 /// The file of the open segment in a log directory.
 pub const OPEN_FILE: &str = "open.rxl";
 /// The file whose lock (`rise_store::FileLock`) the log directory's writer holds. A lock excludes only the
-/// processes that name the same file, so every one that writes beside the live run names this.
+/// processes that name the same file, so every one that writes beside the live run takes it with [`lock`].
 pub const LOCK: &str = "LOCK";
+
+/// Takes the log directory's [`LOCK`], never waiting: refused while a live run or another writer holds it. The live
+/// run holds it for its life; the commands that write files it writes too (history files, the open segment) take it
+/// so that they are not a second writer of one directory.
+pub fn lock(log: &Path) -> Result<FileLock, LogError> {
+    FileLock::acquire(&log.join(LOCK)).map_err(|error| match error {
+        LockError::Held(_) => LogError::Held(log.to_path_buf()),
+        error @ LockError::Io { .. } => LogError::Io(std::io::Error::other(error)),
+    })
+}
 
 mod misnamed;
 mod open;
@@ -88,6 +100,13 @@ pub enum LogError {
     /// A block the layout cannot hold.
     #[error("block cannot be encoded: {0}")]
     Unencodable(String),
+    /// The directory's [`LOCK`] is held: see [`lock`].
+    #[error(
+        "log directory {} is held by a live run or another writer ({}): stop it, or wait for it, before writing to it",
+        .0.display(),
+        LOCK
+    )]
+    Held(PathBuf),
 }
 
 impl LogError {

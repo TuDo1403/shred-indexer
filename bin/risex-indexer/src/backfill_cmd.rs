@@ -77,10 +77,7 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     let _lock = rise_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
     // A replay writes the history files of the directory (snapshots, coverage, the checked ranges), which the live
     // run writes too: it takes the live run's lock, and is refused while that is held. A fetch writes segments only.
-    let _live = args
-        .replay
-        .then(|| rise_store::FileLock::acquire(&args.log.join(rise_log::LOCK)))
-        .transpose()?;
+    let _live = args.replay.then(|| rise_log::lock(&args.log)).transpose()?;
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
     let versions = Versions::load(&args.versions, &emitters)?;

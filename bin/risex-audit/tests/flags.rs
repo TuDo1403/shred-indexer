@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use clap::{Args, Command, error::ErrorKind};
-use risex_audit::{collect::CollectArgs, dropbooks::DropBooksArgs, shreds::RecordArgs};
+use risex_audit::{
+    collect::CollectArgs, dropbooks::DropBooksArgs, index::HistoryArgs, shreds::RecordArgs,
+};
 
 /// Whether the parser refuses `value` for `flag` of `A`'s command: a failed range, not a missing required flag.
 fn refuses<A: Args>(flag: &str, value: &str) -> bool {
@@ -27,4 +29,10 @@ fn drop_books_refuses_to_drop_no_book() {
 fn shreds_record_refuses_to_record_for_no_time() {
     assert!(refuses::<RecordArgs>("--seconds", "0"));
     assert!(!refuses::<RecordArgs>("--seconds", "1"));
+}
+
+#[test]
+fn index_history_refuses_to_compare_no_user_per_point() {
+    assert!(refuses::<HistoryArgs>("--users-per-point", "0"));
+    assert!(!refuses::<HistoryArgs>("--users-per-point", "1"));
 }

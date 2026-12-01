@@ -96,8 +96,8 @@ pub struct HistoryArgs {
     /// Account samples: a point and a user each.
     #[arg(long, default_value_t = 2_000)]
     pub samples: u64,
-    /// Users compared at one point, which costs one replay.
-    #[arg(long, default_value_t = 25)]
+    /// Users compared at one point, which costs one replay; at least 1.
+    #[arg(long, default_value_t = 25, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub users_per_point: usize,
     /// Seed of the draws.
     #[arg(long, default_value_t = 1)]

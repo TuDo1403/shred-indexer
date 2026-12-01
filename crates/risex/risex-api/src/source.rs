@@ -249,8 +249,9 @@ impl Source {
 /// taken for the swap and for the in-place catch-up (which replays what the builder wrote since, as a drop of a table
 /// would be), waits for every guard, and no guard is taken meanwhile. The caller is the only thread that replaces the
 /// reader (`Source::reopening`), so nothing changes it between the open and the swap. A request waits for no open, only
-/// for an in-place catch-up: 2.0 ms at the median and 157 ms the longest of 47 in three passes over `mainnet-r6`, where
-/// `/v1/status`'s slowest request was 102, 156 and 128 ms, against 1,386 to 1,483 ms with the open under the lock.
+/// for an in-place catch-up: 2.0 ms at the median and 157 ms the longest of 47, timed in three builder passes over
+/// `mainnet-r6`. In three other such passes with `/v1/status` polled, the slowest request was 102, 156 and 128 ms,
+/// where BASE's binaries (the open under the lock) gave 1,386 to 1,483 ms in three more.
 fn catch_up(
     index: &RwLock<Index>,
     reopened: impl FnOnce(&Index) -> Result<Option<Index>, IndexError>,

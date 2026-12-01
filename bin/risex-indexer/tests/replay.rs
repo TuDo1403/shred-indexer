@@ -20,6 +20,9 @@ use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0, Upgraded};
 use risex_indexer::backfill::replay;
 use risex_indexer::glue::NodeReads;
 
+/// A contract the log stores logs of and the replay's tracked list does not name.
+const STRANGER: Address = Address::repeat_byte(0x99);
+
 fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
     TxLogs {
         tx_index: 0,
@@ -70,7 +73,7 @@ fn log_dir_of(dir: &Path, blocks: Vec<Block>) {
     let meta = Meta {
         chain_id: 4153,
         contracts: "v0.1.30".into(),
-        tracked: vec![CM, PM],
+        tracked: vec![CM, PM, STRANGER],
     };
     let mut open = OpenSegment::open(dir, &meta).unwrap();
     for block in blocks {
@@ -372,8 +375,9 @@ async fn a_block_with_two_causes_records_the_one_of_the_earlier_transaction() {
     }
 }
 
-/// A block whose own undecodable logs fill the reducer's rows (it keeps the most recent `ROWS_KEPT`) is read again from
-/// its logs: the replay still stops at it.
+/// A block whose own undecodable logs fill the reducer's rows (it keeps the most recent `ROWS_KEPT`, whoever emitted them)
+/// is read again from its logs: the rows then hold no log of a tracked contract, and the replay still stops. The log
+/// stores [`STRANGER`], which the replay's tracked list does not name, so that the block carries logs of both kinds.
 #[tokio::test]
 async fn a_block_that_fills_the_reducers_rows_with_undecodable_logs_still_stops_the_replay() {
     let dir = tempfile::tempdir().unwrap();
@@ -381,19 +385,22 @@ async fn a_block_that_fills_the_reducers_rows_with_undecodable_logs_still_stops_
         vec![B256::repeat_byte(0x22)],
         Default::default(),
     );
+    let log = |address| Log {
+        address,
+        data: unknown.clone(),
+    };
     let mut blocks = blocks();
     let block = blocks.iter_mut().find(|b| b.number == 112).unwrap();
+    // The tracked contract's log first, then enough of the stranger's to push it out of the rows.
+    let logs = std::iter::once(log(PM))
+        .chain((0..risex_dapp::ROWS_KEPT).map(|_| log(STRANGER)))
+        .collect();
     block.txs.push(TxLogs {
         tx_index: 1,
         tx_hash: B256::repeat_byte(0x78),
         from: Default::default(),
         first_log_index: 0,
-        logs: (0..=risex_dapp::ROWS_KEPT)
-            .map(|_| Log {
-                address: PM,
-                data: unknown.clone(),
-            })
-            .collect(),
+        logs,
     });
     log_dir_of(dir.path(), blocks);
     let report = replay(

@@ -5,7 +5,7 @@
 //! for its bookkeeping; it is made inside the store's directory and removed when the reader is dropped.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod reader;
+use reader::Follower;
 
 /// A table that has a coverage: the block ranges it answers for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -149,19 +150,6 @@ pub struct Index {
     /// The block of the anchor whose registry the builder has read into `addr` through this handle, or
     /// `u64::MAX` for none: a pass that finds the same newest anchor does not read the snapshot again.
     seeded: AtomicU64,
-}
-
-/// What a reader needs to follow the writer.
-#[derive(Debug)]
-struct Follower {
-    /// The writer's directory.
-    primary: PathBuf,
-    /// The reader's own directory, removed on drop.
-    own: PathBuf,
-    /// The writer's table files as of the last open: when the set changes, the writer flushed or compacted.
-    files: Vec<std::ffi::OsString>,
-    /// `RocksDB`'s `IDENTITY` of the store as of the last open: a store deleted and built again has another.
-    identity: Vec<u8>,
 }
 
 /// A column family with its keys' fixed prefix: a prefix bloom makes a scan for a user, a hash or a kind skip

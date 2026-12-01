@@ -16,8 +16,21 @@ use std::{
 
 use rocksdb::{DB, LogLevel, Options};
 
-use super::{Follower, Index, IndexError, families};
+use super::{Index, IndexError, families};
 use crate::BUILDER_VERSION;
+
+/// What a reader needs to follow the writer.
+#[derive(Debug)]
+pub(super) struct Follower {
+    /// The writer's directory.
+    primary: PathBuf,
+    /// The reader's own directory, removed on drop.
+    own: PathBuf,
+    /// The writer's table files as of the last open: when the set changes, the writer flushed or compacted.
+    files: Vec<std::ffi::OsString>,
+    /// `RocksDB`'s `IDENTITY` of the store as of the last open: a store deleted and built again has another.
+    identity: Vec<u8>,
+}
 
 /// The file `RocksDB` writes at the start of creating a store, after its `LOG` and `LOCK` and before its manifest and
 /// tables: a directory that has it holds a store or one being created, and a reader needs it before it can open one.

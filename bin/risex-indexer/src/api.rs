@@ -20,7 +20,7 @@ use std::{
 };
 
 use alloy::primitives::{Address, B256};
-use clap::Parser;
+use clap::{Parser, builder::RangedU64ValueParser};
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
 use serde::Serialize;
 use serde_json::json;
@@ -73,11 +73,13 @@ pub struct ApiArgs {
     /// reverse proxy in front of it.
     #[arg(long, default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
-    /// Transactions on a page when a request names no limit.
+    /// Transactions on a page when a request names no limit; at least 1.
     #[arg(long, default_value_t = Limits::default().page_default)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_default: usize,
-    /// The most transactions on a page; a larger limit is clamped and the answer says so.
+    /// The most transactions on a page; a larger limit is clamped and the answer says so; at least 1.
     #[arg(long, default_value_t = Limits::default().page_max)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_max: usize,
     /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor.
     #[arg(long, default_value_t = Limits::default().cold_segments_per_request)]

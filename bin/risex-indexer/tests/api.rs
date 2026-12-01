@@ -518,6 +518,22 @@ fn the_default_address_is_loopback_and_every_limit_has_a_flag() {
     assert_eq!((args.refresh_secs, args.max_connections), (1, 9));
 }
 
+/// A page of 0 transactions is an empty page with no cursor: the parser refuses it.
+fn zero_is_refused(flag: &str) {
+    assert!(ApiArgs::try_parse_from(["api", "--log", "x", flag, "0"]).is_err());
+    assert!(ApiArgs::try_parse_from(["api", "--log", "x", flag, "1"]).is_ok());
+}
+
+#[test]
+fn a_page_max_of_zero_is_refused() {
+    zero_is_refused("--page-max");
+}
+
+#[test]
+fn a_page_default_of_zero_is_refused() {
+    zero_is_refused("--page-default");
+}
+
 #[tokio::test]
 async fn a_request_slower_than_the_threshold_is_logged_with_its_path() {
     let (captured, _guard) = common::capture();

@@ -57,8 +57,8 @@ pub(crate) struct BackfillArgs {
     /// block. Exits 1 if a range stopped.
     #[arg(long)]
     replay: bool,
-    /// Blocks between the history snapshots of `--replay`.
-    #[arg(long, default_value_t = 3_600)]
+    /// Blocks between the history snapshots of `--replay`; at least 1, since 0 would replay and check nothing.
+    #[arg(long, default_value_t = 3_600, value_parser = clap::value_parser!(u64).range(1..))]
     history_every: u64,
 }
 
@@ -126,4 +126,21 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use crate::Cli;
+
+    /// A period of 0 replays nothing, checks no grid and exits 0: the parser refuses it.
+    #[test]
+    fn a_history_period_of_zero_is_refused() {
+        let words =
+            "shred-indexer backfill --config c --log l --rpc http://x --replay --history-every";
+        let parse = |every| Cli::try_parse_from(words.split(' ').chain([every]));
+        assert!(parse("0").is_err());
+        assert!(parse("1").is_ok());
+    }
 }

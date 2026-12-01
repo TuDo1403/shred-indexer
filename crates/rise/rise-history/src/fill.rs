@@ -59,6 +59,9 @@ impl<D: Dapp> History<D> {
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been
     /// checked. It replays to the range's end, not to the last snapshot, so every block is checked.
+    ///
+    /// `every` of 0 replays and checks nothing, and returns an empty report: a caller that wants the check
+    /// passes a period of at least 1.
     pub fn fill_snapshots_with(
         &self,
         every: u64,

@@ -1,5 +1,5 @@
 //! The commands' flags: a count that does nothing at 0 is refused by the parser, as the page flags of `api` are.
-#![allow(clippy::unwrap_used, missing_docs)]
+#![allow(missing_docs)]
 
 use clap::{Args, Command, error::ErrorKind};
 use risex_audit::{

@@ -519,9 +519,9 @@ fn the_default_address_is_loopback_and_every_limit_has_a_flag() {
 }
 
 /// A limit of 0 does nothing useful: `--page-max 0` clamps every page to no transactions and no cursor,
-/// `--page-default 0` makes a request with no limit a `400` (`limit is 0`), `--timeout-secs 0` answers every read `504`,
-/// `--max-connections 0` closes every connection, `--cold-segments 0` and `--heavy 0` run as 1, and `--refresh-secs 0`
-/// reopens every 100 ms. The parser's range refuses it.
+/// `--page-default 0` makes a request with no limit a `400` (`limit is 0`), `--timeout-secs 0` answers every read
+/// `504`, `--max-connections 0` closes every connection, `--cold-segments 0` and `--heavy 0` run as 1, and
+/// `--refresh-secs 0` reopens every 100 ms. The parser's range refuses it.
 fn zero_is_refused(flag: &str) {
     let refused = ApiArgs::try_parse_from(["api", "--log", "x", flag, "0"]).unwrap_err();
     assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);

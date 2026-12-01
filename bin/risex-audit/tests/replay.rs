@@ -409,13 +409,14 @@ fn replay_fails_when_a_listed_book_was_not_held_to_the_end() {
     assert!(totals.failed());
 }
 
-/// A window over the real chain files and a node that is never reached: the checks of the window come first.
+/// A window over chain files that are not there and a node that is never reached: the checks of the window come
+/// first, or a test would fail on the missing file instead.
 fn window(from: u64, to: u64, dir: &FsPath) -> ReplayArgs {
     ReplayArgs {
         chain: ChainArgs {
-            config: MAINNET_TOML.into(),
-            roots: ROOTS_TOML.into(),
-            layout: LAYOUT_JSON.into(),
+            config: dir.join("missing.toml"),
+            roots: dir.join("missing-roots.toml"),
+            layout: dir.join("missing-layout.json"),
             rpc: "http://127.0.0.1:1".parse().unwrap(),
         },
         dir: dir.join("recorded"),

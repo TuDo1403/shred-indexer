@@ -155,15 +155,16 @@ async fn class_is_sorted_and_deduplicated() {
 }
 
 /// A range that ends before it starts samples nothing, and the command went on to write an empty file and exit 0:
-/// it is refused at the start, before the chain files are read.
+/// it is refused at the start, before the chain files are read: they are not there, so a check made after loading
+/// them would fail on that instead.
 #[tokio::test]
 async fn a_range_that_ends_before_it_starts_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let error = run(CollectArgs {
         chain: ChainArgs {
-            config: MAINNET_TOML.into(),
-            roots: ROOTS_TOML.into(),
-            layout: LAYOUT_JSON.into(),
+            config: dir.path().join("missing.toml"),
+            roots: dir.path().join("missing-roots.toml"),
+            layout: dir.path().join("missing-layout.json"),
             rpc: "http://127.0.0.1:1".parse().unwrap(),
         },
         dir: dir.path().to_path_buf(),

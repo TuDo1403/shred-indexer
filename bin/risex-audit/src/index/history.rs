@@ -394,7 +394,7 @@ mod tests {
         write_segment(dir.path(), &meta, &[block], 3).unwrap();
         build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
         let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
-        assert!(error.contains("in a state range"), "{error}");
+        assert!(error.contains("state range with an account"), "{error}");
     }
 
     #[test]

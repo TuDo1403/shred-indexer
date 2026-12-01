@@ -528,6 +528,23 @@ fn zero_is_refused(flag: &str) {
     assert!(ApiArgs::try_parse_from(["api", "--log", "x", flag, "1"]).is_ok());
 }
 
+/// The service runs with the periods and the cap its flags say, not [`ApiConfig::default`]'s.
+#[test]
+fn the_listener_config_is_the_flags() {
+    let parse = |extra: &[&str]| ApiArgs::try_parse_from([&["api", "--log", "x"], extra].concat());
+    let args = parse(&["--refresh-secs", "30", "--max-connections", "9"]).unwrap();
+    let config = args.config();
+    assert_eq!(config.refresh, Duration::from_secs(30));
+    assert_eq!(config.max_connections, 9);
+    assert_eq!(config.slow, ApiConfig::default().slow);
+    let defaults = parse(&[]).unwrap().config();
+    assert_eq!(defaults.refresh, ApiConfig::default().refresh);
+    assert_eq!(
+        defaults.max_connections,
+        ApiConfig::default().max_connections
+    );
+}
+
 #[test]
 fn a_page_max_of_zero_is_refused() {
     zero_is_refused("--page-max");

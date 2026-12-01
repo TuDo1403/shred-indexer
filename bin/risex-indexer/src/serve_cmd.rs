@@ -415,13 +415,11 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         .transpose()
         .wrap_err("starting the index builder")?;
     let history = api.map(|listener| {
-        let config = ApiConfig::default();
         spawn_history(
             listener,
             data.log(),
             risex_api::Limits::default(),
-            config,
-            config.refresh,
+            ApiConfig::default(),
         )
     });
     let mut engine = Real {

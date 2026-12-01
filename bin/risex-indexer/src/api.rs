@@ -122,6 +122,15 @@ impl ApiArgs {
             request_timeout: Duration::from_secs(self.timeout_secs),
         }
     }
+
+    /// What the listener adds to the read layer's limits: the flags' values, not [`ApiConfig::default`]'s.
+    pub fn config(&self) -> ApiConfig {
+        ApiConfig {
+            max_connections: self.max_connections,
+            refresh: Duration::from_secs(self.refresh_secs),
+            ..ApiConfig::default()
+        }
+    }
 }
 
 /// What a request asks for, once its path is read.
@@ -304,13 +313,9 @@ async fn read<T: Send + 'static>(
 }
 
 /// The answer to one request line.
-pub(crate) async fn handle(
-    source: Arc<Source>,
-    config: ApiConfig,
-    timeout: Duration,
-    target: Target,
-) -> Reply {
+pub(crate) async fn handle(source: Arc<Source>, config: ApiConfig, target: Target) -> Reply {
     let began = Instant::now();
+    let timeout = source.limits().request_timeout;
     let segments_before = source.cold_loads();
     let target = match target {
         Target::Get(target) => target,
@@ -415,9 +420,8 @@ pub async fn serve_api(
     config: ApiConfig,
     stop: impl std::future::Future<Output = ()>,
 ) {
-    let timeout = source.limits().request_timeout;
     serve_with(listener, config.max_connections, stop, move |target| {
-        handle(Arc::clone(&source), config, timeout, target)
+        handle(Arc::clone(&source), config, target)
     })
     .await;
 }
@@ -463,17 +467,10 @@ pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
     info!(addr = %listener.local_addr()?, log = %args.log.display(), "the account history service is listening");
 
     let done = Arc::new(AtomicBool::new(false));
-    let refresher = refresher(
-        Arc::clone(&source),
-        Duration::from_secs(args.refresh_secs),
-        Arc::clone(&done),
-    )?;
+    let config = args.config();
+    let refresher = refresher(Arc::clone(&source), config.refresh, Arc::clone(&done))?;
 
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let config = ApiConfig {
-        max_connections: args.max_connections,
-        ..ApiConfig::default()
-    };
     serve_api(listener, source, config, async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}

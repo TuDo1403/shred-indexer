@@ -313,8 +313,10 @@ async fn the_history_port_says_starting_until_the_index_exists() {
         listener,
         dir.path().to_owned(),
         Limits::default(),
-        ApiConfig::default(),
-        Duration::from_millis(50),
+        ApiConfig {
+            refresh: Duration::from_millis(50),
+            ..ApiConfig::default()
+        },
     );
     let (status, body) = get(addr, "/v1/status").await;
     assert!(status.contains(" 503 "), "{status}");
@@ -383,8 +385,10 @@ async fn the_history_service_waits_for_the_index_to_be_a_store() {
         listener,
         dir.path().to_owned(),
         Limits::default(),
-        ApiConfig::default(),
-        Duration::from_millis(50),
+        ApiConfig {
+            refresh: Duration::from_millis(50),
+            ..ApiConfig::default()
+        },
     );
     tokio::time::sleep(Duration::from_millis(3_600)).await;
     let (_, body) = get(addr, "/v1/status").await;

@@ -174,12 +174,10 @@ pub fn spawn_history(
     log: PathBuf,
     limits: Limits,
     config: ApiConfig,
-    refresh: Duration,
 ) -> HistoryService {
     let (stop, stopped) = watch::channel(false);
     let task = tokio::spawn(async move {
         let source: Arc<OnceLock<Arc<Source>>> = Arc::default();
-        let timeout = limits.request_timeout;
         let serving = {
             let (source, mut stopped) = (Arc::clone(&source), stopped.clone());
             serve_with(
@@ -192,16 +190,14 @@ pub fn spawn_history(
                     let source = Arc::clone(&source);
                     async move {
                         match source.get() {
-                            Some(source) => {
-                                handle(Arc::clone(source), config, timeout, target).await
-                            }
+                            Some(source) => handle(Arc::clone(source), config, target).await,
                             None => starting(),
                         }
                     }
                 },
             )
         };
-        let opening = open_when_ready(&log, limits, refresh, &source, stopped);
+        let opening = open_when_ready(&log, limits, config.refresh, &source, stopped);
         let ((), refresher) = tokio::join!(serving, opening);
         if let Some((done, thread)) = refresher {
             done.store(true, Ordering::Relaxed);

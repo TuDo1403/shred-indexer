@@ -4,7 +4,7 @@
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::{Args, builder::RangedU64ValueParser};
-use eyre::bail;
+use eyre::{WrapErr, bail};
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
 use risex_config::Versions;
@@ -74,7 +74,13 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         bail!("--floor {floor} is after --ceiling {ceiling}");
     }
     // Before the locks, which make the directory: a mistyped path would get an empty log, replay nothing and exit 0.
-    if args.replay && !args.log.exists() {
+    // `try_exists`, not `exists`: a path that cannot be looked at (an unreadable parent) is an error, not an absent log.
+    if args.replay
+        && !args
+            .log
+            .try_exists()
+            .wrap_err_with(|| format!("looking for --log {}", args.log.display()))?
+    {
         bail!(
             "--log {} does not exist: --replay reads a log, it does not make one",
             args.log.display()
@@ -216,6 +222,24 @@ mod tests {
             )
         );
         assert!(!log.exists());
+    }
+
+    /// A path that cannot be looked at (its parent is a file) is an error naming it, not a log that does not exist.
+    #[tokio::test]
+    async fn a_replay_of_a_log_that_cannot_be_looked_at_says_so() {
+        let parent = tempfile::NamedTempFile::new().unwrap();
+        let words = format!(
+            "shred-indexer backfill --config c --log {}/log --rpc http://x --replay",
+            parent.path().display()
+        );
+        let Command::Backfill(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
+            panic!("not a backfill")
+        };
+        let error = super::backfill(args).await.unwrap_err();
+        assert!(
+            error.to_string().starts_with("looking for --log "),
+            "{error}"
+        );
     }
 
     /// `--replay` never reads the floor or the ceiling, so an inverted pair is no reason to refuse it: the replay goes

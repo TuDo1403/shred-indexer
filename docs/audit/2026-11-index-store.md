@@ -222,11 +222,11 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
   open took 1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an
   open of a store whose writer had stopped took 0.13 to 0.31 s and 292 to 675 MB, medians of three; the 33 reopens of a reader that followed
   three builder passes, the writer running, took 193 ms at the median and 678 ms at the longest; the cap bounds the log replayed, not the
-  time; the pass is as fast), and `Index::reopened` lets the service open the new reader under the
-  read lock requests share, and take the write lock for the swap and for the in-place catch-up only: no request waits for an open, and a
-  request waits for a catch-up 2.0 ms at the median and 157 ms at the longest (47 catch-ups timed in three builder passes). In three other
-  passes with `/v1/status` polled every 50 ms the slowest request was 102, 156 and 128 ms; in three more with the base binaries, which open
-  the store under the write lock, 1,386 to 1,483 ms.
+  time; the pass is as fast), and `Index::reopened` lets the service open the new reader under the read lock requests share, and take the
+  write lock for the swap and for the in-place catch-up only: no request waits for an open, except a retried one (`Source::retrying`), which
+  runs a reopen or waits for the refresher's, and a request waits for a catch-up 2.0 ms at the median and 157 ms at the longest (47
+  catch-ups timed in three builder passes). In three other passes with `/v1/status` polled every 50 ms the slowest request was 102, 156 and
+  128 ms; in three more with the base binaries, which open the store under the write lock, 1,386 to 1,483 ms.
 
 ## 10b. What the whole-branch review added
 

@@ -26,13 +26,13 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
 - **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it covers. A
   range outside them is `NotCovered` with the ranges that are; a part of the log neither the index nor the open segment
   answers for (the builder is behind) is listed in the answer as a gap. Every answer says which block it is as of.
-- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up: a reader to open again opens
-  under the read lock requests share, and the write lock only swaps it in or catches it up in place, all a request waits for. A
-  read guard holds the reader still (no catch-up, no swap), so `stored::read`'s reads see one state. The refresh then swaps in a
-  new log reader, `History` and stops whole; a request keeps its `View` and takes the lock per call, so it may read an index newer
-  than its set during a refresh. The index only grows between refreshes; after a drop, a request planned under the old coverage is
-  `Internal` and asked again, once, on a new set (as is one whose open segment was sealed; an error neither explains is returned
-  as is, and so is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees no coverage lost).
+- **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up: a reader to reopen opens under
+  the shared read lock, and the write lock only swaps it in or catches it up in place, all a request waits for (a retried one,
+  `Source::retrying`, may run or wait for a reopen). A read guard holds the reader still, so `stored::read` sees one state. The
+  refresh then swaps in a new log reader, `History` and stops whole; a request keeps its `View` and takes the lock per call, so it
+  may read an index newer than its set meanwhile. The index only grows between refreshes; after a drop, a request planned under
+  the old coverage is `Internal` and asked again, once, on a new set (as is one whose open segment was sealed; an error neither
+  explains is returned as is, as is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees none lost).
 - **Absence is proven only inside coverage.** A hash the covered ranges do not hold is `NotFound { covered }`;
   an address no registration resolves is `NotFound { pending }`.
 - **A page repeats nothing and skips nothing**, also from the tail into the index and when the open segment seals between pages.

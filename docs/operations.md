@@ -201,9 +201,10 @@ after catch-up sealed from shreds, the stream was lost, a plugin's output did no
 consumer thread ended or panicked, or a write of its output failed: the report's `monitor.shards_dead`, `monitor.panicked`,
 `monitor.consumer_gone` and `monitor.consumed.write_errors`), or the run failed to start or ended in an error; 2 stopped on a
 cause (a reducer error, an undecodable log of a tracked contract, an upgrade of a tracked proxy to an implementation
-`config/versions.toml` does not list, or a market on a grid the order book does not store or could not be read), no snapshot written; 3 the drain
-did not finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a
-cause parks it). `follow`, `backfill` and `index` have their own (see `--help`).
+`config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, or a block whose
+parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
+finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
+parks it). `follow`, `backfill` and `index` have their own (see `--help`).
 
 ## 8. The metrics
 

@@ -74,35 +74,30 @@ pub struct ApiArgs {
     #[arg(long, default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
     /// Transactions on a page when a request names no limit.
-    #[arg(long, default_value_t = 50)]
+    #[arg(long, default_value_t = Limits::default().page_default)]
     pub page_default: usize,
     /// The most transactions on a page; a larger limit is clamped and the answer says so.
-    #[arg(long, default_value_t = 500)]
+    #[arg(long, default_value_t = Limits::default().page_max)]
     pub page_max: usize,
     /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor.
-    #[arg(long, default_value_t = 4)]
+    #[arg(long, default_value_t = Limits::default().cold_segments_per_request)]
     pub cold_segments: usize,
     /// Megabytes of decoded segments kept (an estimate that is never below the data).
-    #[arg(long, default_value_t = 512)]
+    #[arg(long, default_value_t = Limits::default().segment_cache_bytes >> 20)]
     pub cache_mb: u64,
     /// Requests that may decompress a segment or replay state at once: a state replay over it is `503`, a
     /// decompression waits for a permit within the request's time and is `504` at its timeout.
-    #[arg(long, default_value_t = default_heavy())]
+    #[arg(long, default_value_t = Limits::default().heavy_concurrency)]
     pub heavy: usize,
     /// Seconds a request may take before it is answered `504`.
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = Limits::default().request_timeout.as_secs())]
     pub timeout_secs: u64,
     /// Seconds between reopening the log, the index and the state engine.
     #[arg(long, default_value_t = 2)]
     pub refresh_secs: u64,
     /// Connections served at once.
-    #[arg(long, default_value_t = 128)]
+    #[arg(long, default_value_t = ApiConfig::default().max_connections)]
     pub max_connections: usize,
-}
-
-/// The read layer's default.
-fn default_heavy() -> usize {
-    Limits::default().heavy_concurrency
 }
 
 impl ApiArgs {

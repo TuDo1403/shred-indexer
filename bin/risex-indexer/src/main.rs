@@ -231,7 +231,8 @@ struct RunArgs {
     metrics: Option<std::net::SocketAddr>,
     /// With `--metrics`, seconds without a shred, while sealed blocks arrive, before `/healthz` says unhealthy; at
     /// least 1, since with 0 any second without a shred is a silence.
-    #[arg(long, default_value_t = HealthLimits::default().shred_silence.as_secs(), value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = HealthLimits::default().shred_silence.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     health_shred_silence: u64,
 }
 

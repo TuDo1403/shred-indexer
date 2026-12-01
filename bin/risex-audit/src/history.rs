@@ -59,7 +59,8 @@ pub struct SnapshotsArgs {
     #[arg(long)]
     pub log: PathBuf,
     /// A snapshot at every block whose number is a multiple of this.
-    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY)]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     pub every: u64,
 }
 

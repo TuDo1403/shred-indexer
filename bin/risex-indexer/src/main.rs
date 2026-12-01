@@ -63,7 +63,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Decode every log in a block range and report coverage. Exits 1 if a tracked contract emitted a log
-    /// that does not decode.
+    /// that does not decode, or if the source ran out before `--to` (what was scanned is still printed).
     Scan(ScanArgs),
     /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
     /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from

@@ -1,12 +1,13 @@
 //! Decode coverage: which logs decode, which fail, and which come from contracts we do not track.
 #![allow(clippy::unwrap_used, missing_docs)]
 
-use std::path::Path;
+use std::{path::Path, process::ExitCode};
 
 use alloy::primitives::{Address, B256, Bytes, Log};
+use clap::Parser;
 use rise_source::{Block, BlockSource, FileSource};
 use risex_config::Emitters;
-use risex_indexer::scan::{Report, scan_block};
+use risex_indexer::scan::{Report, ScanArgs, scan_block};
 
 const MAINNET_TOML: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/mainnet.toml");
 
@@ -86,6 +87,39 @@ async fn topicless_log_from_configured_emitter_fails_the_scan() {
         ),
         (1, 2, None)
     );
+}
+
+#[derive(Parser)]
+struct Cli {
+    #[command(flatten)]
+    scan: ScanArgs,
+}
+
+/// The exit code of `scan --dir fixtures --from 26708390 --to <to>`: the fixtures hold block 26,708,390 only.
+async fn exit_to(to: &str) -> ExitCode {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+    let words = [
+        "scan",
+        "--config",
+        MAINNET_TOML,
+        "--dir",
+        fixtures,
+        "--from",
+        "26708390",
+        "--to",
+        to,
+    ];
+    risex_indexer::scan::scan(Cli::try_parse_from(words).unwrap().scan)
+        .await
+        .unwrap()
+}
+
+/// A range that runs past the blocks the source has is scanned as far as it goes, and that is not the range that
+/// was asked for: exit 1, the coverage printed all the same.
+#[tokio::test]
+async fn a_range_the_source_could_not_complete_exits_1() {
+    assert_eq!(exit_to("26708390").await, ExitCode::SUCCESS);
+    assert_eq!(exit_to("26708391").await, ExitCode::FAILURE);
 }
 
 #[test]

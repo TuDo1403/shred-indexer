@@ -176,7 +176,8 @@ impl Source {
     }
 }
 
-/// Runs the `scan` command: decodes every log of a range of blocks and reports the buckets.
+/// Runs the `scan` command: decodes every log of a range of blocks and reports the buckets. Exits 1 when a tracked
+/// log did not decode, or when the source ran out before `--to`: the coverage is then printed, of a shorter range.
 pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
     if args.from > args.to {
         bail!("--from {} is after --to {}", args.from, args.to);
@@ -200,12 +201,15 @@ pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
     let mut report = Report::default();
     let started = Instant::now();
     let mut scanned = 0u64;
+    let mut ran_out = false;
     for number in args.from..=args.to {
         match source.block(number).await? {
             Ok(block) => scan_block(&block, &emitters, &mut report),
-            // The range runs past what the source has. Report what was scanned instead of failing empty-handed.
+            // The range runs past what the source has. Report what was scanned instead of failing empty-handed,
+            // and exit 1: the coverage printed is not that of the range asked for.
             Err(SourceError::NotYetAvailable(_)) => {
                 eprintln!("block {number} is not available; stopping after {scanned} blocks");
+                ran_out = true;
                 break;
             }
             Err(e) => return Err(e).wrap_err_with(|| format!("block {number}")),
@@ -224,7 +228,7 @@ pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
 
     println!("blocks {scanned} (chain {})", emitters.chain_id());
     print!("{report}");
-    Ok(if report.ok() {
+    Ok(if report.ok() && !ran_out {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

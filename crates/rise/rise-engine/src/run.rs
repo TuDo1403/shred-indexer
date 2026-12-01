@@ -227,7 +227,8 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     }
 
     fill_report::<D, G>(&mut report, pending, &sealed, &glue, end.0);
-    // Read once, at the end: `ok` and the exit code count it whatever cause (a dapp's too) the run went past.
+    // Read once, at the end: `ok`, the exit code and the snapshot rule all read this field, whatever cause (a
+    // dapp's too) the run went past.
     report.condemned = progress.condemned();
     // After a stop cause no snapshot is written, and blocks unsealed are no news: the cause is the news.
     if let (Some((first, last)), None) = (report.unsealed, &report.stopped_on) {
@@ -247,7 +248,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
         "the run ended"
     );
 
-    write_outputs::<D, G>(paths, options, &report, &sealed, &glue, end, &progress)?;
+    write_outputs::<D, G>(paths, options, &report, &sealed, &glue, end)?;
     Ok(report)
 }
 
@@ -319,14 +320,13 @@ fn write_outputs<D: Dapp, G: Glue<D>>(
     sealed: &D,
     glue: &G,
     end: (u64, B256, u64),
-    progress: &Progress,
 ) -> eyre::Result<()> {
     std::fs::create_dir_all(&paths.out)
         .wrap_err_with(|| format!("creating {}", paths.out.display()))?;
     glue.rows(sealed, &paths.out)?;
     // A state that ended the run is not one to start from: the last good snapshot stays. The chain is the
     // snapshot's, checked at the start.
-    if report.stopped_on.is_none() && progress.condemned().is_none() {
+    if report.stopped_on.is_none() && report.condemned.is_none() {
         rise_store::write(
             &paths.out_snapshot,
             &D::reducer_version(),

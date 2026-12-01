@@ -1,5 +1,5 @@
-//! What `verify`, `replay`, `collect` and `bootstrap` share: the fixed inputs of verification, the storage
-//! namespaces of the contracts' structs, and the signed-member decoding.
+//! What more than one command shares: the fixed inputs of verification, the storage namespaces of the
+//! contracts' structs, the signed-member decoding and the test for a finding.
 
 use std::collections::HashMap;
 

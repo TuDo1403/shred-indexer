@@ -31,10 +31,11 @@ pub(crate) struct BackfillArgs {
     /// The archive node's JSON-RPC endpoint.
     #[arg(long)]
     rpc: Url,
-    /// The lowest block fetched. Default: the first entry of the versions file.
+    /// The lowest block fetched, at most `--ceiling`. Default: the first entry of the versions file. With no
+    /// `--ceiling`, a floor above the log's newest block fills nothing.
     #[arg(long)]
     floor: Option<u64>,
-    /// The highest block fetched. Default: the last block the log holds; an empty log needs it.
+    /// The highest block fetched, at least `--floor`. Default: the last block the log holds; an empty log needs it.
     #[arg(long)]
     ceiling: Option<u64>,
     /// Blocks fetched at once within a segment; at least 1.

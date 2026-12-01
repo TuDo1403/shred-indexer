@@ -28,6 +28,9 @@ use crate::{LogError, LoggedBlock, Meta, OpenSegment, sealed_names};
 /// seconds on one core (`docs/audit/2026-11-event-log.md`, section 1).
 pub const DEFAULT_LEVEL: i32 = 9;
 
+/// Blocks in a sealed segment unless told otherwise: what the live writer, `backfill` and `log pack` all cut.
+pub const DEFAULT_SEGMENT_BLOCKS: u64 = 1_000;
+
 /// How the writer is set up.
 #[derive(Debug, Clone)]
 pub struct WriterConfig {
@@ -35,7 +38,7 @@ pub struct WriterConfig {
     pub dir: PathBuf,
     /// What the segments are written for.
     pub meta: Meta,
-    /// Blocks per segment: the open segment is sealed after this many. 1,000 by default.
+    /// Blocks per segment: the open segment is sealed after this many. [`DEFAULT_SEGMENT_BLOCKS`] by default.
     pub segment_blocks: u64,
     /// Blocks the queue holds before `push` drops. 600 by default.
     pub queue: usize,

@@ -3,7 +3,9 @@
 use std::{path::PathBuf, time::Instant};
 
 use eyre::WrapErr;
-use rise_log::{DEFAULT_LEVEL, LoggedBlock, OpenSegment, Reader, encode, sealed_path};
+use rise_log::{
+    DEFAULT_LEVEL, DEFAULT_SEGMENT_BLOCKS, LoggedBlock, OpenSegment, Reader, encode, sealed_path,
+};
 use rise_source::{BlockSource, FileSource};
 use risex_config::{Emitters, Versions};
 use serde::Serialize;
@@ -46,7 +48,7 @@ pub struct PackArgs {
     #[arg(long, default_value_t = DEFAULT_LEVEL)]
     pub level: i32,
     /// Blocks per sealed segment.
-    #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]
     pub segment_blocks: u64,
 }
 

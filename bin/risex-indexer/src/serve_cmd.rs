@@ -200,10 +200,10 @@ impl ServeArgs {
             out: data.out(),
             on_error: self.on_error,
             snapshot_every: 600,
-            history_every: 3_600,
+            history_every: rise_history::DEFAULT_SNAPSHOT_EVERY,
             log: Some(data.log()),
             versions: self.app_env.versions.into(),
-            log_segment_blocks: 1_000,
+            log_segment_blocks: rise_log::DEFAULT_SEGMENT_BLOCKS,
             log_queue: 600,
             monitor: self.monitor_enabled,
             plugin: plugins,
@@ -221,7 +221,7 @@ impl ServeArgs {
             import: true,
             relayers: None,
             metrics: Some(self.listen_metrics),
-            health_shred_silence: 30,
+            health_shred_silence: HealthLimits::default().shred_silence.as_secs(),
         };
         if run.feed_without_risk() {
             bail!(
@@ -411,7 +411,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     };
     let builder = args
         .index_enabled
-        .then(|| spawn_builder(data.log(), Duration::from_secs(60), Arc::clone(&service)))
+        .then(|| spawn_builder(data.log(), risex_index::build::IDLE, Arc::clone(&service)))
         .transpose()
         .wrap_err("starting the index builder")?;
     let history = api.map(|listener| {

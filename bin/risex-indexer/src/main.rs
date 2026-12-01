@@ -138,7 +138,7 @@ struct RunArgs {
     snapshot_every: u64,
     /// With `--log`, also write the sealed state as a history snapshot into the log directory every this
     /// many sealed blocks (at every block whose number is a multiple of it). 0 writes none.
-    #[arg(long, default_value_t = 3_600)]
+    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY)]
     history_every: u64,
     /// Also keep the logs of the tracked contracts of every sealed block in an append-only event log in
     /// this directory (created if missing; an existing one must be of the same chain and contracts). The
@@ -150,7 +150,7 @@ struct RunArgs {
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
     /// Blocks in each sealed segment of the log.
-    #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = rise_log::DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]
     log_segment_blocks: u64,
     /// Blocks the log writer's queue holds before the loop drops one instead of waiting. The queue is
     /// allocated whole at the start.
@@ -228,7 +228,7 @@ struct RunArgs {
     #[arg(long)]
     metrics: Option<std::net::SocketAddr>,
     /// With `--metrics`, seconds without a shred, while sealed blocks arrive, before `/healthz` says unhealthy.
-    #[arg(long, default_value_t = 30)]
+    #[arg(long, default_value_t = HealthLimits::default().shred_silence.as_secs())]
     health_shred_silence: u64,
 }
 

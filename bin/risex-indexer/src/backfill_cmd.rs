@@ -40,7 +40,7 @@ pub(crate) struct BackfillArgs {
     #[arg(long, default_value_t = 32)]
     concurrency: usize,
     /// The most blocks in a segment.
-    #[arg(long, default_value_t = 1_000, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = rise_log::DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]
     segment_blocks: u64,
     /// One pass over what is missing, then exit. Otherwise the log is listed again `--idle` seconds after a
     /// pass that wrote nothing, until SIGTERM.
@@ -59,7 +59,7 @@ pub(crate) struct BackfillArgs {
     #[arg(long)]
     replay: bool,
     /// Blocks between the history snapshots of `--replay`; at least 1, since 0 would replay and check nothing.
-    #[arg(long, default_value_t = 3_600, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY, value_parser = clap::value_parser!(u64).range(1..))]
     history_every: u64,
 }
 

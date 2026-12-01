@@ -67,6 +67,10 @@ pub struct BuildReport {
     pub remaining_blocks: u64,
 }
 
+/// How long a standing builder waits between passes unless told otherwise: what `index --idle` and `serve`'s builder
+/// both wait.
+pub const IDLE: Duration = Duration::from_secs(60);
+
 /// Indexes what the store in `<log>/index` lacks of the log's sealed segments. With `once` it returns when
 /// that is done; otherwise it waits `idle` and looks again until `stop` is set.
 pub fn build(
@@ -95,7 +99,7 @@ pub fn build_index(
 /// then shows how far the index has come (`progress` may read the store's coverage), and ends within a batch
 /// of a stop.
 ///
-/// `kept` is the listing of `log` that a service keeps between its calls (`serve` makes one every minute):
+/// `kept` is the listing of `log` that a service keeps between its calls (`serve` makes one at each of its passes):
 /// a pass refreshes it, which reads the head of a segment only when it is new or replaced, and a pass that finds
 /// none opens the log whole, which reads every segment's head. It is left holding the listing of the last pass,
 /// and must be of `log`.

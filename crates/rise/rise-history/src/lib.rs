@@ -33,6 +33,10 @@ pub use files::{
 };
 pub use fill::{CheckVerdict, FillReport};
 
+/// Blocks between the history snapshots of a log directory unless told otherwise: what the live run, `backfill
+/// --replay` and `history snapshots` all write.
+pub const DEFAULT_SNAPSHOT_EVERY: u64 = 3_600;
+
 /// The stops of an aborted fill, as the end of the error's text.
 fn recorded(stops: &[Stop]) -> String {
     if stops.is_empty() {

@@ -49,6 +49,8 @@ pub struct ApiConfig {
     pub max_connections: usize,
     /// A request slower than this is logged at `warn` with what it touched.
     pub slow: Duration,
+    /// How often the log, the index and the state engine are reopened.
+    pub refresh: Duration,
 }
 
 impl Default for ApiConfig {
@@ -56,6 +58,7 @@ impl Default for ApiConfig {
         Self {
             max_connections: 128,
             slow: Duration::from_secs(1),
+            refresh: Duration::from_secs(2),
         }
     }
 }
@@ -95,7 +98,7 @@ pub struct ApiArgs {
     #[arg(long, default_value_t = Limits::default().request_timeout.as_secs())]
     pub timeout_secs: u64,
     /// Seconds between reopening the log, the index and the state engine.
-    #[arg(long, default_value_t = 2)]
+    #[arg(long, default_value_t = ApiConfig::default().refresh.as_secs())]
     pub refresh_secs: u64,
     /// Connections served at once.
     #[arg(long, default_value_t = ApiConfig::default().max_connections)]

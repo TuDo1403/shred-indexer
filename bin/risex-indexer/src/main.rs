@@ -68,7 +68,7 @@ enum Command {
     /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
     /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from
     /// shreds, or from the sealed state at the end; also if no block sealed from shreds, fewer than half of
-    /// the blocks after the first one did, or the shred stream was lost (as `run`'s exit 1).
+    /// the blocks from the first one sealed from shreds on did, or the shred stream was lost (as `run`'s exit 1).
     Follow(FollowArgs),
     /// Run the reducer live from a snapshot: catch up from receipts, follow shreds, and write the sealed
     /// state as a snapshot every `--snapshot-every` blocks and at the end. Stops on Ctrl-C or SIGTERM;

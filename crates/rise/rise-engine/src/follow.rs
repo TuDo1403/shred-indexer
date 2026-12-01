@@ -6,7 +6,8 @@
 //! with the sealed digest. At the end, once everything pending holds has sealed, the two digests must be
 //! equal. The second alone would prove little: a rollback copies sealed over pending and so hides any
 //! difference before it. Neither step proves anything about blocks applied from their receipts, so a follow in
-//! which the stream sealed no block, or was lost, is not [`FollowReport::ok`].
+//! which no block sealed from shreds, fewer than half of the blocks from the first one on did, or the stream
+//! was lost, is not [`FollowReport::ok`].
 
 use std::{collections::BTreeMap, future::Future, ops::ControlFlow, time::Duration};
 

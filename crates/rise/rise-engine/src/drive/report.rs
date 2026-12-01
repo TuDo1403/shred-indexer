@@ -268,11 +268,13 @@ pub struct FollowReport {
 
 impl FollowReport {
     /// Whether the follow proved the ordering: every seal and the end compared equal, and the stream carried it
-    /// (the terms of `run`'s verdict, from one function). With no block sealed from shreds both sides are the
-    /// receipts and the digests are equal whatever the order was, so that is a follow that compared nothing.
+    /// (the terms of `run`'s verdict, from one function: a block sealed from shreds, at least half of the blocks from
+    /// the first one on sealed from shreds, and fewer than `STREAM_LOST_AFTER` in a row from receipts at the end).
+    /// With no block sealed from shreds both sides are the receipts and the digests are equal whatever the order
+    /// was, so that is a follow that compared nothing.
     pub fn ok(&self) -> bool {
-        // A follow has no catch-up count: the blocks from the first one sealed from shreds on are those, and
-        // the ones applied from their receipts since.
+        // A follow has no catch-up count. The blocks from the first one sealed from shreds on are those that sealed
+        // from shreds and those applied from their receipts since that one.
         let sealed = self.stats.seals_from_shreds;
         self.digests_equal
             && self.seal_digest_mismatches == 0

@@ -6,12 +6,14 @@ use risex_audit::{
     collect::CollectArgs,
     dropbooks::DropBooksArgs,
     index::{CheckArgs as IndexCheckArgs, HistoryArgs},
+    log::PackArgs,
     shreds::RecordArgs,
 };
 
-/// Whether the parser refuses `value` for `flag` of `A`'s command: a failed range, not a missing required flag.
+/// Whether the parser refuses `value` for `flag` of `A`'s command: a failed range, not a missing required flag. The
+/// value is joined to the flag (`--flag=value`), which is how a negative one is given.
 fn refuses<A: Args>(flag: &str, value: &str) -> bool {
-    let words = ["command", flag, value];
+    let words = ["command", &format!("{flag}={value}")];
     let parsed = A::augment_args(Command::new("command")).try_get_matches_from(words);
     parsed.is_err_and(|error| error.kind() == ErrorKind::ValueValidation)
 }
@@ -44,4 +46,21 @@ fn index_history_refuses_to_compare_no_user_per_point() {
 fn index_check_refuses_a_seed_it_would_run_as_another() {
     assert!(refuses::<IndexCheckArgs>("--seed", "0"));
     assert!(!refuses::<IndexCheckArgs>("--seed", "1"));
+}
+
+/// The levels zstd takes, whichever they are: its own range, one step outside either end, and the ends.
+#[test]
+fn log_pack_refuses_a_level_zstd_does_not_take() {
+    let range = rise_log::level_range();
+    let (low, high) = (*range.start(), *range.end());
+    assert!(refuses::<PackArgs>(
+        "--level",
+        &(i64::from(low) - 1).to_string()
+    ));
+    assert!(refuses::<PackArgs>(
+        "--level",
+        &(i64::from(high) + 1).to_string()
+    ));
+    assert!(!refuses::<PackArgs>("--level", &low.to_string()));
+    assert!(!refuses::<PackArgs>("--level", &high.to_string()));
 }

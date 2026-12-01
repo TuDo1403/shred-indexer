@@ -42,12 +42,18 @@ pub struct PackArgs {
     /// holds the directory (its `LOCK`).
     #[arg(long)]
     pub log: PathBuf,
-    /// The zstd level of sealed segments.
-    #[arg(long, default_value_t = DEFAULT_LEVEL)]
+    /// The zstd level of sealed segments, within the range zstd takes.
+    #[arg(long, default_value_t = DEFAULT_LEVEL, value_parser = level())]
     pub level: i32,
     /// Blocks per sealed segment.
     #[arg(long, default_value_t = DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]
     pub segment_blocks: u64,
+}
+
+/// Any level zstd takes, whose range is read when the command is built.
+fn level() -> clap::builder::RangedI64ValueParser<i32> {
+    let range = rise_log::level_range();
+    clap::value_parser!(i32).range(i64::from(*range.start())..=i64::from(*range.end()))
 }
 
 /// What `log pack` wrote.

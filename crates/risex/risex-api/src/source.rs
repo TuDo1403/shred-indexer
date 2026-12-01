@@ -531,7 +531,7 @@ impl View {
             AccountId::Address(a) => self.index()?.user_of(a).map_err(index_error)?.ok_or(a),
         };
         // The open segment is read only for what needs it: a piece of the timeline that lies in it, or an
-        // address that no sealed segment registered.
+        // address that the index has no registration for.
         let reads_tail = plan.tail.is_some_and(|r| asked(r, (lo, hi), &q).is_some());
         let tail = if known.is_err() || reads_tail {
             self.tail(&plan, &mut work)?

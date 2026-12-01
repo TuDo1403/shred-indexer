@@ -109,10 +109,10 @@ pub struct ReplayArgs {
     /// Directory of recorded blocks, `<number>.json`.
     #[arg(long)]
     pub dir: PathBuf,
-    /// First block of the window.
+    /// First block of the window: at least 1 (the start state is read at the block before it) and at most `--to`.
     #[arg(long)]
     pub from: u64,
-    /// Last block of the window.
+    /// Last block of the window; at least `--from`.
     #[arg(long)]
     pub to: u64,
     /// Markets whose books are mirrored. The others are reduced without a book.

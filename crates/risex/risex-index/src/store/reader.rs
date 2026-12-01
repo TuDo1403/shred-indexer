@@ -3,9 +3,11 @@
 //! A secondary starts from the writer's table files and replays the writer's write-ahead log into its own memory,
 //! so an open costs the log the writer still keeps. The writer caps that log (`MAX_WAL_BYTES` in `store.rs`). In a
 //! pass over `mainnet-r6` stopped after 20, 30 and 45 s an open took 1.1 to 1.3 s and 570 MB to 1.3 GB (263 to 575
-//! MB of log kept without the cap), and 0.13 to 0.31 s and 292 to 675 MB (68 to 128 MB kept with it); with no log
-//! to replay it takes 0.03 s and 70 MB. The reader follows by reading the log's new records, until the writer's set
-//! of table files changes (a flush or a compaction) or the store is built again: then it opens again, and
+//! MB of log kept without the cap), and 0.13 to 0.31 s and 292 to 675 MB (68 to 128 MB kept with it; medians of three
+//! opens of a store whose writer had stopped); with no log to replay it takes 0.03 s and 70 MB. The 33 reopens of a
+//! reader that followed three such passes while the writer ran took 193 ms at the median and 678 ms at the longest: the
+//! cap bounds the log replayed, not the time. The reader follows by reading the log's new records, until the writer's
+//! set of table files changes (a flush or a compaction) or the store is built again: then it opens again, and
 //! [`Index::reopened`] does that without replacing the reader it is called on, so that a service opens the new one
 //! while requests use the old.
 
@@ -105,9 +107,10 @@ impl Index {
     /// newer one that the writer has since flushed to a file: a key written again, such as a table's coverage,
     /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
     /// again, the reader opens the store again (38 ms on a store of 211 MB when the writer has flushed everything; the
-    /// log the writer keeps is replayed too, up to 0.31 s, see the module comment), and otherwise only reads the log.
-    /// If the files move between its two looks (`reopened`'s and `catch_up`'s) it leaves the reader as it was, and the
-    /// next refresh opens it again: a caller of this is a refresh behind at any time.
+    /// log the writer keeps is replayed too: 0.13 to 0.31 s once the writer had stopped, up to 0.68 s while it ran, see
+    /// the module comment), and otherwise only reads the log. If the files move between its two looks (`reopened`'s and
+    /// `catch_up`'s) it leaves the reader as it was, and the next refresh opens it again: a caller of this is a refresh
+    /// behind at any time.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
         match self.reopened()? {
             Some(next) => *self = next,

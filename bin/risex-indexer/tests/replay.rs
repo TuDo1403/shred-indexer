@@ -33,18 +33,23 @@ fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
     }
 }
 
+/// A transaction that lists market 2 on the grid (5, 6).
+fn open_market_2(seed: u8) -> TxLogs {
+    let mut event = OpenMarket_0 {
+        marketId: 2,
+        ..Default::default()
+    };
+    event.perpsConfig.stepSize = 5;
+    event.perpsConfig.stepPrice = 6;
+    tx(seed, PM, event.encode_log_data())
+}
+
 /// Blocks 100..=119, each depositing; block 105 opens market 2 on the grid (5, 6) instead.
 fn blocks() -> Vec<Block> {
     (100..=119u64)
         .map(|number| {
             let data = if number == 105 {
-                let mut event = OpenMarket_0 {
-                    marketId: 2,
-                    ..Default::default()
-                };
-                event.perpsConfig.stepSize = 5;
-                event.perpsConfig.stepPrice = 6;
-                tx(0x44, PM, event.encode_log_data())
+                open_market_2(0x44)
             } else {
                 let event = DepositedCollateral {
                     payer: ALICE,
@@ -139,16 +144,9 @@ async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
     let dir = tempfile::tempdir().unwrap();
     log_dir(dir.path());
     let node = grids((5, 6));
-    let report = replay(
-        dir.path(),
-        5,
-        tracked(),
-        no_implementations(),
-        PM,
-        node.clone(),
-    )
-    .await
-    .unwrap();
+    let report = replay(dir.path(), 5, tracked(), no_implementations(), node.clone())
+        .await
+        .unwrap();
     assert!(report.stops.is_empty());
     assert_eq!(
         (
@@ -170,6 +168,23 @@ async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
     );
 }
 
+/// A market the state already has, listed again, is no new market: the reducer records nothing for it, as in the live
+/// run, so the replay asks the node about the first listing only and counts one confirmation.
+#[tokio::test]
+async fn a_market_opened_again_is_not_asked_of_the_node_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks();
+    blocks[10].txs = vec![open_market_2(0x45)];
+    log_dir_of(dir.path(), blocks);
+    let node = grids((5, 6));
+    let report = replay(dir.path(), 5, tracked(), no_implementations(), node.clone())
+        .await
+        .unwrap();
+    assert!(report.stops.is_empty());
+    assert_eq!((report.blocks_replayed, report.markets_confirmed), (20, 1));
+    assert_eq!(*node.calls.lock().unwrap(), [(2, B256::repeat_byte(105))]);
+}
+
 #[tokio::test]
 async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     let dir = tempfile::tempdir().unwrap();
@@ -179,7 +194,6 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
         5,
         tracked(),
         no_implementations(),
-        PM,
         grids((5, 7)),
     )
     .await
@@ -249,7 +263,6 @@ async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block()
         5,
         tracked(),
         versions_listing(Address::with_last_byte(8)),
-        PM,
         grids((5, 6)),
     )
     .await
@@ -285,7 +298,6 @@ async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block()
         5,
         tracked(),
         versions_listing(unlisted),
-        PM,
         grids((5, 6)),
     )
     .await
@@ -308,7 +320,6 @@ async fn an_undecodable_log_of_a_tracked_contract_stops_state_before_the_block()
         5,
         tracked(),
         no_implementations(),
-        PM,
         grids((5, 6)),
     )
     .await
@@ -360,7 +371,6 @@ async fn a_block_with_two_causes_records_the_one_of_the_earlier_transaction() {
             5,
             tracked(),
             no_implementations(),
-            PM,
             grids((5, 6)),
         )
         .await
@@ -408,7 +418,6 @@ async fn a_block_that_fills_the_reducers_rows_with_undecodable_logs_still_stops_
         5,
         tracked(),
         no_implementations(),
-        PM,
         grids((5, 6)),
     )
     .await
@@ -425,7 +434,7 @@ async fn a_block_that_fills_the_reducers_rows_with_undecodable_logs_still_stops_
 async fn a_node_that_cannot_be_asked_ends_the_replay_and_records_no_stop() {
     let dir = tempfile::tempdir().unwrap();
     log_dir(dir.path());
-    let error = replay(dir.path(), 5, tracked(), no_implementations(), PM, Down)
+    let error = replay(dir.path(), 5, tracked(), no_implementations(), Down)
         .await
         .unwrap_err();
     assert!(

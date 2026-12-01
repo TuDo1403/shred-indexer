@@ -16,13 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use alloy::primitives::Address;
+use alloy::primitives::B256;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
 use rise_history::{CheckVerdict, Stop};
 use rise_log::{LoggedBlock, Reader, write_segment};
 use rise_source::{Block, SourceError};
-use risex_abi::{Event, RisexEvents::RisexEventsEvents};
 use risex_dapp::Risex;
 use risex_index::ranges::subtract;
 use serde::Serialize;
@@ -328,12 +327,25 @@ pub struct ReplayReport {
     pub seconds: u64,
 }
 
+/// The entries of `opened` (the reducer's record of the markets it created, `Risex::opened`) that `block` made: the
+/// newest ones, whose transaction is in the block. A market listed again creates nothing and has no entry. The reducer
+/// of a range is new, so a range's entries before its first block are not another range's.
+fn opened_in<'a>(block: &Block, opened: &'a [(u16, u32, B256)]) -> &'a [(u16, u32, B256)] {
+    let ours = opened
+        .iter()
+        .rev()
+        .take_while(|(_, _, tx_hash)| block.txs.iter().any(|tx| tx.tx_hash == *tx_hash))
+        .count();
+    &opened[opened.len() - ours..]
+}
+
 /// Replays every state range of the log in `log`, writing a history snapshot every `every` blocks, and
-/// confirms the grid of each market a replayed block opens against the order book at that block's hash
-/// (the live indexer makes the same check, `confirm_grid`). It also applies to each block the live run's tests of a
-/// block alone: an undecodable log of a tracked contract, and an upgrade of a tracked proxy to an implementation
-/// `versions` does not list. A reducer error is the fourth cause, found by the replay itself. Every block of a
-/// range is checked, not those after the last snapshot only: see `History::fill_snapshots_with`.
+/// confirms the grid of each market a replayed block opens against the order book at that block's hash. The
+/// markets are those the reducer recorded for the block, which the live indexer confirms too (`confirm_grid`). It
+/// also applies to each block the live run's tests of a block alone: an undecodable log of a tracked contract, and
+/// an upgrade of a tracked proxy to an implementation `versions` does not list. A reducer error is the fourth
+/// cause, found by the replay itself. Every block of a range is checked, not those after the last snapshot only:
+/// see `History::fill_snapshots_with`.
 ///
 /// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
 /// the node could not be asked for is an error, and records nothing: the next run checks it again. The error names
@@ -343,7 +355,6 @@ pub async fn replay<B>(
     every: u64,
     tracked: Emitters,
     versions: Versions,
-    perps_manager: Address,
     node: B,
 ) -> eyre::Result<ReplayReport>
 where
@@ -364,22 +375,14 @@ where
             {
                 return CheckVerdict::Stop(cause.cause);
             }
-            for log in block.txs.iter().flat_map(|tx| &tx.logs) {
-                if log.address != perps_manager {
-                    continue;
-                }
-                let Ok(Event::Risex(RisexEventsEvents::OpenMarket_0(opened))) =
-                    risex_abi::decode(log)
-                else {
+            // The markets the reducer created in this block, confirmed as `RisexGlue::causes` confirms them: the
+            // grid the state holds against what the order book stores.
+            for &(market, ..) in opened_in(block, &risex.opened) {
+                let Some(grid) = risex.state.market(market) else {
                     continue;
                 };
-                // As the live loop does: the grid the state holds, which is what a reducer that saw
-                // the event keeps, against what the order book stores.
-                let Some(market) = risex.state.market(opened.marketId) else {
-                    continue;
-                };
-                let grid = (market.step_size, market.step_price);
-                match handle.block_on(confirm_grid(&node, opened.marketId, grid, block.hash)) {
+                let grid = (grid.step_size, grid.step_price);
+                match handle.block_on(confirm_grid(&node, market, grid, block.hash)) {
                     CheckVerdict::Ok => confirmed += 1,
                     other => return other,
                 }

@@ -23,7 +23,7 @@ use crate::{
 pub struct RunPaths {
     /// Where the sealed state is written as a snapshot at the end.
     pub out_snapshot: PathBuf,
-    /// Directory for the dapp's rows and the engine's `report.json`.
+    /// Directory for the dapp's rows, the plugins' outputs and the engine's `report.json`.
     pub out: PathBuf,
     /// The event log directory, when the run keeps one: history snapshots are written there, and the stop
     /// when the run ends itself.

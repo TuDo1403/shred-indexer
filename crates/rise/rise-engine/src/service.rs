@@ -55,8 +55,8 @@ impl DataDir {
         self.0.join("state.snap")
     }
 
-    /// The reports: `errors.jsonl`, `inexact.jsonl` and the plugins' outputs. `serve` writes no run report: its
-    /// figures are in the log and `/metrics`.
+    /// The reports: the dapp's rows and the plugins' outputs. `serve` writes no run report: its figures are in the
+    /// log and `/metrics`.
     pub fn out(&self) -> PathBuf {
         self.0.join("out")
     }

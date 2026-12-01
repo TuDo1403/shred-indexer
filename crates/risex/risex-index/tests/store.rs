@@ -208,6 +208,24 @@ fn a_reader_that_must_open_the_store_again_hands_the_new_one_back() {
     assert_eq!(next.coverage(Table::Acct).expect("coverage"), [(0, 9)]);
 }
 
+/// What `catch_up` does is for files that stand: when the writer has flushed since the reader looked (`reopened` said
+/// `None`, and a flush landed before the exclusion `catch_up` needs was granted), what it replays would hide what the
+/// flush made, so it leaves the reader as it is for the next `refresh` to open again.
+#[test]
+fn a_reader_is_not_caught_up_in_place_once_the_writers_files_moved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let writer = Index::open(dir.path()).expect("open");
+    let mut reader = Index::open_read_only(dir.path()).expect("open read only");
+    writer
+        .write(writer.batch(), &[(Table::Acct, 0, 9)])
+        .expect("write");
+    writer.flush().expect("flush");
+    reader.catch_up().expect("catch up");
+    assert!(reader.coverage(Table::Acct).expect("coverage").is_empty());
+    reader.refresh().expect("refresh");
+    assert_eq!(reader.coverage(Table::Acct).expect("coverage"), [(0, 9)]);
+}
+
 #[test]
 fn a_reader_does_not_trust_coverage_written_by_another_builder_version() {
     let dir = tempfile::tempdir().expect("tempdir");

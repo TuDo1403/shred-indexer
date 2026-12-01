@@ -106,24 +106,34 @@ impl Index {
     /// replays the writer's log, which is what takes long: a caller that shares the reader opens the new one while
     /// others use this one, and replaces it (and only then) under exclusion. A failure leaves this reader as it was.
     pub fn reopened(&self) -> Result<Option<Self>, IndexError> {
-        let Some(follower) = &self.secondary else {
-            return Ok(None);
-        };
-        let files = table_files(&follower.primary)?;
-        let identity = std::fs::read(follower.primary.join(IDENTITY))?;
-        if files == follower.files && identity == follower.identity {
-            return Ok(None);
+        match &self.secondary {
+            Some(follower) if !follower.stands()? => {
+                Self::open_read_only(&follower.primary).map(Some)
+            }
+            _ => Ok(None),
         }
-        Self::open_read_only(&follower.primary).map(Some)
     }
 
     /// Reads what the writer has logged since, in place: the part of [`Self::refresh`] for files that stand. It takes
-    /// `&mut self` because it changes what every read sees, so a reader that is shared has no read in progress.
+    /// `&mut self` because it changes what every read sees, so a reader that is shared has no read in progress. The
+    /// writer's files are looked at again here, as the exclusion this takes may have waited for requests while the
+    /// writer flushed: a reader caught up past a flush would read what it replayed over what the flush made, so it
+    /// is left as it is, for the next [`Self::refresh`] to open again.
     pub fn catch_up(&mut self) -> Result<(), IndexError> {
-        if self.secondary.is_some() {
+        if let Some(follower) = &self.secondary
+            && follower.stands()?
+        {
             self.db.try_catch_up_with_primary()?;
         }
         Ok(())
+    }
+}
+
+impl Follower {
+    /// Whether the writer's table files are those of the last open and its store is the same one.
+    fn stands(&self) -> Result<bool, IndexError> {
+        Ok(table_files(&self.primary)? == self.files
+            && std::fs::read(self.primary.join(IDENTITY))? == self.identity)
     }
 }
 

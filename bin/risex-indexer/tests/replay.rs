@@ -12,11 +12,11 @@ use alloy::{
     primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
-use common::{ALICE, CM, PM, TOKEN, state};
+use common::{ALICE, CM, PM, TOKEN, no_implementations, state, tracked};
 use rise_history::Coverage;
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
-use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0};
+use risex_abi::RisexEvents::{DepositedCollateral, OpenMarket_0, Upgraded};
 use risex_indexer::backfill::replay;
 use risex_indexer::glue::NodeReads;
 
@@ -63,13 +63,17 @@ fn blocks() -> Vec<Block> {
 }
 
 fn log_dir(dir: &Path) {
+    log_dir_of(dir, blocks());
+}
+
+fn log_dir_of(dir: &Path, blocks: Vec<Block>) {
     let meta = Meta {
         chain_id: 4153,
         contracts: "v0.1.30".into(),
         tracked: vec![CM, PM],
     };
     let mut open = OpenSegment::open(dir, &meta).unwrap();
-    for block in blocks() {
+    for block in blocks {
         open.append(&LoggedBlock::from_block(&block, &meta.tracked))
             .unwrap();
     }
@@ -132,7 +136,16 @@ async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
     let dir = tempfile::tempdir().unwrap();
     log_dir(dir.path());
     let node = grids((5, 6));
-    let report = replay(dir.path(), 5, PM, node.clone()).await.unwrap();
+    let report = replay(
+        dir.path(),
+        5,
+        tracked(),
+        no_implementations(),
+        PM,
+        node.clone(),
+    )
+    .await
+    .unwrap();
     assert!(report.stops.is_empty());
     assert_eq!(
         (
@@ -158,7 +171,16 @@ async fn a_new_market_is_confirmed_at_its_block_and_the_range_is_filled() {
 async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     let dir = tempfile::tempdir().unwrap();
     log_dir(dir.path());
-    let report = replay(dir.path(), 5, PM, grids((5, 7))).await.unwrap();
+    let report = replay(
+        dir.path(),
+        5,
+        tracked(),
+        no_implementations(),
+        PM,
+        grids((5, 7)),
+    )
+    .await
+    .unwrap();
     assert_eq!(report.stops.len(), 1);
     assert_eq!(report.stops[0].block, 105);
     assert!(
@@ -178,6 +200,129 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     assert_eq!(snapshot_names(dir.path()), ["100.snap.zst"]);
 }
 
+/// The blocks of [`blocks`], and in block `at` a second transaction with one log: `Upgraded(implementation)` of the
+/// perps manager, or a log of it that no event of the ABI decodes.
+fn blocks_with_log_in(at: u64, data: alloy::primitives::LogData) -> Vec<Block> {
+    let mut blocks = blocks();
+    let block = blocks.iter_mut().find(|b| b.number == at).unwrap();
+    block.txs.push(TxLogs {
+        tx_index: 1,
+        ..tx(0x77, PM, data)
+    });
+    blocks
+}
+
+/// The versions file of the live run, listing `listed` as the perps manager's implementation.
+fn versions_listing(listed: Address) -> risex_config::Versions {
+    risex_config::Versions::parse(
+        &format!(
+            "[[version]]\nfrom = 0\ncontracts = \"test\"\nreducer = true\n\
+             [version.implementations]\nperps_manager = [\"{listed}\"]\n"
+        ),
+        &tracked(),
+    )
+    .unwrap()
+}
+
+/// The replay stops where the live run stops: an upgrade of a tracked proxy to an implementation the versions file
+/// does not list, found in blocks no live run applied. State ends before the block, and the stop is recorded.
+#[tokio::test]
+async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let unlisted = Address::with_last_byte(9);
+    let upgraded = Upgraded {
+        implementation: unlisted,
+    };
+    log_dir_of(
+        dir.path(),
+        blocks_with_log_in(112, upgraded.encode_log_data()),
+    );
+    let report = replay(
+        dir.path(),
+        5,
+        tracked(),
+        versions_listing(Address::with_last_byte(8)),
+        PM,
+        grids((5, 6)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stops.len(), 1);
+    assert_eq!(report.stops[0].block, 112);
+    assert_eq!(
+        report.stops[0].cause,
+        format!(
+            "contracts upgraded at block 112: perps_manager now runs {unlisted}, which config/versions.toml does not list"
+        )
+    );
+    assert_eq!(Coverage::load(dir.path()).unwrap().stops(), report.stops);
+    assert_eq!(
+        risex_dapp::history::open(dir.path())
+            .unwrap()
+            .state_ranges()[0]
+            .last,
+        111
+    );
+    assert_eq!(
+        snapshot_names(dir.path()),
+        ["100.snap.zst", "105.snap.zst", "110.snap.zst"]
+    );
+    // The same block with the implementation listed is not a stop.
+    let clean = tempfile::tempdir().unwrap();
+    log_dir_of(
+        clean.path(),
+        blocks_with_log_in(112, upgraded.encode_log_data()),
+    );
+    let listed = replay(
+        clean.path(),
+        5,
+        tracked(),
+        versions_listing(unlisted),
+        PM,
+        grids((5, 6)),
+    )
+    .await
+    .unwrap();
+    assert!(listed.stops.is_empty());
+}
+
+/// A log of a tracked contract that no event of the ABI decodes stops the replay at its block, as it stops the live run.
+#[tokio::test]
+async fn an_undecodable_log_of_a_tracked_contract_stops_state_before_the_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let unknown = alloy::primitives::LogData::new_unchecked(
+        vec![B256::repeat_byte(0x22)],
+        Default::default(),
+    );
+    log_dir_of(dir.path(), blocks_with_log_in(112, unknown));
+    let report = replay(
+        dir.path(),
+        5,
+        tracked(),
+        no_implementations(),
+        PM,
+        grids((5, 6)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stops.len(), 1);
+    assert_eq!(report.stops[0].block, 112);
+    assert!(
+        report.stops[0]
+            .cause
+            .starts_with(&format!("a log of perps_manager ({PM}) does not decode")),
+        "{}",
+        report.stops[0].cause
+    );
+    assert_eq!(
+        risex_dapp::history::open(dir.path())
+            .unwrap()
+            .state_ranges()[0]
+            .last,
+        111
+    );
+}
+
 // About 3 s of wall time: `confirm_grid` retries the refused call with its real backoff (200, 400, 800 and 1,600 ms),
 // on a blocking thread. `start_paused` does not drive it: the paused clock is advanced only when the runtime idles,
 // and the test hangs.
@@ -185,7 +330,9 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
 async fn a_node_that_cannot_be_asked_ends_the_replay_and_records_no_stop() {
     let dir = tempfile::tempdir().unwrap();
     log_dir(dir.path());
-    let error = replay(dir.path(), 5, PM, Down).await.unwrap_err();
+    let error = replay(dir.path(), 5, tracked(), no_implementations(), PM, Down)
+        .await
+        .unwrap_err();
     assert!(
         format!("{error:#}").contains("connection refused"),
         "{error:#}"

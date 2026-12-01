@@ -21,7 +21,7 @@ pub(crate) struct BackfillArgs {
     #[arg(long)]
     config: PathBuf,
     /// The contract versions file: from which block which tracked list applies. A block it does not cover
-    /// is not fetched.
+    /// is not fetched. `--replay` reads it too: its implementations decide which upgrade is a stop.
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
     /// The log directory, created if missing.
@@ -53,8 +53,9 @@ pub(crate) struct BackfillArgs {
     #[arg(long)]
     out: Option<PathBuf>,
     /// Instead of fetching, replay the log from its anchors, write a history snapshot every
-    /// `--history-every` blocks and confirm the grid of every market a block opens against the node at that
-    /// block. Exits 1 if a range stopped.
+    /// `--history-every` blocks and stop a range on the causes the live run stops on: a reducer error, an
+    /// undecodable log of a tracked contract, an upgrade to an implementation `--versions` does not list, and a
+    /// market a block opens on a grid the node does not store at that block. Exits 1 if a range stopped.
     #[arg(long)]
     replay: bool,
     /// Blocks between the history snapshots of `--replay`; at least 1, since 0 would replay and check nothing.
@@ -73,6 +74,7 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         .transpose()?;
     // Checks that the endpoint serves the chain the config is for, once.
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
+    let versions = Versions::load(&args.versions, &emitters)?;
     if args.replay {
         let contracts = emitters.contracts()?;
         let perps_manager = contracts.perps_manager;
@@ -81,9 +83,15 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
             orders_manager: contracts.orders_manager,
             perps_manager,
         };
-        let report =
-            risex_indexer::backfill::replay(&args.log, args.history_every, perps_manager, node)
-                .await?;
+        let report = risex_indexer::backfill::replay(
+            &args.log,
+            args.history_every,
+            emitters,
+            versions,
+            perps_manager,
+            node,
+        )
+        .await?;
         emit_report(&report, args.out.as_deref())?;
         return Ok(if report.stops.is_empty() {
             ExitCode::SUCCESS
@@ -94,7 +102,7 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
     let config = risex_indexer::backfill::BackfillConfig {
         log: args.log,
         chain_id: emitters.chain_id(),
-        versions: Versions::load(&args.versions, &emitters)?,
+        versions,
         floor: args.floor,
         ceiling: args.ceiling,
         concurrency: args.concurrency,

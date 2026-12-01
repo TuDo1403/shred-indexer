@@ -27,9 +27,9 @@ use risex_index::ranges::subtract;
 use serde::Serialize;
 use tracing::{info, warn};
 
-use risex_config::{Version, Versions};
+use risex_config::{Emitters, Version, Versions};
 
-use crate::{glue::NodeReads, grid::confirm_grid};
+use crate::{block_causes::of_block, glue::NodeReads, grid::confirm_grid};
 
 /// What the fetch pass is told.
 #[derive(Debug, Clone)]
@@ -319,8 +319,9 @@ pub struct ReplayReport {
     pub blocks_replayed: u64,
     /// Markets opened in the replayed blocks whose grid the order book confirmed.
     pub markets_confirmed: u64,
-    /// Where state ended in a range: a reducer error, or a grid the order book does not confirm. Each is
-    /// recorded in `coverage.json`; nothing was written past it in its range.
+    /// Where state ended in a range, on a cause the live run stops on too: a reducer error, an undecodable log
+    /// of a tracked contract, an upgrade to an implementation the versions file does not list, or a grid the
+    /// order book does not confirm. Each is recorded in `coverage.json`; nothing was written past it in its range.
     pub stops: Vec<Stop>,
     /// Wall time.
     pub seconds: u64,
@@ -328,8 +329,10 @@ pub struct ReplayReport {
 
 /// Replays every state range of the log in `log`, writing a history snapshot every `every` blocks, and
 /// confirms the grid of each market a replayed block opens against the order book at that block's hash
-/// (the live indexer makes the same check, `confirm_grid`). Every block of a range is checked, not those
-/// after the last snapshot only: see `History::fill_snapshots_with`.
+/// (the live indexer makes the same check, `confirm_grid`). It also applies to each block the live run's tests of a
+/// block alone: an undecodable log of a tracked contract, and an upgrade of a tracked proxy to an implementation
+/// `versions` does not list. A reducer error is the fourth cause, found by the replay itself. Every block of a
+/// range is checked, not those after the last snapshot only: see `History::fill_snapshots_with`.
 ///
 /// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
 /// the node could not be asked for is an error, and records nothing: the next run checks it again. The error names
@@ -337,6 +340,8 @@ pub struct ReplayReport {
 pub async fn replay<B>(
     log: &Path,
     every: u64,
+    tracked: Emitters,
+    versions: Versions,
     perps_manager: Address,
     node: B,
 ) -> eyre::Result<ReplayReport>
@@ -350,6 +355,10 @@ where
     let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
         let mut confirmed = 0u64;
         let mut check = |state: &risex_state::state::State, block: &Block| -> CheckVerdict {
+            // What the block shows alone, by the tests the live run applies: the replay stops on the same causes.
+            if let Some(cause) = of_block(&tracked, &versions, block).into_iter().next() {
+                return CheckVerdict::Stop(cause.cause);
+            }
             for log in block.txs.iter().flat_map(|tx| &tx.logs) {
                 if log.address != perps_manager {
                     continue;

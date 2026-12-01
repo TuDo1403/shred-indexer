@@ -45,7 +45,7 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
   opened on a grid the order book does not store (`confirm_grid`: up to 5 `getBookConfig` calls at the sealing block's hash,
   10 s). With `stop` the first ends the run and no snapshot is written; with `continue`, for a verification run that must see
   everything that goes wrong, the run is condemned from the first (`cleared` stands still: nothing after it is checked or
-  saved). The stop is recorded in the log directory either way, as a replay cannot see an unconfirmed grid or an undecodable log.
+  saved). The stop is recorded in the log directory either way. `backfill --replay` checks all four, for blocks no live run applied.
 
 ## Decisions and limits
 

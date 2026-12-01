@@ -13,6 +13,15 @@ use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 
+/// What `block` shows by itself, in the order the live run finds it: undecodable logs of tracked contracts, then
+/// upgrades to an implementation the versions file does not list. What the replay of the log reads a block for.
+pub(crate) fn of_block(tracked: &Emitters, versions: &Versions, block: &Block) -> Vec<Stopped> {
+    let mut causes = Vec::new();
+    push_tracked_undecodable(tracked, undecodable_logs(block), &mut causes);
+    push_unknown_upgrades(tracked, versions, block, &mut causes);
+    causes
+}
+
 /// A log that did not decode: its block, its transaction's index and hash, its emitter and the decoder's
 /// complaint.
 pub(crate) type Undecodable = (u64, u32, B256, Address, String);

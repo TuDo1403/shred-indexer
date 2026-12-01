@@ -11,9 +11,9 @@ number read through `Index::open_read_only`, a RocksDB secondary in `<log>/index
 
 | File | Responsibility |
 |---|---|
-| `src/lib.rs`, `src/keys.rs` | Exports, `BUILDER_VERSION`, `Pos`; the key layout of each table |
-| `src/names.rs` | `named`: which accounts an event names (an exhaustive `match`); `registers`: the event that gives an address its user id |
-| `src/store.rs` | `Index` (open, refresh, write, coverage, queries, drops), `Batch`, `Table`, `IndexError`, `InexactMark` |
+| `src/lib.rs`, `src/keys.rs`, `src/names.rs` | Exports, `BUILDER_VERSION`, `Pos`; the key layout of each table; `named` (which accounts an event names, an exhaustive `match`) and `registers` (the event that gives an address its user id) |
+| `src/store.rs` | `Index` (open, write, coverage, queries, drops), `Batch`, `Table`, `IndexError`, `InexactMark`, the writer's log cap |
+| `src/store/reader.rs` | The reader half of `Index`: `open_read_only`, `exists`, `refresh` = `reopened` (`&self`: a service opens the new reader while others read, and locks only to swap it in) or `catch_up` (`&mut self`: in place), `Follower`, the bookkeeping directory and its `Drop`. An open replays the writer's log: 0.13 to 0.31 s for a store whose writer had stopped (medians of three, stops at 20, 30 and 45 s of a pass); 193 ms at the median and 0.68 s at the longest of 33 reopens while it ran (three passes) |
 | `src/history.rs` | The history tables `hacc`, `hleg`, `hmkt`, `hblk`, `AccountHead`, `Recorder`, and their reads |
 | `src/build.rs` | `build`, `build_index`, `build_index_with` (the listing a service keeps between passes, and a progress callback), `BuildReport`, the segment pass and the replay pass |
 
@@ -54,7 +54,7 @@ meanwhile first, so the event index never waits for a long rebuild; then `progre
   index useless while a backfill runs newest first. Contracts, tokens, fee recipients, signers and access-manager
   members are not named (they could never resolve). A user id is never reused (`getOrRegister`, v0.1.30); the anchor
   seeding relies on it.
-- `index check` finds 0 differences between four tables and a log scan (`docs/audit/2026-11-index-store.md`, section
-  4); `inex` is proven on a fixture only, as no mainnet data has produced an inexact mark.
-- **A failure of the replay pass is a warning**; an engine error, or a damaged segment found while it indexes one sealed meanwhile, ends the build. A secondary keeps every file
-  open, as it is told nothing when a compaction removes one; `refresh` takes `&mut self`, so a service locks its reader.
+- `index check` finds 0 differences between four tables and a log scan (audit sec. 4); `inex` is proven on a fixture only.
+- **A failure of the replay pass is a warning**; an engine error, or a damaged segment found while it indexes one sealed
+  meanwhile, ends the build. A secondary keeps every file open, as it is told nothing when a compaction removes one.
+- **A reader's open replays the writer's write-ahead log, capped at 64 MB**: the cap bounds the log, not the time.

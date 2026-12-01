@@ -36,6 +36,20 @@ use report::{LeadTimes, Stages, keep_slowest};
 /// stream is lost: pending is not ahead of the chain any more.
 pub(crate) const STREAM_LOST_AFTER: u64 = 60;
 
+/// Whether the shred stream carried a run or a follow: catch-up ended (`after_catch_up` is the blocks from the
+/// first one sealed from shreds on, `None` if none ever was), the stream was not lost at the end, and at least
+/// half of the blocks after catch-up sealed from shreds. The one place these terms are written: the verdicts of
+/// `run` ([`RunReport::ok`](crate::options::RunReport::ok)) and of `follow` ([`FollowReport::ok`]) both call it.
+pub(crate) fn stream_held(
+    after_catch_up: Option<u64>,
+    receipts_since_shreds: u64,
+    receipts_after_catch_up: u64,
+) -> bool {
+    after_catch_up.is_some_and(|blocks| {
+        receipts_since_shreds < STREAM_LOST_AFTER && receipts_after_catch_up * 2 <= blocks
+    })
+}
+
 /// How often the loop makes its [`DriveTick`] when the caller wants one, and how many of those pass between two
 /// status lines: the line stays at one a minute.
 const TICK: Duration = Duration::from_secs(5);

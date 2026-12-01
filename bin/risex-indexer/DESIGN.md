@@ -12,7 +12,7 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 |---|---|---|
 | `run` | Catch up, follow shreds, check, log, snapshot; plugins and the feed on request | 0 when `RunReport::ok` (never after a cause gone past, `--on-error continue`: `report.condemned`); 2 stopped on a cause, no state written; 3 the drain left blocks unsealed; 1 otherwise |
 | `serve` | `run` as a service, configured by environment variables (`docs/operations.md`) | 0 on SIGTERM; a stop on a cause parks the process |
-| `follow` | A digest as the state, every seal checked against the shreds | 1 if pending ever differed |
+| `follow` | A digest as the state, every seal checked against the shreds | 1 if pending ever differed, or the stream failed `run`'s rule (none sealed from shreds, lost, under half): `FollowReport::ok` |
 | `replay` | Plugins over a past range of the log from the state history holds before `--from`; writes only under `--out` | 1 if an output did not reach its consumer |
 | `backfill` | Fills the log from an archive node, newest gap first, as whole sealed segments; `--replay` rebuilds history snapshots | 1 if a segment could not be fetched or a range stopped |
 | `index`, `api`, `scan` | The index builder; the account history over HTTP; decode coverage of a block range | `scan`: 1 on an undecodable tracked log |

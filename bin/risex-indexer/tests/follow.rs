@@ -89,6 +89,7 @@ async fn clean_stream_seals_every_block_from_shreds() {
     assert_eq!(report.stats.seals_from_shreds, 3);
     assert_eq!(report.stats.rollbacks, 0);
     assert!(report.digests_equal);
+    assert!(report.ok());
 }
 
 #[tokio::test(start_paused = true)]
@@ -108,6 +109,54 @@ async fn no_shreds_at_all_catches_up_from_receipts() {
     assert_eq!(report.stats.seals_from_receipts, 3);
     assert_eq!(report.stats.rollbacks, 0);
     assert!(report.digests_equal);
+}
+
+/// A stream that delivers nothing: every block is applied from its receipts on both sides, so the digests are
+/// equal and no seal differs, and no ordering was compared. The follow's verdict is that it proved nothing.
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_delivers_nothing_is_not_ok() {
+    let report = follow(Vec::new(), POLL, Duration::from_secs(1)).await;
+    assert!(report.digests_equal);
+    assert_eq!(report.seal_digest_mismatches, 0);
+    assert!(!report.ok());
+}
+
+/// Follow and run read the stream by one rule: the same figures give the same answer in both reports.
+#[test]
+fn follow_and_run_agree_on_whether_the_stream_held() {
+    // (sealed from shreds, receipts after the first of them, receipts since the last of them, held)
+    let cases = [
+        (0, 0, 0, false),
+        (10, 0, 0, true),
+        (10, 10, 0, true),
+        (10, 11, 0, false),
+        (10, 0, 59, true),
+        (10, 0, 60, false),
+    ];
+    for (shreds, after, since, held) in cases {
+        let followed = FollowReport {
+            digests_equal: true,
+            stats: rise_order::Stats {
+                seals_from_shreds: shreds,
+                ..Default::default()
+            },
+            receipts_after_catch_up: after,
+            receipts_since_shreds: since,
+            ..Default::default()
+        };
+        // Catch-up took 5 blocks, when a block sealed from shreds at all.
+        let ran = risex_indexer::glue::Report {
+            catch_up_blocks: (shreds != 0).then_some(5),
+            blocks: 5 + shreds + after,
+            states_equal: true,
+            receipts_after_catch_up: after,
+            receipts_since_shreds: since,
+            ..Default::default()
+        };
+        let case = (shreds, after, since);
+        assert_eq!((case, followed.ok()), (case, held));
+        assert_eq!((case, ran.ok()), (case, held));
+    }
 }
 
 /// Every sealed block arrives after the stop: the loop must still seal what pending holds, or the two

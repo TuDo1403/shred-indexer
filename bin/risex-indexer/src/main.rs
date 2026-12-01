@@ -67,7 +67,8 @@ enum Command {
     Scan(ScanArgs),
     /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
     /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from
-    /// shreds, or from the sealed state at the end.
+    /// shreds, or from the sealed state at the end; also if no block sealed from shreds, fewer than half of
+    /// the blocks after the first one did, or the shred stream was lost (as `run`'s exit 1).
     Follow(FollowArgs),
     /// Run the reducer live from a snapshot: catch up from receipts, follow shreds, and write the sealed
     /// state as a snapshot every `--snapshot-every` blocks and at the end. Stops on Ctrl-C or SIGTERM;
@@ -601,13 +602,11 @@ async fn follow(args: FollowArgs) -> eyre::Result<ExitCode> {
     report.first_copies = stats.first_copies.load(Ordering::Relaxed);
     report.first_copies_differing = stats.first_copies_differing.load(Ordering::Relaxed);
     emit_report(&report, args.out.as_deref())?;
-    Ok(
-        if report.digests_equal && report.seal_digest_mismatches == 0 {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        },
-    )
+    Ok(if report.ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 #[tokio::main]

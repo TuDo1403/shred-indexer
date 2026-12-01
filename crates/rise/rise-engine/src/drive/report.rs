@@ -4,7 +4,7 @@ use alloy::primitives::B256;
 use rise_order::{Ordered, Stats};
 use serde::Serialize;
 
-use super::fetch::Timed;
+use super::{fetch::Timed, stream_held};
 use crate::latency::{Histogram, Summary};
 
 /// Where the time of the live path went. Microseconds; only shreds taken after catch-up are sampled.
@@ -264,4 +264,22 @@ pub struct FollowReport {
     pub first_copies: u64,
     /// Of those, the ones that differed from the copy they repeat. Left for the caller.
     pub first_copies_differing: u64,
+}
+
+impl FollowReport {
+    /// Whether the follow proved the ordering: every seal and the end compared equal, and the stream carried it
+    /// (the terms of `run`'s verdict, from one function). With no block sealed from shreds both sides are the
+    /// receipts and the digests are equal whatever the order was, so that is a follow that compared nothing.
+    pub fn ok(&self) -> bool {
+        // A follow has no catch-up count: the blocks from the first one sealed from shreds on are those, and
+        // the ones applied from their receipts since.
+        let sealed = self.stats.seals_from_shreds;
+        self.digests_equal
+            && self.seal_digest_mismatches == 0
+            && stream_held(
+                (sealed != 0).then_some(sealed + self.receipts_after_catch_up),
+                self.receipts_since_shreds,
+                self.receipts_after_catch_up,
+            )
+    }
 }

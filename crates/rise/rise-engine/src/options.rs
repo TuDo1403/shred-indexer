@@ -17,7 +17,7 @@ use rise_order::Stats;
 use serde::Serialize;
 
 use crate::{
-    drive::{FollowReport, LatencyReport, STREAM_LOST_AFTER},
+    drive::{FollowReport, LatencyReport, stream_held},
     latency::Summary,
     phase::Exit,
 };
@@ -199,9 +199,6 @@ impl<R: Sound> RunReport<R> {
     /// were at the end, and were for at least half of the blocks after catch-up. A run stopped while
     /// still catching up applied receipts only.
     pub fn ok(&self) -> bool {
-        let Some(catch_up) = self.catch_up_blocks else {
-            return false;
-        };
         self.stopped_on.is_none()
             && self.condemned.is_none()
             && self.reducer_errors == 0
@@ -209,8 +206,12 @@ impl<R: Sound> RunReport<R> {
             && self.unsealed.is_none()
             && self.states_equal
             && self.host.as_ref().is_none_or(HostReport::healthy)
-            && self.receipts_since_shreds < STREAM_LOST_AFTER
-            && self.receipts_after_catch_up * 2 <= self.blocks.saturating_sub(catch_up)
+            && stream_held(
+                self.catch_up_blocks
+                    .map(|catch_up| self.blocks.saturating_sub(catch_up)),
+                self.receipts_since_shreds,
+                self.receipts_after_catch_up,
+            )
     }
 
     /// How the run ended: on a cause, with the drain unfinished, proved, or none of those.

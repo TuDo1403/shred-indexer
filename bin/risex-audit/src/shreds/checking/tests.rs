@@ -75,10 +75,11 @@ fn deposit() -> Log {
 }
 
 /// The shred of block `block`, index `idx`, as the node sends it: the first shred of a block holds a deposit and
-/// lists `words` of the collateral manager; any other holds nothing.
+/// lists `words` of the collateral manager; any other holds nothing. Its time is
+/// `1_000 + block`, so that a time read from the wrong shred shows.
 fn shred(words: &[(U256, U256)], block: u64, idx: u32) -> serde_json::Value {
     let mut shred = json!({
-        "blockNumber": block, "blockTimestamp": 1_000, "shredIdx": idx, "transactions": [],
+        "blockNumber": block, "blockTimestamp": 1_000 + block, "shredIdx": idx, "transactions": [],
     });
     if idx == 0 {
         let log = deposit();
@@ -381,7 +382,7 @@ fn the_snapshot_is_of_the_last_block_the_recording_holds_whole() {
         rise_store::read::<State>(&snapshot, &risex_state::reducer_version()).unwrap();
     assert_eq!(
         (header.block, header.block_hash, header.timestamp),
-        (101, HASH, 1_000)
+        (101, HASH, 1_101)
     );
     // One deposit: block 101's. Block 102's is in the cut block.
     assert_eq!(state.balance(T, 9).into_raw(), alice_balance(&i.0, &i.1).1);

@@ -1,4 +1,4 @@
-//! What `verify`, `replay`, `bootstrap` and `import` share: the fixed inputs of verification, the storage
+//! What `verify`, `replay`, `collect` and `bootstrap` share: the fixed inputs of verification, the storage
 //! namespaces of the contracts' structs, and the signed-member decoding.
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ pub struct VerifyCtx<'a> {
 }
 
 impl<'a> VerifyCtx<'a> {
-    /// Fails when the config does not name one of the six contracts the reducer listens to.
+    /// Fails when the config does not name one of the nine contracts the reducer listens to.
     pub fn new(
         roots: &'a Roots,
         layout: &'a Layout,

@@ -30,6 +30,7 @@ pub enum ShredsCommand {
     /// Record the stream's frames in arrival order.
     Record(RecordArgs),
     /// Apply recorded shreds to a snapshot and compare their storage words with the reducer's fields; exits
-    /// with 1 when a word differs or a changed field is not listed.
+    /// with 1 when a word differs or a changed field is not listed, and when part of the recording was left
+    /// unchecked: an error, an undecodable or unparsed frame, an unlocated field, an early stop or nothing compared.
     Check(CheckArgs),
 }

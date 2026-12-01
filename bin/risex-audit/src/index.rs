@@ -1,5 +1,5 @@
 //! `risex-audit index`: what the index store under `<log>/index` holds, one account or one transaction
-//! through it, and its comparison with a scan of the log.
+//! through it, its comparison with a scan of the log, and the history tables' comparison with the state engine.
 
 use std::{
     fmt::Debug,

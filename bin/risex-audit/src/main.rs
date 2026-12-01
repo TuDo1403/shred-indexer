@@ -38,7 +38,7 @@ enum Command {
     /// Sample transactions and write one row per storage slot each one wrote.
     Collect(CollectArgs),
     /// Run the reducer over transactions and compare its state with the storage each one wrote; exits
-    /// with 1 on a mismatch, an error or an uncovered write.
+    /// with 1 on a mismatch, an error or an uncovered write, or when nothing was verified or compared.
     Verify(VerifyArgs),
     /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
     /// book failed to import.
@@ -51,7 +51,7 @@ enum Command {
     /// Compare two snapshots of one block field by field; exits with 1 when they differ.
     DiffSnapshots(DiffArgs),
     /// Apply recorded blocks to a snapshot and write the state they end in as a snapshot; exits with 1
-    /// on a reducer error.
+    /// on a reducer error or an undecodable log.
     Shadow(ShadowArgs),
     /// Shred commands: record the shred stream, and check that the storage words its shreds carry equal
     /// the state the reducer builds from their events.
@@ -61,7 +61,7 @@ enum Command {
     /// exits with 1 when anything differs or a listed book was not held to the end.
     Replay(ReplayArgs),
     /// Compare the views computed from a snapshot with the contract's views at its block; exits with 1
-    /// when a number differs, one was skipped as unknown, or nothing was compared.
+    /// when a number differs, one was skipped as unknown, an account has no address, or nothing was compared.
     Views(ViewsArgs),
     /// Check the `@sol` citations against a contracts checkout: at the pinned revision every citation
     /// must equal the lock; at another revision exits with 1 when a cited item changed or is gone.
@@ -74,7 +74,8 @@ enum Command {
     #[command(subcommand)]
     History(HistoryCommand),
     /// Index commands: what the index store holds, an account or a transaction through it, and its
-    /// comparison with a scan of the log (exits with 1 on any difference).
+    /// comparison with a scan of the log and with the state engine's replay (exits with 1 on any difference,
+    /// and for `index history` when nothing was compared).
     #[command(subcommand)]
     Index(IndexCommand),
 }

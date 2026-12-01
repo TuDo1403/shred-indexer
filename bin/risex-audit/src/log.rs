@@ -34,10 +34,10 @@ pub struct PackArgs {
     /// Directory of recorded blocks (`<number>.json`).
     #[arg(long)]
     pub dir: PathBuf,
-    /// First block packed.
+    /// First block packed; at most `--to`.
     #[arg(long)]
     pub from: u64,
-    /// Last block packed.
+    /// Last block packed; at least `--from`.
     #[arg(long)]
     pub to: u64,
     /// The log directory, created if missing. Blocks are appended to what it holds. Refused while a live run

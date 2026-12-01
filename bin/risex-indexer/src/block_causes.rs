@@ -26,10 +26,10 @@ pub(crate) fn of_block(tracked: &Emitters, versions: &Versions, block: &Block) -
 
 /// A log that did not decode: its block, its transaction's index and hash, its emitter and the decoder's
 /// complaint.
-pub(crate) type Undecodable = (u64, u32, B256, Address, String);
+pub(crate) type UndecodableLog = (u64, u32, B256, Address, String);
 
 /// The logs of `block`, of any emitter, that do not decode.
-pub(crate) fn undecodable_logs(block: &Block) -> Vec<Undecodable> {
+pub(crate) fn undecodable_logs(block: &Block) -> Vec<UndecodableLog> {
     let mut undecodable = Vec::new();
     for tx in &block.txs {
         for log in &tx.logs {
@@ -50,7 +50,7 @@ pub(crate) fn undecodable_logs(block: &Block) -> Vec<Undecodable> {
 /// Pushes a cause for each of `undecodable` that a tracked contract emitted, and returns how many.
 pub(crate) fn push_tracked_undecodable(
     tracked: &Emitters,
-    undecodable: Vec<Undecodable>,
+    undecodable: Vec<UndecodableLog>,
     causes: &mut Vec<Stopped>,
 ) -> u64 {
     let mut found = 0;

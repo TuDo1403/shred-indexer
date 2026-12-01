@@ -1,9 +1,12 @@
 //! The `bootstrap` command: the whole reducer state read out of raw storage at one block, written as a
 //! snapshot (`docs/audit/bootstrap-fields.md`). The import itself is `risex-import`.
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
-use alloy::eips::BlockId;
+use alloy::{eips::BlockId, primitives::B256};
 use eyre::WrapErr;
 use rise_source::{BlockSource, RpcSource};
 use risex_config::Versions;
@@ -12,6 +15,7 @@ use risex_import::{
     import::Route,
     state::{Patient, check_and_import_state, read_relayers},
 };
+use risex_state::state::State;
 
 use crate::ctx::ChainArgs;
 
@@ -75,18 +79,77 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     )?;
     report.requests = storage.requests();
     report.seconds = started.elapsed().as_secs();
-    // Only a snapshot of an import that exits 0 is written: `operations.md` says not to use one that failed.
-    if !report.failed() {
-        rise_store::write(
-            &args.out,
-            &risex_state::reducer_version(),
+    write_if_passed(
+        &report,
+        &state,
+        &args.out,
+        (
             emitters.chain_id(),
             args.block,
             header.hash,
             header.timestamp,
-            &state,
-        )?;
-    }
+        ),
+    )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(!report.failed())
+}
+
+/// Writes `state` to `out` as the snapshot of `(chain id, block, hash, timestamp)` only if the import passed:
+/// `operations.md` says not to use the snapshot of one that failed, so none is left to be used. Apart from `run`
+/// so that a test can give it a failed report, which `run` gets only from a node.
+fn write_if_passed(
+    report: &ImportReport,
+    state: &State,
+    out: &Path,
+    (chain_id, block, hash, timestamp): (u64, u64, B256, u64),
+) -> eyre::Result<()> {
+    if report.failed() {
+        return Ok(());
+    }
+    rise_store::write(
+        out,
+        &risex_state::reducer_version(),
+        chain_id,
+        block,
+        hash,
+        timestamp,
+        state,
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::primitives::{Address, B256};
+    use risex_state::state::{Contracts, State};
+
+    use super::{ImportReport, write_if_passed};
+
+    #[test]
+    fn a_failed_import_writes_no_snapshot_and_a_passed_one_does() -> eyre::Result<()> {
+        let c = Address::repeat_byte;
+        let state = State::new(Contracts {
+            perps_manager: c(1),
+            orders_manager: c(2),
+            collateral_manager: c(3),
+            collateral_limit_keeper: c(9),
+            fee_manager: c(4),
+            funding: c(5),
+            account_registry: c(6),
+            oracle: c(7),
+            stork: c(8),
+        });
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("out.snap");
+        let at = (1, 2, B256::repeat_byte(3), 4);
+        let failed = ImportReport {
+            books_failed: vec![(7, "no grid".to_owned())],
+            ..ImportReport::default()
+        };
+        write_if_passed(&failed, &state, &out, at)?;
+        assert!(!out.exists(), "a failed import left a snapshot");
+        write_if_passed(&ImportReport::default(), &state, &out, at)?;
+        assert!(out.exists());
+        Ok(())
+    }
 }

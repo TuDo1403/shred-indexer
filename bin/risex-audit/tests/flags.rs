@@ -3,7 +3,10 @@
 
 use clap::{Args, Command, error::ErrorKind};
 use risex_audit::{
-    collect::CollectArgs, dropbooks::DropBooksArgs, index::HistoryArgs, shreds::RecordArgs,
+    collect::CollectArgs,
+    dropbooks::DropBooksArgs,
+    index::{CheckArgs as IndexCheckArgs, HistoryArgs},
+    shreds::RecordArgs,
 };
 
 /// Whether the parser refuses `value` for `flag` of `A`'s command: a failed range, not a missing required flag.
@@ -35,4 +38,10 @@ fn shreds_record_refuses_to_record_for_no_time() {
 fn index_history_refuses_to_compare_no_user_per_point() {
     assert!(refuses::<HistoryArgs>("--users-per-point", "0"));
     assert!(!refuses::<HistoryArgs>("--users-per-point", "1"));
+}
+
+#[test]
+fn index_check_refuses_a_seed_it_would_run_as_another() {
+    assert!(refuses::<IndexCheckArgs>("--seed", "0"));
+    assert!(!refuses::<IndexCheckArgs>("--seed", "1"));
 }

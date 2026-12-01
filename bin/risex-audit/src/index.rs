@@ -82,8 +82,8 @@ pub struct CheckArgs {
     /// Random hashes that must not be found.
     #[arg(long, default_value_t = 100)]
     pub misses: usize,
-    /// Seed of the draws.
-    #[arg(long, default_value_t = 1)]
+    /// Seed of the draws; at least 1.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     pub seed: u64,
 }
 

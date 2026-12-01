@@ -309,6 +309,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     diffs.compare(Table::Txh.name(), &expected_txh, &found_txh);
 
     // The queries, sampled.
+    // A xorshift stays at 0 once it is there: the flag refuses 0, and a caller that passes it gets seed 1.
     let mut rng = Rng(args.seed.max(1));
     let mut per_user: HashMap<u32, usize> = HashMap::new();
     for e in &s.acct {

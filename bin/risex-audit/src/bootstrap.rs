@@ -94,9 +94,9 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     Ok(!report.failed())
 }
 
-/// Writes `state` to `out` as the snapshot of `(chain id, block, hash, timestamp)` only if the import passed:
-/// `operations.md` says not to use the snapshot of one that failed, so none is left to be used. Apart from `run`
-/// so that a test can give it a failed report, which `run` gets only from a node.
+/// Writes `state` to `out` as the snapshot of `(chain id, block, hash, timestamp)` only if the import passed: the state
+/// of one that failed lacks a book, and a file left by a command that exited 1 can still be started from by a caller
+/// that ignored the exit. Apart from `run` so that a test can give it a failed report, which only a node gives `run`.
 fn write_if_passed(
     report: &ImportReport,
     state: &State,

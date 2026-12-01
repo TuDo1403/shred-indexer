@@ -249,3 +249,28 @@ fn history_writers_are_refused_while_the_live_run_holds_the_directory() {
     .unwrap_err();
     assert!(format!("{error:#}").contains(rise_log::LOCK), "{error:#}");
 }
+
+/// `log pack` appends to the open segment, which the live writer owns: with the lock held it is refused, and
+/// writes nothing.
+#[tokio::test]
+async fn log_pack_is_refused_while_the_live_run_holds_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fixture, _) = packed(dir.path()).await;
+    let log = dir.path().join("held");
+    std::fs::create_dir(&log).unwrap();
+    let _live = rise_store::FileLock::acquire(&log.join(rise_log::LOCK)).unwrap();
+    let error = pack(PackArgs {
+        config: dir.path().join("config.toml"),
+        versions: "../../config/versions.toml".into(),
+        dir: fixture.dir.clone().unwrap(),
+        from: 101,
+        to: 102,
+        log: log.clone(),
+        level: 3,
+        segment_blocks: 1_000,
+    })
+    .await
+    .unwrap_err();
+    assert!(format!("{error:#}").contains(rise_log::LOCK), "{error:#}");
+    assert!(!log.join(rise_log::OPEN_FILE).exists());
+}

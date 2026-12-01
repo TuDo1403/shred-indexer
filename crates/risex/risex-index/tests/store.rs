@@ -195,25 +195,30 @@ fn a_reader_that_must_open_the_store_again_hands_the_new_one_back() {
     let writer = Index::open(dir.path()).expect("open");
     let mut reader = Index::open_read_only(dir.path()).expect("open read only");
     let coverage = |index: &Index| index.coverage(Table::Acct).expect("coverage");
-    let write = |covers: (u64, u64)| {
+    let txs = |index: &Index, user| index.account_txs(user, None, true, 10).expect("txs");
+    let write = |user, pos, to| {
         let mut b = writer.batch();
-        b.acct(1, p(1, 0), 1);
-        writer
-            .write(b, &[(Table::Acct, covers.0, covers.1)])
-            .expect("write");
+        b.acct(user, pos, 1);
+        writer.write(b, &[(Table::Acct, 0, to)]).expect("write");
     };
-    write((0, 9));
+    write(1, p(1, 0), 9);
     // The writer's files are as they were: there is nothing to replace, and `reopened` changes nothing here.
     assert!(reader.reopened().expect("reopened").is_none());
     assert!(coverage(&reader).is_empty());
     reader.catch_up().expect("catch up");
     assert_eq!(coverage(&reader), [(0, 9)]);
-    write((0, 19));
+    // The second batch writes a key that no earlier one did, so a reader that has it was caught up past the first.
+    write(2, p(11, 0), 19);
     writer.flush().expect("flush");
     // The flush made table files: the new reader has both writes, and the one it is handed back from is as it was.
     let next = reader.reopened().expect("reopened").expect("a new reader");
     assert_eq!(coverage(&next), [(0, 19)]);
+    assert_eq!(txs(&next, 2), [(p(11, 0), 1)]);
     assert_eq!(coverage(&reader), [(0, 9)]);
+    assert!(
+        txs(&reader, 2).is_empty(),
+        "the old reader was caught up in place"
+    );
 }
 
 /// What `catch_up` does is for files that stand: when the writer has flushed since the reader looked (`reopened` said

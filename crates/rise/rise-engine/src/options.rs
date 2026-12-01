@@ -1,10 +1,6 @@
 //! The types both sides of a run share: where it reads and writes, how it behaves, and what it saw.
 
-use std::{
-    ops::Deref,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{ops::Deref, path::PathBuf, time::Duration};
 
 use crate::{
     glue::{Glue, Sound},
@@ -46,9 +42,7 @@ impl RunPaths {
         if let Some(log) = &self.log {
             held.push(rise_log::lock(log)?);
         }
-        let mut snapshot = self.out_snapshot.as_os_str().to_owned();
-        snapshot.push(".lock");
-        held.push(rise_store::FileLock::acquire(Path::new(&snapshot))?);
+        held.push(rise_store::lock_snapshot(&self.out_snapshot)?);
         Ok(held)
     }
 }

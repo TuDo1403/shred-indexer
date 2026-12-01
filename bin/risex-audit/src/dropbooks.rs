@@ -45,6 +45,7 @@ pub fn drop_largest(state: &mut State, largest: usize) -> Vec<u16> {
 
 /// Runs the `drop-books` command and returns the markets that lost their book.
 pub fn run(args: &DropBooksArgs) -> eyre::Result<Vec<u16>> {
+    let _lock = rise_store::lock_snapshot(&args.out)?;
     let (header, mut state) =
         rise_store::read::<State>(&args.snapshot, &risex_state::reducer_version())
             .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;

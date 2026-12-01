@@ -1,7 +1,7 @@
 //! The lock a writer holds on its files: one process at a time, released when it ends.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use rise_store::{FileLock, LockError};
+use rise_store::{FileLock, LockError, lock_snapshot};
 
 #[test]
 fn a_second_lock_on_a_held_file_is_refused_until_the_first_is_dropped() {
@@ -29,4 +29,16 @@ fn wait_takes_the_lock_once_the_holder_lets_go() {
     assert!(!waiter.is_finished());
     drop(first);
     waiter.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_snapshot_is_locked_by_a_file_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sub/state.snap");
+    let lock = dir.path().join("sub/state.snap.lock");
+    let first = lock_snapshot(&path).unwrap();
+    assert!(lock.exists());
+    assert!(matches!(lock_snapshot(&path), Err(LockError::Held(held)) if held == lock));
+    drop(first);
+    lock_snapshot(&path).unwrap();
 }

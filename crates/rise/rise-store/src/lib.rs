@@ -18,7 +18,7 @@ use std::{
 
 mod lock;
 
-pub use lock::{FileLock, LockError};
+pub use lock::{FileLock, LockError, lock_snapshot};
 
 use alloy::primitives::{B256, Keccak256};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

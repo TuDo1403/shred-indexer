@@ -13,7 +13,7 @@ compressed around `encode` and `decode`) and `risex-audit`.
 | File | Responsibility |
 |---|---|
 | `src/lib.rs` | The layout, `Header`, `StoreError`, the checksum, `write`, `write_atomic`, the checked read |
-| `src/lock.rs` | `FileLock`: an operating-system lock on a file, released when the process ends |
+| `src/lock.rs` | `FileLock`: an operating-system lock on a file, released when the process ends; `lock_snapshot` |
 
 The snapshot's tests need the RISEx fixture state, so they live in `risex-state` (`tests/snapshot.rs`,
 `tests/damaged.rs`); the crate's own cover the `+` rule, `peek_header`, the durable write and the lock.
@@ -38,7 +38,9 @@ is the keccak of the header encoded with a zero checksum followed by the body, s
   write makes is synced in its parent. A write that returns an error removes its `.tmp`. A death leaves the old
   file; a `.tmp` may remain, and nothing removes it.
 - **One writer per data directory**: `FileLock::acquire` never waits and is `Held` while another process has it;
-  `wait` is for a lock held around one short rewrite.
+  `wait` is for a lock held around one short rewrite. **One writer per snapshot path**: `lock_snapshot` takes
+  `<path>.lock`, and every writer of a path the operator names takes it (the run, `bootstrap`, `drop-books`, `shadow`,
+  `shreds check`, `history state-at`); two writers would not tear the file, but the older state could rename over the newer.
 
 ## Decisions and limits
 

@@ -583,6 +583,11 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
 
 /// Runs `shreds check`: the report says what was found; see [`CheckReport::failed`].
 pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
+    let _lock = args
+        .out_snapshot
+        .as_deref()
+        .map(rise_store::lock_snapshot)
+        .transpose()?;
     let emitters = Emitters::load(&args.config)?;
     let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
     let (header, state) = rise_store::read::<risex_state::state::State>(

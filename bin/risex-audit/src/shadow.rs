@@ -119,6 +119,12 @@ impl Blocks<'_> {
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
+    let _lock = rise_store::lock_snapshot(&args.out_snapshot)?;
+    apply(args).await
+}
+
+/// The command under the lock on its `--out-snapshot`.
+async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let (header, state) = rise_store::read::<risex_state::state::State>(
         &args.snapshot,
         &risex_state::reducer_version(),

@@ -118,6 +118,7 @@ pub struct StateAtReport {
 
 /// Runs `history state-at`.
 pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
+    let _lock = rise_store::lock_snapshot(&args.out_snapshot)?;
     let history = risex_dapp::history::open(&args.log)?;
     let began = Instant::now();
     let at = history.state_at(args.block, args.tx)?;

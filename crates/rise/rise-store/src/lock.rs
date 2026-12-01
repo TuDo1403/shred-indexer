@@ -23,6 +23,15 @@ pub enum LockError {
     },
 }
 
+/// Takes `<path>.lock`, beside the snapshot at `path`, never waiting. A lock excludes only the processes that name the
+/// same file, so every writer of a snapshot path takes this one: two writers of a path would each rename a whole
+/// file, and the older state could rename over the newer.
+pub fn lock_snapshot(path: &Path) -> Result<FileLock, LockError> {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    FileLock::acquire(Path::new(&lock))
+}
+
 /// An exclusive lock on the file at the path given to [`FileLock::acquire`], held until it is dropped.
 #[derive(Debug)]
 pub struct FileLock {

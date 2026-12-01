@@ -42,7 +42,8 @@ pub struct PackArgs {
     /// holds the directory (its `LOCK`).
     #[arg(long)]
     pub log: PathBuf,
-    /// The zstd level of sealed segments, within the range zstd takes.
+    /// The zstd level of sealed segments, within the range zstd takes; 0 is zstd's default, and a negative level is
+    /// written `--level=-N`.
     #[arg(long, default_value_t = DEFAULT_LEVEL, value_parser = level())]
     pub level: i32,
     /// Blocks per sealed segment.

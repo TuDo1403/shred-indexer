@@ -14,6 +14,7 @@ use alloy::{
     primitives::{Address, B256, Bytes, Log, U64, U256},
     providers::{Provider, RootProvider},
 };
+use clap::builder::RangedU64ValueParser;
 use eyre::{WrapErr, bail};
 use futures_util::{StreamExt, stream};
 use rise_source::{BlockSource, FileSource, SourceError, TxLogs};
@@ -162,8 +163,8 @@ pub struct CollectArgs {
     /// Last recorded block, inclusive.
     #[arg(long)]
     pub to: u64,
-    /// Transactions to take per event class, in chain order.
-    #[arg(long, default_value_t = 3)]
+    /// Transactions to take per event class, in chain order; at least 1.
+    #[arg(long, default_value_t = 3, value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub per_class: usize,
     /// Output file, one JSON row per line.
     #[arg(long)]
@@ -294,6 +295,9 @@ pub(crate) async fn receipt_logs(
 
 /// Runs the `collect` command.
 pub async fn run(args: CollectArgs) -> eyre::Result<()> {
+    if args.from > args.to {
+        bail!("--from {} is after --to {}", args.from, args.to);
+    }
     let (emitters, roots, layout) = args.chain.load()?;
     let provider = RootProvider::<alloy::network::Ethereum>::new_http(args.chain.rpc.clone());
 

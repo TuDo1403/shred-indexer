@@ -11,7 +11,8 @@ use common::{
 };
 use rise_source::{BlockSource, FileSource};
 use risex_audit::{
-    collect::{Attributor, PrestateDiff, class_of},
+    collect::{Attributor, CollectArgs, PrestateDiff, class_of, run},
+    ctx::ChainArgs,
     trace::Preimages,
 };
 use risex_config::Emitters;
@@ -151,4 +152,29 @@ async fn class_is_sorted_and_deduplicated() {
     );
     let logless = block.txs.iter().find(|t| t.logs.is_empty()).unwrap();
     assert_eq!(class_of(logless, &emitters), "");
+}
+
+/// A range that ends before it starts samples nothing, and the command went on to write an empty file and exit 0:
+/// it is refused at the start, before the chain files are read.
+#[tokio::test]
+async fn a_range_that_ends_before_it_starts_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = run(CollectArgs {
+        chain: ChainArgs {
+            config: MAINNET_TOML.into(),
+            roots: ROOTS_TOML.into(),
+            layout: LAYOUT_JSON.into(),
+            rpc: "http://127.0.0.1:1".parse().unwrap(),
+        },
+        dir: dir.path().to_path_buf(),
+        from: 5,
+        to: 4,
+        per_class: 3,
+        out: dir.path().join("rows.jsonl"),
+        txs: Vec::new(),
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.to_string(), "--from 5 is after --to 4");
+    assert!(!dir.path().join("rows.jsonl").exists());
 }

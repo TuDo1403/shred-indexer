@@ -120,7 +120,7 @@ bootstrap` (15 to 25 minutes):
      --rpc https://archive.rpc.risechain.com --block <BLOCK> --out /data/state.snap
    ```
 
-   It exits 1 when a book failed to import: do not use that snapshot. It takes `/data/state.snap.lock` first, so it is
+   It exits 1, and writes no snapshot, when a book failed to import. It takes `/data/state.snap.lock` first, so it is
    refused while a run holds that snapshot: stop the service before bootstrapping into its volume.
 
 A normal start logs `starting state chosen`, `serving /livez, /healthz and /metrics`, `running from the snapshot`,

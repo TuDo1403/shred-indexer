@@ -75,15 +75,18 @@ pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     )?;
     report.requests = storage.requests();
     report.seconds = started.elapsed().as_secs();
-    rise_store::write(
-        &args.out,
-        &risex_state::reducer_version(),
-        emitters.chain_id(),
-        args.block,
-        header.hash,
-        header.timestamp,
-        &state,
-    )?;
+    // Only a snapshot of an import that exits 0 is written: `operations.md` says not to use one that failed.
+    if !report.failed() {
+        rise_store::write(
+            &args.out,
+            &risex_state::reducer_version(),
+            emitters.chain_id(),
+            args.block,
+            header.hash,
+            header.timestamp,
+            &state,
+        )?;
+    }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(!report.failed())
 }

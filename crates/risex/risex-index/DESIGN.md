@@ -54,8 +54,7 @@ meanwhile first, so the event index never waits for a long rebuild; then `progre
   seeding relies on it.
 - `index check` finds 0 differences between four tables and a log scan (`docs/audit/2026-11-index-store.md`, section 4);
   `inex` is proven on a fixture only, as no mainnet data has produced an inexact mark.
-- **A failure of the replay pass is a warning**; an engine error, or a damaged segment found while it indexes one sealed
-  meanwhile, ends the build.
+- **A failure of the replay pass is a warning**; an engine error or an event-pass error between batches, ends the build.
 - **A reader's open replays the writer's write-ahead log**: the writer flushes at 64 MB, so an open replays that and the
   batch being written (68 to 128 MB measured); the cap bounds the log replayed, not the time. `reopened` takes `&self`,
   so a service opens the new reader while others read and locks only to swap it in or to `catch_up`.

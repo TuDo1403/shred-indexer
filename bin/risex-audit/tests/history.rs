@@ -274,3 +274,26 @@ async fn log_pack_is_refused_while_the_live_run_holds_the_directory() {
     assert!(format!("{error:#}").contains(rise_log::LOCK), "{error:#}");
     assert!(!log.join(rise_log::OPEN_FILE).exists());
 }
+
+/// A `--from` above `--to` packs nothing and exited 0, after making and locking the log directory: it is refused at
+/// the start, and the directory is not made.
+#[tokio::test]
+async fn log_pack_refuses_a_range_that_ends_before_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fixture, _) = packed(dir.path()).await;
+    let log = dir.path().join("fresh");
+    let error = pack(PackArgs {
+        config: dir.path().join("config.toml"),
+        versions: "../../config/versions.toml".into(),
+        dir: fixture.dir.clone().unwrap(),
+        from: 102,
+        to: 101,
+        log: log.clone(),
+        level: 3,
+        segment_blocks: 1_000,
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.to_string(), "--from 102 is after --to 101");
+    assert!(!log.exists());
+}

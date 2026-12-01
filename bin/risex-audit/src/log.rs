@@ -71,6 +71,9 @@ pub struct PackReport {
 
 /// Runs `log pack`.
 pub async fn pack(args: PackArgs) -> eyre::Result<PackReport> {
+    if args.from > args.to {
+        eyre::bail!("--from {} is after --to {}", args.from, args.to);
+    }
     let emitters = Emitters::load(&args.config)?;
     let versions = Versions::load(&args.versions, &emitters)?;
     let meta = versions.newest().meta(emitters.chain_id());

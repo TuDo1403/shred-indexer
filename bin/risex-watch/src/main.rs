@@ -52,7 +52,8 @@ struct Args {
     #[arg(long)]
     no_rejoin: bool,
     /// Milliseconds a join, at the start or after a lap, waits for a full set and a block entry it can join
-    /// from (the sealed side writes a full set every ten blocks or so) before the program gives up and exits 1.
+    /// from (the indexer writes a full set every `--feed-full-every` blocks of `shred-indexer run`) before the
+    /// program gives up and exits 1.
     #[arg(long, default_value_t = 60_000)]
     join_wait_ms: u64,
 }

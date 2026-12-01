@@ -114,7 +114,6 @@ impl ApiArgs {
             segment_cache_bytes: self.cache_mb << 20,
             heavy_concurrency: self.heavy,
             request_timeout: Duration::from_secs(self.timeout_secs),
-            refresh_every: Duration::from_secs(self.refresh_secs),
         }
     }
 }

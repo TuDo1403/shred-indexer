@@ -59,8 +59,6 @@ pub struct Limits {
     pub heavy_concurrency: usize,
     /// How long a request may take; a request checks it before each segment it decompresses.
     pub request_timeout: Duration,
-    /// How often the owner of the [`Source`] should call [`Source::refresh`].
-    pub refresh_every: Duration,
 }
 
 impl Default for Limits {
@@ -72,7 +70,6 @@ impl Default for Limits {
             segment_cache_bytes: 512 << 20,
             heavy_concurrency: 4,
             request_timeout: Duration::from_secs(10),
-            refresh_every: Duration::from_secs(2),
         }
     }
 }

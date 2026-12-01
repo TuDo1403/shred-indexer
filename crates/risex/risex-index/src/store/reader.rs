@@ -5,9 +5,9 @@
 //! pass over `mainnet-r6` stopped after 20, 30 and 45 s an open took 1.1 to 1.3 s and 570 MB to 1.3 GB (263 to 575
 //! MB of log kept without the cap), and 0.13 to 0.31 s and 292 to 675 MB (68 to 128 MB kept with it; medians of three
 //! opens of a store whose writer had stopped); with no log to replay it takes 0.03 s and 70 MB. The 33 reopens of a
-//! reader that followed three such passes while the writer ran took 193 ms at the median and 678 ms at the longest: the
-//! cap bounds the log replayed, not the time. The reader follows by reading the log's new records, until the writer's
-//! set of table files changes (a flush or a compaction) or the store is built again: then it opens again, and
+//! reader that followed three whole passes while the writer ran took 193 ms at the median and 678 ms at the longest:
+//! the cap bounds the log replayed, not the time. The reader follows by reading the log's new records, until the
+//! writer's set of table files changes (a flush or a compaction) or the store is built again: then it opens again, and
 //! [`Index::reopened`] does that without replacing the reader it is called on, so that a service opens the new one
 //! while requests use the old.
 

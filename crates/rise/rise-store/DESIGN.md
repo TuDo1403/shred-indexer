@@ -39,8 +39,8 @@ is the keccak of the header encoded with a zero checksum followed by the body, s
   file; a `.tmp` may remain, and nothing removes it.
 - **One writer per data directory**: `FileLock::acquire` never waits and is `Held` while another process has it;
   `wait` is for a lock held around one short rewrite. **One writer per snapshot path**: `lock_snapshot` takes
-  `<path>.lock`, and every writer of a path the operator names takes it (the run, `bootstrap`, `drop-books`, `shadow`,
-  `shreds check`, `history state-at`); two writers would not tear the file, but the older state could rename over the newer.
+  `<path>.lock`, and every writer of a path the operator names takes it; two writers would not tear the file, but the
+  older state could rename over the newer.
 
 ## Decisions and limits
 

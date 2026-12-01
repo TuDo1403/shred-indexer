@@ -119,6 +119,12 @@ impl Blocks<'_> {
 
 /// Runs the `shadow` command.
 pub async fn run(args: ShadowArgs) -> eyre::Result<ShadowReport> {
+    ensure!(
+        args.from <= args.to,
+        "--from {} is after --to {}",
+        args.from,
+        args.to
+    );
     let _lock = rise_store::lock_snapshot(&args.out_snapshot)?;
     apply(args).await
 }
@@ -135,11 +141,11 @@ async fn apply(args: ShadowArgs) -> eyre::Result<ShadowReport> {
     let mut risex = Risex::new(state);
     let emitters = args.config.as_deref().map(Emitters::load).transpose()?;
     ensure!(
-        header.block + 1 == args.from && args.from <= args.to,
-        "the snapshot is as of block {}: the first block to apply is {}, not {}",
+        header.block + 1 == args.from,
+        "--from {} does not follow the snapshot, which is as of block {}: it must be {}",
+        args.from,
         header.block,
-        header.block + 1,
-        args.from
+        header.block + 1
     );
     // The reader outlives the iterator that borrows it.
     let reader;

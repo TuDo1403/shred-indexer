@@ -25,6 +25,30 @@ async fn shadow_refuses_a_snapshot_at_the_wrong_block() {
     assert!(!dir.path().join("out.snap").exists());
 }
 
+/// The pair is refused as it is (the snapshot's block is fine here, 100 before `--from 101`), and a `--from` that does
+/// not follow the snapshot is refused naming both.
+#[tokio::test]
+async fn shadow_names_the_flag_and_the_block_it_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        from: 101,
+        to: 100,
+        ..fixture(dir.path())
+    };
+    let error = run(args).await.unwrap_err().to_string();
+    assert_eq!(error, "--from 101 is after --to 100");
+    let dir = tempfile::tempdir().unwrap();
+    let args = ShadowArgs {
+        from: 102,
+        ..fixture(dir.path())
+    };
+    let error = run(args).await.unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "--from 102 does not follow the snapshot, which is as of block 100: it must be 101"
+    );
+}
+
 #[tokio::test]
 async fn shadow_writes_the_snapshot_at_the_end_block() {
     let dir = tempfile::tempdir().unwrap();

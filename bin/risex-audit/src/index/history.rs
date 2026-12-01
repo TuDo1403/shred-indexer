@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn a_log_whose_covered_blocks_lie_in_no_state_range_ends_with_an_error() {
         let dir = copy_of_the_fixture();
-        // Without its anchor the log has no state range, and every draw misses.
+        // Without its anchor the log has no state range: the run is refused before any draw.
         std::fs::remove_file(dir.path().join("anchors/26946852.snap")).unwrap();
         let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
         assert!(error.contains("in a state range"), "{error}");

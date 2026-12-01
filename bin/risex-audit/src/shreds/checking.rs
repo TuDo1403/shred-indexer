@@ -551,14 +551,14 @@ impl<'a> Checker<'a> {
     }
 
     /// The report and the rows so far.
-    pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>, State) {
+    pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>) {
         self.report.marks = self.reducer.inexact_counts.clone();
         if let Some(exact) = &self.exact {
             self.report.exact_patched = exact.patched;
             self.report.exact_unpatched = exact.unpatched;
             self.report.exact_from_prior = exact.from_prior;
         }
-        (self.report, self.diffs, self.reducer.state)
+        (self.report, self.diffs)
     }
 }
 
@@ -651,7 +651,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         header.block + 1
     );
     let cut = checker.take_cut();
-    let (report, diffs, _) = checker.finish();
+    let (report, diffs) = checker.finish();
     std::fs::create_dir_all(&args.out)
         .wrap_err_with(|| format!("creating {}", args.out.display()))?;
     risex_dapp::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;

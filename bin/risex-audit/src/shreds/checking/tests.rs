@@ -220,7 +220,7 @@ fn words_equal_to_the_state_differ_in_nothing() {
     let (slot, word) = alice_balance(&i.0, &i.1);
     let mut c = checker(&i);
     apply(&mut c, &[(slot, word)]);
-    let (report, diffs, _) = c.finish();
+    let (report, diffs) = c.finish();
     assert_eq!(report.fields_compared, 1, "{report:?}");
     assert_eq!(report.fields_different, 0, "{report:?}");
     assert_eq!(report.fields_unlisted_changed, 0, "{report:?}");
@@ -233,7 +233,7 @@ fn a_wrong_word_is_one_named_difference() {
     let (slot, word) = alice_balance(&i.0, &i.1);
     let mut c = checker(&i);
     apply(&mut c, &[(slot, word + U256::from(1))]);
-    let (report, diffs, _) = c.finish();
+    let (report, diffs) = c.finish();
     assert_eq!(report.fields_different, 1, "{report:?}");
     assert_eq!(diffs.len(), 1);
     assert_eq!(
@@ -247,7 +247,7 @@ fn a_changed_field_the_shred_does_not_list_is_found() {
     let i = inputs();
     let mut c = checker(&i);
     apply(&mut c, &[]);
-    let (report, diffs, _) = c.finish();
+    let (report, diffs) = c.finish();
     assert_eq!(report.fields_unlisted_changed, 1, "{report:?}");
     assert_eq!(diffs[0].kind, "unlisted");
 }
@@ -259,7 +259,7 @@ fn a_slot_no_field_reaches_is_counted() {
     let mut c = checker(&i);
     let stray = (U256::from(0x1234_5678_u64), U256::from(1));
     apply(&mut c, &[(slot, word), stray]);
-    let (report, _, _) = c.finish();
+    let (report, _) = c.finish();
     assert_eq!(report.slots_not_attributed, 1, "{report:?}");
     assert_eq!(report.fields_different, 0, "{report:?}");
 }

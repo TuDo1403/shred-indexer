@@ -221,7 +221,9 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
   because the coverage table never fills a write buffer: for a pass over `mainnet-r6` stopped after 20, 30 and 45 s (phase 3, round 11), an
   open took 1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an
   open takes 0.13 to 0.31 s and 292 to 675 MB; the pass is as fast), and `Index::reopened` lets the service open the new reader under the
-  read lock requests share, and take the write lock for the swap and for the in-place catch-up only, so no request waits for the replay.
+  read lock requests share, and take the write lock for the swap and for the in-place catch-up only: no request waits for an open, and a
+  request waits for a catch-up 2.0 ms at the median and 157 ms at the longest (47 in three passes; `/v1/status`'s slowest request in them was
+  102, 156 and 128 ms, against 1,386 to 1,483 ms with the open under the lock).
 
 ## 10b. What the whole-branch review added
 

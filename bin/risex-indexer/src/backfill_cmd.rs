@@ -25,7 +25,7 @@ pub(crate) struct BackfillArgs {
     /// is not fetched. `--replay` reads it too: its implementations decide which upgrade is a stop.
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
-    /// The log directory, created if missing.
+    /// The log directory, created if missing. `--replay` reads a log: it refuses one that does not exist.
     #[arg(long)]
     log: PathBuf,
     /// The archive node's JSON-RPC endpoint.
@@ -72,6 +72,13 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         && floor > ceiling
     {
         bail!("--floor {floor} is after --ceiling {ceiling}");
+    }
+    // Before the locks, which make the directory: a mistyped path would get an empty log, replay nothing and exit 0.
+    if args.replay && !args.log.exists() {
+        bail!(
+            "--log {} does not exist: --replay reads a log, it does not make one",
+            args.log.display()
+        );
     }
     // One backfill at a time per log directory; the live writer's own lock is another file, so a fetch runs beside it.
     let _lock = rise_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
@@ -186,6 +193,29 @@ mod tests {
         };
         let error = super::backfill(args).await.unwrap_err();
         assert_eq!(error.to_string(), "--floor 10 is after --ceiling 9");
+    }
+
+    /// A replay of a log that does not exist is refused before its locks would make the directory.
+    #[tokio::test]
+    async fn a_replay_of_a_log_that_does_not_exist_is_refused_and_makes_nothing() {
+        let parent = tempfile::tempdir().unwrap();
+        let log = parent.path().join("mistyped");
+        let words = format!(
+            "shred-indexer backfill --config c --log {} --rpc http://x --replay",
+            log.display()
+        );
+        let Command::Backfill(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
+            panic!("not a backfill")
+        };
+        let error = super::backfill(args).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "--log {} does not exist: --replay reads a log, it does not make one",
+                log.display()
+            )
+        );
+        assert!(!log.exists());
     }
 
     /// `--replay` never reads the floor or the ceiling, so an inverted pair is no reason to refuse it: the replay goes

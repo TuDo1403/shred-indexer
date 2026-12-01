@@ -7,10 +7,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use alloy::{
-    primitives::{Address, B256, U256},
-    sol_types::SolEvent,
-};
+use alloy::primitives::{Address, B256, U256};
 use rise_engine::{
     glue::{Gauge, Glue, Plugins, Since, Sound},
     stopped::Stopped,
@@ -18,7 +15,6 @@ use rise_engine::{
 use rise_history::CheckVerdict;
 use rise_plugin::Partition;
 use rise_source::Block;
-use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 use risex_dapp::{Exact, Risex, write_jsonl};
 use risex_state::state::State;
@@ -26,7 +22,13 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use tracing::{info, warn};
 
-use crate::{grid::confirm_grid, monitor::MonitorOptions, plugins, storage::read_words};
+use crate::{
+    block_causes::{push_tracked_undecodable, push_unknown_upgrades, undecodable_logs},
+    grid::confirm_grid,
+    monitor::MonitorOptions,
+    plugins,
+    storage::read_words,
+};
 
 /// How many blocks pass without a storage read after one failed: a minute of blocks at one a second.
 const READ_PAUSE_BLOCKS: u64 = 60;
@@ -263,42 +265,6 @@ impl<B> RisexGlue<B> {
             .map(|files| Exact::load(&files.roots, &files.layout, state.contracts()))
             .transpose()
     }
-
-    /// The `Upgraded` logs in `block` of tracked proxies to an implementation the versions file does not list
-    /// for that block, as causes: the new code may emit what the reducer does not know. Checked on the sealed
-    /// side only; the pending side never looks.
-    fn unknown_upgrades(&self, block: &Block, causes: &mut Vec<Stopped>) {
-        for tx in &block.txs {
-            for log in &tx.logs {
-                if log.topics().first() != Some(&Upgraded::SIGNATURE_HASH) {
-                    continue;
-                }
-                let Some(name) = self.tracked.name(&log.address) else {
-                    continue;
-                };
-                // One that does not decode is already a cause in `causes`.
-                let Ok(Event::Risex(RisexEventsEvents::Upgraded(e))) = risex_abi::decode(log)
-                else {
-                    continue;
-                };
-                if !self
-                    .versions
-                    .known_implementation(block.number, name, e.implementation)
-                {
-                    causes.push(Stopped {
-                        block: block.number,
-                        tx_index: tx.tx_index,
-                        tx_hash: tx.tx_hash,
-                        cause: format!(
-                            "contracts upgraded at block {}: {name} now runs {}, which config/versions.toml does \
-                             not list",
-                            block.number, e.implementation
-                        ),
-                    });
-                }
-            }
-        }
-    }
 }
 
 impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
@@ -334,50 +300,24 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         // and the block's own logs are read again.
         let rows = &sealed.undecodable_rows;
         let added = sealed.undecodable - since.undecodable;
-        let mut undecodable = Vec::new();
-        if added as usize <= rows.len() {
-            for row in rows.iter().skip(rows.len() - added as usize) {
-                undecodable.push((
-                    row.block,
-                    row.tx_index,
-                    row.tx,
-                    row.address,
-                    row.error.clone(),
-                ));
-            }
+        let undecodable = if added as usize <= rows.len() {
+            rows.iter()
+                .skip(rows.len() - added as usize)
+                .map(|row| {
+                    (
+                        row.block,
+                        row.tx_index,
+                        row.tx,
+                        row.address,
+                        row.error.clone(),
+                    )
+                })
+                .collect()
         } else {
-            for tx in &block.txs {
-                for log in &tx.logs {
-                    if let Err(error) = risex_abi::decode(log) {
-                        undecodable.push((
-                            block.number,
-                            tx.tx_index,
-                            tx.tx_hash,
-                            log.address,
-                            error.to_string(),
-                        ));
-                    }
-                }
-            }
-        }
-        let (mut tracked_undecodable, mut unconfirmed_grids) = (0, 0);
-        for (block, tx_index, tx_hash, address, error) in undecodable {
-            // A token emits events the reducer has no use for (a mint, a burn); only its transfers matter.
-            if self.tracked.is_token(&address) {
-                continue;
-            }
-            let Some(name) = self.tracked.name(&address) else {
-                continue;
-            };
-            tracked_undecodable += 1;
-            causes.push(Stopped {
-                block,
-                tx_index,
-                tx_hash,
-                cause: format!("a log of {name} ({address}) does not decode: {error}"),
-            });
-        }
-        self.unknown_upgrades(block, &mut causes);
+            undecodable_logs(block)
+        };
+        let tracked_undecodable = push_tracked_undecodable(&self.tracked, undecodable, &mut causes);
+        push_unknown_upgrades(&self.tracked, &self.versions, block, &mut causes);
         // The rows of this block's errors are the newest ones.
         let new = ((sealed.errors - since.errors) as usize).min(sealed.error_rows.len());
         let new = sealed.error_rows.iter().skip(sealed.error_rows.len() - new);
@@ -387,6 +327,7 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
             tx_hash: row.tx,
             cause: row.error.clone(),
         }));
+        let mut unconfirmed_grids = 0;
         let confirmed = self.sealed().confirmed;
         for &(market, tx_index, tx_hash) in &sealed.opened[confirmed..] {
             let Some(grid) = sealed.state.market(market) else {

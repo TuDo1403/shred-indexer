@@ -130,6 +130,8 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use clap::Parser;
 
     use crate::Cli;
@@ -140,7 +142,10 @@ mod tests {
         let words =
             "shred-indexer backfill --config c --log l --rpc http://x --replay --history-every";
         let parse = |every| Cli::try_parse_from(words.split(' ').chain([every]));
-        assert!(parse("0").is_err());
+        assert_eq!(
+            parse("0").unwrap_err().kind(),
+            clap::error::ErrorKind::ValueValidation
+        );
         assert!(parse("1").is_ok());
     }
 }

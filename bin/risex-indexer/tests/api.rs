@@ -518,9 +518,11 @@ fn the_default_address_is_loopback_and_every_limit_has_a_flag() {
     assert_eq!((args.refresh_secs, args.max_connections), (1, 9));
 }
 
-/// A page of 0 transactions is an empty page with no cursor: the parser refuses it.
+/// A page limit of 0 does nothing useful: `--page-max 0` clamps every page to no transactions and no cursor, and
+/// `--page-default 0` makes a request with no limit a `400` (`limit is 0`). The parser's range refuses it.
 fn zero_is_refused(flag: &str) {
-    assert!(ApiArgs::try_parse_from(["api", "--log", "x", flag, "0"]).is_err());
+    let refused = ApiArgs::try_parse_from(["api", "--log", "x", flag, "0"]).unwrap_err();
+    assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
     assert!(ApiArgs::try_parse_from(["api", "--log", "x", flag, "1"]).is_ok());
 }
 

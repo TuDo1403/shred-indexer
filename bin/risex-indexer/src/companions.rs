@@ -260,11 +260,11 @@ const FIRST_WAIT: Duration = Duration::from_millis(500);
 
 /// An open of a ready log that fails has read the segment heads up to the damaged one (a healthy open reads them all):
 /// 406 to 429 ms, measured on a log of 19,000 one-block segments beside an index built in a second. The open of the
-/// index adds its own cost. What a builder's pass adds to it is measured and capped (`risex-index`'s reader module);
-/// what grows with the size of the index is not measured here (no large store exists to measure). The failure can stand
-/// for as long as the process runs (a damaged sealed head), so the wait stops growing here whatever that cost is: on
-/// the measured figures one try per 60 s is about 0.7 % of a core. The start does not pay for it: a log that is not
-/// ready is looked at every [`FIRST_WAIT`] and not opened, so the wait grows only after an open that was tried and
+/// index adds its own cost. What a builder's pass adds to it is measured, and its log is capped (`risex-index`'s reader
+/// module); what grows with the size of the index is not measured here (no large store exists to measure). The failure
+/// can stand for as long as the process runs (a damaged sealed head), so the wait stops growing here whatever that cost
+/// is: on the measured figures one try per 60 s is about 0.7 % of a core. The start does not pay for it: a log that is
+/// not ready is looked at every [`FIRST_WAIT`] and not opened, so the wait grows only after an open that was tried and
 /// failed.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 

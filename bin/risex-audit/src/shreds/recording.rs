@@ -21,8 +21,8 @@ pub struct RecordArgs {
     /// The shred stream, as the indexer's `--ws`.
     #[arg(long)]
     pub ws: url::Url,
-    /// How long to record.
-    #[arg(long)]
+    /// How long to record; at least 1.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub seconds: u64,
     /// Directory the frames are written to (`frames.jsonl`).
     #[arg(long)]

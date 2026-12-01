@@ -217,7 +217,7 @@ Both are fixed and covered by a test that failed first (commit `6bc7942`).
   The coverage a reader reported was older than the store's. `refresh` now opens the reader again when the set of the writer's table files has
   changed (about 40 ms; in three builder passes 33 of 80 refreshes did) and otherwise only reads the log.
   `a_new_builder_version_rebuilds_and_is_not_covered_meanwhile` caught it.
-  The cost for plan 19: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
+  The cost for plan 19 then: `refresh` takes `&mut self`, so the service must hold its reader behind a lock it can take briefly.
   The 40 ms is an open with no write-ahead log to replay. An open replays the log the writer keeps, and a builder pass kept all of it, because
   the coverage table never fills a write buffer: for a pass over `mainnet-r6` stopped after 20, 30 and 45 s (phase 3, round 11), an open took
   1.1 to 1.3 s and 570 MB to 1.3 GB for the 263 to 575 MB of log kept. The writer now caps its log at 64 MB (68 to 128 MB kept; an open of a

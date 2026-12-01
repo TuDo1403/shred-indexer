@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use clap::{Args, Command, error::ErrorKind};
-use risex_audit::collect::CollectArgs;
+use risex_audit::{collect::CollectArgs, dropbooks::DropBooksArgs};
 
 /// Whether the parser refuses `value` for `flag` of `A`'s command: a failed range, not a missing required flag.
 fn refuses<A: Args>(flag: &str, value: &str) -> bool {
@@ -15,4 +15,10 @@ fn refuses<A: Args>(flag: &str, value: &str) -> bool {
 fn collect_refuses_to_take_no_transactions_per_class() {
     assert!(refuses::<CollectArgs>("--per-class", "0"));
     assert!(!refuses::<CollectArgs>("--per-class", "1"));
+}
+
+#[test]
+fn drop_books_refuses_to_drop_no_book() {
+    assert!(refuses::<DropBooksArgs>("--largest", "0"));
+    assert!(!refuses::<DropBooksArgs>("--largest", "1"));
 }

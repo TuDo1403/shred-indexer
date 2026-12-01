@@ -15,8 +15,8 @@ pub struct DropBooksArgs {
     /// The snapshot to start from.
     #[arg(long)]
     pub snapshot: PathBuf,
-    /// How many markets lose their book: those with the most open interest.
-    #[arg(long)]
+    /// How many markets lose their book: those with the most open interest; at least 1.
+    #[arg(long, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub largest: usize,
     /// Where the snapshot without those books is written, as of the same block.
     #[arg(long)]

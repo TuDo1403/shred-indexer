@@ -518,8 +518,10 @@ fn the_default_address_is_loopback_and_every_limit_has_a_flag() {
     assert_eq!((args.refresh_secs, args.max_connections), (1, 9));
 }
 
-/// A page limit of 0 does nothing useful: `--page-max 0` clamps every page to no transactions and no cursor, and
-/// `--page-default 0` makes a request with no limit a `400` (`limit is 0`). The parser's range refuses it.
+/// A limit of 0 does nothing useful: `--page-max 0` clamps every page to no transactions and no cursor,
+/// `--page-default 0` makes a request with no limit a `400` (`limit is 0`), `--timeout-secs 0` answers every read `504`,
+/// `--max-connections 0` closes every connection, `--cold-segments 0` and `--heavy 0` run as 1, and `--refresh-secs 0`
+/// reopens every 100 ms. The parser's range refuses it.
 fn zero_is_refused(flag: &str) {
     let refused = ApiArgs::try_parse_from(["api", "--log", "x", flag, "0"]).unwrap_err();
     assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
@@ -534,6 +536,52 @@ fn a_page_max_of_zero_is_refused() {
 #[test]
 fn a_page_default_of_zero_is_refused() {
     zero_is_refused("--page-default");
+}
+
+#[test]
+fn a_cold_segment_limit_of_zero_is_refused() {
+    zero_is_refused("--cold-segments");
+}
+
+#[test]
+fn a_heavy_limit_of_zero_is_refused() {
+    zero_is_refused("--heavy");
+}
+
+#[test]
+fn a_timeout_of_zero_is_refused() {
+    zero_is_refused("--timeout-secs");
+}
+
+#[test]
+fn a_refresh_period_of_zero_is_refused() {
+    zero_is_refused("--refresh-secs");
+}
+
+#[test]
+fn a_connection_cap_of_zero_is_refused() {
+    zero_is_refused("--max-connections");
+}
+
+/// A default page above the maximum would answer every request that names no limit with the maximum and
+/// `limit_clamped: true`, for a limit the request never gave: the start is refused, before the log is opened.
+#[tokio::test]
+async fn a_default_page_above_the_maximum_is_refused_at_start() {
+    let args = ApiArgs::try_parse_from([
+        "api",
+        "--log",
+        "/nonexistent",
+        "--page-default",
+        "600",
+        "--page-max",
+        "500",
+    ])
+    .unwrap();
+    let error = risex_indexer::api::run(args).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "--page-default 600 is above --page-max 500"
+    );
 }
 
 #[tokio::test]

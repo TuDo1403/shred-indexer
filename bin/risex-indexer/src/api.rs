@@ -21,6 +21,7 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use clap::{Parser, builder::RangedU64ValueParser};
+use eyre::bail;
 use risex_api::{AccountId, ApiError, Limits, PageQuery, Point, Source, parse_cursor};
 use serde::Serialize;
 use serde_json::json;
@@ -84,24 +85,29 @@ pub struct ApiArgs {
     #[arg(long, default_value_t = Limits::default().page_max)]
     #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_max: usize,
-    /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor.
+    /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor; at least 1.
     #[arg(long, default_value_t = Limits::default().cold_segments_per_request)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub cold_segments: usize,
     /// Megabytes of decoded segments kept (an estimate that is never below the data).
     #[arg(long, default_value_t = Limits::default().segment_cache_bytes >> 20)]
     pub cache_mb: u64,
     /// Requests that may decompress a segment or replay state at once: a state replay over it is `503`, a
-    /// decompression waits for a permit within the request's time and is `504` at its timeout.
+    /// decompression waits for a permit within the request's time and is `504` at its timeout; at least 1.
     #[arg(long, default_value_t = Limits::default().heavy_concurrency)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub heavy: usize,
-    /// Seconds a request may take before it is answered `504`.
+    /// Seconds a request may take before it is answered `504`; at least 1.
     #[arg(long, default_value_t = Limits::default().request_timeout.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout_secs: u64,
-    /// Seconds between reopening the log, the index and the state engine.
+    /// Seconds between reopening the log, the index and the state engine; at least 1.
     #[arg(long, default_value_t = ApiConfig::default().refresh.as_secs())]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     pub refresh_secs: u64,
-    /// Connections served at once.
+    /// Connections served at once; at least 1.
     #[arg(long, default_value_t = ApiConfig::default().max_connections)]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub max_connections: usize,
 }
 
@@ -443,6 +449,13 @@ pub(crate) fn refresher(
 /// `shred-indexer api`: opens the directory, serves until SIGTERM or Ctrl-C, reopens its handles every
 /// `--refresh-secs`.
 pub async fn run(args: ApiArgs) -> eyre::Result<ExitCode> {
+    if args.page_default > args.page_max {
+        bail!(
+            "--page-default {} is above --page-max {}",
+            args.page_default,
+            args.page_max
+        );
+    }
     let limits = args.limits();
     let dir = args.log.clone();
     let source = Arc::new(tokio::task::spawn_blocking(move || Source::open(&dir, limits)).await??);

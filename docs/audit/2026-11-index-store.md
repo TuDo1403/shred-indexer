@@ -260,7 +260,7 @@ The signs differ and both are inside the spread of either set. `git diff main` o
 - Inexact marks on real data (section 8).
 - A kill of the builder inside a single `write` is RocksDB's atomic batch, not a thing the tests inject; the kills above fall between writes
   or inside the replay, and a store killed in the middle of a write was never seen half-written.
-- The standing run of section 6 predates the two fixes; the readers' reopen after a flush has a unit test and no mainnet run.
+- The standing run of section 6 predates the two fixes; the readers' reopen after a flush has a unit test and, over `mainnet-r6`, a timing (section 10's 33 reopens) but no comparison of what they read.
 - A purge of the operating system's file cache needs `sudo`: "cold" means a fresh process, not cold disk.
 - The size of the index at 19 million blocks, and a bulk load from sorted files: projected, not run.
 - `risex-indexer index` is glue (signals and a thread) and has no unit test of its own; sections 3 and 6 are its proof.

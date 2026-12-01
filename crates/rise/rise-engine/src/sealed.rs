@@ -62,8 +62,7 @@ pub enum ToSealed<D> {
 pub(crate) struct SealedSide<'a, D: Dapp, G: Glue<D>> {
     /// The sealed state.
     reducer: D,
-    /// Reducer errors and undecodable logs the sealed state reported so far: what a block's causes are
-    /// measured from.
+    /// The reducer errors the sealed state reported so far: what a block's causes are measured from.
     reported: Since,
     glue: Arc<G>,
     paths: &'a RunPaths,

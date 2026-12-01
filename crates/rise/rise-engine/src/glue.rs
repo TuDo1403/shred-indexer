@@ -23,8 +23,8 @@ pub trait Sound {
     fn sound(&self) -> bool;
 }
 
-/// The counts of what the dapp's `apply` reported before a sealed block, which a block's causes are measured
-/// from.
+/// The count of reducer errors the dapp's `apply` reported before a sealed block, which a block's causes are
+/// measured from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Since {
     /// Reducer errors.

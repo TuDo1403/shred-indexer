@@ -2,10 +2,10 @@
 //! hardened listener of [`rise_engine::serve`] (a request line of at most 4,096 bytes within two seconds, a cap on
 //! connections, a close after every answer, `127.0.0.1` unless told otherwise).
 //!
-//! The service reads files and nothing else: it works with the indexer and the index builder running,
-//! stopped or killed. Each read runs on the blocking pool under the request timeout; the read layer bounds
-//! what a request may decompress and replay and answers a state replay `503` with `Retry-After` when every
-//! permit is out.
+//! The service reads files and writes only its index reader's own `index/secondary-*` directory, which it removes
+//! when it stops: it works with the indexer and the index builder running, stopped or killed. Each read runs on
+//! the blocking pool under the request timeout; the read layer bounds what a request may decompress and replay
+//! and answers a state replay `503` with `Retry-After` when every permit is out.
 
 use std::{
     collections::BTreeMap,
@@ -64,8 +64,9 @@ impl Default for ApiConfig {
 #[derive(Debug, Parser)]
 #[command(name = "api")]
 pub struct ApiArgs {
-    /// The log directory: its segments, its `index`, its anchors and snapshots. Never written; work on a copy
-    /// of a directory another process writes only if its files must not be touched at all.
+    /// The log directory: its segments, its `index`, its anchors and snapshots. Read only, but for the index
+    /// reader's own `index/secondary-*` directory (`RocksDB`'s bookkeeping and its `LOG`), removed when the service
+    /// stops; work on a copy if nothing in it may be written.
     #[arg(long)]
     pub log: PathBuf,
     /// Where to listen. The service has no authentication, quotas or TLS: leave it on loopback and put a

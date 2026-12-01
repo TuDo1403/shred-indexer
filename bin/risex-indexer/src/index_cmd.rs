@@ -24,8 +24,8 @@ pub(crate) struct IndexArgs {
     /// after a pass, until SIGTERM.
     #[arg(long)]
     once: bool,
-    /// Seconds a standing builder waits between passes.
-    #[arg(long, default_value_t = risex_index::build::IDLE.as_secs())]
+    /// Seconds a standing builder waits between passes; at least 1.
+    #[arg(long, default_value_t = risex_index::build::IDLE.as_secs(), value_parser = clap::value_parser!(u64).range(1..))]
     idle: u64,
     /// Also write the JSON report to this file.
     #[arg(long)]
@@ -47,4 +47,25 @@ pub(crate) async fn index(args: IndexArgs) -> eyre::Result<ExitCode> {
             .await??;
     emit_report(&report, args.out.as_deref())?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use clap::Parser;
+
+    use crate::Cli;
+
+    /// An idle of 0 lists the log again in a loop with no pause, on one core: the parser refuses it.
+    #[test]
+    fn an_idle_of_zero_is_refused() {
+        let parse =
+            |idle| Cli::try_parse_from(["shred-indexer", "index", "--log", "l", "--idle", idle]);
+        assert_eq!(
+            parse("0").unwrap_err().kind(),
+            clap::error::ErrorKind::ValueValidation
+        );
+        assert!(parse("1").is_ok());
+    }
 }

@@ -128,10 +128,8 @@ impl Source {
         Ok(())
     }
 
-    /// The set in use now, for requests that must see one set from start to end.
-    ///
-    /// # Panics
-    /// Never in practice: only if a thread panicked while swapping the set, which cannot happen here.
+    /// The set in use now, for requests that must see one set from start to end. A poisoned lock is recovered: the
+    /// set is only ever replaced whole, so no input makes this panic.
     pub fn view(&self) -> View {
         View {
             shared: Arc::clone(&self.shared),

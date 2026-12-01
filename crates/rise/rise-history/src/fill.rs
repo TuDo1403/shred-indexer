@@ -22,7 +22,8 @@ pub enum CheckVerdict {
     Abort(String),
 }
 
-/// The check of a checked fill: called with the reducer after a block and the block.
+/// The check of a checked fill: called with the reducer after a block and the block. It gets the reducer, not
+/// only its state, so that it can read what the reducer recorded of the block instead of decoding it again.
 type Check<'a, D> = dyn FnMut(&D, &Block) -> CheckVerdict + 'a;
 
 /// What a fill did.
@@ -49,12 +50,13 @@ impl<D: Dapp> History<D> {
         errors.into_iter().next().map_or(Ok(report.written), Err)
     }
 
-    /// Like [`Self::fill_snapshots`], and calls `check` with the reducer after each block applied from the log,
-    /// the whole of every range and never a block skipped because a snapshot covers it. A reducer error, or
-    /// `CheckVerdict::Stop(cause)` from `check`, records a stop at that block, writes nothing at or past it in that
-    /// range and goes on to the next range; the stops are in the report. `CheckVerdict::Abort` ends the fill with
-    /// [`HistoryError::Aborted`], which carries the stops recorded so far, and records nothing for that block; what
-    /// the fill wrote before stays.
+    /// Like [`Self::fill_snapshots`], and calls `check` with the reducer after each block applied from the log, the
+    /// whole of every range and never a block skipped because a snapshot covers it. The check gets the reducer, not
+    /// only its state, so that it can read what the reducer recorded of the block instead of decoding the block
+    /// again. A reducer error, or `CheckVerdict::Stop(cause)` from `check`, records a stop at that block, writes
+    /// nothing at or past it in that range and goes on to the next range; the stops are in the report.
+    /// `CheckVerdict::Abort` ends the fill with [`HistoryError::Aborted`], which carries the stops recorded so far,
+    /// and records nothing for that block; what the fill wrote before stays.
     ///
     /// A checked fill starts from the snapshot a checked fill wrote last (`snapshots/checked.json`) or from
     /// the anchor, never from a snapshot of unknown origin: it is the blocks between that have not been

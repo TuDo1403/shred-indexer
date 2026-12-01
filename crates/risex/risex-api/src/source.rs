@@ -115,7 +115,7 @@ impl Source {
     /// are read with no lock held; the index lock is taken for the index's own catching up and for reading
     /// its coverage. The index goes first, as the set reads its coverage: when it cannot be opened or caught up, the
     /// error returns before anything is listed, so the set in use, the log's listing too, stays whole (the refresher
-    /// warns and tries again at its next period).
+    /// warns and tries again at its next period; a retried request gets the error).
     fn reopen(&self, now: Option<&Now>) -> Result<(), ApiError> {
         let _one = self.reopening.lock().map_err(internal)?;
         let previous = self.current.read().map_err(internal)?.clone();

@@ -397,15 +397,34 @@ fn a_recording_with_no_whole_block_refuses_the_snapshot() {
     assert!(!snapshot.exists() && !dir.path().join("out").exists());
 }
 
-/// A check that stops (a gap in the shreds) before the last block has no state that ends the block before it: the
-/// snapshot is refused, and the report of the check, which says why it stopped, is kept.
+/// A check that stops (a gap in the shreds) before the last block has no state that ends the block before it: no
+/// snapshot is written, and nothing of one is left (no temporary file, no lock held), but the check's report, which
+/// says why it stopped, is returned and written, and it fails.
 #[test]
 fn a_check_that_stops_before_its_last_block_writes_no_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let (report, snapshot) = check_to_snapshot(dir.path(), &[(101, 0), (101, 5), (102, 0)]);
-    let error = report.unwrap_err().to_string();
-    assert!(error.contains("stopped"), "{error}");
+    let report = report.unwrap();
+    assert!(
+        report
+            .stopped
+            .as_deref()
+            .unwrap()
+            .contains("does not follow")
+    );
+    assert!(report.failed());
     assert!(!snapshot.exists());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("end.snap"))
+        .collect();
+    // The lock file may stay; the lock must not be held.
+    assert!(
+        names.iter().all(|name| name == "end.snap.lock"),
+        "{names:?}"
+    );
+    drop(rise_store::FileLock::acquire(&dir.path().join("end.snap.lock")).unwrap());
     let written = std::fs::read_to_string(dir.path().join("out/report.json")).unwrap();
     assert!(written.contains("does not follow"), "{written}");
 }

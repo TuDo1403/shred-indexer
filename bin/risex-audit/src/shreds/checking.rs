@@ -52,8 +52,9 @@ pub struct CheckArgs {
     #[arg(long)]
     pub patch: bool,
     /// Write the state at the end of the last block the recording holds whole as a snapshot: the block before
-    /// the last shred's, which may be cut short. Refused when the recording holds none. The frames carry no
-    /// block hash: give it with `--out-hash` to compare the snapshot with an import (zero otherwise).
+    /// the last shred's, which may be cut short. Refused when the recording holds none; not written, with a line
+    /// on stderr, when the check stops before the last block (its report says why). The frames carry no block hash:
+    /// give it with `--out-hash` to compare the snapshot with an import (zero otherwise).
     #[arg(long)]
     pub out_snapshot: Option<PathBuf>,
     /// The hash of the block `--out-snapshot` is of: the one before the last shred's.
@@ -632,7 +633,8 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     }
     if args.out_snapshot.is_some() {
         // The last block may be cut short, so the snapshot is the end of the one before it: the state when its first
-        // shred arrives, which is why the last block is found first. It is a whole block only after the first one.
+        // shred arrives, which is why the last block is found first. The recording holds that block only when the
+        // last is after `header.block + 1`; otherwise the one before it is the snapshot's own.
         let last = last_block(&text).filter(|&last| last > header.block + 1);
         let last = last.ok_or_else(|| {
             eyre::eyre!(
@@ -658,19 +660,25 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         serde_json::to_string_pretty(&report)?,
     )?;
     if let Some(path) = &args.out_snapshot {
-        // `None` only when the check stopped before the last block, which its report says.
-        let (state, block, timestamp) = cut.ok_or_else(|| {
-            eyre::eyre!("--out-snapshot: the check stopped before the recording's last block, so no state is its end")
-        })?;
-        rise_store::write(
-            path,
-            &risex_state::reducer_version(),
-            header.chain_id,
-            block,
-            args.out_hash.unwrap_or_default(),
-            timestamp,
-            &state,
-        )?;
+        // Whatever the comparison found: the snapshot is what the shreds produced, to compare with an import. `None`
+        // only when the check stopped before the last block, which the report says: no state is the end of a block.
+        match cut {
+            Some((state, block, timestamp)) => {
+                rise_store::write(
+                    path,
+                    &risex_state::reducer_version(),
+                    header.chain_id,
+                    block,
+                    args.out_hash.unwrap_or_default(),
+                    timestamp,
+                    &state,
+                )?;
+            }
+            None => eprintln!(
+                "shreds check: stopped before the recording's last block: {} was not written",
+                path.display()
+            ),
+        }
     }
     Ok(report)
 }

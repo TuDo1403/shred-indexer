@@ -146,10 +146,16 @@ mod tests {
             books_failed: vec![(7, "no grid".to_owned())],
             ..ImportReport::default()
         };
+        // The directory holds only what the test put there: no snapshot, and no temporary file of a write begun.
+        let files = || -> eyre::Result<Vec<_>> {
+            Ok(std::fs::read_dir(dir.path())?
+                .map(|entry| entry.map(|e| e.file_name()))
+                .collect::<Result<_, _>>()?)
+        };
         write_if_passed(&failed, &state, &out, at)?;
-        assert!(!out.exists(), "a failed import left a snapshot");
+        assert!(files()?.is_empty(), "a failed import left {:?}", files()?);
         write_if_passed(&ImportReport::default(), &state, &out, at)?;
-        assert!(out.exists());
+        assert_eq!(files()?, ["out.snap"]);
         Ok(())
     }
 }

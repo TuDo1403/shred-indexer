@@ -20,8 +20,8 @@ pub enum IndexCommand {
     Account(AccountArgs),
     /// A transaction found by its hash through the index, and confirmed against the log.
     Tx(TxArgs),
-    /// Compares every table of the index with a scan of the log, and samples the queries; exits 1 on any
-    /// difference.
+    /// Compares the event tables of the index (`acct`, `addr`, `pend`, `txh`) with a scan of the log, and samples
+    /// the queries; exits 1 on any difference. It does not compare `inex`; `index history` compares the history tables.
     Check(CheckArgs),
     /// Compares the stored account and market changes with the state engine's replay at sampled points; exits
     /// 1 on any difference.

@@ -152,7 +152,7 @@ pub struct Index {
     seeded: AtomicU64,
 }
 
-/// A column family with its keys' fixed prefix: a prefix bloom makes a scan for a user, a hash or a kind skip
+/// A column family with its keys' fixed prefix: a prefix bloom makes a scan for a user, a hash or an address skip
 /// the files that hold none. Values are zstd-compressed: entries are repetitive (one account, rising positions).
 fn cf_options(prefix: Option<usize>) -> Options {
     let mut o = Options::default();

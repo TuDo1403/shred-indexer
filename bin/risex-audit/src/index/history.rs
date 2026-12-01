@@ -220,6 +220,22 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
         total > 0,
         "the index has no history to compare: `inex` covers nothing"
     );
+    // An account is never removed from a state, so a range whose last state has none has none anywhere in it: with
+    // none in any range no draw can take a sample, and the draws below would only run out their bound.
+    let mut any_account = false;
+    for range in ranges.iter().filter(|r| r.anchor < r.last) {
+        any_account |= engine
+            .state_at(range.last, None)?
+            .state
+            .accounts()
+            .next()
+            .is_some();
+    }
+    eyre::ensure!(
+        any_account,
+        "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges has one",
+        args.samples
+    );
     let mut draw = Draw(args.seed);
     let mut run = Run {
         index: &index,
@@ -394,7 +410,8 @@ mod tests {
         write_segment(dir.path(), &meta, &[block], 3).unwrap();
         build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
         let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
-        assert!(error.contains("state range with an account"), "{error}");
+        // Refused at once, not after the draws: an account is never removed, so the last state says it for the range.
+        assert!(error.contains("none of the ranges has one"), "{error}");
     }
 
     #[test]

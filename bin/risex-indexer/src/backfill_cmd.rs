@@ -61,7 +61,8 @@ pub(crate) struct BackfillArgs {
     #[arg(long)]
     replay: bool,
     /// Blocks between the history snapshots of `--replay`; at least 1, since 0 would replay and check nothing.
-    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY)]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..))]
     history_every: u64,
 }
 

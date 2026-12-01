@@ -126,6 +126,9 @@ pub struct RunReport<R> {
     pub pending_errors: u64,
     /// Why the run ended itself. `None` when it ran until it was told to stop.
     pub stopped_on: Option<Stopped>,
+    /// The block and transaction index of the first cause the run went on past (`OnError::Continue`). The
+    /// sealed state is condemned from there and no snapshot was written from it: the run is not proved.
+    pub condemned: Option<(u64, u32)>,
     /// Whether the pending state equalled the sealed state at the end, when everything pending held had
     /// sealed. When the run ended itself, pending may hold what it applied past `stopped_on`.
     pub states_equal: bool,
@@ -190,15 +193,17 @@ impl<R> Deref for RunReport<R> {
 pub type ReportOf<D, G> = RunReport<<G as Glue<D>>::Report>;
 
 impl<R: Sound> RunReport<R> {
-    /// Whether the run proved what it is for: nothing made the sealed state untrustworthy, pending equal
-    /// to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, still were
-    /// at the end, and were for at least half of the blocks after catch-up. A run stopped while still
-    /// catching up applied receipts only.
+    /// Whether the run proved what it is for: nothing made the sealed state untrustworthy (a cause that
+    /// stopped the run or that it went on past, whichever cause a dapp names, or a reducer error), pending
+    /// equal to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, still
+    /// were at the end, and were for at least half of the blocks after catch-up. A run stopped while
+    /// still catching up applied receipts only.
     pub fn ok(&self) -> bool {
         let Some(catch_up) = self.catch_up_blocks else {
             return false;
         };
         self.stopped_on.is_none()
+            && self.condemned.is_none()
             && self.reducer_errors == 0
             && self.dapp.sound()
             && self.unsealed.is_none()

@@ -1767,6 +1767,11 @@ fn upgrade_glue(grids: Grids) -> RisexGlue<Grids> {
 
 /// Runs two blocks, the second holding `tx` alone.
 async fn run_with_upgrade(dir: &Path, tx: TxLogs) -> RunReport {
+    run_with_upgrade_under(dir, tx, &options()).await
+}
+
+/// [`run_with_upgrade`] under `options`.
+async fn run_with_upgrade_under(dir: &Path, tx: TxLogs, options: &RunOptions) -> RunReport {
     let mut blocks = blocks(2);
     blocks[1].txs = vec![tx];
     let grids = Grids::new(Err("no market was opened".to_owned()));
@@ -1774,7 +1779,7 @@ async fn run_with_upgrade(dir: &Path, tx: TxLogs) -> RunReport {
         dir,
         blocks.clone(),
         shreds(&blocks),
-        &options(),
+        options,
         upgrade_glue(grids),
     )
     .await
@@ -1800,6 +1805,28 @@ async fn unknown_implementation_is_a_cause() {
     );
     assert_eq!(report.exit_code(), 2);
     assert!(!dir.path().join("out.snap").exists());
+}
+
+/// Under `--on-error continue` the upgrade is gone past, not stopped on: the state is condemned and no snapshot is
+/// written, so the run is not proved. The report names the block and the transaction, for the one who reads
+/// only it (no reducer error comes with this cause).
+#[tokio::test(start_paused = true)]
+async fn unknown_implementation_gone_past_is_not_proved() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = RunOptions {
+        on_error: OnError::Continue,
+        ..options()
+    };
+    let unknown = Address::with_last_byte(1);
+    let report = run_with_upgrade_under(dir.path(), upgraded(ORACLE, unknown), &options).await;
+    assert_eq!(report.stopped_on, None);
+    assert_eq!(report.reducer_errors, 0);
+    assert_eq!(report.condemned, Some((START + 1, 0)));
+    assert!(!report.ok());
+    assert_eq!(report.exit_code(), 1);
+    assert!(!dir.path().join("out.snap").exists());
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["condemned"], serde_json::json!([START + 1, 0]));
 }
 
 #[tokio::test(start_paused = true)]

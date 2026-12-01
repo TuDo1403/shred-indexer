@@ -227,6 +227,8 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     }
 
     fill_report::<D, G>(&mut report, pending, &sealed, &glue, end.0);
+    // Read once, at the end: `ok` and the exit code count it whatever cause (a dapp's too) the run went past.
+    report.condemned = progress.condemned();
     // After a stop cause no snapshot is written, and blocks unsealed are no news: the cause is the news.
     if let (Some((first, last)), None) = (report.unsealed, &report.stopped_on) {
         error!(

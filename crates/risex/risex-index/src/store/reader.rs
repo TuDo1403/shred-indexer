@@ -93,6 +93,8 @@ impl Index {
     /// would read as it was. So when the writer's set of files has changed, or the store was deleted and built
     /// again, the reader opens the store again (38 ms on a store of 211 MB when the writer has flushed everything; the
     /// log the writer keeps is replayed too, up to 0.31 s, see the module comment), and otherwise only reads the log.
+    /// If the files move between its two looks (`reopened`'s and `catch_up`'s) it leaves the reader as it was, and the
+    /// next refresh opens it again: a caller of this is a refresh behind at any time.
     pub fn refresh(&mut self) -> Result<(), IndexError> {
         match self.reopened()? {
             Some(next) => *self = next,

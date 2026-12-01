@@ -51,8 +51,8 @@ pub struct Source {
 pub(crate) struct Shared {
     pub(crate) dir: PathBuf,
     pub(crate) limits: Limits,
-    /// Behind a lock because a reader catching up or replaced needs `&mut`; a request holds a read guard for one call, or
-    /// for several that must see one state of the reader: no catch-up and no swap happens while it is held.
+    /// Behind a lock because a reader catching up or replaced needs `&mut`; a request holds a read guard for one
+    /// call, or for several that must see one state of the reader: no catch-up and no swap happens while it is held.
     pub(crate) index: RwLock<Index>,
     pub(crate) cache: SegmentCache,
     pub(crate) heavy: AtomicUsize,

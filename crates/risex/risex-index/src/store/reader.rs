@@ -1,13 +1,13 @@
 //! The reader half of the store: a `RocksDB` secondary instance that opens beside the writer and follows it.
 //!
-//! A secondary starts from the writer's table files and replays the writer's write-ahead log into its own memory, so
-//! an open costs the log the writer still keeps. The writer caps that log (`MAX_WAL_BYTES` in `store.rs`). In a pass
-//! over `mainnet-r6` stopped after 20, 30 and 45 s an open took 1.1 to 1.3 s and 570 MB to 1.3 GB (263 to 575 MB of log
-//! kept without the cap), and 0.13 to 0.31 s and 292 to 675 MB (68 to 128 MB kept with it); with no log to
-//! replay it takes 0.03 s and 70 MB. The reader follows by reading the log's new records, until the writer's set of
-//! table files changes (a flush or a compaction) or the store is built again: then it opens again, and
-//! [`Index::reopened`] does that without replacing the reader it is called on, so that a service opens the new one while
-//! requests use the old.
+//! A secondary starts from the writer's table files and replays the writer's write-ahead log into its own memory,
+//! so an open costs the log the writer still keeps. The writer caps that log (`MAX_WAL_BYTES` in `store.rs`). In a
+//! pass over `mainnet-r6` stopped after 20, 30 and 45 s an open took 1.1 to 1.3 s and 570 MB to 1.3 GB (263 to 575
+//! MB of log kept without the cap), and 0.13 to 0.31 s and 292 to 675 MB (68 to 128 MB kept with it); with no log
+//! to replay it takes 0.03 s and 70 MB. The reader follows by reading the log's new records, until the writer's set
+//! of table files changes (a flush or a compaction) or the store is built again: then it opens again, and
+//! [`Index::reopened`] does that without replacing the reader it is called on, so that a service opens the new one
+//! while requests use the old.
 
 use std::{
     path::{Path, PathBuf},

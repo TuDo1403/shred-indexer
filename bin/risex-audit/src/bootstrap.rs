@@ -45,7 +45,7 @@ pub struct BootstrapArgs {
 }
 
 /// Runs the `bootstrap` command: imports the state at one block, writes it as a snapshot and prints the
-/// [`ImportReport`] as JSON. `Ok(false)` when the report [`ImportReport::failed`].
+/// [`ImportReport`] as JSON. `Ok(false)`, and no snapshot, when the report [`ImportReport::failed`].
 pub async fn run(args: BootstrapArgs) -> eyre::Result<bool> {
     // First: the import takes minutes, and a service may be writing `--out` meanwhile (`operations.md` points it at
     // the service's own snapshot).

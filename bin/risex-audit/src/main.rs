@@ -40,8 +40,8 @@ enum Command {
     /// Run the reducer over transactions and compare its state with the storage each one wrote; exits
     /// with 1 on a mismatch, an error or an uncovered write, or when nothing was verified or compared.
     Verify(VerifyArgs),
-    /// Import the whole state from storage at one block and write it as a snapshot; exits with 1 when a
-    /// book failed to import.
+    /// Import the whole state from storage at one block and write it as a snapshot; exits with 1, and writes
+    /// no snapshot, when a book failed to import.
     Bootstrap(BootstrapArgs),
     /// Write a snapshot without the order books of the markets with the most open interest, and print
     /// their ids: a start from which the indexer marks what events do not determine.

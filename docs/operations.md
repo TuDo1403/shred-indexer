@@ -428,14 +428,14 @@ reads while catching up to the head are not in its lag summary.
 
 `shred-indexer api --log <dir>` answers, over HTTP and read-only, what an auditor asks about an account: every
 transaction it took part in, what a transaction did, and what the account's state was at a sealed block or after a
-transaction. It reads the log directory (segments, `index/`, anchors, snapshots) and nothing else: no chain call,
-no file of the log or the index is written, and it works with the indexer and the index builder (`shred-indexer
-index`) running, stopped or killed. (RocksDB keeps the index reader's own bookkeeping in a `secondary-*` directory
-inside `index/`, which the service removes when it stops; one a killed service leaves can be removed by hand. The service
+transaction. It reads the log directory (segments, `index/`, anchors, snapshots) and nothing else: no chain call, and it
+writes nothing of the log or the index but the index reader's own `secondary-*` directory, which RocksDB keeps inside
+`index/` for its bookkeeping and the service removes when it stops (one a killed service leaves can be removed by hand).
+It works with the indexer and the index builder (`shred-indexer index`) running, stopped or killed. The service
 cannot start beside an `index/` it may not write to, such as a read-only mount: `shred-indexer api` exits 1 at once with
 `While mkdir if missing: …/index/secondary-<pid>-0: Permission denied` and never listens, and in `serve` the history port
 stays `503 starting`, logging `cannot open the log yet; retrying` at `warn` at each try. Give it a copy of the log
-directory.) Design: `crates/risex/risex-api/DESIGN.md`.
+directory. Design: `crates/risex/risex-api/DESIGN.md`.
 
 ```
 shred-indexer api --log /data --listen 127.0.0.1:8080

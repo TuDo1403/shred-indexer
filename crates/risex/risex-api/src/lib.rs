@@ -4,8 +4,9 @@
 //!
 //! There is no HTTP here: [`Source`] holds three read-only handles (the log's [`rise_log::Reader`], the index
 //! opened for reading, [`rise_history::History`]) and answers questions with typed values that serialise to
-//! the service's JSON. It writes nothing of the log or the index and makes no chain call, so it works with
-//! the indexer and the index builder running, stopped or killed.
+//! the service's JSON. It writes nothing of the log or the index but its index reader's own `index/secondary-*`
+//! directory, removed when the [`Source`] is dropped, and makes no chain call, so it works with the indexer and the
+//! index builder running, stopped or killed.
 //!
 //! **Exact or refused.** An answer comes only from ranges the log, the index table or the state engine says it
 //! covers. A question about a range outside them is [`ApiError::NotCovered`] with the ranges that are covered;

@@ -1,8 +1,10 @@
 //! The causes a block shows from its own logs, decided by the tracked contracts and the versions file: an
 //! undecodable log of a tracked contract and an upgrade to an implementation the versions file does not list.
-//! The live run (`RisexGlue::causes`) and the replay of the log (`backfill::replay`) both call these, so that
-//! they cannot disagree on a cause. The other two causes (a reducer error, an unconfirmed grid) are not here:
-//! they need the state or the node.
+//! The live run (`RisexGlue::causes`) and the replay of the log (`backfill::replay`) both call these, so that they
+//! stop at the same block. A block with several causes is recorded by the earliest transaction's in both, among
+//! these two; a reducer error is the replay's own (`History::fill_snapshots_with` records it first) and the grid is
+//! checked after them, so the cause recorded for such a block can still differ. The other two causes (a reducer
+//! error, an unconfirmed grid) are not here: they need the state or the node.
 
 use alloy::{
     primitives::{Address, B256},

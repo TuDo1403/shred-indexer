@@ -355,8 +355,12 @@ where
     let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
         let mut confirmed = 0u64;
         let mut check = |state: &risex_state::state::State, block: &Block| -> CheckVerdict {
-            // What the block shows alone, by the tests the live run applies: the replay stops on the same causes.
-            if let Some(cause) = of_block(&tracked, &versions, block).into_iter().next() {
+            // What the block shows alone, by the tests the live run applies, and of its causes the one of the earliest
+            // transaction, as the live run records it.
+            if let Some(cause) = of_block(&tracked, &versions, block)
+                .into_iter()
+                .min_by_key(|c| c.tx_index)
+            {
                 return CheckVerdict::Stop(cause.cause);
             }
             for log in block.txs.iter().flat_map(|tx| &tx.logs) {

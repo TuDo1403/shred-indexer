@@ -200,14 +200,18 @@ async fn a_grid_the_book_does_not_confirm_stops_state_before_the_block() {
     assert_eq!(snapshot_names(dir.path()), ["100.snap.zst"]);
 }
 
-/// The blocks of [`blocks`], and in block `at` a second transaction with one log: `Upgraded(implementation)` of the
-/// perps manager, or a log of it that no event of the ABI decodes.
-fn blocks_with_log_in(at: u64, data: alloy::primitives::LogData) -> Vec<Block> {
-    let mut blocks = blocks();
+/// `blocks`, and in block `at` one more transaction, numbered `tx_index`, with one log: `Upgraded(implementation)` of
+/// the perps manager, or a log of it that no event of the ABI decodes.
+fn with_log_in(
+    mut blocks: Vec<Block>,
+    at: u64,
+    tx_index: u32,
+    data: alloy::primitives::LogData,
+) -> Vec<Block> {
     let block = blocks.iter_mut().find(|b| b.number == at).unwrap();
     block.txs.push(TxLogs {
-        tx_index: 1,
-        ..tx(0x77, PM, data)
+        tx_index,
+        ..tx(0x70 + tx_index as u8, PM, data)
     });
     blocks
 }
@@ -235,7 +239,7 @@ async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block()
     };
     log_dir_of(
         dir.path(),
-        blocks_with_log_in(112, upgraded.encode_log_data()),
+        with_log_in(blocks(), 112, 1, upgraded.encode_log_data()),
     );
     let report = replay(
         dir.path(),
@@ -271,7 +275,7 @@ async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block()
     let clean = tempfile::tempdir().unwrap();
     log_dir_of(
         clean.path(),
-        blocks_with_log_in(112, upgraded.encode_log_data()),
+        with_log_in(blocks(), 112, 1, upgraded.encode_log_data()),
     );
     let listed = replay(
         clean.path(),
@@ -286,7 +290,8 @@ async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block()
     assert!(listed.stops.is_empty());
 }
 
-/// A log of a tracked contract that no event of the ABI decodes stops the replay at its block, as it stops the live run.
+/// A log of a tracked contract that no event of the ABI decodes stops the replay at its block, as it stops the live
+/// run.
 #[tokio::test]
 async fn an_undecodable_log_of_a_tracked_contract_stops_state_before_the_block() {
     let dir = tempfile::tempdir().unwrap();
@@ -294,7 +299,7 @@ async fn an_undecodable_log_of_a_tracked_contract_stops_state_before_the_block()
         vec![B256::repeat_byte(0x22)],
         Default::default(),
     );
-    log_dir_of(dir.path(), blocks_with_log_in(112, unknown));
+    log_dir_of(dir.path(), with_log_in(blocks(), 112, 1, unknown));
     let report = replay(
         dir.path(),
         5,
@@ -321,6 +326,50 @@ async fn an_undecodable_log_of_a_tracked_contract_stops_state_before_the_block()
             .last,
         111
     );
+}
+
+/// A block with both causes records the one of the earlier transaction, as the live run does (`min_by_key` of the
+/// transaction index): an upgrade first and the new code's first event after it, which does not decode, is recorded as
+/// the upgrade, the root cause.
+#[tokio::test]
+async fn a_block_with_two_causes_records_the_one_of_the_earlier_transaction() {
+    let upgraded = Upgraded {
+        implementation: Address::with_last_byte(9),
+    };
+    let unknown = alloy::primitives::LogData::new_unchecked(
+        vec![B256::repeat_byte(0x22)],
+        Default::default(),
+    );
+    // (the upgrade's transaction, the undecodable log's, what the stop's cause starts with)
+    let cases = [
+        (1, 2, "contracts upgraded at block 112"),
+        (2, 1, "a log of perps_manager"),
+    ];
+    for (upgrade_tx, undecodable_tx, starts) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let blocks = with_log_in(blocks(), 112, upgrade_tx, upgraded.encode_log_data());
+        log_dir_of(
+            dir.path(),
+            with_log_in(blocks, 112, undecodable_tx, unknown.clone()),
+        );
+        let report = replay(
+            dir.path(),
+            5,
+            tracked(),
+            no_implementations(),
+            PM,
+            grids((5, 6)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.stops.len(), 1);
+        assert_eq!(report.stops[0].block, 112);
+        assert!(
+            report.stops[0].cause.starts_with(starts),
+            "upgrade at tx {upgrade_tx}, undecodable at tx {undecodable_tx}: {}",
+            report.stops[0].cause
+        );
+    }
 }
 
 // About 3 s of wall time: `confirm_grid` retries the refused call with its real backoff (200, 400, 800 and 1,600 ms),

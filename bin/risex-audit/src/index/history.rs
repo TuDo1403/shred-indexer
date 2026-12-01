@@ -306,7 +306,9 @@ mod tests {
     use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
 
     use alloy::primitives::{Address, B256, I256};
-    use rise_log::{LoggedBlock, Meta, write_segment};
+    use alloy::sol_types::SolEvent;
+    use rise_log::{LoggedBlock, LoggedLog, LoggedTx, Meta, write_segment};
+    use risex_abi::RisexEvents as E;
     use risex_index::{AccountHead, Index, Pos, build::build};
     use risex_state::state::{Contracts, State};
 
@@ -366,12 +368,12 @@ mod tests {
         assert!(error.contains("in a state range"), "{error}");
     }
 
-    /// A state with no account at all (an anchor at the exchange's first block, then an empty block) has no user to
-    /// draw, which panicked on the draw's modulus. The point's rows are still compared, and the run ends as one
-    /// whose points take no sample.
-    #[test]
-    fn a_state_with_no_account_has_no_user_to_draw() {
-        let dir = tempfile::tempdir().unwrap();
+    /// The contract the account registry's events come from.
+    const REGISTRY: Address = Address::repeat_byte(7);
+
+    /// A log directory whose anchor, at block 100 (the exchange's first block), holds no account; the meta its
+    /// segments are written with.
+    fn empty_anchor(dir: &Path) -> Meta {
         let contract = Address::repeat_byte;
         let state = State::new(Contracts {
             perps_manager: contract(1),
@@ -380,38 +382,78 @@ mod tests {
             collateral_limit_keeper: contract(4),
             fee_manager: contract(5),
             funding: contract(6),
-            account_registry: contract(7),
+            account_registry: REGISTRY,
             oracle: contract(8),
             stork: contract(9),
         });
-        let anchor = rise_history::anchor_path(dir.path(), 100);
+        let anchor = rise_history::anchor_path(dir, 100);
         let reducer = risex_state::reducer_version();
-        rise_store::write(
-            &anchor,
-            &reducer,
-            4153,
-            100,
-            B256::repeat_byte(100),
-            1_000,
-            &state,
-        )
-        .unwrap();
-        let meta = Meta {
+        let hash = B256::repeat_byte(100);
+        rise_store::write(&anchor, &reducer, 4153, 100, hash, 1_000, &state).unwrap();
+        Meta {
             chain_id: 4153,
             contracts: risex_dapp::history::LABELS[0].into(),
-            tracked: vec![contract(3)],
-        };
-        let block = LoggedBlock {
-            number: 101,
-            hash: B256::repeat_byte(101),
-            timestamp: 1_001,
-            txs: Vec::new(),
-        };
-        write_segment(dir.path(), &meta, &[block], 3).unwrap();
+            tracked: vec![REGISTRY],
+        }
+    }
+
+    fn block(number: u64, txs: Vec<LoggedTx>) -> LoggedBlock {
+        LoggedBlock {
+            number,
+            hash: B256::repeat_byte(number as u8),
+            timestamp: 1_000 + number,
+            txs,
+        }
+    }
+
+    /// A state with no account at all (an anchor at the exchange's first block, then an empty block) has no user to
+    /// draw, which panicked on the draw's modulus. The run is refused before any draw: no range has an account.
+    #[test]
+    fn a_state_with_no_account_has_no_user_to_draw() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        write_segment(dir.path(), &meta, &[block(101, Vec::new())], 3).unwrap();
         build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
         let error = history(&args(dir.path(), 5)).unwrap_err().to_string();
         // Refused at once, not after the draws: an account is never removed, so the last state says it for the range.
         assert!(error.contains("none of the ranges has one"), "{error}");
+    }
+
+    /// A range whose anchor has no account and whose first account registers at a later block: a draw before the
+    /// registration has no user to take, and the run goes on with the draws that land after it.
+    #[test]
+    fn a_draw_before_the_first_account_takes_no_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        let registered = E::AccountRegistered {
+            account: Address::repeat_byte(5),
+            userId: 5,
+        }
+        .encode_log_data();
+        let log = LoggedLog {
+            log_index: 0,
+            address: REGISTRY,
+            topics: registered.topics().to_vec(),
+            data: registered.data.clone(),
+        };
+        let registration = LoggedTx {
+            tx_index: 0,
+            tx_hash: B256::repeat_byte(1),
+            from: Address::repeat_byte(1),
+            logs: vec![log],
+        };
+        // Nine blocks with no account, then the registration: most draws land before it.
+        let mut blocks: Vec<_> = (101..110).map(|n| block(n, Vec::new())).collect();
+        blocks.push(block(110, vec![registration]));
+        write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        let report = history(&args(dir.path(), 5)).unwrap();
+        assert_eq!(report.samples, 5, "{report:?}");
+        assert_eq!(report.different, 0, "{:?}", report.differences);
+        assert!(
+            report.points >= 2,
+            "no draw landed before the registration: {report:?}"
+        );
     }
 
     #[test]

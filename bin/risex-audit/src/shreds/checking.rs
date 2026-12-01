@@ -51,11 +51,12 @@ pub struct CheckArgs {
     /// Settle the marks the reducer raises from each shred's own words, as `shred-indexer run --layout` does.
     #[arg(long)]
     pub patch: bool,
-    /// Write the state after the last shred as a snapshot. The frames carry no block hash: give it with
-    /// `--out-hash` to compare the snapshot with an import (zero otherwise).
+    /// Write the state at the end of the last block the recording holds whole as a snapshot: the block before
+    /// the last shred's, which may be cut short. Refused when the recording holds none. The frames carry no
+    /// block hash: give it with `--out-hash` to compare the snapshot with an import (zero otherwise).
     #[arg(long)]
     pub out_snapshot: Option<PathBuf>,
-    /// The hash of the block the last shred belongs to, for `--out-snapshot`.
+    /// The hash of the block `--out-snapshot` is of: the one before the last shred's.
     #[arg(long, requires = "out_snapshot")]
     pub out_hash: Option<B256>,
 }
@@ -199,6 +200,10 @@ pub struct Checker<'a> {
     layout: &'a Layout,
     emitters: &'a Emitters,
     last: Option<(u64, u32)>,
+    /// The block whose first shred takes a copy of the state, if any: the recording's last.
+    cut: Option<u64>,
+    /// That copy, the state at the end of the block before `cut`, with its block and time.
+    before_cut: Option<(State, u64, u64)>,
     /// The block of the last shred, and the transactions it has had so far.
     block: u64,
     tx_index: u32,
@@ -228,6 +233,8 @@ impl<'a> Checker<'a> {
             layout,
             emitters,
             last: Some((block, u32::MAX)),
+            cut: None,
+            before_cut: None,
             block,
             tx_index: 0,
             timestamp: 0,
@@ -242,6 +249,20 @@ impl<'a> Checker<'a> {
         self.reducer.state.report_forgotten(true);
         self.exact = Some(exact);
         self
+    }
+
+    /// Keeps the state as it stands when the first shred of `block` arrives, once: the state at the end of the
+    /// block before it, which a recording whose last block is `block` holds whole.
+    #[must_use]
+    pub const fn with_cut(mut self, block: u64) -> Self {
+        self.cut = Some(block);
+        self
+    }
+
+    /// The copy `with_cut` asked for: the state, and the block and time it is as of. `None` when the checker
+    /// has not reached the shred.
+    pub const fn take_cut(&mut self) -> Option<(State, u64, u64)> {
+        self.before_cut.take()
     }
 
     /// The members of `field` as the reducer holds them now.
@@ -369,6 +390,10 @@ impl<'a> Checker<'a> {
             at.0 == last.0 + 1 && at.1 == 0
         };
         ensure!(follows, "shred {at:?} does not follow {last:?}");
+        if self.cut == Some(at.0) && at.1 == 0 {
+            // Still the last shred's block and time: the end of the block before this one.
+            self.before_cut = Some((self.reducer.state.clone(), self.block, self.timestamp));
+        }
         self.last = Some(at);
         self.report.shreds += 1;
 
@@ -524,11 +549,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The block and time of the last shred applied.
-    pub const fn end(&self) -> (u64, u64) {
-        (self.block, self.timestamp)
-    }
-
     /// The report and the rows so far.
     pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>, State) {
         self.report.marks = self.reducer.inexact_counts.clone();
@@ -581,6 +601,14 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
     Ok(started)
 }
 
+/// The block of the last shred frame of `text`, read as `apply_frames` reads a frame.
+fn last_block(text: &str) -> Option<u64> {
+    text.lines().rev().find_map(|line| {
+        let frame = serde_json::from_str::<Frame<ShredRaw<'_>>>(line).ok()?;
+        (!frame.error).then_some(frame.params.result.block_number)
+    })
+}
+
 /// Runs `shreds check`: the report says what was found; see [`CheckReport::failed`].
 pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     let _lock = args
@@ -602,14 +630,38 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     if args.patch {
         checker = checker.with_exact(Exact::load(&args.roots, &args.layout, contracts)?);
     }
+    if args.out_snapshot.is_some() {
+        // The last block may be cut short, so the snapshot is the end of the one before it: the state when its first
+        // shred arrives, which is why the last block is found first. It is a whole block only after the first one.
+        let last = last_block(&text).filter(|&last| last > header.block + 1);
+        let last = last.ok_or_else(|| {
+            eyre::eyre!(
+                "--out-snapshot: the recording holds no whole block after the snapshot's block {}: it needs the shreds \
+                 of two blocks, and the last may be cut short",
+                header.block
+            )
+        })?;
+        checker = checker.with_cut(last);
+    }
     ensure!(
         apply_frames(&mut checker, &text, (header.block + 1, 0))?,
         "no shred 0 of block {} in the frames",
         header.block + 1
     );
-    let (block, timestamp) = checker.end();
-    let (report, diffs, state) = checker.finish();
+    let cut = checker.take_cut();
+    let (report, diffs, _) = checker.finish();
+    std::fs::create_dir_all(&args.out)
+        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
+    risex_dapp::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
+    std::fs::write(
+        args.out.join("report.json"),
+        serde_json::to_string_pretty(&report)?,
+    )?;
     if let Some(path) = &args.out_snapshot {
+        // `None` only when the check stopped before the last block, which its report says.
+        let (state, block, timestamp) = cut.ok_or_else(|| {
+            eyre::eyre!("--out-snapshot: the check stopped before the recording's last block, so no state is its end")
+        })?;
         rise_store::write(
             path,
             &risex_state::reducer_version(),
@@ -620,13 +672,6 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
             &state,
         )?;
     }
-    std::fs::create_dir_all(&args.out)
-        .wrap_err_with(|| format!("creating {}", args.out.display()))?;
-    risex_dapp::write_jsonl(&args.out.join("diff.jsonl"), &diffs)?;
-    std::fs::write(
-        args.out.join("report.json"),
-        serde_json::to_string_pretty(&report)?,
-    )?;
     Ok(report)
 }
 

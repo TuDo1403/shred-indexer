@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use alloy::{
-    primitives::{Address, Log, U256, Uint},
+    primitives::{Address, B256, Log, U256, Uint},
     sol_types::SolEvent,
 };
 use risex_abi::RisexEvents::{DepositedCollateral, PlaceOrder};
@@ -11,7 +11,7 @@ use risex_config::Emitters;
 use risex_dapp::Exact;
 use serde_json::json;
 
-use super::{Checker, Field, apply_frames, key};
+use super::{CheckArgs, CheckReport, Checker, Field, apply_frames, check, key};
 use crate::ctx::TOKEN;
 use risex_layout::layout::Layout;
 use risex_layout::locate::{Step, locate};
@@ -74,13 +74,13 @@ fn deposit() -> Log {
     }
 }
 
-/// The shred of block `block`, index `idx`, as the node sends it: the first shred of block 101 holds the
-/// deposit and lists `words` of the collateral manager; any other holds nothing.
+/// The shred of block `block`, index `idx`, as the node sends it: the first shred of a block holds a deposit and
+/// lists `words` of the collateral manager; any other holds nothing.
 fn shred(words: &[(U256, U256)], block: u64, idx: u32) -> serde_json::Value {
     let mut shred = json!({
         "blockNumber": block, "blockTimestamp": 1_000, "shredIdx": idx, "transactions": [],
     });
-    if (block, idx) == (101, 0) {
+    if idx == 0 {
         let log = deposit();
         let storage: serde_json::Map<_, _> = words
             .iter()
@@ -329,4 +329,83 @@ fn a_shred_without_state_changes_gives_up_its_marks() {
         (0, 1, 0),
         "{report:?}"
     );
+}
+
+/// The hash `--out-hash` gives in these tests.
+const HASH: B256 = B256::repeat_byte(7);
+
+/// Runs `check --out-snapshot` over the shreds `at`, whose frames list no words, from a snapshot of block 100 in `dir`.
+/// Returns the result and where the snapshot would be written (`dir/end.snap`); the check's files go to `dir/out`.
+fn check_to_snapshot(dir: &Path, at: &[(u64, u32)]) -> (eyre::Result<CheckReport>, PathBuf) {
+    let audit = concat!(env!("CARGO_MANIFEST_DIR"), "/../../audit");
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "chain_id = 1\n[emitters]\ncollateral_manager = \"{:#x}\"\n",
+            contracts().collateral_manager
+        ),
+    )
+    .unwrap();
+    let snapshot = dir.join("in.snap");
+    let reducer = risex_state::reducer_version();
+    rise_store::write(&snapshot, &reducer, 1, 100, B256::ZERO, 1_000, &start()).unwrap();
+    let frames = dir.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let lines: Vec<_> = at.iter().map(|&(b, i)| frame(&[], b, i)).collect();
+    std::fs::write(frames.join("frames.jsonl"), lines.join("\n") + "\n").unwrap();
+    let out_snapshot = dir.join("end.snap");
+    let report = check(&CheckArgs {
+        config,
+        roots: format!("{audit}/roots.toml").into(),
+        layout: format!("{audit}/layout/layout.json").into(),
+        snapshot,
+        frames,
+        out: dir.join("out"),
+        patch: false,
+        out_snapshot: Some(out_snapshot.clone()),
+        out_hash: Some(HASH),
+    });
+    (report, out_snapshot)
+}
+
+/// Shreds carry no end-of-block mark, so the last block of a recording may be cut: the snapshot is the state at the end
+/// of the block before it, under that block's number, hash and time. Block 102 is cut here, and it deposits again.
+#[test]
+fn the_snapshot_is_of_the_last_block_the_recording_holds_whole() {
+    let i = inputs();
+    let dir = tempfile::tempdir().unwrap();
+    let (report, snapshot) = check_to_snapshot(dir.path(), &[(101, 0), (102, 0), (102, 1)]);
+    assert_eq!(report.unwrap().shreds, 3);
+    let (header, state) =
+        rise_store::read::<State>(&snapshot, &risex_state::reducer_version()).unwrap();
+    assert_eq!(
+        (header.block, header.block_hash, header.timestamp),
+        (101, HASH, 1_000)
+    );
+    // One deposit: block 101's. Block 102's is in the cut block.
+    assert_eq!(state.balance(T, 9).into_raw(), alice_balance(&i.0, &i.1).1);
+}
+
+/// A recording whose only block is the cut one holds no whole block: no snapshot, and nothing else written.
+#[test]
+fn a_recording_with_no_whole_block_refuses_the_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (report, snapshot) = check_to_snapshot(dir.path(), &[(101, 0), (101, 1)]);
+    let error = report.unwrap_err().to_string();
+    assert!(error.contains("no whole block"), "{error}");
+    assert!(!snapshot.exists() && !dir.path().join("out").exists());
+}
+
+/// A check that stops (a gap in the shreds) before the last block has no state that ends the block before it: the
+/// snapshot is refused, and the report of the check, which says why it stopped, is kept.
+#[test]
+fn a_check_that_stops_before_its_last_block_writes_no_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let (report, snapshot) = check_to_snapshot(dir.path(), &[(101, 0), (101, 5), (102, 0)]);
+    let error = report.unwrap_err().to_string();
+    assert!(error.contains("stopped"), "{error}");
+    assert!(!snapshot.exists());
+    let written = std::fs::read_to_string(dir.path().join("out/report.json")).unwrap();
+    assert!(written.contains("does not follow"), "{written}");
 }

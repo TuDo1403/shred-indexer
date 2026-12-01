@@ -23,10 +23,7 @@ use std::collections::BTreeMap;
 use tracing::{info, warn};
 
 use crate::{
-    block_causes::{push_tracked_undecodable, push_unknown_upgrades, undecodable_in},
-    grid::confirm_grid,
-    monitor::MonitorOptions,
-    plugins,
+    block_causes::of_block, grid::confirm_grid, monitor::MonitorOptions, plugins,
     storage::read_words,
 };
 
@@ -293,11 +290,14 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     /// contracts that did not decode, upgrades of tracked proxies to an implementation the versions file does
     /// not list, new reducer errors, and grids of new markets the order book does not confirm.
     async fn causes(&self, sealed: &Risex, block: &Block, since: Since) -> Vec<Stopped> {
-        let mut causes = Vec::new();
-        // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the block.
-        let undecodable = undecodable_in(block, &sealed.undecodable_rows);
-        let tracked_undecodable = push_tracked_undecodable(&self.tracked, undecodable, &mut causes);
-        push_unknown_upgrades(&self.tracked, &self.versions, block, &mut causes);
+        // What the block shows alone: the logs of tracked contracts that did not decode (the reducer set them aside
+        // when it applied the block) and the upgrades the versions file does not list.
+        let (mut causes, tracked_undecodable) = of_block(
+            &self.tracked,
+            &self.versions,
+            block,
+            &sealed.undecodable_rows,
+        );
         // The rows of this block's errors are the newest ones.
         let new = ((sealed.errors - since.errors) as usize).min(sealed.error_rows.len());
         let new = sealed.error_rows.iter().skip(sealed.error_rows.len() - new);

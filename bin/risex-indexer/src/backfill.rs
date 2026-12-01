@@ -369,10 +369,8 @@ where
         let mut check = |risex: &Risex, block: &Block| -> CheckVerdict {
             // What the block shows alone, by the tests the live run applies, and of its causes the one of the earliest
             // transaction, as the live run records it.
-            if let Some(cause) = of_block(&tracked, &versions, block, &risex.undecodable_rows)
-                .into_iter()
-                .min_by_key(|c| c.tx_index)
-            {
+            let (causes, _) = of_block(&tracked, &versions, block, &risex.undecodable_rows);
+            if let Some(cause) = causes.into_iter().min_by_key(|c| c.tx_index) {
                 return CheckVerdict::Stop(cause.cause);
             }
             // The markets the reducer created in this block, confirmed as `RisexGlue::causes` confirms them: the

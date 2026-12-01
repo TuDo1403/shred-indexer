@@ -1,7 +1,7 @@
 //! The causes a block shows from its own logs, decided by the tracked contracts and the versions file: an
 //! undecodable log of a tracked contract and an upgrade to an implementation the versions file does not list.
-//! The live run (`RisexGlue::causes`) and the replay of the log (`backfill::replay`) both call these, so that they
-//! stop at the same block. A block with several causes is recorded by the earliest transaction's in both, among
+//! The live run (`RisexGlue::causes`) and the replay of the log (`backfill::replay`) both call [`of_block`], so that
+//! they stop at the same block. A block with several causes is recorded by the earliest transaction's in both, among
 //! these two; a reducer error is the replay's own (`History::fill_snapshots_with` records it first) and the grid is
 //! checked after them, so the cause recorded for such a block can still differ. The other two causes (a reducer
 //! error, an unconfirmed grid) are not here: they need the state or the node.
@@ -19,31 +19,29 @@ use risex_config::{Emitters, Versions};
 use risex_dapp::{ROWS_KEPT, UndecodableRow};
 
 /// What `block` shows by itself, in the order the live run finds it: undecodable logs of tracked contracts, then
-/// upgrades to an implementation the versions file does not list. What the replay of the log reads a block for;
-/// `rows` are the undecodable rows of the reducer that applied it.
+/// upgrades to an implementation the versions file does not list; and how many of the causes are the first kind.
+/// The one place the live run and the replay of the log read a block for these; `rows` are the undecodable rows of
+/// the reducer that applied it.
 pub(crate) fn of_block(
     tracked: &Emitters,
     versions: &Versions,
     block: &Block,
     rows: &VecDeque<UndecodableRow>,
-) -> Vec<Stopped> {
+) -> (Vec<Stopped>, u64) {
     let mut causes = Vec::new();
-    push_tracked_undecodable(tracked, undecodable_in(block, rows), &mut causes);
+    let undecodable = push_tracked_undecodable(tracked, undecodable_in(block, rows), &mut causes);
     push_unknown_upgrades(tracked, versions, block, &mut causes);
-    causes
+    (causes, undecodable)
 }
 
 /// A log that did not decode: its block, its transaction's index and hash, its emitter and the decoder's
 /// complaint.
-pub(crate) type UndecodableLog = (u64, u32, B256, Address, String);
+type UndecodableLog = (u64, u32, B256, Address, String);
 
 /// The logs of `block`, of any emitter, that do not decode, as the reducer that applied it set them aside in `rows`
 /// (the most recent [`ROWS_KEPT`] of every block's, so a block's own are the newest ones): no log is decoded again.
 /// When the block's own fill the rows, older ones of the block may have been dropped, and its logs are read again.
-pub(crate) fn undecodable_in(
-    block: &Block,
-    rows: &VecDeque<UndecodableRow>,
-) -> Vec<UndecodableLog> {
+fn undecodable_in(block: &Block, rows: &VecDeque<UndecodableRow>) -> Vec<UndecodableLog> {
     let ours = rows
         .iter()
         .rev()
@@ -86,7 +84,7 @@ fn undecodable_logs(block: &Block) -> Vec<UndecodableLog> {
 }
 
 /// Pushes a cause for each of `undecodable` that a tracked contract emitted, and returns how many.
-pub(crate) fn push_tracked_undecodable(
+fn push_tracked_undecodable(
     tracked: &Emitters,
     undecodable: Vec<UndecodableLog>,
     causes: &mut Vec<Stopped>,
@@ -114,7 +112,7 @@ pub(crate) fn push_tracked_undecodable(
 /// Pushes the `Upgraded` logs in `block` of tracked proxies to an implementation the versions file does not list
 /// for that block, as causes: the new code may emit what the reducer does not know. Checked on the sealed
 /// side only; the pending side never looks.
-pub(crate) fn push_unknown_upgrades(
+fn push_unknown_upgrades(
     tracked: &Emitters,
     versions: &Versions,
     block: &Block,

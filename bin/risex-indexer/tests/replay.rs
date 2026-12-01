@@ -372,6 +372,45 @@ async fn a_block_with_two_causes_records_the_one_of_the_earlier_transaction() {
     }
 }
 
+/// A block whose own undecodable logs fill the reducer's rows (it keeps the most recent `ROWS_KEPT`) is read again from
+/// its logs: the replay still stops at it.
+#[tokio::test]
+async fn a_block_that_fills_the_reducers_rows_with_undecodable_logs_still_stops_the_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let unknown = alloy::primitives::LogData::new_unchecked(
+        vec![B256::repeat_byte(0x22)],
+        Default::default(),
+    );
+    let mut blocks = blocks();
+    let block = blocks.iter_mut().find(|b| b.number == 112).unwrap();
+    block.txs.push(TxLogs {
+        tx_index: 1,
+        tx_hash: B256::repeat_byte(0x78),
+        from: Default::default(),
+        first_log_index: 0,
+        logs: (0..=risex_dapp::ROWS_KEPT)
+            .map(|_| Log {
+                address: PM,
+                data: unknown.clone(),
+            })
+            .collect(),
+    });
+    log_dir_of(dir.path(), blocks);
+    let report = replay(
+        dir.path(),
+        5,
+        tracked(),
+        no_implementations(),
+        PM,
+        grids((5, 6)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stops.len(), 1);
+    assert_eq!(report.stops[0].block, 112);
+    assert!(report.stops[0].cause.starts_with("a log of perps_manager"));
+}
+
 // About 3 s of wall time: `confirm_grid` retries the refused call with its real backoff (200, 400, 800 and 1,600 ms),
 // on a blocking thread. `start_paused` does not drive it: the paused clock is advanced only when the runtime idles,
 // and the test hangs.

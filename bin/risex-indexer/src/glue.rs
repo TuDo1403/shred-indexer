@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use tracing::{info, warn};
 
 use crate::{
-    block_causes::{push_tracked_undecodable, push_unknown_upgrades, undecodable_logs},
+    block_causes::{push_tracked_undecodable, push_unknown_upgrades, undecodable_in},
     grid::confirm_grid,
     monitor::MonitorOptions,
     plugins,
@@ -294,28 +294,8 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
     /// not list, new reducer errors, and grids of new markets the order book does not confirm.
     async fn causes(&self, sealed: &Risex, block: &Block, since: Since) -> Vec<Stopped> {
         let mut causes = Vec::new();
-        // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the
-        // block, and the rows of this block's are the newest ones. It keeps only the most recent
-        // `ROWS_KEPT` of every emitter's: when this block alone overflowed them, a tracked one may be gone,
-        // and the block's own logs are read again.
-        let rows = &sealed.undecodable_rows;
-        let added = sealed.undecodable - since.undecodable;
-        let undecodable = if added as usize <= rows.len() {
-            rows.iter()
-                .skip(rows.len() - added as usize)
-                .map(|row| {
-                    (
-                        row.block,
-                        row.tx_index,
-                        row.tx,
-                        row.address,
-                        row.error.clone(),
-                    )
-                })
-                .collect()
-        } else {
-            undecodable_logs(block)
-        };
+        // The logs of tracked contracts that did not decode: the reducer set them aside when it applied the block.
+        let undecodable = undecodable_in(block, &sealed.undecodable_rows);
         let tracked_undecodable = push_tracked_undecodable(&self.tracked, undecodable, &mut causes);
         push_unknown_upgrades(&self.tracked, &self.versions, block, &mut causes);
         // The rows of this block's errors are the newest ones.

@@ -46,9 +46,9 @@ fn the_check_sees_every_replayed_block_in_order() {
     let mut seen = Vec::new();
     let report = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |state: &State, block: &Block| {
-            // The state handed over is the one after the block.
-            assert_eq!(state.now(), block.timestamp);
+        .fill_snapshots_with(10, &mut |risex: &Risex, block: &Block| {
+            // The reducer handed over is the one after the block.
+            assert_eq!(risex.state.now(), block.timestamp);
             seen.push(block.number);
             CheckVerdict::Ok
         })
@@ -63,7 +63,7 @@ fn a_failed_check_records_a_stop_and_writes_nothing_past_it() {
     let dir = two_ranges();
     let report = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| {
             if block.number == 125 {
                 CheckVerdict::Stop("market 7 grid".to_owned())
             } else {
@@ -103,7 +103,7 @@ fn an_aborted_check_ends_the_fill_and_records_no_stop() {
     let dir = two_ranges();
     let error = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| {
             if block.number == 125 {
                 CheckVerdict::Abort("node down".to_owned())
             } else {
@@ -124,7 +124,7 @@ fn an_aborted_check_ends_the_fill_and_records_no_stop() {
     let mut seen = Vec::new();
     let report = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| {
             seen.push(block.number);
             CheckVerdict::Ok
         })
@@ -144,7 +144,7 @@ fn an_abort_carries_the_stops_its_fill_recorded_before_it() {
     let dir = two_ranges();
     let error = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| match block.number {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| match block.number {
             125 => CheckVerdict::Stop("market 7 grid".to_owned()),
             175 => CheckVerdict::Abort("node down".to_owned()),
             _ => CheckVerdict::Ok,
@@ -182,7 +182,7 @@ fn a_reducer_error_does_the_same() {
     add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     let report = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, _: &Block| CheckVerdict::Ok)
+        .fill_snapshots_with(10, &mut |_: &Risex, _: &Block| CheckVerdict::Ok)
         .unwrap();
     assert_eq!(report.stops.len(), 1);
     assert_eq!(report.stops[0].block, 125);
@@ -196,7 +196,7 @@ fn fill_snapshots_is_unchanged() {
     assert_eq!(open(a.path()).unwrap().fill_snapshots(10).unwrap(), 6);
     open(b.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, _: &Block| CheckVerdict::Ok)
+        .fill_snapshots_with(10, &mut |_: &Risex, _: &Block| CheckVerdict::Ok)
         .unwrap();
     // The same snapshot files either way; only the checked fill leaves its marker.
     assert_eq!(snapshot_names(a.path()), snapshot_names(b.path()));
@@ -218,7 +218,7 @@ fn an_unchecked_snapshot_does_not_shorten_a_checked_fill() {
     let mut seen = Vec::new();
     let report = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| {
             seen.push(block.number);
             CheckVerdict::Ok
         })
@@ -233,7 +233,7 @@ fn a_checked_fill_resumes_where_it_stopped() {
     let dir = history(101, 160);
     let first = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| {
             if block.number == 137 {
                 CheckVerdict::Stop("x".to_owned())
             } else {
@@ -247,7 +247,7 @@ fn a_checked_fill_resumes_where_it_stopped() {
     let mut seen = Vec::new();
     let second = open(dir.path())
         .unwrap()
-        .fill_snapshots_with(10, &mut |_: &State, block: &Block| {
+        .fill_snapshots_with(10, &mut |_: &Risex, block: &Block| {
             seen.push(block.number);
             CheckVerdict::Ok
         })

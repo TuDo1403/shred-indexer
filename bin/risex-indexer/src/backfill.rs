@@ -23,6 +23,7 @@ use rise_history::{CheckVerdict, Stop};
 use rise_log::{LoggedBlock, Reader, write_segment};
 use rise_source::{Block, SourceError};
 use risex_abi::{Event, RisexEvents::RisexEventsEvents};
+use risex_dapp::Risex;
 use risex_index::ranges::subtract;
 use serde::Serialize;
 use tracing::{info, warn};
@@ -354,10 +355,10 @@ where
     // The replay is blocking work that waits on the node now and then, so it runs off the async threads.
     let (filled, markets_confirmed) = tokio::task::spawn_blocking(move || {
         let mut confirmed = 0u64;
-        let mut check = |state: &risex_state::state::State, block: &Block| -> CheckVerdict {
+        let mut check = |risex: &Risex, block: &Block| -> CheckVerdict {
             // What the block shows alone, by the tests the live run applies, and of its causes the one of the earliest
             // transaction, as the live run records it.
-            if let Some(cause) = of_block(&tracked, &versions, block)
+            if let Some(cause) = of_block(&tracked, &versions, block, &risex.undecodable_rows)
                 .into_iter()
                 .min_by_key(|c| c.tx_index)
             {
@@ -374,7 +375,7 @@ where
                 };
                 // As the live loop does: the grid the state holds, which is what a reducer that saw
                 // the event keeps, against what the order book stores.
-                let Some(market) = state.market(opened.marketId) else {
+                let Some(market) = risex.state.market(opened.marketId) else {
                     continue;
                 };
                 let grid = (market.step_size, market.step_price);

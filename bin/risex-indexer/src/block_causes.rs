@@ -6,6 +6,8 @@
 //! checked after them, so the cause recorded for such a block can still differ. The other two causes (a reducer
 //! error, an unconfirmed grid) are not here: they need the state or the node.
 
+use std::collections::VecDeque;
+
 use alloy::{
     primitives::{Address, B256},
     sol_types::SolEvent,
@@ -14,12 +16,19 @@ use rise_engine::stopped::Stopped;
 use rise_source::Block;
 use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
+use risex_dapp::{ROWS_KEPT, UndecodableRow};
 
 /// What `block` shows by itself, in the order the live run finds it: undecodable logs of tracked contracts, then
-/// upgrades to an implementation the versions file does not list. What the replay of the log reads a block for.
-pub(crate) fn of_block(tracked: &Emitters, versions: &Versions, block: &Block) -> Vec<Stopped> {
+/// upgrades to an implementation the versions file does not list. What the replay of the log reads a block for;
+/// `rows` are the undecodable rows of the reducer that applied it.
+pub(crate) fn of_block(
+    tracked: &Emitters,
+    versions: &Versions,
+    block: &Block,
+    rows: &VecDeque<UndecodableRow>,
+) -> Vec<Stopped> {
     let mut causes = Vec::new();
-    push_tracked_undecodable(tracked, undecodable_logs(block), &mut causes);
+    push_tracked_undecodable(tracked, undecodable_in(block, rows), &mut causes);
     push_unknown_upgrades(tracked, versions, block, &mut causes);
     causes
 }
@@ -28,8 +37,37 @@ pub(crate) fn of_block(tracked: &Emitters, versions: &Versions, block: &Block) -
 /// complaint.
 pub(crate) type UndecodableLog = (u64, u32, B256, Address, String);
 
+/// The logs of `block`, of any emitter, that do not decode, as the reducer that applied it set them aside in `rows`
+/// (the most recent [`ROWS_KEPT`] of every block's, so a block's own are the newest ones): no log is decoded again.
+/// When the block's own fill the rows, older ones of the block may have been dropped, and its logs are read again.
+pub(crate) fn undecodable_in(
+    block: &Block,
+    rows: &VecDeque<UndecodableRow>,
+) -> Vec<UndecodableLog> {
+    let ours = rows
+        .iter()
+        .rev()
+        .take_while(|row| row.block == block.number)
+        .count();
+    if ours >= ROWS_KEPT {
+        return undecodable_logs(block);
+    }
+    rows.iter()
+        .skip(rows.len() - ours)
+        .map(|row| {
+            (
+                row.block,
+                row.tx_index,
+                row.tx,
+                row.address,
+                row.error.clone(),
+            )
+        })
+        .collect()
+}
+
 /// The logs of `block`, of any emitter, that do not decode.
-pub(crate) fn undecodable_logs(block: &Block) -> Vec<UndecodableLog> {
+fn undecodable_logs(block: &Block) -> Vec<UndecodableLog> {
     let mut undecodable = Vec::new();
     for tx in &block.txs {
         for log in &tx.logs {

@@ -22,8 +22,8 @@ pub enum CheckVerdict {
     Abort(String),
 }
 
-/// The check of a checked fill: called with the state after a block and the block.
-type Check<'a, S> = dyn FnMut(&S, &Block) -> CheckVerdict + 'a;
+/// The check of a checked fill: called with the reducer after a block and the block.
+type Check<'a, D> = dyn FnMut(&D, &Block) -> CheckVerdict + 'a;
 
 /// What a fill did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -49,7 +49,7 @@ impl<D: Dapp> History<D> {
         errors.into_iter().next().map_or(Ok(report.written), Err)
     }
 
-    /// Like [`Self::fill_snapshots`], and calls `check` with the state after each block applied from the log,
+    /// Like [`Self::fill_snapshots`], and calls `check` with the reducer after each block applied from the log,
     /// the whole of every range and never a block skipped because a snapshot covers it. A reducer error, or
     /// `CheckVerdict::Stop(cause)` from `check`, records a stop at that block, writes nothing at or past it in that
     /// range and goes on to the next range; the stops are in the report. `CheckVerdict::Abort` ends the fill with
@@ -65,7 +65,7 @@ impl<D: Dapp> History<D> {
     pub fn fill_snapshots_with(
         &self,
         every: u64,
-        check: &mut Check<'_, D::State>,
+        check: &mut Check<'_, D>,
     ) -> Result<FillReport, HistoryError> {
         self.fill(every, Some(check)).map(|(report, _)| report)
     }
@@ -75,7 +75,7 @@ impl<D: Dapp> History<D> {
     fn fill(
         &self,
         every: u64,
-        mut check: Option<&mut Check<'_, D::State>>,
+        mut check: Option<&mut Check<'_, D>>,
     ) -> Result<(FillReport, Vec<HistoryError>), HistoryError> {
         let mut report = FillReport::default();
         let mut errors = Vec::new();
@@ -126,7 +126,7 @@ impl<D: Dapp> History<D> {
                 } else {
                     match check
                         .as_mut()
-                        .map_or(CheckVerdict::Ok, |check| check(reducer.state(), &block))
+                        .map_or(CheckVerdict::Ok, |check| check(&reducer, &block))
                     {
                         CheckVerdict::Ok => None,
                         CheckVerdict::Stop(cause) => Some(cause),

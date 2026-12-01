@@ -455,9 +455,11 @@ stops on SIGTERM or Ctrl-C and exits 0.
 Resident memory is about the cache, plus `--heavy` times one segment's decompression and decoding (several hundred
 MB each), plus the open segment's blocks, decoded when a request first needs them (a page that reaches into the open
 segment, an address the index has no registration for, or a hash the sealed segments do not hold) and kept, then read on from
-where they stopped when the segment has grown, plus the index reader: about 70 MB beside a store the builder has flushed,
-292 to 675 MB at the peak of an open of a store a builder pass left half-way (`docs/audit/2026-11-index-store.md`, section
-10), and the old and the new reader both until a reopen swaps them. Size `--heavy` and `--cache-mb` to the host
+where they stopped when the segment has grown, plus the index reader. Its open, measured as the peak resident set of a
+`risex-audit index account` lookup (the whole process, so the reader's share is less), was about 70 MB beside a store the
+builder had flushed and up to about 675 MB beside one a pass left half-way (292 to 548 MB with the committed writer, 675
+MB with a 64 MB cap candidate; `docs/audit/2026-11-index-store.md`, section 10); a live reopen's peak was not measured, and
+the old and the new reader live together from a reopen until the swap. Size `--heavy` and `--cache-mb` to the host
 (`docs/audit/2026-11-account-history.md` has the measured figures).
 
 One request per endpoint (ids are a user id or an address; amounts above 2^53 are decimal strings):

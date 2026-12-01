@@ -92,7 +92,7 @@ enum Command {
     /// state engine. Listens on 127.0.0.1:8080 by default; stops on SIGTERM or Ctrl-C.
     Api(risex_indexer::api::ApiArgs),
     /// The service: resumes from the latest state by itself, imports the chain's state into an empty data
-    /// directory, keeps the index and (when asked) the account history beside the run, and stays up, parked,
+    /// directory, keeps (when asked) the index and the account history beside the run, and stays up, parked,
     /// after a stop on a cause. Configured from environment variables (`serve --help`).
     Serve(serve_cmd::ServeArgs),
     /// Run plugins over a past range of the recorded log, with no chain: the state before `--from` from the

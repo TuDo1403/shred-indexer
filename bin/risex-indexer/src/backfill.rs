@@ -328,8 +328,9 @@ pub struct ReplayReport {
 }
 
 /// The entries of `opened` (the reducer's record of the markets it created, `Risex::opened`) that `block` made: the
-/// newest ones, whose transaction is in the block. A market listed again creates nothing and has no entry. The reducer
-/// of a range is new, so a range's entries before its first block are not another range's.
+/// newest ones, whose transaction is in the block. A market listed again creates nothing and has no entry. The match
+/// is exact because a transaction is in one block only, so no earlier block's entry has a transaction in this one; the
+/// reducer of a range is new, which only bounds the list to the range's own entries.
 fn opened_in<'a>(block: &Block, opened: &'a [(u16, u32, B256)]) -> &'a [(u16, u32, B256)] {
     let ours = opened
         .iter()

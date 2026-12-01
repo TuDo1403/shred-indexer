@@ -29,10 +29,10 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
 - **A request sees one set of files; the index is shared.** `Source::refresh` catches the index up: a reader to reopen opens under
   the shared read lock, and the write lock only swaps it in or catches it up in place, all a request waits for (a retried one,
   `Source::retrying`, may run or await a reopen). A read guard holds the reader still (no catch-up, no swap), so `stored::read`
-  sees one state. The refresh then swaps in a new log reader, `History` and stops; a request keeps its `View`, takes the lock per
+  sees one state. The refresh swaps in a new log reader, `History` and stops whole; a request keeps its `View`, takes the lock per
   call and may read an index newer than that `View`. The index only grows between refreshes; after a drop, a request planned under
-  the old coverage is `Internal` and asked again once on a new set (as is one whose open segment was sealed; an error neither
-  explains is returned as is, as is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees none lost).
+  the old coverage is `Internal` and asked again once on a new set (as is one whose open segment sealed; an error neither explains
+  is returned as is, as is a drop under a set loaded with empty `acct` coverage: `Set::behind` sees none lost).
 - **Absence is proven only inside coverage.** A hash the covered ranges do not hold is `NotFound { covered }`;
   an address no registration resolves is `NotFound { pending }`.
 - **A page repeats nothing and skips nothing**, also from the tail into the index and when the open segment seals between pages.
@@ -57,4 +57,4 @@ bookkeeping, a `secondary-<pid>-<n>` directory RocksDB keeps in `index/`, which 
   market has no book (a view lists every such market as a leg) or where the account has no record (only a replay tells an empty
   account from an unknown one). A block with no state is `NotCovered` listing the ranges that have state.
 - A transaction's logs are those the log keeps (the tracked contracts'). Tests: `tests/source.rs`, `tests/tail.rs` (when
-  the open segment is read) and `tests/cache.rs`.
+  the open segment is read), `tests/requests.rs` (a malformed request is refused before any work) and `tests/cache.rs`.

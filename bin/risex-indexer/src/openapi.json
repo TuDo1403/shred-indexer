@@ -30,7 +30,7 @@
         "parameters": [
           { "name": "id", "in": "path", "required": true, "description": "a user id (decimal, from 1) or an address (0x and 40 hex digits)", "schema": { "type": "string" } },
           { "name": "cursor", "in": "query", "description": "block:tx; the page starts strictly after it in the order asked for", "schema": { "type": "string" } },
-          { "name": "limit", "in": "query", "description": "default 50, clamped to the maximum (500) and said so", "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "description": "default 50 (`--page-default`), clamped to the maximum (500, `--page-max`) and said so", "schema": { "type": "integer" } },
           { "name": "order", "in": "query", "description": "desc (default) or asc", "schema": { "type": "string", "enum": ["desc", "asc"] } },
           { "name": "from_block", "in": "query", "description": "only blocks from here; absent, the log's first block; the whole range must be covered", "schema": { "type": "integer" } },
           { "name": "to_block", "in": "query", "description": "only blocks up to here; absent, the log's head; the whole range must be covered", "schema": { "type": "integer" } }

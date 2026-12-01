@@ -415,8 +415,8 @@ async fn a_continued_run_with_no_cause_writes_its_snapshots() {
     assert_eq!(header.block, START + 2);
 }
 
-/// Two runs on one snapshot path, or one log directory, would share a temporary file and the open segment:
-/// the second is refused while the first holds its locks, and not after.
+/// Two runs on one snapshot path would rename their states over each other, and on one log directory they would
+/// share the open segment: the second is refused while the first holds its locks, and not after.
 #[test]
 fn a_second_run_on_the_same_files_is_refused() {
     let dir = tempfile::tempdir().unwrap();

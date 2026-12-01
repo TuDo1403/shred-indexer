@@ -195,7 +195,7 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
         // At once, not after the writes below: what the channel still holds is never applied, and the
         // pending side ends at its next item.
         drop(from);
-        // Before the last write: the two would share the temporary file.
+        // Before the last write: one at a time, so that an older state never renames over a newer one.
         if let Some(write) = self.writing.take() {
             reap(
                 write,

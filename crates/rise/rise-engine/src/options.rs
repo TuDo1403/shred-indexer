@@ -27,7 +27,7 @@ use crate::{
 pub struct RunPaths {
     /// Where the sealed state is written as a snapshot at the end.
     pub out_snapshot: PathBuf,
-    /// Directory for `errors.jsonl` and `inexact.jsonl` of the sealed side.
+    /// Directory for the dapp's rows and the engine's `report.json`.
     pub out: PathBuf,
     /// The event log directory, when the run keeps one: history snapshots are written there, and the stop
     /// when the run ends itself.
@@ -36,8 +36,8 @@ pub struct RunPaths {
 
 impl RunPaths {
     /// Takes the locks a run writes under: the log directory's (its open segment has one writer) and the
-    /// snapshot's own (its temporary file is shared). Held until the result is dropped; a second run on the
-    /// same files is refused, and a lock a dead process held is not one.
+    /// snapshot's own (a second run would rename its states over this one's). Held until the result is dropped;
+    /// a second run on the same files is refused, and a lock a dead process held is not one.
     pub fn lock(&self) -> eyre::Result<Vec<rise_store::FileLock>> {
         // The plugins' consumers open their output here before the run writes anything: a first start must not fail on it.
         std::fs::create_dir_all(&self.out)

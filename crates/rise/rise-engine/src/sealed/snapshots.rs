@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// The full set the sealed side writes beside one feed's ring: the feed, how many sealed blocks since the last
-/// write began, and the write in flight (one at a time for a ring: they share the temporary file).
+/// write began, and the write in flight (one at a time for a ring: an older set never renames over a newer).
 pub(super) struct FeedFull<D: Dapp> {
     feed: FullFeed<D>,
     since: u64,
@@ -117,8 +117,8 @@ impl<D: Dapp, G: Glue<D>> SealedSide<'_, D, G> {
             && self.since_snapshot >= self.options.snapshot_every
             && !self.condemned
         {
-            // One write at a time: they share the temporary file. A write still running is not waited
-            // for, the next block tries again.
+            // One write at a time, so that an older state never renames over a newer one. A write still
+            // running is not waited for, the next block tries again.
             if self
                 .writing
                 .as_ref()

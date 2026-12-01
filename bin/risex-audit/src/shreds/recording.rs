@@ -15,6 +15,18 @@ use super::FRAMES;
 /// A connection that sends nothing for this long ends the recording.
 const SILENCE: Duration = Duration::from_secs(10);
 
+/// How a recording ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ended {
+    /// `--seconds` passed.
+    Seconds,
+    /// The stream closed first.
+    Closed,
+    /// No frame arrived for `SILENCE`, first.
+    Silent,
+}
+
 /// Arguments of `shreds record`.
 #[derive(Debug, clap::Args)]
 pub struct RecordArgs {
@@ -36,11 +48,22 @@ pub struct RecordReport {
     pub frames: u64,
     /// Bytes of those frames.
     pub bytes: u64,
+    /// Whole seconds the recording lasted.
+    pub seconds: u64,
+    /// How it ended. Only `seconds` is a recording of what was asked for.
+    pub ended: Ended,
     /// The block of the first shred numbered 0: the first block recorded whole. A snapshot of the block
     /// before it is the start of `check`.
     pub first_whole_block: Option<u64>,
     /// The last `(block, shred)` seen.
     pub last: Option<(u64, u32)>,
+}
+
+impl RecordReport {
+    /// Whether the command exits non-zero: the recording ended before `--seconds`.
+    pub fn failed(&self) -> bool {
+        self.ended != Ended::Seconds
+    }
 }
 
 /// `(block, shred index)` of a shred frame, `None` for any other frame.
@@ -70,13 +93,28 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
     let mut report = RecordReport {
         frames: 0,
         bytes: 0,
+        seconds: 0,
+        ended: Ended::Seconds,
         first_whole_block: None,
         last: None,
     };
-    let end = Instant::now() + Duration::from_secs(args.seconds);
+    let start = Instant::now();
+    let end = start + Duration::from_secs(args.seconds);
     while Instant::now() < end {
-        let Ok(Some(msg)) = tokio::time::timeout(SILENCE, ws.next()).await else {
-            break;
+        // A wait does not run past `end`: a stream that is quiet at the very end has recorded what was asked.
+        let wait = (end - Instant::now()).min(SILENCE);
+        let msg = match tokio::time::timeout(wait, ws.next()).await {
+            Ok(Some(msg)) => msg,
+            Ok(None) => {
+                report.ended = Ended::Closed;
+                break;
+            }
+            Err(_) => {
+                if wait == SILENCE {
+                    report.ended = Ended::Silent;
+                }
+                break;
+            }
         };
         let Message::Text(text) = msg? else { continue };
         if let Some(at) = position(&text) {
@@ -90,5 +128,19 @@ pub async fn record(args: RecordArgs) -> eyre::Result<RecordReport> {
         report.bytes += text.len() as u64;
     }
     file.flush()?;
+    report.seconds = start.elapsed().as_secs();
+    match report.ended {
+        Ended::Seconds => {}
+        Ended::Closed => eprintln!(
+            "shreds record: the stream closed after {} s of {} s",
+            report.seconds, args.seconds
+        ),
+        Ended::Silent => eprintln!(
+            "shreds record: the stream was silent for {} s after {} s of {} s",
+            SILENCE.as_secs(),
+            report.seconds,
+            args.seconds
+        ),
+    }
     Ok(report)
 }

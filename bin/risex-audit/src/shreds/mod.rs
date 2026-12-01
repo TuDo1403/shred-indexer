@@ -19,7 +19,7 @@ mod checking;
 mod recording;
 
 pub use checking::{CheckArgs, CheckReport, Checker, DiffRow, check};
-pub use recording::{RecordArgs, RecordReport, record};
+pub use recording::{Ended, RecordArgs, RecordReport, record};
 
 /// The file `record` writes and `check` reads, inside the frames directory.
 const FRAMES: &str = "frames.jsonl";
@@ -27,7 +27,8 @@ const FRAMES: &str = "frames.jsonl";
 /// The `shreds` subcommands.
 #[derive(Debug, clap::Subcommand)]
 pub enum ShredsCommand {
-    /// Record the stream's frames in arrival order.
+    /// Record the stream's frames in arrival order; exits with 1, after writing what it recorded, when the stream
+    /// closes or sends nothing for 10 s before `--seconds` is up.
     Record(RecordArgs),
     /// Apply recorded shreds to a snapshot and compare their storage words with the reducer's fields; exits
     /// with 1 when a word differs or a changed field is not listed, and when part of the recording was left

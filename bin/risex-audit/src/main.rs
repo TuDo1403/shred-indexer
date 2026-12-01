@@ -104,11 +104,9 @@ async fn main() -> eyre::Result<()> {
         }
         Command::Shreds(command) => match command {
             ShredsCommand::Record(args) => {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&shreds::record(args).await?)?
-                );
-                Ok(true)
+                let report = shreds::record(args).await?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                Ok(!report.failed())
             }
             ShredsCommand::Check(args) => {
                 let report = shreds::check(&args)?;

@@ -25,6 +25,8 @@ use crate::{
 
 mod fetch;
 mod report;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use fetch::block_in_time;
 pub use fetch::{FETCH_TIMEOUT, FetchStats, fetch};

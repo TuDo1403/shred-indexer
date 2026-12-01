@@ -13,10 +13,13 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// How a run ended, and so the process exit code it asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
-    /// The run proved what it is for: no cause, pending equal to sealed, shreds sealed blocks to the end.
+    /// The run proved what it is for: no cause, stopped on or gone past, pending equal to sealed, shreds sealed
+    /// blocks to the end.
     Proved,
-    /// Anything else that is not a stop on a cause or an unfinished drain: a reducer error was recorded, pending
-    /// differed from the sealed state, the run stopped while still catching up, or the shred stream was lost.
+    /// Anything else that is not a stop on a cause or an unfinished drain: a reducer error was recorded, a cause
+    /// was gone past (`--on-error continue`), pending differed from the sealed state, the run stopped while still
+    /// catching up, the shred stream was lost or fewer than half of the blocks after catch-up sealed from shreds,
+    /// or a plugin's output did not reach its consumer.
     Unproven,
     /// The run ended itself on a cause and wrote no state.
     Cause,

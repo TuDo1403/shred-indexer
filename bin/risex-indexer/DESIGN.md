@@ -10,7 +10,7 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 
 | Command | What it does | Exit |
 |---|---|---|
-| `run` | Catch up, follow shreds, check, log, snapshot; plugins and the feed on request | 0 when `RunReport::ok`; 2 stopped on a cause, no state written; 3 the drain left blocks unsealed; 1 otherwise |
+| `run` | Catch up, follow shreds, check, log, snapshot; plugins and the feed on request | 0 when `RunReport::ok` (never after a cause gone past, `--on-error continue`: `report.condemned`); 2 stopped on a cause, no state written; 3 the drain left blocks unsealed; 1 otherwise |
 | `serve` | `run` as a service, configured by environment variables (`docs/operations.md`) | 0 on SIGTERM; a stop on a cause parks the process |
 | `follow` | A digest as the state, every seal checked against the shreds | 1 if pending ever differed |
 | `replay` | Plugins over a past range of the log from the state history holds before `--from`; writes only under `--out` | 1 if an output did not reach its consumer |

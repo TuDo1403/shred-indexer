@@ -74,8 +74,10 @@ enum Command {
     /// a second one ends the wait for unsealed blocks. Prints a JSON report. Exits 2, without writing the
     /// state, when the sealed state could no longer be trusted (see `--on-error`); 3 when blocks pending
     /// held had not sealed at the end (the state written is the last sealed one); 1 if errors were
-    /// recorded, pending differed from the sealed state at the end, the run stopped before a block
-    /// sealed from shreds, or the shred stream was lost.
+    /// recorded, the run went on past a cause (`--on-error continue`), pending differed from the sealed
+    /// state at the end, the run stopped before a block sealed from shreds, fewer than half of the blocks
+    /// after catch-up sealed from shreds, the shred stream was lost, or a plugin's output did not reach
+    /// its consumer.
     Run(RunArgs),
     /// Fill the event log from an archive node, newest gap first, as whole sealed segments. Never touches
     /// `open.rxl`. Prints a JSON report. Exits 1 if a segment could not be fetched.
@@ -120,12 +122,13 @@ struct RunArgs {
     /// Where the sealed state is written as a snapshot at the end.
     #[arg(long)]
     out_snapshot: PathBuf,
-    /// Directory for `errors.jsonl` and `inexact.jsonl`.
+    /// Directory for `errors.jsonl`, `inexact.jsonl` and `report.json`.
     #[arg(long)]
     out: PathBuf,
-    /// What a reducer error on the sealed state, an undecodable log of a tracked contract or an
-    /// unconfirmed grid of a new market does: `stop` ends the run with exit code 2 and writes no
-    /// snapshot, `continue` records it and goes on.
+    /// What a reducer error on the sealed state, an undecodable log of a tracked contract, an upgrade of a
+    /// tracked proxy to an implementation the versions file does not list or an unconfirmed grid of a new
+    /// market does: `stop` ends the run with exit code 2 and writes no snapshot, `continue` records it and
+    /// goes on, writing no snapshot from the first cause on and never exiting 0 (`condemned` in the report).
     #[arg(long, value_enum, default_value_t)]
     on_error: OnErrorArg,
     /// Also write the sealed state to `--out-snapshot` every this many sealed blocks while running, so

@@ -57,11 +57,13 @@ enum Command {
     /// the state the reducer builds from their events.
     #[command(subcommand)]
     Shreds(ShredsCommand),
-    /// Replay recorded blocks against the order-book mirror and compare it with storage and the views;
-    /// exits with 1 when anything differs or a listed book was not held to the end.
+    /// Replay recorded blocks against the order-book mirror and compare it with storage and the views; exits
+    /// with 1 when anything differs, a transaction has a reducer error or a missing slot, a book was dropped
+    /// or a mark failed, a listed book was not held to the end, or no margin number was compared.
     Replay(ReplayArgs),
     /// Compare the views computed from a snapshot with the contract's views at its block; exits with 1
-    /// when a number differs, one was skipped as unknown, an account has no address, or nothing was compared.
+    /// when a number differs, one was skipped as unknown (a market with no book, or one that cannot be
+    /// projected, included), an account has no address, or nothing was compared.
     Views(ViewsArgs),
     /// Check the `@sol` citations against a contracts checkout: at the pinned revision every citation
     /// must equal the lock; at another revision exits with 1 when a cited item changed or is gone.

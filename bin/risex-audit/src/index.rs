@@ -24,7 +24,7 @@ pub enum IndexCommand {
     /// the queries; exits 1 on any difference. It does not compare `inex`; `index history` compares the history tables.
     Check(CheckArgs),
     /// Compares the stored account and market changes with the state engine's replay at sampled points; exits
-    /// 1 on any difference.
+    /// 1 on any difference, or when nothing was compared.
     History(HistoryArgs),
 }
 

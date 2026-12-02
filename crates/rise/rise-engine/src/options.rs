@@ -188,10 +188,11 @@ pub type ReportOf<D, G> = RunReport<<G as Glue<D>>::Report>;
 
 impl<R: Sound> RunReport<R> {
     /// Whether the run proved what it is for: nothing made the sealed state untrustworthy (a cause that
-    /// stopped the run or that it went on past, whichever cause a dapp names, or a reducer error), pending
-    /// equal to sealed at the end, and catch-up finished, so that blocks were sealed from shreds, still
-    /// were at the end, and were for at least half of the blocks after catch-up. A run stopped while
-    /// still catching up applied receipts only.
+    /// stopped the run or that it went on past, whichever cause a dapp names, or a reducer error), no block
+    /// left unsealed by the drain (`unsealed`), pending equal to sealed at the end, every plugin's output
+    /// reached its consumer (the host is healthy), and catch-up finished, so that blocks were sealed from
+    /// shreds, still were at the end, and were for at least half of the blocks after catch-up. A run stopped
+    /// while still catching up applied receipts only.
     pub fn ok(&self) -> bool {
         self.stopped_on.is_none()
             && self.condemned.is_none()

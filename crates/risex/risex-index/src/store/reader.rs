@@ -64,12 +64,17 @@ fn open_secondary(primary: &Path, own: &Path) -> Result<DB, IndexError> {
     Ok(db?)
 }
 
-/// The names of the writer's table files, sorted.
+/// The names of the writer's table files, sorted. An entry that cannot be read is the disk's error: a list that
+/// lacks a file the writer has would hide the flush or compaction that made it, and the reader would go on reading
+/// what it had replayed over what the writer wrote.
 fn table_files(dir: &Path) -> Result<Vec<std::ffi::OsString>, IndexError> {
-    let mut files: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.file_name()))
-        .filter(|n| n.to_str().is_some_and(|n| n.ends_with(".sst")))
-        .collect();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let name = entry?.file_name();
+        if name.to_str().is_some_and(|n| n.ends_with(".sst")) {
+            files.push(name);
+        }
+    }
     files.sort();
     Ok(files)
 }

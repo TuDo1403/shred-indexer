@@ -542,7 +542,20 @@ fn index_inexact(
     pass: &mut Pass<'_>,
     report: &mut BuildReport,
 ) -> Result<(), InexactError> {
-    if pass.seen.is_empty() || !rise_history::anchors_dir(log).is_dir() {
+    if pass.seen.is_empty() {
+        return Ok(());
+    }
+    // A log with no anchors directory has no state to replay from. Any other error of looking at it is the disk's, and
+    // fails the pass (the build says so and goes on with the other tables) instead of skipping it, silently, at every
+    // pass.
+    let anchors = rise_history::anchors_dir(log);
+    let found = anchors.try_exists().map_err(|error| {
+        IndexError::Io(std::io::Error::new(
+            error.kind(),
+            format!("{}: {error}", anchors.display()),
+        ))
+    })?;
+    if !found {
         return Ok(());
     }
     // The history takes a copy of the pass's listing: no second look at the directory, and no head read. Its
@@ -730,6 +743,35 @@ mod tests {
     use risex_state::reduce::Inexact;
 
     use super::*;
+
+    /// An anchors directory that cannot be looked at (a link to itself) is the disk's error, which the build says and
+    /// goes on from; it is not a log with no anchors, which skips the pass without a word.
+    #[test]
+    fn an_anchors_directory_that_cannot_be_looked_at_fails_the_inexact_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path();
+        std::fs::create_dir(log.join(rise_log::SEGMENTS_DIR)).unwrap();
+        let index = Index::open(&log.join(crate::INDEX_DIR)).unwrap();
+        let (reader, stop) = (Reader::open(log).unwrap(), AtomicBool::new(false));
+        let mut pass = Pass {
+            stop: &stop,
+            seen: vec![(1, 1)],
+            reader: &reader,
+            latest: None,
+            progress: &mut |_| {},
+        };
+        let run =
+            |pass: &mut Pass<'_>| index_inexact(&index, log, pass, &mut BuildReport::default());
+        run(&mut pass).expect("no anchors directory: nothing to replay");
+        let anchors = rise_history::anchors_dir(log);
+        std::os::unix::fs::symlink(&anchors, &anchors).unwrap();
+        let error = run(&mut pass).unwrap_err();
+        assert!(
+            matches!(error, InexactError::Index(IndexError::Io(_))),
+            "{error}"
+        );
+        assert!(error.to_string().contains("anchors"), "{error}");
+    }
 
     /// Whatever reason the replay reports is the one stored for the position and read back: the reducer's tests
     /// produce each reason, and this follows a report of each through the write the replay makes.

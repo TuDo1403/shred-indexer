@@ -183,12 +183,15 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
             "shreds record: no shred was recorded (`shreds check` refuses a recording that holds none)"
         );
     }
-    if report.unparsed != 0 || report.unreadable != 0 {
-        eprintln!(
-            "shreds record: {} line(s) not JSON and {} line(s) that did not read as a shred \
-             (`shreds check` refuses a recording that holds either)",
-            report.unparsed, report.unreadable
-        );
+    for (count, what) in [
+        (report.unparsed, "not JSON"),
+        (report.unreadable, "that did not read as a shred"),
+    ] {
+        if count != 0 {
+            eprintln!(
+                "shreds record: {count} line(s) {what} (`shreds check` refuses a recording that holds one)"
+            );
+        }
     }
     Ok(report)
 }

@@ -167,6 +167,7 @@ fn a_frame_that_does_not_read_as_a_shred_is_counted_and_exits_1() {
         "{}",
         run.stderr
     );
+    assert!(!run.stderr.contains("not JSON"), "{}", run.stderr);
     assert_eq!(run.frames, format!("{UNREADABLE}\n"));
 }
 
@@ -189,6 +190,8 @@ fn a_text_frame_that_is_not_json_is_counted_and_exits_1() {
     assert_eq!(run.report["unparsed"], 1);
     assert_eq!(run.report["unreadable"], 0);
     assert!(run.stderr.contains("1 line(s) not JSON"), "{}", run.stderr);
+    // The count that is 0 is not named.
+    assert!(!run.stderr.contains("read as a shred"), "{}", run.stderr);
     assert_eq!(run.frames, "ping\n");
 }
 

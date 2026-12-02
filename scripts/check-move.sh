@@ -9,8 +9,9 @@
 #
 # Compared: every line of every `*.rs` under `crates/` and `bin/`, leading and trailing whitespace stripped,
 # blank lines and `use` statements and `mod name;` declarations left out (whole statements, so a `use` list that `cargo fmt`
-# wraps differently after a move is not a difference). Lines are counted, not ordered: a moved function
-# passes, a function whose body changed by one token does not.
+# wraps differently after a move is not a difference). A `mod name {` line is a declaration too, and one bare `}` of the same
+# file is left out for each: a module moved out of an inline block to a file of its own leaves exactly those two lines
+# behind. Lines are counted, not ordered: a moved function passes, a function whose body changed by one token does not.
 set -euo pipefail
 
 # Prints "<file><TAB><normalised line>" for every compared line at <ref>.
@@ -22,6 +23,8 @@ lines_at() {
             skipping { if ($0 ~ /;$/) skipping = 0; next }
             /^$/ { next }
             /^(pub(\([a-z]+\))? +)?mod [A-Za-z0-9_]+;/ { next }
+            /^(pub(\([a-z]+\))? +)?mod [A-Za-z0-9_]+ \{$/ { owed++; next }
+            /^\}$/ && owed { owed--; next }
             /^(pub(\([a-z]+\))? +)?use / { if ($0 !~ /;/) skipping = 1; next }
             { print file "\t" $0 }'
     done < <(git ls-tree -r --name-only "$ref" -- crates bin | grep -E '\.rs$' || true)
@@ -128,12 +131,25 @@ RS
     grep -q 'a + b' "$dir/out.txt" && grep -q 'a - b' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
     grep -q 'crates/b/src/lib.rs' "$dir/out.txt" || { echo "self-test: the output does not name the file" >&2; failed=1; }
 
-    # An inline module is code, not a declaration: a change inside it is seen.
+    # An inline module's body is code, not a declaration: a change inside it is seen.
     git reset -q --hard "$base"
     printf 'mod tests {\n    fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/inline.rs && git add . && git commit -qm "chore: inline module"
     base=$(git rev-parse HEAD)
     printf 'mod tests {\n    fn f() {\n        let x = 99;\n    }\n}\n' >crates/a/src/inline.rs && git commit -qam "refactor: changes the module"
     expect bad "a change inside an inline module"
+
+    # A module moved out of an inline block to a file of its own: its opener and closer are the only lines left behind.
+    git reset -q --hard "$origin"
+    printf 'mod inner {\n    pub fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/outer.rs && git add . && git commit -qm "chore: module"
+    base=$(git rev-parse HEAD)
+    mkdir crates/a/src/outer
+    printf 'mod inner;\n' >crates/a/src/outer.rs
+    printf 'pub fn f() {\n    let x = 1;\n}\n' >crates/a/src/outer/inner.rs && git add . && git commit -qm "refactor: module to a file"
+    expect ok "a module moved to a file of its own"
+    sed -i.bak 's/x = 1/x = 99/' crates/a/src/outer/inner.rs && rm crates/a/src/outer/inner.rs.bak
+    git commit -qam "refactor: module to a file, and change it"
+    expect bad "a module moved to a file with one token changed"
+    grep -q 'x = 99' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
 
     # A declared move among other commits: only that commit is checked, and only against its parent.
     git reset -q --hard "$origin"

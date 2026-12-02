@@ -15,7 +15,7 @@ nothing. `Emitters::load` and `Versions::load` each read one file; every other m
 | `src/versions.rs` | `Version`, `Versions`: lookup by block, `split` of a range at the boundaries, a segment's `Meta`, the expected proxy implementations |
 | `tests/versions.rs`, `fits.rs` | Both rules, over inline text and over the shipped `config/` files; what `fits` names |
 
-Uses `risex-state` for `Contracts` and `rise-log` for `Meta`; the layout and import crates and both binaries use it.
+Uses `risex-state` for `Contracts` and `State` (for `fits`) and `rise-log` for `Meta`; the layout and import crates and both binaries use it.
 
 ## Invariants
 
@@ -53,7 +53,7 @@ Uses `risex-state` for `Contracts` and `rise-log` for `Meta`; the layout and imp
   whose layout is not the loaded one. The v0.1.31 layout reads v0.1.30 because the one storage change is padding.
 - **Token decimals and balance slots are configuration**, because no event carries the decimals and no layout
   file holds a token's storage. A token listed on chain and not in `[tokens]` needs a config release and a state
-  imported under it (`Emitters::fits`; a start refuses another), or the run stops with `UnknownTokenDecimals`.
+  imported under it (`Emitters::fits`; a start refuses another; `log/open.rxl` is sealed first), or the run stops with `UnknownTokenDecimals`.
 - **A `[[version]]` entry refuses unknown keys; the emitters file does not.**
 - **The addresses are not checked against the chain.** `config/mainnet.toml` records how each was read, and marks
   `fallback_oracle` as inferred, not confirmed by a getter. The range before v0.1.30 is labelled `pre-v0.1.30`

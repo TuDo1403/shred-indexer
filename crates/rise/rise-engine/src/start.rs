@@ -114,8 +114,9 @@ fn open_history<D: Dapp>(
 /// stop the run, since the run's own state is as exact as before and only history lacks a starting value.
 /// Nothing replays through a stop.
 ///
-/// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another
-/// label is not replayed. `import` says how the dapp's state is imported (` with ...`, or empty), for the message that says there is none.
+/// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another label is not
+/// replayed. `import` says how the dapp's state is imported (` with ...`, or empty), for the message that says there is
+/// none.
 pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,

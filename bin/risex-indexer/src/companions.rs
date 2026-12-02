@@ -32,10 +32,10 @@ pub struct Builder {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the
-/// writer has opened the log ([`rise_log::is_log`]) there is nothing to index, and the store is not opened:
-/// `Index::open` makes `<log>/index` and its parents (`RocksDB` creates the directory), which only
-/// `DataDir::is_empty`'s exemption for the index directory tolerates in a data directory a start still calls empty.
+/// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the writer
+/// has opened the log ([`rise_log::is_log`]; one it cannot look at is let through, for the pass to say what the disk
+/// said) there is nothing to index and the store is not opened: `Index::open` makes `<log>/index` and its parents,
+/// which only `DataDir::is_empty`'s exemption tolerates in a data directory a start still calls empty.
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,
@@ -230,7 +230,11 @@ async fn open_when_ready(
         || ready(log),
         move || Source::open(&dir, limits.clone()).map_err(|error| error.to_string()),
         |error| {
-            warn!(%error, "the history service cannot open the log yet; retrying, up to {} s apart", LONGEST_WAIT.as_secs());
+            warn!(
+                %error,
+                "the history service cannot open the log yet; retrying, up to {} s apart",
+                LONGEST_WAIT.as_secs()
+            );
         },
         &mut stopped,
     )

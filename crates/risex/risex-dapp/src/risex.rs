@@ -44,8 +44,8 @@ pub struct InexactRow {
     pub reason: Inexact,
 }
 
-/// One log that did not decode, of whatever emitter: the reducer keeps a row for each, and the reader decides which
-/// count (`Emitters::ours` in the indexer).
+/// One log that did not decode, of whatever emitter: the reducer makes a row for each (the newest [`ROWS_KEPT`] are
+/// kept), and the reader decides which count (`Emitters::ours` in the indexer).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndecodableRow {
     /// Block of the transaction.
@@ -61,8 +61,8 @@ pub struct UndecodableRow {
     pub error: String,
 }
 
-/// How many of the most recent error rows, of the undecodable rows and of the inexact rows, a [`Risex`] keeps. The counts go
-/// on: a process that runs for weeks must not grow with what it reports.
+/// How many of the most recent error rows, of the undecodable rows and of the inexact rows, a [`Risex`] keeps. The
+/// counts go on: a process that runs for weeks must not grow with what it reports.
 pub const ROWS_KEPT: usize = 1_000;
 
 /// Appends `row`, dropping the oldest once [`ROWS_KEPT`] are held.

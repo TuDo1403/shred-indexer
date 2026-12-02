@@ -78,8 +78,13 @@ impl Index {
     /// Whether `dir` holds what `RocksDB` writes at the start of creating a store, by one stat and nothing opened or
     /// read. It is true from then on, so [`Self::open_read_only`] can still fail while the writer finishes creating
     /// the store (its manifest and its tables), or when the store is damaged: a caller that waits for one retries it.
-    pub fn exists(dir: &Path) -> bool {
-        dir.join(IDENTITY).is_file()
+    /// `Ok(false)` when nothing is found there; any other error of looking is the disk's, and is never "no store yet".
+    pub fn exists(dir: &Path) -> std::io::Result<bool> {
+        match std::fs::metadata(dir.join(IDENTITY)) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Opens the store in `dir` for reading only, beside a writer in this or another process. The store must

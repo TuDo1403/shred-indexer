@@ -441,11 +441,22 @@ fn a_reader_does_not_log_each_catch_up() {
 #[test]
 fn a_directory_is_an_index_once_a_writer_has_created_it() {
     let dir = tempfile::tempdir().expect("tempdir");
-    assert!(!Index::exists(dir.path()));
+    assert!(!Index::exists(dir.path()).expect("nothing found is no error"));
     Index::open_read_only(dir.path()).expect_err("no store yet");
     let _writer = Index::open(dir.path()).expect("open");
-    assert!(Index::exists(dir.path()));
+    assert!(Index::exists(dir.path()).expect("looked at"));
     Index::open_read_only(dir.path()).expect("a reader opens it");
+}
+
+/// A directory that cannot be looked at is the disk's error, not "no store yet": a caller that waits for a store
+/// would wait for ever without a word.
+#[test]
+fn a_directory_that_cannot_be_looked_at_is_an_error_and_not_no_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A link to itself: looking at `IDENTITY` fails with ELOOP, which is not "not found".
+    std::os::unix::fs::symlink("IDENTITY", dir.path().join("IDENTITY")).expect("link");
+    let error = Index::exists(dir.path()).expect_err("an error of looking");
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
 }
 
 /// The tables that have a coverage are named as their column families, which `TABLES` lists: the names the

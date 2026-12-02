@@ -258,9 +258,10 @@ async fn open_when_ready(
 /// `Source::open` does, needs: a look before `RocksDB` has written `IDENTITY` finds a directory that is not one yet,
 /// and one later in the creation says yes and the open fails once, which the retry handles. The writer must have opened
 /// the log ([`openable`]), as the builder waits for that too: the run does it after an import that takes minutes, and a
-/// service opened before it would find no log (the log it holds may still have no block).
+/// service opened before it would find no log (the log it holds may still have no block). An index that cannot be
+/// looked at is let through as a log is, for the open to say what the disk said.
 fn ready(log: &Path) -> bool {
-    Index::exists(&log.join(INDEX_DIR)) && openable(log)
+    Index::exists(&log.join(INDEX_DIR)).unwrap_or(true) && openable(log)
 }
 
 /// The wait after a failed open starts at this and doubles up to [`LONGEST_WAIT`]; the wait for a log that is not
@@ -374,6 +375,23 @@ mod tests {
         // A link to itself: looking at `segments` fails with ELOOP, which is not "not found".
         std::os::unix::fs::symlink(SEGMENTS_DIR, log.join(SEGMENTS_DIR)).unwrap();
         assert!(ready(log), "a directory that cannot be looked at");
+    }
+
+    /// The same for the index: a store that cannot be looked at is let through, and one not found is not ready.
+    #[test]
+    fn an_index_that_cannot_be_looked_at_is_not_no_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path();
+        std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
+        assert!(!ready(log), "no index directory");
+        // A link to itself: looking at `index/IDENTITY` fails with ELOOP, which is not "not found".
+        std::os::unix::fs::symlink(INDEX_DIR, log.join(INDEX_DIR)).unwrap();
+        assert!(ready(log), "an index that cannot be looked at");
+        // The log's own error still decides when the index is fine.
+        std::fs::remove_file(log.join(INDEX_DIR)).unwrap();
+        std::fs::remove_dir(log.join(SEGMENTS_DIR)).unwrap();
+        std::os::unix::fs::symlink(INDEX_DIR, log.join(INDEX_DIR)).unwrap();
+        assert!(!ready(log), "no segments: not yet, whatever the index says");
     }
 
     /// What `retry_open` reports, as the test reads it.

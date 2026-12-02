@@ -82,3 +82,21 @@ async fn run_starts_only_from_a_state_imported_under_its_config() {
         "{error:#}"
     );
 }
+
+/// A replay runs the monitor as a run with no flags does (`plugins::for_replay`): the shards and the wake filter
+/// `run`'s flags default to are the figures the replay reads from their owners.
+#[test]
+fn run_defaults_the_shards_and_the_wake_filter_to_what_the_replay_reads() {
+    use risex_indexer::monitor::{DEFAULT_SHARDS, DEFAULT_WAKE};
+    let Command::Run(args) = Cli::try_parse_from(
+        "x run --config c --ws ws://x --rpc http://x --snapshot s --out-snapshot s --out o"
+            .split(' '),
+    )
+    .unwrap()
+    .command
+    else {
+        panic!("not `run`")
+    };
+    assert_eq!(args.shards, DEFAULT_SHARDS as u64);
+    assert_eq!(!args.monitor_no_wake, DEFAULT_WAKE);
+}

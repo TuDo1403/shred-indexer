@@ -21,7 +21,7 @@ use risex_limits::Limits;
 use risex_risk::Risk;
 use risex_stale::Stale;
 
-use crate::monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
+use crate::monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
 
 /// Makes a plugin's slot for a run. `options` is what followed `name:` in its `--plugin`, as typed, which its
 /// `options` accepted. `risk` is the run's flags that are risk's, `None` when risk is off: only risk reads them.
@@ -258,13 +258,13 @@ pub fn plugins(
     }))
 }
 
-/// The plugins of a replay, each as a run with no flags has it: risk is one worker, batches of 32 and the wake
-/// filter on, as `run`'s flags default, and no feed. What a plugin writes it writes under `out`, as its live run
-/// writes it: risk's changes are the lines of `out/verdicts.jsonl`.
+/// The plugins of a replay, each as a run with no flags has it: risk is [`DEFAULT_SHARDS`] shards, batches of 32 and
+/// the wake filter on ([`DEFAULT_WAKE`]), as `run`'s flags default, and no feed. What a plugin writes it writes under
+/// `out`, as its live run writes it: risk's changes are the lines of `out/verdicts.jsonl`.
 pub fn for_replay(given: &[String], out: &Path) -> eyre::Result<Plugins<Risex>> {
     let risk = MonitorOptions {
-        shards: 1,
-        wake: true,
+        shards: DEFAULT_SHARDS,
+        wake: DEFAULT_WAKE,
         queue: MONITOR_QUEUE,
         shard_queue: SHARD_QUEUE,
         batch: BATCH,

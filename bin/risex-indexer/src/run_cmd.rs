@@ -27,7 +27,7 @@ use risex_config::{Emitters, Versions};
 use risex_indexer::{
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
-    monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
+    monitor::{DEFAULT_SHARDS, MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
     node::RpcNode,
     start::{Start, locate},
 };
@@ -110,7 +110,7 @@ pub(crate) struct RunArgs {
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse_live)]
     pub(crate) plugin: Vec<String>,
     /// With `--monitor`, how many shards the accounts are split into.
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
+    #[arg(long, default_value_t = DEFAULT_SHARDS as u64, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) shards: u64,
     /// `K/N`: follow only the route keys with `key % N == K` (an account's registry index, for risk); run one
     /// process for each K to scale out. A market's values and what is for every worker are followed whole. `0/1`
@@ -307,7 +307,7 @@ pub(crate) async fn live_run(
     };
     let risk = args.risk();
     let monitor = risk.then(|| MonitorOptions {
-        shards: usize::try_from(args.shards).unwrap_or(1),
+        shards: usize::try_from(args.shards).unwrap_or(DEFAULT_SHARDS),
         wake: !args.monitor_no_wake,
         queue: usize::try_from(args.monitor_queue).unwrap_or(MONITOR_QUEUE),
         shard_queue: SHARD_QUEUE,

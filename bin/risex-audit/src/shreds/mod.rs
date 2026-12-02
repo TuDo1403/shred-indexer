@@ -16,6 +16,7 @@
 //! `slots_not_attributed`, so what is not covered shows.
 
 mod checking;
+mod frame;
 mod recording;
 
 pub use checking::{CheckArgs, CheckReport, DiffRow, check};
@@ -28,7 +29,8 @@ const FRAMES: &str = "frames.jsonl";
 #[derive(Debug, clap::Subcommand)]
 pub enum ShredsCommand {
     /// Record the stream's frames in arrival order; exits with 1, after writing what it recorded, when the stream
-    /// closes, fails or sends no text frame for 10 s before `--seconds` is up.
+    /// closes, fails or sends no text frame for 10 s before `--seconds` is up, and when a frame did not read as a
+    /// shred.
     Record(RecordArgs),
     /// Apply recorded shreds to a snapshot and compare their storage words with the reducer's fields; exits
     /// with 1 when a word differs or a changed field is not listed, and when part of the recording was left

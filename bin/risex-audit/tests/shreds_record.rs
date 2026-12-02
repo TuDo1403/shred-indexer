@@ -16,7 +16,11 @@ use std::{
 use tokio_tungstenite::tungstenite::{Message, WebSocket, accept};
 
 /// One shred frame, as the node sends it.
-const FRAME: &str = r#"{"params":{"result":{"blockNumber":1,"shredIdx":0}}}"#;
+const FRAME: &str = r#"{"params":{"result":{"blockNumber":1,"blockTimestamp":2,"shredIdx":0}}}"#;
+
+/// A frame with a `params.result` that does not read as a shred (it has no timestamp): `check` refuses a recording
+/// that holds one.
+const UNREADABLE: &str = r#"{"params":{"result":{"blockNumber":1,"shredIdx":0}}}"#;
 
 /// What the command did: its exit code, the report it printed, its stderr and the frames it wrote.
 struct Run {
@@ -140,6 +144,29 @@ fn a_stream_that_lasts_to_the_end_exits_0() {
     assert_took_about(&run, 1);
     assert_eq!(run.frames.lines().count() as u64, run.report["frames"]);
     assert!(run.report["frames"].as_u64().unwrap() > 1);
+    assert_eq!(run.report["first_whole_block"], 1);
+    assert_eq!(run.report["unreadable"], 0);
+}
+
+/// A frame that is JSON with a `params.result` that does not read as a shred is written all the same, and counted:
+/// `check` refuses a recording that holds one, so the recording is not a clean one and the command exits 1, though it
+/// lasted to `--seconds`.
+#[test]
+fn a_frame_that_does_not_read_as_a_shred_is_counted_and_exits_1() {
+    let run = record(1, |mut ws| {
+        ws.send(Message::text(UNREADABLE)).unwrap();
+        while ws.read().is_ok() {}
+    });
+    assert_eq!(run.code, Some(1), "{}", run.report);
+    assert_eq!(run.report["ended"], "seconds");
+    assert_eq!(run.report["unreadable"], 1);
+    assert_eq!(run.report["first_whole_block"], serde_json::Value::Null);
+    assert!(
+        run.stderr.contains("1 frame(s) did not read as a shred"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.frames, format!("{UNREADABLE}\n"));
 }
 
 /// A stream that sends nothing is silent only once the recorder's `SILENCE` has passed: before `--seconds` is up it

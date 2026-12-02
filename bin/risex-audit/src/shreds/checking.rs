@@ -6,7 +6,7 @@ use std::{
 use alloy::primitives::{Address, B256, U256};
 use eyre::{WrapErr, ensure};
 use rise_order::{Apply, tx_logs};
-use rise_source::shred::{Frame, RawStorage, ShredRaw};
+use rise_source::shred::{RawStorage, ShredRaw};
 use risex_abi::{Event, decode};
 use risex_config::Emitters;
 use risex_dapp::{Exact, Risex, shred_words};
@@ -25,7 +25,10 @@ use risex_layout::layout::Layout;
 use risex_layout::locate::{Location, Step, extract, locate};
 use risex_layout::roots::Roots;
 
-use super::FRAMES;
+use super::{
+    FRAMES,
+    frame::{Line, classify},
+};
 
 /// Arguments of `shreds check`.
 #[derive(Debug, clap::Args)]
@@ -571,21 +574,18 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
     let mut started = false;
     for (n, line) in text.lines().enumerate() {
         // The frame as the live stream reads it, so the shred and its words are read by the same decoder.
-        let shred = match serde_json::from_str::<Frame<ShredRaw<'_>>>(line) {
-            Ok(frame) if !frame.error => frame.params.result,
-            Ok(_) => continue,
-            Err(error) => match serde_json::from_str::<serde_json::Value>(line) {
-                Err(_) => {
-                    checker.report.unparsed += u64::from(Some(n) != cut_line);
-                    continue;
-                }
-                // The subscription's answer and the like: JSON, and no shred.
-                Ok(value) if value.pointer("/params/result").is_none() => continue,
-                Ok(_) => {
-                    return Err(error)
-                        .wrap_err_with(|| format!("line {}: a shred that does not read", n + 1));
-                }
-            },
+        let shred = match classify(line) {
+            Line::Shred(shred) => shred,
+            // The subscription's answer and the like: JSON, and no shred.
+            Line::Skip => continue,
+            Line::NotJson => {
+                checker.report.unparsed += u64::from(Some(n) != cut_line);
+                continue;
+            }
+            Line::Unreadable(error) => {
+                return Err(error)
+                    .wrap_err_with(|| format!("line {}: a shred that does not read", n + 1));
+            }
         };
         if !started {
             // The first shred applied is the first of the block after the snapshot's.
@@ -604,9 +604,9 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
 
 /// The block of the last shred frame of `text`, read as `apply_frames` reads a frame.
 fn last_block(text: &str) -> Option<u64> {
-    text.lines().rev().find_map(|line| {
-        let frame = serde_json::from_str::<Frame<ShredRaw<'_>>>(line).ok()?;
-        (!frame.error).then_some(frame.params.result.block_number)
+    text.lines().rev().find_map(|line| match classify(line) {
+        Line::Shred(shred) => Some(shred.block_number),
+        _ => None,
     })
 }
 

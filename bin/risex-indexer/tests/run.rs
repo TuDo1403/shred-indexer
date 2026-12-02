@@ -658,26 +658,31 @@ async fn an_undecodable_log_of_a_collateral_token_does_not_stop_the_run() {
     let dir = tempfile::tempdir().unwrap();
     let mut blocks = blocks(2);
     blocks[1].txs = vec![unknown_event(TOKEN)];
-    let tracked = risex_config::Emitters::parse(&format!(
-        "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{}\"\n\
-         usdc_e = \"{TOKEN}\"\n[tokens]\n\"{TOKEN}\" = 6",
-        common::PM
-    ))
-    .unwrap();
+    let report = run_with_token(dir.path(), blocks).await;
+    assert_eq!(report.stopped_on, None);
+    assert!(report.ok());
+}
+
+/// A run over `blocks` with [`common::tracked_with_token`] and a versions file that lists no implementation.
+async fn run_with_token(dir: &Path, blocks: Vec<Block>) -> RunReport {
     let glue = RisexGlue::new(
         Grids::new(Err("no market was opened".to_owned())),
-        tracked,
+        common::tracked_with_token(),
         common::no_implementations(),
     );
-    let report = run_with_glue(
-        dir.path(),
-        blocks.clone(),
-        shreds(&blocks),
-        &options(),
-        glue,
-    )
-    .await
-    .unwrap();
+    run_with_glue(dir, blocks.clone(), shreds(&blocks), &options(), glue)
+        .await
+        .unwrap()
+}
+
+/// A collateral token behind a proxy upgrades its own implementation, and `Upgraded` decodes with the ABI: no
+/// stop. The versions file lists none for it, as the import's check skips it ([`risex_config::Emitters::ours`]).
+#[tokio::test(start_paused = true)]
+async fn an_upgrade_of_a_collateral_token_does_not_stop_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks(2);
+    blocks[1].txs = vec![upgraded(TOKEN, Address::with_last_byte(1))];
+    let report = run_with_token(dir.path(), blocks).await;
     assert_eq!(report.stopped_on, None);
     assert!(report.ok());
 }

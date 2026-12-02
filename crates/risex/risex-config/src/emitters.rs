@@ -124,10 +124,20 @@ impl Emitters {
         })
     }
 
-    /// Whether `address` is a collateral token of the `[tokens]` table. Its contract is not one of ours: a log it
-    /// emits that does not decode is not a reason to stop, as it is for the contracts the reducer implements.
+    /// Whether `address` is a collateral token of the `[tokens]` table. What that means for a log or an
+    /// implementation is [`Self::ours`]'s rule.
     pub fn is_token(&self, address: &Address) -> bool {
         self.tokens.contains_key(address)
+    }
+
+    /// The name of `address` when it is one of RISEx's own contracts: a named emitter that is not a collateral
+    /// token of `[tokens]`. The one rule for what counts against a run: a log of ours that does not decode, and
+    /// an implementation of ours that `versions.toml` does not list, are reasons to stop. A token's contract is
+    /// its issuer's, tracked for its transfers alone: it emits events the reducer has no use for (a mint, a burn)
+    /// and upgrades its own implementation, of which `versions.toml` lists none. The live run, the replay, `scan`,
+    /// the import's check and the audit all read this, so none keeps a copy of the rule.
+    pub fn ours(&self, address: &Address) -> Option<&str> {
+        self.name(address).filter(|_| !self.is_token(address))
     }
 
     /// Each collateral token of `[tokens]` with its ERC-20 decimals: no event carries them.

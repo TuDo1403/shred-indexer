@@ -212,6 +212,12 @@ fn the_mainnet_config_tracks_the_limit_keeper_and_the_collateral_token() {
     // The token is told from the contracts the reducer implements by the `[tokens]` table.
     assert!(emitters.is_token(&token));
     assert!(!emitters.is_token(&keeper));
+    // Only the keeper is one of ours: a log or an implementation counts for it, not for the token or a stranger.
+    assert_eq!(emitters.ours(&keeper), Some("collateral_limit_keeper"));
+    assert_eq!(
+        (emitters.ours(&token), emitters.ours(&Address::ZERO)),
+        (None, None)
+    );
     // The keeper is a proxy: its upgrade to the v0.1.31 implementation is expected, an unlisted one is not.
     let versions = Versions::load(Path::new("../../../config/versions.toml"), &emitters).unwrap();
     let to = |implementation: &str| implementation.parse::<Address>().unwrap();

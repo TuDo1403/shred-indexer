@@ -146,6 +146,16 @@ pub fn tracked() -> Emitters {
     .unwrap()
 }
 
+/// [`tracked`] and [`TOKEN`], a collateral token of the `[tokens]` table (which `versions.toml` lists no
+/// implementation for).
+pub fn tracked_with_token() -> Emitters {
+    Emitters::parse(&format!(
+        "chain_id = 4153\n[emitters]\ncollateral_manager = \"{CM}\"\nperps_manager = \"{PM}\"\n\
+         usdc_e = \"{TOKEN}\"\n[tokens]\n\"{TOKEN}\" = 6"
+    ))
+    .unwrap()
+}
+
 /// The glue of a run that reads the chain through `node`: [`tracked`] contracts, [`no_implementations`], no
 /// monitor and no exact settling.
 pub fn glue<B>(node: B) -> RisexGlue<B> {

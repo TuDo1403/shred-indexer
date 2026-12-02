@@ -78,7 +78,7 @@ fn log_dir_of(dir: &Path, blocks: Vec<Block>) {
     let meta = Meta {
         chain_id: 4153,
         contracts: "v0.1.30".into(),
-        tracked: vec![CM, PM, STRANGER],
+        tracked: vec![CM, PM, STRANGER, TOKEN],
     };
     let mut open = OpenSegment::open(dir, &meta).unwrap();
     for block in blocks {
@@ -303,6 +303,33 @@ async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block()
     .await
     .unwrap();
     assert!(listed.stops.is_empty());
+}
+
+/// A collateral token's `Upgraded` that decodes, to an implementation the versions file does not list, is no stop in
+/// the replay, as in the live run: the versions file lists none for a token ([`risex_config::Emitters::ours`]).
+#[tokio::test]
+async fn an_upgrade_of_a_collateral_token_does_not_stop_the_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let upgraded = Upgraded {
+        implementation: Address::with_last_byte(9),
+    };
+    let mut blocks = blocks();
+    blocks[12].txs.push(TxLogs {
+        tx_index: 1,
+        ..tx(0x71, TOKEN, upgraded.encode_log_data())
+    });
+    log_dir_of(dir.path(), blocks);
+    let report = replay(
+        dir.path(),
+        5,
+        common::tracked_with_token(),
+        no_implementations(),
+        grids((5, 6)),
+    )
+    .await
+    .unwrap();
+    assert!(report.stops.is_empty(), "{:?}", report.stops);
+    assert_eq!(report.blocks_replayed, 20);
 }
 
 /// A log of a tracked contract that no event of the ABI decodes stops the replay at its block, as it stops the live

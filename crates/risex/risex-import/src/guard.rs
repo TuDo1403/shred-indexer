@@ -66,10 +66,9 @@ pub(crate) fn check_implementations(
 ) -> eyre::Result<()> {
     for proxy in emitters.addresses() {
         // A collateral token is not a contract of ours, and Circle's proxy keeps its implementation elsewhere.
-        if emitters.is_token(&proxy) {
+        let Some(name) = emitters.ours(&proxy) else {
             continue;
-        }
-        let name = emitters.name(&proxy).unwrap_or("an unnamed emitter");
+        };
         let word = storage.words(proxy, &[IMPLEMENTATION_SLOT])?;
         let word = word
             .first()

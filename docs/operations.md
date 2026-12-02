@@ -340,7 +340,8 @@ another chain's). Copy `example.env` to `deploy/env/<name>.env` and fill it in.
 A log of a tracked contract that does not decode, or an `Upgraded` log of a tracked proxy to an implementation
 `config/versions.toml` does not list for that block (`contracts upgraded at block N: <name> now runs <address>, which
 config/versions.toml does not list`; an upgrade that adds no event gives only this one), stops the run on a cause
-(exit 2). To follow an upgrade:
+(exit 2). A collateral token of `[tokens]` is its issuer's contract, not ours: its undecodable logs and its own
+upgrade stop nothing (`Emitters::ours`). To follow an upgrade:
 regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh <contracts> ["<tag> (<short hash>)"]`)
 and the roots (`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
 `config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at

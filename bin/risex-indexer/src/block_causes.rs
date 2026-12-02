@@ -83,7 +83,8 @@ fn undecodable_logs(block: &Block) -> Vec<UndecodableLog> {
     undecodable
 }
 
-/// Pushes a cause for each of `undecodable` that a tracked contract emitted, and returns how many.
+/// Pushes a cause for each of `undecodable` that one of our contracts emitted ([`Emitters::ours`]), and returns
+/// how many.
 fn push_tracked_undecodable(
     tracked: &Emitters,
     undecodable: Vec<UndecodableLog>,
@@ -91,11 +92,7 @@ fn push_tracked_undecodable(
 ) -> u64 {
     let mut found = 0;
     for (block, tx_index, tx_hash, address, error) in undecodable {
-        // A token emits events the reducer has no use for (a mint, a burn); only its transfers matter.
-        if tracked.is_token(&address) {
-            continue;
-        }
-        let Some(name) = tracked.name(&address) else {
+        let Some(name) = tracked.ours(&address) else {
             continue;
         };
         found += 1;
@@ -109,9 +106,9 @@ fn push_tracked_undecodable(
     found
 }
 
-/// Pushes the `Upgraded` logs in `block` of tracked proxies to an implementation the versions file does not list
-/// for that block, as causes: the new code may emit what the reducer does not know. Checked on the sealed
-/// side only; the pending side never looks.
+/// Pushes the `Upgraded` logs in `block` of our proxies ([`Emitters::ours`]: not a collateral token's) to an
+/// implementation the versions file does not list for that block, as causes: the new code may emit what the
+/// reducer does not know. Checked on the sealed side only; the pending side never looks.
 fn push_unknown_upgrades(
     tracked: &Emitters,
     versions: &Versions,
@@ -123,10 +120,10 @@ fn push_unknown_upgrades(
             if log.topics().first() != Some(&Upgraded::SIGNATURE_HASH) {
                 continue;
             }
-            let Some(name) = tracked.name(&log.address) else {
+            let Some(name) = tracked.ours(&log.address) else {
                 continue;
             };
-            // One that does not decode is already a cause in `causes`.
+            // One that does not decode is already a cause in `causes`: every emitter `ours` names is read there.
             let Ok(Event::Risex(RisexEventsEvents::Upgraded(e))) = risex_abi::decode(log) else {
                 continue;
             };

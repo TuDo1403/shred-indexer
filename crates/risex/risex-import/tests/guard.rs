@@ -31,12 +31,10 @@ fn inputs() -> (Emitters, Versions, Layout) {
 fn proxies(emitters: &Emitters, versions: &Versions, block: u64) -> MapStorage {
     let listed = &versions.at(block).unwrap().implementations;
     let mut map = MapStorage::default();
-    for proxy in emitters
-        .addresses()
-        .into_iter()
-        .filter(|p| !emitters.is_token(p))
-    {
-        let name = emitters.name(&proxy).unwrap();
+    for proxy in emitters.addresses() {
+        let Some(name) = emitters.ours(&proxy) else {
+            continue;
+        };
         map.0.insert(
             (proxy, IMPLEMENTATION_SLOT),
             U256::from_be_slice(listed[name][0].as_slice()),

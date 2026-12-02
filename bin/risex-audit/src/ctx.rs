@@ -73,17 +73,16 @@ pub(crate) const fn listened(c: &Contracts) -> [Address; 9] {
 }
 
 /// Whether a log of `address` that does not decode is a finding: one of the nine contracts the reducer acts
-/// on, or, when the config is at hand, any emitter it names except a token, which emits events the reducer
-/// has no use for (a mint, a burn). With the live config that is the live run's rule; without it, the nine
-/// alone miss only the emitters whose events the reducer does not apply (a router). The union means a config
-/// that does not match the snapshot can widen the rule but never empty it.
+/// on, or, when the config is at hand, any contract of ours it names ([`Emitters::ours`]). With the live config
+/// that is the live run's rule; without it, the nine alone miss only the emitters whose events the reducer does
+/// not apply (a router). The union means a config that does not match the snapshot can widen the rule but never
+/// empty it.
 pub(crate) fn is_finding(
     contracts: &Contracts,
     emitters: Option<&Emitters>,
     address: &Address,
 ) -> bool {
-    listened(contracts).contains(address)
-        || emitters.is_some_and(|e| e.name(address).is_some() && !e.is_token(address))
+    listened(contracts).contains(address) || emitters.is_some_and(|e| e.ours(address).is_some())
 }
 
 /// The arguments the commands that read the contracts' storage share: what is tracked, where its fields

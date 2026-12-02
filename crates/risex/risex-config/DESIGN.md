@@ -33,11 +33,11 @@ Uses `risex-state` for `Contracts` and `State` (for `fits`) and `rise-log` for `
 
 ## Decisions and limits
 
-- **`contracts()` is the one lookup by name the callers share**, and a config missing one of the nine
-  (`perps_manager`, `orders_manager`, `collateral_manager`, `collateral_limit_keeper`, `fee_manager`,
-  `funding`, `account_registry`, `oracle`, `stork`) is `MissingEmitter` naming it. The other names in the
-  file (`authorization`, `router`, `fallback_oracle`, `usdc_e`) are tracked by address only, so a misspelt
-  one is not an error here.
+- **`contracts()` is the lookup by name the callers share**, and a config missing one of the nine (`perps_manager`,
+  `orders_manager`, `collateral_manager`, `collateral_limit_keeper`, `fee_manager`, `funding`, `account_registry`,
+  `oracle`, `stork`) is `MissingEmitter` naming it. The other names in the file (`authorization`, `router`,
+  `fallback_oracle`, `usdc_e`) are tracked by address only, so a misspelt one is not an error here. `fits` keeps its own
+  list of the nine names, for its messages, tied by `a_state_imported_under_a_config_fits_it`.
 - **The map is keyed by address; lookup by name is a scan.** The per-log lookup is by address.
 - **A boundary exists only where the tracked list changes or a reducer could exist**, because the event log
   stores raw logs. The shipped file has three entries (`pre-v0.1.30`, `v0.1.30`, `v0.1.31`), not one per

@@ -150,8 +150,8 @@ struct RunArgs {
     /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
     #[arg(long)]
     log: Option<PathBuf>,
-    /// The contract versions file: the log's header comes from its newest entry, and an upgrade of a tracked
-    /// proxy to an implementation it does not list stops the run.
+    /// The contract versions file: the log's header comes from its newest entry, and an upgrade of a proxy of
+    /// ours to an implementation it does not list stops the run.
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
     /// Blocks in each sealed segment of the log.

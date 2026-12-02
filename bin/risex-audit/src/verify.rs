@@ -349,7 +349,7 @@ pub fn verify_tx(
             }
         }
     };
-    // A log of a tracked contract that does not decode is not applied: the transaction is not checked.
+    // A log of a contract of ours that does not decode is not applied: the transaction is not checked.
     let undecodable: Vec<String> = logs
         .iter()
         .filter(|log| is_finding(&ctx.contracts, Some(ctx.emitters), &log.address))

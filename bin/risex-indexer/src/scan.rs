@@ -177,8 +177,9 @@ impl Source {
     }
 }
 
-/// Runs the `scan` command: decodes every log of a range of blocks and reports the buckets. Exits 1 when a tracked
-/// log did not decode, or when the source ran out before `--to`: the coverage is then printed, of a shorter range.
+/// Runs the `scan` command: decodes every log of a range of blocks and reports the buckets. Exits 1 when a log
+/// of a contract of ours did not decode, or when the source ran out before `--to`: the coverage is then printed, of a
+/// shorter range.
 pub async fn scan(args: ScanArgs) -> eyre::Result<ExitCode> {
     if args.from > args.to {
         bail!("--from {} is after --to {}", args.from, args.to);

@@ -97,13 +97,11 @@ impl DataDir {
         if !from.exists() || to.exists() {
             return Ok(());
         }
-        // The copy goes to a temporary name: a truncated one must not be taken for the state kept.
-        std::fs::hard_link(&from, &to).or_else(|_| {
-            let mut tmp = to.clone().into_os_string();
-            tmp.push(".tmp");
-            std::fs::copy(&from, &tmp)?;
-            std::fs::rename(&tmp, &to)
-        })
+        // The link shares a file that is only ever replaced by a rename, never rewritten, so it is whole. The copy goes
+        // through `write_atomic`, whole or not at all and on disk before the rename: a file left at `to` by a death or
+        // a power loss mid-copy would be taken for the state kept (`to.exists()` above) and never replaced.
+        std::fs::hard_link(&from, &to)
+            .or_else(|_| rise_store::write_atomic(&to, &std::fs::read(&from)?))
     }
 }
 

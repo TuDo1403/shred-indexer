@@ -8,10 +8,10 @@
 //! to read again.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     fmt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 use alloy::primitives::keccak256;
@@ -529,43 +529,90 @@ struct Sources<'a> {
 }
 
 impl Sources<'_> {
-    /// `git show <rev>:<file>`; a dependency git does not track is read from disk, but only while the
-    /// revision's `remappings.txt` still names its directory: after a bump the old copy is still on disk.
-    fn get(&mut self, file: &str) -> Option<&str> {
-        self.files
-            .entry(file.to_owned())
-            .or_insert_with(|| {
-                git(self.contracts, &["show", &format!("{}:{file}", self.rev)]).or_else(|| {
-                    let dir = file.strip_prefix("dependencies/")?.split('/').next()?;
-                    let remappings = git(
-                        self.contracts,
-                        &["show", &format!("{}:remappings.txt", self.rev)],
-                    )?;
-                    remappings
-                        .lines()
-                        .any(|line| {
-                            line.split('=')
-                                .nth(1)
-                                .is_some_and(|to| to.starts_with(&format!("dependencies/{dir}/")))
-                        })
-                        .then(|| std::fs::read_to_string(self.contracts.join(file)).ok())
-                        .flatten()
-                })
-            })
-            .as_deref()
+    /// The file at the revision, `None` when there is none there; an error when it could not be told.
+    fn get(&mut self, file: &str) -> eyre::Result<Option<&str>> {
+        let text = match self.files.entry(file.to_owned()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(read(self.contracts, self.rev, file)?),
+        };
+        Ok(text.as_deref())
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+/// `git show <rev>:<file>`; a dependency git does not track is read from disk, but only while the revision's
+/// `remappings.txt` still names its directory: after a bump the old copy is still on disk.
+fn read(contracts: &Path, rev: &str, file: &str) -> eyre::Result<Option<String>> {
+    if let Some(text) = show(contracts, &format!("{rev}:{file}"))? {
+        return Ok(Some(text));
+    }
+    let Some(dir) = file
+        .strip_prefix("dependencies/")
+        .and_then(|rest| rest.split('/').next())
+    else {
+        return Ok(None);
+    };
+    let Some(remappings) = show(contracts, &format!("{rev}:remappings.txt"))? else {
+        return Ok(None);
+    };
+    let named = remappings.lines().any(|line| {
+        line.split('=')
+            .nth(1)
+            .is_some_and(|to| to.starts_with(&format!("dependencies/{dir}/")))
+    });
+    if !named {
+        return Ok(None);
+    }
+    let path = contracts.join(file);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).wrap_err_with(|| path.display().to_string()),
+    }
+}
+
+/// `git -C <dir> <args>`; an error naming the command when `git` cannot run.
+fn git(dir: &Path, args: &[&str]) -> eyre::Result<Output> {
+    Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .wrap_err_with(|| format!("cannot run {}", command(dir, args)))
+}
+
+/// The command as it is said in an error.
+fn command(dir: &Path, args: &[&str]) -> String {
+    format!("`git -C {} {}`", dir.display(), args.join(" "))
+}
+
+/// What `git rev-parse --verify --quiet <spec>` prints: `None` when `spec` names nothing, which is the one thing
+/// that exits 1 (silently); any other failure (`dir` is no repository, no such directory) is an error.
+fn rev_parse(dir: &Path, spec: &str) -> eyre::Result<Option<String>> {
+    let args = ["rev-parse", "--verify", "--quiet", spec];
+    let out = git(dir, &args)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned())),
+        Some(1) => Ok(None),
+        _ => bail!("{} {}: {}", command(dir, &args), out.status, stderr(&out)),
+    }
+}
+
+/// `git show <spec>`; `None` when `spec` names nothing. `git show` exits 128 for every failure, so a failure is
+/// told from "nothing there" by `rev_parse`.
+fn show(dir: &Path, spec: &str) -> eyre::Result<Option<String>> {
+    let args = ["show", spec];
+    let out = git(dir, &args)?;
+    if out.status.success() {
+        return Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()));
+    }
+    match rev_parse(dir, spec)? {
+        None => Ok(None),
+        Some(_) => bail!("{} {}: {}", command(dir, &args), out.status, stderr(&out)),
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).trim().to_owned()
 }
 
 /// Runs the check and prints one row per finding; `false` when it did not pass.
@@ -582,11 +629,8 @@ pub fn run(args: &MirrorArgs) -> eyre::Result<bool> {
         .unwrap_or_else(|| lock.commit())
         .to_owned();
     let resolve = |rev: &str| {
-        git(
-            &args.contracts,
-            &["rev-parse", &format!("{rev}^{{commit}}")],
-        )
-        .ok_or_else(|| eyre!("{}: no revision `{rev}`", args.contracts.display()))
+        rev_parse(&args.contracts, &format!("{rev}^{{commit}}"))?
+            .ok_or_else(|| eyre!("{}: no revision `{rev}`", args.contracts.display()))
     };
     let at_pin = resolve(&rev)? == resolve(lock.commit())?;
     let mut sources = Sources {
@@ -604,7 +648,7 @@ pub fn run(args: &MirrorArgs) -> eyre::Result<bool> {
         let (mut moved, mut failed) = (0, 0);
         for entry in &lock.entries {
             let at = format!("{} {}", location(entry), entry.name);
-            match compare(entry, sources.get(&entry.sol_file)) {
+            match compare(entry, sources.get(&entry.sol_file)?) {
                 Status::Unchanged => continue,
                 Status::Moved { line } => {
                     moved += 1;
@@ -635,7 +679,7 @@ pub fn run(args: &MirrorArgs) -> eyre::Result<bool> {
             "{}:{} {}",
             citation.sol_file, citation.lines.0, citation.name
         );
-        let text = match sources.get(&citation.sol_file) {
+        let text = match sources.get(&citation.sol_file)? {
             Some(source) => {
                 extract(source, citation.lines, &citation.name).map_err(|e| e.to_string())
             }

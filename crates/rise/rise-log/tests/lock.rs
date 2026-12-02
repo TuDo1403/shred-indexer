@@ -74,3 +74,15 @@ fn a_path_that_cannot_be_looked_at_is_an_io_error_naming_it() {
         "{error}"
     );
 }
+
+/// `segments` counts as a directory and the open segment as a file: a plain file named `segments`, or a directory
+/// named `open.rxl`, makes no log.
+#[test]
+fn a_file_named_segments_or_a_directory_named_open_is_no_log() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(SEGMENTS_DIR), b"").unwrap();
+    assert!(matches!(require_log(dir.path()), Err(LogError::NotALog(_))));
+    std::fs::remove_file(dir.path().join(SEGMENTS_DIR)).unwrap();
+    std::fs::create_dir(dir.path().join(OPEN_FILE)).unwrap();
+    assert!(matches!(require_log(dir.path()), Err(LogError::NotALog(_))));
+}

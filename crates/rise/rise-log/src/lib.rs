@@ -33,17 +33,18 @@ pub fn lock(log: &Path) -> Result<FileLock, LogError> {
     })
 }
 
-/// Refuses a directory that is no log: one that does not exist, or holds neither [`SEGMENTS_DIR`] nor [`OPEN_FILE`].
-/// A command that reads a log calls it before [`lock`], which makes the directory, so that a mistyped path is an error
-/// and not an empty log. A path that cannot be looked at is the disk's error naming it, not [`LogError::NotALog`].
+/// Refuses a directory that is no log: one that does not exist, or holds neither [`SEGMENTS_DIR`] as a directory nor
+/// [`OPEN_FILE`] as a file. A command that reads a log calls it before [`lock`], which makes the directory, so that a
+/// mistyped path is an error and not an empty log. A path that is not found is [`LogError::NotALog`]; any other
+/// error of looking at it is the disk's, naming the path.
 pub fn require_log(log: &Path) -> Result<(), LogError> {
-    for name in [SEGMENTS_DIR, OPEN_FILE] {
+    for (name, directory) in [(SEGMENTS_DIR, true), (OPEN_FILE, false)] {
         let path = log.join(name);
-        if path
-            .try_exists()
-            .map_err(|error| LogError::Io(error).at(&path))?
-        {
-            return Ok(());
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() == directory => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(LogError::Io(error).at(&path)),
         }
     }
     Err(LogError::NotALog(log.to_path_buf()))

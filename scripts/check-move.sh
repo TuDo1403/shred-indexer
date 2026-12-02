@@ -11,9 +11,9 @@
 # blank lines and `use` statements and `mod name;` declarations left out (whole statements, so a `use` list that `cargo fmt`
 # wraps differently after a move is not a difference). A `mod name {` line is a declaration too, and one bare `}` of the
 # same file is left out for each: a module moved out of an inline block to a file of its own leaves exactly those two
-# lines behind. So a declared move may still rename a module (`mod o {` to `mod q {`), unwrap it in the same file or
-# drop its `pub`, as it could with `mod name;`. Lines are counted, not ordered: a moved function passes, a function
-# whose body changed by one token does not.
+# lines behind. So a declared move may still rename a module (`mod o {` to `mod q {`), wrap code in a new one or unwrap it
+# in the same file, or drop its `pub`, as it could with `mod name;`. Lines are counted, not ordered: a moved function
+# passes, a function whose body changed by one token does not.
 set -euo pipefail
 
 # Prints "<file><TAB><normalised line>" for every compared line at <ref>.

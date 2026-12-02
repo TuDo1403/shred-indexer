@@ -632,6 +632,20 @@ fn only_the_lock_and_an_empty_index_make_an_empty_data_directory() {
     assert!(!DataDir(snap.path().to_owned()).is_empty(INDEX_DIR));
 }
 
+/// A snapshot that cannot be looked at is something there: an import must never be the answer to a directory that
+/// could not be looked at (`DataDir::is_empty`'s own rule). `state.snap` is a link to itself here (ELOOP, which is
+/// not "not found"), beside a log holding only the lock.
+#[test]
+fn a_snapshot_that_cannot_be_looked_at_is_not_an_empty_data_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir(dir.path().to_owned());
+    std::fs::create_dir_all(data.log()).unwrap();
+    std::fs::write(data.log().join(rise_log::LOCK), "").unwrap();
+    assert!(data.is_empty(INDEX_DIR));
+    std::os::unix::fs::symlink("state.snap", data.snapshot()).unwrap();
+    assert!(!data.is_empty(INDEX_DIR));
+}
+
 /// The production path: re-import is on from the first start, a run stops on a cause while serving, and the one
 /// process imports again within budget and runs a second time (a new log writer, a new run) without exiting.
 #[tokio::test(flavor = "multi_thread")]

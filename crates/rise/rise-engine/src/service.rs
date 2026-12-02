@@ -72,7 +72,7 @@ impl DataDir {
     /// there. Anything unreadable counts as something there: an import must never be the answer to a directory
     /// that could not be looked at.
     pub fn is_empty(&self, derived: &str) -> bool {
-        if self.snapshot().exists() {
+        if self.snapshot().try_exists().unwrap_or(true) {
             return false;
         }
         match std::fs::read_dir(self.log()) {

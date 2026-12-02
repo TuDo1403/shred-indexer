@@ -189,6 +189,22 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// The help says how long a silence ends the recording, and the figure is `SILENCE`'s: the constant stays its
+    /// one owner.
+    #[test]
+    fn the_help_gives_the_silence_the_recorder_keeps() {
+        use clap::Subcommand;
+        let commands =
+            crate::shreds::ShredsCommand::augment_subcommands(clap::Command::new("shreds"));
+        let help = commands
+            .find_subcommand("record")
+            .unwrap()
+            .clone()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains(&format!("{} s", SILENCE.as_secs())), "{help}");
+    }
+
     /// A frame has the position the stream and `check` read from it: a number or a `0x` quantity, and no other frame.
     #[test]
     fn a_frame_has_the_position_the_stream_reads() {

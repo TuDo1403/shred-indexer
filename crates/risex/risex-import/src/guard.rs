@@ -65,7 +65,8 @@ pub(crate) fn check_implementations(
     block: u64,
 ) -> eyre::Result<()> {
     for proxy in emitters.addresses() {
-        // Circle's proxy keeps its implementation elsewhere than the EIP-1967 slot.
+        // Not ours: a token's contract is its issuer's, and `versions.toml` lists none of its implementations
+        // (`Emitters::ours`).
         let Some(name) = emitters.ours(&proxy) else {
             continue;
         };

@@ -44,7 +44,8 @@ impl DerefMut for Reaped {
 
 impl Drop for Reaped {
     fn drop(&mut self) {
-        // A child that has been waited on is gone: `kill` has nothing to do, and the errors say so.
+        // A child already waited on is gone: on 1.96 `Child::kill` returns `Ok(())` for it without signalling (its pid
+        // may be another process's now). Neither result is acted on.
         if let Some(child) = &mut self.0 {
             let _ = child.kill();
             let _ = child.wait();

@@ -398,8 +398,9 @@ fn damage(dir: &Path) {
 }
 
 /// A snapshot of another config is set aside when it is read, as another reducer's is, before the choice: beside a log
-/// that cannot give a state it is not what stops the start, the log is, and `--import` does not import over it. The same snapshot
-/// under the config it was imported with is taken, as `a_damaged_log_does_not_keep_an_own_snapshot_from_starting`.
+/// that cannot give a state it is not what stops the start, the log is, and `--import` does not import over it. The
+/// same snapshot under the config it was imported with is taken, as
+/// `a_damaged_log_does_not_keep_an_own_snapshot_from_starting`.
 #[test]
 fn a_snapshot_of_another_config_beside_a_damaged_log_fails_naming_the_log() {
     let log = history();

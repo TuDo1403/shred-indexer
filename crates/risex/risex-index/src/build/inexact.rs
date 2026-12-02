@@ -1,0 +1,282 @@
+use std::{path::Path, sync::atomic::Ordering, time::Instant};
+
+use risex_dapp::{
+    Risex,
+    history::{History, InexactAt, apply_block_observed},
+};
+
+use super::{BuildReport, InexactError, Pass};
+use crate::{
+    Index, IndexError, InexactMark, Pos, Table,
+    history::Recorder,
+    ranges::{merge, subtract},
+};
+
+/// Replays the log inside its state ranges, the sealed part of them, and indexes what the reducer could not
+/// make exact. It starts from the state at the block before what `inex` lacks (a history snapshot or the
+/// anchor, then a replay: the state engine's own), makes no chain call, and covers only blocks a checked
+/// run already made state for.
+pub(in crate::build) fn index_inexact(
+    index: &Index,
+    log: &Path,
+    pass: &mut Pass<'_>,
+    report: &mut BuildReport,
+) -> Result<(), InexactError> {
+    if pass.seen.is_empty() {
+        return Ok(());
+    }
+    // No anchors directory: no state to replay from. Any other error of looking is the disk's, and fails the pass (the
+    // build says so and goes on with the other tables) instead of skipping it, silently, at every pass.
+    let anchors = rise_history::anchors_dir(log);
+    let found = anchors.try_exists().map_err(|error| {
+        IndexError::Io(std::io::Error::new(
+            error.kind(),
+            format!("{}: {error}", anchors.display()),
+        ))
+    })?;
+    if !found {
+        return Ok(());
+    }
+    // The history takes a copy of the pass's listing: no second look at the directory, and no head read. Its
+    // anchors and stops are read from the directory now, as they are at every pass.
+    let history = risex_dapp::history::open_with(log, pass.reader.clone())?;
+    // The replays' ranges are what was sealed now; what is sealed later waits for the next pass.
+    let sealed = merge(pass.seen.clone());
+    let stop = pass.stop;
+    // What `inex` covers was replayed from the anchors of its time. A new anchor inside it (the live indexer
+    // registers its own snapshot as one at every start) means the state engine now answers from an imported
+    // state there, so the marks are replayed from the anchors that stand now.
+    let allowed: Vec<(u64, u64)> = history
+        .state_ranges()
+        .iter()
+        .map(|r| (r.anchor + 1, r.last))
+        .collect();
+    let inside = |&(a, b): &(u64, u64)| allowed.iter().any(|&(lo, hi)| lo <= a && b <= hi);
+    if !index.coverage(Table::Inex)?.iter().all(inside) {
+        tracing::warn!("the anchors changed under the inexact index; it is built again");
+        index.drop_inex()?;
+    }
+    for range in history.state_ranges() {
+        // The anchor's block holds the imported state: its marks, if any, are not in the log.
+        let lo = range.anchor + 1;
+        for &(a, b) in &sealed {
+            let piece = (a.max(lo), b.min(range.last));
+            if piece.0 > piece.1 {
+                continue;
+            }
+            for (from, to) in subtract(&[piece], &index.coverage(Table::Inex)?) {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                replay_inexact(index, &history, (from, to), pass, report)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The mark that the reducer's report `at` makes in block `number`.
+fn mark_of(at: &InexactAt, number: u32) -> Result<InexactMark, IndexError> {
+    let tx =
+        u16::try_from(at.tx_index).map_err(|_| IndexError::Overflow("transactions in a block"))?;
+    Ok(InexactMark {
+        user: at.user,
+        pos: Pos { block: number, tx },
+        market: at.market,
+        reason: at.why,
+    })
+}
+
+/// Blocks of `inex` coverage written at once.
+const INEX_BATCH: u64 = 1_000;
+
+fn replay_inexact(
+    index: &Index,
+    history: &History,
+    (from, to): (u64, u64),
+    pass: &mut Pass<'_>,
+    report: &mut BuildReport,
+) -> Result<(), InexactError> {
+    let started = Instant::now();
+    let mut risex = Risex::new(history.state_at(from - 1, None)?.state);
+    let reader = pass.reader;
+    // The state at the block before `from` is in the history tables when `inex` covers that block; otherwise
+    // it starts a state range (an anchor), and its values are written first.
+    let held = index
+        .coverage(Table::Inex)?
+        .iter()
+        .any(|&(a, b)| a < from && from <= b + 1);
+    let before = u32::try_from(from - 1).map_err(|_| IndexError::Overflow("block numbers"))?;
+    let mut recorder = Recorder::start(
+        &mut risex.state,
+        Pos {
+            block: before,
+            tx: u16::MAX,
+        },
+        !held,
+    );
+    let (mut batch, mut chunk_from, mut marks) = (index.batch(), from, 0u64);
+    recorder.commit(&mut batch)?;
+    for logged in reader.blocks(from, to) {
+        let logged = logged?;
+        let block = logged.into_block();
+        let number =
+            u32::try_from(block.number).map_err(|_| IndexError::Overflow("block numbers"))?;
+        if block
+            .txs
+            .last()
+            .is_some_and(|tx| tx.tx_index > u32::from(u16::MAX))
+        {
+            return Err(IndexError::Overflow("transactions in a block").into());
+        }
+        let reported = apply_block_observed(&mut risex, &block, |state, tx| match tx {
+            None => recorder.time_moved(
+                state,
+                Pos {
+                    block: number,
+                    tx: 0,
+                },
+            ),
+            // The index fits: checked above.
+            Some(tx) => recorder.after_tx(
+                state,
+                Pos {
+                    block: number,
+                    tx: tx.tx_index as u16,
+                },
+            ),
+        });
+        if let Some((tx_index, error)) = reported.errors.first() {
+            // A checked run stops state at the first such error, so this is a log the state ranges and the
+            // replay disagree on: cover nothing past the last good block and say so. What the recorder kept
+            // of this block is dropped with it.
+            tracing::warn!(
+                block = block.number,
+                tx_index,
+                error,
+                "a reducer error ends the inexact index here"
+            );
+            recorder.discard();
+            if block.number > chunk_from {
+                index.write(batch, &[(Table::Inex, chunk_from, block.number - 1)])?;
+            }
+            return Ok(());
+        }
+        recorder.commit(&mut batch)?;
+        batch.header(number, &block.hash, block.timestamp);
+        for at in &reported.inexact {
+            batch.inex(mark_of(at, number)?);
+            marks += 1;
+        }
+        report.inexact_blocks += 1;
+        if block.number + 1 - chunk_from >= INEX_BATCH && block.number < to {
+            index.write(batch, &[(Table::Inex, chunk_from, block.number)])?;
+            (batch, chunk_from) = (index.batch(), block.number + 1);
+            // The replay's state stays in memory, so the event index of segments sealed meanwhile does not
+            // wait for a rebuild that can take an hour. A segment sealed while this catch-up runs is caught
+            // at the next batch: `seen` is the list the catch-up itself read. The order is fixed, so that
+            // a stop is always followed by the return, never by another batch.
+            if let Some(indexed) = pass.catch_up(index, report)? {
+                tracing::info!(
+                    from,
+                    through = block.number,
+                    indexed,
+                    "the replay pass gave way to newly sealed segments"
+                );
+            }
+            (pass.progress)(index);
+            if pass.stop.load(Ordering::Relaxed) {
+                finish_replay(report, &recorder, marks, (from, block.number), started);
+                return Ok(());
+            }
+        }
+    }
+    index.write(batch, &[(Table::Inex, chunk_from, to)])?;
+    finish_replay(report, &recorder, marks, (from, to), started);
+    Ok(())
+}
+
+/// Adds what a replay of `from..=to` wrote to the report, and logs it.
+fn finish_replay(
+    report: &mut BuildReport,
+    recorder: &Recorder,
+    marks: u64,
+    (from, to): (u64, u64),
+    started: Instant,
+) {
+    report.changes += recorder.changes;
+    report.change_bytes += recorder.bytes;
+    report.inexact += marks;
+    tracing::info!(
+        from,
+        to,
+        marks,
+        millis = started.elapsed().as_millis() as u64,
+        "indexed inexact positions"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::sync::atomic::AtomicBool;
+
+    use rise_log::Reader;
+    use risex_state::reduce::Inexact;
+
+    use super::*;
+
+    /// An anchors directory that cannot be looked at (a link to itself) is the disk's error, which the build says and
+    /// goes on from; it is not a log with no anchors, which skips the pass without a word.
+    #[test]
+    fn an_anchors_directory_that_cannot_be_looked_at_fails_the_inexact_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path();
+        std::fs::create_dir(log.join(rise_log::SEGMENTS_DIR)).unwrap();
+        let index = Index::open(&log.join(crate::INDEX_DIR)).unwrap();
+        let (reader, stop) = (Reader::open(log).unwrap(), AtomicBool::new(false));
+        let mut pass = Pass {
+            stop: &stop,
+            seen: vec![(1, 1)],
+            reader: &reader,
+            latest: None,
+            progress: &mut |_| {},
+        };
+        let mut run = || index_inexact(&index, log, &mut pass, &mut BuildReport::default());
+        run().unwrap();
+        let anchors = rise_history::anchors_dir(log);
+        std::os::unix::fs::symlink(&anchors, &anchors).unwrap();
+        assert!(run().unwrap_err().to_string().contains("anchors"));
+    }
+
+    /// Whatever reason the replay reports is the one stored for the position and read back: the reducer's tests
+    /// produce each reason, and this follows a report of each through the write the replay makes.
+    #[test]
+    fn every_reason_the_replay_reports_is_stored_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = Index::open(dir.path()).unwrap();
+        let reasons = [
+            Inexact::TakerFlip,
+            Inexact::IsolatedMakerCredit,
+            Inexact::RestingGap,
+        ];
+        let mut batch = index.batch();
+        for (tx_index, why) in (0..).zip(reasons) {
+            let at = InexactAt {
+                tx_index,
+                market: 1,
+                user: 7,
+                why,
+            };
+            batch.inex(mark_of(&at, 5).unwrap());
+        }
+        index.write(batch, &[(Table::Inex, 5, 5)]).unwrap();
+        let read: Vec<_> = index
+            .inexact(7, 5, 5)
+            .unwrap()
+            .iter()
+            .map(|m| (m.pos.tx, m.reason))
+            .collect();
+        assert_eq!(read, [(0, reasons[0]), (1, reasons[1]), (2, reasons[2])]);
+    }
+}

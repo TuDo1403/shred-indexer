@@ -67,14 +67,20 @@ pub struct Layout {
 
 impl Layout {
     /// Reads a `forge inspect <contract> storageLayout --json` file, and the `SOURCE` file beside it if there is one.
+    /// A `SOURCE` that is not found is a layout of no known release; one that cannot be read is the disk's error.
     pub fn load(path: &FsPath) -> eyre::Result<Self> {
         let json = std::fs::read_to_string(path)
             .wrap_err_with(|| format!("reading {}", path.display()))?;
         let mut layout =
             Self::parse(&json).wrap_err_with(|| format!("parsing {}", path.display()))?;
-        layout.source = std::fs::read_to_string(path.with_file_name("SOURCE"))
-            .ok()
-            .and_then(|text| text.split_whitespace().next().map(str::to_owned));
+        let source = path.with_file_name("SOURCE");
+        layout.source = match std::fs::read_to_string(&source) {
+            Ok(text) => text.split_whitespace().next().map(str::to_owned),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(error).wrap_err_with(|| format!("reading {}", source.display()));
+            }
+        };
         Ok(layout)
     }
 

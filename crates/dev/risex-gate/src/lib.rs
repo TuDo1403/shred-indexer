@@ -569,7 +569,7 @@ mod tests {
 
     /// The guard removes the ring's file when a panic unwinds past it. That `FeedReplay::new` makes the guard before
     /// `Writer::create` makes the file is held by reading, not by a test: `new` takes no argument, and what can fail
-    /// after the file is made (the fixture, the opening set) is compiled in, so no input drives it there.
+    /// after the file is made (`create`'s 256 MiB fill on a full disk, the fixture, the opening set) no input drives.
     #[test]
     fn the_ring_guard_removes_its_file_when_a_panic_unwinds_past_it() {
         let path =

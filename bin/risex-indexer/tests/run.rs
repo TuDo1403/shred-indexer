@@ -1746,7 +1746,7 @@ async fn the_stop_is_recorded_before_the_reports_are_written() {
     assert_eq!(stops, [START + 1]);
 }
 
-// An `Upgraded` log of a tracked proxy is checked against the versions file (contracts v0.1.31 on).
+// An `Upgraded` log of a proxy of ours is checked against the versions file (contracts v0.1.31 on).
 
 const ORACLE: Address = Address::repeat_byte(4);
 const STORK: Address = Address::repeat_byte(5);

@@ -27,7 +27,7 @@ fn inputs() -> (Emitters, Versions, Layout) {
     )
 }
 
-/// A node whose tracked proxies run the implementation `versions` lists for `block`.
+/// A node whose proxies of ours run the implementation `versions` lists for `block`.
 fn proxies(emitters: &Emitters, versions: &Versions, block: u64) -> MapStorage {
     let listed = &versions.at(block).unwrap().implementations;
     let mut map = MapStorage::default();

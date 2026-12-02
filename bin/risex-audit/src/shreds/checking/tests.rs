@@ -153,7 +153,7 @@ fn a_complete_last_frame_that_is_not_json_fails() {
     assert!(report.failed());
 }
 
-/// A malformed event of a tracked contract is a finding however many other contracts' logs that do not decode
+/// A malformed event of a contract of ours is a finding however many other contracts' logs that do not decode
 /// follow it: the reducer's rows of them hold only the last thousand, and a mainnet block has more.
 #[test]
 fn a_malformed_event_is_found_among_many_unknown_logs() {

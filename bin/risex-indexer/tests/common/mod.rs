@@ -162,7 +162,7 @@ pub fn glue<B>(node: B) -> RisexGlue<B> {
     RisexGlue::new(node, tracked(), no_implementations())
 }
 
-/// A versions file of one entry from block 0 that lists no implementation: any upgrade of a tracked proxy
+/// A versions file of one entry from block 0 that lists no implementation: any upgrade of a proxy of ours
 /// stops the run.
 pub fn no_implementations() -> Versions {
     Versions::parse(

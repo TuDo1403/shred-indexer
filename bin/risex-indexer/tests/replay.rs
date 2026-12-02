@@ -272,7 +272,7 @@ fn versions_listing(listed: Address) -> risex_config::Versions {
     .unwrap()
 }
 
-/// The replay stops where the live run stops: an upgrade of a tracked proxy to an implementation the versions file
+/// The replay stops where the live run stops: an upgrade of a proxy of ours to an implementation the versions file
 /// does not list, found in blocks no live run applied. State ends before the block, and the stop is recorded.
 #[tokio::test]
 async fn an_upgrade_to_an_unlisted_implementation_stops_state_before_the_block() {
@@ -359,7 +359,7 @@ async fn an_upgrade_of_a_collateral_token_does_not_stop_the_replay() {
     assert_eq!(report.blocks_replayed, 20);
 }
 
-/// A log of a tracked contract that no event of the ABI decodes stops the replay at its block, as it stops the live
+/// A log of a contract of ours that no event of the ABI decodes stops the replay at its block, as it stops the live
 /// run.
 #[tokio::test]
 async fn an_undecodable_log_of_a_tracked_contract_stops_state_before_the_block() {

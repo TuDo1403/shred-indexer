@@ -44,7 +44,8 @@ pub struct InexactRow {
     pub reason: Inexact,
 }
 
-/// One log of a tracked contract that did not decode.
+/// One log that did not decode, of whatever emitter: the reducer keeps a row for each, and the reader decides which
+/// count (`Emitters::ours` in the indexer).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndecodableRow {
     /// Block of the transaction.

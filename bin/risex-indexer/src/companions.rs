@@ -33,8 +33,9 @@ pub struct Builder {
 }
 
 /// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the
-/// writer has opened the log ([`rise_log::is_log`]) it touches nothing. The run makes `segments` when it opens the log,
-/// before any seal, so it says that the log directory exists, which `Index::open` needs and `RocksDB` does not make.
+/// writer has opened the log ([`rise_log::is_log`]) there is nothing to index, and the store is not opened:
+/// `Index::open` makes `<log>/index` and its parents (`RocksDB` creates the directory), which only
+/// `DataDir::is_empty`'s exemption for the index directory tolerates in a data directory a start still calls empty.
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,

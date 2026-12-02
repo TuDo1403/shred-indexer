@@ -53,7 +53,7 @@ pub fn anchor(args: &AnchorArgs) -> eyre::Result<AnchorReport> {
 /// Arguments of `history snapshots`.
 #[derive(Debug, clap::Args)]
 pub struct SnapshotsArgs {
-    /// The log directory.
+    /// The log directory: one that is no log is refused.
     #[arg(long)]
     pub log: PathBuf,
     /// A snapshot at every block whose number is a multiple of this.
@@ -73,6 +73,8 @@ pub struct SnapshotsReport {
 
 /// Runs `history snapshots`.
 pub fn snapshots(args: &SnapshotsArgs) -> eyre::Result<SnapshotsReport> {
+    // Before the lock, which makes the directory: a mistyped path is no log to write snapshots into.
+    rise_log::require_log(&args.log)?;
     let _live = rise_log::lock(&args.log)?;
     let began = Instant::now();
     let written = risex_dapp::history::open(&args.log)?.fill_snapshots(args.every)?;

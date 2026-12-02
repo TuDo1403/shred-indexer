@@ -56,6 +56,8 @@ fn a_held_lock_refuses_a_backfill_replay_but_not_a_backfill() {
         log: Some(dir.path().join("log")),
     };
     let _held = paths.lock().unwrap();
+    // The live run that holds the lock has a log: a replay of a directory that is no log is refused before it.
+    std::fs::create_dir(paths.log.as_ref().unwrap().join(rise_log::SEGMENTS_DIR)).unwrap();
     let backfill = |replay: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_shred-indexer"));
         command

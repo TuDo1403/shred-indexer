@@ -235,6 +235,7 @@ async fn status_reports_the_anchor_the_range_the_log_and_the_snapshots() {
 #[test]
 fn history_writers_are_refused_while_the_live_run_holds_the_directory() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(rise_log::SEGMENTS_DIR)).unwrap();
     let _live = rise_store::FileLock::acquire(&dir.path().join(rise_log::LOCK)).unwrap();
     let error = snapshots(&SnapshotsArgs {
         log: dir.path().to_path_buf(),
@@ -248,6 +249,33 @@ fn history_writers_are_refused_while_the_live_run_holds_the_directory() {
     })
     .unwrap_err();
     assert!(format!("{error:#}").contains(rise_log::LOCK), "{error:#}");
+}
+
+/// `snapshots` reads a log, and `anchor` may start one: a directory that is no log is refused by the first before its
+/// lock makes anything in it, and kept by the second.
+#[test]
+fn snapshots_refuses_a_directory_that_is_no_log_and_makes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = SnapshotsArgs {
+        log: dir.path().to_path_buf(),
+        every: 10,
+    };
+    let error = snapshots(&args).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: not a log: no such directory, or it holds neither segments nor open.rxl",
+            dir.path().display()
+        )
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    // `anchor` makes the directory it keeps an anchor in: here it gets as far as the snapshot it was not given.
+    let error = anchor(&AnchorArgs {
+        log: dir.path().to_path_buf(),
+        snapshot: dir.path().join("none.snap"),
+    })
+    .unwrap_err();
+    assert!(!format!("{error:#}").contains("not a log"), "{error:#}");
 }
 
 /// `log pack` appends to the open segment, which the live writer owns: with the lock held it is refused, and

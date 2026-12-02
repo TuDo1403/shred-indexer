@@ -1,7 +1,7 @@
 //! The log directory's lock: one way to take it, one text when it is refused.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use rise_log::{LOCK, LogError, lock};
+use rise_log::{LOCK, LogError, OPEN_FILE, SEGMENTS_DIR, lock, require_log};
 
 #[test]
 fn a_held_log_directory_is_refused_by_name_until_the_holder_is_dropped() {
@@ -35,4 +35,42 @@ fn a_log_directory_that_cannot_be_locked_says_which_file() {
     let error = lock(&blocker).unwrap_err();
     assert!(matches!(error, LogError::Io(_)), "{error}");
     assert!(error.to_string().contains("LOCK"), "{error}");
+}
+
+/// A directory is a log when it holds `segments/` or the open segment, and nothing is made in it to find out.
+#[test]
+fn a_directory_is_a_log_when_it_holds_segments_or_the_open_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    for (name, make) in [(SEGMENTS_DIR, true), (OPEN_FILE, false)] {
+        let error = require_log(&log).unwrap_err();
+        assert!(
+            matches!(&error, LogError::NotALog(at) if at == &log),
+            "{error}"
+        );
+        std::fs::create_dir_all(&log).unwrap();
+        assert!(matches!(require_log(&log), Err(LogError::NotALog(_))));
+        assert_eq!(std::fs::read_dir(&log).unwrap().count(), 0);
+        if make {
+            std::fs::create_dir(log.join(name)).unwrap();
+        } else {
+            std::fs::write(log.join(name), b"").unwrap();
+        }
+        require_log(&log).unwrap();
+        std::fs::remove_dir_all(&log).unwrap();
+    }
+}
+
+/// A path that cannot be looked at is the disk's error naming it, not "not a log".
+#[test]
+fn a_path_that_cannot_be_looked_at_is_an_io_error_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("file");
+    std::fs::write(&blocker, b"").unwrap();
+    let error = require_log(&blocker.join("log")).unwrap_err();
+    assert!(matches!(error, LogError::Io(_)), "{error}");
+    assert!(
+        error.to_string().contains(&blocker.display().to_string()),
+        "{error}"
+    );
 }

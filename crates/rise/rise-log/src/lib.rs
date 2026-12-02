@@ -33,6 +33,22 @@ pub fn lock(log: &Path) -> Result<FileLock, LogError> {
     })
 }
 
+/// Refuses a directory that is no log: one that does not exist, or holds neither [`SEGMENTS_DIR`] nor [`OPEN_FILE`].
+/// A command that reads a log calls it before [`lock`], which makes the directory, so that a mistyped path is an error
+/// and not an empty log. A path that cannot be looked at is the disk's error naming it, not [`LogError::NotALog`].
+pub fn require_log(log: &Path) -> Result<(), LogError> {
+    for name in [SEGMENTS_DIR, OPEN_FILE] {
+        let path = log.join(name);
+        if path
+            .try_exists()
+            .map_err(|error| LogError::Io(error).at(&path))?
+        {
+            return Ok(());
+        }
+    }
+    Err(LogError::NotALog(log.to_path_buf()))
+}
+
 mod misnamed;
 mod open;
 mod reader;
@@ -105,6 +121,14 @@ pub enum LogError {
     /// A block the layout cannot hold.
     #[error("block cannot be encoded: {0}")]
     Unencodable(String),
+    /// A directory that is no log: see [`require_log`].
+    #[error(
+        "{}: not a log: no such directory, or it holds neither {} nor {}",
+        .0.display(),
+        SEGMENTS_DIR,
+        OPEN_FILE
+    )]
+    NotALog(PathBuf),
     /// The directory's [`LOCK`] is held: see [`lock`].
     #[error(
         "log directory {} is held by a live run or another writer ({}): stop it, or wait for it, before writing to it",

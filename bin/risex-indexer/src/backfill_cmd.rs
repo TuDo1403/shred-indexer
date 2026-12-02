@@ -4,7 +4,7 @@
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::{Args, builder::RangedU64ValueParser};
-use eyre::{WrapErr, bail};
+use eyre::bail;
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
 use risex_config::Versions;
@@ -25,7 +25,7 @@ pub(crate) struct BackfillArgs {
     /// is not fetched. `--replay` reads it too: its implementations decide which upgrade is a stop.
     #[arg(long, default_value = "config/versions.toml")]
     versions: PathBuf,
-    /// The log directory, created if missing. `--replay` reads a log: it refuses one that does not exist.
+    /// The log directory, created if missing. `--replay` reads a log: it refuses a directory that is no log.
     #[arg(long)]
     log: PathBuf,
     /// The archive node's JSON-RPC endpoint.
@@ -74,18 +74,8 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         bail!("--floor {floor} is after --ceiling {ceiling}");
     }
     // Before the locks, which make the directory: a mistyped path would get an empty log, replay nothing and exit 0.
-    // `try_exists`, not `exists`: a path that cannot be looked at (an unreadable parent) is an error, not an absent
-    // log.
-    if args.replay
-        && !args
-            .log
-            .try_exists()
-            .wrap_err_with(|| format!("looking for --log {}", args.log.display()))?
-    {
-        bail!(
-            "--log {} does not exist: --replay reads a log, it does not make one",
-            args.log.display()
-        );
+    if args.replay {
+        rise_log::require_log(&args.log)?;
     }
     // One backfill at a time per log directory; the live writer's own lock is another file, so a fetch runs beside it.
     let _lock = rise_store::FileLock::acquire(&args.log.join("backfill.lock"))?;
@@ -202,11 +192,16 @@ mod tests {
         assert_eq!(error.to_string(), "--floor 10 is after --ceiling 9");
     }
 
-    /// A replay of a log that does not exist is refused before its locks would make the directory.
-    #[tokio::test]
-    async fn a_replay_of_a_log_that_does_not_exist_is_refused_and_makes_nothing() {
-        let parent = tempfile::tempdir().unwrap();
-        let log = parent.path().join("mistyped");
+    /// The refusal of a directory that is no log, as `rise_log::require_log` words it.
+    fn not_a_log(dir: &std::path::Path) -> String {
+        format!(
+            "{}: not a log: no such directory, or it holds neither segments nor open.rxl",
+            dir.display()
+        )
+    }
+
+    /// The replay's arguments for `log`.
+    fn replay_of(log: &std::path::Path) -> super::BackfillArgs {
         let words = format!(
             "shred-indexer backfill --config c --log {} --rpc http://x --replay",
             log.display()
@@ -214,33 +209,44 @@ mod tests {
         let Command::Backfill(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
             panic!("not a backfill")
         };
-        let error = super::backfill(args).await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "--log {} does not exist: --replay reads a log, it does not make one",
-                log.display()
-            )
-        );
+        args
+    }
+
+    /// A replay of a log that does not exist is refused before its locks would make the directory.
+    #[tokio::test]
+    async fn a_replay_of_a_log_that_does_not_exist_is_refused_and_makes_nothing() {
+        let parent = tempfile::tempdir().unwrap();
+        let log = parent.path().join("mistyped");
+        let error = super::backfill(replay_of(&log)).await.unwrap_err();
+        assert_eq!(error.to_string(), not_a_log(&log));
         assert!(!log.exists());
     }
 
-    /// A path that cannot be looked at (its parent is a file) is an error naming it, not a log that does not exist.
+    /// A directory that exists and holds no log (the data directory, for its `log/`) replays nothing and exited 0,
+    /// leaving its locks in it: it is refused, and nothing is made in it.
+    #[tokio::test]
+    async fn a_replay_of_a_directory_that_is_no_log_is_refused_and_makes_nothing() {
+        let log = tempfile::tempdir().unwrap();
+        std::fs::write(log.path().join("state.snap"), b"").unwrap();
+        let error = super::backfill(replay_of(log.path())).await.unwrap_err();
+        assert_eq!(error.to_string(), not_a_log(log.path()));
+        let names = std::fs::read_dir(log.path()).unwrap().count();
+        assert_eq!(names, 1, "a lock was made in it");
+    }
+
+    /// A path that cannot be looked at (its parent is a file) is the disk's error naming it, not a log that does not
+    /// exist.
     #[tokio::test]
     async fn a_replay_of_a_log_that_cannot_be_looked_at_says_so() {
         let parent = tempfile::NamedTempFile::new().unwrap();
-        let words = format!(
-            "shred-indexer backfill --config c --log {}/log --rpc http://x --replay",
-            parent.path().display()
-        );
-        let Command::Backfill(args) = Cli::try_parse_from(words.split(' ')).unwrap().command else {
-            panic!("not a backfill")
-        };
-        let error = super::backfill(args).await.unwrap_err();
+        let log = parent.path().join("log");
+        let error = super::backfill(replay_of(&log)).await.unwrap_err();
+        let shown = error.to_string();
         assert!(
-            error.to_string().starts_with("looking for --log "),
-            "{error}"
+            shown.starts_with("io: ") && shown.contains(&log.display().to_string()),
+            "{shown}"
         );
+        assert!(!shown.contains("not a log"), "{shown}");
     }
 
     /// `--replay` never reads the floor or the ceiling, so an inverted pair is no reason to refuse it: the replay goes
@@ -248,6 +254,7 @@ mod tests {
     #[tokio::test]
     async fn a_replay_does_not_check_the_floor_against_the_ceiling() {
         let log = tempfile::tempdir().unwrap();
+        std::fs::create_dir(log.path().join(rise_log::SEGMENTS_DIR)).unwrap();
         let words = format!(
             "shred-indexer backfill --config c --log {} --rpc http://x --replay --floor 10 --ceiling 9",
             log.path().display()

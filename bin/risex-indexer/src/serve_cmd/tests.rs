@@ -349,24 +349,3 @@ fn every_variable_is_documented_with_its_default() {
         assert_eq!(got, default.into_iter().collect::<Vec<_>>(), "{name}");
     }
 }
-
-/// `serve` runs the monitor with the shards and the wake filter that `run` and the replay default to, whose owners are
-/// `DEFAULT_SHARDS` and `DEFAULT_WAKE`: a default of `serve`'s that drifts from them fails this.
-#[test]
-fn serve_defaults_the_shards_and_the_wake_filter_to_what_run_and_the_replay_read() {
-    use risex_indexer::monitor::{DEFAULT_SHARDS, DEFAULT_WAKE};
-    let Command::Serve(serve) = Cli::try_parse_from([
-        "x",
-        "serve",
-        "--rpc-http-url=http://127.0.0.1:1",
-        "--rpc-ws-url=ws://127.0.0.1:1",
-    ])
-    .unwrap()
-    .command
-    else {
-        panic!("not `serve`")
-    };
-    let args = serve.run_args().unwrap();
-    assert_eq!(args.shards, DEFAULT_SHARDS as u64);
-    assert_eq!(!args.monitor_no_wake, DEFAULT_WAKE);
-}

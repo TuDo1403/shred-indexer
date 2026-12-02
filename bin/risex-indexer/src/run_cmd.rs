@@ -341,7 +341,7 @@ pub(crate) async fn live_run(
 
 impl RunArgs {
     /// Whether the risk plugin is on, by `--monitor` or by name.
-    pub(crate) fn risk(&self) -> bool {
+    fn risk(&self) -> bool {
         risex_indexer::plugins::risk_on(self.monitor, &self.plugin)
     }
 

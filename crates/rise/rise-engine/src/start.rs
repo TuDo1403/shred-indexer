@@ -114,6 +114,17 @@ fn open_history<D: Dapp>(
     History::open(log, labels).map(Some)
 }
 
+/// The last block the log in `log` gives a state at, which [`locate`] starts from when nothing newer is on disk: the end
+/// of the last state range ([`History::latest`] replays to it). `None` for a directory that is no log, or a log with no
+/// state range. It reads no state, so an anchor of another reducer or config does not matter to it.
+pub fn reach<D: Dapp>(
+    log: &Path,
+    labels: &'static [&'static str],
+) -> Result<Option<u64>, HistoryError> {
+    Ok(open_history::<D>(log, labels)?
+        .and_then(|history| history.state_ranges().last().map(|range| range.last)))
+}
+
 /// The state on disk to start from, or `None` when there is none: `own` is the indexer's own snapshot,
 /// `log` the event log directory. Either may be absent; an own snapshot that does not read is set aside with
 /// a warning. A log that cannot give a state (it is damaged), with no own snapshot to start from instead, is

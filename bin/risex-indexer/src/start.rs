@@ -24,10 +24,15 @@ pub fn nothing_to_start_from(why: &str) -> String {
 }
 
 /// [`rise_engine::start::find_start`] for RISEx. It applies no config check: a live start goes through [`locate`]
-/// beside it. This serves the tests and [`crate::import::save_and_start`], whose import under the config fits by
-/// construction.
+/// beside it. Its one caller outside the tests is [`crate::import::save_and_start`], which reads back the snapshot it
+/// has just written from the state the import made under the config, and requires that it is the start.
 pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option<Start>> {
     rise_engine::start::find_start::<Risex>(own, log, LABELS, IMPORT)
+}
+
+/// [`rise_engine::start::reach`] for RISEx: the last block the log in `log` gives a state at.
+pub fn reach(log: &Path) -> Result<Option<u64>, rise_history::HistoryError> {
+    rise_engine::start::reach::<Risex>(log, LABELS)
 }
 
 /// [`rise_engine::start::locate`] for RISEx, as `run` starts: a state that was not imported under `emitters` (see

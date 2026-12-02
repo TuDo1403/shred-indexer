@@ -892,3 +892,67 @@ async fn a_state_of_another_config_is_kept_aside_and_serve_imports_again() {
     let (_, fourth) = start_of(dir.path(), blocks(8), later, OFF, |_| {}).await;
     assert!(fourth.imports.lock().unwrap().is_empty());
 }
+
+/// An import the log reaches past (the node it read is behind the log) is not a start: `serve` parks with the reason,
+/// having kept the refused state aside, and writes nothing over `state.snap`. The next start, against a node that has
+/// caught up, finds the same refused state, keeps no second copy of it, and imports.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_behind_the_log_parks_with_that_reason_and_the_next_start_imports() {
+    const WHY: &str = "token 0x7171 is in the config's [tokens] and the state does not follow it";
+    let dir = tempfile::tempdir().unwrap();
+    let (code, first) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(first.imports.lock().unwrap().len(), 1);
+    let read = |path: &Path| {
+        rise_store::read::<risex_state::state::State>(path, &risex_state::reducer_version())
+            .unwrap()
+            .0
+            .block
+    };
+    let snapshot = DataDir(dir.path().to_owned()).snapshot();
+    assert_eq!(read(&snapshot), START + 3);
+
+    // The config is another since, and the node is at block 101, behind the log's end at 103.
+    let behind = (START + 1, B256::repeat_byte(2));
+    let seen = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&seen);
+    let (code, second) = start_refusing(
+        dir.path(),
+        blocks(6),
+        vec![behind],
+        OFF,
+        Some(WHY),
+        move |s| *slot.lock().unwrap() = Some(s.phase()),
+    )
+    .await;
+    assert_eq!(code, 0);
+    let Some(ServicePhase::Parked(why)) = seen.lock().unwrap().take() else {
+        panic!("not parked: {:?}", second.service.phase())
+    };
+    assert!(
+        why.contains("the import failed")
+            && why.contains("101")
+            && why.contains("103")
+            && why.contains("behind the log"),
+        "{why}"
+    );
+    assert_eq!(*second.imports.lock().unwrap(), [START + 1]);
+    assert!(
+        second.runs.lock().unwrap().is_empty(),
+        "ran from the import"
+    );
+    assert_eq!(read(&snapshot), START + 3, "state.snap is as it was");
+    let kept = dir
+        .path()
+        .join(format!("state.snap.config-changed-{}", START + 3));
+    assert!(kept.exists(), "the refused state is kept aside");
+
+    // The node has caught up: the next start imports and runs from the import.
+    let past = (START + 4, B256::repeat_byte(5));
+    let (code, third) =
+        start_refusing(dir.path(), blocks(6), vec![past], OFF, Some(WHY), |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(*third.imports.lock().unwrap(), [START + 4]);
+    assert_eq!(*third.runs.lock().unwrap(), [START + 4]);
+    assert_eq!(read(&kept), START + 3);
+}

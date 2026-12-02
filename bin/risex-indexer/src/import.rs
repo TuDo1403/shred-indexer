@@ -12,7 +12,7 @@ use alloy::{
     primitives::B256,
     providers::{Provider, RootProvider},
 };
-use eyre::{WrapErr, bail, eyre};
+use eyre::{WrapErr, bail, ensure, eyre};
 use rise_source::{BlockSource, RpcSource};
 use risex_config::{Emitters, Versions};
 use risex_import::state::{ImportReport, Patient, check_and_import_state, read_relayers};
@@ -21,7 +21,7 @@ use risex_state::state::State;
 use tracing::{info, warn};
 use url::Url;
 
-use crate::start::{Located, Start, StartFrom, find_start, nothing_to_start_from};
+use crate::start::{Located, Start, StartFrom, find_start, nothing_to_start_from, reach};
 
 /// The block an import is at, with the node's own chain id, hash and timestamp of it.
 #[derive(Debug, Clone, Copy)]
@@ -76,9 +76,14 @@ pub fn refuse_failed_books(report: &ImportReport) -> eyre::Result<()> {
     bail!("the import has no order book for {}", books.join("; "))
 }
 
-/// Refuses an imported state that lacks a book, writes the rest to `out_snapshot`, and starts from that file
-/// through [`find_start`], which with `log` also registers it there as an anchor. Nothing is written for a
-/// refused state.
+/// Refuses an imported state that lacks a book, or one the log reaches past, writes the rest to `out_snapshot`, and
+/// starts from that file through [`find_start`], which with `log` also registers it there as an anchor. Nothing is
+/// written for a refused state.
+///
+/// The log reaches past the import when its last state block ([`reach`]: the block `locate` would start from, with no
+/// replay and whatever its anchors say) is above the import's: the node the import read is behind the log, and a start
+/// from it would run blocks the log holds. `find_start` needs no config check: the state it reads back is the one just
+/// made under the config, and the check that it is the start is the guard below.
 pub fn save_and_start(
     state: State,
     report: ImportReport,
@@ -87,6 +92,14 @@ pub fn save_and_start(
     log: Option<&Path>,
 ) -> eyre::Result<(Start, ImportReport)> {
     refuse_failed_books(&report)?;
+    if let Some(logged) = log.map(reach).transpose()?.flatten() {
+        ensure!(
+            logged <= at.block,
+            "the import is at block {}, and the log reaches block {logged}: the node is behind the log; \
+             import again against a node that has caught up",
+            at.block
+        );
+    }
     rise_store::write(
         out_snapshot,
         &risex_state::reducer_version(),
@@ -102,6 +115,15 @@ pub fn save_and_start(
             out_snapshot.display()
         )
     })?;
+    ensure!(
+        start.from == StartFrom::Own && start.header.block == at.block,
+        "the imported snapshot {} is not the state to start from: the start is block {} from {:?}, the import is \
+         block {}",
+        out_snapshot.display(),
+        start.header.block,
+        start.from,
+        at.block
+    );
     start.from = StartFrom::Import;
     Ok((start, report))
 }

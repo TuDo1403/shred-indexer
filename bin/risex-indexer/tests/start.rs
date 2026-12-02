@@ -15,8 +15,9 @@ use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
+use risex_import::state::ImportReport;
 use risex_indexer::{
-    import::{Next, start_or_import},
+    import::{ImportAt, Next, save_and_start, start_or_import},
     start::{StartFrom, Unusable, find_start, locate},
 };
 use risex_state::state::State;
@@ -472,6 +473,49 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
         matches!(&refused, Some(Unusable::Reducer { found, .. }) if found == other),
         "{refused:?}"
     );
+}
+
+/// An import the log reaches past is refused before anything is written: the node the import read is behind the log,
+/// and a start from it would replay blocks the log holds. An import at the log's end or past it starts from itself.
+#[test]
+fn an_import_the_log_reaches_past_is_refused_naming_both_blocks_and_writes_nothing() {
+    let log = history();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.snap");
+    let at = |block: u64| ImportAt {
+        chain_id: 4153,
+        block,
+        hash: B256::repeat_byte(block as u8),
+        timestamp: 1_000 + block,
+    };
+    let save = |block: u64| {
+        save_and_start(
+            state(),
+            ImportReport::default(),
+            at(block),
+            &out,
+            Some(log.path()),
+        )
+    };
+    let error = save(110).unwrap_err().to_string();
+    assert!(
+        error.contains("110") && error.contains("120") && error.contains("behind the log"),
+        "{error}"
+    );
+    assert!(!out.exists());
+    // A snapshot already there is left as it was.
+    snapshot(&out, 99, &state());
+    let before = fs::read(&out).unwrap();
+    assert!(save(119).is_err());
+    assert_eq!(fs::read(&out).unwrap(), before);
+
+    for block in [120, 121] {
+        let (start, _) = save(block).unwrap();
+        assert_eq!(
+            (start.header.block, start.from, start.replayed),
+            (block, StartFrom::Import, 0)
+        );
+    }
 }
 
 #[test]

@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::FRAMES;
 
-/// A connection that sends nothing for this long ends the recording.
+/// A connection that sends no text frame for this long ends the recording.
 const SILENCE: Duration = Duration::from_secs(10);
 
 /// How a recording ended.
@@ -25,7 +25,7 @@ pub enum Ended {
     Closed,
     /// The connection failed first: a peer gone without a close, which the line on stderr names.
     Dropped,
-    /// No frame arrived for `SILENCE`, first.
+    /// No text frame arrived for `SILENCE`, first. A ping, pong or binary message is not one.
     Silent,
 }
 
@@ -109,9 +109,13 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
     let mut early = None;
     let start = Instant::now();
     let end = start + Duration::from_secs(args.seconds);
+    // Only a text frame is life, as the stream decides it: a peer whose subscription died can still ping, and
+    // `tungstenite` answers the ping itself.
+    let mut last_text = start;
     while Instant::now() < end {
         // A wait does not run past `end`: a stream that is quiet at the very end has recorded what was asked.
-        let wait = (end - Instant::now()).min(silence);
+        let silent_at = last_text + silence;
+        let wait = end.min(silent_at).saturating_duration_since(Instant::now());
         let msg = match tokio::time::timeout(wait, ws.next()).await {
             Ok(Some(Ok(msg))) => msg,
             Ok(Some(Err(error))) => {
@@ -125,14 +129,15 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
                 break;
             }
             Err(_) => {
-                if wait == silence {
+                if silent_at <= end {
                     report.ended = Ended::Silent;
-                    early = Some(format!("nothing for {} s", silence.as_secs_f64()));
+                    early = Some(format!("no text frame for {} s", silence.as_secs_f64()));
                 }
                 break;
             }
         };
         let Message::Text(text) = msg else { continue };
+        last_text = Instant::now();
         if let Some(at) = position(&text) {
             if at.1 == 0 && report.first_whole_block.is_none() {
                 report.first_whole_block = Some(at.0);
@@ -183,6 +188,37 @@ mod tests {
             .unwrap();
         assert_eq!(report.ended, Ended::Silent, "{report:?}");
         assert!(report.failed() && report.seconds < 5, "{report:?}");
+        server.join().unwrap();
+    }
+
+    /// A peer whose subscription died can still ping: only a text frame is life, as the stream decides it
+    /// (`rise_source::shred`), so a peer that only pings ends the recording as silent, not at `--seconds`.
+    #[tokio::test]
+    async fn pings_do_not_keep_a_silent_stream_alive() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ws = format!("ws://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut ws =
+                tokio_tungstenite::tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            // Ends when the recorder is gone, or after 5 s of pings if it never is.
+            for _ in 0..100 {
+                if ws.send(Message::Ping(Default::default())).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let out = tempfile::tempdir().unwrap();
+        let args = RecordArgs {
+            ws: ws.parse().unwrap(),
+            seconds: 2,
+            out: out.path().to_path_buf(),
+        };
+        let report = record_until(args, Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert_eq!(report.ended, Ended::Silent, "{report:?}");
+        assert_eq!(report.frames, 0, "{report:?}");
         server.join().unwrap();
     }
 }

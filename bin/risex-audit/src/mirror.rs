@@ -327,10 +327,20 @@ fn parse_lines(text: &str) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
+/// Whether `path` is a directory, following links as `Path::is_dir` does. Nothing found is "no"; any other error of
+/// looking is the disk's, naming the path: a subtree skipped on it would drop its citations from the lock.
+fn is_dir(path: &Path) -> eyre::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).wrap_err_with(|| path.display().to_string()),
+    }
+}
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> eyre::Result<()> {
     for entry in std::fs::read_dir(dir).wrap_err_with(|| dir.display().to_string())? {
         let path = entry?.path();
-        if path.is_dir() {
+        if is_dir(&path)? {
             rust_files(&path, out)?;
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             out.push(path);
@@ -346,7 +356,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> eyre::Result<()> {
 pub fn citations(root: &Path) -> eyre::Result<Vec<Citation>> {
     let mut files = Vec::new();
     for dir in SCANNED {
-        if root.join(dir).is_dir() {
+        if is_dir(&root.join(dir))? {
             rust_files(&root.join(dir), &mut files)?;
         }
     }

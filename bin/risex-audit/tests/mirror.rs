@@ -144,6 +144,29 @@ fn rust_tree(root: &Path) {
     fs::write(dir.join("l.rs"), RUST).unwrap();
 }
 
+/// A directory of the tree that cannot be looked at (a link to itself) is the disk's error naming it, and not a
+/// subtree with no citations: the lock is written from what the walk finds, so a skipped subtree would be dropped
+/// from it. The same for a scanned directory itself.
+#[test]
+fn a_path_that_cannot_be_looked_at_is_an_error_and_not_a_skipped_subtree() {
+    let root = tempfile::tempdir().unwrap();
+    rust_tree(root.path());
+    let link = root.path().join("crates/risex/risex-state/src/sol/loop");
+    std::os::unix::fs::symlink(&link, &link).unwrap();
+    let error = citations(root.path()).unwrap_err();
+    assert!(format!("{error:#}").contains("sol/loop"), "{error:#}");
+    fs::remove_file(&link).unwrap();
+    assert!(citations(root.path()).is_ok());
+    let views = root.path().join("crates/risex/risex-views/src");
+    fs::create_dir_all(views.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&views, &views).unwrap();
+    let error = citations(root.path()).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("risex-views/src"),
+        "{error:#}"
+    );
+}
+
 #[test]
 fn citations_are_read_with_and_without_the_module_file() {
     let root = tempfile::tempdir().unwrap();

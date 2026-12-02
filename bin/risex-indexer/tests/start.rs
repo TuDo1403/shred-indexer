@@ -445,13 +445,14 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
     let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
     assert!(found.is_none());
     let Some(Unusable::Config {
+        own: snapshot_refused,
         block: refused_at,
         why,
     }) = refused
     else {
         panic!("{refused:?}")
     };
-    assert_eq!(refused_at, 120);
+    assert_eq!((snapshot_refused, refused_at), (false, 120));
     assert!(why.contains(&DAI.to_string()), "{why}");
 
     // The own snapshot refused first: its refusal stays.
@@ -459,7 +460,14 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
     let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
     assert!(found.is_none());
     assert!(
-        matches!(refused, Some(Unusable::Config { block: 50, .. })),
+        matches!(
+            refused,
+            Some(Unusable::Config {
+                block: 50,
+                own: true,
+                ..
+            })
+        ),
         "{refused:?}"
     );
 
@@ -472,6 +480,49 @@ fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_repla
     assert!(
         matches!(&refused, Some(Unusable::Reducer { found, .. }) if found == other),
         "{refused:?}"
+    );
+}
+
+/// What `run` says when it refuses a state leads with the state refused and why, and names `--import` before it
+/// names `risex-audit bootstrap`; nothing in it says that nothing was there.
+#[test]
+fn run_refuses_a_state_leading_with_the_state_and_names_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.snap");
+    snapshot(&own, 105, &state());
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let message = said(&refusal(run_start(Some(&own), None, &listed, false)));
+    let import = message.find("--import").expect(&message);
+    assert!(
+        message.starts_with("the indexer's own snapshot cannot be used"),
+        "{message}"
+    );
+    assert!(message.contains(&DAI.to_string()), "{message}");
+    assert!(
+        import < message.find("risex-audit bootstrap").expect(&message),
+        "{message}"
+    );
+    assert!(!message.contains("nothing to start from"), "{message}");
+
+    // The log's state, and another reducer's snapshot.
+    let log = history();
+    let message = said(&refusal(run_start(None, Some(log.path()), &listed, false)));
+    assert!(
+        message.starts_with("the state the event log reaches cannot be used"),
+        "{message}"
+    );
+    let b = block(100);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
+    let message = said(&refusal(run_start(Some(&own), None, &listed, false)));
+    assert!(
+        message.starts_with("the indexer's own snapshot cannot be used"),
+        "{message}"
+    );
+    assert!(
+        message.contains(other) && message.contains("--import"),
+        "{message}"
     );
 }
 

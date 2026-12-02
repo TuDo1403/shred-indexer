@@ -23,6 +23,11 @@ pub fn nothing_to_start_from(why: &str) -> String {
     rise_engine::start::nothing_to_start_from(why, IMPORT)
 }
 
+/// [`rise_engine::start::refused_to_start_from`] for RISEx.
+pub fn refused_to_start_from(refused: &Unusable) -> String {
+    rise_engine::start::refused_to_start_from(refused, IMPORT)
+}
+
 /// [`rise_engine::start::find_start`] for RISEx. It applies no config check: a live start goes through [`locate`]
 /// beside it. Its one caller outside the tests is [`crate::import::save_and_start`], which reads back the snapshot it
 /// has just written from the state the import made under the config, and requires that it is the start.

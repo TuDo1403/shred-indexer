@@ -21,7 +21,9 @@ use risex_state::state::State;
 use tracing::{info, warn};
 use url::Url;
 
-use crate::start::{Located, Start, StartFrom, find_start, nothing_to_start_from, reach};
+use crate::start::{
+    Located, Start, StartFrom, find_start, nothing_to_start_from, reach, refused_to_start_from,
+};
 
 /// The block an import is at, with the node's own chain id, hash and timestamp of it.
 #[derive(Debug, Clone, Copy)]
@@ -41,10 +43,10 @@ pub struct ImportAt {
 pub enum Next {
     /// Start from this state, found on disk (boxed: a state is large, the other variants are not).
     Start(Box<Start>),
-    /// Nothing on disk and `--import` was given: import the chain's state.
+    /// No state usable on disk (none, or one refused) and `--import` was given: import the chain's state.
     Import,
-    /// Nothing usable on disk and no `--import`: the run ends with this error. When a state was refused it names
-    /// why, and the error holds the [`Unusable`](crate::start::Unusable) for `downcast_ref`.
+    /// No state usable on disk and no `--import`: the run ends with this error. When a state was refused it leads with
+    /// the state and the way out, and holds the [`Unusable`](crate::start::Unusable) as its cause, for `downcast_ref`.
     Fail(eyre::Report),
 }
 
@@ -56,8 +58,8 @@ pub fn start_or_import((found, refused): Located, import: bool) -> Next {
         (None, _, true) => Next::Import,
         (None, None, false) => Next::Fail(eyre!(nothing_to_start_from(""))),
         (None, Some(refused), false) => {
-            let why = nothing_to_start_from(&format!(" ({refused})"));
-            Next::Fail(eyre::Report::new(refused).wrap_err(why))
+            let lead = refused_to_start_from(&refused);
+            Next::Fail(eyre::Report::new(refused).wrap_err(lead))
         }
     }
 }

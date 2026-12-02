@@ -47,6 +47,8 @@ pub struct Start<S> {
 pub enum Unusable {
     /// Another reducer wrote it: a build with another state's meaning cannot read it.
     Reducer {
+        /// Whether it is the indexer's own snapshot; otherwise it is the log's.
+        own: bool,
         /// The reducer that wrote the state.
         found: String,
         /// This build's.
@@ -54,6 +56,8 @@ pub enum Unusable {
     },
     /// It was imported under another config than the one this run has.
     Config {
+        /// Whether it is the indexer's own snapshot; otherwise it is the state the log gives.
+        own: bool,
         /// The block of the state refused.
         block: u64,
         /// What the app's check found different.
@@ -64,9 +68,9 @@ pub enum Unusable {
 impl fmt::Display for Unusable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Reducer { found, expected } => {
-                write!(f, "snapshot of reducer {found}, this binary is {expected}")
-            }
+            Self::Reducer {
+                found, expected, ..
+            } => write!(f, "snapshot of reducer {found}, this binary is {expected}"),
             Self::Config { why, .. } => f.write_str(why),
         }
     }
@@ -75,10 +79,11 @@ impl fmt::Display for Unusable {
 impl std::error::Error for Unusable {}
 
 impl Unusable {
-    /// What `error` says, when it is the refusal of another reducer's snapshot.
-    fn of(error: &StoreError) -> Option<Self> {
+    /// What `error` says, when it is the refusal of another reducer's snapshot: the indexer's own when `own`.
+    fn of(error: &StoreError, own: bool) -> Option<Self> {
         match error {
             StoreError::Reducer { found, expected } => Some(Self::Reducer {
+                own,
                 found: found.clone(),
                 expected: expected.clone(),
             }),
@@ -91,11 +96,11 @@ impl Unusable {
 /// tell, since the error carries only its text.
 fn other_reducer<D: Dapp>(error: &HistoryError) -> Option<Unusable> {
     match error {
-        HistoryError::Store(error) => Unusable::of(error),
+        HistoryError::Store(error) => Unusable::of(error, false),
         HistoryError::Anchor { path, .. } => {
             rise_store::read_compatible::<D::State>(path, &D::reducer_version())
                 .err()
-                .and_then(|error| Unusable::of(&error))
+                .and_then(|error| Unusable::of(&error, false))
         }
         _ => None,
     }
@@ -155,9 +160,9 @@ pub fn find_start<D: Dapp>(
 pub type Located<S> = (Option<Start<S>>, Option<Unusable>);
 
 /// `why` as the refusal of a state by the app's check, said once where it is made.
-fn refused_by_config(block: u64, why: String) -> Unusable {
-    let refused = Unusable::Config { block, why };
-    warn!(block, %refused, "a state imported under another config cannot be used");
+fn refused_by_config(own: bool, block: u64, why: String) -> Unusable {
+    let refused = Unusable::Config { own, block, why };
+    warn!(own, block, %refused, "a state imported under another config cannot be used");
     refused
 }
 
@@ -173,14 +178,14 @@ fn read_own<D: Dapp>(
         Ok((header, state)) => match fits(&state) {
             Ok(()) => Some((header, state)),
             Err(why) => {
-                *other = Some(refused_by_config(header.block, why));
+                *other = Some(refused_by_config(true, header.block, why));
                 None
             }
         },
         Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
-            *other = Unusable::of(&error);
+            *other = Unusable::of(&error, true);
             None
         }
     }
@@ -265,7 +270,7 @@ pub fn locate<D: Dapp>(
         }
     } else if let Some(at) = reached {
         if let Err(why) = fits(&at.state) {
-            let refused = refused_by_config(at.block, why);
+            let refused = refused_by_config(false, at.block, why);
             return Ok((None, other.or(Some(refused))));
         }
         Start {
@@ -295,6 +300,22 @@ pub fn locate<D: Dapp>(
         "starting state chosen"
     );
     Ok((Some(start), None))
+}
+
+/// Why a run cannot start from the state it refused, which the error that carries this holds as its cause: which state
+/// it was, and what takes its place: the import `run` has a flag for, or one made apart (`import` as in
+/// [`nothing_to_start_from`]).
+pub fn refused_to_start_from(refused: &Unusable, import: &str) -> String {
+    let (Unusable::Reducer { own, .. } | Unusable::Config { own, .. }) = refused;
+    let state = if *own {
+        "the indexer's own snapshot"
+    } else {
+        "the state the event log reaches"
+    };
+    format!(
+        "{state} cannot be used; `run --import` imports the chain's state in its place, or import it{import} \
+         and give it as --snapshot"
+    )
 }
 
 /// Why a run cannot start: `why` is what the log said, when it said anything, and `import` how the dapp's state is

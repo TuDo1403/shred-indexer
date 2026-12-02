@@ -246,13 +246,13 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     // all lie outside the ranges would never end.
     let mut draws = 0u64;
     while run.report.samples < args.samples {
-        draws += 1;
         eyre::ensure!(
-            draws <= args.samples.saturating_mul(1_000).saturating_add(1_000),
+            draws < args.samples.saturating_mul(1_000).saturating_add(1_000),
             "too few covered blocks lie in a state range with an account: {} of {} samples taken in {draws} draws",
             run.report.samples,
             args.samples
         );
+        draws += 1;
         let mut offset = draw.below(total);
         let block = covered
             .iter()
@@ -501,7 +501,7 @@ mod tests {
 
     /// The bound: every covered block lies outside the one range that has an account (the index was built over blocks
     /// 101 to 105 of an anchor that is gone; the log now holds an anchor at 200 with an account), so no draw takes a
-    /// sample. The run ends at the limit, `samples * 1,000 + 1,000` draws, naming how many it took.
+    /// sample. The run ends at the limit, `samples * 1,000 + 1,000` draws, naming how many it made.
     #[test]
     fn the_draws_stop_at_their_bound() {
         let dir = tempfile::tempdir().unwrap();
@@ -515,7 +515,7 @@ mod tests {
         write_segment(dir.path(), &meta, &empty_blocks(201, 205), 3).unwrap();
         let error = history(&args(dir.path(), 1)).unwrap_err().to_string();
         assert!(
-            error.ends_with("0 of 1 samples taken in 2001 draws"),
+            error.ends_with("0 of 1 samples taken in 2000 draws"),
             "{error}"
         );
     }

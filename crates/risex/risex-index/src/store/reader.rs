@@ -84,6 +84,8 @@ impl Index {
     /// read. It is true from then on, so [`Self::open_read_only`] can still fail while the writer finishes creating
     /// the store (its manifest and its tables), or when the store is damaged: a caller that waits for one retries it.
     /// `Ok(false)` when nothing is found there; any other error of looking is the disk's, and is never "no store yet".
+    /// An `IDENTITY` that is there and is not a file is `Ok(false)` too: `RocksDB` never makes one, and the open that
+    /// follows a "yes" would fail on it by itself.
     pub fn exists(dir: &Path) -> std::io::Result<bool> {
         match std::fs::metadata(dir.join(IDENTITY)) {
             Ok(meta) => Ok(meta.is_file()),

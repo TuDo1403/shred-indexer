@@ -89,10 +89,11 @@ that cannot give a state either kind fails the start naming the snapshot set asi
 fits the snapshot is not used, whatever its block: the run's next snapshot replaces it and it is not kept, as another reducer's
 is. When the refusal leaves no state to start from, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what
 differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without `--import`
-refuses it, naming the state refused and what differs. `backfill --replay` and `risex-audit` do not check: a history may span a
-config change, each anchor right under the contracts it was taken with. A config that changes the tracked list (a token added or
-removed, a contract moved; not a decimals-only change) also makes the writer refuse `log/open.rxl`, written for the old list: seal
-or remove it before that start (section 17, first step).
+refuses it, naming the state refused and what differs. `risex-audit views` checks a snapshot against the config and fails naming
+what differs; `backfill --replay` and the other `risex-audit` readers of a snapshot (`shadow`, `shreds check`, `diff-snapshots`,
+`whois`, `drop-books`) do not: a history may span a config change, each anchor right under the contracts it was taken with. A
+config that changes the tracked list (a token added or removed, a contract moved; not a decimals-only change) also makes the
+writer refuse `log/open.rxl`, written for the old list: seal or remove it before that start (section 17, first step).
 
 An import starts from the state it imported or fails. When the log reaches a block past the import's (the node it read is behind
 the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...` naming both

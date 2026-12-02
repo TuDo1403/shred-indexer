@@ -314,13 +314,7 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
 
     // Beside a log that is damaged the old snapshot is not what stops the start: the log is.
     let log = history();
-    let segment = fs::read_dir(log.path().join("segments"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    fs::write(segment, b"damaged").unwrap();
+    damage(log.path());
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
     let error = locate(Some(&own), Some(log.path()), &config).unwrap_err();
     assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
@@ -428,6 +422,22 @@ fn a_snapshot_of_another_config_beside_a_damaged_log_fails_naming_the_log() {
         "{message}"
     );
     assert!(message.contains("the log:"), "{message}");
+}
+
+/// A snapshot of another config inside the log's range is not offered to history either (`History::offer` vouches that
+/// a state is the log's): the start is the history's, not the refused state replayed to the log's end.
+#[test]
+fn a_snapshot_of_another_config_inside_the_logs_range_is_not_offered_to_history() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 110, &state_with_dai());
+    let (found, _) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let start = found.expect("the history fits the config");
+    assert_eq!(
+        (start.header.block, start.from, start.replayed),
+        (120, StartFrom::History, 20)
+    );
+    assert_eq!(start.state, replayed(101, 120));
 }
 
 /// A snapshot of another config is not held, so it is not what the choice is made between: the history that fits is
@@ -729,14 +739,7 @@ fn a_stop_is_not_replayed_through() {
 fn a_damaged_log_does_not_keep_an_own_snapshot_from_starting() {
     let dir = history();
     // A sealed segment that is not what its name says.
-    let segments = dir.path().join("segments");
-    let name = fs::read_dir(&segments)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    fs::write(&name, b"damaged").unwrap();
+    damage(dir.path());
     let own = dir.path().join("own.snap");
     snapshot(&own, 105, &replayed(101, 105));
     let start = start_from(Some(&own), Some(dir.path()));
@@ -792,14 +795,7 @@ fn a_log_directory_that_cannot_be_looked_at_is_an_error_and_not_a_new_log() {
 #[test]
 fn find_start_with_a_broken_log_and_no_snapshot_is_an_error() {
     let dir = history();
-    let segments = dir.path().join("segments");
-    let name = fs::read_dir(&segments)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    fs::write(&name, b"damaged").unwrap();
+    damage(dir.path());
     let error = risex_indexer::start::find_start(None, Some(dir.path()))
         .unwrap_err()
         .to_string();

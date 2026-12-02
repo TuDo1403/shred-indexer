@@ -125,7 +125,8 @@ struct RunArgs {
     /// Where the sealed state is written as a snapshot at the end.
     #[arg(long)]
     out_snapshot: PathBuf,
-    /// Directory for `errors.jsonl`, `inexact.jsonl` and `report.json`.
+    /// Directory for `errors.jsonl`, `inexact.jsonl`, `report.json` and the plugins' outputs (`intents.jsonl`,
+    /// `alerts.jsonl`).
     #[arg(long)]
     out: PathBuf,
     /// What a reducer error on the sealed state, an undecodable log of a tracked contract, an upgrade of a

@@ -45,7 +45,7 @@ Nothing has to be in the volume. An empty `/data` imports the chain's state at i
 | `PARTITION` | `0/1` | `K/N`: this process follows the route keys with `key % N == K` (an account's registry index, for the monitor), `N` at least 1 and `K` below it; anything else is an error at start, and so is a misspelt name that starts with `PARTITION`. Run one process for each `K` of `N` to scale out (section 17) |
 | `PLUGINS__ENABLED` | unset | plugins to run by name, comma-separated (`run --plugin`); a plugin's options follow its name after a `:` and keep their own commas (`drift:raise_bps=100,clear_bps=50,blocks=5,stale` is two plugins); a name that is not known is an error at start. `risk` is what `MONITOR__ENABLED` turns on. `funding`, `limits` and `delist` are keepers, dry-run: they write intents to `out/intents.jsonl` (`funding`: settle a market's funding once its hour has passed; `limits:move_bps=500`: sync the collateral manager's withdrawal limits once its TVL has moved that many basis points from the one they were derived from; `delist:batch=50`: settle the positions left in a delisted market, that many users at a time). `stale` (an alert `stork_stale`, a page, while a Stork feed is older than `max_age_s` seconds, default 60) and `drift` (an alert `book_drift`, a warning, while a market's impact mid has been more than `raise_bps` (100) basis points from its index for `blocks` (5) blocks, until it is under `clear_bps` (50)) write `out/alerts.jsonl`, and `shred_indexer_alert{name,subject,severity}` is 1 while an alert is on (`severity` is `Page` or `Warn`). `book_drift`'s subject is the market id; `stork_stale`'s is the first six bytes of the Stork price id read as a number, so `printf '%012x' <subject>` gives the id's first twelve hex digits (the feed ids are the `indexPriceId` and `markPriceId` of the oracle's `PerpsFeedsConfigured` events). Two watched feeds that share those six bytes end the start with an error naming both. `airdrop` is for `replay` only: `run` and `serve` refuse it by name. Each file is made at its first line |
 | `FEED__PATH`, `FEED__SIZE_MB` | unset (no feed), `64` | the monitor's feed ring (section 15); put it on a memory volume |
-| `INDEX__ENABLED` | `false` | the account index builder on a thread of this process, one pass a minute. **Off**: it was not shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so `shred-indexer index --log /data/log` runs as a second container instead. Never both: one writer of the store. Its metrics (`index_*`) are 0 while it is off |
+| `INDEX__ENABLED` | `false` | the account index builder on a thread of this process. **Off**: it was not shown to leave the live loop alone (`docs/audit/2026-11-one-command-service.md`), so `shred-indexer index --log /data/log` runs as a second container instead. Never both: one writer of the store. Its metrics (`index_*`) are 0 while it is off |
 | `API__LISTEN` | unset (no service) | the account history service (section 16), for example `0.0.0.0:8080`; its port answers `503 starting` until the index is a store and the log has its segments directory (looked at every 500 ms, then the open: it ends about 0.9 s after the index becomes readable, for a log of 19,000 one-block segments beside a small index; the index's open adds its own cost: what a builder's pass adds is measured, and its log is capped (`docs/audit/2026-11-index-store.md`, section 10), what grows with the index is not measured), and while an open of the log fails (retried after 0.5 s, then twice as long each time up to 60 s) |
 | `RECOVERY__REIMPORT`, `RECOVERY__REIMPORTS_PER_DAY` | `false`, `3` | what a stop on a cause does (below) |
 | `RUST_LOG` | `info` | the log filter; one that does not parse is an error at start |
@@ -149,7 +149,10 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `log/segments/<first>-<last>.rxl`, `log/open.rxl` | the event log: sealed segments of 1,000 blocks, and the one being written. A segment put back by hand keeps its name, `<first>-<last>.rxl` with no padding and no sign; a mis-named one (`007-010.rxl`, `+7-10.rxl`) is warned of and not read | see section 12 |
 | `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
 | `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block. An anchor put back by hand keeps its name, `<block>.snap` with no padding and no sign; a mis-named one (`007.snap`, `+7.snap`) is warned of and not read (when the anchor of that block is not listed too, the ranges that start at it have no start) | one per start that registers |
-| `log/LOCK`, `log/index/` | the writer's lock; the index store, if `shred-indexer index` is run | see section 12 |
+| `log/coverage.json` | the stops: where the state in history ends (section 2), written by the live run, `backfill --replay` and `risex-audit history snapshots` | one entry for each stop |
+| `log/snapshots/checked.json` | where a checked fill (`backfill --replay`) stopped last for each anchor, and the reducer build that wrote it | stays small |
+| `log/LOCK`, `log/history.lock`, `log/backfill.lock` | `LOCK`: the writer's lock, held for its whole run by the live run, `backfill --replay`, `risex-audit history anchor` and `history snapshots`, and `risex-audit log pack`, so a second one is refused; `history.lock`: held for a moment around each rewrite of `coverage.json` and `checked.json`; `backfill.lock`: one `backfill` at a time (a fetch runs beside the live run, a replay does not) | empty files |
+| `log/index/` | the index store, if `shred-indexer index` is run | see section 12 |
 
 ## 5. The flags that matter
 
@@ -205,7 +208,7 @@ cause (a reducer error, an undecodable log of a tracked contract, an upgrade of 
 `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, or a block whose
 parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
 finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
-parks it). `follow`, `backfill` and `index` have their own (see `--help`).
+parks it). `follow`, `scan`, `replay`, `backfill` and `index` have their own (see `--help`); `api` exits 0 when told to stop and 1 on an error.
 
 ## 8. The metrics
 
@@ -445,7 +448,7 @@ cannot start beside an `index/` it may not write to: `shred-indexer api` exits 1
 retrying, up to 60 s apart` with that error. Give it a copy of the log directory. Design: `crates/risex/risex-api/DESIGN.md`.
 
 ```
-shred-indexer api --log /data --listen 127.0.0.1:8080
+shred-indexer api --log /data/log --listen 127.0.0.1:8080
 ```
 
 It listens on loopback and has no authentication, quotas, TLS or CORS: put a reverse proxy in front of it. The

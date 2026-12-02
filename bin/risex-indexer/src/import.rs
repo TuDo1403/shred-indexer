@@ -57,7 +57,7 @@ pub fn start_or_import(found: Option<Start>, import: bool) -> Next {
 }
 
 /// Fails, naming each market and why, when a market was imported without its order book: a service must not
-/// run on a state that lacks one (`risex-audit bootstrap` writes it and exits 1, for inspection).
+/// run on a state that lacks one (`risex-audit bootstrap` exits 1 and writes no snapshot).
 pub fn refuse_failed_books(report: &ImportReport) -> eyre::Result<()> {
     if report.books_failed.is_empty() {
         return Ok(());

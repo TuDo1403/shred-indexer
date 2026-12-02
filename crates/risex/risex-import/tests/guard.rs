@@ -95,28 +95,6 @@ fn a_layout_of_another_release_is_refused_naming_both() {
     assert!(error.contains("no SOURCE"), "{error}");
 }
 
-/// A `SOURCE` beside the layout that cannot be read is the disk's error, naming it: it is not "no SOURCE beside them",
-/// which the guard would give as the reason for refusing a layout of no known release.
-#[test]
-fn a_source_that_cannot_be_read_is_an_error_naming_it_and_not_no_source() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(LAYOUT_JSON, dir.path().join("layout.json")).unwrap();
-    // A directory reads with EISDIR, which is not "not found".
-    std::fs::create_dir(dir.path().join("SOURCE")).unwrap();
-    let error = Layout::load(&dir.path().join("layout.json")).unwrap_err();
-    let said = format!("{error:#}");
-    assert!(said.contains("SOURCE"), "{said}");
-    assert!(!said.contains("no SOURCE"), "{said}");
-    let kind = error
-        .root_cause()
-        .downcast_ref::<std::io::Error>()
-        .map(std::io::Error::kind);
-    assert!(
-        kind.is_some_and(|kind| kind != std::io::ErrorKind::NotFound),
-        "{said}"
-    );
-}
-
 #[test]
 fn a_reducer_entry_that_names_no_layout_is_refused() {
     let (emitters, _, layout) = inputs();

@@ -536,7 +536,7 @@ fn records(mut value: &[u8]) -> Result<Vec<Vec<u32>>, IndexError> {
 /// make exact. It starts from the state at the block before what `inex` lacks (a history snapshot or the
 /// anchor, then a replay: the state engine's own), makes no chain call, and covers only blocks a checked
 /// run already made state for.
-fn index_inexact(
+pub(in crate::build) fn index_inexact(
     index: &Index,
     log: &Path,
     pass: &mut Pass<'_>,

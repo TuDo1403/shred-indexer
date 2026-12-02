@@ -179,7 +179,7 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
             .len();
     }
     // The same look as the sealed segments above: the disk's error, with the path. `Reader::open` has just opened this
-    // file, so only an error that appears between the two looks gets here; a seal between them is not found, above.
+    // file, so only an error that appears between the two looks gets here; a seal between them is not found, below.
     let open = args.log.join(rise_log::OPEN_FILE);
     match std::fs::metadata(&open) {
         Ok(meta) => {

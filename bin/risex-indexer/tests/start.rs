@@ -15,7 +15,10 @@ use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
-use risex_indexer::start::{StartFrom, choose_start, find_start};
+use risex_indexer::{
+    import::{Next, start_or_import},
+    start::{StartFrom, choose_start, find_start},
+};
 use risex_state::state::State;
 
 /// Block `number`: one deposit of ALICE, of an amount that depends on the number.
@@ -90,6 +93,23 @@ fn snapshot(path: &Path, number: u64, state: &State) {
 fn history() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     log(dir.path(), 101, 120);
+    let anchor = dir.path().join("anchor.snap");
+    snapshot(&anchor, 100, &state());
+    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    dir
+}
+
+/// A log directory holding blocks 101 to 120 in its open segment alone, with the anchor at 100. The writer makes
+/// `segments` before the open segment, so no run leaves a log like this one: it was damaged by hand.
+fn open_only() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = OpenSegment::open(dir.path(), &meta()).unwrap();
+    for number in 101..=120 {
+        open.append(&LoggedBlock::from_block(&block(number), &meta().tracked))
+            .unwrap();
+    }
+    drop(open);
+    fs::remove_dir(dir.path().join(rise_log::SEGMENTS_DIR)).unwrap();
     let anchor = dir.path().join("anchor.snap");
     snapshot(&anchor, 100, &state());
     add_anchor::<Risex>(dir.path(), &anchor).unwrap();
@@ -316,6 +336,37 @@ fn find_start_with_nothing_on_disk_is_none() {
     let found =
         risex_indexer::start::find_start(Some(&dir.path().join("none.snap")), Some(dir.path()));
     assert!(found.unwrap().is_none());
+}
+
+/// A directory is a log once the writer has opened it, by its `segments` directory or its open segment
+/// (`rise_log::is_log`): the start reads one that holds only the open segment, and `--import` does not import over it.
+#[test]
+fn a_log_holding_only_its_open_segment_is_not_a_new_log() {
+    let dir = open_only();
+    let found = find_start(None, Some(dir.path())).unwrap();
+    let Next::Start(start) = start_or_import(found, true) else {
+        panic!("`--import` imports over a log whose open segment the start can read");
+    };
+    assert_eq!(
+        (start.header.block, start.from, start.replayed),
+        (120, StartFrom::History, 20)
+    );
+    assert_eq!(start.state, replayed(101, 120));
+}
+
+/// A log directory that cannot be looked at is the disk's error, and is not a new log that a start may import over.
+#[test]
+fn a_log_directory_that_cannot_be_looked_at_is_an_error_and_not_a_new_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let segments = rise_log::SEGMENTS_DIR;
+    // A link to itself: looking at `segments` fails with ELOOP, which is not "not found".
+    std::os::unix::fs::symlink(segments, dir.path().join(segments)).unwrap();
+    let error = find_start(None, Some(dir.path())).unwrap_err().to_string();
+    assert!(error.contains("nothing to start from"), "{error}");
+    assert!(
+        error.contains("the log:") && error.contains(segments),
+        "{error}"
+    );
 }
 
 #[test]

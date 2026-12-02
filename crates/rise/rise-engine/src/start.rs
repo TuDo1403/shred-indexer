@@ -90,13 +90,14 @@ fn other_reducer<D: Dapp>(error: &HistoryError) -> Option<OtherReducer> {
     }
 }
 
-/// Opens the history of the log directory `log`: `Ok(None)` for a directory with no segments yet, a new log
-/// and not a problem; `Err` with why when the log is there and cannot be read.
+/// Opens the history of the log directory `log`: `Ok(None)` for a directory the writer has not opened as a log
+/// ([`rise_log::is_log`]), a new log and not a problem; `Err` with why when the directory cannot be looked at, or the
+/// log is there and cannot be read.
 fn open_history<D: Dapp>(
     log: &Path,
     labels: &'static [&'static str],
 ) -> Result<Option<History<D>>, HistoryError> {
-    if !log.join(rise_log::SEGMENTS_DIR).exists() {
+    if !rise_log::is_log(log)? {
         return Ok(None);
     }
     History::open(log, labels).map(Some)

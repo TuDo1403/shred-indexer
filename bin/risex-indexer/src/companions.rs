@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rise_log::{Reader, SEGMENTS_DIR};
+use rise_log::Reader;
 use risex_api::{Limits, Source};
 use risex_index::{INDEX_DIR, Index, IndexError, Table, build::build_index_with};
 use tokio::{net::TcpListener, sync::watch};
@@ -33,8 +33,8 @@ pub struct Builder {
 }
 
 /// Starts the builder: every `idle`, one pass over the sealed segments of `log` that the index lacks. Until the
-/// log has its `segments` directory it touches nothing. The run makes `segments` when it opens the log, before any
-/// seal, so it says that the log directory exists, which `Index::open` needs and `RocksDB` does not make.
+/// writer has opened the log ([`rise_log::is_log`]) it touches nothing. The run makes `segments` when it opens the log,
+/// before any seal, so it says that the log directory exists, which `Index::open` needs and `RocksDB` does not make.
 pub fn spawn_builder(
     log: PathBuf,
     idle: Duration,
@@ -49,7 +49,7 @@ pub fn spawn_builder(
             // whole again.
             let (mut index, mut listing) = (None, None);
             while !flag.load(Ordering::Relaxed) {
-                if log.join(SEGMENTS_DIR).is_dir() {
+                if openable(&log) {
                     pass(&log, &mut index, &mut listing, idle, &flag, &service);
                 }
                 wait(idle, &flag);
@@ -59,6 +59,14 @@ pub fn spawn_builder(
         stop,
         thread: Some(thread),
     })
+}
+
+/// Whether the builder and the history service may open `log` now: the writer has opened it ([`rise_log::is_log`]). A
+/// directory that cannot be looked at is not "no log yet", which would wait for ever without a word: it is let through,
+/// and the open says what the disk said (a pass that fails is logged and counted, an open that fails is reported and
+/// tried again at a growing wait).
+fn openable(log: &Path) -> bool {
+    rise_log::is_log(log).unwrap_or(true)
 }
 
 /// One pass, whatever it does: counted, never propagated. A panic is a failed pass too, and the store and the
@@ -167,8 +175,8 @@ fn starting() -> Reply {
 
 /// Starts the history service on `listener`, bound by the caller so that the port is taken at the start of the
 /// process: until the service has opened the log, its index and its state engine read-only, as `shred-indexer api`
-/// does, every request is `503 starting`. It looks every half second for an index that is a store and a log with its
-/// segments, and opens only then (a failed open waits longer each time).
+/// does, every request is `503 starting`. It looks every half second for an index that is a store and a log the writer
+/// has opened, and opens only then (a failed open waits longer each time).
 pub fn spawn_history(
     listener: TcpListener,
     log: PathBuf,
@@ -240,14 +248,14 @@ async fn open_when_ready(
     Some((done, thread))
 }
 
-/// Whether the log is worth opening now, by two stats and nothing listed or read (it runs every half second until it
+/// Whether the log is worth opening now, by a few stats and nothing listed or read (it runs every half second until it
 /// says yes). The index must be a store ([`Index::exists`]), which `Index::open_read_only`, the first thing
 /// `Source::open` does, needs: a look before `RocksDB` has written `IDENTITY` finds a directory that is not one yet,
-/// and one later in the creation says yes and the open fails once, which the retry handles. The log must have its
-/// segments directory, as the builder waits for it too: the run makes it when it opens the log, after an import that
-/// takes minutes, and a service opened before it would find no log (the log it holds may still have no block).
+/// and one later in the creation says yes and the open fails once, which the retry handles. The writer must have opened
+/// the log ([`openable`]), as the builder waits for that too: the run does it after an import that takes minutes, and a
+/// service opened before it would find no log (the log it holds may still have no block).
 fn ready(log: &Path) -> bool {
-    Index::exists(&log.join(INDEX_DIR)) && log.join(SEGMENTS_DIR).is_dir()
+    Index::exists(&log.join(INDEX_DIR)) && openable(log)
 }
 
 /// The wait after a failed open starts at this and doubles up to [`LONGEST_WAIT`]; the wait for a log that is not
@@ -316,6 +324,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use std::sync::{Mutex, atomic::AtomicU32};
 
+    use rise_log::{OPEN_FILE, SEGMENTS_DIR};
+
     use super::*;
 
     /// An open that always fails, counting its calls; the error names the call's kind: `damaged head` for the
@@ -343,6 +353,22 @@ mod tests {
         assert!(!ready(log), "a store and no segments directory");
         std::fs::create_dir_all(log.join(SEGMENTS_DIR)).unwrap();
         assert!(ready(log));
+    }
+
+    /// The writer has opened a log by either of its marks (`rise_log::is_log`), and a directory that cannot be looked
+    /// at is not "no log yet": it is let through, for the open to say what the disk said.
+    #[test]
+    fn the_open_segment_alone_is_a_log_and_a_disk_error_is_not_no_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path();
+        drop(Index::open(&log.join(INDEX_DIR)).unwrap());
+        assert!(!ready(log));
+        std::fs::write(log.join(OPEN_FILE), b"").unwrap();
+        assert!(ready(log), "the open segment alone");
+        std::fs::remove_file(log.join(OPEN_FILE)).unwrap();
+        // A link to itself: looking at `segments` fails with ELOOP, which is not "not found".
+        std::os::unix::fs::symlink(SEGMENTS_DIR, log.join(SEGMENTS_DIR)).unwrap();
+        assert!(ready(log), "a directory that cannot be looked at");
     }
 
     /// What `retry_open` reports, as the test reads it.

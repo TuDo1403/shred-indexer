@@ -33,21 +33,33 @@ pub fn lock(log: &Path) -> Result<FileLock, LogError> {
     })
 }
 
-/// Refuses a directory that is no log: one that does not exist, or holds neither [`SEGMENTS_DIR`] as a directory nor
-/// [`OPEN_FILE`] as a file. A command that reads a log calls it before [`lock`], which makes the directory, so that a
-/// mistyped path is an error and not an empty log. A path that is not found is [`LogError::NotALog`]; any other
-/// error of looking at it is the disk's, naming the path.
-pub fn require_log(log: &Path) -> Result<(), LogError> {
+/// Whether `log` holds a log the writer has opened: [`SEGMENTS_DIR`] as a directory, or [`OPEN_FILE`] as a file (the
+/// writer makes `segments` before the open segment, so either one says it). The one answer every reader of a log
+/// directory takes, so that none of them calls a log "new" that another reads. `Ok(false)` when nothing is found
+/// there; any other error of looking is the disk's, naming the path, and is never read as "no log".
+pub fn is_log(log: &Path) -> Result<bool, LogError> {
     for (name, directory) in [(SEGMENTS_DIR, true), (OPEN_FILE, false)] {
         let path = log.join(name);
         match std::fs::metadata(&path) {
-            Ok(meta) if meta.is_dir() == directory => return Ok(()),
+            Ok(meta) if meta.is_dir() == directory => return Ok(true),
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(LogError::Io(error).at(&path)),
         }
     }
-    Err(LogError::NotALog(log.to_path_buf()))
+    Ok(false)
+}
+
+/// Refuses a directory that [`is_log`] does not find a log in: one that does not exist, or holds neither
+/// [`SEGMENTS_DIR`] as a directory nor [`OPEN_FILE`] as a file. A command that reads a log calls it before [`lock`],
+/// which makes the directory, so that a mistyped path is an error and not an empty log. A path that is not found is
+/// [`LogError::NotALog`]; any other error of looking at it is the disk's, naming the path.
+pub fn require_log(log: &Path) -> Result<(), LogError> {
+    if is_log(log)? {
+        Ok(())
+    } else {
+        Err(LogError::NotALog(log.to_path_buf()))
+    }
 }
 
 mod misnamed;

@@ -1,7 +1,7 @@
 //! The log directory's lock: one way to take it, one text when it is refused.
 #![allow(missing_docs, clippy::unwrap_used)]
 
-use rise_log::{LOCK, LogError, OPEN_FILE, SEGMENTS_DIR, lock, require_log};
+use rise_log::{LOCK, LogError, OPEN_FILE, SEGMENTS_DIR, is_log, lock, require_log};
 
 #[test]
 fn a_held_log_directory_is_refused_by_name_until_the_holder_is_dropped() {
@@ -73,6 +73,24 @@ fn a_path_that_cannot_be_looked_at_is_an_io_error_naming_it() {
         error.to_string().contains(&blocker.display().to_string()),
         "{error}"
     );
+}
+
+/// `is_log` is the one answer `require_log` refuses on: either mark makes a log (the open segment alone too), nothing
+/// found is `false`, and a path that cannot be looked at is the disk's error and never `false`.
+#[test]
+fn is_log_finds_either_mark_and_does_not_read_a_disk_error_as_no() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path();
+    assert!(!is_log(&log.join("missing")).unwrap());
+    assert!(!is_log(log).unwrap());
+    std::fs::write(log.join(OPEN_FILE), b"").unwrap();
+    assert!(is_log(log).unwrap(), "the open segment alone");
+    std::fs::remove_file(log.join(OPEN_FILE)).unwrap();
+    std::fs::create_dir(log.join(SEGMENTS_DIR)).unwrap();
+    assert!(is_log(log).unwrap(), "the segments directory alone");
+    let blocker = log.join("file");
+    std::fs::write(&blocker, b"").unwrap();
+    assert!(matches!(is_log(&blocker.join("log")), Err(LogError::Io(_))));
 }
 
 /// `segments` counts as a directory and the open segment as a file: a plain file named `segments`, or a directory

@@ -17,7 +17,7 @@ number read through `Index::open_read_only`, a RocksDB secondary in `<log>/index
 | `src/store.rs` | `Index` (open, write, coverage, queries, drops), `Batch`, `Table`, `IndexError`, `InexactMark`, the writer's log cap |
 | `src/store/reader.rs` | The reader half: `open_read_only`, `exists`, `refresh` = `reopened` (`&self`) or `catch_up` (`&mut self`), `Follower`; the module comment has an open's cost |
 | `src/history.rs` | The history tables `hacc`, `hleg`, `hmkt`, `hblk`, `AccountHead`, `Recorder`, and their reads |
-| `src/build.rs` | `build`, `build_index`, `build_index_with` (the listing a service keeps between passes, and a progress callback), `BuildReport`, the segment pass and the replay pass |
+| `src/build.rs`, `src/build/inexact.rs` | `build`, `build_index`, `build_index_with` (the listing a service keeps between passes, and a progress callback), `BuildReport`, the segment pass; in `inexact.rs` the replay pass (`index_inexact`): `inex` and the history tables, inside the state ranges |
 
 ## Tables and the build
 

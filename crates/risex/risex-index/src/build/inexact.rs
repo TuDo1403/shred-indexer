@@ -1,3 +1,10 @@
+//! The replay pass of the builder: the positions the reducer could not make exact (`inex`) and each account's and
+//! market's history (`hacc`, `hleg`, `hmkt`, `hblk`).
+//!
+//! Unlike the event pass in `build.rs`, which reads the sealed segments alone, this pass replays the log with the
+//! reducer from the state engine's history, inside the state ranges. It is its own module so that the reducer and
+//! the history are named here alone, and `build.rs` keeps the loop and the event pass.
+
 use std::{path::Path, sync::atomic::Ordering, time::Instant};
 
 use risex_dapp::{
@@ -25,9 +32,8 @@ pub(in crate::build) fn index_inexact(
     if pass.seen.is_empty() {
         return Ok(());
     }
-    // No anchors directory: no state to replay from. Any other error of looking is the disk's, and fails the pass (the
-    // build says so and goes on with the other tables). It was skipped as if there were nothing to replay, and only
-    // `seed_from_anchor`'s "the anchors cannot be listed" said why; the pass's own outcome says it now.
+    // No anchors directory: no state to replay from. Any other error of looking is the disk's: it fails the pass, so
+    // that the build's warning for the pass names the path, and the build goes on with the other tables.
     let anchors = rise_history::anchors_dir(log);
     let found = anchors.try_exists().map_err(|error| {
         IndexError::Io(std::io::Error::new(

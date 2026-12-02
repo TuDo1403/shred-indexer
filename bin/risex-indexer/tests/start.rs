@@ -434,8 +434,8 @@ fn a_snapshot_of_another_config_beside_a_history_that_fits_starts_from_the_histo
 }
 
 /// The state the log gives is checked when it is chosen. Refused, the start is no state and the refusal: an own
-/// snapshot that fits and is older (outside every range, so that the log is not offered it) is not taken in its place. A refusal made earlier (the own snapshot's, another
-/// reducer's) is the one kept.
+/// snapshot that fits and is older (outside every range, so that the log is not offered it) is not taken in its
+/// place. A refusal made earlier (the own snapshot's, another reducer's) is the one kept.
 #[test]
 fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_replace_it() {
     let under = imported_config();

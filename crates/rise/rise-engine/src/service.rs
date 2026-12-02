@@ -266,10 +266,10 @@ pub trait Engine {
         ""
     }
 
-    /// The check of a state a start found on disk: whether it is one this process can run from under its configuration,
-    /// or what differs. A state that is not is imported again, as another reducer's is. It is a value the start takes to
-    /// the blocking thread that reads the disk, and not a method of the engine, which does not go there. A dapp with no
-    /// configuration to compare accepts every state.
+    /// The check of a state a start found on disk: whether it is one this process can run from under its
+    /// configuration, or what differs. A state that is not is imported again, as another reducer's is. It is a value
+    /// the start takes to the blocking thread that reads the disk, and not a method of the engine, which does not go
+    /// there. A dapp with no configuration to compare accepts every state.
     fn fits(&self) -> impl Fn(&<Self::Dapp as Dapp>::State) -> Result<(), String> + Send + 'static {
         |_| Ok(())
     }

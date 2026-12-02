@@ -119,9 +119,9 @@ fn open_history<D: Dapp>(
     History::open(log, labels).map(Some)
 }
 
-/// The last block the log in `log` gives a state at, which [`locate`] starts from when nothing newer is on disk: the end
-/// of the last state range ([`History::latest`] replays to it). `None` for a directory that is no log, or a log with no
-/// state range. It reads no state, so an anchor of another reducer or config does not matter to it.
+/// The last block the log in `log` gives a state at, which [`locate`] starts from when nothing newer is on disk: the
+/// end of the last state range ([`History::latest`] replays to it). `None` for a directory that is no log, or a log
+/// with no state range. It reads no state, so an anchor of another reducer or config does not matter to it.
 pub fn reach<D: Dapp>(
     log: &Path,
     labels: &'static [&'static str],
@@ -145,8 +145,8 @@ pub fn reach<D: Dapp>(
 /// replayed. `import` says how the dapp's state is imported (` with ...`, or empty), for the message that says there is
 /// none.
 ///
-/// No state is refused for the config it was imported under: that is [`locate`]'s check, which a live start passes. This
-/// is for a caller that has made the state itself, or means to take whatever is there.
+/// No state is refused for the config it was imported under: that is [`locate`]'s check, which a live start passes.
+/// This is for a caller that has made the state itself, or means to take whatever is there.
 pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,

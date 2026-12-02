@@ -143,10 +143,20 @@ async fn run_over(
             .with_effects(Some(dir.to_path_buf())),
         {
             let on_stop = options.on_stop.clone();
+            let changes = dir.join("changes.jsonl");
             async move {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 if let Some(release) = on_stop.and_then(|cell| cell.lock().unwrap().take()) {
                     let _ = release.send(());
+                    // The end of the run waits two seconds of the wall clock for room in the consumer's queue, and a
+                    // loaded machine may start the consumer late: it has written once it is running and holds nothing
+                    // (the file is empty until then), so its start is waited for here and not in that bound.
+                    for _ in 0..1_000 {
+                        if std::fs::metadata(&changes).is_ok_and(|meta| meta.len() > 0) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                 }
             }
         },
@@ -238,12 +248,17 @@ async fn a_full_queue_does_not_stop_the_loop_and_the_consumer_is_owed_the_full_s
     assert!(monitor.consumed.fulls >= 2, "{:?}", monitor.consumed);
     assert_eq!(risk.units_now, unhealthy_in(dir.path()));
     let lines = lines(dir.path());
-    // A worker with no unit left has a line of its own (`full` and no verdict), and a market with no book has one: they
-    // are not units.
+    // The file may end in more than one full set: a consumer that took the first late leaves the queue full once more
+    // before it, and each full set is at its own transaction. The last is the trailing lines that are `full` and at the
+    // last line's position. A worker with no unit left has a line of its own (`full` and no verdict), and a market
+    // with no book has one: they are not units.
+    let end = lines.last().unwrap();
     let last_full: Vec<_> = lines
         .iter()
         .rev()
-        .take_while(|line| line.get("full").is_some())
+        .take_while(|line| {
+            line.get("full").is_some() && line["block"] == end["block"] && line["tx"] == end["tx"]
+        })
         .filter(|line| line.get("verdict").is_some())
         .collect();
     assert_eq!(last_full.len() as u64, risk.units_now);

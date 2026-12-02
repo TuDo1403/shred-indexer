@@ -100,6 +100,11 @@ impl State {
         self.shared.tokens.get(token).map(|t| t.manager_balance)
     }
 
+    /// A followed collateral token's ERC-20 decimals. `None` when the token is not followed.
+    pub fn token_decimals(&self, token: &Address) -> Option<u8> {
+        self.shared.tokens.get(token).map(|t| t.decimals)
+    }
+
     /// Every collateral token followed, in no particular order.
     pub fn manager_tokens(&self) -> impl Iterator<Item = Address> + '_ {
         self.shared.tokens.keys().copied()

@@ -6,7 +6,7 @@ use std::{
 };
 
 use alloy::primitives::Address;
-use risex_state::state::Contracts;
+use risex_state::state::{Contracts, State};
 use serde::Deserialize;
 
 use crate::ConfigError;
@@ -122,6 +122,64 @@ impl Emitters {
             oracle: address("oracle")?,
             stork: address("stork")?,
         })
+    }
+
+    /// Whether `state` was imported under this config, or each way it was not. The reducer acts on the nine
+    /// contracts and the collateral tokens its state holds, and the stop rule, the node and the log act on these:
+    /// a state whose contracts or tokens differ runs on the old ones with no cause (a contract that moved), or
+    /// stops at the first event of the difference (a token listed since). Only an import seeds either, from
+    /// exactly this config, so equal contracts and equal tokens with equal decimals are what an import leaves.
+    pub fn fits(&self, state: &State) -> Result<(), String> {
+        let mut differences = Vec::new();
+        let held = state.contracts();
+        let named = [
+            ("perps_manager", held.perps_manager),
+            ("orders_manager", held.orders_manager),
+            ("collateral_manager", held.collateral_manager),
+            ("collateral_limit_keeper", held.collateral_limit_keeper),
+            ("fee_manager", held.fee_manager),
+            ("funding", held.funding),
+            ("account_registry", held.account_registry),
+            ("oracle", held.oracle),
+            ("stork", held.stork),
+        ];
+        for (name, held) in named {
+            match self.address(name) {
+                Some(config) if config == held => {}
+                Some(config) => differences.push(format!(
+                    "{name} is {config} in the config and {held} in the state"
+                )),
+                None => {
+                    differences.push(format!("{name} is {held} in the state, none in the config"))
+                }
+            }
+        }
+        let mut tokens: Vec<Address> = self.tokens.keys().copied().collect();
+        tokens.extend(state.manager_tokens());
+        tokens.sort_unstable();
+        tokens.dedup();
+        for token in tokens {
+            match (self.tokens.get(&token), state.token_decimals(&token)) {
+                (Some(config), Some(held)) if *config == held => {}
+                (Some(config), Some(held)) => differences.push(format!(
+                    "token {token} has {config} decimals in the config and {held} in the state"
+                )),
+                (Some(_), None) => differences.push(format!(
+                    "token {token} is in the config's [tokens] and the state does not follow it"
+                )),
+                (None, _) => differences.push(format!(
+                    "token {token} is followed by the state and is not in the config's [tokens]"
+                )),
+            }
+        }
+        if differences.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "the state was not imported under this config: {}",
+                differences.join("; ")
+            ))
+        }
     }
 
     /// Whether `address` is a collateral token of the `[tokens]` table. What that means for a log or an

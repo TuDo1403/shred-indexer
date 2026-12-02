@@ -106,66 +106,66 @@ enum Command {
 }
 
 #[derive(Clone, Debug, Args)]
-struct RunArgs {
+pub(crate) struct RunArgs {
     /// Config file naming the chain the endpoints must serve.
     #[arg(long)]
-    config: PathBuf,
+    pub(crate) config: PathBuf,
     /// The indexer's own snapshot to start from. Without it, `--log` or `--import` must be given and the
     /// run starts from the newest state the event log can reach. With both, the newer of the two is taken.
     #[arg(long, required_unless_present_any = ["log", "import"])]
-    snapshot: Option<PathBuf>,
+    pub(crate) snapshot: Option<PathBuf>,
     /// WebSocket endpoint serving the `shreds` subscription.
     #[arg(long)]
-    ws: Url,
+    pub(crate) ws: Url,
     /// JSON-RPC endpoint serving sealed blocks.
     #[arg(long)]
-    rpc: Url,
+    pub(crate) rpc: Url,
     /// Stop after this many seconds. Without it, runs until Ctrl-C.
     #[arg(long)]
-    seconds: Option<u64>,
+    pub(crate) seconds: Option<u64>,
     /// Where the sealed state is written as a snapshot at the end.
     #[arg(long)]
-    out_snapshot: PathBuf,
+    pub(crate) out_snapshot: PathBuf,
     /// Directory for `errors.jsonl`, `inexact.jsonl`, `report.json` and the plugins' outputs (`intents.jsonl`,
     /// `alerts.jsonl`).
     #[arg(long)]
-    out: PathBuf,
+    pub(crate) out: PathBuf,
     /// What a reducer error on the sealed state, an undecodable log of a contract of ours (a tracked one that is not
     /// a `[tokens]` entry), an upgrade of a proxy of ours to an implementation the versions file does not list or an
     /// unconfirmed grid of a new market does: `stop` ends the run with exit code 2 and writes no snapshot, `continue`
     /// records it and goes on, writing no snapshot from the first cause on and never exiting 0 (`condemned` in the
     /// report).
     #[arg(long, value_enum, default_value_t)]
-    on_error: OnErrorArg,
+    pub(crate) on_error: OnErrorArg,
     /// Also write the sealed state to `--out-snapshot` every this many sealed blocks while running, so
     /// that a process that dies leaves a recent snapshot. 0 writes it at the end only.
     #[arg(long, default_value_t = rise_engine::options::DEFAULT_SNAPSHOT_EVERY)]
-    snapshot_every: u64,
+    pub(crate) snapshot_every: u64,
     /// With `--log`, also write the sealed state as a history snapshot into the log directory every this
     /// many sealed blocks (at every block whose number is a multiple of it). 0 writes none.
     #[arg(long, default_value_t = rise_history::DEFAULT_HISTORY_EVERY)]
-    history_every: u64,
+    pub(crate) history_every: u64,
     /// Also keep the logs of the tracked contracts of every sealed block in an append-only event log in
     /// this directory (created if missing; an existing one must be of the same chain and contracts). The
     /// loop never waits for it: a block it cannot take leaves a gap, counted in the report.
     #[arg(long)]
-    log: Option<PathBuf>,
+    pub(crate) log: Option<PathBuf>,
     /// The contract versions file: the log's header comes from its newest entry, and an upgrade of a proxy of
     /// ours to an implementation it does not list stops the run.
     #[arg(long, default_value = "config/versions.toml")]
-    versions: PathBuf,
+    pub(crate) versions: PathBuf,
     /// Blocks in each sealed segment of the log.
     #[arg(long, default_value_t = rise_log::DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]
-    log_segment_blocks: u64,
+    pub(crate) log_segment_blocks: u64,
     /// Blocks the log writer's queue holds before the loop drops one instead of waiting. The queue is
     /// allocated whole at the start.
     #[arg(long, default_value_t = rise_log::DEFAULT_QUEUE_BLOCKS as u64)]
     #[arg(value_parser = clap::value_parser!(u64).range(1..=100_000))]
-    log_queue: u64,
+    pub(crate) log_queue: u64,
     /// Keep the set of liquidatable accounts current on the pending state and tell a consumer that logs
     /// what changes. The loop never waits for it.
     #[arg(long)]
-    monitor: bool,
+    pub(crate) monitor: bool,
     /// Run a plugin by name (repeatable): `risk` is what `--monitor` is, and its settings stay the flags it has
     /// (naming it with `:key=value` says which they are); `funding` asks for each market's funding to be settled
     /// once its hour has passed; `stale` alerts while a Stork feed is older than `stale:max_age_s=N` seconds (60);
@@ -176,75 +176,75 @@ struct RunArgs {
     /// be sent and the alerts it raises are written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when
     /// its first line is.
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse_live)]
-    plugin: Vec<String>,
+    pub(crate) plugin: Vec<String>,
     /// With `--monitor`, how many shards the accounts are split into.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
-    shards: u64,
+    pub(crate) shards: u64,
     /// `K/N`: follow only the route keys with `key % N == K` (an account's registry index, for risk); run one
     /// process for each K to scale out. A market's values and what is for every worker are followed whole. `0/1`
     /// follows every key.
     #[arg(long, default_value = "0/1")]
-    partition: Partition,
+    pub(crate) partition: Partition,
     /// With `--monitor`, check every holder of a market when its mark moves, not only the accounts the move can
     /// have changed. Slower, with the same units: for comparing.
     #[arg(long)]
-    monitor_no_wake: bool,
+    pub(crate) monitor_no_wake: bool,
     /// With `--monitor`, how many messages the consumer's queue holds before the loop drops one.
     #[arg(long, default_value_t = MONITOR_QUEUE as u64, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
-    monitor_queue: u64,
+    pub(crate) monitor_queue: u64,
     /// With `--monitor`, where the consumer writes the changes, one JSON line each.
     #[arg(long)]
-    monitor_out: Option<PathBuf>,
+    pub(crate) monitor_out: Option<PathBuf>,
     /// How many transactions are noted before the plugins extract what they touched, once for all of them: risk's
     /// setting, and the batch of every plugin the run has. One extracts after every transaction. The loop also
     /// extracts when no more transactions are ready, before a seal and before the block's time moves. Taken
     /// only with risk (`--monitor` or `--plugin risk`): the keepers alone run at 32.
     #[arg(long, default_value_t = BATCH as u64, value_parser = clap::value_parser!(u64).range(1..=100_000))]
-    monitor_batch: u64,
+    pub(crate) monitor_batch: u64,
     /// With `--monitor` or `--plugin risk`, also write every update the monitor's publisher emits into a ring in
     /// this file, for readers in other processes (`feed-watch`). The file is created (or a new run begins in
     /// it) at the start; an error creating it ends the start, and nothing about it fails the run afterwards.
     /// Put it on a local file system both sides can map, not on a network one.
     #[arg(long)]
-    feed: Option<PathBuf>,
+    pub(crate) feed: Option<PathBuf>,
     /// With `--feed`, the ring's size in bytes (rounded up to a power of two, and to at least four of the
     /// largest frames). A reader that falls this far behind is told it was lapped.
     #[arg(long, default_value_t = 64 << 20, requires = "feed")]
     #[arg(value_parser = clap::value_parser!(u64).range(1..=(1 << 40)))]
-    feed_size: u64,
+    pub(crate) feed_size: u64,
     /// With `--feed`, the sealed side writes every market's row and every active account's record, as of its
     /// own sealed state, beside the ring every this many sealed blocks (about this many seconds), for readers
     /// that start late or were lapped. A write still running when the next is due skips that one. 0 writes none.
     #[arg(long, default_value_t = 10, requires = "feed")]
-    feed_full_every: u64,
+    pub(crate) feed_full_every: u64,
     /// Storage layout file (`audit/layout/layout.json`). With `--roots`, a field the reducer marks inexact
     /// is set from the storage words of its shred (pending) or read from the node at its block (sealed).
     /// Without both, marks stay as the reducer leaves them.
     #[arg(long, requires = "roots")]
-    layout: Option<PathBuf>,
+    pub(crate) layout: Option<PathBuf>,
     /// Storage roots file (`audit/roots.toml`), with `--layout`.
     #[arg(long, requires = "layout")]
-    roots: Option<PathBuf>,
+    pub(crate) roots: Option<PathBuf>,
     /// When there is no snapshot and the log has no state, import the chain's state at the newest block of
     /// `--rpc` (about 70 s on an archive node, 4 minutes on the public endpoint), save it to `--out-snapshot` and
     /// start from it. Without this such a run fails. Ignored when a state is found. Needs `--layout` and
     /// `--roots`. `--rpc` must serve the storage of that block (an archive node does).
     #[arg(long, requires_all = ["layout", "roots"])]
-    import: bool,
+    pub(crate) import: bool,
     /// With `--import`, a file of addresses, one per line, that may hold a relayer fee tier. Storage cannot
     /// list them, so without it the import has no relayer tiers.
     #[arg(long, requires = "import")]
-    relayers: Option<PathBuf>,
+    pub(crate) relayers: Option<PathBuf>,
     /// Serve `GET /metrics` (Prometheus text) and `GET /healthz` on this address, for as long as the run
     /// lasts. Off unless given; bind `127.0.0.1` unless something else must reach it. Without it the run is
     /// exactly what it was: nothing is copied for a reader. An address that cannot be bound ends the start.
     #[arg(long)]
-    metrics: Option<std::net::SocketAddr>,
+    pub(crate) metrics: Option<std::net::SocketAddr>,
     /// With `--metrics`, seconds without a shred, while sealed blocks arrive, before `/healthz` says unhealthy; at
     /// least 1, since with 0 any second without a shred is a silence.
     #[arg(long, default_value_t = HealthLimits::default().shred_silence.as_secs())]
     #[arg(value_parser = clap::value_parser!(u64).range(1..))]
-    health_shred_silence: u64,
+    pub(crate) health_shred_silence: u64,
 }
 
 #[derive(Debug, Args)]
@@ -411,7 +411,7 @@ async fn starting_state(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
 /// Imports the chain's state at the newest block of the run's node, from the files its arguments name (`--import`
 /// requires `--roots` and `--layout`) and into the paths of its context. `run` imports through it, and so does `serve`,
 /// from the arguments its settings make (`ServeArgs::run_args`).
-async fn import(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
+pub(crate) async fn import(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
     let files = ImportFiles {
         roots: args.roots.as_deref().expect("--import requires --roots"),
         layout: args.layout.as_deref().expect("--import requires --layout"),
@@ -425,7 +425,7 @@ async fn import(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
 /// What a process keeps for all the runs it makes: the paths it writes under (locked by the caller), the
 /// contracts it tracks and the node it asks.
 #[derive(Clone)]
-struct Ctx {
+pub(crate) struct Ctx {
     paths: rise_engine::run::RunPaths,
     emitters: Emitters,
     node: RpcNode,
@@ -434,7 +434,7 @@ struct Ctx {
 impl Ctx {
     /// The context of a process whose `provider` was found to serve the chain `emitters` is for (`provider_of`): its
     /// node asks the contracts of that config. `run` and `serve` both build it here.
-    fn new(
+    pub(crate) fn new(
         paths: rise_engine::run::RunPaths,
         provider: RootProvider,
         emitters: Emitters,
@@ -450,7 +450,7 @@ impl Ctx {
 
 /// One live run from `start`: the event log's writer, the shred stream, the run, and the stream's end. `status`
 /// is the run's figures for a listener, when there is one; `signals` count the reasons to stop.
-async fn live_run(
+pub(crate) async fn live_run(
     args: &RunArgs,
     ctx: &Ctx,
     start: Start,
@@ -563,7 +563,7 @@ impl RunArgs {
     }
 }
 
-async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
+pub(crate) async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     if args.feed_without_risk() {
         bail!(
             "--feed is {name}'s ring: give --monitor or --plugin {name} as well",

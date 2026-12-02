@@ -345,9 +345,8 @@ fn opened_in<'a>(block: &Block, opened: &'a [(u16, u32, B256)]) -> &'a [(u16, u3
 /// markets are those the reducer recorded for the block, which the live indexer confirms too (`confirm_grid`). It
 /// also applies to each block the live run's tests of a block alone: an undecodable log of a contract of ours, and
 /// an upgrade of a proxy of ours ([`Emitters::ours`]) to an implementation `versions` does not list. A reducer error
-/// is the fourth
-/// cause, found by the replay itself. Every block of a range is checked, not those after the last snapshot only:
-/// see `History::fill_snapshots_with`.
+/// is the fourth cause, found by the replay itself. Every block of a range is checked, not those after the last
+/// snapshot only: see `History::fill_snapshots_with`.
 ///
 /// A stop is a result, not an error: the range ends at the block before, the fetch pass is unaffected. A grid
 /// the node could not be asked for is an error, and records nothing: the next run checks it again. The error names

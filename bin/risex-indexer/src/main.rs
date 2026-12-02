@@ -130,11 +130,11 @@ struct RunArgs {
     /// `alerts.jsonl`).
     #[arg(long)]
     out: PathBuf,
-    /// What a reducer error on the sealed state, an undecodable log of a contract of ours (a tracked one
-    /// that is not a `[tokens]` entry), an upgrade of a proxy of ours to an implementation the versions file does not
-    /// list or an unconfirmed grid of a new
-    /// market does: `stop` ends the run with exit code 2 and writes no snapshot, `continue` records it and
-    /// goes on, writing no snapshot from the first cause on and never exiting 0 (`condemned` in the report).
+    /// What a reducer error on the sealed state, an undecodable log of a contract of ours (a tracked one that is not
+    /// a `[tokens]` entry), an upgrade of a proxy of ours to an implementation the versions file does not list or an
+    /// unconfirmed grid of a new market does: `stop` ends the run with exit code 2 and writes no snapshot, `continue`
+    /// records it and goes on, writing no snapshot from the first cause on and never exiting 0 (`condemned` in the
+    /// report).
     #[arg(long, value_enum, default_value_t)]
     on_error: OnErrorArg,
     /// Also write the sealed state to `--out-snapshot` every this many sealed blocks while running, so

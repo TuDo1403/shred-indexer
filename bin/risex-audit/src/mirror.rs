@@ -585,13 +585,13 @@ fn command(dir: &Path, args: &[&str]) -> String {
     format!("`git -C {} {}`", dir.display(), args.join(" "))
 }
 
-/// What `git rev-parse --verify --quiet <spec>` prints: `None` when `spec` names nothing, which is the one thing
-/// that exits 1 (silently); any other failure (`dir` is no repository, no such directory) is an error.
-fn rev_parse(dir: &Path, spec: &str) -> eyre::Result<Option<String>> {
+/// `git rev-parse --verify --quiet <spec>`: `None` when `spec` names nothing, which is the one thing that exits 1
+/// (silently); any other failure (`dir` is no repository, no such directory) is an error.
+fn rev_parse(dir: &Path, spec: &str) -> eyre::Result<Option<Output>> {
     let args = ["rev-parse", "--verify", "--quiet", spec];
     let out = git(dir, &args)?;
     match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned())),
+        Some(0) => Ok(Some(out)),
         Some(1) => Ok(None),
         _ => bail!("{} {}: {}", command(dir, &args), out.status, stderr(&out)),
     }
@@ -630,6 +630,7 @@ pub fn run(args: &MirrorArgs) -> eyre::Result<bool> {
         .to_owned();
     let resolve = |rev: &str| {
         rev_parse(&args.contracts, &format!("{rev}^{{commit}}"))?
+            .map(|out| out.stdout)
             .ok_or_else(|| eyre!("{}: no revision `{rev}`", args.contracts.display()))
     };
     let at_pin = resolve(&rev)? == resolve(lock.commit())?;

@@ -56,6 +56,29 @@ async fn unknown_topic_from_configured_emitter_fails_the_scan() {
     );
 }
 
+/// A collateral token emits events the reducer has no use for: its log that does not decode lands in no bucket, where
+/// the same log of a contract of ours fails the scan.
+#[tokio::test]
+async fn an_undecodable_log_of_a_collateral_token_does_not_fail_the_scan() {
+    let mut block = fixture().await;
+    let token = Emitters::load(Path::new(MAINNET_TOML))
+        .unwrap()
+        .address("usdc_e")
+        .unwrap();
+    let before = scan(&block);
+    block.txs[0].logs.push(Log::new_unchecked(
+        token,
+        vec![B256::repeat_byte(0x22)],
+        Bytes::new(),
+    ));
+    let r = scan(&block);
+    assert!(r.ok());
+    assert_eq!(
+        (r.decoded, r.unconfigured),
+        (before.decoded, before.unconfigured)
+    );
+}
+
 #[tokio::test]
 async fn unknown_emitter_is_reported_but_does_not_fail() {
     let mut block = fixture().await;

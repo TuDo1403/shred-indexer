@@ -1,8 +1,9 @@
 //! Decode coverage over a range of blocks.
 //!
-//! Every log lands in exactly one of three buckets: decoded, undecodable although its emitter is one of
-//! ours, or emitted by a contract we do not track. Only the second is a failure: it means a tracked
-//! contract emits something the embedded ABI does not describe, which is how a contract upgrade shows up.
+//! Every log lands in one of three buckets (decoded, undecodable although its emitter is one of ours, or emitted
+//! by a contract we do not track) or, if it is an undecodable log of a collateral token, in none. Only the second is
+//! a failure: it means a contract of ours emits something the embedded ABI does not describe, which is how a
+//! contract upgrade shows up.
 
 use std::{collections::BTreeMap, fmt, path::PathBuf, process::ExitCode, time::Instant};
 
@@ -15,7 +16,7 @@ use risex_config::Emitters;
 use tracing::info;
 use url::Url;
 
-/// A log from a tracked contract that did not decode.
+/// A log from a contract of ours that did not decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Undecodable {
     /// Block of the log.
@@ -35,14 +36,14 @@ pub struct Undecodable {
 pub struct Report {
     /// Decoded logs by (emitter name, event name).
     pub decoded: BTreeMap<(String, &'static str), u64>,
-    /// Logs from tracked contracts that failed to decode.
+    /// Logs from contracts of ours that failed to decode.
     pub undecodable: Vec<Undecodable>,
     /// Logs from untracked contracts by (address, topic0).
     pub unconfigured: BTreeMap<(Address, Option<B256>), u64>,
 }
 
 impl Report {
-    /// True when every log from a tracked contract decoded.
+    /// True when every log from a contract of ours decoded.
     pub const fn ok(&self) -> bool {
         self.undecodable.is_empty()
     }
@@ -69,18 +70,15 @@ pub fn scan_block(block: &Block, emitters: &Emitters, report: &mut Report) {
                         .entry((emitter.to_owned(), name))
                         .or_default() += 1;
                 }
-                // Only one of our contracts fails the scan for a log it emits that does not decode.
-                Err(e) => {
-                    if let Some(ours) = emitters.ours(&log.address) {
-                        report.undecodable.push(Undecodable {
-                            block: block.number,
-                            tx_index: tx.tx_index,
-                            emitter: ours.to_owned(),
-                            topic0,
-                            reason: e.to_string(),
-                        });
-                    }
-                }
+                // A token emits events the reducer has no use for; only its transfers matter.
+                Err(_) if emitters.ours(&log.address).is_none() => {}
+                Err(e) => report.undecodable.push(Undecodable {
+                    block: block.number,
+                    tx_index: tx.tx_index,
+                    emitter: emitter.to_owned(),
+                    topic0,
+                    reason: e.to_string(),
+                }),
             }
         }
     }

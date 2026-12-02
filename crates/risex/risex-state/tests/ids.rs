@@ -1,4 +1,4 @@
-//! Order-id bit layouts and unit conversions, with one check against a recorded mainnet transaction.
+//! Order-id bit layouts, with one check against a recorded mainnet transaction.
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use alloy::primitives::b256;

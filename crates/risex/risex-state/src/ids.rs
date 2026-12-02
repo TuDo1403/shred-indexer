@@ -1,4 +1,4 @@
-//! Order sides, order-id bit layouts and unit conversions (R§1.2, R§1.4).
+//! Order sides and the bit layouts of order ids (R§1.2, R§1.4).
 
 use serde::{Deserialize, Serialize};
 

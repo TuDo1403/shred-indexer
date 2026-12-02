@@ -17,7 +17,7 @@ Pure: no I/O, clock or floats; the one input no event carries is the block times
 | `src/perps.rs`, `perps/` | `Perps` and its handlers: `orders.rs` (book events, a taker level), `fills.rs` (a placement's fill, OTC, delisted), `markets.rs` (market, funding, fee-tier, leverage events); `taker.rs`, `position.rs`, `projection.rs`, `gaps.rs`, `margin.rs` keep their paths at the crate root |
 | `src/book.rs`, `book/*`, `derived.rs` | `Book`, `Level`, `Segment`: rest, take, cancel, finalize; the walk, queries, totals; `Derived`, a value built when first asked (held by `Book` and by `Perps`) |
 | `src/sol/*.rs`, `fixture.rs` | A module per Solidity library, a function per Solidity function, each with an `@sol` line; a pinned state |
-| `src/lib.rs`, `ids.rs`, `math.rs` | `STATE_REVISION` (bumped by hand), `CONTRACTS_TAG`, `REDUCED_TAGS`, `reducer_version()` (what a snapshot records); `ids.rs`: order sides, order-id bit layouts, unit conversions; `math.rs`: the scale `WAD` and `MathError` |
+| `src/lib.rs`, `ids.rs`, `math.rs` | `STATE_REVISION` (bumped by hand), `CONTRACTS_TAG`, `REDUCED_TAGS`, `reducer_version()` (what a snapshot records); `ids.rs`: `Side`, `WideOrderId` and `RestingOrderId`, the order-id bit layouts; `math.rs`: the scale `WAD` and `MathError` |
 
 ## How it works
 

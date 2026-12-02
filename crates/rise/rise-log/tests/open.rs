@@ -109,6 +109,21 @@ fn a_seal_that_stopped_before_removing_the_open_file_is_finished() {
     assert_eq!(Reader::open(dir.path()).unwrap().coverage(), [(0, 4)]);
 }
 
+/// A sealed name that cannot be looked at is not "no sealed segment": the open file is not taken for a live one on
+/// the strength of a look that failed, and the open says what the disk said.
+#[test]
+fn a_sealed_name_that_cannot_be_looked_at_is_an_error_and_the_open_file_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(append(dir.path(), 0, 4));
+    let sealed = rise_log::sealed_path(dir.path(), 0, 4);
+    // A link to itself: looking at it fails with ELOOP, which is not "not found".
+    std::os::unix::fs::symlink(&sealed, &sealed).unwrap();
+    let error = OpenSegment::open(dir.path(), &meta()).unwrap_err();
+    assert!(matches!(error, LogError::Io(_)), "{error}");
+    assert!(error.to_string().contains("0-4"), "{error}");
+    assert!(dir.path().join("open.rxl").exists());
+}
+
 /// An open segment of blocks `0..count`, and the file's length after the header and after each record.
 fn segment_with_lengths(dir: &std::path::Path, count: u64) -> Vec<u64> {
     let path = dir.join("open.rxl");

@@ -190,14 +190,19 @@ impl OpenSegment {
             }
             let range = scan.range();
             // A seal that crashed after the rename and before the removal left both: the sealed segment
-            // holds exactly these records, so the open file is stale and starting over loses nothing.
-            if let Some((first, last)) = range
-                && sealed_path(dir, first, last).exists()
-            {
-                drop(file);
-                fs::remove_file(&path)?;
-                sync_dir(dir)?;
-                return Self::open(dir, meta);
+            // holds exactly these records, so the open file is stale and starting over loses nothing. A sealed name
+            // that cannot be looked at is the disk's error, not "no sealed segment": the file is kept as it is.
+            if let Some((first, last)) = range {
+                let sealed = sealed_path(dir, first, last);
+                if sealed
+                    .try_exists()
+                    .map_err(|e| LogError::Io(e).at(&sealed))?
+                {
+                    drop(file);
+                    fs::remove_file(&path)?;
+                    sync_dir(dir)?;
+                    return Self::open(dir, meta);
+                }
             }
             if scan.end < bytes.len() {
                 if let Some(after) = whole_record_after(&bytes, scan.end) {

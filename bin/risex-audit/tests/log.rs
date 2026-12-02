@@ -87,6 +87,28 @@ async fn a_replay_from_a_packed_log_ends_in_the_state_of_a_replay_from_the_recor
     assert_ne!(left.balance(TOKEN, 9), Default::default());
 }
 
+/// `stat` of a `--log` that is no log (a typo, an empty directory) is refused as `history snapshots` refuses it, not
+/// reported as a log of zeros, and makes nothing.
+#[test]
+fn log_stat_refuses_a_directory_that_is_no_log_and_makes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = stat(&StatArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: not a log: no such directory, or it holds neither segments nor open.rxl",
+            dir.path().display()
+        )
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let typo = dir.path().join("typo");
+    assert!(stat(&StatArgs { log: typo.clone() }).is_err());
+    assert!(!typo.exists());
+}
+
 /// `segments` counts the sealed segments the reader lists: a padded copy of a segment's file is not one, though
 /// its name ends in `.rxl`.
 #[test]

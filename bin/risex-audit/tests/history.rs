@@ -278,6 +278,28 @@ fn snapshots_refuses_a_directory_that_is_no_log_and_makes_nothing() {
     assert!(!format!("{error:#}").contains("not a log"), "{error:#}");
 }
 
+/// `status` reads a log like `snapshots` does: a mistyped `--log` is refused as no log, not reported as an empty one,
+/// and nothing is made.
+#[test]
+fn status_refuses_a_directory_that_is_no_log_and_makes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = status(&StatusArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: not a log: no such directory, or it holds neither segments nor open.rxl",
+            dir.path().display()
+        )
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let typo = dir.path().join("typo");
+    assert!(status(&StatusArgs { log: typo.clone() }).is_err());
+    assert!(!typo.exists());
+}
+
 /// `log pack` appends to the open segment, which the live writer owns: with the lock held it is refused, and
 /// writes nothing.
 #[tokio::test]

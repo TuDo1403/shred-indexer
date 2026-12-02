@@ -148,7 +148,7 @@ pub fn state_at(args: &StateAtArgs) -> eyre::Result<StateAtReport> {
 /// Arguments of `history status`.
 #[derive(Debug, clap::Args)]
 pub struct StatusArgs {
-    /// The log directory.
+    /// The log directory: one that is no log is refused.
     #[arg(long)]
     pub log: PathBuf,
 }
@@ -183,6 +183,8 @@ pub struct StatusReport {
 
 /// Runs `history status`.
 pub fn status(args: &StatusArgs) -> eyre::Result<StatusReport> {
+    // A mistyped path is no log, not an empty one: `Reader::open` lists nothing for a directory it does not find.
+    rise_log::require_log(&args.log)?;
     let log_coverage = Reader::open(&args.log)?.coverage();
     let coverage = Coverage::load(&args.log)?;
     let blocks = snapshot_blocks(&args.log);

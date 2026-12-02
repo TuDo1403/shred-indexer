@@ -117,7 +117,7 @@ pub async fn pack(args: PackArgs) -> eyre::Result<PackReport> {
 /// Arguments of `log stat`.
 #[derive(Debug, clap::Args)]
 pub struct StatArgs {
-    /// The log directory.
+    /// The log directory: one that is no log is refused.
     #[arg(long)]
     pub log: PathBuf,
 }
@@ -159,6 +159,8 @@ pub(crate) fn gaps(coverage: &[(u64, u64)]) -> Vec<(u64, u64)> {
 
 /// Runs `log stat`.
 pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
+    // A mistyped path is no log, not an empty one: `Reader::open` lists nothing for a directory it does not find.
+    rise_log::require_log(&args.log)?;
     let reader = Reader::open(&args.log)?;
     let mut report = StatReport {
         coverage: reader.coverage(),

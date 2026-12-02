@@ -81,11 +81,15 @@ reducers. Anchors in `log/` are read by any build of the same contracts tag and 
 
 A start uses a state only under the config it was imported with: the nine contracts the state acts on and the collateral tokens
 it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` and `[tokens]`. A state that differs (a token listed
-since, an address that moved) is refused where another reducer's is: the own snapshot when it is read, the log's state when it is
-chosen. So beside a log that cannot give a state the start fails naming the log, and a log whose state fits is taken though the
-snapshot is newer; a log's state that does not fit is not replaced by an older snapshot. `serve` keeps the snapshot as
-`state.snap.config-changed-<block>`, says what differs in the log and in `/healthz`, and imports again under the config, outside the
-re-import budget; `run` without `--import` refuses it, naming the state refused and what differs. `backfill --replay` and
+since, an address that moved) is refused like another reducer's, but not at the same point. Another reducer's snapshot and
+anchor are set aside when they are read, and an older snapshot of this build that fits is then taken. A snapshot of another
+config is set aside when it is read; the log's state is checked when it is chosen, and no older snapshot takes its place (an
+import refuses a node behind the log, so none is written): the start refuses, and `serve` imports at the tip. So beside a log
+that cannot give a state either kind fails the start naming the snapshot set aside and the log, and beside a log whose state
+fits the snapshot is not used, whatever its block: the run's next snapshot replaces it and it is not kept, as another reducer's
+is. Where it is refused, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what differs in the log and in
+`/healthz`, and imports again under the config, outside the re-import budget; `run` without `--import` refuses it, naming the
+state refused and what differs. `backfill --replay` and
 `risex-audit` do not check: a history may span a config change, each anchor right under the contracts it was taken with. A config
 that changes the tracked list (a token added or removed, a contract moved; not a decimals-only change) also makes the writer refuse
 `log/open.rxl`, written for the old list: seal or remove it before that start (section 17, first step).
@@ -160,7 +164,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | Path | What | Grows |
 |---|---|---|
 | `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
-| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>`, `state.snap.config-changed-<block>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), that another reducer wrote, or that was imported under another config (`<block>` is the block of the state refused, the log's when the log was ahead of `state.snap`; the file kept is `state.snap` as it was, older, or nothing when absent); a link, or a copy where a link cannot be made, and one already kept stays | one for each stop, re-import or config change; delete one when you no longer need it |
+| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>`, `state.snap.config-changed-<block>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), that another reducer wrote, or that was imported under another config (`<block>` is the block of the first state refused: the own snapshot's when it was refused, else the log's; the file kept is `state.snap` as it was, or nothing when absent); a link, or a copy where a link cannot be made, and one already kept stays | one for each stop, re-import or config change; delete one when you no longer need it |
 | `recovery.json` | `serve`: when it imported again after a stop, so that a restart finds a spent budget (`RECOVERY__REIMPORTS_PER_DAY` in 24 hours) spent; written before an import begins | rewritten at each re-import |
 | `out/report.json` | `run` only (`serve` writes none: its figures are in the log and `/metrics`): the report, the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |

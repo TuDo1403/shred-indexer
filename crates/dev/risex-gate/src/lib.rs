@@ -567,9 +567,11 @@ pub const CASES: &[Case] = &[
 mod tests {
     use super::*;
 
-    /// A panic while the case is being built, before any [`FeedReplay`] owns the ring, still removes its file.
+    /// The guard removes the ring's file when a panic unwinds past it. That `FeedReplay::new` makes the guard before
+    /// `Writer::create` makes the file is held by reading, not by a test: `new` takes no argument, and what can fail
+    /// after the file is made (the fixture, the opening set) is compiled in, so no input drives it there.
     #[test]
-    fn a_ring_is_removed_when_the_case_panics_before_it_is_built() {
+    fn the_ring_guard_removes_its_file_when_a_panic_unwinds_past_it() {
         let path =
             std::env::temp_dir().join(format!("risex-gate-ring-{}.ring", std::process::id()));
         let built = std::panic::catch_unwind(|| {

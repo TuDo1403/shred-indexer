@@ -418,11 +418,11 @@ fn a_snapshot_of_another_config_beside_a_damaged_log_fails_naming_the_log() {
     // The message leads with the snapshot set aside and why, then the log.
     let message = format!("{error:#}");
     assert!(
-        message.starts_with("the indexer's own snapshot cannot be used")
-            && message.find(&DAI.to_string()) < message.find("the log:"),
+        message.starts_with("the indexer's own snapshot cannot be used"),
         "{message}"
     );
-    assert!(message.contains("the log:"), "{message}");
+    let (why, log) = (message.find(&DAI.to_string()), message.find("the log:"));
+    assert!(why.expect(&message) < log.expect(&message), "{message}");
 }
 
 /// A snapshot of another config inside the log's range is not offered to history either (`History::offer` vouches that
@@ -550,10 +550,9 @@ fn run_refuses_a_state_leading_with_the_state_and_names_import() {
         message.starts_with("the indexer's own snapshot cannot be used"),
         "{message}"
     );
-    assert!(
-        message.contains(other) && message.contains("--import"),
-        "{message}"
-    );
+    // The reason comes before the remedy, as the config kind's does.
+    let remedy = message.find("--import").expect(&message);
+    assert!(message.find(other).expect(&message) < remedy, "{message}");
 }
 
 /// An import the log reaches past is refused before anything is written: the node the import read is behind the log,

@@ -61,7 +61,7 @@ pub struct RecordReport {
     /// past it: an early end, or a `--seconds` shorter than a block, cuts it. A snapshot of the block before it
     /// is the start of `check`.
     pub first_whole_block: Option<u64>,
-    /// The last `(block, shred)` seen.
+    /// The last `(block, shred)` seen. A recording that holds none did no work, and the command exits 1.
     pub last: Option<(u64, u32)>,
     /// Lines of the recording that are not JSON, as `check` counts them: a text frame that is not JSON is one, and a
     /// frame that holds a newline (JSON allows one between tokens) is several, each a piece `check` cannot read.
@@ -73,9 +73,13 @@ pub struct RecordReport {
 }
 
 impl RecordReport {
-    /// Whether the command exits non-zero: the recording ended before `--seconds`, or holds a line `check` refuses.
+    /// Whether the command exits non-zero: the recording ended before `--seconds`, holds a line `check` refuses, or
+    /// holds no shred (the subscription's answer, or its refusal, is all a stream may send in a few seconds).
     pub fn failed(&self) -> bool {
-        self.ended != Ended::Seconds || self.unparsed != 0 || self.unreadable != 0
+        self.ended != Ended::Seconds
+            || self.unparsed != 0
+            || self.unreadable != 0
+            || self.last.is_none()
     }
 }
 
@@ -172,6 +176,11 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
         eprintln!(
             "shreds record: ended after {} s of {} s: {why}",
             report.seconds, args.seconds
+        );
+    }
+    if report.last.is_none() {
+        eprintln!(
+            "shreds record: no shred was recorded (`shreds check` refuses a recording that holds none)"
         );
     }
     if report.unparsed != 0 || report.unreadable != 0 {

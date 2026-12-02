@@ -223,11 +223,27 @@ fn a_shred_frame_ending_with_a_newline_is_followed_by_a_blank_line_that_is_count
 }
 
 /// A stream that sends nothing is silent only once the recorder's `SILENCE` has passed: before `--seconds` is up it
-/// is a recording of what was asked, and the wait for a frame does not run past it.
+/// does not end the recording as silent, and the wait for a frame does not run past it. A recording with no shred is a
+/// stage that did no work all the same, so the command exits 1 (`ended` is still `seconds`).
 #[test]
-fn a_stream_quiet_for_less_than_the_silence_exits_0() {
+fn a_stream_quiet_for_less_than_the_silence_records_no_shred_and_exits_1() {
     let run = record(1, |mut ws| while ws.read().is_ok() {});
-    assert_eq!(run.code, Some(0), "{}", run.report);
+    assert_eq!(run.code, Some(1), "{}", run.report);
     assert_eq!(run.report["ended"], "seconds");
+    assert_eq!(run.report["last"], serde_json::Value::Null);
     assert_took_about(&run, 1);
+    assert!(run.stderr.contains("no shred"), "{}", run.stderr);
+}
+
+/// The subscription's answer, or its refusal, is the only frame a recording may hold before `--seconds` is up: it is
+/// JSON and no shred, so it is not counted as unreadable, and the recording holds no shred. Exit 1.
+#[test]
+fn a_recording_of_only_the_subscriptions_answer_exits_1() {
+    let run = record_one(r#"{"jsonrpc":"2.0","id":1,"result":"0x1"}"#);
+    assert_eq!(run.code, Some(1), "{}", run.report);
+    assert_eq!(run.report["ended"], "seconds");
+    assert_eq!(run.report["frames"], 1);
+    assert_eq!(run.report["unparsed"], 0);
+    assert_eq!(run.report["unreadable"], 0);
+    assert_eq!(run.report["last"], serde_json::Value::Null);
 }

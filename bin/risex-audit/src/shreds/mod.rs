@@ -29,9 +29,9 @@ const FRAMES: &str = "frames.jsonl";
 #[derive(Debug, clap::Subcommand)]
 pub enum ShredsCommand {
     /// Record the stream's frames in arrival order; exits with 1, after writing what it recorded, when the stream
-    /// closes, fails or sends no text frame for 10 s before `--seconds` is up, and when it wrote a frame
-    /// `shreds check` cannot read: a line that is not JSON (a frame with a newline is several lines), or JSON
-    /// whose `params.result` is not a shred.
+    /// closes, fails or sends no text frame for 10 s before `--seconds` is up, when it recorded no shred, and when
+    /// it wrote a frame `shreds check` cannot read: a line that is not JSON (a frame with a newline is several
+    /// lines), or JSON whose `params.result` is not a shred.
     Record(RecordArgs),
     /// Apply recorded shreds to a snapshot and compare their storage words with the reducer's fields; exits
     /// with 1 when a word differs or a changed field is not listed, and when part of the recording was left

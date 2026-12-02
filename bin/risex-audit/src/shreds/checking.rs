@@ -158,7 +158,8 @@ pub struct CheckReport {
     pub fields_unknown: u64,
     /// Members the layout cannot place.
     pub fields_unlocated: u64,
-    /// Lines of the recording that are not JSON, a cut-short last line excepted: frames that were not checked.
+    /// Lines of the recording that are not JSON, a cut-short last line excepted: lines that were not checked (a frame
+    /// with a newline in it is several lines, so this counts lines and not frames).
     pub unparsed: u64,
     /// Logs of a contract of ours that did not decode.
     pub undecodable: u64,

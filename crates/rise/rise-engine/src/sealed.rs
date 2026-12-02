@@ -242,7 +242,8 @@ impl<'a, D: Dapp, G: Glue<D>> SealedSide<'a, D, G> {
                 tx_index: 0,
                 tx_hash: B256::ZERO,
                 cause: format!(
-                    "block {} has parent {parent}, but the last block applied is {} ({}): a reorganisation or forks mixed",
+                    "block {} has parent {parent}, but the last block applied is {} ({}): \
+                     a reorganisation or forks mixed",
                     block.number, self.end.0, self.end.1
                 ),
             }]

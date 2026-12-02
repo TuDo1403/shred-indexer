@@ -35,7 +35,8 @@ impl RunPaths {
     /// snapshot's own (a second run would rename its states over this one's). Held until the result is dropped;
     /// a second run on the same files is refused, and a lock a dead process held is not one.
     pub fn lock(&self) -> eyre::Result<Vec<rise_store::FileLock>> {
-        // The plugins' consumers open their output here before the run writes anything: a first start must not fail on it.
+        // The plugins' consumers open their output here before the run writes anything: a first start must not
+        // fail on it.
         std::fs::create_dir_all(&self.out)
             .wrap_err_with(|| format!("creating {}", self.out.display()))?;
         let mut held = Vec::new();

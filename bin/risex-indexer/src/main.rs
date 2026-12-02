@@ -165,15 +165,21 @@ struct RunArgs {
     monitor: bool,
     /// Run a plugin by name (repeatable): `risk` is what `--monitor` is, and its settings stay the flags it has
     /// (naming it with `:key=value` says which they are); `funding` asks for each market's funding to be settled
-    /// once its hour has passed; `stale` alerts while a Stork feed is older than `stale:max_age_s=N` seconds (60); `drift` alerts while a market's impact mid keeps more than `drift:raise_bps=N` (100) basis points from its index; `delist` asks for the positions left in a delisted market to be settled, `delist:batch=N` users (50) at a time; `limits` asks for the collateral manager's withdrawal limits to be synced once its TVL has moved more than `limits:move_bps=N` (500) basis points from the one they were derived from. What a plugin asks to be sent and the alerts it raises are
-    /// written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when its first line is.
+    /// once its hour has passed; `stale` alerts while a Stork feed is older than `stale:max_age_s=N` seconds (60);
+    /// `drift` alerts while a market's impact mid keeps more than `drift:raise_bps=N` (100) basis points from its
+    /// index; `delist` asks for the positions left in a delisted market to be settled, `delist:batch=N` users (50)
+    /// at a time; `limits` asks for the collateral manager's withdrawal limits to be synced once its TVL has moved
+    /// more than `limits:move_bps=N` (500) basis points from the one they were derived from. What a plugin asks to
+    /// be sent and the alerts it raises are written to `intents.jsonl` and `alerts.jsonl` under `--out`, each when
+    /// its first line is.
     #[arg(long = "plugin", value_name = "NAME", value_parser = risex_indexer::plugins::parse_live)]
     plugin: Vec<String>,
     /// With `--monitor`, how many shards the accounts are split into.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     shards: u64,
-    /// `K/N`: follow only the route keys with `key % N == K` (an account's registry index, for risk); run one process for
-    /// each K to scale out. A market's values and what is for every worker are followed whole. `0/1` follows every key.
+    /// `K/N`: follow only the route keys with `key % N == K` (an account's registry index, for risk); run one
+    /// process for each K to scale out. A market's values and what is for every worker are followed whole. `0/1`
+    /// follows every key.
     #[arg(long, default_value = "0/1")]
     partition: Partition,
     /// With `--monitor`, check every holder of a market when its mark moves, not only the accounts the move can
@@ -200,7 +206,8 @@ struct RunArgs {
     feed: Option<PathBuf>,
     /// With `--feed`, the ring's size in bytes (rounded up to a power of two, and to at least four of the
     /// largest frames). A reader that falls this far behind is told it was lapped.
-    #[arg(long, default_value_t = 64 << 20, requires = "feed", value_parser = clap::value_parser!(u64).range(1..=(1 << 40)))]
+    #[arg(long, default_value_t = 64 << 20, requires = "feed")]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..=(1 << 40)))]
     feed_size: u64,
     /// With `--feed`, the sealed side writes every market's row and every active account's record, as of its
     /// own sealed state, beside the ring every this many sealed blocks (about this many seconds), for readers
@@ -216,9 +223,9 @@ struct RunArgs {
     #[arg(long, requires = "layout")]
     roots: Option<PathBuf>,
     /// When there is no snapshot and the log has no state, import the chain's state at the newest block of
-    /// `--rpc` (about 70 s on an archive node, 4 minutes on the public endpoint), save it to `--out-snapshot` and start from it. Without
-    /// this such a run fails. Ignored when a state is found. Needs `--layout` and `--roots`. `--rpc` must
-    /// serve the storage of that block (an archive node does).
+    /// `--rpc` (about 70 s on an archive node, 4 minutes on the public endpoint), save it to `--out-snapshot` and
+    /// start from it. Without this such a run fails. Ignored when a state is found. Needs `--layout` and
+    /// `--roots`. `--rpc` must serve the storage of that block (an archive node does).
     #[arg(long, requires_all = ["layout", "roots"])]
     import: bool,
     /// With `--import`, a file of addresses, one per line, that may hold a relayer fee tier. Storage cannot

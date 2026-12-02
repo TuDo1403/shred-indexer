@@ -113,7 +113,8 @@ fn lock(dir: &Path) -> Result<rise_store::FileLock, HistoryError> {
         .map_err(|e| HistoryError::Io(std::io::Error::other(e)))
 }
 
-/// Writes `bytes` to `path` whole or not at all, durably (see [`rise_store::write_atomic`], which also makes the directory).
+/// Writes `bytes` to `path` whole or not at all, durably (see [`rise_store::write_atomic`], which also makes the
+/// directory).
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), HistoryError> {
     Ok(rise_store::write_atomic(path, bytes)?)
 }

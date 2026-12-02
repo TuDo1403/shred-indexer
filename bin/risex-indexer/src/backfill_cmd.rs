@@ -74,7 +74,8 @@ pub(crate) async fn backfill(args: BackfillArgs) -> eyre::Result<ExitCode> {
         bail!("--floor {floor} is after --ceiling {ceiling}");
     }
     // Before the locks, which make the directory: a mistyped path would get an empty log, replay nothing and exit 0.
-    // `try_exists`, not `exists`: a path that cannot be looked at (an unreadable parent) is an error, not an absent log.
+    // `try_exists`, not `exists`: a path that cannot be looked at (an unreadable parent) is an error, not an absent
+    // log.
     if args.replay
         && !args
             .log

@@ -387,7 +387,8 @@ pub async fn serve<E: Engine>(
             (Begin::Resume, Some(start)) => {
                 if let Some(cause) = &caused {
                     let why = format!(
-                        "stopped on a cause at block {}: {}; the state on disk is not below it, so a run would only meet it again",
+                        "stopped on a cause at block {}: {}; the state on disk is not below it, \
+                         so a run would only meet it again",
                         cause.block, cause.cause
                     );
                     return Ok(park(service, &signals, why).await);
@@ -428,8 +429,9 @@ pub async fn serve<E: Engine>(
             }
             (Begin::Park { stop }, _) => return Ok(park(service, &signals, describe(&stop)).await),
             (Begin::Refuse, _) | (Begin::Resume, None) => {
-                let why = "the data directory holds a log or other files and no state to start from; not importing over them".into();
-                return Ok(park(service, &signals, why).await);
+                let why = "the data directory holds a log or other files and no state to start from; \
+                           not importing over them";
+                return Ok(park(service, &signals, why.into()).await);
             }
         };
         service.set_phase(ServicePhase::Running);

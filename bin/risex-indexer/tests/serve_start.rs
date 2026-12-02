@@ -327,8 +327,8 @@ fn chain_with_a_cause() -> Vec<Block> {
 const START_LIMIT: Duration = Duration::from_secs(60);
 
 /// One start of the service over `data`: `serve` until the process is told to stop, once the
-/// run has sealed every block, or at once when the service parks (a parked process waits for the signal: it is sent when the
-/// test has looked, `look_at_park`). Returns the exit code and what happened.
+/// run has sealed every block, or at once when the service parks (a parked process waits for the signal: it is sent
+/// when the test has looked, `look_at_park`). Returns the exit code and what happened.
 async fn start_of(
     data: &Path,
     chain: Vec<Block>,

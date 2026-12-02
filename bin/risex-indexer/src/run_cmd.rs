@@ -1,3 +1,7 @@
+//! `shred-indexer run`: catch up from the snapshot or the log, follow the shreds, write the state; its flags
+//! (`RunArgs`) and its context (`Ctx`). `serve` makes the same `RunArgs` from its settings and calls the same `import`
+//! and `live_run`.
+
 use std::{
     path::PathBuf,
     process::ExitCode,

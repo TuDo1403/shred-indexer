@@ -26,7 +26,8 @@ pub(in crate::build) fn index_inexact(
         return Ok(());
     }
     // No anchors directory: no state to replay from. Any other error of looking is the disk's, and fails the pass (the
-    // build says so and goes on with the other tables) instead of skipping it, silently, at every pass.
+    // build says so and goes on with the other tables). It was skipped as if there were nothing to replay, and only
+    // `seed_from_anchor`'s "the anchors cannot be listed" said why; the pass's own outcome says it now.
     let anchors = rise_history::anchors_dir(log);
     let found = anchors.try_exists().map_err(|error| {
         IndexError::Io(std::io::Error::new(
@@ -226,8 +227,8 @@ mod tests {
 
     use super::*;
 
-    /// An anchors directory that cannot be looked at (a link to itself) is the disk's error, which the build says and
-    /// goes on from; it is not a log with no anchors, which skips the pass without a word.
+    /// An anchors directory that cannot be looked at (a link to itself) fails the pass with the disk's error, which the
+    /// build says and goes on from; it is not a log with no anchors, whose pass has nothing to replay and returns.
     #[test]
     fn an_anchors_directory_that_cannot_be_looked_at_fails_the_inexact_pass() {
         let dir = tempfile::tempdir().unwrap();

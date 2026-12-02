@@ -108,22 +108,12 @@ pub(crate) struct ServeArgs {
     )]
     pub(crate) listen_metrics: SocketAddr,
     /// Keep the set of liquidatable accounts current (`run --monitor`).
-    #[arg(
-        long,
-        env = "MONITOR__ENABLED",
-        value_name = "MONITOR__ENABLED",
-        default_value_t = true
-    )]
-    #[arg(action = ArgAction::Set)]
+    #[arg(long, env = "MONITOR__ENABLED", value_name = "MONITOR__ENABLED")]
+    #[arg(default_value_t = true, action = ArgAction::Set)]
     pub(crate) monitor_enabled: bool,
     /// How many shards the monitor splits the accounts into.
-    #[arg(
-        long,
-        env = "MONITOR__SHARDS",
-        value_name = "MONITOR__SHARDS",
-        default_value_t = 1
-    )]
-    #[arg(value_parser = clap::value_parser!(u64).range(1..=256))]
+    #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS")]
+    #[arg(default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
     /// The share of the route keys this process follows, `K/N`: the keys with `key % N == K` (an account's registry
     /// index, for the monitor), `N` at least 1 and `K` below it (`run --partition`). Run one process for each `K` of
@@ -153,36 +143,21 @@ pub(crate) struct ServeArgs {
     #[arg(long, env = "FEED__PATH", value_name = "FEED__PATH")]
     pub(crate) feed_path: Option<PathBuf>,
     /// The feed ring's size, in MiB.
-    #[arg(
-        long,
-        env = "FEED__SIZE_MB",
-        value_name = "FEED__SIZE_MB",
-        default_value_t = 64
-    )]
-    #[arg(value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
+    #[arg(long, env = "FEED__SIZE_MB", value_name = "FEED__SIZE_MB")]
+    #[arg(default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..=(1 << 20)))]
     pub(crate) feed_size_mb: u64,
     /// Keep the index store under `log/index` current on a thread of this process. Off by default: it was not
     /// shown to leave the live loop alone, so the builder runs as a
     /// second container (`shred-indexer index --log <DATA__DIR>/log`) unless this is turned on.
-    #[arg(
-        long,
-        env = "INDEX__ENABLED",
-        value_name = "INDEX__ENABLED",
-        default_value_t = false
-    )]
-    #[arg(action = ArgAction::Set)]
+    #[arg(long, env = "INDEX__ENABLED", value_name = "INDEX__ENABLED")]
+    #[arg(default_value_t = false, action = ArgAction::Set)]
     pub(crate) index_enabled: bool,
     /// Serve the account history here (`api`), for example `0.0.0.0:8080`. Unset: no history service.
     #[arg(long, env = "API__LISTEN", value_name = "API__LISTEN")]
     pub(crate) api_listen: Option<SocketAddr>,
     /// After a stop on a cause, import the chain's state again instead of staying parked.
-    #[arg(
-        long,
-        env = "RECOVERY__REIMPORT",
-        value_name = "RECOVERY__REIMPORT",
-        default_value_t = false
-    )]
-    #[arg(action = ArgAction::Set)]
+    #[arg(long, env = "RECOVERY__REIMPORT", value_name = "RECOVERY__REIMPORT")]
+    #[arg(default_value_t = false, action = ArgAction::Set)]
     pub(crate) recovery_reimport: bool,
     /// With `RECOVERY__REIMPORT`, the most imports in any 24 hours; past it the service parks.
     #[arg(

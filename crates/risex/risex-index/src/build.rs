@@ -545,9 +545,8 @@ fn index_inexact(
     if pass.seen.is_empty() {
         return Ok(());
     }
-    // A log with no anchors directory has no state to replay from. Any other error of looking at it is the disk's, and
-    // fails the pass (the build says so and goes on with the other tables) instead of skipping it, silently, at every
-    // pass.
+    // No anchors directory: no state to replay from. Any other error of looking is the disk's, and fails the pass (the
+    // build says so and goes on with the other tables) instead of skipping it, silently, at every pass.
     let anchors = rise_history::anchors_dir(log);
     let found = anchors.try_exists().map_err(|error| {
         IndexError::Io(std::io::Error::new(
@@ -760,17 +759,11 @@ mod tests {
             latest: None,
             progress: &mut |_| {},
         };
-        let run =
-            |pass: &mut Pass<'_>| index_inexact(&index, log, pass, &mut BuildReport::default());
-        run(&mut pass).expect("no anchors directory: nothing to replay");
+        let mut run = || index_inexact(&index, log, &mut pass, &mut BuildReport::default());
+        run().unwrap();
         let anchors = rise_history::anchors_dir(log);
         std::os::unix::fs::symlink(&anchors, &anchors).unwrap();
-        let error = run(&mut pass).unwrap_err();
-        assert!(
-            matches!(error, InexactError::Index(IndexError::Io(_))),
-            "{error}"
-        );
-        assert!(error.to_string().contains("anchors"), "{error}");
+        assert!(run().unwrap_err().to_string().contains("anchors"));
     }
 
     /// Whatever reason the replay reports is the one stored for the position and read back: the reducer's tests

@@ -30,7 +30,7 @@ The chain commands share `--config --roots --layout --rpc` (one endpoint for his
 |---|---|
 | Shared | `chain.rs` (archive-node calls with retries), `ctx.rs` (fixed inputs, namespaces), `resolve.rs` and `trace.rs` (slot to root, hash preimages), re-exports `decode layout locate` of `risex-layout` and `import` of `risex-import` |
 | `collect`, `verify` | `collect.rs`; `verify.rs` with `verify/seed.rs` (the `Seeder`) and `verify/limits.rs` |
-| `shreds` | `shreds/mod.rs`, `recording.rs` (`record`), `checking.rs` (`check`) |
+| `shreds` | `shreds/mod.rs`, `recording.rs` (`record`), `checking.rs` (`check`), `frame.rs` (what a line is, read by both) |
 | `shadow`, `diff-snapshots` | `shadow.rs`; `statediff.rs`, `diff.rs` (gaps, oracle, book differences) |
 | `replay`, `views` | `replay.rs` with `replay/rows.rs`, `projection.rs`, `margin.rs`; `views.rs` with `views/compare.rs` |
 | `bootstrap`, `whois`, `drop-books`, `mirror`, `log`, `history` | `bootstrap.rs`, `whois.rs`, `dropbooks.rs`, `mirror.rs`, `log.rs`, `history.rs` |

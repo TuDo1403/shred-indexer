@@ -26,7 +26,7 @@ use risex_indexer::{
     api::ApiConfig,
     companions::{spawn_builder, spawn_history},
     glue::Report,
-    monitor::MONITOR_QUEUE,
+    monitor::{DEFAULT_SHARDS, DEFAULT_WAKE, MONITOR_QUEUE},
     start::{IMPORT, Start},
 };
 use risex_state::{CONTRACTS_TAG, state::State};
@@ -114,7 +114,7 @@ pub(crate) struct ServeArgs {
     pub(crate) monitor_enabled: bool,
     /// How many shards the monitor splits the accounts into.
     #[arg(long, env = "MONITOR__SHARDS", value_name = "MONITOR__SHARDS")]
-    #[arg(default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=256))]
+    #[arg(default_value_t = DEFAULT_SHARDS as u64, value_parser = clap::value_parser!(u64).range(1..=256))]
     pub(crate) monitor_shards: u64,
     /// The share of the route keys this process follows, `K/N`: the keys with `key % N == K` (an account's registry
     /// index, for the monitor), `N` at least 1 and `K` below it (`run --partition`). Run one process for each `K` of
@@ -220,7 +220,7 @@ impl ServeArgs {
             plugin: plugins,
             shards: self.monitor_shards,
             partition: self.partition,
-            monitor_no_wake: false,
+            monitor_no_wake: !DEFAULT_WAKE,
             monitor_queue: MONITOR_QUEUE as u64,
             monitor_out: risk.then(|| data.out().join("verdicts.jsonl")),
             monitor_batch: BATCH as u64,

@@ -52,10 +52,12 @@ pub const MONITOR_QUEUE: usize = 1_024;
 /// How many updates a shard thread's queue holds before the loop drops one and marks the shard behind.
 pub const SHARD_QUEUE: usize = 65_536;
 
-/// How many shards a run without `--shards` splits the accounts into, and a replay too.
+/// How many shards a run without `--shards` splits the accounts into, and `serve` without `MONITOR__SHARDS`, and a
+/// replay.
 pub const DEFAULT_SHARDS: usize = 1;
 
-/// Whether the wake filter is on in a run without `--monitor-no-wake`, and in a replay.
+/// Whether the wake filter is on in a run without `--monitor-no-wake`, in `serve` (which has no such setting) and in a
+/// replay.
 pub const DEFAULT_WAKE: bool = true;
 
 /// How the monitor runs.

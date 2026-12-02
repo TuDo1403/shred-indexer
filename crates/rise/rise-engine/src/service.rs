@@ -9,7 +9,7 @@
 
 use std::{
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -89,20 +89,29 @@ impl DataDir {
         self.keep_aside_as(&format!("stopped-{}", stop.block))
     }
 
-    /// Keeps the snapshot as `state.snap.<name>`, as [`Self::keep_aside`] does.
+    /// Keeps the snapshot as `state.snap.<name>`, as [`Self::keep_aside`] does. A snapshot or a kept copy that cannot be
+    /// looked at is the disk's error, not "nothing to keep" or "not kept yet": an import must not replace a state that
+    /// was not kept, and a copy that stands must not be written over.
     fn keep_aside_as(&self, name: &str) -> std::io::Result<()> {
         let (from, mut to) = (self.snapshot(), self.snapshot().into_os_string());
         to.push(format!(".{name}"));
         let to = PathBuf::from(to);
-        if !from.exists() || to.exists() {
+        if !present(&from)? || present(&to)? {
             return Ok(());
         }
         // The link shares a file that is only ever replaced by a rename, never rewritten, so it is whole. The copy goes
         // through `write_atomic`, whole or not at all and on disk before the rename: a file left at `to` by a death or
-        // a power loss mid-copy would be taken for the state kept (`to.exists()` above) and never replaced.
+        // a power loss mid-copy would be taken for the state kept (the look at `to` above) and never replaced.
         std::fs::hard_link(&from, &to)
             .or_else(|_| rise_store::write_atomic(&to, &std::fs::read(&from)?))
     }
+}
+
+/// Whether `path` is there, by one stat. Nothing found is `Ok(false)`; any other error of looking is the disk's, naming
+/// the path.
+fn present(path: &Path) -> std::io::Result<bool> {
+    path.try_exists()
+        .map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
 /// What the process is doing, as `/healthz` and the metrics say it.
@@ -556,7 +565,30 @@ mod tests {
         assert_eq!(file_safe(&"x".repeat(300)).len(), 64);
     }
 
-    /// A dangling symlink at the kept name makes `to.exists()` false and `hard_link` fail, so the copy runs.
+    /// A snapshot or a kept copy that cannot be looked at is the disk's error: the snapshot is not taken for "nothing
+    /// to keep" before an import replaces it, and a kept copy is not taken for "not kept yet" and written over.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_cannot_be_looked_at_is_an_error_and_not_nothing_to_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir(dir.path().to_path_buf());
+        // A link to itself: looking at it fails with ELOOP, which is not "not found".
+        std::os::unix::fs::symlink(data.snapshot(), data.snapshot()).unwrap();
+        let error = data.keep_aside_as("kept").unwrap_err();
+        assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("state.snap"), "{error}");
+        std::fs::remove_file(data.snapshot()).unwrap();
+        std::fs::write(data.snapshot(), b"state").unwrap();
+        let to = dir.path().join("state.snap.kept");
+        std::os::unix::fs::symlink(&to, &to).unwrap();
+        data.keep_aside_as("kept").unwrap_err();
+        assert!(
+            to.symlink_metadata().unwrap().is_symlink(),
+            "left as it was"
+        );
+    }
+
+    /// A dangling symlink at the kept name is not there (`try_exists` follows it) and `hard_link` fails, so the copy runs.
     #[cfg(unix)]
     #[test]
     fn a_snapshot_is_copied_whole_where_a_link_cannot_be_made() {

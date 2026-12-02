@@ -137,7 +137,7 @@ struct RunArgs {
     on_error: OnErrorArg,
     /// Also write the sealed state to `--out-snapshot` every this many sealed blocks while running, so
     /// that a process that dies leaves a recent snapshot. 0 writes it at the end only.
-    #[arg(long, default_value_t = 600)]
+    #[arg(long, default_value_t = rise_engine::options::DEFAULT_SNAPSHOT_EVERY)]
     snapshot_every: u64,
     /// With `--log`, also write the sealed state as a history snapshot into the log directory every this
     /// many sealed blocks (at every block whose number is a multiple of it). 0 writes none.
@@ -157,7 +157,8 @@ struct RunArgs {
     log_segment_blocks: u64,
     /// Blocks the log writer's queue holds before the loop drops one instead of waiting. The queue is
     /// allocated whole at the start.
-    #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=100_000))]
+    #[arg(long, default_value_t = rise_log::DEFAULT_QUEUE_BLOCKS as u64)]
+    #[arg(value_parser = clap::value_parser!(u64).range(1..=100_000))]
     log_queue: u64,
     /// Keep the set of liquidatable accounts current on the pending state and tell a consumer that logs
     /// what changes. The loop never waits for it.

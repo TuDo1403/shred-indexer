@@ -65,6 +65,9 @@ impl OnError {
     }
 }
 
+/// Sealed blocks between two writes of the sealed state to `RunPaths::out_snapshot` unless the caller says otherwise.
+pub const DEFAULT_SNAPSHOT_EVERY: u64 = 600;
+
 /// How a run behaves.
 #[derive(Debug, Clone)]
 pub struct RunOptions {

@@ -37,6 +37,9 @@ pub fn level_range() -> std::ops::RangeInclusive<i32> {
 /// Blocks in a sealed segment unless the caller says otherwise.
 pub const DEFAULT_SEGMENT_BLOCKS: u64 = 1_000;
 
+/// Blocks the writer's queue holds before `push` drops one, unless the caller says otherwise.
+pub const DEFAULT_QUEUE_BLOCKS: usize = 600;
+
 /// How the writer is set up.
 #[derive(Debug, Clone)]
 pub struct WriterConfig {
@@ -46,7 +49,7 @@ pub struct WriterConfig {
     pub meta: Meta,
     /// Blocks per segment: the open segment is sealed after this many. [`DEFAULT_SEGMENT_BLOCKS`] by default.
     pub segment_blocks: u64,
-    /// Blocks the queue holds before `push` drops.
+    /// Blocks the queue holds before `push` drops. [`DEFAULT_QUEUE_BLOCKS`] by default.
     pub queue: usize,
     /// The zstd level of sealed segments.
     pub level: i32,

@@ -40,9 +40,10 @@ pub struct Start<S> {
 }
 
 /// A whole state this run cannot use. It is not damage: the files are whole and a person has nothing to look at;
-/// what the run needs is the state of this build under this config, which an import makes. [`locate`] knows it, for
-/// another reducer's state and for one the app's check refuses, before it chooses. A run that has no `--import` refuses
-/// to start naming it (the error holds it for `downcast_ref`), and `serve` imports again instead.
+/// what the run needs is the state of this build under this config, which an import makes. [`locate`] knows it:
+/// another reducer's state when it reads the own snapshot or an anchor of the log, and one the app's check refuses when
+/// it reads the own snapshot or chooses the log's state. A run that has no `--import` refuses to start naming it (the
+/// error holds it for `downcast_ref`), and `serve` imports again instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unusable {
     /// Another reducer wrote it: a build with another state's meaning cannot read it.
@@ -196,17 +197,16 @@ fn read_own<D: Dapp>(
 /// process runs under, and says what differs. It is for a live start: a history or an audit that spans a config change
 /// does not ask it.
 ///
-/// [`find_start`] with the app's check, and when there is no state to start from, whether a state was refused: that
-/// is no damage, and a person has nothing to look at. `fits` is the app's check of a state against the config this
-/// process runs under, and says what differs. It is for a live start: a history or an audit that spans a config change
-/// does not ask it.
+/// The two refusals differ in where they are made. Another reducer's state is set aside when it is read: the own
+/// snapshot, and the log's state when history cannot read an anchor. What `fits` refuses is the own snapshot when it is
+/// read, and the state history gives when it is chosen. A snapshot set aside is not held: history is not offered it, it
+/// is not registered as an anchor, and the choice is made without it. So a log that cannot give a state still fails the
+/// start (naming the snapshot set aside and the log), and a history that fits is taken though the snapshot was newer.
 ///
-/// A state of another reducer's, and one `fits` refuses, are set aside in the same places: the own snapshot when it is
-/// read, and the state history gives when it is chosen. A snapshot set aside is not held: history is not offered it,
-/// it is not registered as an anchor, and the choice is made without it. So a log that cannot give a state still fails
-/// the start naming the log, and a history that fits is taken though the snapshot was newer. A history that is chosen
-/// and refused is no state and the refusal: an older own snapshot is not taken in its place, a start below the log's
-/// last block being one no path makes. Of several refusals the first is kept.
+/// Another reducer's log state leaves an older own snapshot that fits to be taken. A history state that `fits` refuses
+/// is no state and the refusal, and an older own snapshot that fits is not taken in its place: the code writes none
+/// (an import refuses a node behind the log), so the start refuses rather than guess, and `serve` imports at the tip.
+/// Of several refusals the first is kept.
 pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,

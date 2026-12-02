@@ -44,7 +44,8 @@ pub fn reach(log: &Path) -> Result<Option<u64>, rise_history::HistoryError> {
 }
 
 /// [`rise_engine::start::locate`] for RISEx, as `run` starts: a state that was not imported under `emitters` (see
-/// [`Emitters::fits`]) is set aside where another reducer's is, and is no state to start from.
+/// [`Emitters::fits`]) is no state to start from: the own snapshot is set aside when it is read, as another reducer's
+/// is, and the log's state when it is chosen.
 pub fn locate(
     own: Option<&Path>,
     log: Option<&Path>,

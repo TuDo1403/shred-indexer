@@ -492,9 +492,9 @@ fn file_safe(text: &str) -> String {
 
 /// The repair of a state this run cannot use (another reducer wrote it, or it was imported under another config):
 /// keeps its snapshot aside, imports. Not counted in the budget: the import is of this build's state under this
-/// config, which no later start refuses. The kept copy's name says why and, for a config, holds the block of the state
-/// refused, so that a second change keeps a copy of its own. That state is the log's when the log was ahead of
-/// `state.snap`; the file kept is `state.snap` as it was (older, or nothing when absent).
+/// config, which no later start refuses. The kept copy's name says why and, for a config, holds the block of the first
+/// state refused, so that a second change keeps a copy of its own: the own snapshot's when it was refused, else the
+/// log's. The file kept is `state.snap` as it was (nothing when absent).
 async fn reimport_state_of<E: Engine>(
     engine: &mut E,
     data: &DataDir,

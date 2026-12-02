@@ -20,7 +20,7 @@ pub const OPEN_FILE: &str = "open.rxl";
 /// The file whose lock (`rise_store::FileLock`) the log directory's writer holds. A lock excludes only the
 /// processes that name the same file, so every one that writes the files the live run writes (the open segment, the
 /// history files) takes it with [`lock`]. The backfill's fetch writes sealed segments of ranges the live run does not
-/// hold, and runs beside it under its own `backfill.lock`.
+/// hold, and runs beside it under a lock of its own.
 pub const LOCK: &str = "LOCK";
 
 /// Takes the log directory's [`LOCK`], never waiting: refused while a live run or another writer holds it. The live

@@ -15,7 +15,7 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 | `follow` | A digest as the state, every seal checked against the shreds | 1 if pending ever differed, or the stream failed `run`'s rule (none sealed from shreds, lost, under half): `FollowReport::ok` |
 | `replay` | Plugins over a past range of the log from the state history holds before `--from`; writes only under `--out` | 1 if an output did not reach its consumer |
 | `backfill` | Fills the log from an archive node, newest gap first, as whole sealed segments; `--replay` rebuilds history snapshots | 1 if a segment could not be fetched or a range stopped |
-| `index`, `api`, `scan` | The index builder; the account history over HTTP; decode coverage of a block range | `scan`: 1 on an undecodable log of a contract of ours, or a source out before `--to` |
+| `index`, `api`, `scan` | The index builder; the account history over HTTP; decode coverage of a block range | `scan`: 1 on an undecodable log of a contract of ours (a token is not one), or a source out before `--to` |
 
 ## Files
 

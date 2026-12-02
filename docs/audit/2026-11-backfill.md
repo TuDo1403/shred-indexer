@@ -350,6 +350,9 @@ Rulings:
 - **The check finds opened markets by decoding the block's `OpenMarket` logs of the perps manager**, since `apply_block` drains
   `opened_markets` (plan 16). It checks every such event, including one for a market the state already held; the grid it
   compares is the state's, as the live loop does.
+  > **Note, 2026-12-02: the replay reads the reducer's record of opened markets.** It takes a block's new markets from
+  > `Risex::opened` (`opened_in`, `backfill.rs`), the entries the reducer appended for a market it created, and does not
+  > decode `OpenMarket` logs: a market the state already held is no new market and is not asked of the node again.
 - **`backfill --replay` is a separate run, not an automatic second pass**, and `BackfillConfig` has a `ceiling` the plan's
   struct lacks (an empty log needs one).
 - **`fill_snapshots` does not end at the first reducer error any more**: it records the stop, goes on to the other ranges and
@@ -364,6 +367,9 @@ Deferred minors:
 
 - The replay does not stop on a tracked log that does not decode, as the live loop does (an old-version log in a replayed
   range would be applied as ignored); only reducer errors and unconfirmed grids stop it.
+  > **Note, 2026-12-02: the replay stops on all four causes the live run stops on.** A reducer error, an undecodable
+  > log of a contract of ours, an upgrade to an implementation `versions.toml` does not list, and a market grid the node
+  > does not store; the log and the upgrade are read from a block by `block_causes::of_block`, which the live run calls too.
 - Each list of the log reads every sealed segment's head; at 19,000 segments (the older range) and one list per segment
   written, that cost is not measured.
 

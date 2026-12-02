@@ -143,6 +143,8 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | Path | What | Grows |
 |---|---|---|
 | `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
+| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), or that another reducer wrote; a link, or a copy where a link cannot be made, and one already kept stays | one for each stop or re-import; delete one when you no longer need it |
+| `recovery.json` | `serve`: when it imported again after a stop, so that a restart finds a spent budget (`RECOVERY__REIMPORTS_PER_DAY` in 24 hours) spent; written before an import begins | rewritten at each re-import |
 | `out/report.json` | `run` only (`serve` writes none: its figures are in the log and `/metrics`): the report, the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
 | `out/verdicts.jsonl` | the monitor's changes, one JSON line each (`--monitor-out`); a full set (a start, a rebuild, after a drop) is a line for each unit not healthy with `"full":true`, or the one line `{"block","full":true,"shard","tx"}` when its worker has none, so that a reader can drop the units it held of that shard | with liquidation changes |
@@ -150,7 +152,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | `log/snapshots/*.snap.zst` | history snapshots, every 3,600 blocks (`--history-every`) | see section 12 |
 | `log/anchors/*.snap` | the state the log can replay from: imported from the chain, or the run's own start snapshot, which it registers when no state range holds its block. An anchor put back by hand keeps its name, `<block>.snap` with no padding and no sign; a mis-named one (`007.snap`, `+7.snap`) is warned of and not read (when the anchor of that block is not listed too, the ranges that start at it have no start) | one per start that registers |
 | `log/coverage.json` | the stops: where the state in history ends (section 2), written by the live run, `backfill --replay` and `risex-audit history snapshots` | one entry for each stop |
-| `log/snapshots/checked.json` | where a checked fill (`backfill --replay`) stopped last for each anchor, and the reducer build that wrote it | stays small |
+| `log/snapshots/checked.json` | for each anchor, the block of the last history snapshot a checked fill (`backfill --replay`) wrote, where the next one resumes, and the reducer build that wrote it | stays small |
 | `log/LOCK`, `log/history.lock`, `log/backfill.lock` | `LOCK`: the writer's lock, held for its whole run by the live run, `backfill --replay`, `risex-audit history anchor` and `history snapshots`, and `risex-audit log pack`, so a second one is refused; `history.lock`: held for a moment around each rewrite of `coverage.json` and `checked.json`; `backfill.lock`: one `backfill` at a time (a fetch runs beside the live run, a replay does not) | empty files |
 | `log/index/` | the index store, if `shred-indexer index` is run | see section 12 |
 

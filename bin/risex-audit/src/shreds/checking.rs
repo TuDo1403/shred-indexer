@@ -157,7 +157,7 @@ pub struct CheckReport {
     pub fields_unlocated: u64,
     /// Lines of the recording that are not JSON, a cut-short last line excepted: frames that were not checked.
     pub unparsed: u64,
-    /// Logs of a tracked contract that did not decode.
+    /// Logs of a contract of ours that did not decode.
     pub undecodable: u64,
     /// Slots listed by the shreds, by contract.
     pub slots_listed: BTreeMap<String, u64>,

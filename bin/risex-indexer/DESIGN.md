@@ -35,13 +35,13 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 - **An import is off unless asked**: it is minutes of reads, and a mistyped `--log` must not become one. It happens only when
   nothing was found, never over a log that exists and cannot be read; it needs `--layout` and `--roots` (`--relayers` gives
   the fee-tier addresses storage cannot list). It takes the file locks first, refuses a market imported without its book and a
-  chain whose tracked proxies run an unlisted implementation, then writes `--out-snapshot` and starts from it, so a crash
+  chain whose proxies of ours run an unlisted implementation, then writes `--out-snapshot` and starts from it, so a crash
   during catch-up does not import again.
 - **A snapshot of another build counts as nothing on disk**: with `--import` and no readable log it is replaced, so a
   deployment starts itself across upgrades, at the cost of a re-import; keep `--log`, whose anchors any build of the same
   contracts tag and state revision reads.
-- **Four causes make the sealed state untrustworthy** (`RisexGlue::causes`): a reducer error, a log of a tracked contract
-  that does not decode, an upgrade of a tracked proxy to an implementation the versions file does not list, and a market
+- **Four causes make the sealed state untrustworthy** (`RisexGlue::causes`): a reducer error, a log of a contract of ours
+  that does not decode, an upgrade of a proxy of ours to an implementation the versions file does not list, and a market
   opened on a grid the order book does not store (`confirm_grid`: up to 5 `getBookConfig` calls at the sealing block's hash,
   10 s). With `stop` the first ends the run and no snapshot is written; with `continue`, for a verification run that must see
   everything that goes wrong, the run is condemned from the first (`cleared` stands still: nothing after it is checked or

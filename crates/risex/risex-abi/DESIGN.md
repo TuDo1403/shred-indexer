@@ -47,7 +47,7 @@ time and interprets no event: what an event means is `risex-state`'s concern. Pu
   went from 8.2 to 6.8 µs (`docs/audit/2026-11-refactor.md`, fix 5.3a). The seed is random in production and
   fixed under `--cfg gate_fixed_hash`, so the gate counts the same instructions on every run.
 - **One ABI, one contracts commit.** An event a later version adds is `UnknownTopic` until the script is
-  run again; for a tracked contract that is how an upgrade shows, and by default it stops a run
+  run again; for a contract of ours that is how an upgrade shows, and by default it stops a run
   (`docs/architecture.md`). Blocks from before v0.1.30 are read only in part: in blocks 9,000,000 to
   9,000,999, 27.1 % of the tracked logs have a topic0 this ABI does not know
   (`docs/audit/2026-11-backfill.md`).

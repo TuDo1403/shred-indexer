@@ -134,7 +134,7 @@ pub struct RisexReport {
     pub sealed_exact_patched: u64,
     /// See `sealed_exact_patched`.
     pub sealed_exact_unpatched: u64,
-    /// Logs of tracked contracts, in sealed blocks, that did not decode.
+    /// Logs of contracts of ours ([`Emitters::ours`]), in sealed blocks, that did not decode.
     pub undecodable: u64,
     /// Markets opened during the run whose grid the order book did not confirm.
     pub unconfirmed_grids: u64,
@@ -161,7 +161,7 @@ struct SealedState {
     reads_paused_until: u64,
     /// Markets of `Risex::opened` already confirmed.
     confirmed: usize,
-    /// Logs of tracked contracts that did not decode, and grids the order book did not confirm.
+    /// Logs of contracts of ours that did not decode, and grids the order book did not confirm.
     undecodable: u64,
     unconfirmed_grids: u64,
 }
@@ -171,9 +171,9 @@ struct SealedState {
 #[derive(Debug)]
 pub struct RisexGlue<B> {
     node: B,
-    /// The tracked contracts: a log of one of them that does not decode is an error.
+    /// The tracked emitters: a log of one of ours ([`Emitters::ours`]) that does not decode is an error.
     tracked: Emitters,
-    /// The contract versions file: an `Upgraded` log of a tracked proxy to an implementation it does not list
+    /// The contract versions file: an `Upgraded` log of a proxy of ours to an implementation it does not list
     /// for that block stops the run, since the reducer may not know the events the new code emits.
     versions: Versions,
     /// Keeps the set of liquidatable accounts current on the pending state, when given: risk's settings, and
@@ -286,11 +286,11 @@ impl<B: NodeReads + Send + Sync + 'static> Glue<Risex> for RisexGlue<B> {
         Ok(Some(plugins))
     }
 
-    /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of tracked
-    /// contracts that did not decode, upgrades of tracked proxies to an implementation the versions file does
-    /// not list, new reducer errors, and grids of new markets the order book does not confirm.
+    /// Everything in `block`, just applied, that makes the sealed state untrustworthy: logs of contracts of ours
+    /// that did not decode, upgrades of our proxies to an implementation the versions file does not list, new
+    /// reducer errors, and grids of new markets the order book does not confirm.
     async fn causes(&self, sealed: &Risex, block: &Block, since: Since) -> Vec<Stopped> {
-        // What the block shows alone: the logs of tracked contracts that did not decode (the reducer set them aside
+        // What the block shows alone: the logs of contracts of ours that did not decode (the reducer set them aside
         // when it applied the block) and the upgrades the versions file does not list.
         let (mut causes, tracked_undecodable) = of_block(
             &self.tracked,

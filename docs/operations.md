@@ -79,8 +79,8 @@ A state written by another reducer (another state revision) is not damage: `serv
 `state.snap.written-by-<reducer>` and imports again, outside the re-import budget; `run` without `--import` refuses it, naming both
 reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision.
 
-A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a tracked
-contract, a tracked proxy upgraded to an implementation `config/versions.toml` does not list, a market grid the
+A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
+one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
 order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
 state's (the normal case), the next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
 nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log, an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
@@ -185,7 +185,7 @@ ends the wait (exit 3). Compose waits 90 s.
 |---|---|---|---|
 | Clean stop | 0 | final snapshot at the last sealed block | start again |
 | Errors were recorded, the run went on past a cause (`--on-error continue`), pending differed from sealed at the end, the stream was lost, fewer than half of the blocks after catch-up sealed from shreds, the run stopped before a block sealed from shreds, or a plugin's output did not reach its consumer (a worker or consumer thread of a plugin ended or panicked, or a write of its output failed) | 1 | final snapshot written, none from the first cause on when `condemned` is set | read `out/report.json` (`condemned`, `stream_closed`, `reducer_errors`, `states_equal`, and for the plugins `monitor.shards_dead`, `monitor.panicked`, `monitor.consumer_gone`, `monitor.consumed.write_errors`); usually start again |
-| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a tracked contract, a tracked proxy upgraded to an implementation `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a block whose parent is not the last one applied, which stops under `--on-error continue` too) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause, except after a block whose parent is not the last one applied (it was neither applied nor logged, so whether a restart meets it again depends on the chain; `serve` parks on its recorded stop all the same): fix the cause first (section 14 for an upgrade) |
+| **Stopped on a cause** (a reducer error on the sealed state, an undecodable log of a contract of ours, a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, a block whose parent is not the last one applied, which stops under `--on-error continue` too) | 2 | **no** final snapshot; the last periodic one stands (up to 600 blocks old); `report.stopped_on` names the block and transaction | read the log line `the sealed state cannot be trusted: stopping` and `out/errors.jsonl`. Restarting runs into the same cause, except after a block whose parent is not the last one applied (it was neither applied nor logged, so whether a restart meets it again depends on the chain; `serve` parks on its recorded stop all the same): fix the cause first (section 14 for an upgrade) |
 | The drain did not finish: blocks pending held had not sealed | 3 | snapshot at the last sealed block | start again; `report.unsealed` says which blocks |
 | Process error (an endpoint that answers another chain, a snapshot that does not match the chain, a dead worker of a critical plugin (today the risk plugin's monitor shard), a panic) | 1, with `Error:` on stderr | `report.json` holds `{"error": ...}`; no final snapshot | read the error. The last periodic snapshot stands |
 | Killed or crashed | n/a | the last periodic snapshot (up to 600 blocks old) | start again: the run catches up from it. With `--log`, the newer of the snapshot and the log's own history is used |
@@ -204,7 +204,7 @@ differed from the sealed state at the end, the run stopped before a block sealed
 after catch-up sealed from shreds, the stream was lost, a plugin's output did not reach its consumer (a plugin's worker or
 consumer thread ended or panicked, or a write of its output failed: the report's `monitor.shards_dead`, `monitor.panicked`,
 `monitor.consumer_gone` and `monitor.consumed.write_errors`), or the run failed to start or ended in an error; 2 stopped on a
-cause (a reducer error, an undecodable log of a tracked contract, an upgrade of a tracked proxy to an implementation
+cause (a reducer error, an undecodable log of a contract of ours, an upgrade of a proxy of ours to an implementation
 `config/versions.toml` does not list, a market on a grid the order book does not store or could not be read, or a block whose
 parent is not the last one applied, which stops under `--on-error continue` too), no snapshot written; 3 the drain did not
 finish (the snapshot is of the last sealed block). `serve` told to stop exits 0 whatever its report says (a stop on a cause
@@ -337,11 +337,11 @@ another chain's). Copy `example.env` to `deploy/env/<name>.env` and fill it in.
 
 ## 14. A contracts upgrade
 
-A log of a tracked contract that does not decode, or an `Upgraded` log of a tracked proxy to an implementation
+A log of a contract of ours that does not decode, or an `Upgraded` log of a proxy of ours to an implementation
 `config/versions.toml` does not list for that block (`contracts upgraded at block N: <name> now runs <address>, which
 config/versions.toml does not list`; an upgrade that adds no event gives only this one), stops the run on a cause
-(exit 2). A collateral token of `[tokens]` is its issuer's contract, not ours: its undecodable logs and its own
-upgrade stop nothing (`Emitters::ours`). To follow an upgrade:
+(exit 2). Ours is a tracked emitter that is not a collateral token of `[tokens]`: a token is its issuer's contract, so
+its undecodable logs and its own upgrade stop nothing (`Emitters::ours`). To follow an upgrade:
 regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh <contracts> ["<tag> (<short hash>)"]`)
 and the roots (`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
 `config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at
@@ -353,7 +353,7 @@ at the last release): the script writes the one tag that points at the contracts
 refuses (asking for the label) when there are none or several, or when the path is not the top level of a git
 checkout; pass the label for a tree that is not one. It never writes a commit hash. An import (`run --import`, `serve`
 on an empty volume, `risex-audit bootstrap`) is refused unless the block's `[[version]]` entry has `reducer = true`, a
-`layout` equal to that tag, and, for every tracked proxy, the implementation it runs in `[version.implementations]`.
+`layout` equal to that tag, and, for every proxy of ours, the implementation it runs in `[version.implementations]`.
 So the new entry is written with `contracts = "<tag>"`, `reducer = true`, `layout = "<the new SOURCE tag>"` and the
 implementations read from the proxies' EIP-1967 slots and `Upgraded` logs; a release that changed storage must not name
 the old tag. The entry's `contracts` tag also joins `risex_state::REDUCED_TAGS` (oldest first) and becomes
@@ -533,7 +533,7 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`log/LOCK`).** A history snapshot
 belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).
-`backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It stops a range on all four causes the live run stops on (a reducer error, an undecodable log of a tracked contract, an upgrade of a tracked proxy to an implementation `--versions` (default `config/versions.toml`) does not list, a market grid the node does not store), so blocks behind an anchor added by hand stop at the block a live run would have stopped at (a block with several causes records the live run's choice among the undecodable log and the upgrade, the earliest transaction's; a reducer error is recorded before them, the grid after). It takes the live run's lock on the log directory (`log/LOCK`) as the history files are the live run's too, and is refused while a run holds it; it refuses a `--log` that does not exist before it takes any lock, as the locks would make the directory; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer. If the node does not answer while `backfill --replay` confirms a market's grid, the command ends with an error naming the block (and any stop it recorded earlier) and records nothing; run it again once the node answers, and it checks from its last snapshot.
+`backfill --replay` checks again from the anchor too: its resume marker names the build that wrote it, and another build's is ignored. It stops a range on all four causes the live run stops on (a reducer error, an undecodable log of a contract of ours, an upgrade of a proxy of ours to an implementation `--versions` (default `config/versions.toml`) does not list, a market grid the node does not store), so blocks behind an anchor added by hand stop at the block a live run would have stopped at (a block with several causes records the live run's choice among the undecodable log and the upgrade, the earliest transaction's; a reducer error is recorded before them, the grid after). It takes the live run's lock on the log directory (`log/LOCK`) as the history files are the live run's too, and is refused while a run holds it; it refuses a `--log` that does not exist before it takes any lock, as the locks would make the directory; a fetch (`backfill` without `--replay`) writes segments and runs beside the live writer. If the node does not answer while `backfill --replay` confirms a market's grid, the command ends with an error naming the block (and any stop it recorded earlier) and records nothing; run it again once the node answers, and it checks from its last snapshot.
 
 **`--partition K/N` (`PARTITION`)** makes a process own the route keys with `key % N == K` (an account's registry index, a market id),
 so more processes share the work that grows with accounts; every process still follows the whole stream. Run one process for each `K`:

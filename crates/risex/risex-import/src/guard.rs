@@ -1,5 +1,5 @@
 //! What an import is allowed to read: the block's contracts version must be one the layout files read, and every
-//! tracked proxy must run an implementation `config/versions.toml` lists for it.
+//! proxy of ours must run an implementation `config/versions.toml` lists for it.
 //!
 //! Every whole-state import calls [`check_import_block`] before `import_state`, through
 //! `state::check_and_import_state`: a layout generated from another release reads the wrong slots without an
@@ -19,7 +19,7 @@ pub(crate) const IMPLEMENTATION_SLOT: U256 =
     uint!(0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc_U256);
 
 /// Refuses an import at `block` unless `versions` holds a reducer entry for it whose `layout` is the tag of the
-/// loaded `layout` files, and every tracked proxy runs an implementation that entry lists: see
+/// loaded `layout` files, and every proxy of ours runs an implementation that entry lists: see
 /// `check_implementations`. The errors name what disagrees.
 pub fn check_import_block(
     storage: &mut impl Storage,
@@ -55,7 +55,7 @@ pub fn check_import_block(
     check_implementations(storage, emitters, versions, block)
 }
 
-/// Refuses an import of a chain whose tracked proxies run an implementation `versions` does not list at
+/// Refuses an import of a chain whose proxies of ours run an implementation `versions` does not list at
 /// `block`. A run stops on the `Upgraded` log of an upgrade it follows; this is the check for one that happened
 /// while nothing was following, read once at the start.
 pub(crate) fn check_implementations(
@@ -65,7 +65,7 @@ pub(crate) fn check_implementations(
     block: u64,
 ) -> eyre::Result<()> {
     for proxy in emitters.addresses() {
-        // A collateral token is not a contract of ours, and Circle's proxy keeps its implementation elsewhere.
+        // Circle's proxy keeps its implementation elsewhere than the EIP-1967 slot.
         let Some(name) = emitters.ours(&proxy) else {
             continue;
         };

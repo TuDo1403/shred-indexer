@@ -22,7 +22,7 @@ Uses `risex-config`, `risex-layout` (where each field lives, how a struct decode
   also says) is asked again for 3 s and then is `Untrusted`, as is -32601/-32602 on a batch (no EIP-1898). `Patient`
   returns `Untrusted` at once, anything else after an hour. The import fails; it never mixes two states.
 - **Only a version the layout reads** (`guard.rs`): the block's `versions.toml` entry has a reducer and names the
-  layout of `audit/layout/SOURCE`, and every tracked proxy runs an implementation it lists.
+  layout of `audit/layout/SOURCE`, and every proxy of ours runs an implementation it lists.
 - **A layout that does not match the deployment is an error naming what disagrees**, never a skip or a panic: a
   market the perps manager counts with no quote token, a collateral token the manager lists and the config lacks, a
   word too wide for its field (`narrow`), a user counter above `MAX_USERS`, a level longer than the contract

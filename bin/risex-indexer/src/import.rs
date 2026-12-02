@@ -109,7 +109,7 @@ pub struct ImportFiles<'a> {
     pub layout: &'a Path,
     /// Addresses, one per line, that may hold a relayer fee tier.
     pub relayers: Option<&'a Path>,
-    /// The contract versions file: a tracked proxy running an implementation it does not list is refused.
+    /// The contract versions file: a proxy of ours running an implementation it does not list is refused.
     pub versions: &'a Path,
 }
 

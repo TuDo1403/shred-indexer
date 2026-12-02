@@ -62,8 +62,9 @@ struct Cli {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Decode every log in a block range and report coverage. Exits 1 if a tracked contract emitted a log
-    /// that does not decode, or if the source ran out before `--to` (what was scanned is still printed).
+    /// Decode every log in a block range and report coverage. Exits 1 if a contract of ours (a tracked one that is
+    /// not a `[tokens]` entry) emitted a log that does not decode, or if the source ran out before `--to` (what was
+    /// scanned is still printed).
     Scan(ScanArgs),
     /// Follow the chain live: apply shreds to a pending state as they arrive and check every block against
     /// its sealed receipts. Prints a JSON report. Exits 1 if pending ever differed from a block sealed from
@@ -129,8 +130,9 @@ struct RunArgs {
     /// `alerts.jsonl`).
     #[arg(long)]
     out: PathBuf,
-    /// What a reducer error on the sealed state, an undecodable log of a tracked contract, an upgrade of a
-    /// tracked proxy to an implementation the versions file does not list or an unconfirmed grid of a new
+    /// What a reducer error on the sealed state, an undecodable log of a contract of ours (a tracked one
+    /// that is not a `[tokens]` entry), an upgrade of a proxy of ours to an implementation the versions file does not
+    /// list or an unconfirmed grid of a new
     /// market does: `stop` ends the run with exit code 2 and writes no snapshot, `continue` records it and
     /// goes on, writing no snapshot from the first cause on and never exiting 0 (`condemned` in the report).
     #[arg(long, value_enum, default_value_t)]

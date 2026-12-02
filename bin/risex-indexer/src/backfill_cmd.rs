@@ -56,7 +56,7 @@ pub(crate) struct BackfillArgs {
     out: Option<PathBuf>,
     /// Instead of fetching, replay the log from its anchors, write a history snapshot every
     /// `--history-every` blocks and stop a range on the causes the live run stops on: a reducer error, an
-    /// undecodable log of a tracked contract, an upgrade to an implementation `--versions` does not list, and a
+    /// undecodable log of a contract of ours, an upgrade to an implementation `--versions` does not list, and a
     /// market a block opens on a grid the node does not store at that block. Exits 1 if a range stopped.
     #[arg(long)]
     replay: bool,

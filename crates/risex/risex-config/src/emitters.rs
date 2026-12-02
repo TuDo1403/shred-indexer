@@ -134,8 +134,7 @@ impl Emitters {
     /// token of `[tokens]`. The one rule for what counts against a run: a log of ours that does not decode, and
     /// an implementation of ours that `versions.toml` does not list, are reasons to stop. A token's contract is
     /// its issuer's, tracked for its transfers alone: it emits events the reducer has no use for (a mint, a burn)
-    /// and upgrades its own implementation, of which `versions.toml` lists none. The live run, the replay, `scan`,
-    /// the import's check and the audit all read this, so none keeps a copy of the rule.
+    /// and upgrades its own implementation, of which `versions.toml` lists none.
     pub fn ours(&self, address: &Address) -> Option<&str> {
         self.name(address).filter(|_| !self.is_token(address))
     }
@@ -159,7 +158,7 @@ impl Emitters {
         self.balance_slots.get(token).copied()
     }
 
-    /// The configured name of `address`, if it is one of ours.
+    /// The configured name of `address`, a token's included; [`Self::ours`] for one of RISEx's own.
     pub fn name(&self, address: &Address) -> Option<&str> {
         self.names.get(address).map(String::as_str)
     }

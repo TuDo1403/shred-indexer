@@ -31,7 +31,7 @@ pub struct ShadowReport {
     pub txs: u64,
     /// Reducer errors.
     pub errors: u64,
-    /// Logs of a tracked contract that did not decode.
+    /// Logs of a contract of ours that did not decode.
     pub undecodable: u64,
     /// Positions reported as not exact, by reason.
     pub inexact: BTreeMap<String, u64>,

@@ -1,5 +1,6 @@
-//! The causes a block shows from its own logs, decided by the tracked contracts and the versions file: an
-//! undecodable log of a tracked contract and an upgrade to an implementation the versions file does not list.
+//! The causes a block shows from its own logs, decided by the tracked emitters and the versions file: an
+//! undecodable log of a contract of ours ([`Emitters::ours`]) and an upgrade of a proxy of ours to an implementation
+//! the versions file does not list.
 //! The live run (`RisexGlue::causes`) and the replay of the log (`backfill::replay`) both call [`of_block`], so that
 //! they stop at the same block. A block with several causes is recorded by the earliest transaction's in both, among
 //! these two; a reducer error is the replay's own (`History::fill_snapshots_with` records it first) and the grid is
@@ -18,7 +19,7 @@ use risex_abi::{Event, RisexEvents::Upgraded, RisexEventsEvents};
 use risex_config::{Emitters, Versions};
 use risex_dapp::{ROWS_KEPT, UndecodableRow};
 
-/// What `block` shows by itself, in the order the live run finds it: undecodable logs of tracked contracts, then
+/// What `block` shows by itself, in the order the live run finds it: undecodable logs of contracts of ours, then
 /// upgrades to an implementation the versions file does not list; and how many of the causes are the first kind.
 /// The one place the live run and the replay of the log read a block for these; `rows` are the undecodable rows of
 /// the reducer that applied it.

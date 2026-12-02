@@ -149,7 +149,7 @@ fn fee_tiers(
         .collect())
 }
 
-/// Imports the state at `block` the way every import must: refuses a block the layout files or the tracked proxies
+/// Imports the state at `block` the way every import must: refuses a block the layout files or the proxies of ours
 /// cannot be read at ([`check_import_block`]), then reads the whole state ([`import_state`]). The context comes
 /// from `emitters` (its nine contracts, the tokens with their decimals and balance slots), so a caller gives only
 /// what differs between callers: the storage, the files, the relayers and the block. A step an import needs

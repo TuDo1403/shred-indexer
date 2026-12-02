@@ -54,7 +54,7 @@ shreds, receipts -> Orderer -> Dapp::apply -> plugins: note, extract -> frames -
 
 - The **pending side** has its own OS thread: it orders, applies, notes and extracts; at a seal it moves the block time, which also makes every plugin that wants the time extract (and a critical plugin's direct worker check) on that thread.
 - The **sealed side** owns the sealed state. Per block it writes the event log, applies the block, looks for the **causes** that
-  make a state untrustworthy (a reducer error, a log of a tracked contract that does not decode, a tracked proxy upgraded to
+  make a state untrustworthy (a reducer error, a log of a contract of ours (tracked, not a collateral token) that does not decode, a proxy of ours upgraded to
   an unlisted implementation, a market opened on a grid the order book does not store), settles RISEx's marks from the node's
   storage, and writes snapshots. A cause ends the run (exit 2) and no state is saved; `--on-error continue`, for verification
   only, goes on with the run condemned.

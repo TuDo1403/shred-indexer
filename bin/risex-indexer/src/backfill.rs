@@ -320,7 +320,7 @@ pub struct ReplayReport {
     /// Markets opened in the replayed blocks whose grid the order book confirmed.
     pub markets_confirmed: u64,
     /// Where state ended in a range, on a cause the live run stops on too: a reducer error, an undecodable log
-    /// of a tracked contract, an upgrade to an implementation the versions file does not list, or a grid the
+    /// of a contract of ours, an upgrade to an implementation the versions file does not list, or a grid the
     /// order book does not confirm. Each is recorded in `coverage.json`; nothing was written past it in its range.
     pub stops: Vec<Stop>,
     /// Wall time.
@@ -343,8 +343,9 @@ fn opened_in<'a>(block: &Block, opened: &'a [(u16, u32, B256)]) -> &'a [(u16, u3
 /// Replays every state range of the log in `log`, writing a history snapshot every `every` blocks, and
 /// confirms the grid of each market a replayed block opens against the order book at that block's hash. The
 /// markets are those the reducer recorded for the block, which the live indexer confirms too (`confirm_grid`). It
-/// also applies to each block the live run's tests of a block alone: an undecodable log of a tracked contract, and
-/// an upgrade of a tracked proxy to an implementation `versions` does not list. A reducer error is the fourth
+/// also applies to each block the live run's tests of a block alone: an undecodable log of a contract of ours, and
+/// an upgrade of a proxy of ours ([`Emitters::ours`]) to an implementation `versions` does not list. A reducer error
+/// is the fourth
 /// cause, found by the replay itself. Every block of a range is checked, not those after the last snapshot only:
 /// see `History::fill_snapshots_with`.
 ///

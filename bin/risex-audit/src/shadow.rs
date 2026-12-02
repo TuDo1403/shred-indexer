@@ -38,7 +38,7 @@ pub struct ShadowReport {
     /// Time in `Risex`'s apply of every transaction (the reducer and its bookkeeping), summed. Reading and
     /// decoding are not in it.
     pub apply_micros_total: u64,
-    /// The transactions whose apply took longest, slowest first, at most [`SLOWEST`].
+    /// The transactions whose apply took longest, slowest first, at most 16 (`SLOWEST`).
     pub slowest_txs: Vec<SlowTx>,
 }
 
@@ -58,7 +58,7 @@ pub struct SlowTx {
 }
 
 /// How many of the slowest transactions a shadow run keeps.
-pub const SLOWEST: usize = 16;
+const SLOWEST: usize = 16;
 
 impl ShadowReport {
     /// Whether the command exits non-zero: the reducer reported an error or could not decode a log, so the

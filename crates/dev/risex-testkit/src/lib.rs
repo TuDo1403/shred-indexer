@@ -1,6 +1,7 @@
 //! Helpers the tests and benches of several crates would otherwise each copy. Test support: it unwraps.
 #![allow(clippy::unwrap_used)]
 
+pub mod child;
 pub mod one_market;
 pub mod publish;
 

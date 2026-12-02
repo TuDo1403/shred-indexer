@@ -6,6 +6,8 @@
 
 use std::process::{Command, Output};
 
+use risex_testkit::child::Reaped;
+
 /// The binary with only `vars` in its environment, so that nothing of the machine running the test leaks in.
 /// Nothing listens on port 1: a start that got past its settings fails on the node, which the tests rule out.
 fn serve(vars: &[(&str, &str)], args: &[&str]) -> Output {
@@ -117,16 +119,19 @@ fn sigterm_ends_the_start_that_waits_for_a_hung_node() {
         drop(held);
     });
     let data = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .env_clear()
-        .env("RPC__HTTP_URL", &url)
-        .env("RPC__WS_URL", "ws://127.0.0.1:1")
-        .env("DATA__DIR", data.path())
-        .env("LISTEN__METRICS", "127.0.0.1:0")
-        .arg("serve")
-        .spawn()
-        .unwrap();
+    // Killed if the test fails before it waits: the child holds the test's output.
+    let mut child = Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .env_clear()
+            .env("RPC__HTTP_URL", &url)
+            .env("RPC__WS_URL", "ws://127.0.0.1:1")
+            .env("DATA__DIR", data.path())
+            .env("LISTEN__METRICS", "127.0.0.1:0")
+            .arg("serve")
+            .spawn()
+            .unwrap(),
+    );
     // The handler is installed a moment after the process starts; a signal before it would end the process
     // by default, which is not what is under test.
     std::thread::sleep(std::time::Duration::from_secs(2));

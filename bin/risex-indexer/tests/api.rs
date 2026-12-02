@@ -730,16 +730,21 @@ fn the_command_listens_answers_and_stops_cleanly_on_sigterm() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{Command, Stdio};
 
+    use risex_testkit::child::Reaped;
+
     let dir = log_dir();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
-        .args(["api", "--log"])
-        .arg(dir.path())
-        .args(["--listen", "127.0.0.1:0"])
-        .env("NO_COLOR", "1")
-        .stderr(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    // Killed if the test fails before it waits: `api` serves until it is signalled.
+    let mut child = Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_shred-indexer"))
+            .args(["api", "--log"])
+            .arg(dir.path())
+            .args(["--listen", "127.0.0.1:0"])
+            .env("NO_COLOR", "1")
+            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let mut lines = BufReader::new(child.stderr.take().unwrap());
     let addr = loop {
         let mut line = String::new();

@@ -24,7 +24,7 @@ crate that does is `risex-gate`, a dev crate of its own (its cases are built ove
 `replay_state`, `replay_blocks(n)`, `replay_fixture(n)`; `multiplied`, `scale_mark`; `one_market` (a one-market state with a book, a mark of 100 and complete
 gaps, and the builders over it, for the views' and the risk tests); `shreds_of`
 (with or without the sender), `sealed_shreds`; `reference_units` (with or without the rule that drops
-account-wide units while a market has no book).
+account-wide units while a market has no book); `child::Reaped` (a child process killed and waited on when dropped, for the tests that spawn one).
 
 ## Decisions
 

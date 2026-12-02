@@ -11,6 +11,7 @@ use risex_state::{
     gaps::Gaps,
     position::{MarginMode, Position},
 };
+use risex_testkit::child::Reaped;
 use risex_views::{LegInput, MarketRow};
 use risex_watch::watch::{Kind, Line, Watcher};
 
@@ -559,19 +560,22 @@ fn a_reader_that_is_lapped_while_it_sleeps_exits_1() {
     let mut writer = Writer::create(&ring, 1 << 10, RING_ID).unwrap();
     // The reader attaches to an empty ring and sleeps two seconds between polls.
     let out = dir.path().join("lines.jsonl");
-    let child = Command::new(env!("CARGO_BIN_EXE_feed-watch"))
-        .args([
-            "--feed",
-            ring.to_str().unwrap(),
-            "--poll-us",
-            "2000000",
-            "--no-rejoin",
-            "--out",
-            out.to_str().unwrap(),
-        ])
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    // Killed if the test fails before it waits: the child holds the test's output.
+    let child = Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_feed-watch"))
+            .args([
+                "--feed",
+                ring.to_str().unwrap(),
+                "--poll-us",
+                "2000000",
+                "--no-rejoin",
+                "--out",
+                out.to_str().unwrap(),
+            ])
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     common::wait_until_open(&out);
     std::thread::sleep(Duration::from_millis(700));
     // The smallest ring is a quarter of a megabyte of words: write several times that.

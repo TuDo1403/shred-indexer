@@ -10,6 +10,7 @@ use rise_feed::{Mirror, ReadError, Reader, Writer, frame::Frame, full::full_path
 use rise_plugin::{At, Frame as Plugged};
 use risex_risk::Shard;
 use risex_risk::{RING_ID, RiskItem, mirror_worker};
+use risex_testkit::child::Reaped;
 use risex_watch::watch::{Line, Watcher};
 use std::{
     cell::Cell,
@@ -205,7 +206,8 @@ fn lap_it(writer: &mut Writer, ring: &Path) {
     write_full(&full_path(ring), writer.run_id(), 100, &state).unwrap();
 }
 
-fn slow(ring: &Path, out: &Path, extra: &[&str]) -> std::process::Child {
+/// A `feed-watch` that polls slowly, killed if the test fails before it waits: the child holds the test's output.
+fn slow(ring: &Path, out: &Path, extra: &[&str]) -> Reaped {
     let mut args = vec![
         "--feed",
         ring.to_str().unwrap(),
@@ -217,11 +219,13 @@ fn slow(ring: &Path, out: &Path, extra: &[&str]) -> std::process::Child {
         out.to_str().unwrap(),
     ];
     args.extend_from_slice(extra);
-    Command::new(env!("CARGO_BIN_EXE_feed-watch"))
-        .args(args)
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+    Reaped::new(
+        Command::new(env!("CARGO_BIN_EXE_feed-watch"))
+            .args(args)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
 }
 
 #[test]

@@ -429,6 +429,23 @@ struct Ctx {
     node: RpcNode,
 }
 
+impl Ctx {
+    /// The context of a process whose `provider` was found to serve the chain `emitters` is for (`provider_of`): its
+    /// node asks the contracts of that config. `run` and `serve` both build it here.
+    fn new(
+        paths: rise_engine::run::RunPaths,
+        provider: RootProvider,
+        emitters: Emitters,
+    ) -> eyre::Result<Self> {
+        let node = RpcNode::new(provider, &emitters)?;
+        Ok(Self {
+            paths,
+            emitters,
+            node,
+        })
+    }
+}
+
 /// One live run from `start`: the event log's writer, the shred stream, the run, and the stream's end. `status`
 /// is the run's figures for a listener, when there is one; `signals` count the reasons to stop.
 async fn live_run(
@@ -556,17 +573,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
     // before the event log's writer opens its segment.
     let _locks = paths.lock()?;
     let (provider, emitters) = provider_of(&args.config, &args.rpc).await?;
-    let contracts = emitters.contracts()?;
-    let node = RpcNode {
-        provider,
-        orders_manager: contracts.orders_manager,
-        perps_manager: contracts.perps_manager,
-    };
-    let ctx = Ctx {
-        paths,
-        emitters,
-        node,
-    };
+    let ctx = Ctx::new(paths, provider, emitters)?;
     let start = starting_state(&args, &ctx).await?;
     let stats = Arc::new(StreamStats::default());
     let status = start_metrics(args.metrics, &stats, args.health_limits())?;

@@ -404,12 +404,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         found = crate::provider_of(&run_args.config, &run_args.rpc) => found?,
         () = rise_engine::service::counted(signals.clone(), 1) => return Ok(0),
     };
-    let contracts = emitters.contracts()?;
-    let node = crate::RpcNode {
-        provider,
-        orders_manager: contracts.orders_manager,
-        perps_manager: contracts.perps_manager,
-    };
+    let ctx = Ctx::new(paths, provider, emitters)?;
     let builder = args
         .index_enabled
         .then(|| spawn_builder(data.log(), risex_index::build::IDLE, Arc::clone(&service)))
@@ -425,11 +420,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     });
     let mut engine = Real {
         args: run_args,
-        ctx: Ctx {
-            paths,
-            emitters,
-            node,
-        },
+        ctx,
         service: Arc::clone(&service),
     };
     let policy = Policy {

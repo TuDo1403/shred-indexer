@@ -6,6 +6,7 @@ use alloy::{
     sol_types::SolCall,
 };
 use eyre::WrapErr;
+use risex_config::Emitters;
 use serde_json::json;
 
 use crate::glue::NodeReads;
@@ -27,6 +28,20 @@ pub struct RpcNode {
     pub orders_manager: Address,
     /// The protocol whose markets are asked for.
     pub perps_manager: Address,
+}
+
+impl RpcNode {
+    /// The node at `provider`, asked the orders manager and the perps manager the config of `emitters` names: the one
+    /// place the pair is taken, for the live run, `serve` and the replay, which must ask the same two. A config
+    /// that lacks either is an error naming it.
+    pub fn new(provider: RootProvider, emitters: &Emitters) -> eyre::Result<Self> {
+        let contracts = emitters.contracts()?;
+        Ok(Self {
+            provider,
+            orders_manager: contracts.orders_manager,
+            perps_manager: contracts.perps_manager,
+        })
+    }
 }
 
 impl NodeReads for RpcNode {

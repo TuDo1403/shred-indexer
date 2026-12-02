@@ -78,6 +78,8 @@ fn outside(log: &Path, out: &Path) -> eyre::Result<()> {
         path.canonicalize()
             .wrap_err_with(|| format!("resolving {}", path.display()))
     };
+    // An ancestor that cannot be looked at is passed for the next one up, which is safe: the replay's first write is
+    // `create_dir_all(out)`, which fails on the same path before anything is written, inside the log or not.
     let near = out
         .ancestors()
         .find(|ancestor| !ancestor.as_os_str().is_empty() && ancestor.exists())

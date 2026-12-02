@@ -329,6 +329,8 @@ impl<D: Dapp> History<D> {
     /// names, or else the anchor. A snapshot written by anything else says nothing about the blocks
     /// before it having been checked.
     pub(crate) fn checked_start(&self, range: StateRange) -> Result<End<D::State>, HistoryError> {
+        // A marked snapshot that is not used starts from the anchor: `read_snapshot` says why it skips one it cannot
+        // read or that is damaged, and `Stale` is another build's, which says nothing of the blocks before it.
         let marked = read_checked(&self.dir, &D::reducer_version())
             .get(&range.anchor)
             .copied()

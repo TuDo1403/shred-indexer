@@ -79,6 +79,13 @@ A state written by another reducer (another state revision) is not damage: `serv
 `state.snap.written-by-<reducer>` and imports again, outside the re-import budget; `run` without `--import` refuses it, naming both
 reducers. Anchors in `log/` are read by any build of the same contracts tag and state revision.
 
+A start uses a state only under the config it was imported with: the nine contracts the state acts on and the collateral tokens
+it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` and `[tokens]`. A state that differs (a token listed
+since, an address that moved) is refused as another reducer's is: `serve` keeps it as `state.snap.config-changed-<block>`, says
+what differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without
+`--import` refuses it, naming what differs. `backfill --replay` and `risex-audit` do not check: a history may span a config change,
+each anchor right under the contracts it was taken with.
+
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
 order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
@@ -110,8 +117,8 @@ service. The next start resumes.
 
 ### By hand: `run`
 
-`run` (sections 5 to 7) needs a state to start from: `--snapshot`, the event log's own history,
-or `--import`, which does what `serve` does on an empty volume. A snapshot can also be made with `risex-audit
+`run` (sections 5 to 7) needs a state to start from, one imported under the config it runs with (section 2): `--snapshot`,
+the event log's own history, or `--import`, which does what `serve` does on an empty volume. A snapshot can also be made with `risex-audit
 bootstrap` (15 to 25 minutes):
 
    ```bash
@@ -143,7 +150,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | Path | What | Grows |
 |---|---|---|
 | `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
-| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), or that another reducer wrote; a link, or a copy where a link cannot be made, and one already kept stays | one for each stop or re-import; delete one when you no longer need it |
+| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>`, `state.snap.config-changed-<block>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), that another reducer wrote, or that was imported under another config (`<block>` is the state's); a link, or a copy where a link cannot be made, and one already kept stays | one for each stop, re-import or config change; delete one when you no longer need it |
 | `recovery.json` | `serve`: when it imported again after a stop, so that a restart finds a spent budget (`RECOVERY__REIMPORTS_PER_DAY` in 24 hours) spent; written before an import begins | rewritten at each re-import |
 | `out/report.json` | `run` only (`serve` writes none: its figures are in the log and `/metrics`): the report, the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
@@ -250,7 +257,8 @@ pending thread (marked *tick*) are copied every 5 s: up to 5 s old.
 
 `/livez` is 200 whenever the process answers, in every phase (importing, parked): it is the liveness probe, so a pod that
 is importing or parked is not killed. `/healthz` is the readiness probe. In `serve` it says `503 starting: choosing the starting
-state`, `503 importing the chain's state`, `503 parked: <cause>`, and once a run is going:
+state`, `503 importing the chain's state` (and, for one that repeats an earlier, in parentheses why: after a stop on a cause, or
+the state on disk was written by another reducer or imported under another config), `503 parked: <cause>`, and once a run is going:
 
 `200 ok`, `200 starting: N blocks behind` (catching up: not a fault), or `503` with one reason per line:
 the run stopped on a cause; the run is condemned; the event log failed; a critical plugin's worker is dead (today a risk monitor shard; never at the default one shard, where a direct worker's death is the pending thread's panic and ends the run); a plugin's worker is dead (the run goes on without it); the pending
@@ -346,7 +354,8 @@ config/versions.toml does not list`; an upgrade that adds no event gives only th
 its undecodable logs and its own upgrade stop nothing (`Emitters::ours`). To follow an upgrade:
 regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh <contracts> ["<tag> (<short hash>)"]`)
 and the roots (`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
-`config/versions.toml`; update the config's addresses if they moved; rebuild the image; bootstrap a snapshot at
+`config/versions.toml`; update the config's addresses if they moved (a state imported under the old ones is refused, section 2: the
+next `serve` start imports again, `run` needs `--import`); rebuild the image; bootstrap a snapshot at
 the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `build_info`).
 
@@ -531,7 +540,9 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   `ManagerBalanceBelowTransfer` or `LimitsTvl`. Keep a replay range on one side of the boundary: start it at an anchor imported at or
   after the first block of the new list.
 - **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
-  are configuration, and a deposit in a token with no decimals stops the run with `UnknownTokenDecimals`.
+  are configuration, and a state follows only the tokens its import was made with. The release makes the next start import again
+  under it: `serve` finds the state is not the config's, keeps it as `state.snap.config-changed-<block>` and imports; `run` needs
+  `--import`. A token listed on chain before the release stops the run with `UnknownTokenDecimals`.
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`log/LOCK`), and for a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`).** A history snapshot
 belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).

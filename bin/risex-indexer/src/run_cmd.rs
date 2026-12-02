@@ -23,7 +23,7 @@ use rise_source::{
     RpcSource,
     shred::{StateChanges, StreamStats},
 };
-use risex_config::{Emitters, Versions};
+use risex_config::{DEFAULT_VERSIONS, Emitters, Versions};
 use risex_indexer::{
     glue::{ExactFiles, Report, RisexGlue},
     import::{ImportFiles, Next, import_at_tip, start_or_import},
@@ -84,7 +84,7 @@ pub(crate) struct RunArgs {
     pub(crate) log: Option<PathBuf>,
     /// The contract versions file: the log's header comes from its newest entry, and an upgrade of a proxy of
     /// ours to an implementation it does not list stops the run.
-    #[arg(long, default_value = "config/versions.toml")]
+    #[arg(long, default_value = DEFAULT_VERSIONS)]
     pub(crate) versions: PathBuf,
     /// Blocks in each sealed segment of the log.
     #[arg(long, default_value_t = rise_log::DEFAULT_SEGMENT_BLOCKS, value_parser = clap::value_parser!(u64).range(1..))]

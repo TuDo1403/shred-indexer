@@ -12,7 +12,7 @@ nothing. `Emitters::load` and `Versions::load` each read one file; every other m
 |---|---|
 | `src/lib.rs` | `ConfigError` and the re-exports |
 | `src/emitters.rs` | `Emitters` (chain id, tracked contracts by address, tokens with their decimals, balance slots; `fits`: whether a state was imported under it), the `read` and `in_file` helpers |
-| `src/versions.rs` | `Version`, `Versions`: lookup by block, `split` of a range at the boundaries, a segment's `Meta`, the expected proxy implementations |
+| `src/versions.rs` | `DEFAULT_VERSIONS`, `Version`, `Versions`: lookup by block, `split` of a range at the boundaries, a segment's `Meta`, the expected proxy implementations |
 | `tests/versions.rs`, `fits.rs` | Both rules, over inline text and over the shipped `config/` files; what `fits` names |
 
 Uses `risex-state` for `Contracts` and `State` (for `fits`) and `rise-log` for `Meta`; the layout and import crates and both binaries use it.

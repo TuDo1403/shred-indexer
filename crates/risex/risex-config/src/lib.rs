@@ -9,7 +9,7 @@ mod emitters;
 mod versions;
 
 pub use emitters::Emitters;
-pub use versions::{Version, Versions};
+pub use versions::{DEFAULT_VERSIONS, Version, Versions};
 
 /// Why a configuration file could not be used.
 #[derive(Debug, thiserror::Error)]

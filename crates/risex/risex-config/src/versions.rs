@@ -62,6 +62,10 @@ impl Version {
     }
 }
 
+/// Where a command looks for the versions file when it is not given one: relative to the repository root, which is
+/// the working directory of the commands and of the image.
+pub const DEFAULT_VERSIONS: &str = "config/versions.toml";
+
 /// The entries of a versions file, oldest first.
 #[derive(Debug, Clone)]
 pub struct Versions(Vec<Version>);

@@ -9,7 +9,7 @@ use std::{
 use alloy::{eips::BlockId, primitives::B256};
 use eyre::WrapErr;
 use rise_source::{BlockSource, RpcSource};
-use risex_config::Versions;
+use risex_config::{DEFAULT_VERSIONS, Versions};
 pub use risex_import::state::{BootstrapCtx, ImportReport, import_state};
 use risex_import::{
     import::Route,
@@ -33,7 +33,7 @@ pub struct BootstrapArgs {
     pub relayers: Option<PathBuf>,
     /// The contract versions file: a block it does not list, or one whose proxies run an implementation it does
     /// not list, is refused.
-    #[arg(long, default_value = "config/versions.toml")]
+    #[arg(long, default_value = DEFAULT_VERSIONS)]
     pub versions: PathBuf,
     /// Where the snapshot is written.
     #[arg(long)]

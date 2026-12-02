@@ -20,6 +20,7 @@ use rise_engine::{
 };
 use rise_plugin::Partition;
 use rise_source::shred::StreamStats;
+use risex_config::DEFAULT_VERSIONS;
 use risex_dapp::{Risex, history::LABELS};
 use risex_index::INDEX_DIR;
 use risex_indexer::{
@@ -54,7 +55,7 @@ pub(crate) struct Environment {
 const ENVIRONMENTS: &[Environment] = &[Environment {
     name: "mainnet",
     config: "config/mainnet.toml",
-    versions: "config/versions.toml",
+    versions: DEFAULT_VERSIONS,
 }];
 
 /// The storage roots and layout an import and the exact marks read; the image carries them under its working

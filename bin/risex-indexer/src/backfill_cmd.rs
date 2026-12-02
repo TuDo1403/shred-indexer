@@ -7,7 +7,7 @@ use clap::{Args, builder::RangedU64ValueParser};
 use eyre::bail;
 use rise_engine::service::counted;
 use rise_source::{BlockSource, RpcSource, SourceError};
-use risex_config::Versions;
+use risex_config::{DEFAULT_VERSIONS, Versions};
 use risex_indexer::node::RpcNode;
 use url::Url;
 
@@ -23,7 +23,7 @@ pub(crate) struct BackfillArgs {
     config: PathBuf,
     /// The contract versions file: from which block which tracked list applies. A block it does not cover
     /// is not fetched. `--replay` reads it too: its implementations decide which upgrade is a stop.
-    #[arg(long, default_value = "config/versions.toml")]
+    #[arg(long, default_value = DEFAULT_VERSIONS)]
     versions: PathBuf,
     /// The log directory, created if missing. `--replay` reads a log: it refuses a directory that is no log.
     #[arg(long)]

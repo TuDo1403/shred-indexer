@@ -7,7 +7,7 @@ use rise_log::{
     DEFAULT_LEVEL, DEFAULT_SEGMENT_BLOCKS, LoggedBlock, OpenSegment, Reader, encode, sealed_path,
 };
 use rise_source::{BlockSource, FileSource};
-use risex_config::{Emitters, Versions};
+use risex_config::{DEFAULT_VERSIONS, Emitters, Versions};
 use serde::Serialize;
 
 /// The `log` subcommands.
@@ -27,7 +27,7 @@ pub struct PackArgs {
     #[arg(long)]
     pub config: PathBuf,
     /// The contract versions file; the log's header comes from its newest entry.
-    #[arg(long, default_value = "config/versions.toml")]
+    #[arg(long, default_value = DEFAULT_VERSIONS)]
     pub versions: PathBuf,
     /// Directory of recorded blocks (`<number>.json`).
     #[arg(long)]

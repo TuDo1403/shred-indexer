@@ -33,15 +33,20 @@ fn tx(seed: u8, address: Address, data: alloy::primitives::LogData) -> TxLogs {
     }
 }
 
-/// A transaction that lists market 2 on the grid (5, 6).
-fn open_market_2(seed: u8) -> TxLogs {
+/// A transaction that lists `market` on the grid (5, 6).
+fn open_market(market: u16, seed: u8) -> TxLogs {
     let mut event = OpenMarket_0 {
-        marketId: 2,
+        marketId: market,
         ..Default::default()
     };
     event.perpsConfig.stepSize = 5;
     event.perpsConfig.stepPrice = 6;
     tx(seed, PM, event.encode_log_data())
+}
+
+/// A transaction that lists market 2 on the grid (5, 6).
+fn open_market_2(seed: u8) -> TxLogs {
+    open_market(2, seed)
 }
 
 /// Blocks 100..=119, each depositing; block 105 opens market 2 on the grid (5, 6) instead.
@@ -183,6 +188,28 @@ async fn a_market_opened_again_is_not_asked_of_the_node_again() {
     assert!(report.stops.is_empty());
     assert_eq!((report.blocks_replayed, report.markets_confirmed), (20, 1));
     assert_eq!(*node.calls.lock().unwrap(), [(2, B256::repeat_byte(105))]);
+}
+
+/// Two markets opened in one block are both asked of the node, at that block's hash: the reducer's record holds both
+/// entries, and the block's share of it is all of them, not the newest.
+#[tokio::test]
+async fn two_markets_opened_in_one_block_are_both_confirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut blocks = blocks();
+    let second = TxLogs {
+        tx_index: 1,
+        ..open_market(3, 0x46)
+    };
+    blocks[5].txs = vec![open_market_2(0x44), second];
+    log_dir_of(dir.path(), blocks);
+    let node = grids((5, 6));
+    let report = replay(dir.path(), 5, tracked(), no_implementations(), node.clone())
+        .await
+        .unwrap();
+    assert!(report.stops.is_empty());
+    assert_eq!((report.blocks_replayed, report.markets_confirmed), (20, 2));
+    let at = B256::repeat_byte(105);
+    assert_eq!(*node.calls.lock().unwrap(), [(2, at), (3, at)]);
 }
 
 #[tokio::test]

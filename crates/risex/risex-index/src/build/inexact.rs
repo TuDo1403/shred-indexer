@@ -184,6 +184,7 @@ fn replay_inexact(
             // at the next batch: `seen` is the list the catch-up itself read. The order is fixed, so that
             // a stop is always followed by the return, never by another batch.
             if let Some(indexed) = pass.catch_up(index, report)? {
+                // The log keeps the name an operator searches for this pass: "replay".
                 tracing::info!(
                     from,
                     through = block.number,

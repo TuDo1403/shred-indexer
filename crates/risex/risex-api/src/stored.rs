@@ -76,7 +76,7 @@ pub(crate) fn read(
             view,
         }))
     })();
-    // A block the replay pass has not been through yet is the replay's to answer, not an error.
+    // A block the inexact pass has not been through yet is the state engine's replay to answer, not an error.
     match result {
         Err(IndexError::NotCovered { .. }) => Ok(None),
         other => other,

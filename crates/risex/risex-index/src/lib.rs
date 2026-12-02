@@ -31,7 +31,7 @@ pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
 /// number of accounts.
 ///
 /// Version 3 adds the history tables (`hacc`, `hleg`, `hmkt`, `hblk`), which the inexact pass fills beside
-/// `inex`: an index built before them has no values to answer from, so its replay tables are built again.
+/// `inex`: an index built before them has no values to answer from, so it builds those tables and `inex` again.
 pub const BUILDER_VERSION: u32 = 4;
 
 /// A transaction's position in the log: its block and its index in the block.

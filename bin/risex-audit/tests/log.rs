@@ -154,8 +154,8 @@ fn log_stat_of_a_stray_name_alone_counts_nothing() {
     assert_eq!(report.misnamed, [segments.join("026946853-26946952.rxl")]);
 }
 
-/// The open segment of a log that cannot be looked at is an error naming it, as a sealed segment's is, and not "no
-/// open segment".
+/// `log stat` answers an open segment it cannot look at with an error naming `open.rxl`, whichever look catches it
+/// (`Reader::open`'s first, here; `stat`'s own after it). A guard, not a RED of `stat`'s own look: it passes at BASE.
 #[test]
 fn log_stat_of_an_open_segment_that_cannot_be_looked_at_is_an_error() {
     let dir = tempfile::tempdir().unwrap();

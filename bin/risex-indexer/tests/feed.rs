@@ -210,7 +210,10 @@ fn the_feed_flags_need_risk_and_each_other() {
             .unwrap();
         (out.status.code(), String::from_utf8(out.stderr).unwrap())
     };
-    let (code, stderr) = run(&["--feed", "/tmp/never-created.ring"]);
+    // In a directory of its own: a regression that makes the ring is cleaned up with it, and fails no later run.
+    let dir = tempfile::tempdir().unwrap();
+    let ring = dir.path().join("never-created.ring");
+    let (code, stderr) = run(&["--feed", ring.to_str().unwrap()]);
     assert_eq!(code, Some(1));
     assert!(
         stderr.contains("--monitor") && stderr.contains("--plugin risk"),
@@ -219,5 +222,5 @@ fn the_feed_flags_need_risk_and_each_other() {
     let (code, stderr) = run(&["--monitor", "--feed-size", "1024"]);
     assert_eq!(code, Some(2));
     assert!(stderr.contains("--feed"), "{stderr}");
-    assert!(!Path::new("/tmp/never-created.ring").exists());
+    assert!(!ring.exists());
 }

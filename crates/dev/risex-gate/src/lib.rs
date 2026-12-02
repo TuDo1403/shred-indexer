@@ -242,7 +242,18 @@ pub struct FeedReplay {
     sent: Vec<RiskItem>,
     blocks: Vec<Block>,
     writer: Writer,
-    path: PathBuf,
+    ring: Ring,
+}
+
+/// The ring's file, removed when dropped: a case that panics while it is being built (before the [`FeedReplay`] that
+/// owns the guard exists) leaves nothing in the temporary directory either.
+#[derive(Debug)]
+struct Ring(PathBuf);
+
+impl Drop for Ring {
+    fn drop(&mut self) {
+        drop(std::fs::remove_file(&self.0));
+    }
 }
 
 /// The ring's size: more than the opening set and the pass write.
@@ -283,12 +294,12 @@ fn feed(
 impl FeedReplay {
     /// The start state published whole to a shard and to the ring.
     pub fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let ring = Ring(std::env::temp_dir().join(format!(
             "risex-gate-feed-{}-{:?}.ring",
             std::process::id(),
             std::thread::current().id()
-        ));
-        let mut writer = Writer::create(&path, FEED_BYTES, RING_ID)
+        )));
+        let mut writer = Writer::create(&ring.0, FEED_BYTES, RING_ID)
             .expect("the temporary directory is writable");
         let mut state = start_state();
         state.report_touched(true);
@@ -307,7 +318,7 @@ impl FeedReplay {
             sent: Vec::with_capacity(1 << 10),
             blocks: blocks(),
             writer,
-            path,
+            ring,
         }
     }
 
@@ -343,26 +354,19 @@ impl FeedReplay {
 
     /// A mirror attached to the ring, at its first frame.
     pub fn mirror(&self) -> Mirror<RiskWorker> {
-        Mirror::open(&self.path, RING_ID, mirror_worker(true))
+        Mirror::open(self.path(), RING_ID, mirror_worker(true))
             .expect("the ring holds the opening set and the pass")
     }
 
     /// The ring's file.
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.ring.0
     }
 }
 
 impl Default for FeedReplay {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Drop for FeedReplay {
-    fn drop(&mut self) {
-        // The file is the case's own: nothing is left in the temporary directory.
-        drop(std::fs::remove_file(&self.path));
     }
 }
 
@@ -558,3 +562,22 @@ pub const CASES: &[Case] = &[
         run: |data| downcast::<HostPass>(data).run(),
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic while the case is being built, before any [`FeedReplay`] owns the ring, still removes its file.
+    #[test]
+    fn a_ring_is_removed_when_the_case_panics_before_it_is_built() {
+        let path =
+            std::env::temp_dir().join(format!("risex-gate-ring-{}.ring", std::process::id()));
+        let built = std::panic::catch_unwind(|| {
+            let ring = Ring(path.clone());
+            std::fs::write(&ring.0, b"").expect("the temporary directory is writable");
+            panic!("before the case exists");
+        });
+        assert!(built.is_err());
+        assert!(!path.exists());
+    }
+}

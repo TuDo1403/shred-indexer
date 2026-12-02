@@ -105,7 +105,7 @@ enum Command {
     Replay(replay_cmd::ReplayArgs),
 }
 
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 struct RunArgs {
     /// Config file naming the chain the endpoints must serve.
     #[arg(long)]
@@ -407,22 +407,27 @@ async fn starting_state(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
     match start_or_import(found, args.import) {
         Next::Start(start) => Ok(*start),
         Next::Fail(message) => bail!(message),
-        Next::Import => {
-            let (roots, layout) = (args.roots.as_deref(), args.layout.as_deref());
-            let files = ImportFiles {
-                roots: roots.expect("--import requires --roots"),
-                layout: layout.expect("--import requires --layout"),
-                relayers: args.relayers.as_deref(),
-                versions: &args.versions,
-            };
-            let kept = (ctx.paths.out_snapshot.as_path(), ctx.paths.log.as_deref());
-            import_at_tip(&ctx.node.provider, &args.rpc, &ctx.emitters, files, kept).await
-        }
+        Next::Import => import(args, ctx).await,
     }
+}
+
+/// Imports the chain's state at the newest block of the run's node, from the files its arguments name (`--import`
+/// requires `--roots` and `--layout`) and into the paths of its context. `run` imports through it, and so does `serve`,
+/// from the arguments its settings make (`ServeArgs::run_args`).
+async fn import(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
+    let files = ImportFiles {
+        roots: args.roots.as_deref().expect("--import requires --roots"),
+        layout: args.layout.as_deref().expect("--import requires --layout"),
+        relayers: args.relayers.as_deref(),
+        versions: &args.versions,
+    };
+    let kept = (ctx.paths.out_snapshot.as_path(), ctx.paths.log.as_deref());
+    import_at_tip(&ctx.node.provider, &args.rpc, &ctx.emitters, files, kept).await
 }
 
 /// What a process keeps for all the runs it makes: the paths it writes under (locked by the caller), the
 /// contracts it tracks and the node it asks.
+#[derive(Clone)]
 struct Ctx {
     paths: rise_engine::run::RunPaths,
     emitters: Emitters,

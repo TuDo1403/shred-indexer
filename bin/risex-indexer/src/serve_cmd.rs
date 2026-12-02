@@ -26,7 +26,6 @@ use risex_indexer::{
     api::ApiConfig,
     companions::{spawn_builder, spawn_history},
     glue::Report,
-    import::{ImportFiles, import_at_tip},
     monitor::MONITOR_QUEUE,
     start::{IMPORT, Start},
 };
@@ -322,27 +321,13 @@ impl Engine for Real {
     }
 
     async fn import(&mut self) -> eyre::Result<Start> {
-        let provider = self.ctx.node.provider.clone();
-        let emitters = self.ctx.emitters.clone();
-        let rpc = self.args.rpc.clone();
-        let snapshot = self.ctx.paths.out_snapshot.clone();
-        let log = self.ctx.paths.log.clone().unwrap_or_default();
-        let versions = self.args.versions.clone();
+        let (args, ctx) = (self.args.clone(), self.ctx.clone());
         // On a task of its own: the import's reads wait synchronously, so the service cannot stop it between
         // two of them. A process told to stop leaves the task behind and ends (see `main`), with nothing
         // written: the snapshot is written whole or not at all, at the end.
-        tokio::spawn(async move {
-            let files = ImportFiles {
-                roots: ROOTS.as_ref(),
-                layout: LAYOUT.as_ref(),
-                relayers: None,
-                versions: &versions,
-            };
-            let kept = (snapshot.as_path(), Some(log.as_path()));
-            import_at_tip(&provider, &rpc, &emitters, files, kept).await
-        })
-        .await
-        .wrap_err("the import task ended")?
+        tokio::spawn(async move { crate::import(&args, &ctx).await })
+            .await
+            .wrap_err("the import task ended")?
     }
 
     async fn run(&mut self, start: Start, signals: watch::Receiver<u32>) -> eyre::Result<Report> {

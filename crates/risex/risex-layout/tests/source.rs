@@ -10,8 +10,9 @@ use risex_layout::layout::Layout;
 /// which the import guard would give as the reason for refusing a layout of no known release.
 #[test]
 fn a_source_that_cannot_be_read_is_an_error_naming_it_and_not_no_source() {
-    // A directory of this test's own under the target directory, removed at the end and before a run that was cut off.
-    // The process id is in its name so that two runs over one target directory do not remove each other's.
+    // A directory of this test's own under the target directory, removed at the end. The process id is in its name so
+    // that two runs over one target directory do not share it; the removal before is for a cut-off run's process id
+    // that a later run was given again.
     let name = format!("layout-source-unreadable-{}", std::process::id());
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);

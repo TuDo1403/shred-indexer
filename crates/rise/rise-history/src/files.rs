@@ -193,8 +193,14 @@ struct Mark {
     reducer: String,
 }
 
+/// Where the marker of the log in `dir` is kept: the one place `checked.json` is named, as `coverage_path` names
+/// `coverage.json`.
+fn checked_path(dir: &Path) -> PathBuf {
+    snapshots_dir(dir).join("checked.json")
+}
+
 fn read_marks(dir: &Path) -> BTreeMap<u64, Mark> {
-    let path = snapshots_dir(dir).join("checked.json");
+    let path = checked_path(dir);
     // No file (or none readable) is no marker, as before any checked fill; one that is there and does not
     // parse is said, since it restarts a long fill.
     let Ok(bytes) = fs::read(&path) else {
@@ -237,10 +243,10 @@ pub(crate) fn write_checked(
         },
     );
     let bytes = serde_json::to_vec_pretty(&marks).map_err(|error| HistoryError::Coverage {
-        path: snapshots_dir(dir).join("checked.json"),
+        path: checked_path(dir),
         why: error.to_string(),
     })?;
-    write_whole(&snapshots_dir(dir).join("checked.json"), &bytes)
+    write_whole(&checked_path(dir), &bytes)
 }
 
 #[cfg(test)]

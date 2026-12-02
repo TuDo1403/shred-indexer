@@ -19,7 +19,7 @@ use std::{
 
 use crate::{
     glue::Sound,
-    start::{Start, locate},
+    start::{Start, Unusable, locate, only_fitting},
     stopped::Stopped,
 };
 use eyre::WrapErr;
@@ -111,10 +111,11 @@ pub enum ServicePhase {
     /// Deciding how to begin.
     #[default]
     Starting,
-    /// Importing the chain's state; `reimport` when it is the repair of a stop.
+    /// Importing the chain's state.
     Importing {
-        /// Whether this import follows a stop on a cause.
-        reimport: bool,
+        /// Why this import repeats one: after a stop on a cause, or the state on disk is no use to this run.
+        /// `None` for the first.
+        reimport: Option<String>,
     },
     /// The run is going (catching up or following; `/healthz` judges that from the run's own figures).
     Running,
@@ -256,6 +257,13 @@ pub trait Engine {
         ""
     }
 
+    /// Whether `state`, the one a start found on disk, is one this process can run from under its configuration, or
+    /// what differs. A state that is not is imported again, as another reducer's is. A dapp with no configuration to
+    /// compare accepts every state.
+    fn fits(&self, _state: &<Self::Dapp as Dapp>::State) -> Result<(), String> {
+        Ok(())
+    }
+
     /// The directory in the log directory that is derived data, not state (see [`DataDir::is_empty`]).
     fn derived_dir(&self) -> &str;
 
@@ -279,7 +287,7 @@ async fn decide<E: Engine>(
 ) -> eyre::Result<(Option<Start<<E::Dapp as Dapp>::State>>, Begin)> {
     let (own, log) = (data.snapshot(), data.log());
     let (labels, import) = (engine.history_labels(), engine.import_hint());
-    let (found, other) = {
+    let located = {
         let (own, log) = (own.clone(), log.clone());
         tokio::task::spawn_blocking(move || {
             locate::<E::Dapp>(Some(&own), Some(&log), labels, import)
@@ -287,6 +295,7 @@ async fn decide<E: Engine>(
         .await
         .wrap_err("choosing the starting state")??
     };
+    let (found, unusable) = only_fitting(located, |state| engine.fits(state));
     let stops = Coverage::load(&log)
         .wrap_err("reading the recorded stops")?
         .stops()
@@ -300,12 +309,10 @@ async fn decide<E: Engine>(
         &budget,
         SystemTime::now(),
     );
-    // Whole files of another reducer: this build cannot read them, and nothing else is wrong, so what `begin`
-    // would refuse to import over is imported again.
-    let how = match (how, other) {
-        (Begin::Refuse, Some(other)) => Begin::Reimport {
-            reducer: other.found,
-        },
+    // Whole files this run cannot use (another reducer's, or imported under another config) and nothing else wrong,
+    // so what `begin` would refuse to import over is imported again.
+    let how = match (how, unusable) {
+        (Begin::Refuse, Some(why)) => Begin::Reimport { why },
         (how, _) => how,
     };
     Ok((found, how))
@@ -335,7 +342,7 @@ async fn import<E: Engine>(
     engine: &mut E,
     service: &Service,
     signals: &watch::Receiver<u32>,
-    reimport: bool,
+    reimport: Option<String>,
 ) -> Imported<<E::Dapp as Dapp>::State> {
     service.set_phase(ServicePhase::Importing { reimport });
     tokio::select! {
@@ -395,7 +402,7 @@ pub async fn serve<E: Engine>(
                 }
                 start
             }
-            (Begin::Import, _) => match import(engine, service, &signals, false).await {
+            (Begin::Import, _) => match import(engine, service, &signals, None).await {
                 Imported::Start(start) => *start,
                 Imported::Signalled => return Ok(0),
                 Imported::Failed(why) => return Ok(park(service, &signals, why).await),
@@ -414,14 +421,14 @@ pub async fn serve<E: Engine>(
                     }
                 }
             }
-            (Begin::Reimport { reducer }, _) => {
-                match reimport_state_of(engine, data, service, &signals, &reducer).await {
+            (Begin::Reimport { why: unusable }, _) => {
+                match reimport_state_of(engine, data, service, &signals, &unusable).await {
                     Ok(Imported::Start(start)) => *start,
                     Ok(Imported::Signalled) => return Ok(0),
                     Ok(Imported::Failed(why)) => return Ok(park(service, &signals, why).await),
                     Err(error) => {
                         let why = format!(
-                            "the state on disk was written by reducer {reducer}; the import could not begin: {error:#}"
+                            "the state on disk cannot be used ({unusable}); the import could not begin: {error:#}"
                         );
                         return Ok(park(service, &signals, why).await);
                     }
@@ -473,22 +480,25 @@ fn file_safe(text: &str) -> String {
         .collect()
 }
 
-/// The repair of a state another reducer wrote: keeps its snapshot aside, imports. Not counted in the budget: the
-/// import is of this build's state, which no later start refuses.
+/// The repair of a state this run cannot use (another reducer wrote it, or it was imported under another config):
+/// keeps its snapshot aside, imports. Not counted in the budget: the import is of this build's state under this
+/// config, which no later start refuses. The kept copy's name says why and, for a config, holds the state's block, so
+/// that a second change keeps a copy of its own.
 async fn reimport_state_of<E: Engine>(
     engine: &mut E,
     data: &DataDir,
     service: &Service,
     signals: &watch::Receiver<u32>,
-    reducer: &str,
+    why: &Unusable,
 ) -> eyre::Result<Imported<<E::Dapp as Dapp>::State>> {
-    data.keep_aside_as(&format!("written-by-{}", file_safe(reducer)))
+    let name = match why {
+        Unusable::Reducer { found, .. } => format!("written-by-{}", file_safe(found)),
+        Unusable::Config { block, .. } => format!("config-changed-{block}"),
+    };
+    data.keep_aside_as(&name)
         .wrap_err("keeping the refused state aside")?;
-    error!(
-        reducer,
-        "the state on disk was written by another reducer: importing the chain's state again"
-    );
-    Ok(import(engine, service, signals, true).await)
+    error!(%why, "the state on disk cannot be used: importing the chain's state again");
+    Ok(import(engine, service, signals, Some(why.to_string())).await)
 }
 
 /// The repair of a stop: counts the import in the budget, keeps the stopped state aside, imports. The
@@ -512,7 +522,13 @@ async fn reimport<E: Engine>(
         imports_in_the_last_day = budget.len(),
         "importing the chain's state again after a stop on a cause"
     );
-    Ok(import(engine, service, signals, true).await)
+    Ok(import(
+        engine,
+        service,
+        signals,
+        Some("after a stop on a cause".into()),
+    )
+    .await)
 }
 
 #[cfg(test)]

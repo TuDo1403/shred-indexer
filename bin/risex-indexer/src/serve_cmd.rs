@@ -29,7 +29,7 @@ use risex_indexer::{
     monitor::MONITOR_QUEUE,
     start::{IMPORT, Start},
 };
-use risex_state::CONTRACTS_TAG;
+use risex_state::{CONTRACTS_TAG, state::State};
 use tokio::sync::watch;
 use tracing::info;
 use url::Url;
@@ -321,6 +321,10 @@ impl Engine for Real {
 
     fn derived_dir(&self) -> &str {
         INDEX_DIR
+    }
+
+    fn fits(&self, state: &State) -> Result<(), String> {
+        self.ctx.emitters.fits(state)
     }
 
     async fn import(&mut self) -> eyre::Result<Start> {

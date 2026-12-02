@@ -233,7 +233,7 @@ pub(crate) async fn import(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
 #[derive(Clone)]
 pub(crate) struct Ctx {
     paths: rise_engine::run::RunPaths,
-    emitters: Emitters,
+    pub(crate) emitters: Emitters,
     node: RpcNode,
 }
 

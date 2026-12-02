@@ -33,6 +33,7 @@ use risex_indexer::{
     import::{ImportAt, save_and_start},
     start::Start,
 };
+use risex_state::state::State;
 use tokio::sync::Notify;
 use tokio::sync::watch;
 
@@ -213,6 +214,9 @@ struct Fixture {
     logs: Arc<Mutex<Vec<Option<rise_log::LogStats>>>>,
     /// Told to stop after this many runs have ended: a test that parks does not send the signal itself.
     signal: watch::Sender<u32>,
+    /// Why the engine refuses every state found on disk, as an engine whose config is not the one the state was
+    /// imported under does; `None` accepts them all.
+    unfit: Option<&'static str>,
 }
 
 impl Engine for Fixture {
@@ -225,6 +229,10 @@ impl Engine for Fixture {
 
     fn derived_dir(&self) -> &str {
         INDEX_DIR
+    }
+
+    fn fits(&self, _: &State) -> Result<(), String> {
+        self.unfit.map_or(Ok(()), |why| Err(why.into()))
     }
 
     async fn import(&mut self) -> eyre::Result<Start> {
@@ -347,6 +355,18 @@ async fn start_of_many(
     policy: Policy,
     look_at_park: impl FnOnce(&Service) + Send + 'static,
 ) -> (u8, Run) {
+    start_refusing(data, chain, import_at, policy, None, look_at_park).await
+}
+
+/// [`start_of_many`] with an engine that refuses the state on disk for `unfit`, when given.
+async fn start_refusing(
+    data: &Path,
+    chain: Vec<Block>,
+    import_at: Vec<(u64, B256)>,
+    policy: Policy,
+    unfit: Option<&'static str>,
+    look_at_park: impl FnOnce(&Service) + Send + 'static,
+) -> (u8, Run) {
     let (signal, signals) = watch::channel(0u32);
     let service = Arc::new(Service::default());
     let run = Run {
@@ -364,6 +384,7 @@ async fn start_of_many(
         runs: Arc::clone(&run.runs),
         logs: Arc::clone(&run.logs),
         signal: signal.clone(),
+        unfit,
     };
     // A parked service is looked at, then told to stop.
     let looker = {
@@ -592,7 +613,7 @@ async fn a_signal_during_an_import_ends_the_service_at_once() {
     let data = DataDir(dir.path().to_owned());
     let watcher = Arc::clone(&service);
     tokio::spawn(async move {
-        while watcher.phase() != (ServicePhase::Importing { reimport: false }) {
+        while watcher.phase() != (ServicePhase::Importing { reimport: None }) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         signal.send_modify(|n| *n += 1);
@@ -795,4 +816,39 @@ async fn a_revision_5_snapshot_is_refused_and_serve_reimports() {
     let (_, third) = start_of(dir.path(), blocks(6), past, OFF, |_| {}).await;
     assert!(third.imports.lock().unwrap().is_empty());
     assert_eq!(third.runs.lock().unwrap().len(), 1);
+}
+
+/// A state imported under another config (the engine's check refuses it) is not run from: `serve` keeps its snapshot
+/// aside under a name that says why and holds its block, imports the chain's state again, whatever the setting of the
+/// re-import after a stop, and spends none of that budget. A second change keeps its own copy beside the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_of_another_config_is_kept_aside_and_serve_imports_again() {
+    const WHY: &str = "token 0x7171 is in the config's [tokens] and the state does not follow it";
+    let dir = tempfile::tempdir().unwrap();
+    let (code, first) = start_of(dir.path(), blocks(4), clean_import(), OFF, |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(first.imports.lock().unwrap().len(), 1);
+
+    // The state of the first start ended at block 103; the config is another since.
+    let past = (START + 4, B256::repeat_byte(5));
+    let (code, second) =
+        start_refusing(dir.path(), blocks(6), vec![past], OFF, Some(WHY), |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(*second.imports.lock().unwrap(), [START + 4]);
+    assert_eq!(*second.runs.lock().unwrap(), [START + 4]);
+    let kept = dir
+        .path()
+        .join(format!("state.snap.config-changed-{}", START + 3));
+    assert!(kept.exists(), "the refused snapshot is kept aside");
+    assert!(!dir.path().join("recovery.json").exists());
+
+    // The kept copy is the state refused: block 103, not the import that replaced it.
+    let (header, _) =
+        rise_store::read::<risex_state::state::State>(&kept, &risex_state::reducer_version())
+            .unwrap();
+    assert_eq!(header.block, START + 3);
+
+    // Under a config the state fits, the restart resumes and imports nothing.
+    let (_, third) = start_of(dir.path(), blocks(6), past, OFF, |_| {}).await;
+    assert!(third.imports.lock().unwrap().is_empty());
 }

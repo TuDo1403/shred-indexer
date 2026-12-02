@@ -104,14 +104,23 @@ async fn livez_answers_in_every_phase_and_healthz_says_which() {
     for (phase, code, says) in [
         (ServicePhase::Starting, "503", "starting"),
         (
-            ServicePhase::Importing { reimport: false },
+            ServicePhase::Importing { reimport: None },
             "503",
-            "importing",
+            "importing the chain's state\n",
         ),
         (
-            ServicePhase::Importing { reimport: true },
+            ServicePhase::Importing {
+                reimport: Some("after a stop on a cause".into()),
+            },
             "503",
-            "importing",
+            "importing the chain's state (after a stop on a cause)",
+        ),
+        (
+            ServicePhase::Importing {
+                reimport: Some("snapshot of reducer a, this binary is b".into()),
+            },
+            "503",
+            "importing the chain's state (snapshot of reducer a, this binary is b)",
         ),
         (
             parked,
@@ -175,7 +184,9 @@ async fn metrics_say_the_phase_and_count_what_the_process_did() {
     ] {
         assert_eq!(value(&text, name), 0, "{name}");
     }
-    service.set_phase(ServicePhase::Importing { reimport: true });
+    service.set_phase(ServicePhase::Importing {
+        reimport: Some("after a stop on a cause".into()),
+    });
     let (_, text) = get(addr, "/metrics").await;
     assert_eq!(value(&text, "shred_indexer_importing"), 1);
     service.set_phase(ServicePhase::Parked("x".into()));
@@ -190,7 +201,7 @@ async fn metrics_say_the_phase_and_count_what_the_process_did() {
 async fn the_build_info_names_the_contracts_before_a_run_attaches() {
     let service = Arc::new(Service::new("v0.1.31"));
     let addr = listening(&service).await;
-    service.set_phase(ServicePhase::Importing { reimport: false });
+    service.set_phase(ServicePhase::Importing { reimport: None });
     let (_, text) = get(addr, "/metrics").await;
     assert!(text.contains("contracts_tag=\"v0.1.31\"} 1"), "{text}");
 }

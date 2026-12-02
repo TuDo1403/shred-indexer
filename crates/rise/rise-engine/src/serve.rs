@@ -162,11 +162,9 @@ fn answer_service(request: &Request, service: &Service, limits: &HealthLimits) -
                 "starting: choosing the starting state\n".into(),
             ),
             ServicePhase::Importing { reimport } => {
-                let why = if reimport {
-                    " (after a stop on a cause)"
-                } else {
-                    ""
-                };
+                let why = reimport
+                    .as_ref()
+                    .map_or_else(String::new, |why| format!(" ({why})"));
                 (
                     NOT_READY,
                     TEXT,

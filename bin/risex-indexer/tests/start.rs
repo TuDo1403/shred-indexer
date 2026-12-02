@@ -236,19 +236,19 @@ fn nothing_to_start_from_says_to_import() {
 }
 
 /// A snapshot of another reducer is whole, and a build that means something else by a state cannot use it: the start
-/// fails naming both reducers, as an error `serve` tells from damage (`OtherReducer`) and imports again on. A
+/// fails naming both reducers, as an error `serve` tells from damage (`Unusable`) and imports again on. A
 /// snapshot that is only damaged is not that, and neither is an old one beside a log that cannot be read.
 #[test]
 fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
-    use rise_engine::start::OtherReducer;
+    use rise_engine::start::Unusable;
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own.snap");
     let other = "0.1.0+contracts-v0.1.31+state-5";
     let b = block(100);
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
     let error = choose_start(Some(&own), None).unwrap_err();
-    let named = error.downcast_ref::<OtherReducer>().unwrap();
-    assert_eq!(named.found, other);
+    let named = error.downcast_ref::<Unusable>().unwrap();
+    assert!(matches!(named, Unusable::Reducer { found, .. } if found == other));
     let message = error.to_string();
     assert!(
         message.contains("state-5")
@@ -266,7 +266,7 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
 
     fs::write(&own, b"junk").unwrap();
     let error = choose_start(Some(&own), None).unwrap_err();
-    assert!(error.downcast_ref::<OtherReducer>().is_none(), "{error}");
+    assert!(error.downcast_ref::<Unusable>().is_none(), "{error}");
 
     // Beside a log that is damaged the old snapshot is not what stops the start: the log is.
     let log = history();
@@ -279,7 +279,7 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
     fs::write(segment, b"damaged").unwrap();
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
     let error = choose_start(Some(&own), Some(log.path())).unwrap_err();
-    assert!(error.downcast_ref::<OtherReducer>().is_none(), "{error}");
+    assert!(error.downcast_ref::<Unusable>().is_none(), "{error}");
 }
 
 #[test]

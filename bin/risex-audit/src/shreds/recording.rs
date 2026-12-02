@@ -6,7 +6,7 @@ use std::{
 
 use eyre::WrapErr;
 use futures_util::{SinkExt, StreamExt};
-use rise_source::shred::SUBSCRIBE;
+use rise_source::shred::{Frame, SUBSCRIBE, ShredRaw};
 use serde::Serialize;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -54,8 +54,9 @@ pub struct RecordReport {
     pub seconds: u64,
     /// How it ended. Only `seconds` is a recording of what was asked for.
     pub ended: Ended,
-    /// The block of the first shred numbered 0: the first block recorded whole. A snapshot of the block
-    /// before it is the start of `check`.
+    /// The block of the first shred numbered 0 that was recorded. The block is whole only if the recording went on
+    /// past it: an early end, or a `--seconds` shorter than a block, cuts it. A snapshot of the block before it
+    /// is the start of `check`.
     pub first_whole_block: Option<u64>,
     /// The last `(block, shred)` seen.
     pub last: Option<(u64, u32)>,
@@ -68,16 +69,13 @@ impl RecordReport {
     }
 }
 
-/// `(block, shred index)` of a shred frame, `None` for any other frame.
+/// `(block, shred index)` of a shred frame, `None` for any other frame. The frame is read as the stream and `check`
+/// read it. A frame that does not read as a shred is written all the same, with no position: `check` then counts
+/// it as unparsed if it is not JSON, and refuses the recording if it is JSON with a `params.result`.
 fn position(frame: &str) -> Option<(u64, u32)> {
-    let v: serde_json::Value = serde_json::from_str(frame).ok()?;
-    let r = v.pointer("/params/result")?;
-    let n = |key: &str| {
-        let x = r.get(key)?;
-        x.as_u64()
-            .or_else(|| u64::from_str_radix(x.as_str()?.strip_prefix("0x")?, 16).ok())
-    };
-    Some((n("blockNumber")?, u32::try_from(n("shredIdx")?).ok()?))
+    let frame = serde_json::from_str::<Frame<ShredRaw<'_>>>(frame).ok()?;
+    let shred = frame.params.result;
+    (!frame.error).then_some((shred.block_number, shred.shred_idx))
 }
 
 /// Runs `shreds record`.
@@ -189,6 +187,23 @@ mod tests {
         assert_eq!(report.ended, Ended::Silent, "{report:?}");
         assert!(report.failed() && report.seconds < 5, "{report:?}");
         server.join().unwrap();
+    }
+
+    /// A frame has the position the stream and `check` read from it: a number or a `0x` quantity, and no other frame.
+    #[test]
+    fn a_frame_has_the_position_the_stream_reads() {
+        let shred = |at: &str, extra: &str| format!(r#"{{{extra}"params":{{"result":{{{at}}}}}}}"#);
+        let whole = r#""blockNumber":7,"blockTimestamp":5,"shredIdx":0"#;
+        assert_eq!(position(&shred(whole, "")), Some((7, 0)));
+        let hex = r#""blockNumber":"0x10","blockTimestamp":"0x5","shredIdx":"0x2""#;
+        assert_eq!(position(&shred(hex, "")), Some((16, 2)));
+        // No timestamp, an `error` member, and a frame that is no shred.
+        assert_eq!(
+            position(&shred(r#""blockNumber":7,"shredIdx":0"#, "")),
+            None
+        );
+        assert_eq!(position(&shred(whole, r#""error":null,"#)), None);
+        assert_eq!(position(r#"{"id":1,"result":"0x1"}"#), None);
     }
 
     /// A peer whose subscription died can still ping: only a text frame is life, as the stream decides it

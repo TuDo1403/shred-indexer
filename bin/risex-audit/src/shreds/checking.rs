@@ -191,7 +191,7 @@ impl CheckReport {
 
 /// The shreds applied to one state, and the comparison after each.
 #[derive(Debug)]
-pub struct Checker<'a> {
+pub(crate) struct Checker<'a> {
     /// The state, behind the indexer's own reducer: the marks it raises are the live run's.
     reducer: Risex,
     /// Settles the marks of each shred from its words, in the patch mode.
@@ -216,7 +216,7 @@ pub struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     /// A checker that continues from `state`, as of `block`.
-    pub fn new(
+    pub(crate) fn new(
         state: State,
         block: u64,
         roots: &'a Roots,
@@ -246,7 +246,7 @@ impl<'a> Checker<'a> {
 
     /// Settles each shred's marks from its words, as the live run does (`risex_dapp::Exact`).
     #[must_use]
-    pub fn with_exact(mut self, exact: Exact) -> Self {
+    pub(crate) fn with_exact(mut self, exact: Exact) -> Self {
         self.reducer.state.report_forgotten(true);
         self.exact = Some(exact);
         self
@@ -255,14 +255,14 @@ impl<'a> Checker<'a> {
     /// Keeps the state as it stands when the first shred of `block` arrives, once: the state at the end of the
     /// block before it, which a recording whose last block is `block` holds whole.
     #[must_use]
-    pub const fn with_cut(mut self, block: u64) -> Self {
+    pub(crate) const fn with_cut(mut self, block: u64) -> Self {
         self.cut = Some(block);
         self
     }
 
     /// The copy `with_cut` asked for: the state, and the block and time it is as of. `None` when the checker
     /// has not reached the shred.
-    pub const fn take_cut(&mut self) -> Option<(State, u64, u64)> {
+    pub(crate) const fn take_cut(&mut self) -> Option<(State, u64, u64)> {
         self.before_cut.take()
     }
 
@@ -379,7 +379,7 @@ impl<'a> Checker<'a> {
 
     /// Applies one shred and compares. `Err` when the shred does not follow the last one: the recording is
     /// not a continuous stretch of the chain from there.
-    pub fn shred(&mut self, shred: &ShredRaw<'_>) -> eyre::Result<()> {
+    pub(crate) fn shred(&mut self, shred: &ShredRaw<'_>) -> eyre::Result<()> {
         let at = (shred.block_number, shred.shred_idx);
         let last = self.last.expect("set by new");
         if at == last {
@@ -551,7 +551,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The report and the rows so far.
-    pub fn finish(mut self) -> (CheckReport, Vec<DiffRow>) {
+    pub(crate) fn finish(mut self) -> (CheckReport, Vec<DiffRow>) {
         self.report.marks = self.reducer.inexact_counts.clone();
         if let Some(exact) = &self.exact {
             self.report.exact_patched = exact.patched;

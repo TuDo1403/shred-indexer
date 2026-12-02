@@ -18,7 +18,7 @@
 mod checking;
 mod recording;
 
-pub use checking::{CheckArgs, CheckReport, Checker, DiffRow, check};
+pub use checking::{CheckArgs, CheckReport, DiffRow, check};
 pub use recording::{Ended, RecordArgs, RecordReport, record};
 
 /// The file `record` writes and `check` reads, inside the frames directory.

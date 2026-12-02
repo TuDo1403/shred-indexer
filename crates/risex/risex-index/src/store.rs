@@ -33,7 +33,7 @@ pub enum Table {
     /// Transactions by hash.
     Txh,
     /// The positions the reducer could not make exact. It is also the coverage of the history tables, which
-    /// the same replay pass writes: a block the pass covers has its values in all of them.
+    /// the same inexact pass writes: a block the pass covers has its values in all of them.
     Inex,
 }
 
@@ -136,7 +136,7 @@ const PEND: &str = "pend";
 const COV: &str = "cov";
 /// The tables of the build pass, written together. `inex` has its own pass and its own coverage.
 const PASS: [&str; 4] = [ACCT, ADDR, TXH, PEND];
-/// The tables of the replay pass: `inex` and the history tables, dropped and covered together.
+/// The tables of the inexact pass: `inex` and the history tables, dropped and covered together.
 const REPLAY: [&str; 5] = [INEX, HACC, HLEG, HMKT, HBLK];
 
 /// The store. Reads and writes go through `&self`: `RocksDB` is thread safe.
@@ -219,7 +219,7 @@ fn block32(block: u64) -> u32 {
 ///
 /// Every batch writes `cov`, which never fills its write buffer, and a log file stays until every family with an entry
 /// in it is flushed: with the default cap (about 5.6 GB here) a pass kept every file since it began, and a reader's
-/// open replays them all (`reader.rs` has the cost). 64 MB is above the batch of the replay pass (46 MB on average for
+/// open replays them all (`reader.rs` has the cost). 64 MB is above the batch of the inexact pass (46 MB on average for
 /// 1,000 blocks of `mainnet-r6`). The log kept is the cap and the batch being written, which can pass the average:
 /// 68 to 128 MB in passes of that log stopped after 20 to 45 s, against 263 to 575 MB without the cap; the pass is as
 /// fast (55.5 s and 56.1 s, medians of three).

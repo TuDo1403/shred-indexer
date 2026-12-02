@@ -17,7 +17,7 @@ number read through `Index::open_read_only`, a RocksDB secondary in `<log>/index
 | `src/store.rs` | `Index` (open, write, coverage, queries, drops), `Batch`, `Table`, `IndexError`, `InexactMark`, the writer's log cap |
 | `src/store/reader.rs` | The reader half: `open_read_only`, `exists`, `refresh` = `reopened` (`&self`) or `catch_up` (`&mut self`), `Follower`; the module comment has an open's cost |
 | `src/history.rs` | The history tables `hacc`, `hleg`, `hmkt`, `hblk`, `AccountHead`, `Recorder`, and their reads |
-| `src/build.rs`, `src/build/inexact.rs` | `build`, `build_index`, `build_index_with` (the listing a service keeps between passes, and a progress callback), `BuildReport`, the segment pass; in `inexact.rs` the replay pass (`index_inexact`): `inex` and the history tables, inside the state ranges |
+| `src/build.rs`, `src/build/inexact.rs` | `build`, `build_index`, `build_index_with` (the listing a service keeps between passes, and a progress callback), `BuildReport`, the event pass; in `inexact.rs` the inexact pass (`index_inexact`): `inex` and the history tables, inside the state ranges |
 
 ## Tables and the build
 
@@ -54,7 +54,7 @@ meanwhile first, so the event index never waits for a long rebuild; then `progre
   seeding relies on it.
 - `index check` finds 0 differences between four tables and a log scan (`docs/audit/2026-11-index-store.md`, section 4);
   `inex` is proven on a fixture only, as no mainnet data has produced an inexact mark.
-- **A failure of the replay pass is a warning**; a `RocksDB` error or an event-pass error between batches ends the build.
+- **A failure of the inexact pass is a warning**; a `RocksDB` error or an event-pass error between batches ends the build.
 - **A reader's open replays the writer's write-ahead log**: the writer flushes at 64 MB, so an open replays that and the
   batch being written (68 to 128 MB measured); the cap bounds the log replayed, not the time. `reopened` takes `&self`,
   so a service opens the new reader while others read and locks only to swap it in or to `catch_up`.

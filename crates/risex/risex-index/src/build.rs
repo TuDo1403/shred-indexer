@@ -92,8 +92,8 @@ pub fn build_index(
     build_index_with(index, log, once, idle, stop, &mut None, &mut |_| {})
 }
 
-/// [`build_index`] that calls `progress` after each batch the replay pass writes, once the event pass has
-/// taken the segments sealed meanwhile and before `stop` is looked at. The replay pass of a long rebuild
+/// [`build_index`] that calls `progress` after each batch the inexact pass writes, once the event pass has
+/// taken the segments sealed meanwhile and before `stop` is looked at. The inexact pass of a long rebuild
 /// then shows how far the index has come (`progress` may read the store's coverage), and ends within a batch
 /// of a stop.
 ///

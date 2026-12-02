@@ -30,7 +30,7 @@ pub use store::{Batch, Index, IndexError, InexactMark, TABLES, Table};
 /// Version 4 widens the count of users a `pend` value lists per log from a byte to four: a log can name any
 /// number of accounts.
 ///
-/// Version 3 adds the history tables (`hacc`, `hleg`, `hmkt`, `hblk`), which the replay pass fills beside
+/// Version 3 adds the history tables (`hacc`, `hleg`, `hmkt`, `hblk`), which the inexact pass fills beside
 /// `inex`: an index built before them has no values to answer from, so its replay tables are built again.
 pub const BUILDER_VERSION: u32 = 4;
 

@@ -240,7 +240,7 @@ fn a_header_is_read_by_its_block() {
     assert_eq!(index.header(11).unwrap(), None);
 }
 
-/// Fills every history table and covers `10..=12` as the replay pass would.
+/// Fills every history table and covers `10..=12` as the inexact pass would.
 fn fill(index: &Index) {
     let mut batch = index.batch();
     batch.head(USER, p(10, 0), &head(1, &[MARKET])).unwrap();
@@ -278,7 +278,7 @@ fn a_new_builder_version_drops_the_history_tables_with_inex() {
     assert!(is_empty(&index));
 }
 
-// What the replay pass stores, on the replay fixture: 100 mainnet blocks after an anchor.
+// What the inexact pass stores, on the replay fixture: 100 mainnet blocks after an anchor.
 
 mod stored {
     use std::{

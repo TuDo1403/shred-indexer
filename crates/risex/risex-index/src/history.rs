@@ -11,10 +11,10 @@
 //! | `hmkt` | a market | [`MarketRow`]: mark, funding, maintenance factor, whether it has a book |
 //! | `hblk` | a block | its hash (32 bytes) and timestamp (`u64` big-endian) |
 //!
-//! The replay pass writes them beside `inex` and they share its coverage, so a point is answered from them
+//! The inexact pass writes them beside `inex` and they share its coverage, so a point is answered from them
 //! only where `inex` is covered. Nothing here checks that: the caller does.
 //!
-//! A state range starts at an anchor, and the replay pass writes every entity's value at the anchor block
+//! A state range starts at an anchor, and the inexact pass writes every entity's value at the anchor block
 //! (position `tx = u16::MAX`). A value older than that belongs to an earlier range, which another state
 //! produced, and must not be used: the reads take a `since` position and treat an older entry as absent.
 
@@ -105,7 +105,7 @@ pub fn tx_in_block(tx: Option<u32>) -> u16 {
 
 /// The keys the history reads take for the point after transaction `tx` of `block` (`None`: the end of the
 /// block), in the state range that starts at `anchor`: where to read (`at`) and the oldest value that is the
-/// range's own (`since`, the anchor block's end, where the replay pass writes every entity's value). `None`
+/// range's own (`since`, the anchor block's end, where the inexact pass writes every entity's value). `None`
 /// when a block number does not fit a position.
 #[must_use]
 pub fn point_keys(block: u64, tx: Option<u32>, anchor: u64) -> Option<(Pos, Pos)> {
@@ -243,7 +243,7 @@ impl Index {
         Ok(Some((record, view)))
     }
 
-    /// A block's hash and timestamp, if the replay pass has been through it.
+    /// A block's hash and timestamp, if the inexact pass has been through it.
     pub fn header(&self, block: u64) -> Result<Option<(B256, u64)>, IndexError> {
         let Ok(block) = u32::try_from(block) else {
             return Ok(None);
@@ -274,7 +274,7 @@ enum Write {
     Row(Pos, MarketRow),
 }
 
-/// What the replay pass keeps of a state as it applies a block: the state reports, after each transaction, the
+/// What the inexact pass keeps of a state as it applies a block: the state reports, after each transaction, the
 /// accounts and markets whose margin inputs may have changed ([`State::take_touched_into`]); the recorder
 /// gathers their values and buffers the ones that differ from the last it wrote. A block's writes go to the
 /// batch only when the block applied without a reducer error ([`Self::commit`]), so nothing is stored past the

@@ -1,4 +1,4 @@
-//! The replay pass of the builder: the positions the reducer could not make exact (`inex`) and each account's and
+//! The inexact pass of the builder: the positions the reducer could not make exact (`inex`) and each account's and
 //! market's history (`hacc`, `hleg`, `hmkt`, `hblk`).
 //!
 //! Unlike the event pass in `build.rs`, which reads the sealed segments alone, this pass replays the log with the

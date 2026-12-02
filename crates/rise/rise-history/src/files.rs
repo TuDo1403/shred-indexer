@@ -104,9 +104,10 @@ pub fn snapshot_blocks(dir: &Path) -> Vec<u64> {
     blocks
 }
 
-/// The lock around a load and a rewrite of `coverage.json` or `checked.json`: the live run, a replay and an
-/// audit fill may each write them, and a rewrite from a stale load would drop the other's stop or marker.
-/// Held for the rewrite only, so a writer waits for milliseconds.
+/// The lock around a load and a rewrite of `coverage.json` or `checked.json`. The live run, a replay and an audit
+/// fill each hold the log directory's `LOCK` for their whole run, so no two of them write at once; this lock keeps
+/// callers in one process apart (the pub [`record_stop`] from several threads), whose rewrite from a stale load
+/// would drop the other's stop or marker. Held for the rewrite only, so a writer waits for milliseconds.
 fn lock(dir: &Path) -> Result<rise_store::FileLock, HistoryError> {
     rise_store::FileLock::wait(&dir.join("history.lock"))
         .map_err(|e| HistoryError::Io(std::io::Error::other(e)))
@@ -147,8 +148,8 @@ pub fn add_anchor<D: Dapp>(dir: &Path, snapshot: &Path) -> Result<u64, HistoryEr
     Ok(header.block)
 }
 
-/// zstd level of a history snapshot. Written once an hour off the live loop and read by replays: a middle
-/// level keeps both short.
+/// zstd level of a history snapshot. Written off the live loop and read by replays: a middle level keeps both
+/// short.
 const SNAPSHOT_LEVEL: i32 = 3;
 
 /// Writes `state` as the history snapshot of `block` (number, hash, timestamp), written by the reducer

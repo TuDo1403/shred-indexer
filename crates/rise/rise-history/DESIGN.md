@@ -45,8 +45,8 @@ the last snapshot a checked fill wrote, and the reducer build that did; another 
 - **A snapshot changes how long a replay is, never its result**, and is used only if this build decodes it and its
   header names its block. An offered state outside every range is never a start.
 - **Stops are in order, one per block, the first cause standing**; a `coverage.json` that does not parse is an error and is left
-  alone. They and `checked.json` load, add and rewrite under `history.lock` (a short wait), so the live run, a replay and an audit
-  fill lose none. A checked fill resumes only from its own marker; a bad one means "from the anchor".
+  alone. They and `checked.json` load, add and rewrite under `history.lock` (a short wait), so threads of one process calling
+  `record_stop` lose none; the live run, a replay and an audit fill never write at once, each holding the log's `LOCK`. A checked fill resumes only from its own marker; a bad one means "from the anchor".
 
 ## Decisions and limits
 

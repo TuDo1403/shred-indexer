@@ -421,11 +421,7 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let emitters = Emitters::load(&args.config)?;
     let all = emitters.contracts()?;
     let contracts = (all.perps_manager, all.collateral_manager);
-    let (header, mut state) = rise_store::read::<risex_state::state::State>(
-        &args.snapshot,
-        &risex_state::reducer_version(),
-    )
-    .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let (header, mut state) = crate::ctx::read_snapshot(&args.snapshot)?;
     // The views are those of the snapshot's block: feed freshness is judged at its timestamp. An imported
     // snapshot does not carry it (the follower sets it with the next block).
     state.begin_block(header.timestamp);

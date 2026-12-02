@@ -500,12 +500,8 @@ pub struct DiffArgs {
 /// Runs the `diff-snapshots` command: writes the differences and prints the summary. `Ok(false)` when
 /// anything differs.
 pub fn run(args: &DiffArgs) -> eyre::Result<bool> {
-    let (left_header, left) =
-        rise_store::read::<risex_state::state::State>(&args.left, &risex_state::reducer_version())
-            .wrap_err_with(|| format!("reading {}", args.left.display()))?;
-    let (right_header, right) =
-        rise_store::read::<risex_state::state::State>(&args.right, &risex_state::reducer_version())
-            .wrap_err_with(|| format!("reading {}", args.right.display()))?;
+    let (left_header, left) = crate::ctx::read_snapshot(&args.left)?;
+    let (right_header, right) = crate::ctx::read_snapshot(&args.right)?;
     ensure!(
         (left_header.chain_id, left_header.block) == (right_header.chain_id, right_header.block),
         "the snapshots are of different blocks: {} and {}",

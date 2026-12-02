@@ -3,7 +3,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use alloy::primitives::Address;
-use eyre::WrapErr;
 use serde::Serialize;
 
 /// Arguments of the `whois` command.
@@ -31,11 +30,7 @@ pub struct Who {
 
 /// Each user id the snapshot knows.
 pub fn run(args: &WhoisArgs) -> eyre::Result<BTreeMap<u32, Who>> {
-    let (_, state) = rise_store::read::<risex_state::state::State>(
-        &args.snapshot,
-        &risex_state::reducer_version(),
-    )
-    .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let (_, state) = crate::ctx::read_snapshot(&args.snapshot)?;
     Ok(args
         .users
         .iter()

@@ -1,11 +1,12 @@
 //! What more than one command shares: the fixed inputs of verification, the storage namespaces of the
 //! contracts' structs, the signed-member decoding and the test for a finding.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use alloy::primitives::Address;
+use eyre::WrapErr;
 use risex_config::Emitters;
-use risex_state::state::Contracts;
+use risex_state::state::{Contracts, State};
 
 use risex_layout::fields::Slots;
 use risex_layout::layout::Layout;
@@ -55,6 +56,12 @@ impl<'a> VerifyCtx<'a> {
             collateral_manager: self.contracts.collateral_manager,
         }
     }
+}
+
+/// Reads a RISEx snapshot, naming `path` in the error.
+pub(crate) fn read_snapshot(path: &Path) -> eyre::Result<(rise_store::Header, State)> {
+    rise_store::read(path, &risex_state::reducer_version())
+        .wrap_err_with(|| format!("reading {}", path.display()))
 }
 
 /// The nine contracts the reducer acts on.

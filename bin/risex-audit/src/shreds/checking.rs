@@ -619,11 +619,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
         .transpose()?;
     let emitters = Emitters::load(&args.config)?;
     let (roots, layout) = (Roots::load(&args.roots)?, Layout::load(&args.layout)?);
-    let (header, state) = rise_store::read::<risex_state::state::State>(
-        &args.snapshot,
-        &risex_state::reducer_version(),
-    )
-    .wrap_err_with(|| format!("reading {}", args.snapshot.display()))?;
+    let (header, state) = crate::ctx::read_snapshot(&args.snapshot)?;
     let text = std::fs::read_to_string(args.frames.join(FRAMES))
         .wrap_err_with(|| format!("reading the frames in {}", args.frames.display()))?;
     let contracts = state.contracts();

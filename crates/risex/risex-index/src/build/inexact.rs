@@ -243,10 +243,15 @@ mod tests {
             progress: &mut |_| {},
         };
         let mut run = || index_inexact(&index, log, &mut pass, &mut BuildReport::default());
-        run().unwrap();
+        run().expect("no anchors directory: nothing to replay");
         let anchors = rise_history::anchors_dir(log);
         std::os::unix::fs::symlink(&anchors, &anchors).unwrap();
-        assert!(run().unwrap_err().to_string().contains("anchors"));
+        let error = run().unwrap_err();
+        assert!(
+            matches!(error, InexactError::Index(IndexError::Io(_))),
+            "{error}"
+        );
+        assert!(error.to_string().contains("anchors"), "{error}");
     }
 
     /// Whatever reason the replay reports is the one stored for the position and read back: the reducer's tests

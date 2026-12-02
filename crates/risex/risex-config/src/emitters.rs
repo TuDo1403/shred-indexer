@@ -131,17 +131,28 @@ impl Emitters {
     /// exactly this config, so equal contracts and equal tokens with equal decimals are what an import leaves.
     pub fn fits(&self, state: &State) -> Result<(), String> {
         let mut differences = Vec::new();
-        let held = state.contracts();
+        // Exhaustive, so that a contract added to `Contracts` fails to compile here until it is compared too.
+        let Contracts {
+            perps_manager,
+            orders_manager,
+            collateral_manager,
+            collateral_limit_keeper,
+            fee_manager,
+            funding,
+            account_registry,
+            oracle,
+            stork,
+        } = state.contracts();
         let named = [
-            ("perps_manager", held.perps_manager),
-            ("orders_manager", held.orders_manager),
-            ("collateral_manager", held.collateral_manager),
-            ("collateral_limit_keeper", held.collateral_limit_keeper),
-            ("fee_manager", held.fee_manager),
-            ("funding", held.funding),
-            ("account_registry", held.account_registry),
-            ("oracle", held.oracle),
-            ("stork", held.stork),
+            ("perps_manager", perps_manager),
+            ("orders_manager", orders_manager),
+            ("collateral_manager", collateral_manager),
+            ("collateral_limit_keeper", collateral_limit_keeper),
+            ("fee_manager", fee_manager),
+            ("funding", funding),
+            ("account_registry", account_registry),
+            ("oracle", oracle),
+            ("stork", stork),
         ];
         for (name, held) in named {
             match self.address(name) {

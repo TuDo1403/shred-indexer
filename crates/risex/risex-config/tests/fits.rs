@@ -77,7 +77,8 @@ fn a_token_whose_decimals_changed_is_named_with_both() {
     let state = imported(&config(None, &[(USDC, 6)]));
     let error = config(None, &[(USDC, 18)]).fits(&state).unwrap_err();
     assert!(error.contains(&USDC.to_string()), "{error}");
-    assert!(error.contains("18") && error.contains('6'), "{error}");
+    assert!(error.contains("18 decimals in the config"), "{error}");
+    assert!(error.contains("6 in the state"), "{error}");
 }
 
 #[test]

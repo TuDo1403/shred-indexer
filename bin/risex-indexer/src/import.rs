@@ -75,14 +75,28 @@ pub fn refuse_failed_books(report: &ImportReport) -> eyre::Result<()> {
     bail!("the import has no order book for {}", books.join("; "))
 }
 
-/// Refuses an imported state that lacks a book, or one the log reaches past, writes the rest to `out_snapshot`, and
-/// starts from that file through [`find_start`], which with `log` also registers it there as an anchor. Nothing is
-/// written for a refused state.
-///
-/// The log reaches past the import when its last state block ([`reach`]: the block `locate` would start from, with no
-/// replay and whatever its anchors say) is above the import's: the node the import read is behind the log, and a start
-/// from it would run blocks the log holds. `find_start` needs no config check: the state it reads back is the one just
-/// made under the config, and the check that it is the start is the guard below.
+/// Fails when the log in `log` reaches a block past `block`, the import's: the node the import reads is behind the log,
+/// and a start from the import would run blocks the log holds. The log reaches as far as its last state block
+/// ([`reach`]: the block `locate` would start from, with no replay and whatever its anchors say).
+fn refuse_behind_the_log(log: Option<&Path>, block: u64) -> eyre::Result<()> {
+    let Some(log) = log else { return Ok(()) };
+    let reached =
+        reach(log).wrap_err_with(|| format!("how far the log {} reaches", log.display()))?;
+    if let Some(logged) = reached {
+        ensure!(
+            logged <= block,
+            "the import is at block {block}, and the log reaches block {logged}: the node is behind the log; \
+             import again against a node that has caught up"
+        );
+    }
+    Ok(())
+}
+
+/// Refuses an imported state that lacks a book, or one the log reaches past (`refuse_behind_the_log`), writes the
+/// rest to `out_snapshot`, and starts from that file through [`find_start`], which with `log` also registers it there
+/// as an anchor. Nothing is written for a refused state. `import_at_tip` asks the log before its reads, and this asks
+/// again as the guard. `find_start` needs no config check: the state it reads back is the one just made under the
+/// config, and the check that it is the start is the guard below.
 pub fn save_and_start(
     state: State,
     report: ImportReport,
@@ -91,14 +105,7 @@ pub fn save_and_start(
     log: Option<&Path>,
 ) -> eyre::Result<(Start, ImportReport)> {
     refuse_failed_books(&report)?;
-    if let Some(logged) = log.map(reach).transpose()?.flatten() {
-        ensure!(
-            logged <= at.block,
-            "the import is at block {}, and the log reaches block {logged}: the node is behind the log; \
-             import again against a node that has caught up",
-            at.block
-        );
-    }
+    refuse_behind_the_log(log, at.block)?;
     rise_store::write(
         out_snapshot,
         &risex_state::reducer_version(),
@@ -154,7 +161,9 @@ pub async fn import_at_tip(
         .get_block_number()
         .await
         .wrap_err("eth_blockNumber")?;
-    info!(block, "nothing to start from: importing the chain's state");
+    // Before the minutes of reads, not only after them.
+    refuse_behind_the_log(log, block)?;
+    info!("importing the chain's state at block {block}");
     let header = RpcSource::new(rpc.clone())
         .block(block)
         .await

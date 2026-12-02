@@ -3,10 +3,18 @@
 
 mod common;
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+};
 
 use alloy::{
     primitives::{Address, B256, Log, U256},
+    providers::RootProvider,
     sol_types::SolEvent,
 };
 use common::{ALICE, CM, TOKEN, config, imported_config, run_start, start_from, state};
@@ -17,7 +25,7 @@ use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
 use risex_import::state::ImportReport;
 use risex_indexer::{
-    import::{ImportAt, Next, save_and_start, start_or_import},
+    import::{ImportAt, ImportFiles, Next, import_at_tip, save_and_start, start_or_import},
     start::{StartFrom, Unusable, find_start, locate},
 };
 use risex_state::state::State;
@@ -578,6 +586,120 @@ fn an_import_the_log_reaches_past_is_refused_naming_both_blocks_and_writes_nothi
             (block, StartFrom::Import, 0)
         );
     }
+}
+
+/// Answers the JSON-RPC requests on `stream`: `eth_blockNumber` with `block`, anything else with an error. Every method
+/// asked is recorded in `asked`, in order.
+fn answer(stream: TcpStream, block: u64, asked: &Mutex<Vec<String>>) {
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let line = line.trim().to_ascii_lowercase();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(n) = line.strip_prefix("content-length:") {
+                length = n.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let method = request["method"].as_str().unwrap().to_owned();
+        let reply = if method == "eth_blockNumber" {
+            serde_json::json!({ "jsonrpc": "2.0", "id": request["id"], "result": format!("{block:#x}") })
+        } else {
+            let error = serde_json::json!({ "code": -32601, "message": "not served" });
+            serde_json::json!({ "jsonrpc": "2.0", "id": request["id"], "error": error })
+        };
+        asked.lock().unwrap().push(method);
+        let reply = reply.to_string();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            reply.len()
+        );
+        if reader.get_mut().write_all(head.as_bytes()).is_err()
+            || reader.get_mut().write_all(reply.as_bytes()).is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// A node at block `block` that records every method it is asked. Its threads end with the test process.
+fn fake_node(block: u64) -> (url::Url, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let seen = Arc::clone(&seen);
+            thread::spawn(move || answer(stream.unwrap(), block, &seen));
+        }
+    });
+    (url, asked)
+}
+
+/// The import asks the log before it reads anything of the chain: a node behind the log is refused after its block
+/// number and no other request, not after minutes of reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_behind_the_log_is_refused_before_it_reads_the_chain() {
+    let log = history();
+    let (rpc, asked) = fake_node(110);
+    let provider = RootProvider::<alloy::network::Ethereum>::new_http(rpc.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.snap");
+    let files = ImportFiles {
+        roots: Path::new("roots.toml"),
+        layout: Path::new("layout.json"),
+        relayers: None,
+        versions: Path::new("versions.toml"),
+    };
+    let error = import_at_tip(
+        &provider,
+        &rpc,
+        &imported_config(),
+        files,
+        (&out, Some(log.path())),
+    )
+    .await
+    .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("110") && message.contains("120") && message.contains("behind the log"),
+        "{message}"
+    );
+    assert_eq!(*asked.lock().unwrap(), ["eth_blockNumber"]);
+    assert!(!out.exists());
+}
+
+/// A log whose reach cannot be read fails the import naming the log.
+#[test]
+fn a_log_whose_reach_cannot_be_read_fails_the_import_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let segments = rise_log::SEGMENTS_DIR;
+    std::os::unix::fs::symlink(segments, dir.path().join(segments)).unwrap();
+    let at = ImportAt {
+        chain_id: 4153,
+        block: 110,
+        hash: B256::ZERO,
+        timestamp: 0,
+    };
+    let out = dir.path().join("out.snap");
+    let error =
+        save_and_start(state(), ImportReport::default(), at, &out, Some(dir.path())).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("how far the log") && message.contains(&dir.path().display().to_string()),
+        "{message}"
+    );
+    assert!(!out.exists());
 }
 
 #[test]

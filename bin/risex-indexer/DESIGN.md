@@ -38,8 +38,8 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
   chain whose proxies of ours (a token is not one) run an unlisted implementation, then writes `--out-snapshot` and
   starts from it, so a crash during catch-up does not import again.
 - **A state of another build or another config counts as nothing on disk**: `serve` keeps it aside and imports again, so a
-  deployment starts itself across upgrades and config releases (one that changes the tracked list: after `log/open.rxl` is sealed or removed), at the cost of a re-import; keep `--log`, whose anchors any
-  build of the same contracts tag and state revision reads.
+  deployment starts itself across upgrades and config releases (one that changes the tracked list: after `log/open.rxl` is sealed or
+  removed), at the cost of a re-import; keep `--log`, whose anchors any build of the same contracts tag and state revision reads.
 - **Four causes make the sealed state untrustworthy** (`RisexGlue::causes`): a reducer error, a log of one of ours (no token)
   that does not decode, an upgrade of a proxy of ours to an implementation the versions file does not list, and a market
   opened on a grid the order book does not store (`confirm_grid`: up to 5 `getBookConfig` calls at the sealing block's hash,

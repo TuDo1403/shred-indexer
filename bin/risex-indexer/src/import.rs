@@ -163,7 +163,7 @@ pub async fn import_at_tip(
         .wrap_err("eth_blockNumber")?;
     // Before the minutes of reads, not only after them.
     refuse_behind_the_log(log, block)?;
-    info!("importing the chain's state at block {block}");
+    info!(block, "importing the chain's state");
     let header = RpcSource::new(rpc.clone())
         .block(block)
         .await

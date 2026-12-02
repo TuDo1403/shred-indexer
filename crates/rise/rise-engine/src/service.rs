@@ -89,9 +89,9 @@ impl DataDir {
         self.keep_aside_as(&format!("stopped-{}", stop.block))
     }
 
-    /// Keeps the snapshot as `state.snap.<name>`, as [`Self::keep_aside`] does. A snapshot or a kept copy that cannot be
-    /// looked at is the disk's error, not "nothing to keep" or "not kept yet": an import must not replace a state that
-    /// was not kept, and a copy that stands must not be written over.
+    /// Keeps the snapshot as `state.snap.<name>`, as [`Self::keep_aside`] does. A snapshot or a kept copy that cannot
+    /// be looked at is the disk's error, not "nothing to keep" or "not kept yet": an import must not replace a state
+    /// that was not kept, and a copy that stands must not be written over.
     fn keep_aside_as(&self, name: &str) -> std::io::Result<()> {
         let (from, mut to) = (self.snapshot(), self.snapshot().into_os_string());
         to.push(format!(".{name}"));
@@ -588,7 +588,8 @@ mod tests {
         );
     }
 
-    /// A dangling symlink at the kept name is not there (`try_exists` follows it) and `hard_link` fails, so the copy runs.
+    /// A dangling symlink at the kept name is not there (`try_exists` follows it) and `hard_link` fails, so the copy
+    /// runs.
     #[cfg(unix)]
     #[test]
     fn a_snapshot_is_copied_whole_where_a_link_cannot_be_made() {

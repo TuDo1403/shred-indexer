@@ -29,8 +29,8 @@ pub struct Misnamed {
 /// Says of each file in `files`, found in the directory `dir` of a log directory (`segments`, `anchors`), that it is
 /// not read, and what to do: remove it when the listed files already cover what it claims, else rename it to the
 /// right name (what it holds is missing from the log until then). Every listing calls it with what it found, so no
-/// opener has to. A file is said once for the life of the process, however often the log is listed (an API refresh
-/// every two seconds, an index builder's pass every minute), and again only when its advice changes. Returns how many
+/// opener has to. A file is said once for the life of the process, however often the log is listed (an API refresh,
+/// an index builder's pass), and again only when its advice changes. Returns how many
 /// files it said just now.
 pub fn warn_misnamed(dir: &str, files: &[Misnamed]) -> usize {
     if files.is_empty() {

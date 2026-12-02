@@ -34,7 +34,7 @@ pub fn level_range() -> std::ops::RangeInclusive<i32> {
     zstd::compression_level_range()
 }
 
-/// Blocks in a sealed segment unless told otherwise: what the live writer, `backfill` and `log pack` all cut.
+/// Blocks in a sealed segment unless the caller says otherwise.
 pub const DEFAULT_SEGMENT_BLOCKS: u64 = 1_000;
 
 /// How the writer is set up.
@@ -46,7 +46,7 @@ pub struct WriterConfig {
     pub meta: Meta,
     /// Blocks per segment: the open segment is sealed after this many. [`DEFAULT_SEGMENT_BLOCKS`] by default.
     pub segment_blocks: u64,
-    /// Blocks the queue holds before `push` drops. 600 by default.
+    /// Blocks the queue holds before `push` drops.
     pub queue: usize,
     /// The zstd level of sealed segments.
     pub level: i32,

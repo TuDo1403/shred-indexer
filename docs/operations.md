@@ -87,12 +87,12 @@ config is set aside when it is read; the log's state is checked when it is chose
 import refuses a node behind the log, so none is written): the start refuses, and `serve` imports at the tip. So beside a log
 that cannot give a state either kind fails the start naming the snapshot set aside and the log, and beside a log whose state
 fits the snapshot is not used, whatever its block: the run's next snapshot replaces it and it is not kept, as another reducer's
-is. Where it is refused, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what differs in the log and in
-`/healthz`, and imports again under the config, outside the re-import budget; `run` without `--import` refuses it, naming the
-state refused and what differs. `backfill --replay` and
-`risex-audit` do not check: a history may span a config change, each anchor right under the contracts it was taken with. A config
-that changes the tracked list (a token added or removed, a contract moved; not a decimals-only change) also makes the writer refuse
-`log/open.rxl`, written for the old list: seal or remove it before that start (section 17, first step).
+is. When the refusal leaves no state to start from, `serve` keeps the snapshot as `state.snap.config-changed-<block>`, says what
+differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without `--import`
+refuses it, naming the state refused and what differs. `backfill --replay` and `risex-audit` do not check: a history may span a
+config change, each anchor right under the contracts it was taken with. A config that changes the tracked list (a token added or
+removed, a contract moved; not a decimals-only change) also makes the writer refuse `log/open.rxl`, written for the old list: seal
+or remove it before that start (section 17, first step).
 
 An import starts from the state it imported or fails. When the log reaches a block past the import's (the node it read is behind
 the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...` naming both

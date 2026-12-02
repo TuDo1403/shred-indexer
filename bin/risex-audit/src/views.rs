@@ -13,7 +13,7 @@ use alloy::{
     sol,
     sol_types::SolCall,
 };
-use eyre::{WrapErr, ensure};
+use eyre::{WrapErr, ensure, eyre};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use risex_config::Emitters;
 use risex_dapp::write_jsonl;
@@ -422,6 +422,10 @@ pub async fn run(args: ViewsArgs) -> eyre::Result<bool> {
     let all = emitters.contracts()?;
     let contracts = (all.perps_manager, all.collateral_manager);
     let (header, mut state) = crate::ctx::read_snapshot(&args.snapshot)?;
+    // The chain is asked at the config's managers, so a state of other contracts or tokens differs from it everywhere.
+    emitters
+        .fits(&state)
+        .map_err(|why| eyre!("{}: {why}", args.snapshot.display()))?;
     // The views are those of the snapshot's block: feed freshness is judged at its timestamp. An imported
     // snapshot does not carry it (the follower sets it with the next block).
     state.begin_block(header.timestamp);

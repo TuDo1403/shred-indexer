@@ -374,17 +374,13 @@ fn live_with(
 fn start_metrics(
     addr: Option<std::net::SocketAddr>,
     stats: &Arc<StreamStats>,
-    shred_silence: u64,
+    limits: HealthLimits,
 ) -> eyre::Result<Option<(Arc<Status>, ListenerGuard)>> {
     let Some(addr) = addr else { return Ok(None) };
     let listener = std::net::TcpListener::bind(addr)
         .wrap_err_with(|| format!("binding the metrics address {addr}"))?;
     info!(%addr, "serving /metrics and /healthz");
     let status = Arc::new(Status::new(Arc::clone(stats), risex_state::CONTRACTS_TAG));
-    let limits = HealthLimits {
-        shred_silence: Duration::from_secs(shred_silence),
-        ..HealthLimits::default()
-    };
     let guard = serve_on_thread(listener, Arc::clone(&status), limits)
         .wrap_err("starting the metrics listener")?;
     Ok(Some((status, guard)))
@@ -521,6 +517,14 @@ impl RunArgs {
     pub(crate) fn feed_without_risk(&self) -> bool {
         self.feed.is_some() && !self.risk()
     }
+
+    /// What `/healthz` judges by: the defaults, with `--health-shred-silence`. `run` and `serve` both ask.
+    pub(crate) fn health_limits(&self) -> HealthLimits {
+        HealthLimits {
+            shred_silence: Duration::from_secs(self.health_shred_silence),
+            ..HealthLimits::default()
+        }
+    }
 }
 
 async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
@@ -552,7 +556,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         node,
     };
     let stats = Arc::new(StreamStats::default());
-    let status = start_metrics(args.metrics, &stats, args.health_shred_silence)?;
+    let status = start_metrics(args.metrics, &stats, args.health_limits())?;
     let (readers, listener) = status.unzip();
     let report = live_run(&args, &ctx, start, stats, readers, signals(args.seconds)?).await;
     // The listener answered through the drain and ends with the run.

@@ -374,11 +374,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
     let listener = std::net::TcpListener::bind(args.listen_metrics)
         .wrap_err_with(|| format!("binding LISTEN__METRICS {}", args.listen_metrics))?;
     let service = Arc::new(Service::new(CONTRACTS_TAG));
-    let limits = HealthLimits {
-        shred_silence: Duration::from_secs(run_args.health_shred_silence),
-        ..HealthLimits::default()
-    };
-    let guard = serve_service_on_thread(listener, Arc::clone(&service), limits)
+    let guard = serve_service_on_thread(listener, Arc::clone(&service), run_args.health_limits())
         .wrap_err("starting the listener")?;
     info!(addr = %args.listen_metrics, "serving /livez, /healthz and /metrics");
     // Bound now too, so that the history port answers `503 starting` through an import.

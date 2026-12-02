@@ -18,27 +18,31 @@ use common::{after_tx, env, monitor_options, start_monitor};
 use rise_plugin::At;
 use risex_dapp::Risex;
 use risex_indexer::monitor::MonitorOptions;
+use risex_testkit::child::Reaped;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::Command,
     time::{Duration, Instant},
 };
 
-fn watch(binary: &str, ring: &Path, out: &Path, mode: &[&str]) -> Child {
-    Command::new(binary)
-        .stderr(std::fs::File::create(out.with_extension("err")).unwrap())
-        .args([
-            "--feed",
-            ring.to_str().unwrap(),
-            "--until-idle-ms",
-            "3000",
-            "--out",
-        ])
-        .arg(out)
-        .args(mode)
-        .spawn()
-        .unwrap()
+/// A `feed-watch`, killed if the test fails before it waits for it.
+fn watch(binary: &str, ring: &Path, out: &Path, mode: &[&str]) -> Reaped {
+    Reaped::new(
+        Command::new(binary)
+            .stderr(std::fs::File::create(out.with_extension("err")).unwrap())
+            .args([
+                "--feed",
+                ring.to_str().unwrap(),
+                "--until-idle-ms",
+                "3000",
+                "--out",
+            ])
+            .arg(out)
+            .args(mode)
+            .spawn()
+            .unwrap(),
+    )
 }
 
 /// Waits until `at`: asleep for most of it, then spinning, so that the spacing is not the scheduler's.

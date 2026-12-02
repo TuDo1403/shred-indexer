@@ -74,7 +74,7 @@ pub struct RecordReport {
 
 impl RecordReport {
     /// Whether the command exits non-zero: the recording ended before `--seconds`, holds a line `check` refuses, or
-    /// holds no shred (the subscription's answer, or its refusal, is all a stream may send in a few seconds).
+    /// holds no shred, which `check` refuses too (nothing to compare).
     pub fn failed(&self) -> bool {
         self.ended != Ended::Seconds
             || self.unparsed != 0

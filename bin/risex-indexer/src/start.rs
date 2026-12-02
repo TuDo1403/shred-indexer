@@ -24,7 +24,9 @@ pub fn nothing_to_start_from(why: &str) -> String {
     rise_engine::start::nothing_to_start_from(why, IMPORT)
 }
 
-/// [`rise_engine::start::find_start`] for RISEx.
+/// [`rise_engine::start::find_start`] for RISEx. It applies no config check: a live start goes through [`locate`]
+/// beside it. This serves the tests and [`crate::import::save_and_start`], whose import under the config fits by
+/// construction.
 pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option<Start>> {
     rise_engine::start::find_start::<Risex>(own, log, LABELS, IMPORT)
 }

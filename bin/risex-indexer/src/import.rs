@@ -1,4 +1,5 @@
-//! Starting from the chain's own storage when nothing is on disk to start from (`run --import`).
+//! Starting from the chain's own storage when no state this build can use is on disk (`run --import`): none, or one
+//! of another reducer's or imported under another config.
 //!
 //! The import itself is `risex-import`. This module holds what a service adds to it: when an import is
 //! allowed at all, the refusal of a state that lacks an order book, and where the imported state is kept so

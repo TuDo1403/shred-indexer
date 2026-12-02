@@ -1,10 +1,9 @@
 # risex-indexer: design
 
-The package builds the service binary, `shred-indexer`. It holds the commands and RISEx's side of the engine
-(`src/glue.rs`); the loop that runs a dapp (both sides, the start, the status, the service loop, the plugin host) is
-`crates/rise/rise-engine`. It holds no contract logic: formulas, ordering rules, views and file formats live in the library
-crates, and this crate decides what runs, what may wait for what, and when a run must end. It does not repair or re-seed a
-state it stopped trusting. Logs go to stderr, reports to stdout.
+The package builds the service binary, `shred-indexer`, with the commands and RISEx's side of the engine (`src/glue.rs`); the loop
+that runs a dapp (both sides, the start, the status, the service loop, the plugin host) is `crates/rise/rise-engine`. No contract
+logic: formulas, ordering rules, views and file formats live in the library crates; this crate decides what runs, what may wait for
+what, and when a run must end. It does not repair or re-seed a state it stopped trusting. Logs go to stderr, reports to stdout.
 
 ## Commands
 
@@ -38,8 +37,9 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
   market imported without its book, an unlisted proxy implementation of ours (a token is not one) and a log that reaches past its
   block (the node is behind it), then writes `--out-snapshot` and starts from it, so a crash during catch-up does not import again.
 - **A state of another reducer or config counts as nothing on disk** (another `SCHEMA_VERSION` parks): with none left to start from,
-  `serve` keeps it aside and imports again, so a deployment starts itself across upgrades and config releases, at the price of a
-  re-import; beside a log whose state fits, a config snapshot is replaced by the run's next, not kept.
+  `serve` keeps it aside and imports again, so a deployment starts itself across upgrades and config releases (a changed tracked
+  list: after `log/open.rxl` is sealed or removed), at the price of a re-import; beside a log whose state fits, a config snapshot is
+  replaced by the run's next, not kept.
 - **Four causes make the sealed state untrustworthy** (`RisexGlue::causes`): a reducer error, a log of one of ours (no token)
   that does not decode, an upgrade of a proxy of ours to an implementation the versions file does not list, and a market
   opened on a grid the order book does not store (`confirm_grid`: up to 5 `getBookConfig` calls at the sealing block's hash,

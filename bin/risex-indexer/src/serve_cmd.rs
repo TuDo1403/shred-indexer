@@ -200,7 +200,7 @@ impl ServeArgs {
             out: data.out(),
             on_error: self.on_error,
             snapshot_every: 600,
-            history_every: rise_history::DEFAULT_SNAPSHOT_EVERY,
+            history_every: rise_history::DEFAULT_HISTORY_EVERY,
             log: Some(data.log()),
             versions: self.app_env.versions.into(),
             log_segment_blocks: rise_log::DEFAULT_SEGMENT_BLOCKS,

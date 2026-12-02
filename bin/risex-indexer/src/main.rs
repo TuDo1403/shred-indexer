@@ -141,7 +141,7 @@ struct RunArgs {
     snapshot_every: u64,
     /// With `--log`, also write the sealed state as a history snapshot into the log directory every this
     /// many sealed blocks (at every block whose number is a multiple of it). 0 writes none.
-    #[arg(long, default_value_t = rise_history::DEFAULT_SNAPSHOT_EVERY)]
+    #[arg(long, default_value_t = rise_history::DEFAULT_HISTORY_EVERY)]
     history_every: u64,
     /// Also keep the logs of the tracked contracts of every sealed block in an append-only event log in
     /// this directory (created if missing; an existing one must be of the same chain and contracts). The

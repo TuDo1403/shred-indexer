@@ -49,7 +49,7 @@ compression happen on one OS thread, `event-log`. `Reader`, `OpenSegment` and `w
   indexer and start-up does not grow with the number of segments. Every block at or below the end is skipped, also
   one in an older gap. A block that does not continue the open file rolls it, though it continues the log (a backfill
   wrote above it). A block the format cannot hold is left out and the next one is a gap.
-- Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; the default segment size (`DEFAULT_SEGMENT_BLOCKS`).
+- Without a recorded reason: keccak256 as the checksum (four bytes a record); the contract as a `u8` index; the default segment size and queue length (`DEFAULT_SEGMENT_BLOCKS`, `DEFAULT_QUEUE_BLOCKS`), which are choices, not measurements.
 - Format limits (`Meta::check`, `encode`): 256 tracked contracts, a 255-byte label, 65,535 logs a transaction.
 - **One zstd frame per segment**: reading any block decompresses the whole segment, 75 to 80 ms
   (`docs/audit/2026-11-state-engine.md`, section 2). The open segment is not compressed: 132 to 177 KB a block.

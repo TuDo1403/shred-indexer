@@ -25,7 +25,7 @@ binary holds the commands and RISEx's side (`src/glue.rs`); see `docs/architectu
 | `src/progress.rs`, `stopped.rs`, `live.rs`, `trust.rs`, `latency.rs` | What the sealed side tells the pending side; the stop; the host's counters; `Trust`; `Histogram`. |
 | `src/host/` | `Host`, `Hosted`, `Slot`: the plugins on the pending state, their workers and consumers; `effects.rs`, `executor.rs`, `alerts.rs`: the dry-run executor and the alert sink the consumers share; `report.rs`: `HostReport`, `Totals`. |
 | `src/drive.rs`, `drive/`, `ahead.rs`, `follow.rs` | The loop shared by `run` and `follow`: shreds and sealed blocks into the orderer; read-ahead; the digest follower. |
-| `src/start.rs`, `recovery.rs`, `service.rs`, `replay.rs` | The start state (own snapshot or the log's; `locate` also says when a state was refused only for another reducer's, `Unusable`, and `only_fitting` when the app's check refuses it, as imported under another config: `serve` imports again on either, `run` refuses naming it); the budget of re-imports; the service loop; `replay`: the plugins over a range of the log, which it only reads. |
+| `src/start.rs`, `recovery.rs`, `service.rs`, `replay.rs` | The start state (own snapshot or the log's; `locate` takes the app's check of a state against the config, and sets aside where it reads or chooses a state of another reducer's or one the check refuses, `Unusable`: `serve` imports again on either, `run` refuses naming which state and why; `reach`: the last block the log gives a state at); the budget of re-imports; the service loop; `replay`: the plugins over a range of the log, which it only reads. |
 | `src/status.rs`, `metrics.rs`, `serve.rs` | The run's figures, their Prometheus text, the listener. |
 
 ## Invariants

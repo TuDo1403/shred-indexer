@@ -517,6 +517,7 @@ async fn reimport<E: Engine>(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -536,5 +537,25 @@ mod tests {
         );
         assert_eq!(file_safe("../a/b c"), ".._a_b_c");
         assert_eq!(file_safe(&"x".repeat(300)).len(), 64);
+    }
+
+    /// A dangling symlink at the kept name makes `to.exists()` false and `hard_link` fail, so the copy runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_snapshot_is_copied_whole_where_a_link_cannot_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir(dir.path().to_path_buf());
+        std::fs::write(data.snapshot(), b"state").unwrap();
+        let to = dir.path().join("state.snap.kept");
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &to).unwrap();
+        data.keep_aside_as("kept").unwrap();
+        assert!(!to.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read(&to).unwrap(), b"state");
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["state.snap", "state.snap.kept"]);
     }
 }

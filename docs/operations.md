@@ -84,7 +84,9 @@ it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` an
 since, an address that moved) is refused as another reducer's is: `serve` keeps it as `state.snap.config-changed-<block>`, says
 what differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without
 `--import` refuses it, naming what differs. `backfill --replay` and `risex-audit` do not check: a history may span a config change,
-each anchor right under the contracts it was taken with.
+each anchor right under the contracts it was taken with. A config that changes the tracked list (a token added or removed, a contract
+moved; not a decimals-only change) also makes the writer refuse `log/open.rxl`, written for the old list: seal or remove it before that start
+(section 17, first step).
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
@@ -150,7 +152,7 @@ figures for the two invariant gauges (below) appear after the first periodic sna
 | Path | What | Grows |
 |---|---|---|
 | `state.snap`, `state.snap.lock` | the sealed state, rewritten every 600 blocks (temporary file beside it) | stays about 4 MB at the measured size |
-| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>`, `state.snap.config-changed-<block>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), that another reducer wrote, or that was imported under another config (`<block>` is the state's); a link, or a copy where a link cannot be made, and one already kept stays | one for each stop, re-import or config change; delete one when you no longer need it |
+| `state.snap.stopped-<block>`, `state.snap.written-by-<reducer>`, `state.snap.config-changed-<block>` | `serve` keeps the snapshot aside before it imports again: of a state that stopped on a cause at `<block>` (a re-import), that another reducer wrote, or that was imported under another config (`<block>` is the block of the state refused, the log's when the log was ahead of `state.snap`; the file kept is `state.snap` as it was, older, or nothing when absent); a link, or a copy where a link cannot be made, and one already kept stays | one for each stop, re-import or config change; delete one when you no longer need it |
 | `recovery.json` | `serve`: when it imported again after a stop, so that a restart finds a spent budget (`RECOVERY__REIMPORTS_PER_DAY` in 24 hours) spent; written before an import begins | rewritten at each re-import |
 | `out/report.json` | `run` only (`serve` writes none: its figures are in the log and `/metrics`): the report, the JSON printed at exit; after a run that ended in an error, `{"error": "..."}` | rewritten at each end |
 | `out/errors.jsonl`, `out/inexact.jsonl` | reducer errors and inexact marks of the sealed side | with errors |
@@ -355,7 +357,7 @@ its undecodable logs and its own upgrade stop nothing (`Emitters::ours`). To fol
 regenerate the ABI (`scripts/sync-abi.sh`), the layout (`scripts/sync-layout.sh <contracts> ["<tag> (<short hash>)"]`)
 and the roots (`scripts/sync-roots.sh`) from the new contracts; add the version, from its first block, to
 `config/versions.toml`; update the config's addresses if they moved (a state imported under the old ones is refused, section 2: the
-next `serve` start imports again, `run` needs `--import`); rebuild the image; bootstrap a snapshot at
+next `serve` start imports again, `run` needs `--import`; the writer refuses `log/open.rxl`, written for the old tracked list: seal or remove it first, section 17); rebuild the image; bootstrap a snapshot at
 the upgrade block with the new files; start from it. `docs/audit/2026-11-contract-mirror.md` has the mirror's
 procedure. The reducer follows one contracts version at a time (`CONTRACTS_TAG`, shown in `build_info`).
 
@@ -532,8 +534,8 @@ moving and the service goes on answering from what is on disk.
 tracked for its `Transfer` logs, which are the manager's TVL). The reducer now holds the manager's balance of each token and the keeper's
 policy, so the state revision changed: a snapshot of the old release is kept aside and the chain's state imported again (section 2).
 
-- **Seal or remove the live log's open segment before the first start.** `log/open.rxl` was written for the old tracked list, and the
-  writer refuses it (`LogError::Meta`). Either stop the old release right after it sealed a segment (every 1,000 blocks), or stop it and
+- **Seal or remove the live log's open segment before the first start** of this release, and of any later one that changes the tracked
+  list (a token added or removed, a contract moved). `log/open.rxl` was written for the old tracked list, and the writer refuses it (`LogError::Meta`). Either stop the old release right after it sealed a segment (every 1,000 blocks), or stop it and
   remove `log/open.rxl`: its blocks, at most 1,000, become a gap that `shred-indexer backfill` fills with the new list.
 - **Logs recorded before this release hold no keeper or token logs.** A backfill that writes the new list behind an anchor imported
   before it (mixed lists) leaves the manager's balance stale, and a history replay across that boundary fails with
@@ -541,8 +543,8 @@ policy, so the state revision changed: a snapshot of the old release is kept asi
   after the first block of the new list.
 - **A collateral token listed on chain needs a config release first**: its decimals (`[tokens]`) and balance slot (`[token_balances]`)
   are configuration, and a state follows only the tokens its import was made with. The release makes the next start import again
-  under it: `serve` finds the state is not the config's, keeps it as `state.snap.config-changed-<block>` and imports; `run` needs
-  `--import`. A token listed on chain before the release stops the run with `UnknownTokenDecimals`.
+  under it (after the first step above: the token is a tracked emitter, so the writer refuses the open segment): `serve` finds the state is not
+  the config's, keeps it as `state.snap.config-changed-<block>` and imports; `run` needs `--import`. A token listed on chain before the release stops the run with `UnknownTokenDecimals`.
 
 **After a release, history snapshots are stale until `risex-audit history snapshots --log <dir>` rewrites them, with `serve` stopped: it is refused while the live run holds the log directory's lock (`log/LOCK`), and for a `--log` that is no log (it does not exist, or holds neither `segments/` nor `open.rxl`).** A history snapshot
 belongs to the reducer build that wrote it, so until then a state query replays from its range's anchor (slow, not wrong).

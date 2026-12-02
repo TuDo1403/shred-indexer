@@ -9,11 +9,12 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 
 # After a test ends nextest waits this long for its output pipes to close, and reports "leaky" if they do not (the test
 # still passes). The default is 100 ms. Under load the flag came about once a run, on a different test each time and
-# also on `risex-audit index::history` tests that are pure functions; both reviewers of round 16 read that crate and
-# found no test that holds a thread, process, pipe or lock past its end (the only children are `Command::output()`,
-# which waits), so it is a slow teardown, not a leak. 8 runs of `-p risex-audit` at a load of 18: one flag at 100 ms
-# (`a_state_with_no_account_has_no_user_to_draw`), none at 1 s. A test that does hold a pipe never closes it, so a
-# longer wait still finds it, and a test that does not leak pays nothing for it.
+# also on `risex-audit index::history` tests that are pure functions. By reading, no test in `risex-audit` holds a
+# thread, process, pipe or lock past its end (the only children are `Command::output()`, which waits). 8 runs of
+# `-p risex-audit` at a load of 18: one flag at 100 ms (`a_state_with_no_account_has_no_user_to_draw`), none at 1 s.
+# The cause is not established: a slow teardown fits, and so does a pipe inherited through a concurrent fork, which a
+# longer wait only narrows. The cost: a test that leaves a child alive for under 1 s now goes unflagged. A clean test
+# pays nothing for the longer wait.
 leak-timeout = "1s"
 
 # 856, 1,083, 1,044, 648 and -: the slowest test of the suite, about 1.7 times under 1,800 s.

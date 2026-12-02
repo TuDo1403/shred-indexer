@@ -154,6 +154,22 @@ fn log_stat_of_a_stray_name_alone_counts_nothing() {
     assert_eq!(report.misnamed, [segments.join("026946853-26946952.rxl")]);
 }
 
+/// The open segment of a log that cannot be looked at is an error naming it, as a sealed segment's is, and not "no
+/// open segment".
+#[test]
+fn log_stat_of_an_open_segment_that_cannot_be_looked_at_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("segments")).unwrap();
+    let open = dir.path().join("open.rxl");
+    // A link to itself: looking at it fails with ELOOP, which is not "not found".
+    std::os::unix::fs::symlink(&open, &open).unwrap();
+    let error = stat(&StatArgs {
+        log: dir.path().to_path_buf(),
+    })
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("open.rxl"), "{error:#}");
+}
+
 /// A log with an open file and no `segments` directory has no sealed segment, as `Reader::open` reads it.
 #[test]
 fn log_stat_of_a_log_without_a_segments_directory_counts_the_open_file() {

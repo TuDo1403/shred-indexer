@@ -178,9 +178,14 @@ pub fn stat(args: &StatArgs) -> eyre::Result<StatReport> {
             .wrap_err_with(|| format!("reading {}", path.display()))?
             .len();
     }
-    if let Ok(open) = std::fs::metadata(args.log.join(rise_log::OPEN_FILE)) {
-        report.open_segment = true;
-        report.bytes += open.len();
+    let open = args.log.join(rise_log::OPEN_FILE);
+    match std::fs::metadata(&open) {
+        Ok(meta) => {
+            report.open_segment = true;
+            report.bytes += meta.len();
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).wrap_err_with(|| format!("reading {}", open.display())),
     }
     let began = Instant::now();
     for &(first, last) in &report.coverage {

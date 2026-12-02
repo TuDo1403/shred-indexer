@@ -119,3 +119,26 @@ pub use check::{CheckReport, Totals, check};
 pub use history::{Difference, HistoryReport, history, print_history};
 pub use stat::{CoverageRow, StatReport, TableRow, stat};
 pub use tx::{TxFound, TxReport, tx};
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use clap::Subcommand;
+
+    use super::{IndexCommand, check::BUSIEST};
+
+    /// The help says how many of the busiest accounts `--accounts` compares first, and the figure is `BUSIEST`'s: the
+    /// constant stays its one owner.
+    #[test]
+    fn the_help_gives_the_busiest_accounts_the_check_takes_first() {
+        let help = IndexCommand::augment_subcommands(clap::Command::new("index"))
+            .find_subcommand("check")
+            .unwrap()
+            .clone()
+            .render_long_help()
+            .to_string();
+        // Words only: clap wraps the help wherever the width ends.
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(help.contains(&format!("the {BUSIEST} busiest")), "{help}");
+    }
+}

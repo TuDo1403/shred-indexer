@@ -17,6 +17,10 @@ use serde::Serialize;
 
 use super::{CheckArgs, open};
 
+/// How many of the busiest accounts `--accounts` takes first, before the rest are drawn at random: the figure the
+/// flag's help gives.
+pub(super) const BUSIEST: usize = 20;
+
 /// Entry counts of the tables a scan can predict.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Totals {
@@ -319,7 +323,7 @@ pub fn check(args: &CheckArgs) -> eyre::Result<CheckReport> {
     users.sort_unstable_by_key(|u| (std::cmp::Reverse(u.1), u.0));
     let mut sample: Vec<u32> = users
         .iter()
-        .take(20.min(args.accounts))
+        .take(BUSIEST.min(args.accounts))
         .map(|u| u.0)
         .collect();
     while sample.len() < args.accounts.min(users.len()) {

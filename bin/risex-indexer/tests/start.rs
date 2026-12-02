@@ -412,7 +412,14 @@ fn a_snapshot_of_another_config_beside_a_damaged_log_fails_naming_the_log() {
     let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
     let error = locate(Some(&own), Some(log.path()), &listed).unwrap_err();
     assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
-    assert!(format!("{error:#}").contains("the log:"), "{error:#}");
+    // The message leads with the snapshot set aside and why, then the log.
+    let message = format!("{error:#}");
+    assert!(
+        message.starts_with("the indexer's own snapshot cannot be used")
+            && message.find(&DAI.to_string()) < message.find("the log:"),
+        "{message}"
+    );
+    assert!(message.contains("the log:"), "{message}");
 }
 
 /// A snapshot of another config is not held, so it is not what the choice is made between: the history that fits is
@@ -501,6 +508,10 @@ fn run_refuses_a_state_leading_with_the_state_and_names_import() {
     assert!(message.contains(&DAI.to_string()), "{message}");
     assert!(
         import < message.find("risex-audit bootstrap").expect(&message),
+        "{message}"
+    );
+    assert!(
+        message.find(&DAI.to_string()).unwrap() < import,
         "{message}"
     );
     assert!(!message.contains("nothing to start from"), "{message}");

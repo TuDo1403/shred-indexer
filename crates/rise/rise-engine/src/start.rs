@@ -196,6 +196,11 @@ fn read_own<D: Dapp>(
 /// process runs under, and says what differs. It is for a live start: a history or an audit that spans a config change
 /// does not ask it.
 ///
+/// [`find_start`] with the app's check, and when there is no state to start from, whether a state was refused: that
+/// is no damage, and a person has nothing to look at. `fits` is the app's check of a state against the config this
+/// process runs under, and says what differs. It is for a live start: a history or an audit that spans a config change
+/// does not ask it.
+///
 /// A state of another reducer's, and one `fits` refuses, are set aside in the same places: the own snapshot when it is
 /// read, and the state history gives when it is chosen. A snapshot set aside is not held: history is not offered it,
 /// it is not registered as an anchor, and the choice is made without it. So a log that cannot give a state still fails
@@ -288,7 +293,15 @@ pub fn locate<D: Dapp>(
             replayed: at.replayed,
         }
     } else if let Some(why) = failed {
-        bail!(nothing_to_start_from(&format!(" (the log: {why})"), import))
+        let why = format!(" (the log: {why})");
+        match &other {
+            Some(refused) => bail!(
+                "{} cannot be used ({refused}) and the event log cannot give a state{why}; import the chain's \
+                 state{import} and give it as --snapshot",
+                which(refused)
+            ),
+            None => bail!(nothing_to_start_from(&why, import)),
+        }
     } else {
         return Ok((None, other));
     };
@@ -302,20 +315,23 @@ pub fn locate<D: Dapp>(
     Ok((Some(start), None))
 }
 
-/// Why a run cannot start from the state it refused, which the error that carries this holds as its cause: which state
-/// it was, and what takes its place: the import `run` has a flag for, or one made apart (`import` as in
-/// [`nothing_to_start_from`]).
-pub fn refused_to_start_from(refused: &Unusable, import: &str) -> String {
+/// Which state `refused` was.
+const fn which(refused: &Unusable) -> &'static str {
     let (Unusable::Reducer { own, .. } | Unusable::Config { own, .. }) = refused;
-    let state = if *own {
+    if *own {
         "the indexer's own snapshot"
     } else {
         "the state the event log reaches"
-    };
-    format!(
-        "{state} cannot be used; `run --import` imports the chain's state in its place, or import it{import} \
-         and give it as --snapshot"
-    )
+    }
+}
+
+/// The error of a run that cannot start from the state it refused, in the order a person reads it: which state cannot
+/// be used, why (the `Unusable`, which the error holds for `downcast_ref`), and `remedy`, what the dapp says to do.
+pub fn refused_to_start_from(refused: Unusable, remedy: &str) -> eyre::Report {
+    let state = format!("{} cannot be used", which(&refused));
+    eyre::Report::msg(remedy.to_owned())
+        .wrap_err(refused)
+        .wrap_err(state)
 }
 
 /// Why a run cannot start: `why` is what the log said, when it said anything, and `import` how the dapp's state is

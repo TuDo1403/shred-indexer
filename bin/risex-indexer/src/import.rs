@@ -45,8 +45,8 @@ pub enum Next {
     Start(Box<Start>),
     /// No state usable on disk (none, or one refused) and `--import` was given: import the chain's state.
     Import,
-    /// No state usable on disk and no `--import`: the run ends with this error. When a state was refused it leads with
-    /// the state and the way out, and holds the [`Unusable`](crate::start::Unusable) as its cause, for `downcast_ref`.
+    /// No state usable on disk and no `--import`: the run ends with this error. When a state was refused it says which
+    /// state, why and the way out, and holds the [`Unusable`](crate::start::Unusable) for `downcast_ref`.
     Fail(eyre::Report),
 }
 
@@ -57,10 +57,7 @@ pub fn start_or_import((found, refused): Located, import: bool) -> Next {
         (Some(start), ..) => Next::Start(Box::new(start)),
         (None, _, true) => Next::Import,
         (None, None, false) => Next::Fail(eyre!(nothing_to_start_from(""))),
-        (None, Some(refused), false) => {
-            let lead = refused_to_start_from(&refused);
-            Next::Fail(eyre::Report::new(refused).wrap_err(lead))
-        }
+        (None, Some(refused), false) => Next::Fail(refused_to_start_from(refused)),
     }
 }
 

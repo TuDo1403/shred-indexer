@@ -23,9 +23,12 @@ pub fn nothing_to_start_from(why: &str) -> String {
     rise_engine::start::nothing_to_start_from(why, IMPORT)
 }
 
-/// [`rise_engine::start::refused_to_start_from`] for RISEx.
-pub fn refused_to_start_from(refused: &Unusable) -> String {
-    rise_engine::start::refused_to_start_from(refused, IMPORT)
+/// [`rise_engine::start::refused_to_start_from`] for RISEx: `run --import` imports the state in its place.
+pub fn refused_to_start_from(refused: Unusable) -> eyre::Report {
+    let remedy = format!(
+        "`run --import` imports the chain's state in its place, or import it{IMPORT} and give it as --snapshot"
+    );
+    rise_engine::start::refused_to_start_from(refused, &remedy)
 }
 
 /// [`rise_engine::start::find_start`] for RISEx. It applies no config check: a live start goes through [`locate`]

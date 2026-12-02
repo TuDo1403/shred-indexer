@@ -9,9 +9,11 @@
 #
 # Compared: every line of every `*.rs` under `crates/` and `bin/`, leading and trailing whitespace stripped,
 # blank lines and `use` statements and `mod name;` declarations left out (whole statements, so a `use` list that `cargo fmt`
-# wraps differently after a move is not a difference). A `mod name {` line is a declaration too, and one bare `}` of the same
-# file is left out for each: a module moved out of an inline block to a file of its own leaves exactly those two lines
-# behind. Lines are counted, not ordered: a moved function passes, a function whose body changed by one token does not.
+# wraps differently after a move is not a difference). A `mod name {` line is a declaration too, and one bare `}` of the
+# same file is left out for each: a module moved out of an inline block to a file of its own leaves exactly those two
+# lines behind. So a declared move may still rename a module (`mod o {` to `mod q {`), unwrap it in the same file or
+# drop its `pub`, as it could with `mod name;`. Lines are counted, not ordered: a moved function passes, a function
+# whose body changed by one token does not.
 set -euo pipefail
 
 # Prints "<file><TAB><normalised line>" for every compared line at <ref>.
@@ -150,6 +152,14 @@ RS
     git commit -qam "refactor: module to a file, and change it"
     expect bad "a module moved to a file with one token changed"
     grep -q 'x = 99' "$dir/out.txt" || { echo "self-test: the output does not print the changed line" >&2; failed=1; }
+
+    # The forgiveness is bounded: a module that keeps its opener but loses its closing brace is a change, not a move.
+    git reset -q --hard "$origin"
+    printf 'mod inner {\n    pub fn f() {\n        let x = 1;\n    }\n}\n' >crates/a/src/outer.rs && git add . && git commit -qm "chore: module"
+    base=$(git rev-parse HEAD)
+    printf 'mod inner {\n    pub fn f() {\n        let x = 1;\n    }\n' >crates/a/src/outer.rs && git commit -qam "refactor: drops the closing brace"
+    expect bad "a module that keeps its opener and loses its closing brace"
+    grep -q 'only in base (1 x)' "$dir/out.txt" || { echo "self-test: the output does not name the lost brace" >&2; failed=1; }
 
     # A declared move among other commits: only that commit is checked, and only against its parent.
     git reset -q --hard "$origin"

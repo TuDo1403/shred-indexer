@@ -34,7 +34,10 @@ use tokio::sync::watch;
 use tracing::info;
 use url::Url;
 
-use crate::{Ctx, RunArgs, on_error::OnErrorArg};
+use crate::{
+    on_error::OnErrorArg,
+    run_cmd::{self, Ctx, RunArgs},
+};
 
 /// An environment this build can run in: the name `APP_ENV` takes and the files it selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,7 +328,7 @@ impl Engine for Real {
         // On a task of its own: the import's reads wait synchronously, so the service cannot stop it between
         // two of them. A process told to stop leaves the task behind and ends (see `main`), with nothing
         // written: the snapshot is written whole or not at all, at the end.
-        tokio::spawn(async move { crate::import(&args, &ctx).await })
+        tokio::spawn(async move { run_cmd::import(&args, &ctx).await })
             .await
             .wrap_err("the import task ended")?
     }
@@ -334,7 +337,7 @@ impl Engine for Real {
         let stats = Arc::new(StreamStats::default());
         let status = Arc::new(Status::new(Arc::clone(&stats), CONTRACTS_TAG));
         self.service.attach(Arc::clone(&status));
-        crate::live_run(&self.args, &self.ctx, start, stats, Some(status), signals).await
+        run_cmd::live_run(&self.args, &self.ctx, start, stats, Some(status), signals).await
     }
 }
 

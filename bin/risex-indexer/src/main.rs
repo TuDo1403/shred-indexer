@@ -36,7 +36,7 @@ mod serve_cmd;
 
 use backfill_cmd::{BackfillArgs, backfill};
 use index_cmd::{IndexArgs, index};
-use run_cmd::{Ctx, RunArgs, import, live_run, run};
+use run_cmd::{RunArgs, run};
 
 #[derive(Debug, Parser)]
 #[command(name = "shred-indexer", version, about)]

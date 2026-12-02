@@ -203,6 +203,7 @@ impl<D: Dapp> History<D> {
                     .take(rise_store::HEADER_PREFIX as u64)
                     .read_to_end(&mut prefix)
             });
+        // An error is "no header", which loses nothing: the fill rewrites a snapshot that is not current.
         match read {
             Ok(_) => rise_store::peek_header(&prefix).ok(),
             Err(_) => None,

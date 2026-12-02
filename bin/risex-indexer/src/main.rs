@@ -398,13 +398,9 @@ fn start_metrics(
 
 /// The state a run starts from: the newer of its own snapshot and the log's, or with `--import` and neither,
 /// the chain's own storage.
-async fn starting_state(
-    args: &RunArgs,
-    provider: &RootProvider,
-    emitters: &Emitters,
-) -> eyre::Result<Start> {
+async fn starting_state(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
     // Reads and replays on a blocking thread, before the shred stream starts: an hour of log is a second.
-    let (own, dir) = (args.snapshot.clone(), args.log.clone());
+    let (own, dir) = (args.snapshot.clone(), ctx.paths.log.clone());
     let found = tokio::task::spawn_blocking(move || find_start(own.as_deref(), dir.as_deref()))
         .await
         .wrap_err("choosing the starting state")??;
@@ -419,8 +415,8 @@ async fn starting_state(
                 relayers: args.relayers.as_deref(),
                 versions: &args.versions,
             };
-            let kept = (args.out_snapshot.as_path(), args.log.as_deref());
-            import_at_tip(provider, &args.rpc, emitters, files, kept).await
+            let kept = (ctx.paths.out_snapshot.as_path(), ctx.paths.log.as_deref());
+            import_at_tip(&ctx.node.provider, &args.rpc, &ctx.emitters, files, kept).await
         }
     }
 }
@@ -444,7 +440,8 @@ async fn live_run(
     signals: watch::Receiver<u32>,
 ) -> eyre::Result<Report> {
     let versions = Versions::load(&args.versions, &ctx.emitters)?;
-    let log = args
+    let log = ctx
+        .paths
         .log
         .clone()
         .map(|dir| {
@@ -495,7 +492,7 @@ async fn live_run(
             .with_monitor(monitor)
             .with_plugins(args.plugin.clone())
             .with_partition(args.partition)
-            .with_effects(Some(args.out.clone()))
+            .with_effects(Some(ctx.paths.out.clone()))
             .with_exact(exact),
     );
     let state_changes = if glue.settles_marks() {
@@ -528,6 +525,16 @@ impl RunArgs {
         self.feed.is_some() && !self.risk()
     }
 
+    /// Where the run reads and writes: the one place `--out-snapshot`, `--out` and `--log` are read for the run's
+    /// files. `run` and `serve` both ask.
+    pub(crate) fn paths(&self) -> rise_engine::run::RunPaths {
+        rise_engine::run::RunPaths {
+            out_snapshot: self.out_snapshot.clone(),
+            out: self.out.clone(),
+            log: self.log.clone(),
+        }
+    }
+
     /// What `/healthz` judges by: the defaults, with `--health-shred-silence`. `run` and `serve` both ask.
     pub(crate) fn health_limits(&self) -> HealthLimits {
         HealthLimits {
@@ -544,11 +551,7 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
             name = risex_indexer::plugins::RISK.name
         );
     }
-    let paths = rise_engine::run::RunPaths {
-        out_snapshot: args.out_snapshot.clone(),
-        out: args.out.clone(),
-        log: args.log.clone(),
-    };
+    let paths = args.paths();
     // First, before the start: an import writes `--out-snapshot`, which another run may be writing. Also
     // before the event log's writer opens its segment.
     let _locks = paths.lock()?;
@@ -559,12 +562,12 @@ async fn run(args: RunArgs) -> eyre::Result<ExitCode> {
         orders_manager: contracts.orders_manager,
         perps_manager: contracts.perps_manager,
     };
-    let start = starting_state(&args, &node.provider, &emitters).await?;
     let ctx = Ctx {
         paths,
         emitters,
         node,
     };
+    let start = starting_state(&args, &ctx).await?;
     let stats = Arc::new(StreamStats::default());
     let status = start_metrics(args.metrics, &stats, args.health_limits())?;
     let (readers, listener) = status.unzip();

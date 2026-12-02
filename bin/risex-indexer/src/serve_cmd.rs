@@ -14,7 +14,6 @@ use eyre::{WrapErr, bail};
 use rise_engine::{
     host::BATCH,
     recovery::Policy,
-    run::RunPaths,
     serve::serve_service_on_thread,
     service::{DataDir, Engine, Service},
     status::{HealthLimits, Status},
@@ -326,8 +325,8 @@ impl Engine for Real {
         let provider = self.ctx.node.provider.clone();
         let emitters = self.ctx.emitters.clone();
         let rpc = self.args.rpc.clone();
-        let snapshot = self.args.out_snapshot.clone();
-        let log = self.args.log.clone().unwrap_or_default();
+        let snapshot = self.ctx.paths.out_snapshot.clone();
+        let log = self.ctx.paths.log.clone().unwrap_or_default();
         let versions = self.args.versions.clone();
         // On a task of its own: the import's reads wait synchronously, so the service cannot stop it between
         // two of them. A process told to stop leaves the task behind and ends (see `main`), with nothing
@@ -397,11 +396,7 @@ pub(crate) async fn serve(args: ServeArgs) -> eyre::Result<u8> {
         None => None,
     };
     let signals = crate::signals(None)?;
-    let paths = RunPaths {
-        out_snapshot: data.snapshot(),
-        out: data.out(),
-        log: Some(data.log()),
-    };
+    let paths = run_args.paths();
     // Held for the life of the process, through every run and import it makes.
     let _locks = paths.lock()?;
     // The node may hang: a signal ends the wait, as it ends every other phase.
@@ -623,6 +618,23 @@ mod tests {
         .concat();
         let (s, r) = both(&serve, &run);
         assert_eq!(s, r);
+    }
+
+    /// The files `serve` runs on are the data directory's: its run paths come from the arguments it builds for `run`,
+    /// and equal the layout it names for the service around the run.
+    #[test]
+    fn the_run_paths_are_the_data_directorys() {
+        let Command::Serve(serve) =
+            Cli::try_parse_from(["x", "serve"].into_iter().chain(URLS[..2].iter().copied()))
+                .unwrap()
+                .command
+        else {
+            panic!("not a serve")
+        };
+        let (data, paths) = (serve.data(), serve.run_args().unwrap().paths());
+        assert_eq!(paths.out_snapshot, data.snapshot());
+        assert_eq!(paths.out, data.out());
+        assert_eq!(paths.log, Some(data.log()));
     }
 
     /// The feed is risk's, whichever way risk is on, and nothing else's: `run` and `serve` ask the same question.

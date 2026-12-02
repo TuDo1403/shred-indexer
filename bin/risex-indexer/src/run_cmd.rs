@@ -422,8 +422,8 @@ pub(crate) mod tests {
 
     /// The shipped config and a state imported under it: its nine contracts and exactly its tokens.
     pub(crate) fn mainnet() -> (Emitters, State) {
-        let config =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/mainnet.toml");
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let config = manifest.join("../../config/mainnet.toml");
         let emitters = Emitters::load(&config).unwrap();
         let mut state = State::new(emitters.contracts().unwrap());
         for (token, decimals) in emitters.token_decimals() {

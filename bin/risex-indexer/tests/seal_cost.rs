@@ -152,7 +152,7 @@ async fn the_cost_of_a_seal_on_the_loop() {
         history_every: 0,
         feed_full_every: 0,
         poll: Duration::from_millis(1),
-        sealed_queue: 1_024,
+        sealed_queue: rise_engine::options::DEFAULT_SEALED_QUEUE,
         pending_thread: env("RISEX_PENDING_THREAD").is_some_and(|v| v == "1"),
     };
 

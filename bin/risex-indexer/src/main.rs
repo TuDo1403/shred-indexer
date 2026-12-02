@@ -272,9 +272,6 @@ const CATCH_UP_FETCHES: usize = 16;
 /// How often the next sealed block is asked for while the node does not have it yet.
 const SEALED_POLL: Duration = Duration::from_millis(200);
 
-/// Messages the pending side may send ahead of the sealed side before it waits: sealed blocks, mostly.
-const SEALED_QUEUE: usize = 1_024;
-
 /// A provider for `rpc`, after checking that it serves the chain the config is for, and that config's
 /// contracts.
 async fn provider_of(
@@ -494,7 +491,7 @@ async fn live_run(
         history_every: args.history_every,
         feed_full_every: args.feed_full_every,
         poll: SEALED_POLL,
-        sealed_queue: SEALED_QUEUE,
+        sealed_queue: rise_engine::options::DEFAULT_SEALED_QUEUE,
         pending_thread: true,
     };
     let risk = args.risk();

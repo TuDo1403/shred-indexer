@@ -18,6 +18,7 @@ use alloy::{
 };
 use rise_engine::{
     host::{Host, HostReport},
+    options::DEFAULT_SEALED_QUEUE,
     run::{OnError, RunOptions, RunPaths, run},
 };
 use rise_log::LogHandle;
@@ -30,7 +31,7 @@ use risex_config::{Emitters, Versions};
 use risex_dapp::Risex;
 use risex_indexer::{
     glue::{NodeReads, RisexGlue},
-    monitor::MonitorOptions,
+    monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
     start::{Start, choose_start},
 };
 use risex_risk::{RING_ID, Risk, RiskReport, RiskWorker, Unit};
@@ -133,7 +134,7 @@ pub const fn options() -> RunOptions {
         history_every: 0,
         feed_full_every: 0,
         poll: POLL,
-        sealed_queue: 1_024,
+        sealed_queue: DEFAULT_SEALED_QUEUE,
         pending_thread: false,
     }
 }
@@ -424,8 +425,8 @@ pub const fn monitor_options() -> MonitorOptions {
     MonitorOptions {
         shards: 1,
         wake: true,
-        queue: 1_024,
-        shard_queue: 65_536,
+        queue: MONITOR_QUEUE,
+        shard_queue: SHARD_QUEUE,
         batch: 1,
         out: None,
         hold: None,

@@ -68,6 +68,10 @@ impl OnError {
 /// Sealed blocks between two writes of the sealed state to `RunPaths::out_snapshot` unless the caller says otherwise.
 pub const DEFAULT_SNAPSHOT_EVERY: u64 = 600;
 
+/// Messages the pending side may send ahead of the sealed side before it waits ([`RunOptions::sealed_queue`]) unless
+/// the caller says otherwise: sealed blocks, mostly.
+pub const DEFAULT_SEALED_QUEUE: usize = 1_024;
+
 /// How a run behaves.
 #[derive(Debug, Clone)]
 pub struct RunOptions {

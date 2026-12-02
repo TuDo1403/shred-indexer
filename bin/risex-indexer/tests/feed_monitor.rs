@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{after_tx, risk, start_monitor, units, write_full};
+use common::{after_tx, monitor_options, risk, start_monitor, units, write_full};
 use rise_engine::host::HostReport;
 use rise_feed::{Mirror, ReadError, Reader, Step, frame::Frame, full::full_path};
 use rise_plugin::At;
@@ -23,13 +23,8 @@ fn options(path: &Path, shards: usize, wake: bool) -> MonitorOptions {
     MonitorOptions {
         shards,
         wake,
-        queue: 1_024,
-        shard_queue: 65_536,
-        batch: 1,
-        out: None,
-        hold: None,
-        shard_hold: None,
         feed: Some((path.to_path_buf(), 256 << 20)),
+        ..monitor_options()
     }
 }
 

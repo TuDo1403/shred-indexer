@@ -48,11 +48,7 @@ async fn mainnet_grid_of_market_1_is_read_by_block_hash() {
         .await
         .unwrap()
         .unwrap();
-    let node = RpcNode {
-        provider,
-        orders_manager: emitters.address("orders_manager").unwrap(),
-        perps_manager: emitters.address("perps_manager").unwrap(),
-    };
+    let node = RpcNode::new(provider, &emitters).unwrap();
     let grid = node.book_config(1, block.header.hash).await.unwrap();
     assert_eq!(grid, (1_000_000_000_000, 100_000_000_000_000_000));
 }

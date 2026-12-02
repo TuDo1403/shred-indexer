@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::start_monitor;
+use common::{monitor_options, start_monitor};
 use rise_engine::host::Host;
 use rise_feed::{Entry, Reader, frame::Frame};
 use rise_plugin::At;
@@ -18,15 +18,8 @@ use std::path::Path;
 
 fn options(path: &Path) -> MonitorOptions {
     MonitorOptions {
-        shards: 1,
-        wake: true,
-        queue: 1_024,
-        shard_queue: 65_536,
-        batch: 1,
-        out: None,
-        hold: None,
-        shard_hold: None,
         feed: Some((path.to_path_buf(), 256 << 20)),
+        ..monitor_options()
     }
 }
 

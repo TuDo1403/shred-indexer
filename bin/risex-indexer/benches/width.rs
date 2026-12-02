@@ -17,7 +17,7 @@ use rise_engine::host::Host;
 use rise_plugin::At;
 use rise_source::TxLogs;
 use risex_dapp::Risex;
-use risex_indexer::monitor::MonitorOptions;
+use risex_indexer::monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE};
 use risex_risk::{Risk, RiskWorker, Unit};
 use risex_testkit::{multiplied, replay_state, scale_mark};
 
@@ -53,8 +53,8 @@ fn width(c: &mut Criterion) {
                 let plugins = MonitorOptions {
                     shards,
                     wake: true,
-                    queue: 1_024,
-                    shard_queue: 65_536,
+                    queue: MONITOR_QUEUE,
+                    shard_queue: SHARD_QUEUE,
                     batch: 1,
                     out: None,
                     hold: None,

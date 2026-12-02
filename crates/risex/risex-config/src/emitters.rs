@@ -106,8 +106,9 @@ impl Emitters {
             .map(|(address, _)| *address)
     }
 
-    /// The nine contracts the reducer listens to, by their names in the config. The one lookup by name the
-    /// callers share: a config that lacks one is an error naming it.
+    /// The nine contracts the reducer listens to, by their names in the config: a config that lacks one is an
+    /// error naming it. [`Self::fits`] keeps its own list of the nine names for its messages, tied to this one by
+    /// the test `a_state_imported_under_a_config_fits_it`.
     pub fn contracts(&self) -> Result<Contracts, ConfigError> {
         let address =
             |name: &'static str| self.address(name).ok_or(ConfigError::MissingEmitter(name));

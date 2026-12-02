@@ -11,7 +11,9 @@ use risex_layout::layout::Layout;
 #[test]
 fn a_source_that_cannot_be_read_is_an_error_naming_it_and_not_no_source() {
     // A directory of this test's own under the target directory, removed at the end and before a run that was cut off.
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("layout-source-unreadable");
+    // The process id is in its name so that two runs over one target directory do not remove each other's.
+    let name = format!("layout-source-unreadable-{}", std::process::id());
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(LAYOUT_JSON, dir.join("layout.json")).unwrap();

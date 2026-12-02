@@ -4,7 +4,7 @@
 //!
 //! `RISEX_LOG_DIR=<copy of a log directory> [RISEX_BLOCKS=2000] [RISEX_OUT=<final snapshot>]
 //! [RISEX_EXPECT=<snapshot the final state must equal>] [RISEX_ALTER_EVERY=<n>] [RISEX_PENDING_THREAD=1]
-//! [RISEX_SNAPSHOT_EVERY=<blocks between periodic snapshots, default 600>]
+//! [RISEX_SNAPSHOT_EVERY=<blocks between periodic snapshots, default `run`'s `state.snap` period>]
 //! cargo test --release -p risex-indexer --test seal_cost -- --nocapture`
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -145,7 +145,10 @@ async fn the_cost_of_a_seal_on_the_loop() {
     let options = RunOptions {
         chain_id: at.chain_id,
         on_error: OnError::Continue,
-        snapshot_every: env("RISEX_SNAPSHOT_EVERY").map_or(600, |n| n.parse().unwrap()),
+        snapshot_every: env("RISEX_SNAPSHOT_EVERY")
+            .map_or(rise_engine::options::DEFAULT_SNAPSHOT_EVERY, |n| {
+                n.parse().unwrap()
+            }),
         history_every: 0,
         feed_full_every: 0,
         poll: Duration::from_millis(1),

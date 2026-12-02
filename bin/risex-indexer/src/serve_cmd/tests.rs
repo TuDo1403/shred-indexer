@@ -30,11 +30,12 @@ fn the_engine_of_serve_refuses_a_state_that_is_not_the_configs() {
         args,
         service: std::sync::Arc::new(Service::new("test")),
     };
-    assert_eq!(engine.fits(&state), Ok(()));
+    let fits = engine.fits();
+    assert_eq!(fits(&state), Ok(()));
     let (_, mut listed_since) = mainnet();
     let token = alloy::primitives::Address::repeat_byte(0x71);
     listed_since.set_token_decimals(token, 18);
-    let error = engine.fits(&listed_since).unwrap_err();
+    let error = fits(&listed_since).unwrap_err();
     assert!(error.contains(&token.to_string()), "{error}");
 }
 

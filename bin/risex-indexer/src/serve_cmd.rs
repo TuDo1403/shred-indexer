@@ -323,8 +323,9 @@ impl Engine for Real {
         INDEX_DIR
     }
 
-    fn fits(&self, state: &State) -> Result<(), String> {
-        self.ctx.emitters.fits(state)
+    fn fits(&self) -> impl Fn(&State) -> Result<(), String> + Send + 'static {
+        let emitters = self.ctx.emitters.clone();
+        move |state| emitters.fits(state)
     }
 
     async fn import(&mut self) -> eyre::Result<Start> {

@@ -89,14 +89,29 @@ fn snapshot(path: &Path, number: u64, state: &State) {
     .unwrap();
 }
 
-/// A log directory holding blocks 101 to 120 and the anchor at 100.
-fn history() -> tempfile::TempDir {
+/// A token a config lists and a state may or may not follow.
+const DAI: Address = Address::repeat_byte(0x71);
+
+/// [`state`] as an import under a config that also lists [`DAI`] leaves it.
+fn state_with_dai() -> State {
+    let mut state = state();
+    state.set_token_decimals(DAI, 18);
+    state
+}
+
+/// A log directory holding blocks 101 to 120 and the anchor at 100, a state of `anchor`.
+fn history_from(anchor: &State) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     log(dir.path(), 101, 120);
-    let anchor = dir.path().join("anchor.snap");
-    snapshot(&anchor, 100, &state());
-    add_anchor::<Risex>(dir.path(), &anchor).unwrap();
+    let file = dir.path().join("anchor.snap");
+    snapshot(&file, 100, anchor);
+    add_anchor::<Risex>(dir.path(), &file).unwrap();
     dir
+}
+
+/// A log directory holding blocks 101 to 120 and the anchor at 100.
+fn history() -> tempfile::TempDir {
+    history_from(&state())
 }
 
 /// A log directory holding blocks 101 to 120 in its open segment alone, with the anchor at 100. The writer makes
@@ -308,7 +323,6 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
 /// snapshot or from the log's anchor.
 #[test]
 fn a_state_imported_under_another_config_is_refused_by_run_naming_the_token() {
-    const DAI: Address = Address::repeat_byte(0x71);
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own.snap");
     snapshot(&own, 105, &state());
@@ -367,6 +381,97 @@ fn a_state_imported_with_another_address_is_refused_by_run_naming_the_contract()
         run_start(Some(&own), None, &moved, true),
         Next::Import
     ));
+}
+
+/// Damages the first sealed segment of the log in `dir`.
+fn damage(dir: &Path) {
+    let segment = fs::read_dir(dir.join("segments"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(segment, b"damaged").unwrap();
+}
+
+/// A state of another config is set aside where another reducer's is, before the choice: beside a log that cannot
+/// give a state it is not what stops the start, the log is, and `--import` does not import over it. The same snapshot
+/// under the config it was imported with is taken, as `a_damaged_log_does_not_keep_an_own_snapshot_from_starting`.
+#[test]
+fn a_snapshot_of_another_config_beside_a_damaged_log_fails_naming_the_log() {
+    let log = history();
+    damage(log.path());
+    let own = log.path().join("own.snap");
+    snapshot(&own, 100, &state());
+    assert!(matches!(
+        run_start(Some(&own), Some(log.path()), &imported_config(), false),
+        Next::Start(_)
+    ));
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let error = locate(Some(&own), Some(log.path()), &listed).unwrap_err();
+    assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
+    assert!(format!("{error:#}").contains("the log:"), "{error:#}");
+}
+
+/// A snapshot of another config is not held, so it is not what the choice is made between: the history that fits is
+/// taken though the snapshot is newer, and the snapshot is not registered as an anchor of the log.
+#[test]
+fn a_snapshot_of_another_config_beside_a_history_that_fits_starts_from_the_history() {
+    let log = history();
+    let own = log.path().join("own.snap");
+    snapshot(&own, 130, &state_with_dai());
+    let (found, refused) = locate(Some(&own), Some(log.path()), &imported_config()).unwrap();
+    let start = found.expect("the history fits the config");
+    assert_eq!(
+        (start.header.block, start.from, start.replayed),
+        (120, StartFrom::History, 20)
+    );
+    assert_eq!(start.state, replayed(101, 120));
+    assert_eq!(refused, None);
+    assert_eq!(anchors(log.path()), [100]);
+}
+
+/// The state the log gives is checked when it is chosen. Refused, the start is no state and the refusal: an own
+/// snapshot that fits and is older (outside every range, so that the log is not offered it) is not taken in its place. A refusal made earlier (the own snapshot's, another
+/// reducer's) is the one kept.
+#[test]
+fn a_history_the_config_refuses_is_no_state_and_an_older_snapshot_does_not_replace_it() {
+    let under = imported_config();
+    let log = history_from(&state_with_dai());
+    let own = log.path().join("own.snap");
+    snapshot(&own, 50, &state());
+    let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
+    assert!(found.is_none());
+    let Some(Unusable::Config {
+        block: refused_at,
+        why,
+    }) = refused
+    else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(refused_at, 120);
+    assert!(why.contains(&DAI.to_string()), "{why}");
+
+    // The own snapshot refused first: its refusal stays.
+    snapshot(&own, 50, &state_with_dai());
+    let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
+    assert!(found.is_none());
+    assert!(
+        matches!(refused, Some(Unusable::Config { block: 50, .. })),
+        "{refused:?}"
+    );
+
+    // Another reducer's snapshot is not replaced by the log's refusal either.
+    let b = block(100);
+    let other = "0.1.0+contracts-v0.1.31+state-5";
+    rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
+    let (found, refused) = locate(Some(&own), Some(log.path()), &under).unwrap();
+    assert!(found.is_none());
+    assert!(
+        matches!(&refused, Some(Unusable::Reducer { found, .. }) if found == other),
+        "{refused:?}"
+    );
 }
 
 #[test]

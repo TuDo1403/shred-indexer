@@ -19,7 +19,7 @@ use std::{
 
 use crate::{
     glue::Sound,
-    start::{Start, Unusable, locate, only_fitting},
+    start::{Start, Unusable, locate},
     stopped::Stopped,
 };
 use eyre::WrapErr;
@@ -266,11 +266,12 @@ pub trait Engine {
         ""
     }
 
-    /// Whether `state`, the one a start found on disk, is one this process can run from under its configuration, or
-    /// what differs. A state that is not is imported again, as another reducer's is. A dapp with no configuration to
-    /// compare accepts every state.
-    fn fits(&self, _state: &<Self::Dapp as Dapp>::State) -> Result<(), String> {
-        Ok(())
+    /// The check of a state a start found on disk: whether it is one this process can run from under its configuration,
+    /// or what differs. A state that is not is imported again, as another reducer's is. It is a value the start takes to
+    /// the blocking thread that reads the disk, and not a method of the engine, which does not go there. A dapp with no
+    /// configuration to compare accepts every state.
+    fn fits(&self) -> impl Fn(&<Self::Dapp as Dapp>::State) -> Result<(), String> + Send + 'static {
+        |_| Ok(())
     }
 
     /// The directory in the log directory that is derived data, not state (see [`DataDir::is_empty`]).
@@ -296,15 +297,15 @@ async fn decide<E: Engine>(
 ) -> eyre::Result<(Option<Start<<E::Dapp as Dapp>::State>>, Begin)> {
     let (own, log) = (data.snapshot(), data.log());
     let (labels, import) = (engine.history_labels(), engine.import_hint());
-    let located = {
+    let fits = engine.fits();
+    let (found, unusable) = {
         let (own, log) = (own.clone(), log.clone());
         tokio::task::spawn_blocking(move || {
-            locate::<E::Dapp>(Some(&own), Some(&log), labels, import)
+            locate::<E::Dapp>(Some(&own), Some(&log), labels, import, fits)
         })
         .await
         .wrap_err("choosing the starting state")??
     };
-    let (found, unusable) = only_fitting(located, |state| engine.fits(state));
     let stops = Coverage::load(&log)
         .wrap_err("reading the recorded stops")?
         .stops()

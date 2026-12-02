@@ -40,10 +40,9 @@ pub struct Start<S> {
 }
 
 /// A whole state this run cannot use. It is not damage: the files are whole and a person has nothing to look at;
-/// what the run needs is the state of this build under this config, which an import makes. A start that finds
-/// nothing else knows it: [`locate`] for another reducer's, [`only_fitting`] for one the app's check refuses. A run
-/// that has no `--import` refuses to start naming it (the error holds it for `downcast_ref`), and `serve` imports
-/// again instead.
+/// what the run needs is the state of this build under this config, which an import makes. [`locate`] knows it, for
+/// another reducer's state and for one the app's check refuses, before it chooses. A run that has no `--import` refuses
+/// to start naming it (the error holds it for `downcast_ref`), and `serve` imports again instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unusable {
     /// Another reducer wrote it: a build with another state's meaning cannot read it.
@@ -129,65 +128,75 @@ fn open_history<D: Dapp>(
 /// `labels` are the contracts labels of the log's segments that carry state for `D`: a segment of another label is not
 /// replayed. `import` says how the dapp's state is imported (` with ...`, or empty), for the message that says there is
 /// none.
+///
+/// No state is refused for the config it was imported under: that is [`locate`]'s check, which a live start passes. This
+/// is for a caller that has made the state itself, or means to take whatever is there.
 pub fn find_start<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &'static [&'static str],
     import: &str,
 ) -> eyre::Result<Option<Start<D::State>>> {
-    locate::<D>(own, log, labels, import).map(|(start, _)| start)
+    locate::<D>(own, log, labels, import, |_| Ok(())).map(|(start, _)| start)
 }
 
 /// What [`locate`] found: the state to start from, or why there is none beyond nothing being there.
 pub type Located<S> = (Option<Start<S>>, Option<Unusable>);
 
-/// `located` with the state it chose, when `fits` refuses it, made no state and the refusal: as a state of another
-/// reducer's is, so `serve` and `run` take the one for the other. `fits` is the app's check of a state against the
-/// config this process runs under, and says what differs. It is for a live start: the state `locate` chose is the one
-/// to run from, and a history or an audit that spans a config change does not ask it.
-pub fn only_fitting<S>(
-    located: Located<S>,
-    fits: impl FnOnce(&S) -> Result<(), String>,
-) -> Located<S> {
-    let (Some(start), _) = &located else {
-        return located;
-    };
-    match fits(&start.state) {
-        Ok(()) => located,
-        Err(why) => {
-            let refused = Unusable::Config {
-                block: start.header.block,
-                why,
-            };
-            warn!(block = start.header.block, %refused, "the state chosen to start from cannot be used");
-            (None, Some(refused))
+/// `why` as the refusal of a state by the app's check, said once where it is made.
+fn refused_by_config(block: u64, why: String) -> Unusable {
+    let refused = Unusable::Config { block, why };
+    warn!(block, %refused, "a state imported under another config cannot be used");
+    refused
+}
+
+/// The indexer's own snapshot at `path`, when it reads and `fits` accepts it. One that does not is set aside with a
+/// warning, and `other` holds why when another reducer wrote it or `fits` refuses it. Nothing at `path` is a first
+/// start, not a refusal.
+fn read_own<D: Dapp>(
+    path: &Path,
+    fits: &impl Fn(&D::State) -> Result<(), String>,
+    other: &mut Option<Unusable>,
+) -> Option<(Header, D::State)> {
+    match rise_store::read::<D::State>(path, &D::reducer_version()) {
+        Ok((header, state)) => match fits(&state) {
+            Ok(()) => Some((header, state)),
+            Err(why) => {
+                *other = Some(refused_by_config(header.block, why));
+                None
+            }
+        },
+        Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
+            *other = Unusable::of(&error);
+            None
         }
     }
 }
 
-/// [`find_start`], and when there is no state to start from, whether a state was refused only because another
-/// reducer wrote it: that is no damage, and a person has nothing to look at.
+/// [`find_start`] with the app's check, and when there is no state to start from, whether a state was refused: that
+/// is no damage, and a person has nothing to look at. `fits` is the app's check of a state against the config this
+/// process runs under, and says what differs. It is for a live start: a history or an audit that spans a config change
+/// does not ask it.
+///
+/// A state of another reducer's, and one `fits` refuses, are set aside in the same places: the own snapshot when it is
+/// read, and the state history gives when it is chosen. A snapshot set aside is not held: history is not offered it,
+/// it is not registered as an anchor, and the choice is made without it. So a log that cannot give a state still fails
+/// the start naming the log, and a history that fits is taken though the snapshot was newer. A history that is chosen
+/// and refused is no state and the refusal: an older own snapshot is not taken in its place, a start below the log's
+/// last block being one no path makes. Of several refusals the first is kept.
 pub fn locate<D: Dapp>(
     own: Option<&Path>,
     log: Option<&Path>,
     labels: &'static [&'static str],
     import: &str,
+    fits: impl Fn(&D::State) -> Result<(), String>,
 ) -> eyre::Result<Located<D::State>> {
     let began = Instant::now();
-    // What refused a state because another reducer wrote it, apart from what is damaged.
+    // What refused a state (another reducer wrote it, or the config check), apart from what is damaged.
     let mut other = None;
-    let held = own.and_then(|path| {
-        match rise_store::read::<D::State>(path, &D::reducer_version()) {
-            Ok(found) => Some(found),
-            // A first start has no snapshot of its own yet.
-            Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                warn!(path = %path.display(), %error, "the indexer's own snapshot cannot be read");
-                other = Unusable::of(&error);
-                None
-            }
-        }
-    });
+    let held = own.and_then(|path| read_own::<D>(path, &fits, &mut other));
     let mut failed = None;
     let history = log.and_then(|dir| {
         open_history::<D>(dir, labels).unwrap_or_else(|error| {
@@ -244,6 +253,10 @@ pub fn locate<D: Dapp>(
             replayed: 0,
         }
     } else if let Some(at) = reached {
+        if let Err(why) = fits(&at.state) {
+            let refused = refused_by_config(at.block, why);
+            return Ok((None, other.or(Some(refused))));
+        }
         Start {
             header: Header {
                 schema: SCHEMA_VERSION,
@@ -280,56 +293,4 @@ pub fn nothing_to_start_from(why: &str, import: &str) -> String {
         "nothing to start from: no snapshot of the indexer's own and no state the event log can \
          reach{why}; import the chain's state{import} and give it as --snapshot"
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(block: u64) -> Start<u8> {
-        Start {
-            header: Header {
-                schema: SCHEMA_VERSION,
-                reducer: String::new(),
-                chain_id: 1,
-                block,
-                block_hash: B256::ZERO,
-                timestamp: 0,
-                checksum: B256::ZERO,
-            },
-            state: 7,
-            from: StartFrom::Own,
-            replayed: 0,
-        }
-    }
-
-    #[test]
-    fn a_state_the_check_refuses_is_no_state_and_the_refusal() {
-        let accepted = only_fitting((Some(at(5)), None), |_| Ok(()));
-        assert!(matches!(accepted, (Some(start), None) if start.header.block == 5));
-
-        let refused = only_fitting((Some(at(5)), None), |state| Err(format!("state {state}")));
-        let unusable = Unusable::Config {
-            block: 5,
-            why: "state 7".into(),
-        };
-        assert!(
-            matches!(&refused, (None, Some(why)) if *why == unusable),
-            "{refused:?}"
-        );
-        assert_eq!(unusable.to_string(), "state 7");
-
-        // Nothing chosen: the check is not asked, and a refusal found before it stands.
-        let other = Unusable::Reducer {
-            found: "a".into(),
-            expected: "b".into(),
-        };
-        let none = only_fitting((None::<Start<u8>>, Some(other.clone())), |_| {
-            panic!("asked of no state")
-        });
-        assert!(
-            matches!(&none, (None, Some(why)) if *why == other),
-            "{none:?}"
-        );
-    }
 }

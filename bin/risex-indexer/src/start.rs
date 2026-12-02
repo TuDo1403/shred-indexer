@@ -7,7 +7,6 @@ use risex_dapp::Risex;
 use risex_dapp::history::LABELS;
 use risex_state::state::State;
 
-use rise_engine::start::only_fitting;
 pub use rise_engine::start::{StartFrom, Unusable};
 
 /// The state a RISEx run starts from.
@@ -32,12 +31,11 @@ pub fn find_start(own: Option<&Path>, log: Option<&Path>) -> eyre::Result<Option
 }
 
 /// [`rise_engine::start::locate`] for RISEx, as `run` starts: a state that was not imported under `emitters` (see
-/// [`Emitters::fits`]) is no state to start from, and is refused as another reducer's is.
+/// [`Emitters::fits`]) is set aside where another reducer's is, and is no state to start from.
 pub fn locate(
     own: Option<&Path>,
     log: Option<&Path>,
     emitters: &Emitters,
 ) -> eyre::Result<Located> {
-    let located = rise_engine::start::locate::<Risex>(own, log, LABELS, IMPORT)?;
-    Ok(only_fitting(located, |state| emitters.fits(state)))
+    rise_engine::start::locate::<Risex>(own, log, LABELS, IMPORT, |state| emitters.fits(state))
 }

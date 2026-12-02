@@ -234,8 +234,9 @@ impl Engine for Fixture {
         INDEX_DIR
     }
 
-    fn fits(&self, _: &State) -> Result<(), String> {
-        self.unfit.map_or(Ok(()), |why| Err(why.into()))
+    fn fits(&self) -> impl Fn(&State) -> Result<(), String> + Send + 'static {
+        let unfit = self.unfit;
+        move |_| unfit.map_or(Ok(()), |why| Err(why.into()))
     }
 
     async fn import(&mut self) -> eyre::Result<Start> {

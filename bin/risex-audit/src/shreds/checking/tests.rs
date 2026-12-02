@@ -153,6 +153,23 @@ fn a_complete_last_frame_that_is_not_json_fails() {
     assert!(report.failed());
 }
 
+/// `check` reads the file by line: a shred frame the recorder wrote with a newline between its tokens is two lines
+/// that are not JSON and no shred, and the one that ends with a newline is followed by a blank line that is not JSON.
+/// `record` counts the same lines (`tests/shreds_record.rs`).
+#[test]
+fn a_frame_holding_a_newline_is_read_by_line() {
+    let i = inputs();
+    let (slot, word) = alice_balance(&i.0, &i.1);
+    let whole = frame(&[(slot, word)], 101, 0);
+    let (head, tail) = whole.split_at(whole.find("\"result\"").unwrap());
+    let mut c = checker(&i);
+    assert!(!apply_frames(&mut c, &format!("{head}\n{tail}\n"), (101, 0)).unwrap());
+    assert_eq!(c.finish().0.unparsed, 2);
+    let mut c = checker(&i);
+    assert!(apply_frames(&mut c, &format!("{whole}\n\n"), (101, 0)).unwrap());
+    assert_eq!(c.finish().0.unparsed, 1);
+}
+
 /// A malformed event of a contract of ours is a finding however many other contracts' logs that do not decode
 /// follow it: the reducer's rows of them hold only the last thousand, and a mainnet block has more.
 #[test]

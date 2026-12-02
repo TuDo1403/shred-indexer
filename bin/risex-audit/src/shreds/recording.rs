@@ -63,15 +63,19 @@ pub struct RecordReport {
     pub first_whole_block: Option<u64>,
     /// The last `(block, shred)` seen.
     pub last: Option<(u64, u32)>,
-    /// Frames that are JSON with a `params.result` that does not read as a shred. They are written all the same, and
+    /// Lines of the recording that are not JSON, as `check` counts them: a text frame that is not JSON is one, and a
+    /// frame that holds a newline (JSON allows one between tokens) is several, each a piece `check` cannot read.
+    /// They are written all the same, and `check` refuses a recording that holds one.
+    pub unparsed: u64,
+    /// Lines that are JSON with a `params.result` that does not read as a shred. They are written all the same, and
     /// `check` refuses a recording that holds one.
     pub unreadable: u64,
 }
 
 impl RecordReport {
-    /// Whether the command exits non-zero: the recording ended before `--seconds`, or holds a frame `check` refuses.
+    /// Whether the command exits non-zero: the recording ended before `--seconds`, or holds a line `check` refuses.
     pub fn failed(&self) -> bool {
-        self.ended != Ended::Seconds || self.unreadable != 0
+        self.ended != Ended::Seconds || self.unparsed != 0 || self.unreadable != 0
     }
 }
 
@@ -99,8 +103,11 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
         ended: Ended::Seconds,
         first_whole_block: None,
         last: None,
+        unparsed: 0,
         unreadable: 0,
     };
+    // What a frame is written as: the frame and a newline, so that it is classified as `check` reads the file.
+    let mut written = String::new();
     // Why it ended before `--seconds`, for the line on stderr.
     let mut early = None;
     let start = Instant::now();
@@ -134,19 +141,28 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
         };
         let Message::Text(text) = msg else { continue };
         last_text = Instant::now();
-        // The frame as `check` reads it: a frame with no position is written all the same.
-        match classify(&text) {
-            Line::Shred(shred) => {
-                let at = (shred.block_number, shred.shred_idx);
-                if at.1 == 0 && report.first_whole_block.is_none() {
-                    report.first_whole_block = Some(at.0);
+        written.clear();
+        written.push_str(&text);
+        written.push('\n');
+        // Each line of what is written, as `check` reads the file (`str::lines`), not the frame whole: a newline
+        // inside the frame splits it, and a frame that ends with one is followed by a blank line. Every line ends
+        // with a newline, so `check`'s exemption of a last line cut short by a stopped recorder never applies. The
+        // frame is written as it arrived, all the same.
+        for line in written.lines() {
+            match classify(line) {
+                Line::Shred(shred) => {
+                    let at = (shred.block_number, shred.shred_idx);
+                    if at.1 == 0 && report.first_whole_block.is_none() {
+                        report.first_whole_block = Some(at.0);
+                    }
+                    report.last = Some(at);
                 }
-                report.last = Some(at);
+                Line::NotJson => report.unparsed += 1,
+                Line::Unreadable(_) => report.unreadable += 1,
+                Line::Skip => {}
             }
-            Line::Unreadable(_) => report.unreadable += 1,
-            Line::Skip | Line::NotJson => {}
         }
-        writeln!(file, "{text}")?;
+        file.write_all(written.as_bytes())?;
         report.frames += 1;
         report.bytes += text.len() as u64;
     }
@@ -158,10 +174,11 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
             report.seconds, args.seconds
         );
     }
-    if report.unreadable != 0 {
+    if report.unparsed != 0 || report.unreadable != 0 {
         eprintln!(
-            "shreds record: {} frame(s) did not read as a shred (`shreds check` refuses a recording that holds one)",
-            report.unreadable
+            "shreds record: {} line(s) not JSON and {} line(s) that did not read as a shred \
+             (`shreds check` refuses a recording that holds either)",
+            report.unparsed, report.unreadable
         );
     }
     Ok(report)

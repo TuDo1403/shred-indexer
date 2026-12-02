@@ -162,11 +162,64 @@ fn a_frame_that_does_not_read_as_a_shred_is_counted_and_exits_1() {
     assert_eq!(run.report["unreadable"], 1);
     assert_eq!(run.report["first_whole_block"], serde_json::Value::Null);
     assert!(
-        run.stderr.contains("1 frame(s) did not read as a shred"),
+        run.stderr
+            .contains("1 line(s) that did not read as a shred"),
         "{}",
         run.stderr
     );
     assert_eq!(run.frames, format!("{UNREADABLE}\n"));
+}
+
+/// Sends `frame` once and then holds the connection, and runs `record` for a second against it.
+fn record_one(frame: &str) -> Run {
+    let frame = frame.to_owned();
+    record(1, move |mut ws| {
+        ws.send(Message::text(frame)).unwrap();
+        while ws.read().is_ok() {}
+    })
+}
+
+/// A text frame that is not JSON is written all the same, and counted as `check` counts it (`unparsed`): `check`
+/// refuses a recording that holds one, so the command exits 1 though it lasted to `--seconds`.
+#[test]
+fn a_text_frame_that_is_not_json_is_counted_and_exits_1() {
+    let run = record_one("ping");
+    assert_eq!(run.code, Some(1), "{}", run.report);
+    assert_eq!(run.report["ended"], "seconds");
+    assert_eq!(run.report["unparsed"], 1);
+    assert_eq!(run.report["unreadable"], 0);
+    assert!(run.stderr.contains("1 line(s) not JSON"), "{}", run.stderr);
+    assert_eq!(run.frames, "ping\n");
+}
+
+/// JSON allows a newline between tokens, so a shred frame may hold one. It is written as it arrived, and `check` reads
+/// the file by line: each piece is a line that is not JSON and there is no shred. The recorder reports what `check`
+/// reads, not what the stream does, so the shred is not counted as recorded.
+#[test]
+fn a_shred_frame_with_a_newline_between_its_tokens_is_counted_as_check_reads_it() {
+    let (head, tail) = FRAME.split_at(FRAME.find("\"result\"").unwrap());
+    let split = format!("{head}\n{tail}");
+    let run = record_one(&split);
+    assert_eq!(run.code, Some(1), "{}", run.report);
+    assert_eq!(run.report["frames"], 1);
+    assert_eq!(run.report["unparsed"], 2);
+    assert_eq!(run.report["first_whole_block"], serde_json::Value::Null);
+    assert_eq!(run.report["last"], serde_json::Value::Null);
+    assert_eq!(run.frames, format!("{split}\n"));
+}
+
+/// The newline the recorder writes after a frame is one more than the frame's own: a frame that ends with one is
+/// followed by a blank line, which `check` counts as a line that is not JSON. The shred in it is read.
+#[test]
+fn a_shred_frame_ending_with_a_newline_is_followed_by_a_blank_line_that_is_counted() {
+    let run = record_one(concat!(
+        r#"{"params":{"result":{"blockNumber":1,"blockTimestamp":2,"shredIdx":0}}}"#,
+        "\n"
+    ));
+    assert_eq!(run.code, Some(1), "{}", run.report);
+    assert_eq!(run.report["unparsed"], 1);
+    assert_eq!(run.report["first_whole_block"], 1);
+    assert_eq!(run.frames, format!("{FRAME}\n\n"));
 }
 
 /// A stream that sends nothing is silent only once the recorder's `SILENCE` has passed: before `--seconds` is up it

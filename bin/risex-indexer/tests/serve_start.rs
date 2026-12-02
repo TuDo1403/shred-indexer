@@ -214,6 +214,9 @@ struct Fixture {
     logs: Arc<Mutex<Vec<Option<rise_log::LogStats>>>>,
     /// Told to stop after this many runs have ended: a test that parks does not send the signal itself.
     signal: watch::Sender<u32>,
+    /// The service the loop reports to, and the phases it was in when each import began.
+    service: Arc<Service>,
+    phases: Arc<Mutex<Vec<ServicePhase>>>,
     /// Why the engine refuses every state found on disk, as an engine whose config is not the one the state was
     /// imported under does; `None` accepts them all.
     unfit: Option<&'static str>,
@@ -242,6 +245,7 @@ impl Engine for Fixture {
             self.import_at[0]
         };
         self.imports.lock().unwrap().push(block);
+        self.phases.lock().unwrap().push(self.service.phase());
         let at = ImportAt {
             chain_id: 4153,
             block,
@@ -317,6 +321,7 @@ impl Engine for Fixture {
 }
 
 struct Run {
+    phases: Arc<Mutex<Vec<ServicePhase>>>,
     data: DataDir,
     service: Arc<Service>,
     imports: Arc<Mutex<Vec<u64>>>,
@@ -370,6 +375,7 @@ async fn start_refusing(
     let (signal, signals) = watch::channel(0u32);
     let service = Arc::new(Service::default());
     let run = Run {
+        phases: Arc::default(),
         data: DataDir(data.to_owned()),
         service: Arc::clone(&service),
         imports: Arc::default(),
@@ -384,6 +390,8 @@ async fn start_refusing(
         runs: Arc::clone(&run.runs),
         logs: Arc::clone(&run.logs),
         signal: signal.clone(),
+        service: Arc::clone(&service),
+        phases: Arc::clone(&run.phases),
         unfit,
     };
     // A parked service is looked at, then told to stop.
@@ -827,7 +835,8 @@ async fn a_revision_5_snapshot_is_refused_and_serve_reimports() {
 
 /// A state imported under another config (the engine's check refuses it) is not run from: `serve` keeps its snapshot
 /// aside under a name that says why and holds its block, imports the chain's state again, whatever the setting of the
-/// re-import after a stop, and spends none of that budget. A second change keeps its own copy beside the first.
+/// re-import after a stop, and spends none of that budget; the check's reason is what the service reports while it
+/// imports. A second change keeps its own copy beside the first.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_state_of_another_config_is_kept_aside_and_serve_imports_again() {
     const WHY: &str = "token 0x7171 is in the config's [tokens] and the state does not follow it";
@@ -843,19 +852,42 @@ async fn a_state_of_another_config_is_kept_aside_and_serve_imports_again() {
     assert_eq!(code, 0);
     assert_eq!(*second.imports.lock().unwrap(), [START + 4]);
     assert_eq!(*second.runs.lock().unwrap(), [START + 4]);
-    let kept = dir
-        .path()
-        .join(format!("state.snap.config-changed-{}", START + 3));
-    assert!(kept.exists(), "the refused snapshot is kept aside");
+    // What the service said while it imported: why.
+    assert_eq!(
+        *second.phases.lock().unwrap(),
+        [ServicePhase::Importing {
+            reimport: Some(WHY.into())
+        }]
+    );
+    let kept = |block: u64| {
+        dir.path()
+            .join(format!("state.snap.config-changed-{block}"))
+    };
+    assert!(
+        kept(START + 3).exists(),
+        "the refused snapshot is kept aside"
+    );
     assert!(!dir.path().join("recovery.json").exists());
 
     // The kept copy is the state refused: block 103, not the import that replaced it.
-    let (header, _) =
-        rise_store::read::<risex_state::state::State>(&kept, &risex_state::reducer_version())
-            .unwrap();
-    assert_eq!(header.block, START + 3);
+    let read = |path: &Path| {
+        rise_store::read::<risex_state::state::State>(path, &risex_state::reducer_version())
+            .unwrap()
+            .0
+            .block
+    };
+    assert_eq!(read(&kept(START + 3)), START + 3);
+
+    // A second change, at the block the second start ended at: its own copy, beside the first.
+    let later = (START + 6, B256::repeat_byte(7));
+    let (code, third) =
+        start_refusing(dir.path(), blocks(8), vec![later], OFF, Some(WHY), |_| {}).await;
+    assert_eq!(code, 0);
+    assert_eq!(*third.imports.lock().unwrap(), [START + 6]);
+    assert_eq!(read(&kept(START + 5)), START + 5);
+    assert_eq!(read(&kept(START + 3)), START + 3);
 
     // Under a config the state fits, the restart resumes and imports nothing.
-    let (_, third) = start_of(dir.path(), blocks(6), past, OFF, |_| {}).await;
-    assert!(third.imports.lock().unwrap().is_empty());
+    let (_, fourth) = start_of(dir.path(), blocks(8), later, OFF, |_| {}).await;
+    assert!(fourth.imports.lock().unwrap().is_empty());
 }

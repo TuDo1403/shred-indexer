@@ -2,7 +2,41 @@
 
 use clap::{CommandFactory, Parser};
 
-use crate::{Cli, Command};
+use crate::{
+    Cli, Command,
+    run_cmd::tests::{mainnet, offline},
+};
+
+/// `serve`'s engine judges a state by the config it runs under (`Emitters::fits`), and not by the trait's default,
+/// which accepts every state.
+#[test]
+fn the_engine_of_serve_refuses_a_state_that_is_not_the_configs() {
+    use rise_engine::service::{Engine, Service};
+    let Command::Serve(serve) = Cli::try_parse_from([
+        "x",
+        "serve",
+        "--rpc-http-url=http://127.0.0.1:1",
+        "--rpc-ws-url=ws://127.0.0.1:1",
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!("not `serve`")
+    };
+    let args = serve.run_args().unwrap();
+    let (emitters, state) = mainnet();
+    let engine = super::Real {
+        ctx: offline(&args, emitters),
+        args,
+        service: std::sync::Arc::new(Service::new("test")),
+    };
+    assert_eq!(engine.fits(&state), Ok(()));
+    let (_, mut listed_since) = mainnet();
+    let token = alloy::primitives::Address::repeat_byte(0x71);
+    listed_since.set_token_decimals(token, 18);
+    let error = engine.fits(&listed_since).unwrap_err();
+    assert!(error.contains(&token.to_string()), "{error}");
+}
 
 /// `serve`'s and `run`'s arguments from these command lines: serve's are flags here, not variables, since
 /// both go through the same argument and a test that set the environment would race the others.

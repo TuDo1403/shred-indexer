@@ -127,7 +127,7 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
             Err(_) => {
                 if wait == silence {
                     report.ended = Ended::Silent;
-                    early = Some(format!("nothing for {silence:?}"));
+                    early = Some(format!("nothing for {} s", silence.as_secs_f64()));
                 }
                 break;
             }

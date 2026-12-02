@@ -290,8 +290,9 @@ pub fn log_config(dir: &Path) -> rise_log::WriterConfig {
             contracts: "v0.1.30".into(),
             tracked: vec![CM, PM],
         },
-        segment_blocks: 1_000,
-        queue: 600,
+        segment_blocks: rise_log::DEFAULT_SEGMENT_BLOCKS,
+        queue: rise_log::DEFAULT_QUEUE_BLOCKS,
+        // Not `DEFAULT_LEVEL`: a test writes a few blocks and wants them quickly.
         level: 3,
     }
 }

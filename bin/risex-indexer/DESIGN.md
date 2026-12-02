@@ -23,23 +23,23 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 |---|---|
 | `src/main.rs`, `run_cmd.rs` | The clap surface, signals, the shred stream and `follow`; `run`'s flags, its start state and context, and the live run `serve` calls too, which reads the sealed queue's figure (`rise-engine`'s `DEFAULT_SEALED_QUEUE`, 1,024); `on_error.rs` (`--on-error`'s argument); `backfill.rs` (and `backfill_cmd.rs`), `scan.rs`, `api.rs`, `replay_cmd.rs`, `index_cmd.rs` are one command each; `lib.rs` is the modules the tests and the benches use |
 | `src/serve_cmd.rs`, `companions.rs` | `serve`'s settings and its refusal of an unknown variable; the index builder thread and history task beside the run, which cannot end the process. The task looks every 500 ms, by a few stats that list nothing, for an index that is a store and a log the writer has opened (`rise_log::is_log`; a directory that cannot be looked at is let through to the open), then opens the log: `503 starting` ends when the open does (0.9 s for a log of 19,000 one-block segments beside a small index; the index's open adds its own cost: what a builder's pass adds is measured, and its log is capped (`docs/audit/2026-11-index-store.md`, section 10), what grows with the index is not measured). A failed open reads the heads up to the damaged one (at most 406 to 429 ms on that log) and waits 0.5 s, doubling to 60 s: on those figures about 0.7 % of a core while the damage stands |
-| `src/glue.rs`, `start.rs`, `block_causes.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes`, the settling of marks from the node, `RisexReport`; the start functions bound to RISEx's reducer and log labels; the two causes a block shows alone, which `backfill --replay` shares (`block_causes.rs`) |
+| `src/glue.rs`, `start.rs`, `block_causes.rs` | `RisexGlue`, the engine's `Glue` for RISEx: `causes`, the settling of marks from the node, `RisexReport`; the start functions bound to RISEx's reducer, log labels and config; the two causes a block shows alone, which `backfill --replay` shares (`block_causes.rs`) |
 | `src/plugins.rs`, `monitor.rs` | The table `--plugin` takes, one row each (its options and build; `airdrop` is `replay_only`); the monitor's settings (`MONITOR_QUEUE` 1,024, `SHARD_QUEUE` 65,536) |
 | `src/import.rs`, `storage.rs`, `node.rs`, `reads.rs`, `grid.rs` | `run --import`; the words a mark needs, read at a block's hash; the node over RPC; the bounded retry of those reads; `confirm_grid` |
 
 ## Start, import and stop
 
-- **The start state** (`choose_start`, before the stream): the own snapshot (an unreadable one is set aside with a warning)
-  or the log's history; the snapshot wins a tie, as it costs no replay. With neither, a run fails naming `risex-audit
-  bootstrap`, or with `--import` imports the chain's state at the newest block.
+- **The start state** (`locate`, before the stream): the own snapshot (an unreadable one is set aside with a warning)
+  or the log's history; the snapshot wins a tie, as it costs no replay. With neither, or with one that is another
+  reducer's or imported under another config (`Emitters::fits`), a run fails saying why, or with `--import` imports.
 - **An import is off unless asked**: it is minutes of reads, and a mistyped `--log` must not become one. It happens only when
   nothing was found, never over a log that exists and cannot be read; it needs `--layout` and `--roots` (`--relayers` gives
   the fee-tier addresses storage cannot list). It takes the file locks first, refuses a market imported without its book and a
   chain whose proxies of ours (a token is not one) run an unlisted implementation, then writes `--out-snapshot` and
   starts from it, so a crash during catch-up does not import again.
-- **A snapshot of another build counts as nothing on disk**: with `--import` and no readable log it is replaced, so a
-  deployment starts itself across upgrades, at the cost of a re-import; keep `--log`, whose anchors any build of the same
-  contracts tag and state revision reads.
+- **A state of another build or another config counts as nothing on disk**: `serve` keeps it aside and imports again, so a
+  deployment starts itself across upgrades and config releases, at the cost of a re-import; keep `--log`, whose anchors any
+  build of the same contracts tag and state revision reads.
 - **Four causes make the sealed state untrustworthy** (`RisexGlue::causes`): a reducer error, a log of one of ours (no token)
   that does not decode, an upgrade of a proxy of ours to an implementation the versions file does not list, and a market
   opened on a grid the order book does not store (`confirm_grid`: up to 5 `getBookConfig` calls at the sealing block's hash,

@@ -38,7 +38,7 @@ pub struct ShadowReport {
     /// Time in `Risex`'s apply of every transaction (the reducer and its bookkeeping), summed. Reading and
     /// decoding are not in it.
     pub apply_micros_total: u64,
-    /// The transactions whose apply took longest, slowest first, at most 16 (`SLOWEST`).
+    /// The transactions whose apply took longest, slowest first, at most `SLOWEST`.
     pub slowest_txs: Vec<SlowTx>,
 }
 

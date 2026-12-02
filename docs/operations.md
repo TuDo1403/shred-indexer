@@ -81,18 +81,26 @@ reducers. Anchors in `log/` are read by any build of the same contracts tag and 
 
 A start uses a state only under the config it was imported with: the nine contracts the state acts on and the collateral tokens
 it follows, with their decimals, must be `config/mainnet.toml`'s `[emitters]` and `[tokens]`. A state that differs (a token listed
-since, an address that moved) is refused as another reducer's is: `serve` keeps it as `state.snap.config-changed-<block>`, says
-what differs in the log and in `/healthz`, and imports again under the config, outside the re-import budget; `run` without
-`--import` refuses it, naming what differs. `backfill --replay` and `risex-audit` do not check: a history may span a config change,
-each anchor right under the contracts it was taken with. A config that changes the tracked list (a token added or removed, a contract
-moved; not a decimals-only change) also makes the writer refuse `log/open.rxl`, written for the old list: seal or remove it before that start
-(section 17, first step).
+since, an address that moved) is refused where another reducer's is: the own snapshot when it is read, the log's state when it is
+chosen. So beside a log that cannot give a state the start fails naming the log, and a log whose state fits is taken though the
+snapshot is newer; a log's state that does not fit is not replaced by an older snapshot. `serve` keeps the snapshot as
+`state.snap.config-changed-<block>`, says what differs in the log and in `/healthz`, and imports again under the config, outside the
+re-import budget; `run` without `--import` refuses it, naming the state refused and what differs. `backfill --replay` and
+`risex-audit` do not check: a history may span a config change, each anchor right under the contracts it was taken with. A config
+that changes the tracked list (a token added or removed, a contract moved; not a decimals-only change) also makes the writer refuse
+`log/open.rxl`, written for the old list: seal or remove it before that start (section 17, first step).
+
+An import starts from the state it imported or fails. When the log reaches a block past the import's (the node it read is behind
+the log, say a lagging replica behind a load balancer), nothing is written: `serve` parks with `the import failed: ...` naming both
+blocks and saying the node is behind the log, and `run --import` fails with it. `state.snap` is as it was, and a state refused is
+already kept as above. Start again against a node that has caught up: the start finds the same refused state, keeps no second
+copy under the same name, and imports.
 
 A stop is a block the sealed state could not be carried through (a reducer error, an undecodable log of a contract of ours (a tracked
 one that is not a `[tokens]` collateral token), a proxy of ours upgraded to an implementation `config/versions.toml` does not list, a market grid the
 order book does not store or that could not be read, a block whose parent is not the last one applied); it is recorded in `log/coverage.json`, so the state in history ends before it, and, when its block is above the
 state's (the normal case), the next start finds it above the state and parks, or re-imports within the budget. The last is a block that was neither applied
-nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log, an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
+nor logged (a reorganisation, or forks mixed): the stop is recorded all the same, but a replay has no block of it to meet. A damaged log (also beside a state of another reducer or config, which is not imported over it), an unreadable `coverage.json` or `recovery.json`, and a failed import are errors of
 the start, and park with the error as the reason: an exit would only be restarted into the same thing.
 
 **Parked.** No run. `/livez` is 200, `/healthz` is 503 `parked: stopped on a cause at block N: <cause>`,

@@ -29,17 +29,17 @@ state it stopped trusting. Logs go to stderr, reports to stdout.
 
 ## Start, import and stop
 
-- **The start state** (`locate`, before the stream): the own snapshot (an unreadable one is set aside with a warning) or the log's history; the snapshot
-  wins a tie, as it costs no replay. A state of another reducer, or one not imported under this config (`Emitters::fits`), is set aside where the
-  snapshot is read and the log's chosen (no older snapshot takes its place). With none left, a run fails saying which was refused and why, or with `--import` imports.
-- **An import is off unless asked**: it is minutes of reads, and a mistyped `--log` must not become one. It happens only when no state
-  was left (none, or all set aside as above), never over a log that exists and cannot be read; it needs `--layout` and `--roots`
-  (`--relayers` gives the fee-tier addresses storage cannot list). It takes the file locks first, refuses a market imported without its
-  book and a chain whose proxies of ours (a token is not one) run an unlisted implementation, then writes `--out-snapshot` and starts
-  from it, so a crash during catch-up does not import again; a log that reaches past its block (the node is behind it) fails it, naming both.
-- **A state of another reducer or another config counts as nothing on disk** (another `SCHEMA_VERSION` is damage: it parks): `serve` keeps
-  it aside and imports again, so a deployment starts itself across upgrades and config releases (one that changes the tracked list: after
-  `log/open.rxl` is sealed or removed), at the cost of a re-import; keep `--log`, whose anchors any build of the same contracts tag and state revision reads.
+- **The start state** (`locate`, before the stream): the own snapshot (an unreadable one is set aside with a warning) or the log's
+  history; the snapshot wins a tie. Another reducer's state is set aside when read (an older snapshot that fits is then taken); one
+  not imported under this config (`Emitters::fits`), when the snapshot is read and when the log's is chosen (no older snapshot takes
+  its place). With none left, `run` fails saying which state and why, or with `--import` imports.
+- **An import is off unless asked**: it is minutes of reads, and a mistyped `--log` must not become one. It happens only when no
+  state was left, never over a log that cannot be read; it needs `--layout` and `--roots`. It takes the file locks first, refuses a
+  market imported without its book, an unlisted proxy implementation (a token is not one) and a log that reaches past its block (the
+  node is behind it), then writes `--out-snapshot` and starts from it, so a crash during catch-up does not import again.
+- **A state of another reducer or config counts as nothing on disk** (another `SCHEMA_VERSION` parks): `serve` keeps it aside and
+  imports again, so a deployment starts itself across upgrades and config releases (a changed tracked list: after `log/open.rxl` is
+  sealed or removed), at the cost of a re-import; keep `--log`, whose anchors any build of the same tag and revision reads.
 - **Four causes make the sealed state untrustworthy** (`RisexGlue::causes`): a reducer error, a log of one of ours (no token)
   that does not decode, an upgrade of a proxy of ours to an implementation the versions file does not list, and a market
   opened on a grid the order book does not store (`confirm_grid`: up to 5 `getBookConfig` calls at the sealing block's hash,

@@ -274,7 +274,7 @@ fn carried_oracle_survives_between_transactions() {
 }
 
 /// A known event of a tracked contract with its data cut short is an error of the transaction, and the
-/// books it names are dropped, not a log that is silently "not one of ours".
+/// books it names are dropped, not a log that is silently skipped as undecodable.
 #[test]
 fn a_malformed_known_event_is_an_error() {
     let mut carried = bound();

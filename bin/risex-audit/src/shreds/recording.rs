@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::{
     FRAMES,
-    frame::{Line, classify},
+    frame::{Line, classified_lines},
 };
 
 /// A connection that sends no text frame for this long ends the recording.
@@ -148,12 +148,12 @@ async fn record_until(args: RecordArgs, silence: Duration) -> eyre::Result<Recor
         written.clear();
         written.push_str(&text);
         written.push('\n');
-        // Each line of what is written, as `check` reads the file (`str::lines`), not the frame whole: a newline
-        // inside the frame splits it, and a frame that ends with one is followed by a blank line. Every line ends
-        // with a newline, so `check`'s exemption of a last line cut short by a stopped recorder never applies. The
-        // frame is written as it arrived, all the same.
-        for line in written.lines() {
-            match classify(line) {
+        // Each line of what is written, as `check` reads the file, not the frame whole: a newline inside the frame
+        // splits it, and a frame that ends with one is followed by a blank line. Every line ends with a newline, so
+        // `check`'s exemption of a last line cut short by a stopped recorder never applies. The frame is written as
+        // it arrived, all the same.
+        for line in classified_lines(&written) {
+            match line {
                 Line::Shred(shred) => {
                     let at = (shred.block_number, shred.shred_idx);
                     if at.1 == 0 && report.first_whole_block.is_none() {

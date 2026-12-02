@@ -27,7 +27,7 @@ use risex_layout::roots::Roots;
 
 use super::{
     FRAMES,
-    frame::{Line, classify},
+    frame::{Line, classified_lines},
 };
 
 /// Arguments of `shreds check`.
@@ -572,9 +572,9 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
     // The recorder ends every complete frame with a newline: only a last line without one was cut short.
     let cut_line = (!text.ends_with('\n')).then(|| text.lines().count().saturating_sub(1));
     let mut started = false;
-    for (n, line) in text.lines().enumerate() {
+    for (n, line) in classified_lines(text).enumerate() {
         // The frame as the live stream reads it, so the shred and its words are read by the same decoder.
-        let shred = match classify(line) {
+        let shred = match line {
             Line::Shred(shred) => shred,
             // The subscription's answer and the like: JSON, and no shred.
             Line::Skip => continue,
@@ -604,7 +604,7 @@ fn apply_frames(checker: &mut Checker<'_>, text: &str, first: (u64, u32)) -> eyr
 
 /// The block of the last shred frame of `text`, read as `apply_frames` reads a frame.
 fn last_block(text: &str) -> Option<u64> {
-    text.lines().rev().find_map(|line| match classify(line) {
+    classified_lines(text).rev().find_map(|line| match line {
         Line::Shred(shred) => Some(shred.block_number),
         _ => None,
     })

@@ -8,7 +8,7 @@ use std::{future::pending, ops::ControlFlow, sync::Arc, time::Duration};
 use alloy::primitives::B256;
 use common::{
     ALICE, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks, capture, glue, options, own_snapshot,
-    paths, state, with_snapshot_block,
+    paths, start_from, state, with_snapshot_block,
 };
 use rise_engine::{
     drive::{Step, drive, drive_steps},
@@ -19,10 +19,7 @@ use rise_engine::{
 };
 use rise_source::shred::StreamStats;
 use risex_indexer::glue::NodeReads;
-use risex_indexer::{
-    glue::{check_accounts, marks},
-    start::choose_start,
-};
+use risex_indexer::glue::{check_accounts, marks};
 use risex_state::CONTRACTS_TAG;
 use tokio::sync::mpsc;
 
@@ -123,7 +120,7 @@ async fn two_blocks(status: Option<Arc<Status>>) -> String {
         &state(),
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None).unwrap();
+    let start = start_from(Some(&snapshot), None);
     let source = VecSource {
         blocks: with_snapshot_block(blocks(2)),
         latency: Duration::ZERO,
@@ -257,7 +254,7 @@ async fn a_failed_history_snapshot_is_a_metric_and_in_the_report() {
         &state(),
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None).unwrap();
+    let start = start_from(Some(&snapshot), None);
     let log = dir.path().join("log");
     std::fs::create_dir_all(&log).unwrap();
     std::fs::write(rise_history::snapshots_dir(&log), b"not a directory").unwrap();
@@ -324,7 +321,7 @@ async fn the_periodic_snapshot_leaves_the_account_check_and_is_unchanged() {
             &start_state,
         )
         .unwrap();
-        let start = choose_start(Some(&snapshot), None).unwrap();
+        let start = start_from(Some(&snapshot), None);
         let mut options = options();
         options.snapshot_every = 1;
         let (_keep, shreds) = mpsc::channel(1);

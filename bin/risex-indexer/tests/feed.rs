@@ -12,7 +12,7 @@ use alloy::{
 };
 use common::{
     ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue,
-    monitor_options, paths, risk, shreds, with_snapshot_block,
+    monitor_options, paths, risk, shreds, start_from, with_snapshot_block,
 };
 use rise_engine::live::Live;
 use rise_engine::run::{OnError, RunOptions};
@@ -21,7 +21,6 @@ use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
-use risex_indexer::start::choose_start;
 use risex_risk::{RING_ID, mirror_worker};
 use risex_state::state::State;
 
@@ -98,7 +97,7 @@ async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
     };
     common::run_started(
         &paths(dir),
-        choose_start(Some(&snapshot), None).unwrap(),
+        start_from(Some(&snapshot), None),
         VecSource {
             blocks: with_snapshot_block(blocks.clone()),
             latency: POLL,

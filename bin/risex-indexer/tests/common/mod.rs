@@ -31,8 +31,9 @@ use risex_config::{Emitters, Versions};
 use risex_dapp::Risex;
 use risex_indexer::{
     glue::{NodeReads, RisexGlue},
+    import::{Next, start_or_import},
     monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
-    start::{Start, choose_start},
+    start::{Start, find_start, locate},
 };
 use risex_risk::{RING_ID, Risk, RiskReport, RiskWorker, Unit};
 use risex_state::state::{Contracts, State};
@@ -186,6 +187,52 @@ pub fn own_snapshot(dir: &Path) -> PathBuf {
     dir.join("in.snap")
 }
 
+/// The config [`state`] was imported under: its nine contracts (`keeper` for the limit keeper, which a test moves)
+/// and the collateral `tokens` with their decimals, which an import seeds exactly.
+pub fn config(keeper: Address, tokens: &[(Address, u8)]) -> Emitters {
+    let contracts = state().contracts();
+    let mut text = format!(
+        "chain_id = 4153\n[emitters]\nperps_manager = \"{}\"\norders_manager = \"{}\"\n\
+         collateral_manager = \"{}\"\ncollateral_limit_keeper = \"{keeper}\"\nfee_manager = \"{}\"\n\
+         funding = \"{}\"\naccount_registry = \"{}\"\noracle = \"{}\"\nstork = \"{}\"\n[tokens]\n",
+        contracts.perps_manager,
+        contracts.orders_manager,
+        contracts.collateral_manager,
+        contracts.fee_manager,
+        contracts.funding,
+        contracts.account_registry,
+        contracts.oracle,
+        contracts.stork,
+    );
+    for (token, decimals) in tokens {
+        text.push_str(&format!("\"{token}\" = {decimals}\n"));
+    }
+    Emitters::parse(&text).unwrap()
+}
+
+/// The config [`state`] was imported under.
+pub fn imported_config() -> Emitters {
+    config(state().contracts().collateral_limit_keeper, &[(TOKEN, 6)])
+}
+
+/// What `run` does about the disk under `emitters`: the start it finds, the refusal of a state it cannot use, or
+/// the chain's import.
+pub fn run_start(
+    own: Option<&Path>,
+    log: Option<&Path>,
+    emitters: &Emitters,
+    import: bool,
+) -> Next {
+    start_or_import(locate(own, log, emitters).unwrap(), import)
+}
+
+/// The state a test runs from: what `find_start` finds on the disk.
+pub fn start_from(own: Option<&Path>, log: Option<&Path>) -> Start {
+    find_start(own, log)
+        .unwrap()
+        .expect("a state to start from")
+}
+
 /// Runs from a snapshot at `START - 1` over what `source` serves, which must include that block with
 /// [`SNAPSHOT_HASH`]. `shreds` are all delivered up front and the channel is then closed. The event log is
 /// written through `log`, when given.
@@ -211,7 +258,7 @@ pub async fn run_from_logged(
         &state(),
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None)?;
+    let start = start_from(Some(&snapshot), None);
     run_started(
         &paths(dir),
         start,

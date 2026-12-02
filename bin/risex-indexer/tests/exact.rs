@@ -20,7 +20,7 @@ use alloy::{
     sol_types::SolEvent,
 };
 use common::{
-    ALICE, PM, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, paths, shreds,
+    ALICE, PM, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, paths, shreds, start_from,
     with_snapshot_block,
 };
 use rise_engine::run::run;
@@ -31,7 +31,6 @@ use rise_source::{
 use risex_abi::RisexEvents::PlaceOrder;
 use risex_config::Emitters;
 use risex_indexer::glue::{ExactFiles, NodeReads, RisexGlue};
-use risex_indexer::start::choose_start;
 use risex_layout::{fields::Slots, layout::Layout, roots::Roots};
 use risex_state::{
     book::Book,
@@ -222,7 +221,7 @@ async fn follow_shreds(
         &start,
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None).unwrap();
+    let start = start_from(Some(&snapshot), None);
     let (tx, rx) = mpsc::channel(8);
     for (shred, storage) in shreds(&blocks).into_iter().zip(storages.iter().cycle()) {
         let now = std::time::Instant::now();

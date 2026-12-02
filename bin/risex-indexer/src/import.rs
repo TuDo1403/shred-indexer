@@ -20,7 +20,7 @@ use risex_state::state::State;
 use tracing::{info, warn};
 use url::Url;
 
-use crate::start::{Start, StartFrom, find_start, nothing_to_start_from};
+use crate::start::{Located, Start, StartFrom, find_start, nothing_to_start_from};
 
 /// The block an import is at, with the node's own chain id, hash and timestamp of it.
 #[derive(Debug, Clone, Copy)]
@@ -42,17 +42,22 @@ pub enum Next {
     Start(Box<Start>),
     /// Nothing on disk and `--import` was given: import the chain's state.
     Import,
-    /// Nothing on disk and no `--import`: the run ends with this message.
-    Fail(String),
+    /// Nothing usable on disk and no `--import`: the run ends with this error. When a state was refused it names
+    /// why, and the error holds the [`Unusable`](crate::start::Unusable) for `downcast_ref`.
+    Fail(eyre::Report),
 }
 
-/// What to do with what [`find_start`] found and whether `--import` was given. An import never happens when
-/// a state was found, so it can never replace a newer state with an older one.
-pub fn start_or_import(found: Option<Start>, import: bool) -> Next {
-    match (found, import) {
-        (Some(start), _) => Next::Start(Box::new(start)),
-        (None, true) => Next::Import,
-        (None, false) => Next::Fail(nothing_to_start_from("")),
+/// What to do with what [`locate`](crate::start::locate) found and whether `--import` was given. An import never
+/// happens when a state was found, so it can never replace a newer state with an older one.
+pub fn start_or_import((found, refused): Located, import: bool) -> Next {
+    match (found, refused, import) {
+        (Some(start), ..) => Next::Start(Box::new(start)),
+        (None, _, true) => Next::Import,
+        (None, None, false) => Next::Fail(eyre!(nothing_to_start_from(""))),
+        (None, Some(refused), false) => {
+            let why = nothing_to_start_from(&format!(" ({refused})"));
+            Next::Fail(eyre::Report::new(refused).wrap_err(why))
+        }
     }
 }
 

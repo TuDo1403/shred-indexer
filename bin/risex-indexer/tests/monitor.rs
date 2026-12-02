@@ -17,14 +17,13 @@ use alloy::{
 };
 use common::{
     ALICE, CM, POLL, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, deposit, glue, lines,
-    monitor_options, paths, risk, shreds, with_snapshot_block,
+    monitor_options, paths, risk, shreds, start_from, with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions};
 use rise_source::{Block, TxLogs};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
-use risex_indexer::start::choose_start;
 use risex_state::state::State;
 
 const BOB: Address = Address::repeat_byte(0xbb);
@@ -128,7 +127,7 @@ async fn run_over(
         &state(),
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None).unwrap();
+    let start = start_from(Some(&snapshot), None);
     let source = VecSource {
         blocks: with_snapshot_block(blocks),
         latency: POLL,

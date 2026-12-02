@@ -10,7 +10,7 @@ use std::{future::pending, path::Path, time::Duration};
 use alloy::primitives::Address;
 use common::{
     POLL, RunReport, START, VecSource, blocks, deposit, glue, monitor_options, paths, shreds,
-    with_snapshot_block,
+    start_from, with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions};
 use rise_feed::{
@@ -22,7 +22,6 @@ use rise_plugin::At;
 use rise_source::Block;
 use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
-use risex_indexer::start::choose_start;
 use risex_risk::{RING_ID, RiskItem};
 
 struct NoGrids;
@@ -64,7 +63,7 @@ async fn run_over(
     };
     common::run_started(
         &paths(dir),
-        choose_start(Some(&snapshot), None).unwrap(),
+        start_from(Some(&snapshot), None),
         VecSource {
             blocks: with_snapshot_block(blocks.clone()),
             latency: POLL,

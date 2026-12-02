@@ -11,13 +11,13 @@ use alloy::primitives::{Address, B256};
 use common::{
     ALICE, POLL, PanicsPast, RunReport, SNAPSHOT_HASH, START, SlowBook, VecSource, blocks,
     blocks_opening_a_market, deposit, glue, log_config, options, own_snapshot, paths,
-    run_from_logged, run_started, shreds, state, with_snapshot_block, written,
+    run_from_logged, run_started, shreds, start_from, state, with_snapshot_block, written,
 };
 use rise_engine::run::{OnError, RunOptions, RunPaths};
 use rise_order::{Follower, Orderer};
 use rise_source::{Block, TxLogs, shred::Shred};
 use risex_dapp::Risex;
-use risex_indexer::{glue::NodeReads, start::choose_start};
+use risex_indexer::glue::NodeReads;
 
 /// How long the order book takes to answer: under the third of the ten seconds one attempt of a grid
 /// check is given, so the first attempt confirms the grid.
@@ -247,7 +247,7 @@ async fn a_snapshot_is_of_the_block_it_is_named_for() {
         &state(),
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None).unwrap();
+    let start = start_from(Some(&snapshot), None);
     let options = RunOptions {
         snapshot_every: 3,
         history_every: 3,

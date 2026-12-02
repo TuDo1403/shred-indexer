@@ -114,8 +114,8 @@ struct FollowArgs {
 /// How often the next sealed block is asked for while the node does not have it yet.
 const SEALED_POLL: Duration = Duration::from_millis(200);
 
-/// A provider for `rpc`, after checking that it serves the chain the config is for, and that config's
-/// contracts.
+/// A provider for `rpc`, after checking that it serves the chain the config is for, with the config's emitters. A
+/// start checks the state's contracts and tokens against them (`Emitters::fits`), not this.
 async fn provider_of(
     config: &std::path::Path,
     rpc: &Url,

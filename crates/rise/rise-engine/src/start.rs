@@ -273,24 +273,6 @@ pub fn locate<D: Dapp>(
     Ok((Some(start), None))
 }
 
-/// Chooses the starting state like [`find_start`], and fails when there is none. A state refused for another
-/// reducer's is named, and the error holds the [`Unusable`].
-pub fn choose_start<D: Dapp>(
-    own: Option<&Path>,
-    log: Option<&Path>,
-    labels: &'static [&'static str],
-    import: &str,
-) -> eyre::Result<Start<D::State>> {
-    match locate::<D>(own, log, labels, import)? {
-        (Some(start), _) => Ok(start),
-        (None, None) => Err(eyre::eyre!(nothing_to_start_from("", import))),
-        (None, Some(other)) => {
-            let why = nothing_to_start_from(&format!(" ({other})"), import);
-            Err(eyre::Report::new(other).wrap_err(why))
-        }
-    }
-}
-
 /// Why a run cannot start: `why` is what the log said, when it said anything, and `import` how the dapp's state is
 /// imported (see [`find_start`]).
 pub fn nothing_to_start_from(why: &str, import: &str) -> String {

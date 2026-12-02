@@ -29,7 +29,7 @@ use risex_indexer::{
     import::{ImportFiles, Next, import_at_tip, start_or_import},
     monitor::{MONITOR_QUEUE, MonitorOptions, SHARD_QUEUE},
     node::RpcNode,
-    start::{Start, find_start},
+    start::{Start, locate},
 };
 use tokio::sync::watch;
 use tracing::info;
@@ -199,17 +199,22 @@ fn start_metrics(
     Ok(Some((status, guard)))
 }
 
-/// The state a run starts from: the newer of its own snapshot and the log's, or with `--import` and neither,
-/// the chain's own storage.
+/// The state a run starts from: the newer of its own snapshot and the log's, when it was imported under the run's
+/// config, or with `--import` and no such state, the chain's own storage.
 async fn starting_state(args: &RunArgs, ctx: &Ctx) -> eyre::Result<Start> {
     // Reads and replays on a blocking thread, before the shred stream starts: an hour of log is a second.
-    let (own, dir) = (args.snapshot.clone(), ctx.paths.log.clone());
-    let found = tokio::task::spawn_blocking(move || find_start(own.as_deref(), dir.as_deref()))
-        .await
-        .wrap_err("choosing the starting state")??;
-    match start_or_import(found, args.import) {
+    let (own, dir, emitters) = (
+        args.snapshot.clone(),
+        ctx.paths.log.clone(),
+        ctx.emitters.clone(),
+    );
+    let located =
+        tokio::task::spawn_blocking(move || locate(own.as_deref(), dir.as_deref(), &emitters))
+            .await
+            .wrap_err("choosing the starting state")??;
+    match start_or_import(located, args.import) {
         Next::Start(start) => Ok(*start),
-        Next::Fail(message) => bail!(message),
+        Next::Fail(error) => Err(error),
         Next::Import => import(args, ctx).await,
     }
 }

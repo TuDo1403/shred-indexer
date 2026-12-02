@@ -6,10 +6,10 @@ mod common;
 use std::{fs, path::Path};
 
 use alloy::{
-    primitives::{B256, Log, U256},
+    primitives::{Address, B256, Log, U256},
     sol_types::SolEvent,
 };
-use common::{ALICE, CM, TOKEN, state};
+use common::{ALICE, CM, TOKEN, config, imported_config, run_start, start_from, state};
 use rise_history::{Coverage, add_anchor, apply_block, record_stop};
 use rise_log::{LoggedBlock, Meta, OpenSegment};
 use rise_source::{Block, TxLogs};
@@ -17,7 +17,7 @@ use risex_abi::RisexEvents::DepositedCollateral;
 use risex_dapp::Risex;
 use risex_indexer::{
     import::{Next, start_or_import},
-    start::{StartFrom, choose_start, find_start},
+    start::{StartFrom, Unusable, find_start, locate},
 };
 use risex_state::state::State;
 
@@ -125,7 +125,7 @@ fn with_only_an_own_snapshot_it_is_taken_and_becomes_an_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let (own, log) = (dir.path().join("own.snap"), dir.path().join("log"));
     snapshot(&own, 105, &replayed(101, 105));
-    let start = choose_start(Some(&own), Some(&log)).unwrap();
+    let start = start_from(Some(&own), Some(&log));
     assert_eq!(
         (start.header.block, start.from, start.replayed),
         (105, StartFrom::Own, 0)
@@ -139,7 +139,7 @@ fn with_no_log_the_own_snapshot_is_taken_and_nothing_is_written() {
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own.snap");
     snapshot(&own, 105, &replayed(101, 105));
-    let start = choose_start(Some(&own), None).unwrap();
+    let start = start_from(Some(&own), None);
     assert_eq!((start.header.block, start.from), (105, StartFrom::Own));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
@@ -149,7 +149,7 @@ fn history_ahead_of_the_own_snapshot_is_taken() {
     let dir = history();
     let own = dir.path().join("own.snap");
     snapshot(&own, 105, &replayed(101, 105));
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     // The replay continues from the own snapshot: 15 blocks, not the 20 since the anchor.
     assert_eq!(
         (start.header.block, start.from, start.replayed),
@@ -166,7 +166,7 @@ fn history_ahead_of_the_own_snapshot_is_taken() {
 #[test]
 fn history_alone_starts_from_the_end_of_the_log() {
     let dir = history();
-    let start = choose_start(None, Some(dir.path())).unwrap();
+    let start = start_from(None, Some(dir.path()));
     assert_eq!(
         (start.header.block, start.from, start.replayed),
         (120, StartFrom::History, 20)
@@ -179,7 +179,7 @@ fn an_own_snapshot_at_the_logs_end_is_taken_and_needs_no_anchor() {
     let dir = history();
     let own = dir.path().join("own.snap");
     snapshot(&own, 120, &replayed(101, 120));
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!(
         (start.header.block, start.from, start.replayed),
         (120, StartFrom::Own, 0)
@@ -192,7 +192,7 @@ fn an_own_snapshot_past_the_logs_end_is_taken_and_becomes_an_anchor() {
     let dir = history();
     let own = dir.path().join("own.snap");
     snapshot(&own, 130, &replayed(101, 130));
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!((start.header.block, start.from), (130, StartFrom::Own));
     assert_eq!(anchors(dir.path()), [100, 130]);
 }
@@ -207,7 +207,7 @@ fn an_own_snapshot_after_a_gap_is_taken_and_becomes_an_anchor() {
     add_anchor::<Risex>(dir.path(), &anchor).unwrap();
     let own = dir.path().join("own.snap");
     snapshot(&own, 118, &replayed(101, 118));
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!((start.header.block, start.from), (118, StartFrom::Own));
     assert_eq!(anchors(dir.path()), [100, 118]);
 }
@@ -217,56 +217,76 @@ fn an_own_snapshot_older_than_history_and_outside_every_range_is_not_used() {
     let dir = history();
     let own = dir.path().join("own.snap");
     snapshot(&own, 50, &state());
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!((start.header.block, start.from), (120, StartFrom::History));
     assert_eq!(anchors(dir.path()), [100]);
+}
+
+/// What `run` fails with when it refuses the start (what it says, and what it holds for `downcast_ref`).
+fn refusal(next: Next) -> eyre::Report {
+    let Next::Fail(error) = next else {
+        panic!("`run` starts or imports on a state it must refuse: {next:?}");
+    };
+    error
+}
+
+/// What a refusal says.
+fn said(error: &eyre::Report) -> String {
+    format!("{error:#}")
 }
 
 #[test]
 fn nothing_to_start_from_says_to_import() {
     let dir = tempfile::tempdir().unwrap();
-    let error = choose_start(None, None).unwrap_err().to_string();
+    let config = imported_config();
+    let error = said(&refusal(run_start(None, None, &config, false)));
     assert!(error.contains("risex-audit bootstrap"), "{error}");
     // Nor does a log with no anchor, or an own snapshot that is not there.
     log(dir.path(), 101, 110);
-    let error = choose_start(Some(&dir.path().join("none.snap")), Some(dir.path()))
-        .unwrap_err()
-        .to_string();
+    let none = dir.path().join("none.snap");
+    let error = said(&refusal(run_start(
+        Some(&none),
+        Some(dir.path()),
+        &config,
+        false,
+    )));
     assert!(error.contains("risex-audit bootstrap"), "{error}");
+    assert!(matches!(
+        run_start(Some(&none), Some(dir.path()), &config, true),
+        Next::Import
+    ));
 }
 
-/// A snapshot of another reducer is whole, and a build that means something else by a state cannot use it: the start
-/// fails naming both reducers, as an error `serve` tells from damage (`Unusable`) and imports again on. A
-/// snapshot that is only damaged is not that, and neither is an old one beside a log that cannot be read.
+/// A snapshot of another reducer is whole, and a build that means something else by a state cannot use it: `run`
+/// fails naming both reducers, as an error `serve` tells from damage (`Unusable`) and imports again on, and
+/// `--import` imports over it. A snapshot that is only damaged is not that, and neither is an old one beside a log
+/// that cannot be read.
 #[test]
 fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
-    use rise_engine::start::Unusable;
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own.snap");
     let other = "0.1.0+contracts-v0.1.31+state-5";
+    let config = imported_config();
     let b = block(100);
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
-    let error = choose_start(Some(&own), None).unwrap_err();
+    let error = refusal(run_start(Some(&own), None, &config, false));
     let named = error.downcast_ref::<Unusable>().unwrap();
     assert!(matches!(named, Unusable::Reducer { found, .. } if found == other));
-    let message = error.to_string();
+    let message = said(&error);
     assert!(
-        message.contains("state-5")
+        message.contains(other)
             && message.contains(&format!("state-{}", risex_state::STATE_REVISION))
             && message.contains("risex-audit bootstrap"),
         "{message}"
     );
-    // `find_start` still says there is none, so `run --import` imports over it as it did.
-    assert!(find_start(Some(&own), None).unwrap().is_none());
-    assert!(
-        find_start(Some(&dir.path().join("none.snap")), None)
-            .unwrap()
-            .is_none()
-    );
+    assert!(matches!(
+        run_start(Some(&own), None, &config, true),
+        Next::Import
+    ));
 
     fs::write(&own, b"junk").unwrap();
-    let error = choose_start(Some(&own), None).unwrap_err();
-    assert!(error.downcast_ref::<Unusable>().is_none(), "{error}");
+    let error = refusal(run_start(Some(&own), None, &config, false));
+    assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
 
     // Beside a log that is damaged the old snapshot is not what stops the start: the log is.
     let log = history();
@@ -278,8 +298,75 @@ fn a_snapshot_of_another_reducer_is_refused_naming_both_and_is_not_damage() {
         .path();
     fs::write(segment, b"damaged").unwrap();
     rise_store::write(&own, other, 4153, 100, b.hash, b.timestamp, &state()).unwrap();
-    let error = choose_start(Some(&own), Some(log.path())).unwrap_err();
-    assert!(error.downcast_ref::<Unusable>().is_none(), "{error}");
+    let error = locate(Some(&own), Some(log.path()), &config).unwrap_err();
+    assert!(error.downcast_ref::<Unusable>().is_none(), "{error:#}");
+}
+
+/// A state is the config's only if it was imported under it: the contracts it acts on and the collateral tokens it
+/// follows are the ones the config names. `run` refuses a state of another config, naming what differs, and
+/// `--import` imports over it. The same state under the config it was imported with starts the run, from the
+/// snapshot or from the log's anchor.
+#[test]
+fn a_state_imported_under_another_config_is_refused_by_run_naming_the_token() {
+    const DAI: Address = Address::repeat_byte(0x71);
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.snap");
+    snapshot(&own, 105, &state());
+    let under = imported_config();
+    assert!(matches!(
+        run_start(Some(&own), None, &under, false),
+        Next::Start(_)
+    ));
+
+    // A token listed since: the state does not follow it.
+    let keeper = state().contracts().collateral_limit_keeper;
+    let listed = config(keeper, &[(TOKEN, 6), (DAI, 18)]);
+    let error = refusal(run_start(Some(&own), None, &listed, false));
+    let named = error.downcast_ref::<Unusable>().unwrap();
+    assert!(
+        matches!(named, Unusable::Config { block: 105, .. }),
+        "{named:?}"
+    );
+    let message = said(&error);
+    assert!(message.contains(&DAI.to_string()), "{message}");
+    assert!(message.contains("risex-audit bootstrap"), "{message}");
+    assert!(matches!(
+        run_start(Some(&own), None, &listed, true),
+        Next::Import
+    ));
+
+    // The state the log reaches is judged as the snapshot is.
+    let log = history();
+    assert!(matches!(
+        run_start(None, Some(log.path()), &under, false),
+        Next::Start(_)
+    ));
+    let error = refusal(run_start(None, Some(log.path()), &listed, false));
+    assert!(said(&error).contains(&DAI.to_string()), "{error:#}");
+}
+
+/// A contract that moved is the same: the reducer would go on acting on the old address and ignore the new one's
+/// events, with no cause.
+#[test]
+fn a_state_imported_with_another_address_is_refused_by_run_naming_the_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own.snap");
+    snapshot(&own, 105, &state());
+    let (old, new) = (
+        state().contracts().collateral_limit_keeper,
+        Address::repeat_byte(0x9b),
+    );
+    let moved = config(new, &[(TOKEN, 6)]);
+    let message = said(&refusal(run_start(Some(&own), None, &moved, false)));
+    assert!(message.contains("collateral_limit_keeper"), "{message}");
+    assert!(
+        message.contains(&old.to_string()) && message.contains(&new.to_string()),
+        "{message}"
+    );
+    assert!(matches!(
+        run_start(Some(&own), None, &moved, true),
+        Next::Import
+    ));
 }
 
 #[test]
@@ -287,7 +374,7 @@ fn an_own_snapshot_that_does_not_read_is_set_aside_when_history_reaches() {
     let dir = history();
     let own = dir.path().join("own.snap");
     fs::write(&own, b"junk").unwrap();
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!((start.header.block, start.from), (120, StartFrom::History));
 }
 
@@ -297,7 +384,7 @@ fn a_stop_is_not_replayed_through() {
     record_stop(dir.path(), 112, "a reducer error").unwrap();
     let own = dir.path().join("own.snap");
     snapshot(&own, 105, &replayed(101, 105));
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!(
         (start.header.block, start.from, start.replayed),
         (111, StartFrom::History, 6)
@@ -319,7 +406,7 @@ fn a_damaged_log_does_not_keep_an_own_snapshot_from_starting() {
     fs::write(&name, b"damaged").unwrap();
     let own = dir.path().join("own.snap");
     snapshot(&own, 105, &replayed(101, 105));
-    let start = choose_start(Some(&own), Some(dir.path())).unwrap();
+    let start = start_from(Some(&own), Some(dir.path()));
     assert_eq!((start.header.block, start.from), (105, StartFrom::Own));
 }
 
@@ -344,7 +431,7 @@ fn find_start_with_nothing_on_disk_is_none() {
 fn a_log_holding_only_its_open_segment_is_not_a_new_log() {
     let dir = open_only();
     let found = find_start(None, Some(dir.path())).unwrap();
-    let Next::Start(start) = start_or_import(found, true) else {
+    let Next::Start(start) = start_or_import((found, None), true) else {
         panic!("`--import` imports over a log whose open segment the start can read");
     };
     assert_eq!(

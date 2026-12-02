@@ -22,14 +22,13 @@ use alloy::{
 use common::{
     ALICE, CM, GatedSource, SNAPSHOT_HASH, START, SlowBook, blocks, blocks_opening_a_market,
     deposit, glue, lines, monitor_options, options, own_snapshot, paths, run_from_logged, shreds,
-    state, with_snapshot_block,
+    start_from, state, with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions, run};
 use rise_source::{Block, TxLogs, shred::StreamItem};
 use risex_abi::RisexEvents::WithdrawnCollateral;
 use risex_indexer::glue::NodeReads;
 use risex_indexer::monitor::MonitorOptions;
-use risex_indexer::start::choose_start;
 use tokio::sync::mpsc;
 
 /// An order book that disagrees with the grid every market opens on.
@@ -110,7 +109,7 @@ async fn a_state_the_run_went_on_past_a_cause_in_is_never_settled() {
         &state(),
     )
     .unwrap();
-    let start = choose_start(Some(&snapshot), None).unwrap();
+    let start = start_from(Some(&snapshot), None);
     let mut shreds = shreds(&blocks);
     let (tx, rx) = mpsc::channel(16);
     // The shred of the closeout comes after the error block's seal, which pending takes at once.

@@ -15,8 +15,8 @@ use std::{
 
 use alloy::primitives::{Address, B256};
 use common::{
-    POLL, RunReport, SNAPSHOT_HASH, START, VecSource, blocks, deposit, glue, options, shreds,
-    with_snapshot_block,
+    POLL, RunReport, SNAPSHOT_HASH, START, VecSource, blocks, deposit, glue, imported_config,
+    options, run_start, shreds, with_snapshot_block,
 };
 use rise_engine::{
     recovery::{Begin, Budget, Policy, begin},
@@ -30,7 +30,7 @@ use risex_import::state::ImportReport;
 use risex_index::INDEX_DIR;
 use risex_indexer::glue::NodeReads;
 use risex_indexer::{
-    import::{ImportAt, save_and_start},
+    import::{ImportAt, Next, save_and_start},
     start::Start,
 };
 use risex_state::state::State;
@@ -788,9 +788,16 @@ async fn a_revision_5_snapshot_is_refused_and_serve_reimports() {
 
     // `run`: the snapshot and the log's anchor are refused, and the error says by whom they were written.
     let data = DataDir(dir.path().to_owned());
-    let error = risex_indexer::start::choose_start(Some(&data.snapshot()), Some(&data.log()))
-        .unwrap_err()
-        .to_string();
+    let error = run_start(
+        Some(&data.snapshot()),
+        Some(&data.log()),
+        &imported_config(),
+        false,
+    );
+    let Next::Fail(error) = error else {
+        panic!("`run` starts on a snapshot of another reducer: {error:?}");
+    };
+    let error = format!("{error:#}");
     assert!(
         error.contains("state-5")
             && error.contains(&format!("state-{}", risex_state::STATE_REVISION)),

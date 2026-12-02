@@ -15,7 +15,7 @@ use alloy::primitives::{Address, B256, I256, Log};
 use common::{
     ALICE, CM, POLL, PanicsPast, RunReport, SNAPSHOT_HASH, START, TOKEN, VecSource, blocks,
     blocks_opening_a_market, capture, deposit, glue, log_config, options, own_snapshot, paths,
-    run_from_logged, run_started, shreds, state, with_snapshot_block,
+    run_from_logged, run_started, shreds, start_from, state, with_snapshot_block,
 };
 use rise_engine::run::{OnError, RunOptions, RunPaths};
 use rise_log::LogHandle;
@@ -23,7 +23,7 @@ use rise_order::{Cause, Follower, Ordered};
 use rise_source::{Block, BlockSource, TxLogs};
 use risex_dapp::Risex;
 use risex_indexer::glue::{NodeReads, RisexGlue};
-use risex_indexer::start::{Start, choose_start};
+use risex_indexer::start::Start;
 use risex_state::state::State;
 
 fn tokens(n: u64) -> I256 {
@@ -1544,7 +1544,7 @@ fn own_start_with_log(dir: &Path) -> Start {
         &state(),
     )
     .unwrap();
-    choose_start(Some(&snapshot), Some(&log_dir(dir))).unwrap()
+    start_from(Some(&snapshot), Some(&log_dir(dir)))
 }
 
 /// The state in the history snapshot `file` of a log directory.
@@ -1674,7 +1674,7 @@ async fn a_run_started_from_history_ends_equal_to_one_started_from_its_own_snaps
     run_with_history(dir.path(), start, blocks(3), 0)
         .await
         .unwrap();
-    let from_log = choose_start(None, Some(&log_dir(dir.path()))).unwrap();
+    let from_log = start_from(None, Some(&log_dir(dir.path())));
     assert_eq!((from_log.header.block, from_log.replayed), (START + 2, 3));
     assert_eq!(from_log.header.block_hash, B256::repeat_byte(3));
     let report = run_with_history(dir.path(), from_log, blocks(6), 0)

@@ -326,7 +326,7 @@ pub fn verify_tx(
         class: class.to_owned(),
         ..TxVerdict::default()
     };
-    // A log that does not decode is not one of ours; `State::apply` checks the emitter of those that do.
+    // A log that does not decode is not an event of ours; `State::apply` checks the emitter of those that do.
     let events: Vec<(Address, Event)> = logs
         .iter()
         .filter_map(|log| Some((log.address, decode(log).ok()?)))

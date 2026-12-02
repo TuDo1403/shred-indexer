@@ -385,7 +385,7 @@ impl State {
     }
 
     /// Decodes and applies every log of one transaction in order, then ends the transaction. A log that
-    /// does not decode is not one of ours: it is skipped, and its position is reported, so that a caller that
+    /// does not decode is not an event of ours: it is skipped, and its position is reported, so that a caller that
     /// knows which emitters are tracked can tell. An error does not stop the remaining logs: all of them are
     /// returned, a transaction left open (see [`State::end_tx`]) last.
     pub fn apply_tx(&mut self, logs: &[Log]) -> TxReport {

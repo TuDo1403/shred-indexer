@@ -8,4 +8,4 @@ mod consume;
 mod extract;
 
 pub use consume::DriftWorker;
-pub use extract::{Drift, DriftRecord, Quote};
+pub use extract::{DEFAULT_RAISE_BPS, Drift, DriftRecord, Quote};

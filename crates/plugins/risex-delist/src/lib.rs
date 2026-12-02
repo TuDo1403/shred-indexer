@@ -8,4 +8,4 @@ mod consume;
 mod extract;
 
 pub use consume::{DEADLINE_BLOCKS, DelistWorker};
-pub use extract::{Delist, DelistRecord};
+pub use extract::{DEFAULT_BATCH, Delist, DelistRecord};

@@ -29,7 +29,7 @@ pub struct DriftRecord {
 }
 
 /// The default of `raise_bps`.
-pub(crate) const DEFAULT_RAISE_BPS: u64 = 100;
+pub const DEFAULT_RAISE_BPS: u64 = 100;
 /// The default of `clear_bps`.
 pub(crate) const DEFAULT_CLEAR_BPS: u64 = 50;
 /// The default of `blocks`.

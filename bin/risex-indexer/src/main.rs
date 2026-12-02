@@ -720,6 +720,52 @@ mod tests {
         assert!(parse("1").is_ok());
     }
 
+    /// A figure the help types is the constant that owns it, as `SILENCE`'s is for `risex-audit`: the four plugin
+    /// defaults in `run --plugin` and in `serve`'s `PLUGINS__ENABLED`, the batch the keepers alone run at, and the
+    /// address `api` listens on.
+    #[test]
+    fn the_help_types_the_figures_the_constants_own() {
+        use clap::CommandFactory;
+        let mut cli = Cli::command();
+        // Words only: clap wraps the help wherever the width ends.
+        let mut help = |name: &str| {
+            let text = cli.find_subcommand_mut(name).unwrap().render_long_help();
+            text.to_string()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let plugins = [
+            format!(
+                "`stale:max_age_s=N` seconds ({})",
+                risex_stale::DEFAULT_MAX_AGE_S
+            ),
+            format!(
+                "`drift:raise_bps=N` ({}) basis points",
+                risex_drift::DEFAULT_RAISE_BPS
+            ),
+            format!("`delist:batch=N` users ({})", risex_delist::DEFAULT_BATCH),
+            format!(
+                "`limits:move_bps=N` ({}) basis points",
+                risex_limits::DEFAULT_MOVE_BPS
+            ),
+        ];
+        let (run, serve, api) = (help("run"), help("serve"), help("api"));
+        for figure in &plugins {
+            assert!(run.contains(figure), "run: {figure}\n{run}");
+            assert!(serve.contains(figure), "serve: {figure}\n{serve}");
+        }
+        let keepers = format!("the keepers alone run at {BATCH}");
+        assert!(run.contains(&keepers), "run: {keepers}\n{run}");
+        let listen = Cli::command()
+            .find_subcommand("api")
+            .and_then(|api| api.get_arguments().find(|arg| arg.get_id() == "listen"))
+            .and_then(|arg| arg.get_default_values().first().cloned())
+            .unwrap();
+        let listens = format!("Listens on {} by default", listen.to_str().unwrap());
+        assert!(api.contains(&listens), "api: {listens}\n{api}");
+    }
+
     #[tokio::test]
     async fn the_time_limit_stops_and_does_not_hurry() {
         let signals = signals(Some(0)).unwrap();

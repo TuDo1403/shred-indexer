@@ -13,7 +13,7 @@ use risex_state::{
 use crate::consume::DelistWorker;
 
 /// How many users one `settleDelisted` names when no option says.
-pub(crate) const DEFAULT_BATCH: usize = 50;
+pub const DEFAULT_BATCH: usize = 50;
 
 /// What `extract` produces: the users left in a market to settle.
 #[derive(Debug, Clone, PartialEq, Eq)]

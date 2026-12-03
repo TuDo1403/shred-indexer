@@ -540,11 +540,11 @@ mod tests {
         assert_eq!(parse(spec), Ok(spec.to_owned()));
     }
 
-    /// A replay's message for an unknown plugin lists the replay-only one; a live run's (`run`, and `serve` through its
-    /// list) does not. That the live list is the table's other rows is `serve_cmd`'s test.
+    /// A live run's message for an unknown plugin (`run`, and `serve` through its list) does not list the replay-only
+    /// one; a replay's does, which the table's test asserts. That the live list is the table's other rows is
+    /// `serve_cmd`'s test.
     #[test]
     fn only_a_replay_is_offered_the_replay_only_plugin() {
-        assert!(parse("nothing").unwrap_err().contains("airdrop"));
         for live in [
             super::parse_live("nothing").unwrap_err(),
             parse_list("nothing").unwrap_err(),

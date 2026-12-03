@@ -71,12 +71,6 @@ impl Default for ApiConfig {
 /// arithmetic stops being right.
 const LARGEST_CACHE_MB: u64 = u64::MAX >> 20;
 
-/// The largest `--page-max` and `--page-default`: a page asks the index for one position more than it returns, to know
-/// whether another page follows (`limit + 1` in `Source::account_txs`), and that sum overflows at `usize::MAX`, which
-/// the overflow checks of the release profile turn into a panic answered `500`. No log holds 2^64 transactions; this is
-/// only where the arithmetic stops being right.
-const LARGEST_PAGE: u64 = usize::MAX as u64 - 1;
-
 /// `shred-indexer api`.
 #[derive(Debug, Parser)]
 #[command(name = "api")]
@@ -90,14 +84,13 @@ pub struct ApiArgs {
     /// reverse proxy in front of it.
     #[arg(long, default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
-    /// Transactions on a page when a request names no limit; from 1 to `--page-max`, and at most 2^64 - 2.
+    /// Transactions on a page when a request names no limit; at least 1, and at most `--page-max`.
     #[arg(long, default_value_t = Limits::default().page_default)]
-    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..=LARGEST_PAGE))]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_default: usize,
-    /// The most transactions on a page; a larger limit is clamped and the answer says so; from 1 to 2^64 - 2 (a page
-    /// reads one position past its end, which must still fit in 64 bits).
+    /// The most transactions on a page; a larger limit is clamped and the answer says so; at least 1.
     #[arg(long, default_value_t = Limits::default().page_max)]
-    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..=LARGEST_PAGE))]
+    #[arg(value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     pub page_max: usize,
     /// Sealed segments one request may decompress that the cache lacks, then it answers with a cursor; at least 1.
     #[arg(long, default_value_t = Limits::default().cold_segments_per_request)]

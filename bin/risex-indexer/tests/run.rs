@@ -711,7 +711,8 @@ async fn snapshot_of_another_chain_is_refused() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("chain 4153") && error.contains("chain 1"),
+        error.starts_with("the indexer's own snapshot is of chain 4153")
+            && error.contains("chain 1"),
         "{error}"
     );
     assert!(!dir.path().join("out.snap").exists());
@@ -735,7 +736,9 @@ async fn snapshot_block_hash_must_match_the_endpoint() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains(&SNAPSHOT_HASH.to_string()) && error.contains(&other.to_string()),
+        error.starts_with("the indexer's own snapshot is of block")
+            && error.contains(&SNAPSHOT_HASH.to_string())
+            && error.contains(&other.to_string()),
         "{error}"
     );
     assert!(!dir.path().join("out.snap").exists());

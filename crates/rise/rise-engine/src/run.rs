@@ -9,7 +9,7 @@
 
 use std::{future::Future, sync::Arc};
 
-use crate::start::Start;
+use crate::start::{Start, StartFrom};
 use crate::{glue::Glue, host::Host, phase::Event, progress::Progress};
 use alloy::primitives::B256;
 use eyre::{WrapErr, ensure};
@@ -28,16 +28,17 @@ use crate::{
     status::Status,
 };
 
-/// The checks before the start: the snapshot is of the endpoint's chain, the sealed queue can hold a block,
-/// and the endpoint's hash of the snapshot's block is the snapshot's. Returns the first block to follow.
+/// The checks before the start: the start state (`header`, which came from `from`) is of the endpoint's chain, the
+/// sealed queue can hold a block, and the endpoint's hash of the state's block is the state's. Returns the first block
+/// to follow. It says where the state came from: a state the log gave is no snapshot file to look at.
 async fn check_start(
     options: &RunOptions,
-    header: &Header,
+    (header, from): (&Header, StartFrom),
     sealed: &mut impl BlockSource,
 ) -> eyre::Result<u64> {
     ensure!(
         header.chain_id == options.chain_id,
-        "the snapshot is of chain {}, the endpoint serves chain {}",
+        "{from} is of chain {}, the endpoint serves chain {}",
         header.chain_id,
         options.chain_id
     );
@@ -47,19 +48,16 @@ async fn check_start(
     );
     let at_snapshot = block_in_time(sealed, header.block)
         .await
-        .wrap_err_with(|| format!("fetching the snapshot's block {}", header.block))?;
+        .wrap_err_with(|| format!("fetching block {} of {from}", header.block))?;
     ensure!(
         at_snapshot.hash == header.block_hash,
-        "the snapshot is of block {} with hash {}, the endpoint has {} there",
+        "{from} is of block {} with hash {}, the endpoint has {} there",
         header.block,
         header.block_hash,
         at_snapshot.hash
     );
     let start = header.block + 1;
-    info!(
-        snapshot_block = header.block,
-        start, "running from the snapshot"
-    );
+    info!(%from, block = header.block, start, "running from the start state");
     Ok(start)
 }
 
@@ -128,7 +126,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     let Start {
         header,
         state,
-        from: _,
+        from,
         replayed: _,
     } = start;
     // First, so that the status says the run is starting while the start state is checked against the endpoint.
@@ -136,7 +134,7 @@ pub async fn run_with_status<D: Dapp, G: Glue<D>, B: BlockSource + Send + 'stati
     if let Some(status) = &status {
         status.attach(Arc::clone(&progress));
     }
-    let start = check_start(options, &header, &mut sealed).await?;
+    let start = check_start(options, (&header, from), &mut sealed).await?;
     progress.phase().apply(Event::Started);
     let sealed_state = D::new(state);
     let mut pending_state = sealed_state.clone();

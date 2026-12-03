@@ -44,36 +44,32 @@ impl View {
                 inexact: self.inexact(stored.user, at)?,
             });
         }
+        // A block no range that has state holds is answered before the permit, which only a replay needs: a burst of
+        // replays that took every permit would otherwise turn this answer into `Busy`, which a client retries.
+        let range = self
+            .set
+            .history
+            .range_of(at.block)
+            .map_err(|e| self.refused(e, at.block))?;
+        if !self
+            .set
+            .state
+            .iter()
+            .any(|held| held.anchor == range.anchor)
+        {
+            return Err(self.not_covered(at.block));
+        }
         let mut work = Work::new(&self.shared, usize::MAX);
         work.heavy()?;
-        let covered = || {
-            self.set
-                .state
-                .iter()
-                .map(|r| (r.anchor, r.last))
-                .collect::<Vec<_>>()
-        };
         let reached = self
             .set
             .history
             .state_at(at.block, at.tx)
-            .map_err(|e| match e {
-                HistoryError::NoState { block, .. }
-                | HistoryError::Log(LogError::Gap { block }) => ApiError::NotCovered {
-                    block,
-                    covered: covered(),
-                },
-                // An anchor this build cannot read leaves its range with no state to answer from, as no range does.
-                other if other.other_reducer().is_some() => ApiError::NotCovered {
-                    block: at.block,
-                    covered: covered(),
-                },
-                other => internal(other),
-            })?;
+            .map_err(|e| self.refused(e, at.block))?;
         let state = &reached.state;
         let missing = |what: String| ApiError::NotFound {
             what,
-            covered: covered(),
+            covered: self.covered(),
             pending: None,
         };
         let (user, address) = match id {
@@ -114,6 +110,31 @@ impl View {
             view: account_view_json(&view),
             inexact: self.inexact(user, at)?,
         })
+    }
+
+    /// The ranges that have state, as the answers list them.
+    fn covered(&self) -> Vec<(u64, u64)> {
+        self.set.state.iter().map(|r| (r.anchor, r.last)).collect()
+    }
+
+    /// The answer for a point with no state, naming `block` and listing the ranges that have some.
+    fn not_covered(&self, block: u64) -> ApiError {
+        ApiError::NotCovered {
+            block,
+            covered: self.covered(),
+        }
+    }
+
+    /// What the engine's refusal of the state at `asked` is to a client: no state there, or a fault.
+    fn refused(&self, error: HistoryError, asked: u64) -> ApiError {
+        match error {
+            HistoryError::NoState { block, .. } | HistoryError::Log(LogError::Gap { block }) => {
+                self.not_covered(block)
+            }
+            // An anchor this build cannot read leaves its range with no state to answer from, as no range does.
+            other if other.other_reducer().is_some() => self.not_covered(asked),
+            other => internal(other),
+        }
     }
 
     /// The positions of `user` the reducer could not make exact from the anchor of the state range of `at` up

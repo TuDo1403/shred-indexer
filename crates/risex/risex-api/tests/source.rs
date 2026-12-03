@@ -499,14 +499,24 @@ fn state_in_a_range_whose_anchor_another_reducer_wrote_is_not_covered() {
     .unwrap();
     rise_history::add_anchor::<risex_dapp::Risex>(dir.path(), &snapshot).unwrap();
     build_index(dir.path());
-    let source = Source::open(dir.path(), Limits::default()).unwrap();
+    let source = Source::open(
+        dir.path(),
+        Limits {
+            heavy_concurrency: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
     let covered = vec![(S1.1, S2.1)];
+    // The answer is the same with every heavy permit held: no replay is tried for it.
+    let held = source.try_heavy().unwrap();
     match state_at(&source, 105, None).unwrap_err() {
         ApiError::NotCovered { block, covered: c } => {
             assert_eq!((block, c), (105, covered.clone()))
         }
         other => panic!("{other:?}"),
     }
+    drop(held);
     assert!(state_at(&source, 115, None).is_ok());
     assert_eq!(source.status().unwrap().state, covered);
 }
@@ -1184,6 +1194,36 @@ fn a_stored_answer_takes_no_heavy_permit() {
     assert_eq!(state_at(&source, 125, None).unwrap_err(), ApiError::Busy);
     drop(held);
     assert!(state_at(&source, 125, None).unwrap().replay.blocks > 0);
+}
+
+/// A burst of replays that holds every permit does not turn the answer for a point no range holds into `Busy`: nothing
+/// is replayed for it, so it takes no permit, whichever way the range's end is told (before the anchor, past the head,
+/// at a stop).
+#[test]
+fn a_point_no_range_holds_is_not_covered_while_every_heavy_permit_is_held() {
+    let f = Fixture::new(false);
+    let source = f.source_with(Limits {
+        heavy_concurrency: 1,
+        ..Limits::default()
+    });
+    let held = source.try_heavy().unwrap();
+    let not_covered = |source: &Source, asked| match state_at(source, asked, None).unwrap_err() {
+        ApiError::NotCovered { block, covered } => (block, covered),
+        other => panic!("block {asked}: {other:?}"),
+    };
+    let covered = vec![(ANCHOR, OPEN.1)];
+    assert_eq!(
+        not_covered(&source, ANCHOR - 1),
+        (ANCHOR - 1, covered.clone())
+    );
+    assert_eq!(not_covered(&source, 130), (OPEN.1 + 1, covered));
+    // A block a range holds that only a replay answers is refused while the permit is out.
+    assert_eq!(state_at(&source, 125, None).unwrap_err(), ApiError::Busy);
+    rise_history::record_stop(f.path(), 115, "a reducer error").unwrap();
+    source.refresh().unwrap();
+    assert_eq!(not_covered(&source, 118), (118, vec![(ANCHOR, 114)]));
+    drop(held);
+    assert!(state_at(&source, 114, None).is_ok());
 }
 
 #[test]

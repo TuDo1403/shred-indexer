@@ -236,8 +236,10 @@ impl<D: Dapp> History<D> {
             .partition(|range| self.reads_anchor(range.anchor))
     }
 
-    /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks.
-    fn range_of(&self, block: u64) -> Result<StateRange, HistoryError> {
+    /// The range that holds `block`, or why none does: no anchor before it, a stop, or a block the log lacks. It reads
+    /// nothing of the anchors, so a caller that answers "no state there" before it spends anything on a state asks it
+    /// first; a range whose anchor another reducer wrote is a range here ([`Self::held_and_set_aside`] tells).
+    pub fn range_of(&self, block: u64) -> Result<StateRange, HistoryError> {
         let ranges = self.state_ranges();
         let Some(&range) = ranges.iter().rev().find(|r| r.anchor <= block) else {
             let why = ranges.first().map_or_else(

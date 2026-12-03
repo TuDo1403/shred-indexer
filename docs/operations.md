@@ -364,6 +364,10 @@ snapshot, and `/healthz` says `starting`.
 `RUST_LOG=info,risex_dapp=debug` shows every reducer error of the pending state (the first of each block is
 at `warn`), `rise_engine=debug` the monitor's host.
 
+A `RUST_LOG` that does not parse is an error at start for `serve` only. Every other command (`index`, `scan`, `follow`,
+`run`, `backfill`, `api`, `replay`) takes `info` for it and says nothing. Under compose and helm the `index` container
+reads the same value as `serve`, so a bad value is refused by `serve` there.
+
 | Line | Meaning |
 |---|---|
 | `the sealed state cannot be trusted: stopping`, and under `serve` `the run stopped on a cause` | a cause, or a block whose parent is not the last one applied (even under `--on-error continue`); stopped: `run` exits 2, `serve` parks after `the run stopped on a cause` |

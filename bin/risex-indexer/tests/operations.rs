@@ -39,43 +39,45 @@ fn poisoned() -> Arc<Mutex<()>> {
 }
 
 /// A shard thread that dies is named in the log where the run finds out, at `error`, and the run ends with it.
-#[tokio::test]
-async fn a_dead_shard_is_logged_where_it_is_found() {
-    let (captured, _guard) = capture();
-    let dir = tempfile::tempdir().unwrap();
-    let monitor = MonitorOptions {
-        shards: 2,
-        shard_hold: Some((poisoned(), None)),
-        ..monitor_options()
-    };
-    let blocks = with_snapshot_block(blocks(30));
-    let ended = run_from_logged(
-        dir.path(),
-        VecSource {
-            blocks: blocks.clone(),
-            latency: Duration::from_millis(20),
-        },
-        shreds(&blocks[1..]),
-        &options(),
-        glue(NoBook).with_monitor(Some(monitor)),
-        tokio::time::sleep(Duration::from_secs(3)),
-        pending(),
-        None,
-    )
-    .await;
-    let log = captured.log();
-    assert!(
-        log.lines().any(|l| l.contains("ERROR")
-            && l.contains("of a critical plugin")
-            && l.contains("ended: its output stopped")),
-        "{log}"
-    );
-    assert!(
-        ended
-            .unwrap_err()
-            .to_string()
-            .contains("ended: its output stopped")
-    );
+#[test]
+fn a_dead_shard_is_logged_where_it_is_found() {
+    common::real_time_test(|| async {
+        let (captured, _guard) = capture();
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = MonitorOptions {
+            shards: 2,
+            shard_hold: Some((poisoned(), None)),
+            ..monitor_options()
+        };
+        let blocks = with_snapshot_block(blocks(30));
+        let ended = run_from_logged(
+            dir.path(),
+            VecSource {
+                blocks: blocks.clone(),
+                latency: Duration::from_millis(20),
+            },
+            shreds(&blocks[1..]),
+            &options(),
+            glue(NoBook).with_monitor(Some(monitor)),
+            tokio::time::sleep(Duration::from_secs(3)),
+            pending(),
+            None,
+        )
+        .await;
+        let log = captured.log();
+        assert!(
+            log.lines().any(|l| l.contains("ERROR")
+                && l.contains("of a critical plugin")
+                && l.contains("ended: its output stopped")),
+            "{log}"
+        );
+        assert!(
+            ended
+                .unwrap_err()
+                .to_string()
+                .contains("ended: its output stopped")
+        );
+    });
 }
 
 #[test]

@@ -37,7 +37,10 @@ use risex_indexer::{
 };
 use risex_risk::{RING_ID, Risk, RiskReport, RiskWorker, Unit};
 use risex_state::state::{Contracts, State};
-use tokio::sync::mpsc;
+use tokio::{
+    runtime::{Builder, Runtime},
+    sync::mpsc,
+};
 
 /// What a RISEx run reports.
 pub type RunReport = risex_indexer::glue::Report;
@@ -233,6 +236,73 @@ pub fn start_from(own: Option<&Path>, log: Option<&Path>) -> Start {
         .expect("a state to start from")
 }
 
+/// The stack of the thread that polls the engine: 8 MiB, what the main thread has, where production polls `run` and
+/// `serve`. A test thread has 2 MiB (`RUST_MIN_STACK` sets it for every test at once), and in a debug build a run or a
+/// service start leaves 80 to 180 KB of it: a change to either could abort a whole binary on the limit, not on
+/// what a test checks.
+pub const ENGINE_STACK: usize = 8 << 20;
+
+/// Runs `job` on a thread of [`ENGINE_STACK`] bytes that has the name of the test thread (an overflow then names
+/// the test), waits for it, and gives its panic to the caller. The caller is blocked meanwhile: a test whose runtime
+/// must go on (timers, spawned tasks) is `multi_thread`, and `job` blocks on a handle of it.
+pub fn on_engine_stack<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .name(std::thread::current().name().unwrap_or("engine").to_owned())
+        .stack_size(ENGINE_STACK)
+        .spawn(job)
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// The body of a `#[tokio::test(start_paused = true)]`, run as that attribute runs it (one current-thread runtime
+/// whose clock starts paused) on [`on_engine_stack`]. `test` is a closure so that the body's future is made, and
+/// polled, on the thread of the runtime that runs it: every timer, task and clock the body makes belongs to that
+/// runtime, so the paused clock crosses no thread. A `sleep` made on the test thread would be bound to a runtime
+/// that never runs.
+pub fn paused_test<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
+    runtime_test(
+        || {
+            Builder::new_current_thread()
+                .enable_all()
+                .start_paused(true)
+                .build()
+                .unwrap()
+        },
+        test,
+    );
+}
+
+/// [`paused_test`] for a `#[tokio::test]`: the clock is the real one.
+pub fn real_time_test<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
+    runtime_test(
+        || Builder::new_current_thread().enable_all().build().unwrap(),
+        test,
+    );
+}
+
+/// [`paused_test`] for a `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]`: the body is polled on the
+/// engine's stack and the workers, which run what it spawns, have the default one.
+pub fn threaded_test<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
+    runtime_test(
+        || {
+            Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap()
+        },
+        test,
+    );
+}
+
+fn runtime_test<F: Future<Output = ()>>(
+    build: impl FnOnce() -> Runtime + Send + 'static,
+    test: impl FnOnce() -> F + Send + 'static,
+) {
+    on_engine_stack(move || build().block_on(test()));
+}
+
 /// Runs from a snapshot at `START - 1` over what `source` serves, which must include that block with
 /// [`SNAPSHOT_HASH`]. `shreds` are all delivered up front and the channel is then closed. The event log is
 /// written through `log`, when given.
@@ -300,9 +370,7 @@ pub async fn run_started(
         .unwrap();
     }
     drop(tx);
-    // Boxed: the run's future is about 70 KB, and boxing keeps the debug build's frames inside the 2 MiB
-    // stack of a test thread.
-    Box::pin(run(
+    run(
         paths,
         options,
         start,
@@ -312,7 +380,7 @@ pub async fn run_started(
         stop,
         hurry,
         log,
-    ))
+    )
     .await
 }
 

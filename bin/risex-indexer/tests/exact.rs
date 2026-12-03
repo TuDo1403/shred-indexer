@@ -245,7 +245,7 @@ async fn follow_shreds(
         blocks: with_snapshot_block(blocks),
         latency: common::POLL,
     };
-    Box::pin(run(
+    run(
         &paths(dir),
         &common::options(),
         start,
@@ -255,47 +255,53 @@ async fn follow_shreds(
         tokio::time::sleep(Duration::from_secs(5)),
         pending(),
         None,
-    ))
+    )
     .await
     .unwrap()
 }
 
-#[tokio::test]
-async fn a_resting_gap_mark_is_settled_from_the_shreds_words() {
-    let dir = tempfile::tempdir().unwrap();
-    let chain = Chain::new(HashMap::new(), true);
-    let report = follow(dir.path(), storage(true), &chain).await;
-    assert_eq!(report.inexact.get("RestingGap"), Some(&1), "{report:?}");
-    assert_eq!((report.exact_patched, report.exact_unpatched), (1, 0));
+#[test]
+fn a_resting_gap_mark_is_settled_from_the_shreds_words() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = Chain::new(HashMap::new(), true);
+        let report = follow(dir.path(), storage(true), &chain).await;
+        assert_eq!(report.inexact.get("RestingGap"), Some(&1), "{report:?}");
+        assert_eq!((report.exact_patched, report.exact_unpatched), (1, 0));
+    });
 }
 
-#[tokio::test]
-async fn a_shred_without_the_word_leaves_the_mark() {
-    let dir = tempfile::tempdir().unwrap();
-    let chain = Chain::new(HashMap::new(), true);
-    let report = follow(dir.path(), storage(false), &chain).await;
-    assert_eq!((report.exact_patched, report.exact_unpatched), (0, 1));
+#[test]
+fn a_shred_without_the_word_leaves_the_mark() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = Chain::new(HashMap::new(), true);
+        let report = follow(dir.path(), storage(false), &chain).await;
+        assert_eq!((report.exact_patched, report.exact_unpatched), (0, 1));
+    });
 }
 
 /// Both sides settle the mark, one from the shred and one from the node, and end in the same state.
-#[tokio::test]
-async fn the_sealed_state_is_settled_from_the_node_and_equals_the_pending_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let (key, word) = gaps_word();
-    let chain = Chain::new(HashMap::from([(key, word)]), false);
-    let report = follow(dir.path(), storage(true), &chain).await;
-    assert_eq!(
-        (report.exact_patched, report.exact_unpatched),
-        (1, 0),
-        "{report:?}"
-    );
-    assert_eq!(
-        (report.sealed_exact_patched, report.sealed_exact_unpatched),
-        (1, 0),
-        "{report:?}"
-    );
-    assert!(report.states_equal, "{report:?}");
-    assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+#[test]
+fn the_sealed_state_is_settled_from_the_node_and_equals_the_pending_state() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, word) = gaps_word();
+        let chain = Chain::new(HashMap::from([(key, word)]), false);
+        let report = follow(dir.path(), storage(true), &chain).await;
+        assert_eq!(
+            (report.exact_patched, report.exact_unpatched),
+            (1, 0),
+            "{report:?}"
+        );
+        assert_eq!(
+            (report.sealed_exact_patched, report.sealed_exact_unpatched),
+            (1, 0),
+            "{report:?}"
+        );
+        assert!(report.states_equal, "{report:?}");
+        assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+    });
 }
 
 /// Alice's resting placement in a shred of its own, and then a deposit of hers in the next: the second shred
@@ -311,98 +317,109 @@ fn placement_then_deposit() -> Block {
 /// A shred whose frame had no `stateChanges` reaches the engine as the text `null`, which is what the stream
 /// delivers for it with `StateChanges::Raw`. Its marks are given up with it: the words of the next shred, which
 /// list nothing of the account, must not settle them from the gaps the state held before the mark.
-#[tokio::test]
-async fn a_shred_without_state_changes_gives_up_its_marks_for_good() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut start = state();
-    start.seed_gaps(MARKET, USER, Gaps { bid: 3, ask: 4 });
-    let chain = Chain::new(HashMap::new(), true);
-    let texts = [Some(RawStorage::new("null")), Some(storage(false))];
-    let blocks = vec![placement_then_deposit()];
-    let report = follow_shreds(dir.path(), start, blocks, &texts, &chain).await;
-    assert_eq!(report.inexact.get("RestingGap"), Some(&1), "{report:?}");
-    assert_eq!(
-        (
-            report.exact_patched,
-            report.exact_unpatched,
-            report.exact_from_prior
-        ),
-        (0, 1, 0),
-        "{report:?}"
-    );
-    // Neither side settled it: the pending state is not left with gaps that shred never wrote.
-    assert!(report.states_equal, "{report:?}");
+#[test]
+fn a_shred_without_state_changes_gives_up_its_marks_for_good() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut start = state();
+        start.seed_gaps(MARKET, USER, Gaps { bid: 3, ask: 4 });
+        let chain = Chain::new(HashMap::new(), true);
+        let texts = [Some(RawStorage::new("null")), Some(storage(false))];
+        let blocks = vec![placement_then_deposit()];
+        let report = follow_shreds(dir.path(), start, blocks, &texts, &chain).await;
+        assert_eq!(report.inexact.get("RestingGap"), Some(&1), "{report:?}");
+        assert_eq!(
+            (
+                report.exact_patched,
+                report.exact_unpatched,
+                report.exact_from_prior
+            ),
+            (0, 1, 0),
+            "{report:?}"
+        );
+        // Neither side settled it: the pending state is not left with gaps that shred never wrote.
+        assert!(report.states_equal, "{report:?}");
+    });
 }
 
 /// A node that does not serve the block leaves the sealed mark, and does not stop the run.
-#[tokio::test]
-async fn a_node_that_cannot_be_read_leaves_the_sealed_mark() {
-    let dir = tempfile::tempdir().unwrap();
-    let chain = Chain::new(HashMap::new(), true);
-    let report = follow(dir.path(), storage(true), &chain).await;
-    assert_eq!(
-        (report.sealed_exact_patched, report.sealed_exact_unpatched),
-        (0, 1),
-        "{report:?}"
-    );
-    assert!(report.stopped_on.is_none(), "{report:?}");
-    assert!(!report.states_equal, "pending was settled, sealed was not");
-    assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+#[test]
+fn a_node_that_cannot_be_read_leaves_the_sealed_mark() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = Chain::new(HashMap::new(), true);
+        let report = follow(dir.path(), storage(true), &chain).await;
+        assert_eq!(
+            (report.sealed_exact_patched, report.sealed_exact_unpatched),
+            (0, 1),
+            "{report:?}"
+        );
+        assert!(report.stopped_on.is_none(), "{report:?}");
+        assert!(!report.states_equal, "pending was settled, sealed was not");
+        assert!(chain.reads.load(Ordering::Relaxed) >= 1);
+    });
 }
 
 /// A gaps word the shred does not list was not written: the account keeps the gaps the state held before the
 /// mark made it forget them. The node holds the same gaps, so both sides end in one state.
-#[tokio::test]
-async fn an_unlisted_gaps_word_leaves_the_gaps_the_state_held() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut start = state();
-    start.seed_gaps(MARKET, USER, Gaps { bid: 3, ask: 4 });
-    let word = U256::from(3) | (U256::from(4) << 128);
-    let chain = Chain::new(HashMap::from([(gaps_word().0, word)]), false);
-    let report = follow_blocks(dir.path(), start, vec![placement()], storage(false), &chain).await;
-    assert_eq!(
-        (report.exact_patched, report.exact_unpatched),
-        (1, 0),
-        "{report:?}"
-    );
-    assert!(report.states_equal, "{report:?}");
+#[test]
+fn an_unlisted_gaps_word_leaves_the_gaps_the_state_held() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut start = state();
+        start.seed_gaps(MARKET, USER, Gaps { bid: 3, ask: 4 });
+        let word = U256::from(3) | (U256::from(4) << 128);
+        let chain = Chain::new(HashMap::from([(gaps_word().0, word)]), false);
+        let report =
+            follow_blocks(dir.path(), start, vec![placement()], storage(false), &chain).await;
+        assert_eq!(
+            (report.exact_patched, report.exact_unpatched),
+            (1, 0),
+            "{report:?}"
+        );
+        assert!(report.states_equal, "{report:?}");
+    });
 }
 
 /// A node that fails is not asked again for every block that has a mark: one block's retries, then the marks of
 /// the next blocks are left and counted without a call, so the sealed side does not fall behind.
-#[tokio::test]
-async fn a_failing_node_is_not_asked_again_for_every_marked_block() {
-    let dir = tempfile::tempdir().unwrap();
-    let chain = Chain::new(HashMap::new(), true);
-    let blocks = vec![
-        placement_at(START),
-        placement_at(START + 1),
-        placement_at(START + 2),
-    ];
-    let report = follow_blocks(dir.path(), state(), blocks, storage(false), &chain).await;
-    assert_eq!(report.blocks, 3, "{report:?}");
-    assert_eq!(report.sealed_exact_unpatched, 3, "{report:?}");
-    // One slot is wanted for a gap mark, tried five times in the first block and not again.
-    assert_eq!(chain.reads.load(Ordering::Relaxed), 5);
+#[test]
+fn a_failing_node_is_not_asked_again_for_every_marked_block() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = Chain::new(HashMap::new(), true);
+        let blocks = vec![
+            placement_at(START),
+            placement_at(START + 1),
+            placement_at(START + 2),
+        ];
+        let report = follow_blocks(dir.path(), state(), blocks, storage(false), &chain).await;
+        assert_eq!(report.blocks, 3, "{report:?}");
+        assert_eq!(report.sealed_exact_unpatched, 3, "{report:?}");
+        // One slot is wanted for a gap mark, tried five times in the first block and not again.
+        assert_eq!(chain.reads.load(Ordering::Relaxed), 5);
+    });
 }
 
 /// A block with no mark makes no call to the node.
-#[tokio::test]
-async fn a_block_without_a_mark_reads_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let chain = Chain::new(HashMap::new(), false);
-    let report = follow_blocks(
-        dir.path(),
-        state(),
-        common::blocks(2),
-        storage(false),
-        &chain,
-    )
-    .await;
-    assert_eq!(report.blocks, 2, "{report:?}");
-    assert_eq!(chain.reads.load(Ordering::Relaxed), 0);
-    assert_eq!(
-        (report.sealed_exact_patched, report.sealed_exact_unpatched),
-        (0, 0)
-    );
+#[test]
+fn a_block_without_a_mark_reads_nothing() {
+    common::real_time_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = Chain::new(HashMap::new(), false);
+        let report = follow_blocks(
+            dir.path(),
+            state(),
+            common::blocks(2),
+            storage(false),
+            &chain,
+        )
+        .await;
+        assert_eq!(report.blocks, 2, "{report:?}");
+        assert_eq!(chain.reads.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            (report.sealed_exact_patched, report.sealed_exact_unpatched),
+            (0, 0)
+        );
+    });
 }

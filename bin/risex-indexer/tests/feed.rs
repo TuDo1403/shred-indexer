@@ -113,80 +113,84 @@ async fn run_over(dir: &Path, monitor: MonitorOptions) -> RunReport {
     .unwrap()
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
-    let dir = tempfile::tempdir().unwrap();
-    let ring = dir.path().join("updates.ring");
-    let report = run_over(
-        dir.path(),
-        MonitorOptions {
-            queue: 64,
-            shard_queue: 1_024,
-            feed: Some((ring.clone(), 1 << 20)),
-            ..monitor_options()
-        },
-    )
-    .await;
-    let monitor = report.host.unwrap();
-    assert!(report.states_equal);
-    assert_eq!(risk(&monitor).units_now, 1, "Bob is in closeout");
-    assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
-    assert_eq!(monitor.feed_lost, 0);
-    let mut mirror = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
-    let mut commits = 0;
-    loop {
-        match mirror.step().unwrap() {
-            Step::Idle => break,
-            Step::Committed { .. } => commits += 1,
-            Step::Applied => {}
+#[test]
+fn a_mirror_over_the_ring_of_a_run_holds_the_units_the_run_ended_with() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let ring = dir.path().join("updates.ring");
+        let report = run_over(
+            dir.path(),
+            MonitorOptions {
+                queue: 64,
+                shard_queue: 1_024,
+                feed: Some((ring.clone(), 1 << 20)),
+                ..monitor_options()
+            },
+        )
+        .await;
+        let monitor = report.host.unwrap();
+        assert!(report.states_equal);
+        assert_eq!(risk(&monitor).units_now, 1, "Bob is in closeout");
+        assert!(monitor.feed_frames > 3 && monitor.feed_words > monitor.feed_frames);
+        assert_eq!(monitor.feed_lost, 0);
+        let mut mirror = Mirror::open(&ring, RING_ID, mirror_worker(true)).unwrap();
+        let mut commits = 0;
+        loop {
+            match mirror.step().unwrap() {
+                Step::Idle => break,
+                Step::Committed { .. } => commits += 1,
+                Step::Applied => {}
+            }
         }
-    }
-    assert!(
-        commits >= 3,
-        "the opening set's commit and a commit per transaction"
-    );
-    assert_eq!(
-        mirror.worker().shard().units().len() as u64,
-        risk(&monitor).units_now
-    );
-    let (_, ended) = rise_store::read::<State>(
-        &dir.path().join("out.snap"),
-        &risex_state::reducer_version(),
-    )
-    .unwrap();
-    assert_eq!(
-        mirror.worker().shard().units(),
-        risex_testkit::reference_units(&ended, true)
-    );
+        assert!(
+            commits >= 3,
+            "the opening set's commit and a commit per transaction"
+        );
+        assert_eq!(
+            mirror.worker().shard().units().len() as u64,
+            risk(&monitor).units_now
+        );
+        let (_, ended) = rise_store::read::<State>(
+            &dir.path().join("out.snap"),
+            &risex_state::reducer_version(),
+        )
+        .unwrap();
+        assert_eq!(
+            mirror.worker().shard().units(),
+            risex_testkit::reference_units(&ended, true)
+        );
+    });
 }
 
-#[tokio::test(start_paused = true)]
-async fn without_a_feed_the_report_and_the_status_line_say_nothing_of_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let report = run_over(
-        dir.path(),
-        MonitorOptions {
-            queue: 64,
-            shard_queue: 1_024,
-            ..monitor_options()
-        },
-    )
-    .await;
-    let json = serde_json::to_string(&report.host.unwrap()).unwrap();
-    assert!(!json.contains("feed"), "{json}");
-    assert_eq!(
-        Live::default().to_string(),
-        "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0"
-    );
-    let on = Live {
-        feed: true,
-        ..Live::default()
-    };
-    assert_eq!(
-        on.to_string(),
-        "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0 \
+#[test]
+fn without_a_feed_the_report_and_the_status_line_say_nothing_of_one() {
+    common::paused_test(|| async {
+        let dir = tempfile::tempdir().unwrap();
+        let report = run_over(
+            dir.path(),
+            MonitorOptions {
+                queue: 64,
+                shard_queue: 1_024,
+                ..monitor_options()
+            },
+        )
+        .await;
+        let json = serde_json::to_string(&report.host.unwrap()).unwrap();
+        assert!(!json.contains("feed"), "{json}");
+        assert_eq!(
+            Live::default().to_string(),
+            "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0"
+        );
+        let on = Live {
+            feed: true,
+            ..Live::default()
+        };
+        assert_eq!(
+            on.to_string(),
+            "queue_overflows=0 shard_overflows=0 shard_resets=0 suspect_periods=0 \
          feed_frames=0 feed_words=0 feed_lost=0"
-    );
+        );
+    });
 }
 
 /// `--feed` is for risk's updates: without `--monitor` or `--plugin risk` it is refused before anything starts, and

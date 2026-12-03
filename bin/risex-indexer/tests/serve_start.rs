@@ -343,23 +343,6 @@ fn chain_with_a_cause() -> Vec<Block> {
 /// How long a start of the service may take before a test calls it hung. The longest takes a few seconds.
 const START_LIMIT: Duration = Duration::from_secs(60);
 
-/// The stack of the thread that polls `serve`: 8 MiB, what the main thread has, where production polls it. A whole
-/// service start polls deep in a debug build, and the 2 MiB of a test thread (`RUST_MIN_STACK` sets it for every test
-/// at once) left about 180 KB: a change to `serve` could abort the binary on the limit, not on what a test checks.
-const SERVE_STACK: usize = 8 << 20;
-
-/// Runs `job` on a thread of [`SERVE_STACK`] bytes, waits for it, and gives its panic to the caller. The tests that
-/// call it are `multi_thread`, so the runtime (timers, spawned tasks) goes on while the calling thread waits.
-fn on_serve_stack<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .name("serve".into())
-        .stack_size(SERVE_STACK)
-        .spawn(job)
-        .unwrap()
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-}
-
 /// One start of the service over `data`: `serve` until the process is told to stop, once the
 /// run has sealed every block, or at once when the service parks (a parked process waits for the signal: it is sent
 /// when the test has looked, `look_at_park`). Returns the exit code and what happened.
@@ -435,7 +418,7 @@ async fn start_refusing(
     // A run that never ends, or a signal the service does not see, would wait for ever: the test fails instead.
     let (handle, data) = (tokio::runtime::Handle::current(), run.data.clone());
     let served = Arc::clone(&service);
-    let code = on_serve_stack(move || {
+    let code = common::on_engine_stack(move || {
         // In an `async` block: `timeout` needs the runtime's context when it is called, which `block_on` gives.
         handle.block_on(async {
             tokio::time::timeout(
@@ -659,7 +642,7 @@ async fn a_signal_during_an_import_ends_the_service_at_once() {
         data.clone(),
         Arc::clone(&service),
     );
-    let code = on_serve_stack(move || {
+    let code = common::on_engine_stack(move || {
         handle.block_on(async {
             tokio::time::timeout(
                 Duration::from_secs(5),
@@ -774,7 +757,7 @@ fn a_signal_while_the_start_is_decided_ends_the_service() {
     let service = Service::default();
     let began = std::time::Instant::now();
     let handle = runtime.0.as_ref().unwrap().handle().clone();
-    let ended = on_serve_stack(move || {
+    let ended = common::on_engine_stack(move || {
         handle.block_on(async {
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(300)).await;

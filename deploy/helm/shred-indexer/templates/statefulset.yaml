@@ -104,6 +104,7 @@ spec:
         - name: data
           mountPath: {{ include "data_dir" . }}
         {{- if .Values.feed.enabled }}
+        {{- /* The directory of FEED__PATH above: change both together, or no other container shares the ring. */}}
         - name: feed
           mountPath: /feed
         {{- end }}

@@ -34,6 +34,7 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
       - state:/data
+      # The directory of FEED__PATH above, and of the watch service's `--feed`.
       - feed:/feed
     # Published on this machine only: neither port has authentication.
     ports:
@@ -88,12 +89,16 @@ services:
       - --feed=/feed/updates.ring
       - --poll-us=${RISEX_WATCH_POLL_US:-200}
     volumes:
+      # The directory of `--feed` above and of the indexer's FEED__PATH, the same volume.
       - feed:/feed:ro
     restart: on-failure
     depends_on:
       - indexer
 
   prometheus:
+    # This service's name and port 9090 are the url of Grafana's datasource
+    # (grafana/provisioning/datasources/prometheus.yaml): change them together, or Grafana has no datasource that
+    # answers.
     image: prom/prometheus:v2.55.1
     command:
       - --config.file=/etc/prometheus/prometheus.yml

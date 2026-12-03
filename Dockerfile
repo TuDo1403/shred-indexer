@@ -20,6 +20,8 @@ RUN if [ "$STRIP" = 1 ]; then strip target/release/shred-indexer target/release/
 
 FROM debian:bookworm-slim
 # ca-certificates: the endpoints are https and wss. bash: the compose health check reads /healthz with it.
+# The uid 10001 is also written in deploy/compose.yaml (the feed volume's `uid=`) and in the chart's statefulset.yaml
+# (`runAsUser`, `runAsGroup`, `fsGroup`): change them together.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

@@ -1,6 +1,8 @@
-//! What `serve` runs beside the run: the index builder on a thread of its own and the account history service on
-//! a task. Neither can end the process: a builder pass that fails (or panics) is logged and counted and tried
-//! again at the next pass, and the history service answers `503 starting` until it has opened the log.
+//! The index builder: a pass over the sealed segments the index lacks, made every so often, on a thread of its own
+//! beside the run (`serve`) or by the `index` process. A pass that fails (or panics) is logged and counted and tried
+//! again at the next pass: it cannot end the process.
+//! The account history service, which `serve` runs on a task beside the run: it answers `503 starting` until it has
+//! opened the log, and it cannot end the process.
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -70,7 +72,7 @@ pub fn spawn_builder(
 /// directory that cannot be looked at is not "no log yet", which would wait for ever without a word: it is let through,
 /// and the open says what the disk said (a pass that fails is logged and counted, an open that fails is reported and
 /// tried again at a growing wait).
-fn openable(log: &Path) -> bool {
+pub(crate) fn openable(log: &Path) -> bool {
     rise_log::is_log(log).unwrap_or(true)
 }
 
@@ -116,7 +118,7 @@ pub fn build_pass(
 /// A pass that panicked: [`say_failed`] says it at `error`, since a panic is a defect where a failed pass may be the
 /// disk's.
 #[derive(Debug)]
-struct Panicked;
+pub(crate) struct Panicked;
 
 impl std::fmt::Display for Panicked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

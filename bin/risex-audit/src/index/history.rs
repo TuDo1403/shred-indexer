@@ -4,6 +4,7 @@
 //! engine's. A sample the tables cannot answer (an account with no record, a market without a book) is the
 //! replay's in the API, and is counted as fallen back.
 
+use rise_history::StateRange;
 use risex_dapp::history::History;
 use risex_index::{Index, Pos, Table, point_keys};
 use risex_state::state::State;
@@ -59,6 +60,11 @@ pub struct HistoryReport {
     pub different: u64,
     /// The first differences.
     pub differences: Vec<Difference>,
+    /// State ranges left out because another reducer wrote their anchors: this build has no state there to compare
+    /// with ([`rise_history::SET_ASIDE`]), so no point is drawn in them.
+    pub left_out_ranges: u64,
+    /// The blocks `inex` covers after the anchors of those ranges, which no sample could be drawn from.
+    pub left_out_blocks: u64,
 }
 
 /// Users that hold something in `state`, and all of them.
@@ -209,16 +215,34 @@ impl Run<'_> {
     }
 }
 
+/// The blocks of `covered` that a point can be drawn at in `range`: after its anchor, up to its last block.
+fn drawable(range: &StateRange, covered: &[(u64, u64)]) -> u64 {
+    covered
+        .iter()
+        .map(|&(a, b)| {
+            let (first, last) = (a.max(range.anchor + 1), b.min(range.last));
+            if first <= last { last - first + 1 } else { 0 }
+        })
+        .sum()
+}
+
 /// `index history`.
 pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
     let index = open(&args.log)?;
     let engine = risex_dapp::history::open(&args.log)?;
-    let ranges = engine.state_ranges();
+    // The engine answers a point in a set-aside range with its anchor's reducer error, and `inex` keeps what the old
+    // build indexed there: the draws are made in the ranges this build has state in.
+    let (ranges, set_aside) = engine.held_and_set_aside();
     let covered = index.coverage(Table::Inex)?;
     let total: u64 = covered.iter().map(|&(a, b)| b - a + 1).sum();
     eyre::ensure!(
         total > 0,
         "the index has no history to compare: `inex` covers nothing"
+    );
+    eyre::ensure!(
+        !ranges.is_empty() || set_aside.is_empty(),
+        "no state range has state for this build: {}",
+        rise_history::SET_ASIDE
     );
     // Only a shortcut for the draws below, and sound because an account is never removed from a state: a range whose
     // last state has none has none anywhere in it. A range that cannot be replayed may have one, and the draws meet it
@@ -233,14 +257,22 @@ pub fn history(args: &HistoryArgs) -> eyre::Result<HistoryReport> {
             });
     eyre::ensure!(
         any_account,
-        "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges has one",
+        "too few covered blocks lie in a state range with an account: 0 of {} samples taken, none of the ranges \
+         has one",
         args.samples
     );
     let mut draw = Draw(args.seed);
     let mut run = Run {
         index: &index,
         engine: &engine,
-        report: HistoryReport::default(),
+        report: HistoryReport {
+            left_out_ranges: set_aside.len() as u64,
+            left_out_blocks: set_aside
+                .iter()
+                .map(|range| drawable(range, &covered))
+                .sum(),
+            ..HistoryReport::default()
+        },
     };
     // A draw that lands in no state range takes no sample: bound them, or a log whose covered blocks
     // all lie outside the ranges would never end.
@@ -294,6 +326,8 @@ pub fn print_history(report: &HistoryReport) -> eyre::Result<bool> {
             "compared": report.compared,
             "fell_back": report.fell_back,
             "different": report.different,
+            "left_out_ranges": report.left_out_ranges,
+            "left_out_blocks": report.left_out_blocks,
         })
     );
     // A run that compared nothing (every sample fell back) proved nothing.
@@ -497,6 +531,49 @@ mod tests {
         assert_eq!(report.samples, 40, "{report:?}");
         assert_eq!(report.points, 40, "{report:?}");
         assert_eq!(report.different, 0, "{:?}", report.differences);
+    }
+
+    /// Writes an anchor at `block` that another state revision wrote.
+    fn anchor_of_another_revision(dir: &Path, block: u64) {
+        let path = rise_history::anchor_path(dir, block);
+        let hash = B256::repeat_byte(block as u8);
+        let old = "0.0.1+contracts-v0.1.30+state-3";
+        rise_store::write(&path, old, 4153, block, hash, 1_000, &empty_state()).unwrap();
+    }
+
+    /// A log that outlived a state-revision release: `inex` was built from two anchors, and the first has since been
+    /// replaced by one another revision wrote. A draw there would end the run with the anchor's reducer error, so none
+    /// is taken: the run samples the range this build has state in, and says what it left out.
+    #[test]
+    fn a_range_whose_anchor_another_reducer_wrote_is_left_out_and_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = empty_anchor(dir.path());
+        let mut blocks = empty_blocks(101, 110);
+        blocks[0].txs.push(registration());
+        write_segment(dir.path(), &meta, &blocks, 3).unwrap();
+        let mut state = empty_state();
+        state.register(Address::repeat_byte(5), 5);
+        anchor(dir.path(), 200, &state);
+        write_segment(dir.path(), &meta, &empty_blocks(201, 210), 3).unwrap();
+        build(dir.path(), true, Duration::ZERO, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 100)).unwrap();
+        anchor_of_another_revision(dir.path(), 100);
+        let args = HistoryArgs {
+            users_per_point: 1,
+            ..args(dir.path(), 40)
+        };
+        let report = history(&args).unwrap();
+        assert_eq!((report.samples, report.different), (40, 0), "{report:?}");
+        let said = serde_json::to_value(&report).unwrap();
+        assert_eq!(said["left_out_ranges"], 1, "{said}");
+        // The ten blocks `inex` covers after the anchor at 100.
+        assert_eq!(said["left_out_blocks"], 10, "{said}");
+
+        // With every range set aside there is nothing to compare: the run says so, not that no range has an account.
+        std::fs::remove_file(rise_history::anchor_path(dir.path(), 200)).unwrap();
+        anchor_of_another_revision(dir.path(), 200);
+        let error = history(&args).unwrap_err().to_string();
+        assert!(error.contains(rise_history::SET_ASIDE), "{error}");
     }
 
     /// The bound: every covered block lies outside the one range that has an account (the index was built over blocks
